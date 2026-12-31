@@ -655,6 +655,13 @@ public interface IContentStore
     ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken cancellationToken,
         ChangesetAudience? audience = null);
 
+    /// <summary>
+    /// The event log, newest first (<c>position</c> descending), before <paramref name="before"/> (a position), at most
+    /// <paramref name="limit"/> rows, matching <paramref name="filter"/>; for a reader limited to some sites, only events
+    /// of changesets they see and of entries of sites they read (filtered before the limit).
+    /// </summary>
+    ValueTask<IReadOnlyList<EventListRow>> ListEventsAsync(EventListFilter filter, long? before, int limit, CancellationToken cancellationToken);
+
     /// <summary>Whether a path in a site and locale is a canonical route, published or drafted in the shared drafts or the layer.</summary>
     ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken cancellationToken);
 
@@ -1160,13 +1167,16 @@ public interface IContentStore
 
     ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, CancellationToken cancellationToken);
 
+    /// <summary>The structural changes of a changeset for these entries only.</summary>
+    ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, IReadOnlyCollection<Guid> entryIds, CancellationToken cancellationToken);
+
     /// <summary>
     /// A page of the entries a changeset has drafts or structural changes of, in entry id order after
     /// <paramref name="after"/>, and how many entries it has in all (a diff's pages).
     /// </summary>
     ValueTask<(IReadOnlyList<Guid> Ids, int Total)> ListChangesetEntriesAsync(Guid changesetId, Guid? after, int limit, CancellationToken cancellationToken);
 
-    /// <summary>The structural changes that name an entry, in every changeset.</summary>
+    /// <summary>The structural changes that name an entry, in every unfinished changeset.</summary>
     ValueTask<IReadOnlyList<ChangeRow>> GetEntryChangesAsync(Guid entryId, CancellationToken cancellationToken);
 
     /// <summary>
@@ -1739,12 +1749,35 @@ public interface IQueryStore : IStackReads
 
     /// <summary>
     /// Brings the search documents of entries (every entry with null) in line with their published documents: each
-    /// published document's search vector is computed from its title (weight A) and searchable fields, the text its snippets
-    /// are excerpted from is kept with it (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The same for their draft documents in every layer
-    /// (<c>draft_search_documents</c>, entries.search; a tombstone has none). Idempotent.
+    /// published document's search vector is computed from its title (weight A), its searchable fields and the published
+    /// titles of the entries its searchable references lead to, the text its snippets are excerpted from is kept with it
+    /// (<see cref="Query.SearchSections"/>), and search documents without a published document any more are removed. The
+    /// same for their draft documents in every layer (<c>draft_search_documents</c>, entries.search; a tombstone has none).
+    /// Idempotent.
     /// </summary>
     ValueTask IndexSearchDocumentsAsync(IReadOnlyCollection<Guid>? ids, Query.SearchRules fields, DateTimeOffset now,
         CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries whose draft documents or latest unpublished versions reference any of <paramref name="targets"/>
+    /// (<c>reference_index</c> rows that are <c>draft</c>, or <c>latest</c> and not <c>published</c>), distinct and in
+    /// id order. The cache tags of a target's event name only its published referrers; this finds the rest.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindDraftReferrersAsync(IReadOnlyCollection<Guid> targets, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries drafted under any of <paramref name="parents"/> in any layer: a tree page's parent in its draft
+    /// document, and an unplaced shared-draft page's place. A visibility change re-projects those drafts without an
+    /// event naming them.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindDraftChildrenAsync(IReadOnlyCollection<Guid> parents, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Among these entries, the ones whose published or draft search documents' <c>referenced_titles</c> hash is
+    /// missing or differs from what their documents' searchable references resolve to now (the titles of the targets'
+    /// published documents). A missing search document counts as missing.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindOutdatedReferencedTitlesAsync(IReadOnlyCollection<Guid> ids, Query.SearchRules fields, CancellationToken cancellationToken);
 
     /// <summary>
     /// The entries among these whose search document is missing, or has a snippet text made from another version of their published

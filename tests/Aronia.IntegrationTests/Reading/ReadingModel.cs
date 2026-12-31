@@ -153,7 +153,7 @@ public sealed class InternalPermission : IPermission;
 [Page("essay"), Localized]
 public sealed partial record Essay : IPage<Essay>, IHeaded
 {
-    [Title]
+    [Title, Filterable]
     public required string Heading { get; init; }
 
     [Searchable(SearchWeight.B)]

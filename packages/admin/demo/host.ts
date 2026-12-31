@@ -8,7 +8,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
-import { accessOf, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
+import { accessOf, hasWords, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
 import { claude, claudeNb, ids, ingrid, manifest, nora, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
 import { createExtraEntries } from "./extra-entries.js";
 import { createPeopleHost, demoRoles } from "./people.js";
@@ -392,6 +392,9 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     };
   };
 
+  // Nora is the journal's other person who may approve; Ingrid may too.
+  const approvers = { names: ["Nora Berg"], count: 1, you: true };
+
   const changesetView = (cs: ChangesetState) => {
     const parts = partsIn(cs.id);
     return {
@@ -534,6 +537,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "changesets.validate",
     "entries.validate",
     "changesets.requestReview",
+    "entries.approvers",
     "changesets.approve",
     "changesets.reject",
     "changesets.publish",
@@ -565,6 +569,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "webhooks.deliveries",
     "webhooks.redeliver",
     "events.types",
+    "events.list",
     "jobs.list",
     "jobs.get",
     "jobs.getRun",
@@ -643,6 +648,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "content.publish",
     "content.visibility",
     "changesets.approve",
+    "audit.read",
     "tokens.manage",
     "users.manage",
     "roles.manage",
@@ -715,7 +721,6 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     // Entries (entries.find and entries.search: the types asked for, the site's entries and the shared ones, in the layer)
     const inType = (row: { [key: string]: Json }, types: readonly string[]) => types.length === 0 || types.includes(String(row["type"] ?? ""));
     const inSite = (row: { [key: string]: Json }, site: string | null) => site === null || row["site"] === null || row["site"] === site;
-    const hasWords = (hay: string, text: string) => text.toLowerCase().split(/\s+/).every((w) => hay.toLowerCase().includes(w));
     const matchesText = (row: { [key: string]: Json }, text: string) => hasWords(`${String(row["title"] ?? "")} ${String(row["url"] ?? "")}`, text);
     if (path === "/entries" && get) {
       const layer = layerOf(q.get("changeset"));
@@ -750,6 +755,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
         .map((hit) => ({ ...hit, score: 1, highlights: [] }));
       return ok({ items: hits, next: null });
     }
+    if (path === "/entries/approvers") return ok({ approvers });
     const extraAnswer = extra.handler(call);
     if (extraAnswer !== undefined) return extraAnswer;
     if (segments[0] !== "entries" || segments[1] !== ids.article) return undefined;
@@ -780,7 +786,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     }
     if (rest === "drafts") {
       const items = LOCALES.filter((l) => drafts.has(`${SHARED}|${l}`)).map((l) => ({ changeset: null, locale: l, revision: revisionOf(SHARED, l), changedFields: changesBetween(published[l] ?? null, drafts.get(`${SHARED}|${l}`)!).map((c) => c.path), conflicts: 0, updatedBy: ingrid, updatedAt: now() }));
-      return ok({ entry: ids.article, items } as unknown as Json);
+      return ok({ entry: ids.article, items, changes: [] } as unknown as Json);
     }
     if (rest === "leases") return ok({ entry: ids.article, locale, changeset: layer === SHARED ? null : layer, held: true, lease: null, takenOver: false, renewAfter: 30 });
     if (rest === "leases/release") return ok({ released: true });
@@ -875,7 +881,10 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     const action = segments[2] ?? "";
     const comment = typeof body["comment"] === "string" && body["comment"].length > 0 ? body["comment"] : null;
     const confirmed = (token: string) => (dryRun ? { "aronia-confirm-token": token } : undefined);
-    if (action === "" && call.method === "GET") return ok(changesetView(cs));
+    if (action === "" && call.method === "GET") {
+      const view = changesetView(cs);
+      return ok(cs.state === "open" || cs.state === "in_review" ? { ...view, review: { ...view.review, approvers } } : view);
+    }
     if (action === "diff") return ok(changesetDiff(cs));
     if (action === "compare" && cs.state === "published") {
       // The demonstration's own changeset, once published (M24-B2): the article at the versions it replaced and published.

@@ -1,5 +1,10 @@
 using Microsoft.Extensions.Logging;
 using Aronia.Content;
+using Aronia.Events;
+using Aronia.Hosting;
+using Aronia.Jobs;
+using Aronia.Operations;
+using Aronia.Operations.Access;
 using Aronia.Problems;
 using Aronia.Reading;
 using Aronia.Schema;
@@ -20,7 +25,12 @@ public sealed partial class FormSubmissions(
     FormInputChecker checker,
     FormsOptions options,
     IEnumerable<IFormSpamCheck> spamChecks,
-    ILogger<FormSubmissions> logger)
+    ILogger<FormSubmissions> logger,
+    EventCatalog catalog,
+    JobQueue jobQueue,
+    JobScheduler scheduler,
+    AccessOptions access,
+    EnvironmentState? environment = null)
 {
     /// <summary>The most a spam check may take; after that it counts as not spam. Internal so tests can make it short.</summary>
     internal static TimeSpan SpamCheckTimeout { get; set; } = TimeSpan.FromSeconds(5);
@@ -102,8 +112,24 @@ public sealed partial class FormSubmissions(
         try
         {
             await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-            stored = await session.Forms.StoreAsync(row, cancellationToken).ConfigureAwait(false);
+            var result = await session.Forms.StoreOnceAsync(row, cancellationToken).ConfigureAwait(false);
+            stored = result.Submission;
+            if (result.IsNew)
+            {
+                // The event and the email job are written in the transaction that stores the submission, and only when
+                // this call stored it: a repeat of the id passes it on no more.
+                var outbound = environment is null || await environment.AllowsOutboundAsync(session, cancellationToken).ConfigureAwait(false);
+                var actor = Actor.ForCode(FormPassOn.ActorName, access);
+                var jobs = jobQueue.In(session, null, actor.ToRef());
+                await FormPassOn.PassOnAsync(session, catalog, jobs, actor, stored, outbound, now, cancellationToken).ConfigureAwait(false);
+                if (FirstEmailKey(form) is { } replyToKey)
+                {
+                    // Keep what reply-to reads, also for spam, so removing the input later doesn't change the address.
+                    await session.Forms.SetReplyToKeyAsync(stored.Id, replyToKey, cancellationToken).ConfigureAwait(false);
+                }
+            }
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
+            scheduler.Wake();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -296,6 +322,18 @@ public sealed partial class FormSubmissions(
     }
 
     private static FormAnswer Clean(FormAnswer answer) => new([.. answer.Values.Select(Stega.Unmark)]);
+
+    private static string? FirstEmailKey(FormEntry form)
+    {
+        foreach (var component in form.Inputs)
+        {
+            if (component.Value is EmailInput)
+            {
+                return component.Key is { Length: > 0 } key ? key : null;
+            }
+        }
+        return null;
+    }
 
     private static string? NameOf(IFormInput input) => string.IsNullOrWhiteSpace(input.Name) ? null : input.Name.Trim();
 

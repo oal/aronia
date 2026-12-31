@@ -118,8 +118,11 @@ public sealed class GraphQLProperties
         /// <summary>The locale read in (null for the site's default).</summary>
         public string? Locale { get; init; }
 
+        /// <summary>Entries skipped before the page (listings and entries only).</summary>
+        public int Offset { get; init; }
+
         public override string ToString() =>
-            $"{Kind} {Site} {Type ?? string.Join("+", Types)} locale={Locale} by={By} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} target={Target} preview={Preview} stega={Stega} " +
+            $"{Kind} {Site} {Type ?? string.Join("+", Types)} locale={Locale} by={By} where={Where?.ToJsonString()} sort={string.Join(",", Sort)} first={First} offset={Offset} target={Target} preview={Preview} stega={Stega} " +
             string.Join(" ", PerType.Select(p => $"{p.Type}{{{Describe(p.Fields)}}}"));
 
         private static string Describe(IEnumerable<Sel> sels) => string.Join(",", sels.Select(s => s switch
@@ -138,6 +141,8 @@ public sealed class GraphQLProperties
         (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["featured"] = new JsonObject { ["eq"] = b } })),
         (1, Gen.OneOfConst("draft", "inReview", "published").Array[1, 2].Select(s => (JsonObject?)new JsonObject { ["status"] = new JsonObject { ["in"] = new JsonArray([.. s.Distinct().Select(v => (JsonNode)v)]) } })),
         (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["summary"] = new JsonObject { ["exists"] = b } })),
+        (1, Gen.OneOfConst("summary 1", "UMMaRy 2", "missing").Select(t => (JsonObject?)new JsonObject { ["summary"] = new JsonObject { ["containsText"] = t } })),
+        (1, Gen.OneOfConst("summary", "SUMMARY", "Sum").Select(t => (JsonObject?)new JsonObject { ["summary"] = new JsonObject { ["startsWith"] = t } })),
         (1, Gen.OneOfConst("red", "green", "blue").Select(k => (JsonObject?)new JsonObject { ["keywords"] = new JsonObject { ["contains"] = new JsonArray(k) } })),
         // Several keys, in a field and across fields: REST's where carries them in the other order (Reversed; GraphQL coerces
         // variables in the input type's order), and the
@@ -171,17 +176,19 @@ public sealed class GraphQLProperties
     private static Gen<string[]> SortOf(params string[] keys) =>
         Gen.Int[0, 2].SelectMany(count => Gen.Shuffle(keys, count)).SelectMany(picked => Gen.Bool.Array[picked.Length].Select(desc => picked.Select((k, i) => desc[i] ? "-" + k : k).ToArray()));
 
+    private static readonly Gen<int> Offset = Gen.Frequency((2, Gen.Const(0)), (5, Gen.Int[1, 12]));
+
     private static Gen<Spec> Specs(Content content) => Gen.Frequency(
         (3, Counts(content)),
-        (3, Gen.Select(LandingFields(), LandingWhere, SortOf("readingMinutes", "title", "summary", "eventStart", "status"), Gen.Int[1, 4], Gen.Bool,
-            (fields, where, sort, first, preview) => new Spec("listing", "main", "landingPage", [], [("landingPage", fields)], where, sort, first, 0, preview))),
-        (3, Gen.Select(ArticleFields(0), ArticleWhere(content), SortOf("publishedOn", "title"), Gen.Int[1, 4], Gen.Bool, Gen.OneOfConst<string?>(null, "nb"),
-            (fields, where, sort, first, preview, locale) => new Spec("listing", "docs", "article", [], [("article", fields)], where, sort, first, 0, preview) { Locale = locale })),
-        (2, Gen.Select(CategoryFields(), SortOf("title", "createdAt"), Gen.Int[1, 3], Gen.Bool,
-            (fields, sort, first, preview) => new Spec("listing", "main", "category", [], [("category", fields)], null, sort, first, 0, preview))),
-        (2, Gen.Select(Gen.Shuffle(new[] { "landingPage", "author", "tag" }, 2), Gen.Int[2, 6], Gen.Bool, (types, first, preview) => (types, first, preview))
+        (3, Gen.Select(LandingFields(), LandingWhere, SortOf("readingMinutes", "title", "summary", "eventStart", "status"), Gen.Int[1, 4], Offset, Gen.Bool,
+            (fields, where, sort, first, offset, preview) => new Spec("listing", "main", "landingPage", [], [("landingPage", fields)], where, sort, first, 0, preview) { Offset = offset })),
+        (3, Gen.Select(ArticleFields(0), ArticleWhere(content), SortOf("publishedOn", "title"), Gen.Int[1, 4], Offset, Gen.Bool, Gen.OneOfConst<string?>(null, "nb"),
+            (fields, where, sort, first, offset, preview, locale) => new Spec("listing", "docs", "article", [], [("article", fields)], where, sort, first, 0, preview) { Locale = locale, Offset = offset })),
+        (2, Gen.Select(CategoryFields(), SortOf("title", "createdAt"), Gen.Int[1, 3], Offset, Gen.Bool,
+            (fields, sort, first, offset, preview) => new Spec("listing", "main", "category", [], [("category", fields)], null, sort, first, 0, preview) { Offset = offset })),
+        (2, Gen.Select(Gen.Shuffle(new[] { "landingPage", "author", "tag" }, 2), Gen.Int[2, 6], Offset, Gen.Bool, (types, first, offset, preview) => (types, first, offset, preview))
             .SelectMany(t => Gen.Select(FieldsOf(t.types[0]), FieldsOf(t.types[1]), SortOf("title", "createdAt"),
-                (a, b, sort) => new Spec("entries", "main", null, t.types, [(t.types[0], a), (t.types[1], b)], null, sort, t.first, 0, t.preview)))),
+                (a, b, sort) => new Spec("entries", "main", null, t.types, [(t.types[0], a), (t.types[1], b)], null, sort, t.first, 0, t.preview) { Offset = t.offset }))),
         // The tree: every page's entry, depth and hasChildren, down to the depth asked for (the page size in Target).
         (1, Gen.Select(LandingFields(), Gen.Int[0, 2], Gen.Int[1, 4], Gen.Bool,
             (fields, depth, size, preview) => new Spec("tree", "main", null, [], [("landingPage", fields)], null, [], depth, size, preview))),
@@ -583,8 +590,13 @@ public sealed class GraphQLProperties
             case "listing":
             {
                 var fields = spec.PerType[0].Fields;
-                query = new JsonObject { ["site"] = spec.Site, ["type"] = spec.Type, ["select"] = Rest(fields), ["limit"] = spec.First };
+                query = new JsonObject { ["site"] = spec.Site, ["type"] = spec.Type, ["select"] = Rest(fields), ["limit"] = spec.First, ["count"] = "exact" };
                 var arguments = new List<string> { $"site: \"{spec.Site}\"", $"first: {spec.First}" };
+                if (spec.Offset > 0)
+                {
+                    query["offset"] = spec.Offset;
+                    arguments.Add($"offset: {spec.Offset}");
+                }
                 if (spec.Locale is not null)
                 {
                     query["locale"] = spec.Locale;
@@ -612,15 +624,20 @@ public sealed class GraphQLProperties
                 {
                     arguments.Add("where: $w");
                 }
-                document = $"query Q{where} {{ r: {listing}({string.Join(", ", arguments)}) {{ nodes {{ id {GraphQL(fields)} }} pageInfo {{ endCursor hasNextPage }} }} }}";
+                document = $"query Q{where} {{ r: {listing}({string.Join(", ", arguments)}) {{ nodes {{ id {GraphQL(fields)} }} pageInfo {{ endCursor hasNextPage }} totalCount }} }}";
                 query = new JsonObject { ["q"] = new JsonObject { ["entries"] = query } };
                 break;
             }
             case "entries":
             {
                 var select = string.Join(",", spec.PerType.Select(p => $"...{p.Type}{{{Rest(p.Fields)}}}"));
-                var inner = new JsonObject { ["site"] = spec.Site, ["type"] = string.Join(",", spec.Types), ["select"] = select, ["limit"] = spec.First };
+                var inner = new JsonObject { ["site"] = spec.Site, ["type"] = string.Join(",", spec.Types), ["select"] = select, ["limit"] = spec.First, ["count"] = "exact" };
                 var arguments = new List<string> { $"site: \"{spec.Site}\"", $"types: [{string.Join(", ", spec.Types)}]", $"first: {spec.First}" };
+                if (spec.Offset > 0)
+                {
+                    inner["offset"] = spec.Offset;
+                    arguments.Add($"offset: {spec.Offset}");
+                }
                 if (spec.Locale is not null)
                 {
                     inner["locale"] = spec.Locale;
@@ -631,7 +648,7 @@ public sealed class GraphQLProperties
                     inner["sort"] = new JsonArray([.. spec.Sort.Select(s => (JsonNode)s)]);
                     arguments.Add($"sort: {GraphQLSort(spec.Sort)}");
                 }
-                document = $"{{ r: entries({string.Join(", ", arguments)}) {{ nodes {{ __typename id {string.Join(" ", spec.PerType.Select(p => $"... on {TypeNames[p.Type]} {{ {GraphQL(p.Fields)} }}"))} }} pageInfo {{ endCursor hasNextPage }} }} }}";
+                document = $"{{ r: entries({string.Join(", ", arguments)}) {{ nodes {{ __typename id {string.Join(" ", spec.PerType.Select(p => $"... on {TypeNames[p.Type]} {{ {GraphQL(p.Fields)} }}"))} }} pageInfo {{ endCursor hasNextPage }} totalCount }} }}";
                 query = new JsonObject { ["q"] = new JsonObject { ["entries"] = inner } };
                 break;
             }
@@ -717,6 +734,8 @@ public sealed class GraphQLProperties
         var restItems = new JsonArray([.. sub["items"]!.AsArray().Select(i => Entry(i, false, spec.PerType, known))]);
         var graphqlItems = new JsonArray([.. root!["nodes"]!.AsArray().Select(n => Entry(n, true, spec.PerType, known))]);
         Assert.Equal(root["pageInfo"]!["hasNextPage"]!.GetValue<bool>(), sub["next"] is not null);
+        Assert.Equal((long?)sub["total"], (long?)root["totalCount"]);
+        Assert.NotNull(sub["total"]);
         return (new Answer(restItems, (string?)sub["next"], restTags), new Answer(graphqlItems, (string?)root["pageInfo"]!["endCursor"], graphqlTags));
     }
 

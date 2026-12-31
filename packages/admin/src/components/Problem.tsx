@@ -1,5 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { describeProblem, type ProblemView } from "../api.js";
+import { mayRun, useAccess, useApp } from "../app.js";
 import { CyclePages } from "./CyclePages.js";
 import { useI18n } from "../i18n/i18n.js";
 import { Notice } from "./ui.js";
@@ -16,8 +19,25 @@ export function ProblemNotice({ error, problem, changeset, says = false, childre
       <p>{view.message}</p>
       <CyclePages pages={view.pages} changeset={changeset} />
       {view.hint ? <p className="notice-hint">{view.hint}</p> : null}
+      {view.reason === "schemaPending" ? <WaitingPlan /> : null}
       {children}
     </Notice>
+  );
+}
+
+/** The way to the schema plan that waits, for whoever may read it. */
+function WaitingPlan() {
+  const { t } = useI18n();
+  const { api } = useApp();
+  const access = useAccess();
+  const plan = useQuery({ queryKey: ["schema", "plan"], enabled: access.data !== undefined && mayRun(access.data, "schema.plan"), queryFn: () => api.call("schema.plan"), retry: false });
+  if (!plan.data?.planHash || plan.data.upToDate) return null;
+  return (
+    <p>
+      <Link to="/schema/plans/$hash" params={{ hash: plan.data.planHash }} className="text-link" data-testid="waiting-plan">
+        {t("reason.schemaPending.plan")}
+      </Link>
+    </p>
   );
 }
 

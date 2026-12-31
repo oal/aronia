@@ -195,13 +195,13 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
 
   // Back from the step-up page: approve once, only what this tab asked to approve, if the content is still that.
   useResume(resume, view !== undefined && !fetching, (nonce, user) => {
-    if (!view) return;
+    if (!view) return true;
     onResumed();
     const intent = takeIntent(user, id, nonce);
     if (intent === null) {
       // A link this tab never made, an old one or somebody else's: nothing is approved; the page is an ordinary review.
       setReviewedHash(view.contentHash);
-      return;
+      return false;
     }
     setComment(intent.comment);
     setReviewedHash(intent.contentHash);
@@ -218,6 +218,7 @@ export function useChangesetDecision({ id, view, fetching, resume, onResumed, ba
         pages: [],
       });
     }
+    return true;
   });
 
   const changedSince = reviewedHash !== null && view !== undefined && reviewedHash !== view.contentHash;

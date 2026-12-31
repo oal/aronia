@@ -98,8 +98,13 @@ internal static class DoctorCommand
         {
             var loaded = ManifestLoader.FromFile(manifestPath, context);
             add("manifest", "ok", $"{context.Display(manifestPath)} ({Short(loaded.Manifest.Hash)}).", null, null);
-            var target = config.CodegenOutput ?? context.ResolvePath(CodegenCommand.DefaultOutput);
             var expected = TypeScriptGenerator.Generate(loaded.Manifest);
+            var target = config.CodegenOutput ?? context.ResolvePath(CodegenCommand.DefaultOutput);
+            if (config.CodegenOutput is null && !File.Exists(target))
+            {
+                add("codegen", "ok", $"The project has no codegen: aronia.json names no codegen.output and there is no {context.Display(target)}.", null, null);
+                return;
+            }
             var current = File.Exists(target) ? File.ReadAllText(target).Replace("\r\n", "\n", StringComparison.Ordinal) : null;
             if (current == expected.Replace("\r\n", "\n", StringComparison.Ordinal))
             {

@@ -424,9 +424,54 @@ async function preview() {
     await ready();
     expect((await textOf(region)).endsWith(text.trim()), `rendered again, the page reads ${await textOf(region)}`);
   };
-  await inPlace(h1, ' (on the page)', 'Enter', async () => (await draft()).heading);
+  // A reload under way when the heading is edited is stopped, and runs after the edit: the frame's document response is
+  // held until two characters are typed (#999).
+  let releaseDocument;
+  const documentHeld = new Promise((resolve) => (releaseDocument = resolve));
+  let heldDocument = null;
+  let documentDone = false;
+  const documentRoute = (url) => url.pathname === path;
+  const holdDocument = async (route) => {
+    const request = route.request();
+    if (documentDone || heldDocument !== null || request.frame() === page.mainFrame() || !request.isNavigationRequest()) {
+      await route.continue().catch(() => {});
+      return;
+    }
+    heldDocument = route;
+    releaseDocument(route);
+  };
+  await page.route(documentRoute, holdDocument);
+  // A change in another field of the draft starts a reload; the heading stays as the page shows it.
+  await author('PATCH', `entries/${entry}`, { locale: 'en', set: { kind: 'story' } });
+  const held = await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('the preview frame made no document request to hold')), 30_000);
+    documentHeld.then((route) => {
+      clearTimeout(timer);
+      resolve(route);
+    });
+  });
+  await h1.dblclick();
+  await site.locator('[data-aronia-editing]').waitFor({ timeout: 10_000 });
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type(' (', { delay: 30 });
+  documentDone = true;
+  await held.continue().catch(() => {});
+  await page.unroute(documentRoute, holdDocument);
+  await page.waitForTimeout(500);
+  await page.keyboard.type('on the page)', { delay: 30 });
+  await page.keyboard.press('Enter');
+  const raceHeading = `${typed} (on the page)`;
+  await until(async () => `the heading edit during a reload didn't reach the draft: ${JSON.stringify((await draft()).heading)}`, async () => (await draft()).heading === raceHeading);
+  await until(async () => `the heading edit during a reload didn't stay on the page: ${await textOf(h1)}`, async () => (await textOf(h1)) === raceHeading && (await site.locator('[data-aronia-editing]').count()) === 0);
+  await saved();
+  await page.waitForTimeout(1000);
+  await ready();
+  expect((await textOf(h1)) === raceHeading, `rendered again, the page reads ${await textOf(h1)}`);
+  // The kind changed to start the reload is put back, as the publish below expects it.
+  await author('PATCH', `entries/${entry}`, { locale: 'en', set: { kind: 'opinion' } });
+  await until(async () => `the page didn't show the kind put back: ${await textOf(eyebrow)}`, async () => (await textOf(eyebrow)) === 'Opinion');
   await inPlace(site.locator('section.hero h2').first(), ' now', 'Enter', async () => (await draft()).sections.find((s) => s.type === 'hero').fields.headline);
-  ok('editing in place, the heading and a listed component\'s headline');
+  ok('editing in place, the heading (while a reload was under way) and a listed component\'s headline');
   // A click puts the caret where it was made, and a double-click selects the word, also when the typing starts at once.
   await page.getByTestId('editor-drawer-close').click();
   const paragraph = site.locator('.body p').first();

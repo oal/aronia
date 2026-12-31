@@ -11,7 +11,7 @@ using Aronia.Storage;
 namespace Aronia.Operations.Entries;
 
 [Operation("drafts.list", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "List an entry's drafts in every layer: the shared draft and each open changeset's, per part, with the changed fields, conflicts, revision, and who last wrote it and when.")]
+    Summary = "List an entry's drafts in every layer: the shared draft and each open changeset's, per part, with the changed fields, conflicts, revision, and who last wrote it and when, and the changes unfinished changesets record without a draft (unpublish, delete, move, restore, visibility, publishUntil).")]
 [HttpEndpoint("GET", "entries/{entry}/drafts")]
 [OperationExample("Where an entry is being changed", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
 [OperationReasons(NotFoundReason.Entry)]
@@ -21,8 +21,18 @@ public sealed record ListDrafts : IOperation<DraftList>
     public required EntryRef Entry { get; init; }
 }
 
-/// <summary>An entry's drafts, the shared draft's parts first, then each changeset's (most recently written first).</summary>
-public sealed record DraftList(Guid Entry, IReadOnlyList<DraftView> Items);
+/// <summary>
+/// An entry's drafts, the shared draft's parts first, then each changeset's (most recently written first), and the
+/// changes unfinished changesets record without a draft.
+/// </summary>
+public sealed record DraftList(Guid Entry, IReadOnlyList<DraftView> Items, IReadOnlyList<LayerChange> Changes);
+
+/// <summary>
+/// A change an unfinished changeset records about an entry without a draft of it: the changeset, the part
+/// (<see cref="Locale"/> null for the whole entry) and the kind (<c>move</c>, <c>unpublish</c>, <c>delete</c>,
+/// <c>restore</c>, <c>visibility</c> or <c>publishUntil</c>).
+/// </summary>
+public sealed record LayerChange(DraftLayer Changeset, string? Locale, string Kind);
 
 /// <summary>
 /// One part's draft in a layer: <see cref="Changeset"/> null for the shared draft (else the changeset, with its title,
@@ -46,26 +56,39 @@ internal sealed class ListDraftsHandler : IOperationHandler<ListDrafts, DraftLis
     {
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
         var drafts = await ctx.Content.GetDraftsAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        var changes = (await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false))
+            .Where(c => c.Kind != ChangeKinds.Create)
+            .ToList();
+        var ids = drafts.Select(d => d.ChangesetId).OfType<Guid>().Concat(changes.Select(c => c.ChangesetId)).Distinct().ToList();
         var changesets = new Dictionary<Guid, ChangesetRow>();
-        foreach (var id in drafts.Select(d => d.ChangesetId).OfType<Guid>().Distinct())
+        foreach (var (id, row) in await ctx.Content.GetChangesetsAsync(ids, ct).ConfigureAwait(false))
         {
-            if (await ctx.Content.GetChangesetAsync(id, ct).ConfigureAwait(false) is { } row && row.State is not (ChangesetStates.Published or ChangesetStates.Abandoned))
+            if (row.State is not (ChangesetStates.Published or ChangesetStates.Abandoned))
             {
                 changesets[id] = row;
             }
         }
         var kept = drafts.Where(d => d.ChangesetId is null || changesets.ContainsKey(d.ChangesetId.Value)).ToList();
+        var keptChanges = changes.Where(c => changesets.ContainsKey(c.ChangesetId)).ToList();
         var names = await ActorNames.LoadAsync(ctx, kept.Select(d => d.UpdatedBy.Id).Concat(changesets.Values.Select(c => c.Owner.Id)), ct).ConfigureAwait(false);
+        DraftLayer Layer(Guid id) => new(id, changesets[id].Title, changesets[id].Kind, changesets[id].State, names.View(changesets[id].Owner));
         var items = kept
             .OrderBy(d => d.ChangesetId is not null)
             .ThenByDescending(d => d.ChangesetId is { } c ? changesets[c].UpdatedAt : d.UpdatedAt)
             .ThenBy(d => d.ChangesetId)
             .ThenBy(d => d.Locale, StringComparer.Ordinal)
             .Select(d => new DraftView(
-                d.ChangesetId is { } c ? new DraftLayer(c, changesets[c].Title, changesets[c].Kind, changesets[c].State, names.View(changesets[c].Owner)) : null,
+                d.ChangesetId is { } c ? Layer(c) : null,
                 d.Locale.Length == 0 ? null : d.Locale, d.Revision, d.ChangedFields, d.Conflicts.Count, names.View(d.UpdatedBy), d.UpdatedAt))
             .ToList();
-        return new DraftList(loaded.Entry.Id, items);
+        var listed = keptChanges
+            .OrderByDescending(c => changesets[c.ChangesetId].UpdatedAt)
+            .ThenBy(c => c.ChangesetId)
+            .ThenBy(c => c.Kind, StringComparer.Ordinal)
+            .ThenBy(c => c.Locale, StringComparer.Ordinal)
+            .Select(c => new LayerChange(Layer(c.ChangesetId), c.Locale, c.Kind))
+            .ToList();
+        return new DraftList(loaded.Entry.Id, items, listed);
     }
 }
 

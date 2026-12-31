@@ -562,7 +562,7 @@ public static class RichTextValidator
             var id = obj["ref"] switch
             {
                 JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
-                JsonObject r when r["id"] is JsonValue v && v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
+                JsonObject r => ReferenceRules.Id(r),
                 _ => null,
             };
             if (id is null || !Guid.TryParse(id, out var target))
@@ -572,9 +572,9 @@ public static class RichTextValidator
             NormalizeLinkText(fieldKey, path, obj, "anchor", '#');
             NormalizeLinkText(fieldKey, path, obj, "query", '?');
             var normalized = new JsonObject { ["id"] = target.ToString() };
-            if (obj["ref"] is JsonObject given && given["type"] is JsonValue type && type.GetValueKind() == JsonValueKind.String)
+            if (obj["ref"] is JsonObject given && ReferenceRules.Type(given) is { } type)
             {
-                normalized["type"] = type.GetValue<string>();
+                normalized["type"] = type;
             }
             obj["ref"] = normalized;
             internalLink?.Invoke(normalized, path.With("/ref"));

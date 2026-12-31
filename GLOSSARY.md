@@ -141,6 +141,7 @@ _Avoid_: Working copy, pending draft, work version
 
 **Shared draft**:
 The one draft of a part that everyone edits by default, outside any changeset.
+The admin's texts say **draft** (Norwegian: utkast).
 _Avoid_: Common draft, latest version, personal draft
 
 **Edit lease**:
@@ -176,6 +177,7 @@ _Avoid_: Shared field, invariant part (for an item field)
 **Changeset**:
 A named set of forked drafts and structural changes, previewed and validated as a whole and published atomically,
 now or at a scheduled time.
+The admin's texts say **request** (Norwegian: forespørsel).
 _Avoid_: Project, release, batch, branch, workspace
 
 **Change**:
@@ -406,8 +408,9 @@ preview, so the page's text maps back to its field without `editable()` attribut
 _Avoid_: Watermark, steganography (for the feature), source map
 
 **Search document**:
-The full-text form of one published document (its title and `[Searchable]` fields, weighted, in its locale's
-text-search configuration), kept by the search indexer from the event log.
+The full-text form of one published document (its title, its `[Searchable]` fields and the titles of the entries its
+`[Searchable]` references lead to, weighted, in its locale's text-search configuration), kept by the search indexer
+from the event log.
 _Avoid_: Search index entry, FTS row
 
 **Preset**:

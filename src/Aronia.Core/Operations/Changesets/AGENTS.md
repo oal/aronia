@@ -19,4 +19,4 @@
   changing as a side effect (a rebase, a schema rewrite) calls `ctx.RecordContentChange`, so `FlushWritesAsync` drops
   its approval without making anyone an author; run chunks pass their input to `RunInTransactionAsync`, which
   authorizes it again.
-- A scheduled changeset is validated at its `publishAt`; an open or failed one at now. Its `publishUntil` changes set or clear end times only on parts live after it publishes, and a change due at a part's old end time is the later will (03, publish until).
+- A scheduled changeset is validated at its `publishAt`; an open or failed one at now. Its `publishUntil` changes set or clear end times on parts it doesn't unpublish when any part of the entry is live after it publishes, and a change due at a part's old end time is the later will (03, publish until).

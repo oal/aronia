@@ -10,6 +10,7 @@ import {
   readSlotState,
   installSlotTransport,
   PREVIEW_COOKIE,
+  holdRefreshes,
   previewSessionOf,
   previewSessionOfRequest,
   previewTokenOfRequest,
@@ -288,5 +289,225 @@ describe("two frames of one site in one tab (M24)", () => {
     const live = startPreviewBridge({ refresh: () => {}, document, EventSource: Counting as unknown as typeof EventSource });
     expect(opened).toBe(1);
     live();
+  });
+});
+
+describe("a preview reload under way when an edit starts", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  const fakeSource = () => {
+    const listeners = new Map<string, () => void>();
+    class FakeSource {
+      addEventListener(name: string, listener: () => void) {
+        listeners.set(name, listener);
+      }
+      close() {}
+    }
+    return { listeners, FakeSource: FakeSource as unknown as typeof EventSource };
+  };
+
+  const reloadingFrame = () => {
+    const w = new Window({ url: `${ORIGIN}/en` });
+    w.sessionStorage.setItem("aronia:preview", JSON.stringify({ slot: "SlotA1234", secure: false }));
+    const stops = vi.fn();
+    (w as unknown as { stop: () => void }).stop = stops;
+    const replaced: string[] = [];
+    const replace = vi.spyOn(w.location, "replace").mockImplementation((url: string | URL) => void replaced.push(String(url)));
+    return { w, doc: w.document as unknown as Document, stops, replaced, replace };
+  };
+
+  it("is stopped once by an edit, and the reload runs again after it", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replaced } = reloadingFrame();
+    const { listeners, FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+        reloadPreview(doc);
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    // A change starts the refresh's reload before the person begins editing.
+    listeners.get("change")!();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(refreshes).toBe(1);
+    expect(replaced).toHaveLength(1);
+    // The edit starts while that reload is under way: it is stopped once, however many holds begin.
+    const release = holdRefreshes(doc);
+    expect(stops).toHaveBeenCalledTimes(1);
+    const releaseAgain = holdRefreshes(doc);
+    expect(stops).toHaveBeenCalledTimes(1);
+    releaseAgain();
+    expect(refreshes).toBe(1);
+    // The reload follows the edit, once.
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(2);
+    expect(replaced).toHaveLength(2);
+    stop();
+    await w.happyDOM.close();
+  });
+
+  it("keeps the reload marker when beforeunload doesn't cancel, so an edit still stops the reload", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replaced } = reloadingFrame();
+    const { FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+        reloadPreview(doc);
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    reloadPreview(doc);
+    expect(replaced).toHaveLength(1);
+    // The browser fires beforeunload as the navigation starts, before the new document's response arrives: the old
+    // page is still interactive and an edit starting now still has a reload to stop.
+    w.dispatchEvent(new w.Event("beforeunload", { cancelable: true }));
+    await Promise.resolve();
+    const release = holdRefreshes(doc);
+    expect(stops).toHaveBeenCalledTimes(1);
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(1);
+    expect(replaced).toHaveLength(2);
+    stop();
+    await w.happyDOM.close();
+  });
+
+  it("keeps the reload marker for a plain Event whose boolean returnValue is true, as Chromium's Event is", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replaced } = reloadingFrame();
+    const { FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+        reloadPreview(doc);
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    reloadPreview(doc);
+    expect(replaced).toHaveLength(1);
+    // A plain Event's returnValue is true when it wasn't cancelled; only a cancelled beforeunload means the page stays.
+    const event = new w.Event("beforeunload");
+    (event as { returnValue?: unknown }).returnValue = true;
+    w.dispatchEvent(event);
+    await Promise.resolve();
+    const release = holdRefreshes(doc);
+    expect(stops).toHaveBeenCalledTimes(1);
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(1);
+    expect(replaced).toHaveLength(2);
+    stop();
+    await w.happyDOM.close();
+  });
+
+  it("clears a reload marker when beforeunload cancels the navigation", async () => {
+    const cases: { name: string; early: boolean; cancel: (event: { readonly defaultPrevented: boolean; preventDefault(): void; returnValue?: unknown }) => void }[] = [
+      { name: "preventDefault, before the bridge's listener", early: true, cancel: (event) => event.preventDefault() },
+      { name: "preventDefault, after the bridge's listener", early: false, cancel: (event) => event.preventDefault() },
+      { name: "returnValue", early: true, cancel: (event) => void (event.returnValue = "stay") },
+    ];
+    for (const { name, early, cancel } of cases) {
+      vi.useFakeTimers();
+      const { w, doc, stops, replaced } = reloadingFrame();
+      const { FakeSource } = fakeSource();
+      let refreshes = 0;
+      const stop = startPreviewBridge({
+        refresh: () => {
+          refreshes++;
+        },
+        debounceMs: 0,
+        document: doc,
+        EventSource: FakeSource,
+      });
+      const listen = () => w.addEventListener("beforeunload", (event) => cancel(event));
+      if (early) listen();
+      reloadPreview(doc);
+      expect(replaced, name).toHaveLength(1);
+      if (!early) listen();
+      // A handler cancelled the navigation: the page stays, so a later edit must not stop a reload that isn't there or
+      // schedule a spurious refresh.
+      w.dispatchEvent(new w.Event("beforeunload", { cancelable: true }));
+      await Promise.resolve();
+      const release = holdRefreshes(doc);
+      expect(stops, name).not.toHaveBeenCalled();
+      release();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(refreshes, name).toBe(0);
+      // A reload that does start is still stopped by an edit.
+      reloadPreview(doc);
+      const releaseLater = holdRefreshes(doc);
+      expect(stops, name).toHaveBeenCalledTimes(1);
+      releaseLater();
+      stop();
+      await w.happyDOM.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears a reload marker when the navigation fails to start", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replace } = reloadingFrame();
+    const { FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    const failure = new Error("no navigation");
+    replace.mockImplementationOnce(() => {
+      throw failure;
+    });
+    expect(() => reloadPreview(doc)).toThrow(failure);
+    const release = holdRefreshes(doc);
+    expect(stops).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(0);
+    stop();
+    await w.happyDOM.close();
+  });
+
+  it("an expired token's reload is never stopped by an edit", async () => {
+    vi.useFakeTimers();
+    const { w, doc, stops, replaced } = reloadingFrame();
+    const { listeners, FakeSource } = fakeSource();
+    let refreshes = 0;
+    const stop = startPreviewBridge({
+      refresh: () => {
+        refreshes++;
+      },
+      debounceMs: 0,
+      document: doc,
+      EventSource: FakeSource,
+    });
+    listeners.get("expired")!();
+    expect(replaced).toHaveLength(1);
+    const release = holdRefreshes(doc);
+    expect(stops).not.toHaveBeenCalled();
+    release();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(refreshes).toBe(0);
+    expect(replaced).toHaveLength(1);
+    stop();
+    await w.happyDOM.close();
   });
 });

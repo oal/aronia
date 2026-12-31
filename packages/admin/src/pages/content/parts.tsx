@@ -1,9 +1,11 @@
-// Small pieces the tree and the type lists share: each locale's status in a few letters, and who has a form open.
+// Small pieces the tree and the lists share: each locale's status in a few letters, who has a form open, and New in the bar.
+import type { Ref } from "react";
 import { throughAgent, useAdminClient, useIsMe } from "../../app.js";
 import { initials } from "../../components/PersonMenu.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 import { actorName, actorWithClient } from "../../model/review.js";
+import { BarAction } from "../../components/DocumentPage.js";
 import { Icon } from "../../components/icons.js";
 
 type Status = "unpublished" | "published" | "changed";
@@ -89,4 +91,10 @@ export function asNoun(label: string): string {
   const [first, second] = [...label];
   if (first === undefined || second === undefined || second.toLowerCase() !== second || second.toUpperCase() === second) return label;
   return first.toLowerCase() + label.slice(first.length);
+}
+
+/** A list's main action in the bar: New article; a phone's bar says New. */
+export function NewInBar({ ref, label, onPress, isDisabled }: { ref?: Ref<HTMLButtonElement>; label: string; onPress: () => void; isDisabled?: boolean }) {
+  const { t } = useI18n();
+  return <BarAction {...(ref ? { ref } : {})} icon="plus" label={label} short={t("content.list.new")} onPress={onPress} isDisabled={isDisabled ?? false} testId="bar-new" />;
 }

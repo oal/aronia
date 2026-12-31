@@ -1688,6 +1688,18 @@ describe("saving under concurrent edits (property)", () => {
     ]);
   });
 
+  it("keeps a list's order when an item is moved in a component Undo put back, and its removal meets someone else's change (#937)", async () => {
+    const ok: Command = { c: "answer", how: "ok" };
+    const move: Command = { c: "move", list: 0, pick: 3, to: 0 };
+    const open: Command[] = [{ c: "fieldOpen", pick: 28, widen: false }, { c: "kari", what: 5, pick: 0, value: "K1", here: true }, { c: "saved" }];
+    // The shrunk program from the issue.
+    await run([{ c: "fieldClose" }, ...open, { c: "kari", what: 0, pick: 0, value: "K1", here: true }, { c: "type", pick: 0, value: "A" }, { c: "box", value: "A" }, { c: "send" }, { c: "fieldUndo" }, move]);
+    // With the title typed and saved before Kari's write, ending in a save.
+    await run([...open, { c: "type", pick: 0, value: "A" }, { c: "saved" }, { c: "kari", what: 0, pick: 0, value: "K1", here: true }, { c: "box", value: "A" }, { c: "send" }, { c: "fieldUndo" }, move, { c: "saved" }]);
+    // A closed changeset instead of a conflict: the removal is refused.
+    await run([...open, { c: "box", value: "A" }, { c: "close", closed: true }, { c: "send" }, { c: "fieldUndo" }, move, ok, ok, { c: "close", closed: false }, { c: "saved" }]);
+  });
+
   it("doesn't write a refused text back when Undo leaves a component the person chose for someone else's change in it", async () => {
     const box: Command = { c: "box", value: "A" };
     const bad: Command = { c: "type", pick: 0, value: "BAD" };
@@ -1814,7 +1826,7 @@ async function writeTogether(commands: readonly TextCommand[]): Promise<{ joined
   const api = {
     call: (operation: string, input: { [key: string]: JsonValue }, options?: { idempotencyKey?: string }) => {
       if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
-      if (operation === "drafts.list") return Promise.resolve({ entry: "e1", items: [] });
+      if (operation === "drafts.list") return Promise.resolve({ entry: "e1", items: [], changes: [] });
       if (operation === "drafts.checkpoint") return Promise.resolve({ versions: [], dryRun: false });
       return new Promise((resolve, reject) => queue.push({ operation, input, key: options?.idempotencyKey ?? null, batch: [], resolve, reject }));
     },

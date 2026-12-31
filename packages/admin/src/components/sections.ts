@@ -21,8 +21,8 @@ export interface Section {
 }
 
 /**
- * The admin's sections; People only for those who manage users, System for those who hold webhooks.manage, jobs.run or
- * handlers.manage, Statistics and Forms on a host with their package (`shows`, a hint from access.mine).
+ * The admin's sections; People only for those who manage users, System for those who hold webhooks.manage, jobs.run,
+ * handlers.manage or audit.read, Statistics and Forms on a host with their package (`shows`, a hint from access.mine).
  */
 export const SECTIONS: readonly Section[] = [
   { to: "/content", label: "nav.content", icon: "content", exact: false, place: "site" },

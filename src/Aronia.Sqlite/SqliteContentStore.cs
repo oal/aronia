@@ -947,6 +947,11 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     private static ChangeRow MapChange(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetText(2), r.GetString(3), r.GetObject(4), r.GetTime(5), r.GetActor(6));
 
+    public async ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? []
+            : await ListAsync($"SELECT {ChangeColumns} FROM changes WHERE changeset_id = $1 AND entry_id IN (SELECT value FROM json_each($2)) ORDER BY entry_id, kind, locale NULLS FIRST",
+                MapChange, ct, Sql.Uuid(changesetId), Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, CancellationToken ct) =>
         await ListAsync($"SELECT {ChangeColumns} FROM changes WHERE changeset_id = $1 ORDER BY entry_id, kind, locale NULLS FIRST",
             MapChange, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);

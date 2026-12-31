@@ -7,9 +7,10 @@ import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import type { Answer, Call, Handler, Json } from "../testing/fakeHost.js";
 import type { FormsOptions } from "../testing/formsFixtures.js";
-import { accessOf } from "../testing/fakeHost.js";
+import { accessOf, hasWords } from "../testing/fakeHost.js";
 import {
   ago,
+  approvers,
   assetHost,
   assetIds,
   assetRows,
@@ -220,6 +221,7 @@ function changesetPages(shared: { find: (entry: string) => ListedRow | undefined
       approvalPath: `/admin/changesets/${id}`,
       history,
       authors: [{ ...author, agent: false, firstAt: ago(0) }],
+      ...(state === "open" || state === "in_review" ? { approvers } : {}),
     };
   };
 
@@ -590,7 +592,7 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
     if (rest === "leases") return { status: 200, body: { entry: id, locale, changeset: layer, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest === "leases/release") return { status: 200, body: { released: true } };
     if (rest === "events") return { status: 200, body: { items: [], next: null } };
-    if (rest === "drafts") return { status: 200, body: { entry: id, items: [] } };
+    if (rest === "drafts") return { status: 200, body: { entry: id, items: [], changes: [] } };
     if (rest === "references") return { status: 200, body: { items: [], next: null } };
     if (rest === "versions" && reads) {
       return {
@@ -637,7 +639,7 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
 
 /**
  * One host over every fixture: each call goes to the host that owns its path; access is all of theirs. The scenes'
- * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, deciding a changeset) and
+ * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, events, deciding a changeset) and
  * are gone on the next load: every section answers from memory, as a real admin would.
  */
 export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
@@ -1038,7 +1040,7 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
     if (path.startsWith("/passkeys") || path.startsWith("/connections")) return settingsStateHost(call);
     if (path.startsWith("/statistics/")) return statistics(call);
     if (path === "/forms" || path.startsWith("/forms/")) return forms(call);
-    if (/^\/(webhooks|jobs|handlers|events\/types)/.test(path)) return system(call);
+    if (/^\/(webhooks|jobs|handlers|events)(\/|$)/.test(path)) return system(call);
     if (path.startsWith("/redirects")) return redirectStore.handler(call);
     if (path === "/entries" && call.method === "POST") {
       const made = createEntry(call);
@@ -1074,7 +1076,7 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
       const prefix = mediaType !== null && mediaType.endsWith("/*") ? mediaType.slice(0, -1) : mediaType;
       const items = [...directory.values()]
         .filter((row) => (row.type === "image" || row.type === "document") && (types.length === 0 || types.includes(row.type)))
-        .filter((row) => q.length === 0 || (row.title ?? "").toLowerCase().includes(q))
+        .filter((row) => hasWords(row.title, q))
         .filter((row) => {
           if (status === null) return true;
           if (status === "draft") return row.status === "unpublished";
@@ -1110,7 +1112,7 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
         .map((cid) => directory.get(cid))
         .filter((row): row is ListedRow => row !== undefined && !(row.type === "image" || row.type === "document"))
         .filter((row) => types.length === 0 || types.includes(row.type))
-        .filter((row) => q.length === 0 || (row.title ?? "").toLowerCase().includes(q))
+        .filter((row) => hasWords(row.title, q))
         .map((row) => ({
           id: row.id,
           type: row.type,

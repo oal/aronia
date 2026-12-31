@@ -1,6 +1,7 @@
 export {
   createClient,
   createTagCollector,
+  forgetReads,
   buildRequest,
   buildUrl,
   toBatchEntry,

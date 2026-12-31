@@ -130,7 +130,7 @@ The catalog today:
 |---|---|---|
 | `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (`sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
-| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (title text, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`, [below](#finding-entries)). `sort`, `status`, `editedBy`, `mediaType`, and `locale` as a filter; `publishUntilFailed` ([below](#finding-entries)) |
+| `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (words, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`; also `parent`, `sort`, `status`, `editedBy`, `mediaType`, `publishUntilFailed`, [below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
@@ -185,7 +185,8 @@ The catalog today:
 M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the slug are left empty in the copy, each named in a `uniqueCleared` warning: a unique value identifies one entry, so the copy's would be refused when it publishes, and a made-up variant (a suffixed code, email or ISBN) could publish unnoticed as wrong data or break the field's pattern, while empty is valid in a draft and never a duplicate; retired fields aren't copied, being read-only) |
 | `entries.diff` | Read | `GET /entries/{entry}/diff` (`from` and `to`, each a version id, `draft` or `published`, by default `published` to `draft`; since M24-B2 either may be `none`, nothing: from `none` every field the other side has is new; `changeset` (whose draft `draft` means), `locale`; per part, field by field as `changesets.diff` reports changes; two versions of different parts are `usage`/`badInput`) |
 | `entries.events` | Read | `GET /entries/{entry}/events` (`limit` 1–100, default 20, `cursor`; newest first, with each actor's display name; content events for anyone who reads content, the rest of what the log has about the entry with `audit.read` or to the actor who did it; events of changesets the actor doesn't see are left out before paging, [09](09-security.md#changesets-and-sites)) |
-| `drafts.list` | Read | `GET /entries/{entry}/drafts` (the shared draft's parts, then each open changeset's, most recently written first: changed fields, conflicts, revision, who wrote it last and when, and the changeset's title, kind, state and owner) |
+| `events.list` | Read | `GET /events` (`type` an exact name, `prefix.*` or `*`; `actor` an id or `me`; `client`; `entry`; `changeset`; `since`; `limit` 1–100, default 20; `cursor`; newest first, with actor names and payloads; `audit.read` and the `admin` scope; limited readers get unseen changesets and other sites' entries left out in SQL before paging, [09](09-security.md#audit)) |
+| `drafts.list` | Read | `GET /entries/{entry}/drafts` (the shared draft's parts, then each open changeset's, most recently written first: changed fields, conflicts, revision, who wrote it last and when, and the changeset's title, kind, state and owner; `changes`: what unfinished changesets record without a draft, each with `changeset`, `locale` (null for the whole entry) and `kind` (`move`, `unpublish`, `delete`, `restore`, `visibility`, `publishUntil`; not `create`), the most recently written changeset first, then changeset id, kind and locale) |
 | `drafts.discard` | Write (destructive) | `POST /entries/{entry}/drafts/discard` (`changeset`, `target`, `locale` (`invariant` or a locale; every part with changes when left out); each part's draft becomes a checkpoint first (reason `discard`), so `entries.restoreVersion` brings it back; the shared draft goes back to what is published (an unpublished part keeps an empty draft); an entry the changeset created is `usage`/`badInput` (remove it with `changesets.removeEntry`); nothing to discard is `not_found`/`draft`; writes `entry.draftDiscarded`; an agent confirms the dry run) |
 | `drafts.lease` | Write | `POST /entries/{entry}/leases` (`locale`, `changeset`, `takeOver`; takes or renews the caller's edit lease on the variant (and the invariant part) in the layer, or answers who holds it (`held: false`, the holder's `lease`) instead of failing; `takeOver: true` takes it and writes `draft.leaseTakenOver`; `renewAfter` in seconds; the holder taken over from sees `takenOver: true` on its next call; `target` (`"shared"`), and without `changeset` or `target` the layer the caller's writes go to, an agent's per-client changeset for an agent; `target` pairs with `changeset` as a write's does, so `target: "changeset"` without `changeset` and `changeset` with `target: "shared"` are `usage`/`badInput` (`drafts.releaseLease` too); [13](13-admin.md#edit-leases)) |
 | `drafts.releaseLease` | Write | `POST /entries/{entry}/leases/release` (`locale`, `changeset`; `released` only for the caller's own live lease; someone else's is left alone) |
@@ -474,7 +475,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 
 ### Paging, selection, filtering
 
-- **Cursor paging** with keyset cursors (opaque, sealed). `limit` defaults to 50, with a maximum of 500.
+- **Paging** uses keyset cursors (opaque, sealed), or `offset` for numbered pages: how many entries to skip, with `limit`. Cursors suit "load more" and exports; `offset` with a total (`count=exact`, `totalCount`, `WithTotal`) suits "page 3 of 24". `offset` and `cursor` together are `usage`/`badInput`. Both order by the id last, so pages of an unchanged listing never overlap or leave a gap; entries can move between pages when content changes. `limit` defaults to 50, max 500.
 - **Selection** (`select`): a compact projection syntax that is the same in both APIs:
 
   ```
@@ -513,13 +514,11 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 - **Filtering** (`where`) uses bracket syntax that works with curl:
   `where[publishedOn][gte]=2027-01-01&where[author]=0195…&where[or][0][type]=article`.
   - Operators: `eq`, `ne`, `in`, `nin`, `gt`, `gte`, `lt`, `lte`, `exists`, `contains` (lists and references),
-    `startsWith`, `match` (full text).
+    `startsWith`, `containsText` (text and slugs), `match` (full text).
   - Allowed on system fields (`id`, `type`, `parent`, `ancestor`, `folder`, `publishedAt`, `updatedAt`, `locale`) and on
-    fields marked `[Filterable]`. A content field with a system field's name stands in for it: filtering by that name
-    needs the field to be `[Filterable]` in every queried type, and the refusal's hint leaves the shadowed system field
-    out.
-  - Filtering on anything else is a `usage` error naming the allowed fields. Silently ignoring unknown query
-    parameters hides typos.
+    `[Filterable]` fields; a content field named like a system field stands in for it and must be `[Filterable]` in
+    every queried type (the refusal's hint leaves the shadowed system field out).
+  - Anything else is a `usage` error naming the allowed fields; unknown query parameters are never ignored.
 - **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
   queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
   `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort and every
@@ -649,7 +648,7 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   by another that hasn't stored a result answers `conflict`/`concurrentChange` without acting and says the operation may
   already have acted outside Aronia; check there (for a webhook, at its receiver) before confirming again with a new dry
   run. A call whose own failure came after it may have sent says the message was sent or may have been in its answer.
-  Once the first stored its result, a repeat answers it with `repeated: true`.
+  Where the call that used the token named an entry by path or URL, the same call as it was sent is a repeat too, after the path is gone or leads to another page. An unused token goes by the entry the dry run showed.
   A second call with the token can check it before the first commits and then fail on what the first did, so a real call
   with a token that fails looks the token up once more, and answers as a repeat where another call has stored its result.
   The checks are a repeat's, and nothing is recorded for the failure then.
@@ -834,14 +833,12 @@ claimed with a lease (`FOR UPDATE SKIP LOCKED`), so a crashed worker's run conti
 lasts 30 s from the claim, each checkpoint and each heartbeat, which the worker sends a third of the way through it
 while it works on the run (a long chunk or the final publish can outlast one lease), so another worker, or the same
 host restarted, takes a crashed worker's run over within about half a minute. A chunk the database broke off (a restart or a failover
-while it ran) leaves the run running from its last checkpoint, for its lease to hand on, rather than failing it.
+while it ran) leaves the run running from its last checkpoint for its lease to hand on.
 A run that five workers took up since its last checkpoint, none of them getting any further, fails with `unavailable`/`runInterrupted`
 instead of being taken up again, so work that stops its host doesn't stop the next one too; applying the plan again resumes it, with
 five new tries. Only claims since the checkpoint that counts them are counted (its `claims`), so a run of an older version starts afresh. An actor has at most `Aronia:Plans:MaxUnfinishedRuns` runs (default 5) queued or running: starting or resuming one more is
 `conflict`/`tooManyRuns`, however many starts come at once. Actors take turns: a free worker takes the queued run of the actor with the fewest runs being worked on, then of the one whose
-last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. The plan is stored beside its run (`run_plans`), so listing, claiming and checkpointing runs never read it, and
-a run takes time with its steps, however many there are. The publish
-the plan asks for is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease, no version saved in it (a discarded draft's, say) and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset is empty and was published or abandoned meanwhile. `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
+last run ended longest ago (resuming a run doesn't change when it ended), then the oldest. Publishing is the last, atomic step. A run that leaves no drafts or changes in a changeset it made itself deletes it when it is still open, at version 1, with no live lease, no version saved in it (a discarded draft's, say) and no other unfinished run naming it, and emits `changeset.abandoned` for it; otherwise it keeps it, and its result names it unless the changeset is empty and was published or abandoned meanwhile. A run refused with a problem that wrote nothing deletes its changeset when recording the failure, unless recording the failure is refused (as when its actor was disabled or its token revoked; it stays, to resume); a cancelled run, a run given up as `runInterrupted` and an unexpected internal error keep theirs. A corrected plan over the untouched changeset of a failed or cancelled `plans.apply` run of the same actor replaces it: it is abandoned first, and the plan applies from step 0 in its own ([08](08-agents.md#plans)). `runs.cancel` stops a run of the caller's own after its current chunk (`audit.read` reads everyone's runs and cancels none; disabling or
 deleting a user ends theirs, and a service's stop at their next chunk once its token is revoked); applying the same plan
 again (same input, same actor) resumes a failed or cancelled run, or starts a fresh one when that run's changeset was
 published, abandoned or deleted since. A worker writes a run's checkpoint with a fenced update (the run must still be running
@@ -850,9 +847,7 @@ lost and a worker whose lease ran out rolls its chunk back instead of writing be
 `usage`/`notSupported`: its unpublished changeset is the reviewable result. `plans.check` is bounded separately by
 `Aronia:Plans:CheckStepLimit` (default 50,000 steps) and a work budget of 1,000,000 JSON nodes plus 20 times the plan's
 own nodes for values it walks and copies (over either `usage`/`tooComplex`), and what it allocates goes by the plan's size whatever
-its shape ([08](08-agents.md)). SSE run events come later. Schema plans'
-per-entry actions (`createVariants`, `rewriteDrafts`, rerouting) still apply in the schema apply's transaction; they
-are idempotent per batch, so moving them into runs needs no change to them.
+its shape ([08](08-agents.md)).
 
 ### Versioning and stability
 
@@ -959,20 +954,20 @@ and field path, capped at 100 with the total, plus what it did not check ([08](0
 | Meta | `GET /meta` | Version, environment kind, catalog hash, schema hash, features, the current actor and its scopes |
 | Catalog | `GET /operations`, `GET /operations/{name}` | Describe |
 | Schema | `GET /schema`, `GET /schema/types/{type}` (JSON Schema), `GET /schema/plan`, `POST /schema/apply`, `POST /schema/prune` | `schema.*` |
-| Entries | `GET /entries`, `GET /entries/{ref}` (`version`, `locale`, `changeset` overlay), `POST /entries`, `PATCH /entries/{id}`, `PUT /entries/{id}/parts/{locale}`, `POST /entries/{id}/publish`, `…/unpublish`, `…/move`, `…/delete`, `…/restore`, `…/duplicate`, `…/locales` (add a variant) | `entries.*`. `entries.duplicate`, and `entries.find`'s sorts, status, locale, `editedBy` and media-type filters, with each row's status, locales, last edit and leases ([13](13-admin.md#new-operations-and-model-attributes)). `entries.find`'s sorts, filters, statuses per locale, last edit and scheduled publish ([Finding entries](#finding-entries)). `entries.duplicate` (the `-copy` slug rule in the catalog above) |
-| History | `GET /entries/{id}/versions`, `GET /entries/{id}/versions/{v}`, `POST /entries/{id}/versions/{v}/restore`, `GET /entries/{id}/diff?from=&to=`, `GET /entries/{id}/events` | `entries.versions` (newest first, `locale`, `kind`, `changeset`, paged; with `together`, one item for each save or publish), `entries.getVersion` (the part's fields through the key history, references as stubs), `entries.restoreVersion` (a patch into the shared draft or a changeset, of one part or `with` the other; [03](03-content-model.md#history)); `entries.diff` (`from`/`to`, each a version, `draft` or `published`) and `entries.events` (one entry's, paged, visibility as in [09](09-security.md#audit)); checkpoints and events of changesets the actor doesn't see are left out before paging, and a checkpoint named directly answers as an unknown version ([09](09-security.md#changesets-and-sites)) |
-| References | `GET /entries/{id}/references?direction=in\|out&published=&changeset=&limit=&cursor=` (`{ items: [{ from, to, locale, path, kind, required, published, draft, changeset, summary }], next }`, stubs for both ends; `locale` is the referring part's, `null` for the invariant part; paged since M14-B, [Where used](#where-used)) | `entries.whereUsed` |
+| Entries | `GET /entries`, `GET /entries/{ref}` (`version`, `locale`, `changeset` overlay), `POST /entries`, `PATCH /entries/{id}`, `PUT /entries/{id}/parts/{locale}`, `POST /entries/{id}/publish`, `…/unpublish`, `…/move`, `…/delete`, `…/restore`, `…/duplicate`, `…/locales` (add a variant) | `entries.*`, with each row's status, locales, last edit and leases ([13](13-admin.md), [Finding entries](#finding-entries)); `editedBy` is an index range over the keys' last writer |
+| History | `GET /entries/{id}/versions`, `GET /entries/{id}/versions/{v}`, `POST /entries/{id}/versions/{v}/restore`, `GET /entries/{id}/diff?from=&to=`, `GET /entries/{id}/events` | `entries.versions` (newest first, `locale`, `kind`, `changeset`, paged; with `together`, one item for each save or publish), `entries.getVersion` (the part's fields through the key history, references as stubs), `entries.restoreVersion` (a patch into the shared draft or a changeset, of one part or `with` the other; [03](03-content-model.md#history)); `entries.diff` (`from`/`to`, each a version, `draft` or `published`) and `entries.events` (one entry's, paged, visibility as in [09](09-security.md#audit)); unseen changesets' checkpoints and events are left out before paging ([09](09-security.md#changesets-and-sites)) |
+| References | `GET /entries/{id}/references?direction=in\|out&published=&changeset=&limit=&cursor=` (`{ items: [{ from, to, locale, path, kind, required, published, draft, changeset, summary }], next }`, stubs for both ends; `locale` is the referring part's, `null` for the invariant part; [Where used](#where-used)) | `entries.whereUsed` |
 | Components | `POST /entries/{id}/components/{key}/extract`, `POST /entries/{id}/components/{key}/inline` | `components.*` |
-| Changesets | CRUD, `GET /changesets/{id}/diff`, `POST …/validate`, `…/request-review`, `…/approve`, `…/reject`, `…/schedule`, `…/unschedule`, `…/publish`, `…/abandon`, `…/entries` (add an entry by forking it from published or from the shared draft; remove), `…/conflicts` (resolve) | `changesets.*`. `changesets.addEntry` with `move` (fork the shared draft and discard it in one transaction) and `changesets.list`'s kind, owner, author and `awaitingMyReview` filters. The `changesets.list` filters. `move` (fork from the shared draft, keep a checkpoint of it with reason `discard`, discard it) and `changesets.list`'s `sort=publishAt` |
-| Drafts | `GET /entries/{id}/drafts`, `POST /entries/{id}/drafts/{locale}/discard`, `POST /entries/{id}/checkpoints`, `…/conflicts` (resolve), `POST /entries/{id}/leases` (take, renew, take over), `…/leases/release` | `drafts.*`. As built: `drafts.checkpoint` (201, the checkpoints made, `locale` and the write target in the body) and `drafts.resolveConflicts`. `drafts.list`, `drafts.discard`, `drafts.lease` and `drafts.releaseLease` ([13](13-admin.md#edit-leases)). `drafts.list` and `drafts.discard` (`POST /entries/{id}/drafts/discard` with `locale` in the body, a checkpoint of each part first). `drafts.lease` and `drafts.releaseLease` (`POST /entries/{id}/leases`, `…/leases/release`, the locale and changeset in the body) |
+| Changesets | CRUD, `GET /changesets/{id}/diff`, `POST …/validate`, `…/request-review`, `…/approve`, `…/reject`, `…/schedule`, `…/unschedule`, `…/publish`, `…/abandon`, `…/entries` (add an entry by forking it from published or from the shared draft; remove), `…/conflicts` (resolve) | `changesets.*`. `changesets.addEntry` with `move` keeps a checkpoint of the shared draft with reason `discard` and discards it, in one transaction; `changesets.list` takes `kind`, `owner`, `author`, `awaitingMyReview` and `sort=publishAt` |
+| Drafts | `GET /entries/{id}/drafts`, `POST /entries/{id}/drafts/{locale}/discard`, `POST /entries/{id}/checkpoints`, `…/conflicts` (resolve), `POST /entries/{id}/leases` (take, renew, take over), `…/leases/release` | `drafts.*`. `drafts.list` and `drafts.discard` ([13](13-admin.md#edit-leases)): `POST /entries/{id}/drafts/discard` takes `locale` in the body and a checkpoint of each part first; `drafts.lease` and `drafts.releaseLease` take the locale and changeset in the body |
 | Preview | `POST /preview-tokens` (a stack of changesets, optionally the shared drafts, a site, an expiry) | `preview.createToken` |
 | Uploads | `POST /uploads` (streaming multipart; resumable [tus](https://tus.io/) uploads come after v1), `POST /uploads/from-url` (SSRF-guarded) | Returns a blob, which an asset entry references. `uploads.create` (multipart/form-data, one part named `file`; `201` with `{ blob: { sha256, size, mediaType, width, height, duration, name, createdAt }, created }`) and `uploads.get` (`GET /uploads/{sha256}`); from-url is not built in v0. `uploads.file` (`GET /uploads/{sha256}/file`, a blob's file or a transform within the unsigned policy, with `content.read`, for the admin's thumbnails of unpublished assets). `uploads.file`, sandboxed ([the catalog](#the-operation-catalog)); `@aronia-cms/client/authoring` returns it as a `Blob` |
-| Sites | `GET /sites`, `GET /sites/{id}/tree`, `GET /sites/{id}/routes`, `GET /sites/{id}/resolve?path=` (including drafts) | `sites.list`, and `sites.tree` in a layer (the shared drafts or a changeset), paged as the Query API's tree, with each page's status, locales and leases. `sites.list`. `sites.tree`; with leases since M11-D |
+| Sites | `GET /sites`, `GET /sites/{id}/tree`, `GET /sites/{id}/routes`, `GET /sites/{id}/resolve?path=` (including drafts) | `sites.list`, and `sites.tree` in a layer (the shared drafts or a changeset), paged as the Query API's tree, with each page's status, locales and leases |
 | Plans | `POST /plans/apply` (multipart: plan + files), `POST /plans/check`, `POST /exports` → run | `plans.apply`, `plans.check`, `exports.create` |
 | Search | `GET /search` (drafts included, permission-filtered) | `entries.search`, in a layer, [below](#searching-entries-and-the-authoring-tree) |
-| Events | `GET /events?since=&entry=&changeset=&actor=&type=` | Audit and history. `entries.events` for one entry |
+| Events | `GET /events?type=&actor=&client=&entry=&changeset=&since=&limit=&cursor=`, `GET /events/types` | `events.list` (the audit trail, paged; `audit.read` with the `admin` scope; [09](09-security.md#audit)) and `events.types` (every type's retention, document source, entry flag and labels; the `admin` scope). `entries.events` reads one entry's trail |
 | Access (own) | `GET /access`, `PUT /users/me/preferences` | `access.mine` (the actor's effective permissions per site and type, and whether it may publish directly) and `users.setPreferences` (the person's language) ([13](13-admin.md#permissions-in-the-admin)). Both, and `users.invite`'s `language` |
-| Access | `users`, `roles`, `grants`, `tokens`, `clients` (OAuth), `connections` (MCP and app sign-ins; revoke) | `users.list` (`GET /users`, by id, `after` and `limit`), `users.get` (`GET /users/{user}`: state, roles with their source, sign-in methods), `users.invite` (`POST /users`, 201; roles need `roles.manage`), `users.setRoles` (`PUT /users/{user}/roles`, the assigned roles), `users.disable`, `users.enable` and `users.delete` (`POST /users/{user}/…`; delete is destructive), all needing `users.manage` (or `roles.manage` for roles) with the `admin` scope; disable, enable and delete also need every permission the user holds (`refused`/`missingPermission`); `roles.list` (`GET /roles`). `users.list` takes `q` (up to 200 characters; a case-insensitive text in the id, email or name, `%` and `_` literal) and `state` (`invited`, `active`, `disabled`; anything else is `usage`/`badInput`), and each invited user's view has `invitationExpiresAt` (the latest unused invitation link's expiry, null when none is open); `users.revokeInvitation` (`POST /users/{user}/invitation/revoke`, idempotent: the user's unused invitation links stop working, the user stays invited with their roles, `user.invitationRevoked` when one was open; `conflict`/`userExists` for a user who has signed in; every permission the user holds); `users.setRoles` refuses (`refused`/`ownUser`) to take `roles.manage` (or `*`) away from the caller unless their other roles (configuration's, a provider's, stored grants) keep it. `users.setRoles`, `users.disable` and `users.delete` refuse (`refused`/`lastRoleManager`) to take `roles.manage` from the last who can give roles back when the local developer can't act: since M15-B3 a user who has signed in (not invited, not disabled) holding it through stored roles, or a user id a configuration grant gives it to that isn't a disabled user ([09](09-security.md#effective-rights)); a user's view names each linked provider in `signIn.providerNames` (beside the issuers in `providers`) and a provider role's provider in `roles[].sourceName` (the configured display name, else the authority's host). `connections.list` (`GET /connections`: your live connections, `ended` for revoked and expired ones too, `all` for everyone's with `tokens.manage`; each with its client, kind `cli`, `dynamic` or `metadata`, scopes, audience, end and last use; `after` and `limit`) and `connections.revoke` (`POST /connections/{connection}/revoke`: yours, or another user's with `tokens.manage` and every permission they hold); `clients.list` (`GET /clients`, `kind` `dynamic` or `service`; each `ClientView` carries `agent`), `clients.create` (`POST /clients`, 201: a service client with roles and scopes; its `arcs_` secret is returned once; an agent or the assistant that creates one registers an agent's client), `clients.rotateSecret` (`POST /clients/{client}/rotate-secret`: an agent or the assistant may rotate only an agent's client, else `refused`/`agentNotAllowed` before anything changes for a person to rotate; a person may rotate any, and the mark stays) and `clients.delete` (`POST /clients/{client}/delete`), all needing `tokens.manage` with the `admin` scope, a service client's roles within the actor's permissions; a client credentials token takes its client's agent mark and is refused `NoAgents` operations. `tokens.revoke` of another user's token and `users.invite` of an existing user also need every permission that user holds. |
+| Access | `users`, `roles`, `grants`, `tokens`, `clients` (OAuth), `connections` (MCP and app sign-ins; revoke) | `users.list` (`GET /users`, by id, `after` and `limit`), `users.get` (`GET /users/{user}`: state, roles with their source, sign-in methods), `users.invite` (`POST /users`, 201; roles need `roles.manage`), `users.setRoles` (`PUT /users/{user}/roles`, the assigned roles), `users.disable`, `users.enable` and `users.delete` (`POST /users/{user}/…`; delete is destructive), all needing `users.manage` (or `roles.manage` for roles) with the `admin` scope; disable, enable and delete also need every permission the user holds (`refused`/`missingPermission`); `roles.list` (`GET /roles`). `users.list` takes `q` (up to 200 characters; a case-insensitive text in the id, email or name, `%` and `_` literal) and `state` (`invited`, `active`, `disabled`; anything else is `usage`/`badInput`), and each invited user's view has `invitationExpiresAt` (the latest unused invitation link's expiry, null when none is open); `users.revokeInvitation` (`POST /users/{user}/invitation/revoke`, idempotent: the user's unused invitation links stop working, the user stays invited with their roles, `user.invitationRevoked` when one was open; `conflict`/`userExists` for a user who has signed in; every permission the user holds); `users.setRoles` refuses (`refused`/`ownUser`) to take `roles.manage` (or `*`) away from the caller unless their other roles (configuration's, a provider's, stored grants) keep it. `users.setRoles`, `users.disable` and `users.delete` refuse (`refused`/`lastRoleManager`) to take `roles.manage` from the last who can give roles back when the local developer can't act: a signed-in (not invited or disabled) holder of stored roles, or a non-disabled user id a configuration grant gives it to ([09](09-security.md#effective-rights)); a user's view names each linked provider in `signIn.providerNames` (beside the issuers in `providers`) and a provider role's provider in `roles[].sourceName` (the configured display name, else the authority's host). `connections.list` (`GET /connections`: your live connections, `ended` for revoked and expired ones too, `all` for everyone's with `tokens.manage`; each with its client, kind `cli`, `dynamic` or `metadata`, scopes, audience, end and last use; `after` and `limit`) and `connections.revoke` (`POST /connections/{connection}/revoke`: yours, or another user's with `tokens.manage` and every permission they hold); `clients.list` (`GET /clients`, `kind` `dynamic` or `service`; each `ClientView` carries `agent`), `clients.create` (`POST /clients`, 201: a service client with roles and scopes; its `arcs_` secret is returned once; an agent or the assistant that creates one registers an agent's client), `clients.rotateSecret` (`POST /clients/{client}/rotate-secret`: an agent or the assistant may rotate only an agent's client, else `refused`/`agentNotAllowed` before anything changes for a person to rotate; a person may rotate any, and the mark stays) and `clients.delete` (`POST /clients/{client}/delete`), all needing `tokens.manage` with the `admin` scope, a service client's roles within the actor's permissions; a client credentials token takes its client's agent mark and is refused `NoAgents` operations. `tokens.revoke` of another user's token and `users.invite` of an existing user also need every permission that user holds. |
 | GraphQL | `POST /graphql/documents`, `GET /graphql/documents` | `graphql.registerDocuments` (`POST /graphql/documents`: trusted documents, each checked against the read schema as a request's document is, stored by the SHA-256 of its text; idempotent; one that doesn't check refuses the whole call, `usage`/`badDocument` with a pointer per document) and `graphql.listDocuments` (`GET /graphql/documents`: newest first, each checked against the schema served now, `valid` and `problem`; `text` for their texts), both needing `graphql.register` with the `admin` scope ([GraphQL](#graphql)) |
 | Platform | `webhooks`, `jobs`, `runs` | `webhooks.create` (`POST /webhooks`), `webhooks.list`, `webhooks.get`, `webhooks.update` (`PATCH /webhooks/{id}`), `webhooks.delete`, `webhooks.test`, `webhooks.deliveries`, `webhooks.redeliver` (`POST /webhooks/deliveries/{id}/redeliver`); `jobs.list`, `jobs.get`, `jobs.run` (`POST /jobs/{name}/run`, 202), `jobs.getRun` (`GET /jobs/runs/{id}`) ([10](10-platform.md)) |
 
@@ -1183,7 +1178,7 @@ Each entry gets its own version and `entry.published` event. The command line ha
 ### Finding entries
 
 `entries.find` (`GET /entries`) is the Authoring API's listing: entries as a layer has them (the shared drafts, or a
-changeset's with `changeset`), drafts included, a page at a time. *As built*:
+changeset's with `changeset`), drafts included, a page at a time:
 
 - **Statuses.** An entry's status in a locale is the one `entries.get` reports there: `unpublished` (not live: never
   published, or unpublished), `published` (live, with no draft changes in the layer) or `changed` (live, with draft
@@ -1191,7 +1186,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   changes are a draft of the invariant part or of that variant with changed fields. Each row carries `status` (its
   summary locale's) and `statuses` (`[{ locale, status }]`: each variant the entry has, published or drafted, or one
   with a null locale for a type without variants).
-- **Filters.** `type`, `site`, `q` (title text in the source document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
+- **Filters.** `type`, `site`, `parent` (the pages right under one, as `sites.tree` lists them in the layer; not with `deleted`), `within` (up to 50 pages of one site and everything under them; not with `parent` or `deleted`), `q` (up to 500 characters: every word somewhere in one title, in any order, or what `entries.search` finds by the same words in the layer, in any locale and without its cut at 1 000 matches; deleted entries by title alone. A title is read from the document the entry's title comes from: the layer's draft document when it exists, else the published one, and the shared draft for a shared-draft entry in a changeset; a document whose title is null or empty matches nothing, and does not fall back to an older published title);
   `locale` (entries with a variant in it, or of a type without variants whose site has it; it is also the summary's
   locale, and a locale no site has is `badInput`; it means that with every status, `scheduled` included);
   `status`: `draft` (some locale, or `locale`, is `unpublished`), `published`, `changed` (likewise), `scheduled` (a
@@ -1206,15 +1201,14 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   none in the view in the first it was last published in; the summary's `locale` says which), from the layer's draft
   document or the published one; a draft document that exists is the source even when its title is null, empty or only
   ignorable characters (it then has no title key). With a locale chosen a type with variants sorts by that language's
-  rules; a type without variants keeps its entry's default-locale rules (as its stored row does); without one, by the
+  rules; a type without variants keeps its entry's default-locale rules; without one, by the
   language its title is shown in. Keys compare as bytes on both storages (docs/plans/sorting.md), so nb, nn, da, sv,
   fi, de and en have their letters' order and numbers sort by value. Entries without a title there (missing, null or
   empty) come last in either direction, by id in the same direction: a draft without its title field (an
-  asset without one goes by its file's name, M14-B2; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
+  asset without one goes by its file's name; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor
   (`next`) belongs to its sort and carries the key as well as the id: one passed with another sort, with an older
   key version (the tag is `title{SortKeys.Version}`, so a cursor from before #497 or another version is `badInput`),
-  or with a key that isn't one (`SortKeys.IsKey`) is `badInput`. Cursors from before M11-A still read as
-  `-createdAt`'s.
+  or with a key that isn't one (`SortKeys.IsKey`) is `badInput`.
 - **Rows** add `lastEdit: { at, by }` (the newest of the entry's drafts in the layer and its parts' published
   versions, its creation when it has neither), `scheduledAt` (when the earliest scheduled changeset that changes it
   publishes) and `deleted` (true for a deleted entry). an asset's row carries `asset` (its blob field's file as
@@ -1235,8 +1229,7 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   changed them, else those last published;
   `mediaType` reads the shared draft's file, and
   `q` searches the shared draft document's title for such an entry when no changeset draft document exists. A title
-  sort reads those titles first in one statement and makes their keys in C# before the page's statement, so such an
-  entry sorts by the key of the title its row shows. Once the changeset holds a draft of the entry
+  sort goes by the title such an entry's row shows. Once the changeset holds a draft of the entry
   (`changesets.addEntry`, or a write there), the row is the changeset's own and `layer` is absent. `entries.search`,
   `sites.tree` and where used summarise such entries the same way (below). The admin marks them "Shared draft only"
   with **Add to changeset** ([13](13-admin.md#changesets)). Locale and status filters still read the changeset's view
@@ -1268,11 +1261,11 @@ changeset's with `changeset`), drafts included, a page at a time. *As built*:
   part an entry has, in two views: as the shared drafts have it, and as published (its status there, its title in the
   part's locale and in the locale the entry is summarised in, the entry's last edit). For one type, with or without `status`
   (`draft`, `published`, `changed`) and `locale`, a page is an index range read in the sort's order until the page is
-  full, so its cost is the page plus the rows it steps over, not the type's entries (about 1 ms a statement and 3 ms an operation at 100 000 entries, flat from 10 000). In a changeset's view
+  full, so its cost is the page plus the rows it steps over, not the type's entries. In a changeset's view
   (`changeset`) the entries the changeset doesn't touch are read from the published view the same way, and the
   changeset's own entries (its drafts, structural changes and draft documents, and the entries made in it) are walked
   with their sort keys computed as the changeset has them, so the cost is bounded by the page plus the changeset's
-  entries (about 2–3 ms a statement with 100 entries in it, 5–11 ms with 1 000). What the keys don't hold is checked on
+  entries. What the keys don't hold is checked on
   the rows walked: `site`, `q`, `editedBy`, `mediaType`, and `locale` for a type without variants (its site's
   locales); a filter that matches few of a type's entries steps over the rest. `scheduled` starts from the scheduled
   changesets' entries, so it costs those. Newest or oldest first walks the entries' creation index (`entries_created`)
@@ -1423,7 +1416,7 @@ Published content only, shaped for SSR and CDNs. Every response carries `Aronia-
 | `GET /sites` and `GET /sites/{site}` | The served sites ([below](#sites)): locales, URL strategy, the **origin** (per locale too) and whether search engines may index each, from the environment's configuration |
 | `GET /sites/{site}/resolve?path=/en/news/hello[&locale=]` (or `GET /resolve?url=https://…` to pick the site by host) | **The catch-all route.** Returns `{ kind: "entry", entry, route, breadcrumbs }`, `{ kind: "redirect", location, status }` or `{ kind: "gone", locale }` for a path gone for good (410); a missing route is a 404 problem. `locale` names the locale the path is in: required on a site with a host per locale (`usage`/`missingLocale` without it, since every locale's root is `/`), elsewhere the locale looked in (the path's prefix says it otherwise). A redirect to a path carries `locale` (the locale the path is in), and a page served from its fallback's content `route.canonical` with `route.canonicalLocale`, so a front end puts each on its locale's origin. `breadcrumbs` lists the ancestors' stubs (title and URL) from the tree, or from the anchor for anchored routes. `kind` is an explicit, typed discriminant, so frameworks branch on it. Redirects are returned, not followed, because the front end owns the HTTP response. |
 | `GET /entries/{id}?site=&locale=&select=` | One entry |
-| `GET /entries?site=&type=&locale=&where=&sort=&limit=&cursor=&select=&count=` | Listings |
+| `GET /entries?site=&type=&locale=&where=&sort=&limit=&offset=&cursor=&select=&count=` | Listings |
 | `GET /entries/counts?site=&type=&by=&locale=&where=&limit=` | How many entries have each value of one field ([below](#counts)) |
 | `GET /sites/{site}/tree?root=&depth=&limit=&cursor=&select=` | Navigation trees, a page of a depth-first walk at a time |
 | `GET /sites/{site}/singletons/{type}?locale=&select=` | Settings, header, footer |
@@ -1561,34 +1554,31 @@ SQLite has no round trips and makes them in order.
 
 ### As built (M4-A): the query engine and the REST endpoints
 
-Every Query API read goes through the **query engine** (`Aronia.Query.QueryEngine`, in the domain core, with no HTTP in
-it): a request is checked against the manifest, turned into a plan (`DocumentQuery`: source, site, locale chain, types,
-`where` predicates, `sort` keys, keyset position, visibility, limit) that storage compiles to explicit SQL, and the
-documents found are shaped (upgraded to the current manifest, field fallback, `select`, reference expansion, URLs from
-the routes) with their cache tags. Plans don't depend on the source: published reads use `published_documents`, and a
-preview stack supplies its own relation to the same SQL. The REST endpoints are declared once (route,
-parameters, engine call), and the routes and the OpenAPI document are generated from that list.
+Every Query API read goes through the **query engine** (`Aronia.Query.QueryEngine`, in the domain core): requests are
+checked against the manifest, turned into a `DocumentQuery` plan (source, site, locale chain, types, `where`, `sort`,
+keyset position, offset, visibility, limit) that storage compiles to SQL, and the documents are shaped (upgraded,
+field fallback, `select`, reference expansion, URLs from the routes) with their cache tags. Plans don't depend on
+the source: published reads use `published_documents`, and a preview stack supplies its own relation to the same SQL.
+The REST endpoints are declared once (route, parameters, engine call), and routes and OpenAPI are generated from that list.
 
 | Endpoint | Returns |
 |---|---|
 | `GET /sites/{site}/resolve?path=&select=` | As above, with `select` applied to `entry` |
-| `GET /entries?site=&type=&locale=&where[…]=&sort=&limit=&cursor=&select=&count=exact` | `{ items, next, total? }`; `type` takes one type or several, comma-separated |
+| `GET /entries?site=&type=&locale=&where[…]=&sort=&limit=&offset=&cursor=&select=&count=exact` | `{ items, next, total? }`; `type` takes one type or several, comma-separated |
 | `GET /entries/{id}?site=&locale=&select=` | The entry in the locale, or in the first locale of its chain where it is live (`locale` is what was served, `sys.requestedLocale` what was asked) |
 | `GET /sites/{site}/tree?root=&depth=&locale=&select=&limit=&cursor=` | `{ items: [{ …entry, depth, hasChildren }], next, meta: { treeVersion } }`: a page of a depth-first walk from `root` (the site's root page by default) down to `depth` levels (unlimited by default, at most 64), at most `limit` items (default 50, at most 500); see [Trees](#trees) |
 | `GET /sites/{site}/singletons/{type}?key=&locale=&select=` | The site's singleton (a keyed one, such as a menu, with `key`); `404` (`not_found`/`singleton`) when none is published, `usage`/`unknownType` for a type the site doesn't allow (`[AllowedIn]`), as a listing of it there answers |
-| `GET /sites/{site}/routes?locale=&limit=&cursor=` | `{ items: [{ path, locale, id, type, lastModified, alternates }], next }`: canonical routes (fallback routes left out), a sitemap feed by locale and then entry id, not by path: each page is one range of the canonical-routes index after the cursor, each route's anchored full path and document read for that route alone, so a page costs the same at any site size (about 2 ms for 500 routes of 100 000, in a locale or across all). Routes of pages the reader can't see are left out. A preview stack merges the published routes no layer touches with its own routes, each in that order and limited on its own. For a tree of the site, walk the tree endpoint |
+| `GET /sites/{site}/routes?locale=&limit=&cursor=` | `{ items: [{ path, locale, id, type, lastModified, alternates }], next }`: canonical routes (fallback routes left out), a sitemap feed by locale and then entry id, not by path: each page is one range of the canonical-routes index after the cursor, each route's anchored full path and document read for that route alone, so a page costs the same at any site size. Routes of pages the reader can't see are left out. A preview stack merges the published routes no layer touches with its own routes, each in that order and limited on its own |
 | `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: entries whose published state changed since the cursor, read from the event log so a late commit isn't skipped. An `upsert` per site locale where it is live; a `remove` where it isn't, was ever published there and the reader could read it before (as last live, parents' visibility then included, or before a visibility change in the events; `entry.visibilityChanged` carries the previous effective visibility). Unreadable entries and never-published variants aren't named; when it can't be told (no `previous`, missing parts or type) the `remove` is kept. Moved pages' descendants, pages below a moved mount or anchor, and entries showing a changed entry's title, URL or visibility are named too. `since=latest` starts at the log's end; a page is at most `limit` entries, `next` resuming inside an event in id order with `more: true`; an id may repeat later and items are idempotent. It reads only type, site, parts' first publish times and visibility, never documents. A cursor from before a reset or another Postgres server's restore is `usage`/`badCursor` ([10](10-platform.md#event-log)). `next` is always set; `Cache-Control: no-store` |
 | `GET /health` | `{ status: "ready" \| "schemaPending", schema, readSchema }`, always 200 |
 | `GET /openapi.json` | The Query API's OpenAPI document |
 
 `site` may be left out where the host serves one site. Unknown query parameters are `usage`/`badInput` on every Query API read except `health`, which ignores them so that a probe's own query can't make it fail, and asset files, which answer `usage`/`badTransform`. On `GET /resolve?url=`, the error hints to percent-encode the URL: one whose own query string isn't encoded spills its parameters into the request.
 
-- **Listings** read the site's documents (its own and shared entries) in the requested locale. With a fallback chain
-  (any locale but a site's default), each entry is served in the first locale of the chain that has its document
-  (entry fallback), and filters and sorting apply to what is served. So a listing in `nb` also has the entries that
-  only `en` has, served in `en` (their `locale` says so); to keep only entries with content in the requested locale,
-  filter on it: `where[locale]=nb` (`where: { locale: "nb" }` in the typed client, `.Where("locale", "nb")` in C#).
-  Without `sort`, the newest published come first.
+- **Listings** read the site's documents (its own and shared) in the requested locale. With a fallback chain (any
+  locale but the site's default), each entry is served in the first locale of the chain that has its document; filters
+  and sorting apply to what is served, so a listing in `nb` also has entries only `en` has, served in `en`
+  (`where[locale]=nb` keeps those with content in the requested locale). Without `sort`, the newest published come first.
 - **`select`.** Entries always carry `id`, `type`, `locale` and `sys`; `select=sys` returns no fields. A field selected
   with a sub-selection is expanded: a reference, reference list, internal link or asset becomes the full entry (shaped
   the same way), a plain object or component list is projected (`sections{...hero{headline},...faq{items}}`, or fields
@@ -1607,15 +1597,13 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   before they reach the shaper: a `DocumentFieldCut` per entry type holds the selected fields' stored read keys (their
   aliases and earlier or newer keys) and the type's computed values, omitting fields whose visibility doesn't admit the
   reader; every other top-level key (`id`, `type`, `locale`, `sys`) stays whole, and unselected field values are neither
-  sent to the host nor parsed by the shaper (storage still reads and rewrites the stored JSON server-side to filter it).
-  Listings, single entries, singletons, resolve, trees, search hits, preview stacks and
-  overlays, webhook delivery documents and field-fallback lenders all use it; `where`, `sort`, keyset paging and counts
-  still run on the whole stored document. The shaper still parses and upgrades only the selected keys (so older and
-  pending models are served the same), and unselected fields receive default nodes internally only for the upgrade and
-  are dropped before the response, exactly as before; what is returned is unchanged. A search snippet comes
-  from the text kept with the search document, whatever is selected ([10](10-platform.md#search)); a document read for it where none
-  is kept is internal, never returned in `fields`. Reference stubs are cut
-  to what they show; selected/expanded whole reference documents are still read whole. A computed value's
+  sent to the host nor parsed by the shaper. Listings, single entries, singletons, resolve, trees, search hits, preview
+  stacks and overlays, webhook delivery documents and field-fallback lenders all use it; `where`, `sort`, keyset paging
+  and counts still run on the whole stored document. The shaper still parses and upgrades only the selected keys (so
+  older and pending models are served the same), and unselected fields receive default nodes internally only for the
+  upgrade and are dropped before the response. A search snippet comes from the kept search document text
+  ([10](10-platform.md#search)); a document read for it where none is kept is internal, never returned in `fields`.
+  Reference stubs are cut to what they show; selected/expanded whole reference documents are still read whole. A computed value's
   key can be selected in REST and in GraphQL (it is an output field of its type) too, and returns its stored value;
   it is a stored field like any other, with its own visibility where it declares one
   ([04](04-schema.md#computed-values-rules)) and none from the fields it is computed from, so a
@@ -1636,8 +1624,8 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   queried type (a content-field filter needs `type`); values are typed by the field (`usage`/`badInput` otherwise). A text
   holding U+0000, and a number with more than 131072 digits before the decimal point or 16383 after it, are `badInput`
   too, on either storage: Postgres can't hold them.
-  Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith`; numbers, dates, times, instants and
-  enums the same without `startsWith`; decimals and booleans `eq ne (in nin) exists`; references and assets
+  Operators by kind: text and slugs `eq ne in nin gt gte lt lte exists startsWith containsText match`; numbers, dates,
+  times, instants and enums the same without those three; decimals and booleans `eq ne (in nin) exists`; references and assets
   `eq ne in nin exists` (by id); reference lists and lists `contains` (every value given) and `exists`. System fields:
   `id` (the entry's own; `eq ne in nin`, so `where[id][in]=…` reads a set of entries by id, up to 100), `type`,
   `locale` (`eq ne in nin`), `parent` (and `exists`), `ancestor` (`eq`, through the placements' tree paths;
@@ -1645,29 +1633,31 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   layers' moves put in a cycle is in no tree, so nothing matches below it), `publishedAt`, `updatedAt`, `createdAt`,
   `firstPublishedAt` (comparisons). `folder` is `notSupported` until the library has folders. `match` takes
   web-search syntax (at most 256 characters, as `q`; longer is `usage`/`badInput`) on a `[Filterable]` text or slug field, in the document locale's text-search configuration
-  (computed per row, so it also matches drafts in a preview). Content `instant` values are normalised to the stored UTC
-  form before comparing. A field or operator that isn't allowed is `notFilterable`, naming the filterable fields.
+  (computed per row, so it also matches drafts in a preview). `startsWith` and `containsText` compare
+  `NFC(simple case fold(NFC(x)))` (Unicode 16.0.0): case and normalization ignore, accents stay distinct, `%`, `_` and
+  `\` are ordinary, missing never matches. `containsText` takes 1–256 characters (null, empty, non-string, NUL and
+  several values are `usage`/`badInput`) and refuses lists of text (`notFilterable`); both scan the type, up to tens
+  of thousands. `instant` values compare as stored UTC. A disallowed field or operator is `notFilterable`, naming
+  filterable fields.
   `search` takes the same `where`: content fields must be `[Filterable]` in the searched types (with `type`; system
   fields alone without one), a field a reader isn't admitted to is `fieldHidden`, and a filter on a field with a
   visibility makes the answer private as in a listing.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
-  `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every
-  queried type; otherwise it is the system field with that name, if there is one; otherwise it is refused. So a type
-  whose own `title` field isn't `[Sortable]` sorts `title` by the entry's title, and if that field later becomes
-  `[Sortable]`, `sort=title` sorts by the field. The entry id, ascending, always breaks ties. Missing values sort last
-  ascending and first descending, and a field that is `null` or empty text counts as missing for `title` and every
-  `[Sortable]` text field (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
-  other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the expression their value indexes
-  are built on. Both directions are served by the indexes.
-- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, with keys derived from `Aronia:Query:CursorKey`, the same on
-  every replica; unset, a random key made once and kept in the system schema's `system_keys`, which every replica
-  shares): it can be passed on in a page's link without saying anything of the row it stands at, which another reader may not see, and the same position is always the same cursor. It is bound to the site, locale, types, `where` and `sort` (`where` canonicalized since M10-A: object keys sorted at
-  every level, arrays in order, so the same filter from a query string, a POST body, a GraphQL literal or GraphQL
-  variables shares its cursors); when the sort uses language keys (system `title` or a `[Sortable]` text field) the
-  fingerprint also carries the key version, so a cursor from before #497 or another version is `badCursor`. A cursor
-  sent with another query, altered, or carrying values that don't fit the sort keys (a title or text field key that
-  isn't one `SortKeys.IsKey` makes, or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
-  from the same snapshot.
+  `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every queried
+  type; otherwise the system field of that name, if any; otherwise refused (so a type's own unsortable `title` sorts by
+  the entry's title). Missing values sort last ascending and first descending, and a field that is `null` or empty text
+  counts as missing for `title` and every `[Sortable]` text field (`nullif(sort_keys ->> 'field', '!!')` on Postgres and
+  SQLite, the key indexes' expression); other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the
+  expression their value indexes are built on; both directions are served by the indexes.
+- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM from
+  `Aronia:Query:CursorKey`, or a shared random key in `system_keys`), bound to the site, locale, types, `where` and
+  `sort` (`where` canonicalized: object keys sorted at every level, arrays in order), plus the key version for
+  language-key sorts. A cursor from another query, altered, or with values that don't fit the sort is `badCursor`, as
+  is a feed, route or tree position that won't parse. `limit` is 1–500 (default 50); `count=exact` adds `total` from
+  the same snapshot. `offset` is 0 to `Aronia:Query:MaxOffset` (default 10 000; 0 permits only 0); negative, over it,
+  or with a non-empty `cursor` is `badInput` (empty is absent). Past the end gives `items: []`, `next: null` and the
+  real total when asked. `next` is the cursor at the page's last row; `offset` is not in its fingerprint. REST, batch,
+  GraphQL and `Skip` take `offset`; trees, routes, search, counts and the feed do not.
 - **Caching.** Every JSON body carries `meta.cacheTags`, the same tags as the header (`Aronia:Cache:TagHeader`, default
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared
   components) add `e:{id}`; stubs add none (their anchored URLs add `a:{anchorRouteId}`); listings add
@@ -1852,10 +1842,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
 - **Preview stacks** walk the tree publishing the stack would leave: drafted parents, recorded moves, pages created
   or taken down, at the sort keys a publish would give them. Each layer is placed as one publish, from the bottom up,
   with publishing's rule for a recorded key a sibling holds by then ([03](03-content-model.md#entries)), so the stack's
-  order is the order publishing its layers in order leaves. An unplaced page goes to its draft key (its drafted place's), and a page one layer takes down and a later one puts back to the published place it had, which
-  publishing the first layer writes into its drafts (M14-A2; its sibling look-ups are a second round trip, only then);
-  M14-A3: also where a lower layer placed it and a later one put it back, at the key that lower layer gave it (the
-  look-ups for a key computed while placing are read once it is known, and the layers placed again). The stack's tree rows are read once per page (they follow
+  order is the order publishing its layers in order leaves. An unplaced page goes to its draft key (its drafted place's).
+  A page one layer takes down and a later one puts back goes to the drafted place publishing the layers below the put-back leaves it:
+  where one of those layers moved it, else the place it had, published or given by a layer below. The stack's tree rows are read once per page (they follow
   the stack, not the site) into temporary tables of the read's transaction, indexed by (parent, sort key, id) and by
   id; every read of a page's children merges the published tree index, without the pages the stack has rows of, with
   the stack's rows, each side read in index order and limited on its own. So the walk costs the same for a stack of
@@ -2061,6 +2050,7 @@ held to it by itself, a batch by the sum of its sub-queries and a GraphQL operat
 | A count (`counts`, `count=exact`, `totalCount`) | 2 000: it reads every entry its filter matches, however few come back, and that number isn't known before it runs. `counts` costs the values it may return beside it |
 | A search | 1 000: it ranks up to a thousand matches whatever its page size |
 | A page of a tree | 500: the walk may step over pages hidden from the reader |
+| An offset | `offset / 10`: skipping 10 000 costs 1 000, as a search does |
 
 A stub costs nothing. The default has room for a page of 500 entries that each expand three lists of references, or for eight
 counts beside a page's own reads (a request of nothing but counts is refused at ten); the message names what each part cost. The host's own code reading in process
@@ -2158,7 +2148,7 @@ query ArticlePage($path: String!) {
   - every content type is an object type;
   - component lists are unions;
   - `Ref<IInterface>` becomes an interface;
-  - listings are cursor connections (`articles(where:, sort:, first:, after:)`);
+  - listings are connections (`articles(where:, sort:, first:, after:, offset:)`), paged by cursor or offset;
   - a type with a field to count by also has `articleCounts(by:, where:, first:)` ([Counts](#counts));
   - `where` and `sort` input types contain only `[Filterable]` and `[Sortable]` fields;
   - a computed value is an output field beside the type's fields, read from its stored published value.
@@ -2205,9 +2195,10 @@ and M9-B's plan), and since M9-B1 served:
   `true`, `false` or `null`, an enum member stored under one of the three (`True`, `False`, `Null`), and a page, entry or asset type
   keyed one of them (a value of `EntryType`), which no GraphQL enum can have.
 - **Roots:** `resolve(site, path)` → `EntryRoute | Redirect | Gone`; `entry(id, site, locale)` → `Entry`; `entries(site,
-  locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after)` across types (the system fields
-  only); a listing per listable type (`articles(where:, sort:, first:, after:)`, its `[Filterable]` and `[Sortable]`
-  fields); for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
+  locale, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first, after, offset)` across types (the system
+  fields only); a listing per listable type (`articles(where:, sort:, first:, after:, offset)`, its `[Filterable]` and
+  `[Sortable]` fields), where `offset` skips entries before the page as REST's; `totalCount` delivers the total, on both
+  listings, and doesn't change with `offset`; for a listable type with a field to count by, `articleCounts(site, locale, by: ArticleCountBy!, where: ArticleWhere, first)` →
   `ValueCounts { items { count value } more }`, the engine's [counts](#counts) (`first` its `limit`): `ArticleCountBy` has exactly the fields
   the engine counts by, and `value` is the union `CountedValue`: `CountedEntry { id type title url }` for a reference (its stub: the target's own
   fields aren't there to select), `CountedString { string }` (an enum's member is its key, and a list's decimals are strings, as in a listing), `CountedNumber { number }` or
@@ -2275,7 +2266,7 @@ and M9-B's plan), and since M9-B1 served:
   undefined fragment, included; every step of the walk is a counted selection, so it takes at most 1 000 steps and any
   fragment bomb costs no more than the cap) and depth (16); Hot Chocolate's validator then runs with its
   merge-comparison and fragment-visit caps tied to those; after variables are bound, root fields (10), page size and
-  expansion depth (the engine's checks) and the [cost budget](#the-cost-budget) over the root fields together. `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
+  expansion depth (the engine's checks) and the [cost budget](#the-cost-budget) over the root fields together. Shared with REST and
   batch: a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
@@ -2333,8 +2324,7 @@ has no such field; the endpoint ignores the header). A field withheld from the r
 permission or personal-data gate where one applies, or a field only the applied model knows) is absent from
 the shaped document and is never reported as empty, top level or nested; write permissions don't filter
 hints. Hints add no cache tags. The response says `Aronia-Hints: on` and `Vary` names `Aronia-Hints` beside
-`Aronia-Stega` when both were asked for. Tests: `PreviewHintTests`, `HintMarkerTests`, the shared
-`tests/fixtures/hints` fixture.
+`Aronia-Stega` when both were asked for.
 
 ### Caching
 

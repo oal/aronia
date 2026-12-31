@@ -20,17 +20,17 @@ and writes from other processes would never reach webhooks.
     its author.
   - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. As built (M7):
     `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
-    As built (M8-A, audit class): `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
+    `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
     change as part of it, so there is no separate `grant.*`), `user.disabled`, `user.enabled`, `user.recovered`,
     `user.deleted` ([09](09-security.md#audit)); since M11-A2 `user.preferencesChanged` (user, language); since M15-B `user.invitationRevoked` (user); `user.recoveryLinkMade` (user, delivery `email` or `link`, expiry: an administrator's or the host command's recovery link, never the link itself); since M8-C `user.passkeyAdded` and `user.passkeyRemoved` (user, passkey
-id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
+id, name). `client.registered` (a dynamic
     registration or a service client: id, kind, name, roles, scopes, redirect URIs; never a secret),
     `client.secretRotated` and `client.deleted`; `connections.revoke` writes `authorization.revoked`. As built (M8-B2,
     audit class): `changeset.reviewRequested`, `changeset.approved` (the approver as the actor; the content hash, the
     step-up method and the comment), `changeset.rejected` (with the comment), `changeset.approvalDropped` (an edit
     changed what an approval was bound to; the new content hash) and `schema.planApproved` (the plan's hash, from and to
-    which manifests, the step-up method). As built (M9-B2, audit class): `graphql.documentsRegistered` (the trusted
-    documents a registration stored: their ids and operation names). As built (M10-B, audit class): `environment.adopted`
+    which manifests, the step-up method). `graphql.documentsRegistered` (the trusted
+    documents a registration stored: their ids and operation names). `environment.adopted`
     (the new identity, the one it replaced, and how many webhooks, deliveries, job runs and, since M10-B2, recovery
     requests (`recoveryRequestsCleared`) and, before v1, tokens, connections, sessions and service client secrets
     (`tokensRevoked`, `connectionsRevoked`, `sessionsEnded`, `clientSecretsCleared`) adopting quieted; all zeros on a
@@ -96,8 +96,10 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     A claim holds a transaction-scoped advisory lock (which needs no transaction id, so it doesn't hold the horizon
     back), so two workers of one consumer never get the same batch; `AcknowledgeAsync` moves the cursor (only
     forward).
-  - As built (M6-A): `pg_notify` wakes the worker loops when an event commits; each loop still polls on its
-    interval, so a lost listener only slows it.
+  - Every append also runs `pg_notify('aronia_events')` in its transaction, so the notification
+    arrives when it commits. `PostgresWakeSignals` listens on one dedicated connection (`aronia_events`,
+    `aronia_jobs`), reconnects with backoff after a failure, and wakes the worker loops (the search indexer, the
+    webhook dispatcher, the jobs scheduler); each loop still polls on its interval, so a lost listener only slows it.
 - **Retention classes.** Every event type declares one:
   - `audit` events (publishes, structural changes, schema, access, tokens and refusals) are kept forever, because
     they are the audit trail;
@@ -151,8 +153,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   request's actor, or `Actor.ForCode` for code it runs as. Passing `Actor.System` makes a handler that listens to what
   it emits feed itself.
 - **Read surfaces built on the log:**
-  - entry history (`GET /entries/{id}/events`);
-  - audit (`GET /events`);
+  - entry history (`GET /entries/{id}/events`, `entries.events`);
+  - audit (`GET /events`, `events.list`: newest first, a page at a time, filtered by type, actor, client, entry, changeset or since a time; site-limited visibility in [09](09-security.md#audit)); `GET /events/types` (`events.types`) describes the types;
   - the change feed (`GET /feed`, published changes only, filtered per site);
   - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
     transaction order from a cursor the target keeps).
@@ -302,19 +304,24 @@ Decided in M18's design, built in M18-B (as-built notes and deviations after the
   `form.submitted` and `*` includes it. A stored webhook can name a type whose module is no longer installed: it stays
   as it is and the admin shows the type's name. A host without the module still dispatches events of that type from the
   log to matching webhooks, so a rolling deploy loses none.
-- **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
-  (en and nb), for the admin's webhook form and the CLI, including module types.
+- **`events.types`** (a read operation, the `admin` scope) lists every event type with its document source, retention
+  class and a label (en and nb), for the admin's webhook form and the CLI, including module types. Its names, labels
+  and retention classes are documentation, so no further permission is asked.
+- **`events.list`** (a read operation, `audit.read` and the `admin` scope) reads the event log newest first: filters
+  (`type` an exact name, `prefix.*` or `*`; `actor` an id or `me`; `client`; `entry`; `changeset`; `since`), `limit`
+  1 to 100 (default 20) and a `cursor`; each item carries id, type, retention, entry and changeset ids, the actor with
+  its display name, time and payload.
 
 As built (M18-B):
 
 - **Where it lives.** `EventCatalog` (core, `Events/EventCatalog.cs`) is the host's service over the core's rows and the
   event types modules register with `cms.AddEventTypes(…)`: each row holds the document source, whether it is an entry
   event, and its labels in English and Norwegian. A new core event type needs a row there (the catalog throws at startup
-  without one, and `WebhookDocumentTests` checks it). Module types have no document and are not entry events yet; saving
+  without one). Module types have no document and are not entry events yet; saving
   a webhook with `include: document` on a pattern matching one is refused `badInput` for the same reason as any event
   that isn't an entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
-  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them all,
-  and `aronia webhooks events` prints them.
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, the `admin` scope) returns them all,
+  and `aronia webhooks events` prints them; `aronia events` reads the log.
 - **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
   drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
   it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an
@@ -432,7 +439,7 @@ A small scheduler kept in the database, with no external dependency.
   `aronia jobs run <name>` exists, and destructive jobs need `--allow-destructive`, which nothing else implies.
 - **Restored databases don't run jobs** until an operator turns the scheduler on for that environment, unless the job sets `RunsWhenRestored = true`. A copy of
   production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
-- As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
+- Schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
   `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on) turns every
   `Aronia:Jobs:Interval` (default 15 s), when a run is queued, or when a running run ends. After a failed turn, or one
   that finds a run whose outcome couldn't be written, only the interval counts. Each turn moves each due
@@ -522,27 +529,24 @@ on a schedule or queued.
   `needs_confirmation`/`confirmTokenRequired`. With an idempotency key that already stored a result,
   `ExecuteConfirmedAsync` returns it before the dry run; a change between its dry run and its call is
   `conflict`/`approvalStale` and changes nothing. Built-in jobs keep their direct storage access.
-- **As built (M18-A).** A job with input is registered with `cms.AddJob<TJob, TInput>()` and declares
+- **Input.** A job with input is registered with `cms.AddJob<TJob, TInput>()` and declares
   `static JsonTypeInfo<TInput> InputType` (its JSON schema comes from that contract, as operations' do); a job with a
   schedule and input sets `InputOptional = true`. `IJobQueue` is in DI (its own transaction) and is
   `EventHandlerContext.Jobs` in a handler (the handler's); input that doesn't fit the contract throws there, and
   `jobs.run` refuses it with `badInput` and the errors under `/input`. `Key` deduplicates only against a run that is
   queued and was never attempted (`job_runs_waiting_key`), so a run being retried or running doesn't swallow new work.
-  `job_runs` has `input jsonb` and `key text`; the trigger is `schedule`, `manual` or `code` (rows that said `request`
-  became `code`). `Aronia:Jobs:MaxConcurrent` (default 4) caps the runs in progress in the process for the worker loop
+  `job_runs` has `input jsonb` and `key text`; the trigger is `schedule`, `manual` or `code`. `Aronia:Jobs:MaxConcurrent` (default 4) caps the runs in progress in the process for the worker loop
   and for `RunPendingAsync`/`RunDueAsync` too; those direct calls still run queued runs until none is left, and await
   them. They return without waiting for a slot when nothing is runnable, even beside a loop whose slots are all busy,
   and throw `InvalidOperationException` when called from inside a running job, because a job queues work with
   `IJobQueue` instead. A slot freed by a direct call wakes the worker loop. `jobs.get`
-  shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. Deviation:
-  `aronia sync pull` carries no job runs, so there is nothing to scrub there; instead adopting a restored database
-  (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` and
+  shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. `aronia sync pull`
+  carries no job runs. Adopting a restored database (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` and
   `JobContext.ExecuteConfirmedAsync` run an operation as `system:{job}` in its own transaction (`Actor.ForCode`).
 
 ## Event handlers
 
-Built in M18-A ([ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)). An **event
-handler** is the site's own code reacting to events after they commit. It never runs before a write and can't veto or
+An **event handler** ([ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)) is the site's own code reacting to events after they commit. It never runs before a write and can't veto or
 change one: rules stay in the core.
 
 ```csharp
@@ -610,35 +614,6 @@ public sealed class NotifySlack : IEventHandler
 - **Operations.** `handlers.list` (definitions with their events and kinds, cursor, lag), `handlers.failures`, `handlers.replay` (one parked event or
   all), `handlers.skip` (past a blocked event, with a confirm token) and `handlers.forget`, under the permission
   `handlers.manage`; the CLI's `aronia handlers ls|failures|replay|skip|forget`. No curated MCP tool.
-- **Tests** run them like the other loops: `EventHandlers.RunAsync()` on an `AroniaTestHost`, or the `worker` role.
-  As built: `host.RunEventHandlersAsync()` waits until every committed event is below the consumers' horizon
-  (`host.WaitForEventsAsync()`; under a parallel test run another test's open transaction holds it back) and then
-  runs them, so a test can assert right after.
-- **As built (M18-A).** `src/Aronia.Core/Events/EventHandlers.cs`; the worker loop wakes on the event log's
-  notifications and polls every `Aronia:EventHandlers:Interval` (5 s; `Enabled`, `BatchSize` 100 and `SlowAfter` 5 s
-  are there too). Each event is one transaction: the handler's consumer claimed with a transaction-scoped advisory
-  lock, its cursor read, the event handled in the session, the cursor moved, committed; a failure rolls that back and
-  records it (`handler_failures`, re-checking the cursor didn't move) in a transaction of its own. Backoff is 30 s
-  doubling, at most an hour; a blocking handler never parks. A replay marks parked rows `replay`; they are handled
-  first, out of order, and their rows go with that commit. `EventFilters.Matches` is the one filter webhooks and
-  handlers share. A handler's consumer is created at startup at the end of the log (or its beginning with
-  `StartAt = Beginning`); restored mode and adoption treat every handler without `RunsWhenRestored` as outbound, beside
-  `webhooks`. `system:{name}` actors (`Actor.ForCode`) take their grants from `Aronia:Access:Grants` under that id, and
-  are not Aronia itself (`Actor.IsAronia`: no approval, lease or confirmation is waived for them); `StoredActors`
-  derives them again. Deviations: an operation a handler runs through `ExecuteAsync` commits in its own transaction
-  (the executor owns one per operation), so it is at least once, not tied to the cursor; on SQLite it joins the
-  handler's transaction once the handler has written in its session, and the dry run `ExecuteConfirmedAsync` runs there
-  also leaves that transaction as it was. `context.IdempotencyKey`
-  (`{handler}:{event id}`) is the key to pass for writes that must happen once, and queueing a job (which does join
-  the handler's transaction) stays the exactly-once way. `handlers.skip` parks the event it passes (it stays
-  replayable) rather than dropping it. `handlers.forget` is `POST handlers/{handler}/forget` (no operation is a
-  `DELETE`). Doctor reports parked events, a handler waiting on a failing event or for another operation, and handlers no longer declared.
-  Verification fixes: a handler's transaction sets `statement_timeout` to its timeout, and a timed-out attempt whose
-  session can't roll back (a statement still running) has its connection ended (`IStorageSession.AbortAsync`, which
-  waits until the backend is gone) before the failure is recorded, so the claim is free for it; whenever the cursor moves, every retrying row at or behind it (an event the
-  handler stopped matching) is dropped, and "waiting on" counts only rows after the cursor; `system.reset` truncates
-  `handler_failures`, and adoption deletes the outbound handlers' failures with their cursors; `handlers.replay`
-  counts only what it marked and refuses a handler no longer declared; a replay that fails is recorded under the claim.
 
 ## Search
 
@@ -660,7 +635,7 @@ public sealed class NotifySlack : IEventHandler
 - Query API search (`GET /search`) respects site, locale, visibility, a listing's `where` (applied before candidates
   are chosen, in full text and vector search) and preview overlays. Authoring search also
   includes drafts and is filtered by permissions.
-- As built (M4-B): `search_documents` holds one row per published document (shared entries once per locale, like
+- `search_documents` holds one row per published document (shared entries once per locale, like
   published documents). The **search indexer** (`SearchIndexer`, consumer `search`, the worker role's
   `SearchIndexService`, every `Aronia:Worker:SearchIndexInterval`, default 2 s) claims the events after its cursor (in
   transaction order, so a late-committing publish is still indexed), recomputes the search documents of every entry
@@ -707,6 +682,21 @@ public sealed class NotifySlack : IEventHandler
   0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
   (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; a pass
   rebuilds every search document when one has no words). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+- **Referenced titles** (`[Searchable]` on `Ref<T>`/`Refs<T>`, [04](04-schema.md#editor-and-query-metadata)): the
+  title indexed is the target's published title, the first locale of the referrer's reading chain that has one; drafts
+  and preview stacks use it too, so autosaving an author doesn't reindex its entries. Only one level is followed. A
+  target is indexed only when every reader of the referrer can read it (the referrer's effective visibility implies the
+  target's), else nobody finds the referrer by it, members included. A shared referrer indexes only shared targets;
+  self-references and assets reached through a broad reference are skipped, and a shared component is never followed.
+  Each target counts once per document at its highest weight, bounded to 1,000 targets and 10,000 characters in
+  document order. Titles are in the search vector and words, never in the title-only vector, snippet text or vector
+  paragraphs: a hit found only by one shows the start of the entry's own text with no marks, and a rename makes no
+  embedding call. A target's publish, unpublish, delete or visibility change (including one cascaded to descendants)
+  refreshes the entries that refer to it and, for a visibility change, the pages drafted under it; draft referrers are
+  found even when they have no published document. Unchanged referrers are not rewritten: a move or a non-title publish
+  rewrites none. The indexer trails publishing, so a just-restricted target can still find an entry until its next
+  pass. Applying a schema change rebuilds the index, so adding or removing the attribute takes effect without
+  republishing.
 - **The text snippets are excerpted from** is kept with a published document's search document, on both storages: taking it out of a long
   rich text for every hit was most of what a search with snippets cost.
   - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
@@ -726,7 +716,7 @@ public sealed class NotifySlack : IEventHandler
     and their text is read in process by `SearchTexts` (and headlined by Postgres for the page's rows).
   - `SearchSections.Version` and SQLite's `SearchText.Version` were raised when rich text stopped at embedded components;
     Postgres migration `0024` deletes the `search.fts` fingerprint so the index is built again.
-- As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
+- **Vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec
     called `IEmbeddingProvider`): the host's own when it registers one (any MEAI generator: OpenAI's SDK, Azure,
@@ -745,7 +735,8 @@ public sealed class NotifySlack : IEventHandler
     `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
   - **Chunks.** A published document's text is its title and its `[Searchable]` fields without personal data (rich text block by block, stopping
     at embedded components; the same nested components and plain objects, skipping shared components and inherited
-    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order), as paragraphs
+    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order; referenced
+    titles are not in it), as paragraphs
     packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with `ChunkOverlap` (200)
     repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk. `DocumentText.Version` is
     part of what a chunk is made by (`vector_meta.text_version` and each chunk's text hash), so a change to the rule
@@ -998,8 +989,7 @@ decompression-bomb checks):
   read the header again, so a blob that predates a lower limit is refused too. Animated images render their first
   frame. libvips' operation cache is off, its loaders marked untrusted are blocked (`BlockUntrusted`), and its threads
   per operation are the processors divided by the transform cap (`LibvipsThreads` overrides), so concurrent renders don't
-  each spread over every core. An adversarial set (huge declared dimensions in a few dozen bytes, a thin image, many
-  frames, deep samples) is refused in milliseconds (`MediaAvifTests`).
+  each spread over every core.
 - **Transform policy.** The unsigned space is small enough for a cache to hold: without a signature, a URL may name a
   preset (with an optional `w` bucket and `fmt` among the preset's formats) or a `w` from `Aronia:Media:Widths`
   (64 … 3840, with an optional `fmt` of `avif`, `webp` or `jpeg`), either with `dpr` 1 or 2, and an unsigned transform never
@@ -1016,35 +1006,14 @@ decompression-bomb checks):
 
 ## Email
 
-Invitations and recovery links go by email ([09](09-security.md#identity)). As built (M8-A): the domain core sends
-through `IEmailSender` (`EmailMessage`: to, name, subject, plain text; templates are plain and generic). An email can
-carry a `ReplyTo` address, a `Language` (`Content-Language`) and `Private`, a mark for a message whose text mustn't be
-logged (a form's answers, for example). `ReplyTo` is null for none, else one plain address: one `@`, a dotted domain, no display name, list or surrounding
-space, an ASCII local part, and a domain of letters, digits and hyphens, with letters outside ASCII allowed there
-(written as punycode) unless the domain's compatibility normal form has whitespace. The rule `EmailMessage.IsValidReplyTo`
-asks first, and accepts only what MimeKit writes and reads back as one mailbox for the SMTP sender. The local part is
-ASCII because it is sent as written without SMTPUTF8. `To` keeps any account address and refuses only header
-breaks. `EmailMessage` refuses a carriage return, a line feed, another control
-character or a Unicode line or paragraph separator (U+2028 or U+2029) in `To`, `ToName`, `Subject`, `Language` and
-`ReplyTo`, naming the property and never repeating the value. Two senders:
+Invitations and recovery links go by email ([09](09-security.md#identity)). The core sends through `IEmailSender` (`EmailMessage`: to, name, subject, plain text). An email carries `ReplyTo`, `Language` (`Content-Language`) and `Private`, a mark for text that mustn't be logged (a form's answers). `ReplyTo` is null or one plain address: one `@`, a dotted domain, no display name or list, an ASCII local part, and a domain of letters, digits and hyphens with non-ASCII letters allowed (punycode) unless its compatibility normal form has whitespace. `To` keeps any account address and refuses only header breaks. `EmailMessage` refuses a carriage return, line feed, other control character or U+2028/U+2029 in `To`, `ToName`, `Subject`, `Language` and `ReplyTo`, naming the property and never repeating the value. Two senders:
 
-- `DevelopmentEmailSender` (core): logs each message (links included, so development only), keeps the last 100 in
-  memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set. For a `Private` message
-  the log gives the recipient and subject and says the text was left out, and `ToString` leaves the text out too;
-  `Sent` and the `.eml` file keep the text.
-- `SmtpEmailSender` (`Aronia.Identity`, on MailKit): `Aronia:Email:Smtp` (`Host`, `Port` (587), `Security`: `auto`
-  (implicit TLS on 465, else STARTTLS, required except to a relay on loopback), `starttls`, `tls` or `none`;
-  `UserName`, `Password`, `Timeout`), from `Aronia:Email:From`. MailKit rather than `System.Net.Mail.SmtpClient`, which
-  Microsoft recommends against for new code and which has no implicit TLS.
+- `DevelopmentEmailSender` (core) logs each message (links included, so development only), keeps the last 100 in memory (tests read `Sent`), and writes `.eml` files to `Aronia:Email:Directory` when set. For a `Private` message the log gives the recipient and subject and says the text was left out; `ToString` leaves it out too, while `Sent` and the `.eml` file keep it.
+- `SmtpEmailSender` (`Aronia.Identity`, on MailKit) reads `Aronia:Email:Smtp` (`Host`, `Port` (587), `Security`: `auto` (implicit TLS on 465, else STARTTLS, required except to a loopback relay), `starttls`, `tls` or `none`; `UserName`, `Password`, `Timeout`) and `Aronia:Email:From`.
 
-Both senders write `ReplyTo` as `Reply-To`. Account emails take the recipient's display name with control characters
-and Unicode line or paragraph separators replaced by spaces, so a saved name with a line break still sends.
+Both senders write `ReplyTo` as `Reply-To`. Account emails replace control characters and U+2028/U+2029 in the recipient's display name with spaces, so a saved name with a line break still sends.
 
-`AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in a
-development environment, and none otherwise (`Sender: none` forces it; `Sender: development` outside development stops the host at startup, since it
-writes the links to the log); without a sender `users.invite` and recovery are
-`unavailable`/`emailUnavailable` by email, and work with `delivery: link` instead, the link handed to the person who
-asked ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. Every account email — an invitation, a recovery link an administrator made, a recovery link someone asked for on `/auth/recover` — is queued in the operation's transaction and sent by the `users.recovery` job after commit, outside any request or transaction: the operation doesn't wait for SMTP and no email goes out for a write that rolled back. The job makes the link for an invitation or administrator recovery link when it sends it (no secret is stored in the queue), and a send that fails fails the job's run and is logged (the administrator invites again or makes a new link, the person asks again); neither `users.invite`'s answer nor a recovery request says, by its answer or its timing, whether an address is a user's. Without jobs (`Aronia:Jobs:Enabled: false`), invitation and recovery emails are `unavailable`/`emailUnavailable`. One message per connection: these are rare.
+`AddIdentity()` picks SMTP when `Aronia:Email:Smtp:Host` (or `Sender: smtp`) is set, the development sender in development, and none otherwise (`Sender: none` forces none; `Sender: development` outside development stops the host at startup). Without a sender `users.invite` and recovery are `unavailable`/`emailUnavailable` by email, and work with `delivery: link` ([09](09-security.md#identity)), or the host's `recovery-link` command for the first administrator. Every account email is queued in the operation's transaction and sent by the `users.recovery` job after commit: the operation doesn't wait for SMTP and no email goes out for a write that rolled back. The job makes the link when it sends it (no secret is stored in the queue); a send that fails fails the job's run and is logged. Neither `users.invite`'s answer nor a recovery request says, by its answer or timing, whether an address is a user's. Without jobs (`Aronia:Jobs:Enabled: false`), invitation and recovery emails are `unavailable`/`emailUnavailable`.
 
 ## Modules
 
@@ -1083,12 +1052,6 @@ The rules for modules:
 - **Core gives modules real seams:** services through DI, identity abstractions and the event log, so a module
   never has to go around core to get something done.
 - Modules own their tables in their own Postgres schema, with their own migrations. On SQLite storage they keep theirs in a file of their own.
-
-As built (M3): `AddModule` and the module builder come later; a host adds a module's operations today with
-`cms.AddOperations(Descriptors, AddHandlers, JsonContext)`: the module's `[OperationCatalog]` class (filled by the
-same source generator) and the source-generated JSON contract of its inputs and results. Its operations run through
-the executor with Aronia's own (authorization, validation, dry runs, idempotency, confirm tokens, events), and appear
-on HTTP, in `GET /operations` and in OpenAPI.
 
 Every operation names its `Effect` and its `Scope` (`ARN0105`). **What it asks of its caller** beyond being signed in is
 that scope and its `Permissions`. `content:read`, `content:write`, `content:publish`, `content:delete` and `schema:apply` ask for the
@@ -1454,19 +1417,6 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
   again after it, still carries the old SQL: after a rename it returns 0 rows, so build the query again. A compiled
   query (`EF.CompileAsyncQuery`) also keeps the SQL it was built with until the process restarts.
-- The tests (`EntityFrameworkBridgeTests` on Postgres and on SQLite, `Aronia.Sqlite.Tests`' `EntityFrameworkTests` for
-  what only SQLite does) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
-  documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
-  index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
-  match the Query API's listing for the same reader (ascending and descending, with nulls, paging, `ThenBy`, joins,
-  several `Published<T>`, the fallback chain's `DISTINCT ON`, a subquery and a compiled query), renamed fields sort
-  by their keys, and no sort key column is exposed; and null tests on JSON nulls, collections and joins between two
-  `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending, and
-  queries rebuilt when a schema plan applied while the app runs adds `[Sortable]` or renames a field.
-  `scripts/e2e-efcore.sh` proves it end to end on both storages (`ARONIA_E2E_STORAGE=sqlite`): an app from
-  `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over its own endpoints (including a
-  sorted `[Sortable]` text field) while content is edited, published in a changeset, unpublished and renamed, with the
-  CMS publishing while the app writes, and on a compiled model.
 
 ## Statistics
 
@@ -1494,17 +1444,21 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
 
 ## Forms
 
-`Aronia.Forms`, an optional package (`cms.AddForms()`), adds a form to a site's model as content: an entry type with a matched list of inputs. It never references `Aronia.Razor`, so other front ends install nothing of Razor's and a host can still publish as native AOT. A site without page types can't include it today (#1011).
+`Aronia.Forms`, an optional package (`cms.AddForms()`), adds the form entry type and its inputs to a site's model. It never references `Aronia.Razor`, so other front ends install nothing of Razor's and a host can still publish as native AOT. A site without page types can't include it today (#1011).
 
-- **The form is an entry.** It has a title, inputs and rich text in order, send button text, a message or page on the same site after sending, and optional retention days. Every visitor text except the message is required per language, including rich text and option labels. A publish needs a message or a page. The page after sending must be on the form's site (its content security policy may stop a form from leading elsewhere); the core refuses another site's page. When it isn't live, the form's message or a built-in sent message is shown.
-- **Inputs.** Short and long text, email, phone, number, date, one choice, several choices, a checkbox and rich text are built in; a site adds its own with a record implementing `IFormInput` and its check method. Required, limits and the integration name are shared by every language; label, help text and option labels are per language. Startup refuses a site input whose `Required` or `Name` lacks `[Invariant]`. A choice is known by its item key, not its label. Limits are text lengths, value or date ranges and choice counts.
-- **Messages.** Built-in messages are English and Norwegian; a site adds a language with `cms.AddForms(forms => forms.AddMessages("sv", ...))`. A locale falls back one subtag at a time to English, warning at startup for each locale without messages. Norwegian follows the core rule: `no` and `nn` count as `nb`.
-- **Answer checks.** A required answer can't be empty or only white space. An answer has at most 200 values of at most 20 000 UTF-16 code units; short text defaults to 500 characters, long text 10 000, and a publish refuses an editor length above 20 000. Email has at most 254 characters and no line breaks, separators or direction marks; phone at most 32, allowing white space, slashes, dots, parentheses and dashes, one leading plus, 5 to 15 digits. Numbers are at most 64 characters; numbers and dates use invariant culture, dates as `yyyy-MM-dd`. Short text refuses control characters; long text allows only tab and line breaks. A choice takes one option key, several allowed keys within their count; a checkbox is ticked only by `true` or `on` (else unticked). NUL and unpaired surrogates are refused in every answer, and one choice with several values is refused.
+- **The form is an entry.** It has a title, inputs and rich text in order, send button text, a message or page on the same site after sending, and optional retention days. Every visitor text except the message is required per language, including rich text and option labels. A publish needs a message or a page, and a page after sending on the form's site (its content security policy may stop a form leading elsewhere). When not live, the form's message or a built-in sent message is shown.
+- **Inputs.** Short and long text, email, phone, number, date, one choice, several choices, a checkbox and rich text are built in; a site adds its own with a record implementing `IFormInput` and its check method. Required, limits and the integration name are shared by every language; label, help text and option labels are per language. Startup refuses a site input whose `Required` or `Name` lacks `[Invariant]`. A choice is known by its item key, not its label.
+- **Messages.** Built-in messages are English and Norwegian; a site adds a language with `cms.AddForms(forms => forms.AddMessages("sv", ...))`. A locale falls back one subtag at a time to English, warning at startup for each locale without messages. Norwegian follows the core rule: `no` and `nn` count as `nb`. Email to recipients uses these messages too.
+- **Answer checks.** A required answer can't be empty or only white space. At most 200 values of 20 000 UTF-16 code units each; short text defaults to 500 characters, long text 10 000, and a publish refuses an editor length above 20 000. Email: at most 254 characters, no line breaks, separators or direction marks. Phone: at most 32 characters, with white space, slashes, dots, parentheses and dashes, one leading plus, 5 to 15 digits. Numbers: at most 64 characters; numbers and dates use invariant culture, dates `yyyy-MM-dd`. Short text refuses control characters; long text allows only tab and line breaks. A choice takes one option key, several allowed keys within their count; a checkbox is ticked only by `true` or `on`. NUL and unpaired surrogates are refused in every answer, and one choice with several values is refused.
 - **Publish checks.** A form needs at least one input that asks something (not rich text alone), non-blank visitor texts, unique integration names without control characters or outer spaces, a smallest length, value or date not above the largest, options for every choice, multiple-choice counts within the options (a higher maximum allowed), and at least 1 retention day. Each problem points at the field, in English and Norwegian.
 - **Pages and labels.** A page refers to a form through an optional `[RequiresTargetLanguage]` reference, so the page needs the form's language but not its live state. Labels are English and Norwegian; a site's own wins key by key.
 - **One id, one submission.** `POST /api/authoring/v1/forms/submit`; contract in [09](09-security.md#forms). `id` and `form` are non-empty UUIDs. One id repeats only for the same site and form: at once or after a change it gets the first result and stores nothing more; another site, form or a missing form is `unavailable` with no reason; another language still repeats. `forms_submissions` is made at startup; reads skip past rows, destructive `forms.prune` removes them (restored too), and suspected spam is deleted 7 days after it was received or marked, or earlier when the form's retention is shorter. At receipt the first three non-empty answers are kept with the submission as the list's summary (each label and its first line, cut to 120 characters without splitting a character; a choice gives its labels; checkboxes are left out), so `forms.listSubmissions` never reads the answers.
-- **One site.** A form belongs to one site in this version: its page after sending, submissions and recipients belong to it too. Publishing a form without a site is refused, submissions answer `unavailable` for a shared or another site's form, and a shared form shows in `forms.list` only without a site limit, with zero counts; its other operations answer `not_found`. A `forms.readSubmissions` grant applies at the submission's form site, as type `form`, in its language: a site limit narrows forms, a types limit needs `form`, a locales limit filters submissions, a subtree or own-entries limit covers no form, and a language-limited whole-form read is refused or has no numbers.
-- **Operations, recipients and CSV.** `forms.list` (`content.read`) allows agents; the rest (`forms.readSubmissions`) are `NoAgents`. `forms_recipients` keeps at most 50 unique addresses by form; `form.recipientsChanged` carries `form`, `site` and `count`, never an address, deleting the entry removes them. CSV starts with a UTF-8 byte order mark and `received` (UTC ISO 8601) and `locale`, then one column per input as it was (name else label; by key and header, so changed, removed, equal-labelled and metadata-named inputs stay apart); a choice writes its option label, several join with `; `, a checkbox its agreed text; headers and cells starting with `=`, `+`, `-`, `@`, a tab, a line break or full-width `＝`, `＋`, `－`, `＠`, or with a formula character after `;`, a tab or a line break (spaces or quotes between), get an apostrophe unless plain numbers/phones.
+- **One site.** A form belongs to one site: its page after sending, submissions and recipients belong to it too. Publishing a form without a site is refused, submissions answer `unavailable` for a shared or another site's form, and a shared form shows in `forms.list` only without a site limit, with zero counts; its other operations answer `not_found`. A `forms.readSubmissions` grant applies at the submission's form site, as type `form`, in its language: a site limit narrows forms, a types limit needs `form`, a locales limit filters submissions, a subtree or own-entries limit covers no form, and a language-limited whole-form read is refused or has no numbers.
+- **Passing on.** A non-spam submission is passed on once, in the transaction that stores it or first moves it out of spam: it writes `form.submitted` and queues `forms.email`. Spam is not; leaving spam passes it on once, never twice. While the core's outbound policy is off (restored mode outside production) nothing is passed on, nor later for what came in then, even after adoption or leaving spam; restored production keeps outbound work on.
+- **The event.** `form.submitted` is an audit module event type: `{ submission, form, site, locale }`, never an answer, address or title. Actor: host code (`system:forms.submit` at the endpoint), never `system`. A handler's job reads answers with `forms.getSubmission` (grant: `system:{job name}`); a webhook receiver uses a token with `forms:read`.
+- **Email.** Each recipient gets one plain-text `Private` message in the submission's language. The job reads no form content: the title, labels, answers and the reply-to's input key (also for spam) are stored with the submission, and the recipients are read from `forms_recipients` when the job runs. If the submission exists and there are recipients, it sends whatever happened to the form since, unpublishing or deleting included; if there are no recipients it sends nothing, succeeds and clears a recorded failure. The subject is the form's title only. The `Sent` line is in UTC, named `UTC`, since a site has no time zone. After it, each answer is its stored label on one line and each value line below it indented two spaces, with a blank line between them; checkbox is yes, choices are their labels, several values join with `, `, every line break breaks the line, control characters other than line breaks and tabs are stripped, and an empty answer is left out. Reply-to is the stored first email input's answer, when filled in; link-only has none. A deleted submission ends the job without an error. `forms.email` takes the submission's id only, runs at most 8 attempts over about an hour, starts each attempt three recipients further along among those left, and stops one attempt after 3 timeouts in a row. One person may get several copies when a server accepts a message and then times out; a lost message is worse. It remembers sent recipients by an address hash keyed with the submission's id; when all have it, it marks the email done and deletes the hashes, so a taken-over or repeated run sends nothing again.
+- **Email settings and failure.** `Aronia:Forms:EmailLinkOnly` (default false) sends only the link, without answers or reply-to, and needs `Aronia:Admin:Origin`; the host refuses to start without it. The link is `{Aronia:Admin:Origin}/admin/forms/{form}`, after the answers; without the setting and an origin there is no link, with one there is. A failure never stores or logs the mail server's text, and logs only the exception's type. The reasons are `noEmailSender`, `sendFailed` and `sendTimedOut`; a sender's `TimeoutException` and any cancellation that isn't the caller's count as timed out. Without a sender `noEmailSender` is recorded on the first attempt. Otherwise the last attempt records the reason and how many recipients missed it, without changing retention. Starting the job again after a recorded failure can send the rest and clears the failure; a job started by hand for a spam submission that was never passed on sends nothing. One attempt ends after 5 minutes. A run started by hand queues one that waits for the submission's other runs, so it never sends beside a retry. `forms_submission_emails` keeps, per submission, the pass-on claim, an outbound suppression, the first email input's key, delivered-address hashes, a done mark and a failure's reason and count; hashes are deleted as soon as every current recipient has the email, and everything is deleted with the submission, on prune, or when an expired id is stored again. With recipients and no sender, startup warns (naming `Aronia:Email:From`) and the operations say so.
+- **Operations, recipients and CSV.** `forms.list` (`content.read`) allows agents and returns `emailSender` and each item's `hasRecipients`; the rest (`forms.readSubmissions`) are `NoAgents`. `forms.listSubmissions` returns `emailSender`, `hasRecipients` and each item's `emailFailure` (null or `{ reason, recipients }`); `forms.getSubmission` also returns `emailFailure`. A language-limited reader gets the reason only. Recipient addresses stay in `forms.getRecipients`, and `hasRecipients` is true only with whole-form access. `forms_recipients` keeps at most 50 unique addresses by form; `form.recipientsChanged` carries `form`, `site` and `count`, never an address. They stay when the form is deleted, so that its submissions are still sent, and go when its entry is removed for good. CSV starts with a UTF-8 byte order mark, `received` (UTC ISO 8601) and `locale`, then one column per input as it was (name else label; by key and header, so changed, removed, equal-labelled and metadata-named inputs stay apart); a choice writes its option label, several join with `; `, a checkbox its agreed text; headers and cells starting with `=`, `+`, `-`, `@`, a tab, a line break or full-width `＝`, `＋`, `－`, `＠`, or with a formula character after `;`, a tab or a line break (spaces or quotes between), get an apostrophe unless plain numbers/phones.
 
 ## Observability
 

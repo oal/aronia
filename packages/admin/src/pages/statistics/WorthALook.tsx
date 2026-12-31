@@ -102,11 +102,13 @@ function FindingLink({ site, finding }: { site: string; finding: Finding }) {
   );
 }
 
-/** How much an entry was read and fetched in the last 28 days; nothing when it wasn't, or when that can't be told. */
-export function RecentUse({ entry }: { entry: string }) {
+/** How much an entry was read and fetched in the last 28 days; nothing when it wasn't, or when that can't be told: a `shared` entry is counted on one site at a time. */
+export function RecentUse({ entry, shared = false }: { entry: string; shared?: boolean }) {
   const { t } = useI18n();
   const { api } = useApp();
-  const shown = showsStatistics(useAccess().data);
+  const { sites, scope } = useSite();
+  const oneSite = sites.length === 1 && scope === null;
+  const shown = showsStatistics(useAccess().data) && (!shared || oneSite);
   const use = useQuery({ queryKey: ["statistics", "use", entry], enabled: shown, queryFn: () => api.call("statistics.entry", { entry }), retry: false, staleTime: 60_000 });
   const data = use.data;
   if (!data || (data.views === 0 && data.fetches === 0)) return null;

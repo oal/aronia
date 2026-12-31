@@ -15,7 +15,9 @@ export function useReleasedToast(): { message: ToastMessage | null; say: (releas
   const say = (released: Released) => {
     const id = ++messages.current;
     if (released.kind === "published") {
-      setMessage({ id, text: released.live === 0 ? t("publish.toast.none") : t(released.pages ? "publish.toast.pages" : "publish.toast.entries", { count: released.live }), link: released.page ? { label: t("site.see"), href: released.page } : undefined });
+      const live = t(released.pages ? "publish.toast.pages" : "publish.toast.entries", { count: released.live });
+      const text = released.live === 0 ? t("publish.toast.none") : released.ends ? `${live} ${t("end.done.set", released.ends)}` : live;
+      setMessage({ id, text, link: released.page ? { label: t("site.see"), href: released.page } : undefined });
       return;
     }
     const { changeset } = released;

@@ -104,7 +104,7 @@ class Shared {
     const lease = this.leases[id];
     const body = (call.body ?? {}) as { set?: Fields; note?: string; baseRevision?: number; takeOver?: boolean; asWritten?: boolean };
     const actorOf = (by: Person) => ({ kind: "user", id: by.id, client: ADMIN_CLIENT, name: by.name });
-    if (rest === "drafts") return { status: 200, body: { entry: id, items: entry.drafted ? [{ changeset: null, locale: null, revision: entry.revision, changedFields: Object.keys(entry.changed), conflicts: 0, updatedBy: actorOf(entry.drafted.by), updatedAt: entry.drafted.at }] : [] } };
+    if (rest === "drafts") return { status: 200, body: { entry: id, items: entry.drafted ? [{ changeset: null, locale: null, revision: entry.revision, changedFields: Object.keys(entry.changed), conflicts: 0, updatedBy: actorOf(entry.drafted.by), updatedAt: entry.drafted.at }] : [], changes: [] } };
     if (rest === "versions")
       return { status: 200, body: { items: this.versions.filter((v) => v.entry === id).map((v, n) => ({ id: `v${n}`, number: n + 1, locale: null, kind: "checkpoint", reason: "autosave", note: null, changeset: null, actor: actorOf(v.by), createdAt: v.at, parents: [], current: false })).reverse(), next: null } };
     if (rest === "file") return { status: 200, body: { entry: { id, type: entry.type, locale: null, sys: { title: "A lake" } }, blob, focalPoint: null } };
@@ -727,7 +727,7 @@ describe("taking over while the other person's last words are on their way", () 
   });
 
   it.each([
-    ["in a changeset, whose writes don't move the entry's time", { movesEntry: false, lag: 0 }],
+    ["in a request, whose writes don't move the entry's time", { movesEntry: false, lag: 0 }],
     ["on a slow network, with writes back to back", { movesEntry: true, lag: 700 }],
   ])("waits until the other person's form says that it wrote its last: %s", { timeout: 25_000 }, async (_, { movesEntry, lag }) => {
     const { site, writer, field, take, mayWrite, adds } = await both();

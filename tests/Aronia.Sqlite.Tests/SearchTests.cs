@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.Content;
@@ -46,6 +47,21 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     private static Task IndexAsync(SqliteHost host) => host.Storage.Query.IndexSearchDocumentsAsync(null, Fields, Now, Ct).AsTask();
+
+    private static async Task InsertDocumentsAsync(SqliteHost host, IEnumerable<(string Id, string Locale, string Title, string Summary)> rows)
+    {
+        await using var session = (SqliteSession)await host.Storage.BeginAsync(Ct);
+        await session.BecomeWriterAsync(Ct);
+        foreach (var (id, locale, title, summary) in rows)
+        {
+            session.Db.Execute("""INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by) VALUES ($1, 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed","client":null}')""", Sql.Text(id));
+            session.Db.Execute("""
+                INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag)
+                VALUES ('main', $1, $2, 'landingPage', json_object('sys', json_object('title', $3), 'fields', json_object('summary', $4)), 'seed', '2026-01-01T00:00:00.000000Z', $1)
+                """, Sql.Text(id), Sql.Text(locale), Sql.Text(title), Sql.Text(summary));
+        }
+        await session.CommitAsync(Ct);
+    }
 
     /// <summary>FTS5's comparison of its index with the rows it was made from: it fails when a word is missing or left over.</summary>
     private static Task CheckIndexAsync(SqliteHost host) => WriteAsync(host,
@@ -101,6 +117,11 @@ public sealed class SearchTests(ITestOutputHelper output)
     [InlineData("english", "3.14 or 1.2.3", "Release 1.2.3", "Pi is 3.14, not 3 or 14", 1.1)]
     [InlineData("english", "14", "Pi is 3.14", "And 14 is 14", 0.2)]
     [InlineData("english", "3", "Pi is 3.14", "Release 1.2.3", null)]
+    // Letters as UTF-8 outside ASCII and outside the basic plane, and a phrase with a stop word in it.
+    [InlineData("norwegian", "håndbok", "Håndbok", "Ei håndbok i hagen", 1.1)]
+    [InlineData("simple", "café", "Café", "Un café", 1.1)]
+    [InlineData("simple", "𝒜", "𝒜", "A 𝒜", 1.1)]
+    [InlineData("english", "\"house in the lake\"", "The house", "A house in the lake", 0.033333335)]
     public void A_rank_is_the_one_Postgres_gives(string config, string query, string title, string text, double? rank)
     {
         var document = new JsonObject { ["sys"] = new JsonObject { ["title"] = title }, ["fields"] = new JsonObject { ["body"] = text } };
@@ -120,6 +141,58 @@ public sealed class SearchTests(ITestOutputHelper output)
             Assert.True(terms.Rank(vector, null) > 0);
         }
         Assert.InRange(watch.Elapsed.TotalSeconds, 0, 5);
+    }
+
+    /// <summary>One search's scratch is reused from document to document, and ranks them as fresh searches do.</summary>
+    [Fact]
+    public void Ranking_reuses_its_scratch_between_documents()
+    {
+        SearchField[] fields = [new("body", "D", false)];
+        (string Title, string Body)[] documents =
+        [
+            ("The lake house", "A boat at the lake"),
+            ("Lake house", "A boat by the road"),
+            ("Houses", "Nothing to look for here"),
+            ("Håndbok", "Café 𝒜 lake house"),
+            ("Road", "A lake road by the road"),
+            ("Harbour", "The harbour and houses"),
+            ("Boat", "The boat on the lake, not a house"),
+            ("Hus ved båten", "Ei hytte og en båt"),
+        ];
+        (string Config, string Query, string? Beginning)[] searches =
+        [
+            ("english", "\"lake house\" or boat -road", null),
+            ("english", "lake -boat", null),
+            ("english", "", "har"),
+            ("norwegian", "hus or båt", null),
+            ("simple", "café or lake", null),
+        ];
+        var (matched, notMatched) = (0, 0);
+        foreach (var (config, query, beginning) in searches)
+        {
+            var shared = new SearchTerms(config, query, beginning);
+            for (var pass = 0; pass < 2; pass++)
+            {
+                foreach (var (title, body) in documents)
+                {
+                    var document = new JsonObject { ["sys"] = new JsonObject { ["title"] = title }, ["fields"] = new JsonObject { ["body"] = body } };
+                    var vector = SearchText.Vector(document, fields, config);
+                    var written = beginning is null ? null : WordForms.Has(config) ? SearchText.Vector(document, fields, SearchText.Simple) : null;
+                    var expected = new SearchTerms(config, query, beginning).Rank(vector, written);
+                    var actual = shared.Rank(vector, written);
+                    Assert.Equal(expected, actual);
+                    if (expected is null)
+                    {
+                        notMatched++;
+                    }
+                    else
+                    {
+                        matched++;
+                    }
+                }
+            }
+        }
+        Assert.True(matched > 0 && notMatched > 0);
     }
 
     [Theory]
@@ -198,6 +271,67 @@ public sealed class SearchTests(ITestOutputHelper output)
 
     // --- Who finds what
 
+    /// <summary>Ranking long documents reads the stored vectors as spans and reuses its scratch: a prefix search stays under 1 MB.</summary>
+    [Fact]
+    public async Task Ranking_long_documents_allocates_little()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var random = new Random(3);
+        var vocabulary = "harbour copper window river forest summer paper winter garden the and is of bicycle language market silver station morning evening letter bridge island mountain silent quick walking houses reading".Split(' ');
+        var rows = new List<(string Id, string Locale, string Title, string Summary)>();
+        for (var i = 0; i < 40; i++)
+        {
+            var text = new StringBuilder();
+            var size = 10_000 + 90_000 * (i % 10) / 9;
+            while (text.Length < size)
+            {
+                text.Append(vocabulary[random.Next(vocabulary.Length)]).Append(random.Next(12) == 0 ? ".\n" : " ");
+            }
+            rows.Add((string.Create(CultureInfo.InvariantCulture, $"01990000-0000-7000-8000-{i:x12}"), "en", "Manual " + i, text.ToString()));
+        }
+        await InsertDocumentsAsync(host, rows);
+        await IndexAsync(host);
+        var query = new SearchQuery(ReadSource.Published, "main", "en", null, "", null, 8, Fields)
+        {
+            Snippet = false,
+            Prefix = new SearchPrefix.Split("", "har"),
+            Cut = new DocumentFieldCut(new Dictionary<string, IReadOnlyList<string>?> { ["landingPage"] = [] }),
+        };
+        await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        Assert.NotEmpty(SearchSql.Page(read.Db, query).Items);
+        for (var i = 0; i < 40; i++)
+        {
+            _ = SearchSql.Page(read.Db, query);
+        }
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        const int calls = 20;
+        for (var i = 0; i < calls; i++)
+        {
+            _ = SearchSql.Page(read.Db, query);
+        }
+        var allocated = (GC.GetAllocatedBytesForCurrentThread() - before) / calls;
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"a prefix search over 40 long documents allocated {allocated / 1000} kB"));
+        Assert.True(allocated < 1_000_000, string.Create(CultureInfo.InvariantCulture, $"the prefix search allocated {allocated} bytes"));
+    }
+
+    /// <summary>A search document made in a locale without word forms keeps no <c>words</c>; a typed word ranks from <c>tsv</c>.</summary>
+    [Fact]
+    public async Task A_prefix_word_with_null_words_ranks_from_its_vector()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await InsertDocumentsAsync(host, [("01990000-0000-7000-8000-000000000964", "xx", "Harbour", "A harbour in the bay")]);
+        await IndexAsync(host);
+        Assert.Equal(1, await host.CountAsync("search_documents WHERE locale = 'xx' AND words IS NULL"));
+        var query = new SearchQuery(ReadSource.Published, "main", "xx", null, "", null, 8, Fields)
+        {
+            Snippet = false,
+            Prefix = new SearchPrefix.Split("", "har"),
+        };
+        await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        var hit = Assert.Single(SearchSql.Page(read.Db, query).Items);
+        Assert.True(float.Parse(hit.SortValues[0]!, CultureInfo.InvariantCulture) > 0);
+    }
+
     [Fact]
     public async Task Titles_rank_above_other_text_and_equal_pages_by_id_over_pages_of_hits()
     {
@@ -247,6 +381,41 @@ public sealed class SearchTests(ITestOutputHelper output)
         var after = Assert.Single((await host.Storage.Query.SearchAsync(query, Ct)).Items);
         Assert.Equal((page, before.SortValues[0], before.Snippet), (after.EntryId, after.SortValues[0], after.Snippet));
         Assert.Equal(4, (await FindAsync(host, Query("giraffe", seen: ["public", "members"]))).Count);
+    }
+
+    [Fact]
+    public async Task A_preview_stack_document_too_deep_to_parse_is_still_found_by_its_title()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var entry = Guid.Parse("00000000-0000-7000-8000-000000000123");
+        var deep = """{"type":"doc","content":[""" + string.Concat(Enumerable.Repeat("""{"type":"blockquote","content":[""", 1100))
+            + string.Concat(Enumerable.Repeat("]}", 1100)) + "]}";
+        var document = "{\"id\":\"" + entry + "\",\"type\":\"article\",\"locale\":\"en\",\"sys\":{\"title\":\"Zebradeeptitle\"},\"fields\":{\"body\":" + deep + "}}";
+        var rules = SearchRules.Of("article", new SearchField("summary", "B", false));
+        var stack = new StackSource([StackSource.SharedLayer]);
+        var query = new SearchQuery(stack, "docs", "en", ["article"], "Zebradeeptitle", null, 10, rules);
+        List<Guid> found;
+        await using (var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct))
+        {
+            PreviewStack.Open(session.Db, stack);
+            try
+            {
+                // The stack's own document view is replaced by one real deep document: a too-deep document
+                // can't be stored through draft_documents' generated head, but the preview read must keep it.
+                session.Db.Execute("DROP VIEW temp.stack_own_documents");
+                var stored = document.Replace("'", "''", StringComparison.Ordinal);
+                session.Db.Execute(
+                    "CREATE TEMP VIEW stack_own_documents AS " +
+                    "SELECT 'docs' AS site_id, '" + entry + "' AS entry_id, 'en' AS locale, 'article' AS type, 'public' AS visibility, " +
+                    "NULL AS sort_keys, '" + stored + "' AS doc, NULL AS published_at, '{\"sys\":{\"title\":\"Zebradeeptitle\"}}' AS head, 1 AS priority");
+                found = [.. SearchSql.Page(session.Db, query).Items.Select(h => h.EntryId)];
+            }
+            finally
+            {
+                PreviewStack.Close(session.Db);
+            }
+        }
+        Assert.Equal([entry], found);
     }
 
     [Fact]

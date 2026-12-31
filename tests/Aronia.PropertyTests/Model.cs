@@ -1046,8 +1046,8 @@ public sealed class NoteModel
     private List<(int Part, Draft Draft)> SharedPending(int entry) =>
         [.. Enumerable.Range(0, 3).Select(i => (i, Entries[entry].Parts[i])).Where(x => Pending(x.Item2, x.Item2.Shared)).Select(x => (x.i, x.Item2.Shared!))];
 
-    private List<(int Part, Draft Draft)> ChangesetPending(int entry, int slot) =>
-        [.. Enumerable.Range(0, 3).Select(i => (i, Entries[entry].Parts[i])).Where(x => Pending(x.Item2, x.Item2.Changesets.GetValueOrDefault(slot)))
+    private List<(int Part, Draft Draft)> ChangesetPending(int entry, int slot, NoteModel? beforeDue = null) =>
+        [.. Enumerable.Range(0, 3).Select(i => (i, Entries[entry].Parts[i])).Where(x => Pending((beforeDue ?? this).Entries[entry].Parts[x.i], x.Item2.Changesets.GetValueOrDefault(slot)))
             .Select(x => (x.i, x.Item2.Changesets[slot]))];
 
     private bool ChangesetTouches(int entry, int slot) =>
@@ -1058,12 +1058,14 @@ public sealed class NoteModel
     /// Validates publishing a changeset at <paramref name="at"/> (now when omitted), over this model: the first problem in
     /// entry id order, or null. With <paramref name="timeline"/> the validation is the scheduled simulation at its
     /// <paramref name="at"/>: end times at or before it have ended their content there, so they aren't live for the checks.
+    /// <paramref name="beforeDue"/> is the state before the moment's takedowns. What the changeset publishes is decided
+    /// from it, before those takedowns.
     /// </summary>
     public string? ValidateChangeset(int slot, int? at = null, bool timeline = false, NoteModel? beforeDue = null)
     {
         var publishAt = at ?? Now;
         var trial = Clone();
-        trial.ApplyChangeset(slot);
+        trial.ApplyChangeset(slot, beforeDue);
         if (timeline)
         {
             trial.EndTimesAt(publishAt);
@@ -1080,7 +1082,7 @@ public sealed class NoteModel
             }
             // A changeset that records the entry's restore publishes its drafts with the restore.
             var deleted = Entries[entry].Deleted && !Entries[entry].RestoredIn.Contains(slot);
-            if (Validate(Entries[entry], deleted, ChangesetPending(entry, slot), p => View(entry, p, slot)) is { } problem)
+            if (Validate(Entries[entry], deleted, ChangesetPending(entry, slot, beforeDue), p => View(entry, p, slot)) is { } problem)
             {
                 return problem;
             }
@@ -1096,7 +1098,7 @@ public sealed class NoteModel
             {
                 return required;
             }
-            if (ChangesetPending(entry, slot).Count > 0 && TargetLanguageProblem(trial, entry) is { } targetLanguage)
+            if (ChangesetPending(entry, slot, beforeDue).Count > 0 && TargetLanguageProblem(trial, entry) is { } targetLanguage)
             {
                 AddCount(targetLanguage);
                 return targetLanguage;
@@ -1122,7 +1124,7 @@ public sealed class NoteModel
             }
             // Rule 8 guards publishing and setting an end time (and moves, which a note doesn't have); an entry the
             // changeset only holds without changing its published fields doesn't gain a conflict.
-            var changesetPublish = ChangesetPending(entry, slot);
+            var changesetPublish = ChangesetPending(entry, slot, beforeDue);
             var changesetTime = Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null && Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot));
             if ((changesetPublish.Count > 0 || changesetTime) && trial.PublishUntilConflictProblem(entry) is { } conflict)
             {
@@ -1133,7 +1135,7 @@ public sealed class NoteModel
         return null;
     }
 
-    private void ApplyChangeset(int slot)
+    private void ApplyChangeset(int slot, NoteModel? beforeDue = null)
     {
         foreach (var entry in IdOrder)
         {
@@ -1158,7 +1160,7 @@ public sealed class NoteModel
                 {
                     e.Deleted = false;
                 }
-                Apply(entry, ChangesetPending(entry, slot), slot);
+                Apply(entry, ChangesetPending(entry, slot, beforeDue), slot);
             }
             var deletedHere = e.DeletedIn.Contains(slot);
             var takenDown = new HashSet<int>();
@@ -1183,12 +1185,14 @@ public sealed class NoteModel
                     part.Shared ??= new Draft();
                 }
             }
+            // A part that isn't live keeps the time for its next publish, while any part of the entry is live.
+            var anyLive = e.Parts.Any(p => p.Published is not null);
             for (var i = 0; i < 3; i++)
             {
                 var part = e.Parts[i];
                 if (!deletedHere && !takenDown.Contains(i))
                 {
-                    if (part.Published is not null && part.PublishUntilIn.TryGetValue(slot, out var until))
+                    if (anyLive && part.PublishUntilIn.TryGetValue(slot, out var until))
                     {
                         part.PublishUntil = until;
                         part.PublishUntilFailure = null;
@@ -1569,7 +1573,7 @@ public sealed class NoteModel
                 var touched = Enumerable.Range(0, Entries.Length).Where(e => work.ChangesetTouches(e, slot)).ToList();
                 if (work.ValidateChangeset(slot, moment, beforeDue: original) is null)
                 {
-                    work.ApplyChangeset(slot);
+                    work.ApplyChangeset(slot, original);
                     succeeded.Add(slot);
                     touchedBySlot[slot] = touched;
                 }

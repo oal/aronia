@@ -22,6 +22,7 @@ import {
   createTagCollector,
   createRevalidateHandler,
   DeadlineError,
+  forgetReads,
   isAroniaError,
   isDeadlineError,
   isDevelopment,
@@ -654,6 +655,8 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
         revalidate = createRevalidateHandler({
           secret,
           purge: async (tags) => {
+            // Before the cache purge: a render after it must not join a read that began before it.
+            forgetReads();
             cache?.purge(tags);
             await options.purge?.(tags);
           },

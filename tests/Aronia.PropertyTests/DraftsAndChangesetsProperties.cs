@@ -35,6 +35,121 @@ public sealed class DraftsAndChangesetsProperties(ITestOutputHelper output)
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
         output.WriteLine("PROPERTY_COUNTS " + string.Join(",", runner.Counts.OrderBy(c => c.Key).Select(c => $"{c.Key}={c.Value}")));
     }
+
+    /// <summary>The program CsCheck found for seed fiKGymJIR_ub: an unchanged draft in a changeset beside an end time (#996).</summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_handles_seed_fiKGymJIR_ub()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(0, 2, 600),
+            new Tick(),
+            new Set(null, 1, 2, "summary", "Beta"),
+            new Set(null, 1, 2, "heading", "Beta"),
+            new Set(null, 1, 2, "heading", "Aasen"),
+            new Set(1, 1, 0, "tagline", "\u200B"),
+            new Set(1, 1, 2, "heading", ""),
+            new SetPublishUntil(0, 0, 1, -60),
+            new PublishChangeset(1),
+            new CreateIn(1),
+            new DeleteIn(1, 1),
+            new BasedSet(new Set(1, 0, 2, "summary", ""), 12),
+            new UnpublishIn(1, 0),
+            new SectionOp(1, 0, "remove", "f1", null, true),
+            new UnpublishIn(0, 0),
+            new Set(0, 0, 1, "heading", "Alpha"),
+            new Set(0, 0, 2, "heading", "Äpple"),
+            new Schedule(0),
+            new Checkpoint(null, 0, 1),
+            new Tick(),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>The program CsCheck found for seed 9vVuL65yI9xb: an unchanged fork holds an ending entry's end time (#996).</summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_handles_seed_9vVuL65yI9xb()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new PublishEntry(1),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(1, 2, 600),
+            new Tick(),
+            new BasedSet(new Set(0, 1, 1, "summary", ""), 8),
+            new Checkpoint(null, 1, 1),
+            new PublishEntryUntil(1, 3000),
+            new SetMany(0, 1, 2, "\u200B", "", ""),
+            new MoveIn(1, 0),
+            new Set(0, 1, 1, "summary", "Alpha"),
+            new Schedule(1),
+            new Tick(),
+            new SetPublishUntil(1, 1, 1, 1800),
+            new ResolveAll(0, 1, 0, true),
+            new TakeLease(2, 1, 1, 1, false),
+            new Discard(0, 1, 2),
+            new SharedOnly(0, 1, 7),
+            new TakeLease(2, 0, 1, 1, true),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>An entry ending while a changeset that only holds it unchanged comes due: it still comes down (#996).</summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_take_down_an_entry_ending_beside_an_unchanged_changeset()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new DirectUntil(0, 1, 600),
+            new MoveIn(1, 0),
+            new Schedule(1),
+            new Tick(),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>An unreferenced entry ending at a changeset's moment: its unchanged fork does not keep it up (#996).</summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_take_down_an_unreferenced_entry_ending_at_a_changesets_moment()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new DirectUntil(1, 1, 600),
+            new MoveIn(1, 1),
+            new ScheduleMoment(1, 600),
+            new Tick(),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>A real change in a changeset beside an unchanged part: the unchanged part is not republished (#996).</summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_publish_a_real_change_without_republishing_an_unchanged_part()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new DirectUntil(0, 1, 600),
+            new MoveIn(1, 0),
+            new Set(1, 0, 0, "tagline", "Beta"),
+            new Schedule(1),
+            new Tick(),
+        ];
+        await runner.RunAsync(program);
+    }
 }
 
 /// <summary>

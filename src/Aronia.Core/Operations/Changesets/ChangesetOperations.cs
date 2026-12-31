@@ -527,7 +527,14 @@ public sealed record ChangesetView : IVersionedResult, ICreatedResult, Entries.I
 }
 
 /// <summary>An entry in a changeset: the parts it drafts and its structural changes.</summary>
-public sealed record ChangesetEntry(Guid Id, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPart> Parts, IReadOnlyList<ChangesetChange> Changes);
+public sealed record ChangesetEntry(Guid Id, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPart> Parts, IReadOnlyList<ChangesetChange> Changes)
+{
+    /// <summary>
+    /// True for an entry of a site you don't read: its title, parts and changes are left out, which isn't the same as having none. Left out otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Unreadable { get; init; }
+}
 
 /// <summary>A drafted part (<c>locale</c> null for the invariant part): the fields it changes and its conflict markers.</summary>
 public sealed record ChangesetPart(string? Locale, long Revision, IReadOnlyList<string> ChangedFields, JsonArray Conflicts);
@@ -599,6 +606,12 @@ public sealed record EntryPartSince(string? Locale, bool Read, IReadOnlyList<Fie
 
 public sealed record ChangesetEntryDiff(Guid Entry, string Type, string? Title, bool Created, IReadOnlyList<ChangesetPartDiff> Parts, IReadOnlyList<ChangesetChange> Changes)
 {
+    /// <summary>
+    /// True for an entry of a site you don't read: its title, parts and changes are left out, which isn't the same as having none. Left out otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Unreadable { get; init; }
+
     /// <summary>
     /// A visibility change the changeset records (docs/spec/09-security.md#visibility-m20): the entry's own before and
     /// after, whether anyone gains access, and the pages whose effective visibility it changes (as

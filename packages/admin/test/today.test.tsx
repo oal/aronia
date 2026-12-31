@@ -23,7 +23,7 @@ const section = (name: string) => screen.findByRole("region", { name: new RegExp
 const titles = (el: HTMLElement) => [...el.querySelectorAll(".today-title")].map((t) => t.textContent);
 
 const item = (id: string, extra: Partial<Changeset> = {}): Changeset => ({ id, title: id, kind: "named", state: "open", owner: { ...people.ola }, publishAt: null, wantedPublishAt: null, version: 1, createdAt: "2026-12-01T09:00:00Z", updatedAt: "2026-12-01T09:00:00Z", publishedAt: null, ...extra });
-const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, first: null, entries: 1, ...extra });
+const detail = (extra: Partial<Detail> = {}): Detail => ({ requested: { by: people.nora, at: "2026-12-01T09:00:00Z" }, returned: null, first: null, entries: 1, approvers: null, ...extra });
 
 describe("sorting changesets", () => {
   const sort = (reviews: Changeset[], mine: Changeset[], details: { [id: string]: Detail | "unknown" | undefined }) => sortChangesets(reviews, mine, (id) => details[id], (actor) => isPerson(actor, people.ola.id, ADMIN_CLIENT));
@@ -37,7 +37,7 @@ describe("sorting changesets", () => {
     expect(sorted.withEditor.map((r) => [r.item.id, r.as])).toEqual([["b", "asked"]]);
   });
 
-  it("holds a changeset back until it is known who asked, and shows it when that can't be read", () => {
+  it("holds a request back until it is known who asked, and shows it when that can't be read", () => {
     const sorted = sort([review("a"), review("b")], [], { a: undefined, b: "unknown" });
     expect(sorted.deciding).toBe(true);
     expect(sorted.waiting.map((c) => c.id)).toEqual(["b"]);
@@ -87,11 +87,11 @@ describe("Today", () => {
     fireEvent.click(tab);
     const waiting = await section("Waiting for you");
     expect(titles(waiting)).toEqual(["Autumn newsletter"]);
-    expect(waiting.textContent).toContain("Nora Berg asked for a review");
+    expect(waiting.textContent).toContain("Nora Berg asked for approval");
     expect(within(waiting).getByText("3 entries")).toBeTruthy();
     const editor = await section("With an editor");
     expect(titles(editor)).toEqual(["Reading hour for families"]);
-    expect(editor.textContent).toContain("You asked for a review");
+    expect(editor.textContent).toContain("Waiting for Kari Nilsen or Nora Berg");
     const back = await section("Sent back to you");
     expect(titles(back)).toEqual(["The children's corner"]);
     expect(back.textContent).toContain("Nora Berg sent it back");
@@ -102,7 +102,7 @@ describe("Today", () => {
     expect(titles(await section("In progress"))).toEqual(["Claude's changes for Kari Nilsen"]);
     expect((await section("Scheduled")).textContent).toContain("Publishes ");
     expect(within(await section("Published lately")).getByTestId("today-compare").getAttribute("href")).toMatch(/\/compare$/);
-    expect(screen.getByRole("link", { name: "All changesets" }).getAttribute("href")).toBe("/admin/changesets");
+    expect(screen.getByRole("link", { name: "All requests" }).getAttribute("href")).toBe("/admin/changesets");
     expect(await axeViolations()).toEqual([]);
     // Each list once.
     const lists = of(fake.calls, "/changesets").map((q) => JSON.stringify(q)).filter((q) => q.includes('"limit":"10"') || q.includes('"limit":"20"') || q.includes('"limit":"50"'));
@@ -110,7 +110,34 @@ describe("Today", () => {
     expect(of(fake.calls, "/entries")).toEqual([
       { editedBy: "me", status: "draft", sort: "-updatedAt", limit: "20" },
       { editedBy: "me", status: "changed", sort: "-updatedAt", limit: "20" },
+      { publishUntilFailed: "true", sort: "-updatedAt", limit: "10" },
     ]);
+    // Nothing should have been taken off the site.
+    expect(screen.queryByRole("region", { name: /^Still on the site/ })).toBeNull();
+  });
+
+  it("lists what couldn't be taken off the site, with why, and opens it", async () => {
+    renderAt("/admin/changesets", fakeHost(libraryHost({ stillLive: true })));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    const still = await section("Still on the site");
+    expect(titles(still)).toEqual(["Winter exhibition"]);
+    expect(still.textContent).toMatch(/Was to be taken off .*pages under it are live.*it is tried again/);
+    expect(within(still).getByTestId("today-takedown").getAttribute("href")).toBe(`/admin/entries/${ids.oldExhibition}?locale=en`);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("doesn't ask what is still on the site for someone who can't end it", async () => {
+    const base = libraryHost({ stillLive: true });
+    const fake = fakeHost(async (call) => {
+      const answer = (await base(call)) as { status: number; body: { operations?: { [key: string]: unknown } | string[] } } | undefined;
+      if (url(call).pathname !== `${BASE}/access` || !Array.isArray(answer?.body.operations)) return answer as never;
+      return { ...answer, body: { ...answer.body, operations: answer.body.operations.filter((o) => o !== "entries.setPublishUntil") } } as never;
+    });
+    renderAt("/admin/changesets", fake);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    await section("Carry on writing");
+    expect(of(fake.calls, "/entries").some((q) => q["publishUntilFailed"])).toBe(false);
+    expect(screen.queryByRole("region", { name: /^Still on the site/ })).toBeNull();
   });
 
   it("lets go of what was with an editor once the editor published it, without a reload, and reads what is live again", async () => {
@@ -123,7 +150,7 @@ describe("Today", () => {
         if (!published || url(call).pathname !== `${BASE}/changesets` || !answer?.body.items) return answer as never;
         return { ...answer, body: { ...answer.body, items: answer.body.items.filter((c) => c.id !== changesets.readingHour) } } as never;
       });
-      renderAt("/admin/people", fake);
+      renderAt("/admin/settings", fake);
       fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
       const others = await section("With an editor");
       await waitFor(() => expect(titles(others)).toContain("Reading hour for families"));
@@ -139,9 +166,35 @@ describe("Today", () => {
     }
   });
 
+  it("lets go of the person's own request, which they could have approved themselves, once somebody published it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const base = libraryHost();
+      let published = false;
+      const mine = item("own", { title: "Easter hours", state: "in_review", reviewRequestedAt: ago(20), sites: ["main"] } as Partial<Changeset>);
+      const fake = fakeHost((call) => {
+        const { pathname, searchParams: q } = url(call);
+        const now = published ? "published" : "in_review";
+        if (pathname === `${BASE}/changesets/own`) return { status: 200, body: { ...mine, state: now, entries: [], conflicts: 0, review: { requested: { by: people.ola, at: ago(20), contentHash: "c0ffee", comment: null }, history: [], approvals: [], approved: false } } as unknown as Json };
+        if (pathname !== `${BASE}/changesets`) return base(call);
+        const asks = q.has("awaitingMyReview") || q.get("owner") === "me" || q.get("author") === "me";
+        return { status: 200, body: { items: asks && !published ? [mine as unknown as Json] : [], next: null } };
+      });
+      renderAt("/admin/settings", fake);
+      fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+      const withEditor = await section("With an editor");
+      await waitFor(() => expect(titles(withEditor)).toEqual(["Easter hours"]));
+      published = true;
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      await waitFor(() => expect(titles(screen.getByRole("tabpanel", { name: /^Today/ }))).not.toContain("Easter hours"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads nothing for someone who can't approve, nor while it can't be seen", async () => {
     const fake = fakeHost(libraryHost({ approve: false }));
-    renderAt("/admin/people", fake);
+    renderAt("/admin/settings", fake);
     await screen.findByTestId("panel-tree");
     expect(of(fake.calls, "/changesets").some((q) => q["awaitingMyReview"] === "true")).toBe(false);
     fireEvent.click(screen.getByRole("tab", { name: "Today" }));
@@ -217,7 +270,7 @@ describe("Today", () => {
     await waitFor(() => expect(screen.getByRole("link", { name: /Volunteer with us/ }).getAttribute("aria-current")).toBe("page"));
   });
 
-  it("opens the shared draft's entry from a changeset's form with typing on its way, which is saved first", async () => {
+  it("opens the shared draft's entry from a request's form with typing on its way, which is saved first", async () => {
     sessionStorage.setItem("aronia:working-in", changesets.april);
     // The editor's code loads when it is first opened.
     await import("../src/editor/EntryEditor.js");
@@ -236,7 +289,7 @@ describe("Today", () => {
     fireEvent.change(await screen.findByRole("textbox", { name: /^Title/ }), { target: { value: "Garden talk in May" } });
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     const row = await screen.findByRole("link", { name: /Volunteer with us/ });
-    expect(row.textContent).toContain("Leaves the changeset");
+    expect(row.textContent).toContain("Leaves the request");
     fireEvent.click(row);
     await waitFor(() => expect(router.state.location.pathname).toContain(ids.volunteer));
     await act(() => new Promise((r) => setTimeout(r, 300)));
@@ -244,7 +297,7 @@ describe("Today", () => {
     expect(router.state.location.search).not.toHaveProperty("changeset");
     expect(patched).toHaveLength(1);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
-    expect(screen.getByRole("link", { name: /Volunteer with us/ }).textContent).not.toContain("Leaves the changeset");
+    expect(screen.getByRole("link", { name: /Volunteer with us/ }).textContent).not.toContain("Leaves the request");
   }, 20_000);
 
   const waitingHost = (count: number, answer: (id: string) => Promise<void> = () => Promise.resolve()): Handler => {
@@ -337,9 +390,9 @@ describe("Today", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     await section("Carry on writing");
     const row = await screen.findByRole("link", { name: /Kari's plans/ });
-    expect(row.textContent).toContain("Kari Nilsen's changeset");
-    expect(row.textContent).not.toContain("Your changeset");
-    expect(within(await section("Carry on writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your changeset");
+    expect(row.textContent).toContain("Kari Nilsen's request");
+    expect(row.textContent).not.toContain("Your request");
+    expect(within(await section("Carry on writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your request");
   });
 
   it("says that the person's rights couldn't be read", async () => {
@@ -377,6 +430,17 @@ describe("/admin", () => {
     cleanup();
     renderAt("/admin/", fakeHost(libraryHost()));
     expect((await screen.findByRole("tab", { name: "Site" })).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("begins where the work of a person with a limited role is", async () => {
+    const article = renderAt("/admin/", fakeHost(libraryHost({ limitedTo: { type: "article" }, twoSites: true })));
+    await waitFor(() => expect(article.router.state.location.pathname).toBe("/content/types/article"));
+    cleanup();
+    const news = renderAt("/admin/", fakeHost(libraryHost({ limitedTo: ids.news })));
+    await waitFor(() => expect(news.router.state.location.pathname).toBe(`/entries/${ids.news}`));
+    cleanup();
+    const site = renderAt("/admin/", fakeHost(libraryHost({ limitedTo: { site: "main" }, twoSites: true })));
+    await waitFor(() => expect(site.router.state.location.pathname).toBe(`/entries/${ids.home}`));
   });
 
   it("welcomes the person to a site without pages, with New page", async () => {

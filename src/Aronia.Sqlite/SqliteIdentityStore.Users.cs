@@ -21,6 +21,25 @@ internal sealed partial class SqliteIdentityStore
             ORDER BY user_id, role, source
             """, MapRoleGrant, ct, Sql.TextArray(roles), Sql.Bool(localDeveloperGrants)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<(UserRow User, IReadOnlyList<UserGrantRow> Grants)>> GetUsersWithRolesAsync(IReadOnlyCollection<string> roles, IReadOnlyCollection<string> ids, CancellationToken ct)
+    {
+        // A row per grant, and one for a user without any.
+        var rows = await ListAsync(UsersWithRolesSql, r => (User: MapUser(r, 0), Grant: r.IsDBNull(GrantAt) ? null : MapRoleGrant(r, GrantAt)), ct,
+            Sql.TextArray(roles), Sql.TextArray(ids)).ConfigureAwait(false);
+        return [.. rows.GroupBy(r => r.User.Id, StringComparer.Ordinal).Select(g => (g.First().User, (IReadOnlyList<UserGrantRow>)[.. g.Select(r => r.Grant).OfType<UserGrantRow>()]))];
+    }
+
+    private static readonly int GrantAt = UserColumns.Split(", ").Length;
+
+    private static readonly string UsersWithRolesSql = $"""
+        SELECT {Of("u", UserColumns)}, {Of("g", RoleGrantColumns)} FROM users u LEFT JOIN grants g ON g.user_id = u.id
+        WHERE u.disabled_at IS NULL AND NOT (u.last_sign_in_at IS NULL AND u.invited_at IS NOT NULL)
+          AND (u.id IN (SELECT value FROM json_each($2)) OR u.id IN (SELECT user_id FROM grants WHERE role IN (SELECT value FROM json_each($1))))
+        ORDER BY u.id, g.role, g.source, g.limits_key
+        """;
+
+    private static string Of(string alias, string columns) => string.Join(", ", columns.Split(", ").Select(c => alias + "." + c));
+
     public async ValueTask LockInviteesAsync(string inviterId, CancellationToken ct) => await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
 
     public async ValueTask<bool> ShareUserAsync(string userId, CancellationToken ct) => await LockUserAsync(userId, ct).ConfigureAwait(false) is not null;
@@ -123,9 +142,9 @@ internal sealed partial class SqliteIdentityStore
             await WriteAsync(rewrite, ct, names).ConfigureAwait(false);
         }
         await WriteAsync(DeleteUserTokensSql, ct, Sql.Text(id)).ConfigureAwait(false);
-        // Identity rows that name them as who did something (invited a user, made a link or a token) name the pseudonym.
-        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("grants", "granted_by"),
-                     ("recovery_requests", "created_by") })
+        // Identity rows that name them as who did something (invited a user, made a link, a token or a client) name the pseudonym.
+        foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("clients", "created_by"),
+                     ("grants", "granted_by"), ("recovery_requests", "created_by") })
         {
             await WriteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column, "$.")} WHERE {column} ->> 'id' = $1", ct, names).ConfigureAwait(false);
         }

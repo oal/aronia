@@ -589,8 +589,25 @@ internal static class PlanMerge
         var creates = new Dictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase);
         var setForOriginal = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
         var originalOf = new Dictionary<JsonObject, JsonObject>(ReferenceEqualityComparer.Instance);
+        var typeOf = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var step in steps.Where(s => s["create"] is not null))
+        {
+            if (EntryOf(step) is { } id && Text(step["create"]) is { } type)
+            {
+                typeOf.TryAdd(ReferenceRules.NormalizeId(id), type);
+            }
+        }
+        foreach (var (id, entry) in export.Entries)
+        {
+            typeOf[ReferenceRules.NormalizeId(id)] = entry.Type.Key;
+        }
+        foreach (var (id, type) in export.ReferenceTypes ?? [])
+        {
+            typeOf[ReferenceRules.NormalizeId(id)] = type;
+        }
         mapper = new PlanValueMapper(new PlanValueMapper.Context(
-            export.Schema, folder, display, links, images.SnapshotReferences(), export.ReferenceNodes, IdOfKey, keyOf, connection, sharedTextFiles, files));
+            export.Schema, folder, display, links, images.SnapshotReferences(), export.ReferenceNodes, IdOfKey, keyOf, connection, sharedTextFiles, files,
+            id => typeOf.GetValueOrDefault(ReferenceRules.NormalizeId(id))));
         var imageContext = new PlanImages.Context(export, mapper, rules);
 
         // --- Step shells and their final order (docs/spec/08-agents.md#plans): every step keeps its place before any
@@ -1662,7 +1679,7 @@ internal static class PlanMerge
                 {
                     foreach (var (name, value) in obj)
                     {
-                        if (obj.ContainsKey("$key") && name != "$key")
+                        if (obj.ContainsKey("$key") && ReferenceRules.KeptBesideKey(name))
                         {
                             yield return ($"{obj["$key"]}/{name}={value?.ToJsonString()}", $"{current.At}/{InPointer(name)}");
                         }

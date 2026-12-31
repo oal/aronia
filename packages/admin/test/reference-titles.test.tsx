@@ -23,7 +23,7 @@ it("reads each entry's title and address, and leaves out an address two of them 
   expect(result.current.get(id(5))).toBeNull();
 });
 
-describe("in a changeset", () => {
+describe("in a request", () => {
   const CHANGESET = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9ec1";
   const gone = problem(404, "not_found", "entry", "There is no such entry.", "");
   const down = problem(503, "unavailable", "unreachable", "Try again.", "");

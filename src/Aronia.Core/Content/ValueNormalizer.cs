@@ -368,7 +368,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         string? id = value switch
         {
             JsonValue v when v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
-            JsonObject o when o["id"] is JsonValue v && v.GetValueKind() == JsonValueKind.String => v.GetValue<string>(),
+            JsonObject o => ReferenceRules.Id(o),
             _ => null,
         };
         if (id is null || !Guid.TryParse(id, out var target))
@@ -376,9 +376,9 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
             return null;
         }
         var node = new JsonObject { ["id"] = target.ToString() };
-        if (value is JsonObject given && given["type"] is JsonValue type && type.GetValueKind() == JsonValueKind.String)
+        if (value is JsonObject given && ReferenceRules.Type(given) is { } type)
         {
-            node["type"] = type.GetValue<string>();
+            node["type"] = type;
         }
         return node;
     }

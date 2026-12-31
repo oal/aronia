@@ -4,11 +4,12 @@
 import { Link } from "@tanstack/react-router";
 import { showsForms, useAccess, useSite } from "../../app.js";
 import { Icon } from "../../components/icons.js";
+import { DocumentPage, EmptyDocument } from "../../components/DocumentPage.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { NotFound } from "../../components/Shell.js";
 import { SiteMark } from "../../components/SiteMark.js";
-import { Badge, EmptyState, Notice, PageHeader } from "../../components/ui.js";
-import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
+import { Badge, Notice } from "../../components/ui.js";
+import { useI18n } from "../../i18n/i18n.js";
 import { unhandledFirst } from "../../model/forms.js";
 import { siteLabelOf } from "../../model/site.js";
 import { useFormsList } from "./queries.js";
@@ -23,7 +24,6 @@ export function FormsListPage() {
 
 function FormsList() {
   const { t, lang, number } = useI18n();
-  useDocumentTitle(t("nav.forms"));
   const { sites, ready } = useSite();
   const list = useFormsList();
   const items = list.data?.items ?? [];
@@ -31,30 +31,28 @@ function FormsList() {
   const severalSites = new Set(items.map((item) => item.site).filter((site) => site !== null)).size > 1;
   const anyClosed = items.some((item) => item.access === "none");
   return (
-    <div className="forms-list-page">
-      <PageHeader title={t("nav.forms")} lede={t("forms.lede")} />
-      {anyClosed ? (
-        <Notice tone="info" title={t("forms.closed.title")} testId="forms-closed-note">
-          <p>{t("forms.closed.text")}</p>
-        </Notice>
-      ) : null}
-      {list.data === undefined ? (
-        list.isPending ? (
-          <Loading label={t("common.loading")} />
-        ) : (
-          <ProblemNotice error={list.error} />
-        )
-      ) : (
-        <>
-          {list.isError ? <ProblemNotice error={list.error} /> : null}
-          {items.length === 0 ? (
-            <div className="card">
-              <EmptyState icon="inbox" title={t("forms.list.emptyTitle")}>
-                {t("forms.list.emptyText")}
-              </EmptyState>
-            </div>
+    <DocumentPage title={t("nav.forms")} lede={t("forms.lede")}>
+      <div className="forms-list-page">
+        {anyClosed ? (
+          <Notice tone="info" title={t("forms.closed.title")} testId="forms-closed-note">
+            <p>{t("forms.closed.text")}</p>
+          </Notice>
+        ) : null}
+        {list.data === undefined ? (
+          list.isPending ? (
+            <Loading label={t("common.loading")} />
           ) : (
-        <ul className="history-list forms-list" data-testid="forms-list">
+            <ProblemNotice error={list.error} />
+          )
+        ) : (
+          <>
+            {list.isError ? <ProblemNotice error={list.error} /> : null}
+            {items.length === 0 ? (
+              <EmptyDocument icon="inbox" title={t("forms.list.emptyTitle")}>
+                {t("forms.list.emptyText")}
+              </EmptyDocument>
+            ) : (
+              <ul className="history-list forms-list" data-testid="forms-list">
           {sorted.map((item) => {
             const title = item.title || t("entry.untitled");
             const site = item.site !== null && ready ? sites.find((s) => s.id === item.site) : undefined;
@@ -125,10 +123,11 @@ function FormsList() {
               </li>
             );
           })}
-        </ul>
-          )}
-        </>
-      )}
-    </div>
+              </ul>
+            )}
+          </>
+        )}
+      </div>
+    </DocumentPage>
   );
 }

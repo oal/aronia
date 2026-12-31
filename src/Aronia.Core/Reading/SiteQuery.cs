@@ -27,8 +27,11 @@ public enum Is
     /// <summary><c>lte</c>.</summary>
     AtMost,
 
-    /// <summary><c>startsWith</c>, for text.</summary>
+    /// <summary><c>startsWith</c>, for text: ignores case and compares normalized forms.</summary>
     StartingWith,
+
+    /// <summary><c>containsText</c>, for text: ignores case and compares normalized forms.</summary>
+    ContainingText,
 }
 
 /// <summary>A page of a list.</summary>
@@ -80,6 +83,7 @@ public sealed class SiteQuery<T> where T : class
     private readonly List<(string Key, bool System, bool Descending)> _sort = [];
     private readonly List<IReadOnlyList<string>> _include = [];
     private int? _limit;
+    private int? _offset;
     private string? _cursor;
     private bool _total;
 
@@ -185,6 +189,16 @@ public sealed class SiteQuery<T> where T : class
     }
 
     /// <summary>
+    /// How many entries to skip before the page (default 0), for numbered pages with <see cref="Take"/>: at most the Query API's
+    /// largest offset (10 000, <c>Aronia:Query:MaxOffset</c>). Not with <see cref="After"/>: the engine refuses both together.
+    /// </summary>
+    public SiteQuery<T> Skip(int count)
+    {
+        _offset = count;
+        return this;
+    }
+
+    /// <summary>
     /// Counts every entry the query matches into <see cref="EntryPage{T}.Total"/>, for a list that says how many there are
     /// (the Query API's <c>count=exact</c>: one more query).
     /// </summary>
@@ -268,6 +282,7 @@ public sealed class SiteQuery<T> where T : class
         Where = _where.WhereOf(),
         Sort = _sort.Count == 0 ? null : string.Join(",", _sort.Select(s => (s.Descending ? "-" : "") + Key(s.Key, s.System))),
         Limit = _limit,
+        Offset = _offset,
         Cursor = _cursor,
         Count = _total,
     };
@@ -275,7 +290,7 @@ public sealed class SiteQuery<T> where T : class
     /// <summary>
     /// How many of the query's entries have each target of a reference list, the largest counts first:
     /// <c>.CountByAsync(p =&gt; p.Tags)</c>, for a tag cloud or a menu with numbers. The filters hold; the sort, <see cref="Take"/>,
-    /// <see cref="After"/> and <see cref="Include"/> don't count. Targets the reader can't see, or that aren't live in the
+    /// <see cref="Skip"/>, <see cref="After"/> and <see cref="Include"/> don't count. Targets the reader can't see, or that aren't live in the
     /// locale, are left out. It reads every entry the query matches, in one query.
     /// </summary>
     /// <param name="field">A <c>[Filterable]</c> field.</param>
@@ -469,6 +484,13 @@ public sealed class SiteQuery<T, TResult> where T : class
     public SiteQuery<T, TResult> Take(int count)
     {
         _query.Take(count);
+        return this;
+    }
+
+    /// <summary>How many entries to skip before the page (default 0); not with <see cref="After"/>.</summary>
+    public SiteQuery<T, TResult> Skip(int count)
+    {
+        _query.Skip(count);
         return this;
     }
 

@@ -32,6 +32,7 @@ public static class FormsBuilderExtensions
             services.Configure(configure);
         }
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FormsOptions>, FormsOptionsValidator>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FormsOptions>, FormsEmailOptionsValidator>());
         services.TryAddSingleton(sp => sp.GetRequiredService<IOptions<FormsOptions>>().Value);
         services.TryAddSingleton(sp => new FormMessagesRegistry(sp.GetRequiredService<FormsOptions>()));
         var first = !services.Any(d => d.ServiceType == typeof(FormAccess));
@@ -41,12 +42,17 @@ public static class FormsBuilderExtensions
         services.TryAddScoped<FormSubmissions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormMessagesStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormsStartup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormEmailStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, RazorFormsWarning>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IUserRecords, FormsUserRecords>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, FormSubmissionEndpoints>());
         if (!services.Any(d => d.ServiceType == typeof(FormsPruneJob)))
         {
             builder.AddJob<FormsPruneJob>();
+        }
+        if (!services.Any(d => d.ServiceType == typeof(FormSubmissionEmailJob)))
+        {
+            builder.AddJob<FormSubmissionEmailJob, FormSubmissionEmailInput>();
         }
         if (first)
         {

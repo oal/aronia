@@ -1,6 +1,6 @@
 // Pages (docs/spec/13-admin.md#statistics): every published page by how much people read it or AI fetches it, a filter for
 // each thing the core can tell of one, and the chosen page's numbers beside the list, or in a sheet where there is no
-// room. The filter, the sort and the page are in the address.
+// room. The filter, the sort and the page are in the address, and what chooses them in the panel.
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useMemo, useRef } from "react";
@@ -8,21 +8,25 @@ import { Dialog, Modal, ModalOverlay } from "react-aria-components";
 import { useApp } from "../../app.js";
 import { Spark, useWidth } from "../../components/Charts.js";
 import { Icon } from "../../components/icons.js";
-import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { EmptyState, SelectField } from "../../components/ui.js";
+import { EmptyDocument, Read } from "../../components/DocumentPage.js";
+import { PanelChoice } from "../../components/ListPanel.js";
+import { SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel } from "../../model/form.js";
-import { DEFAULT_DAYS, PAGE_FILTERS, type PageFilter, type PageRow, type PagesSearch } from "../../model/statistics.js";
+import { DEFAULT_DAYS, PAGE_FILTERS, readPagesSearch, type PageFilter, type PageRow, type PagesSearch } from "../../model/statistics.js";
 import { useContentModel } from "../content/ContentLayout.js";
+import { useListCount } from "../content/EntryList.js";
 import { useOtherLanguage } from "./Finding.js";
 import { PagePanel } from "./PagePanel.js";
-import { Change, Filters, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
+import { Change, keptFor, More, PartOff, useSince, useStatisticsSite } from "./parts.js";
+import { StatisticsPage } from "./StatisticsPage.js";
 
 /** The width from which a page's numbers go beside the list. */
 const BESIDE = 860;
 
 export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
   const { t } = useI18n();
+  const counted = useListCount();
   const { api } = useApp();
   const navigate = useNavigate();
   const box = useRef<HTMLDivElement>(null);
@@ -70,64 +74,74 @@ export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
   // A filter the period can't tell isn't offered.
   const filters = PAGE_FILTERS.filter((f) => !(f === "readLess" && days === 90));
   return (
-    <div ref={box} className="stats-page">
+    <StatisticsPage
+      title={t("stats.tab.pages")}
+      filters={{
+        days,
+        onDays: (next) => go(readPagesSearch({ ...search, days: next })),
+        active: filter ? 1 : 0,
+        onClear: () => go(search.sort ? { sort: search.sort } : {}),
+        count: query.isSuccess && !query.isPlaceholderData ? counted(items.length, query.hasNextPage) : null,
+        children: (
+          <PanelChoice
+            label={t("stats.pages.show")}
+            value={filter ?? "all"}
+            onChange={choose}
+            options={(["all", ...filters] as const).map((id) => ({ id, label: t(`stats.pages.${id}`), count: counts?.[id] ?? undefined }))}
+          />
+        ),
+        sort: (
+          <SelectField
+            label={t("stats.pages.sort")}
+            value={sort}
+            onChange={sortBy}
+            options={[
+              { id: "views", label: t("stats.pages.views") },
+              { id: "fetches", label: t("stats.pages.fetches") },
+            ]}
+          />
+        ),
+      }}
+    >
       <PartOff collecting={collecting} part="people" />
       <PartOff collecting={collecting} part="bots" />
-      <Filters
-        label={t("stats.pages.show")}
-        value={filter ?? "all"}
-        onChange={choose}
-        options={(["all", ...filters] as const).map((id) => ({ id, label: t(`stats.pages.${id}`), count: counts?.[id] ?? undefined }))}
-      />
-      <SelectField
-        className="stats-sort-field"
-        label={t("stats.pages.sort")}
-        value={sort}
-        onChange={sortBy}
-        options={[
-          { id: "views", label: t("stats.pages.views") },
-          { id: "fetches", label: t("stats.pages.fetches") },
-        ]}
-      />
-      {query.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : query.isError ? (
-        <ProblemNotice error={query.error} />
-      ) : (
-        <div className={beside && at ? "stats-pages stats-pages-beside" : "stats-pages"} aria-busy={query.isPlaceholderData}>
-          <div>
-            {items.length === 0 ? (
-              <div className="card">
-                <EmptyState icon="content" title={query.hasNextPage ? t("stats.pages.outOfReach") : filter ? t("stats.pages.none") : t("stats.pages.noneAll")} />
+      <div ref={box}>
+        <Read query={query}>
+          {() => (
+            <div className={beside && at ? "stats-pages stats-pages-beside" : "stats-pages"} aria-busy={query.isPlaceholderData}>
+              <div>
+                {items.length === 0 ? (
+                  <EmptyDocument icon="content" title={query.hasNextPage ? t("stats.pages.outOfReach") : filter ? t("stats.pages.none") : t("stats.pages.noneAll")} />
+                ) : (
+                  <div className="table-card">
+                    <table className="list stats-table stats-pages-table" aria-label={t("stats.pages.table")}>
+                      <thead>
+                        <tr>
+                          <th scope="col">{t("stats.pages.page")}</th>
+                          {head("views", t("stats.pages.views"))}
+                          <td className="stats-spark-cell" />
+                          <th scope="col" className="stats-num">
+                            {t("stats.pages.change")}
+                          </th>
+                          {head("fetches", t("stats.pages.fetches"))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {items.map((item) => (
+                          <Row key={`${item.entry.id}:${item.entry.locale}`} item={item} search={list} chosen={item === row} language={languageOf(item.entry.locale)} before={before} />
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+                <More query={query} />
+                {items.length === 0 ? null : <p className="stats-note stats-after">{t("stats.cdn")}</p>}
               </div>
-            ) : (
-              <div className="table-card">
-                <table className="list stats-table stats-pages-table" aria-label={t("stats.pages.table")}>
-                  <thead>
-                    <tr>
-                      <th scope="col">{t("stats.pages.page")}</th>
-                      {head("views", t("stats.pages.views"))}
-                      <td className="stats-spark-cell" />
-                      <th scope="col" className="stats-num">
-                        {t("stats.pages.change")}
-                      </th>
-                      {head("fetches", t("stats.pages.fetches"))}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((item) => (
-                      <Row key={`${item.entry.id}:${item.entry.locale}`} item={item} search={list} chosen={item === row} language={languageOf(item.entry.locale)} before={before} />
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-            <More query={query} />
-            {items.length === 0 ? null : <p className="stats-note stats-after">{t("stats.cdn")}</p>}
-          </div>
-          {beside && at && site ? <PagePanel key={`${at.id}:${at.locale}`} site={site} entry={at.id} locale={at.locale} days={days} title={row?.entry.title ?? null} /> : null}
-        </div>
-      )}
+              {beside && at && site ? <PagePanel key={`${at.id}:${at.locale}`} site={site} entry={at.id} locale={at.locale} days={days} title={row?.entry.title ?? null} /> : null}
+            </div>
+          )}
+        </Read>
+      </div>
       {site ? (
         <ModalOverlay className="modal-overlay drawer-overlay" isOpen={!beside && width !== null && at !== null} onOpenChange={(open) => (open ? undefined : go(list))} isDismissable>
           <Modal className="drawer stats-drawer">
@@ -137,7 +151,7 @@ export function StatisticsPagesPage({ search }: { search: PagesSearch }) {
           </Modal>
         </ModalOverlay>
       ) : null}
-    </div>
+    </StatisticsPage>
   );
 }
 

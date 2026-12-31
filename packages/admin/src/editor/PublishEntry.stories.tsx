@@ -1,12 +1,13 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useMemo, useState } from "react";
-import { expect, userEvent, waitFor, within } from "storybook/test";
+import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import type { Answer, Handler, Json } from "../../testing/fakeHost.js";
 import { accessOf } from "../../testing/fakeHost.js";
-import { ago, ids, libraryHost, manifest, people } from "../../testing/fixtures.js";
+import { approvers, ago, ids, libraryHost, manifest, people } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useI18n } from "../i18n/i18n.js";
 import { readForm } from "../model/form.js";
+import type { EndScope } from "./endTime/EndTimeFields.js";
 import { PublishEntryDialog } from "./PublishEntry.js";
 
 const BASE = "/api/authoring/v1";
@@ -25,7 +26,7 @@ const rows: Row[] = [
 ];
 const changed: { [entry: string]: string[] } = { [ids.gardenTalk]: ["summary", "starts"], [ids.hours]: ["title"], [INGRID]: ["name"], [ids.about]: ["title"], [ids.volunteer]: ["title"] };
 
-const operations = ["access.mine", "schema.get", "sites.list", "entries.find", "entries.get", "entries.update", "entries.publish", "drafts.list", "changesets.list", "changesets.get", "changesets.create", "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.abandon"];
+const operations = ["access.mine", "schema.get", "sites.list", "entries.find", "entries.get", "entries.update", "entries.publish", "drafts.list", "changesets.list", "changesets.get", "changesets.create", "changesets.addEntry", "changesets.requestReview", "entries.approvers", "changesets.schedule", "changesets.publish", "changesets.abandon"];
 
 const refusal = (reason: string, title: string, detail: string, errors: Json = []): Answer => ({ status: reason === "approvalRequired" ? 403 : 422, body: { type: "about:blank", title, status: 422, code: "refused", reason, detail, hint: null, errors } });
 
@@ -36,14 +37,18 @@ interface Options {
   lacks?: readonly string[];
   /** It comes off the site again at a time. */
   ends?: boolean;
+  /** A page under it stays on the site after any end time. */
+  below?: boolean;
   /** Someone holds an edit lease on it. */
   leased?: boolean;
+  /** Nobody can approve it. */
+  nobody?: boolean;
   /** Moving the second entry fails. */
   fails?: boolean;
 }
 
 /** The library with unpublished edits by Ola and by others, and a changeset that takes what is ticked. */
-function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}): Handler {
+function publishHost({ opened, ends, below, lacks = [], leased, fails, nobody }: Options = {}): Handler {
   const library = libraryHost();
   let title = "";
   const view = (): Json => ({ id: CHANGESET, title, description: null, kind: "named", state: "open", owner: people.ola, publishAt: null, version: 1, contentHash: "sha256:1", createdAt: ago(0), updatedAt: ago(0), publishedAt: null, failure: null, conflicts: 0, authors: [], entries: [], warnings: [] });
@@ -58,6 +63,7 @@ function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}):
         .map((r): Json => ({ id: r.id, type: r.type, locale: "en", title: r.title, status: r.status, site: "main", url: null, locales: ["en"], parent: null, updatedAt: ago(r.minutes), lastEdit: { at: ago(r.minutes), by: r.by }, leases: [], hasDraftChanges: true }));
       return { status: 200, body: { items, next: null } };
     }
+    if (path === "/entries/approvers") return { status: 200, body: { approvers: nobody ? { names: [], count: 0, you: false } : { ...approvers, you: opened !== "approval" } } };
     const entry = /^\/entries\/([^/]+)\/publish$/.exec(path)?.[1];
     if (entry !== undefined) {
       const first = entry === ids.gardenTalk;
@@ -69,21 +75,23 @@ function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}):
       if (first && opened === "section")
         return refusal("parentNotLive", "The entry can't be published", "Its parent isn't live.", [{ pointer: "/sys/parent", code: "parentNotLive", message: "The parent isn't live in 'nb'.", target: ids.news, locale: "nb" }]);
       if (entry === ids.volunteer) return refusal("requiredMissing", "The entry can't be published", "One field needs a value.", [{ pointer: "/fields/title", code: "requiredMissing", message: "Title is required to publish.", entry, locale: "en" }]);
+      const until = (call.body as { publishUntil?: string }).publishUntil;
+      if (first && until && below) return refusal("liveChildren", "The page still has live children", "A page is under it.", [{ pointer: "/children/0", code: "liveChildren", message: "It is live.", target: ids.hours, locale: "en" }]);
       const nothing = first && opened === "nothing";
       return {
         status: 200,
         headers: { "aronia-confirm-token": "ct_1" },
         body: {
-          entry: first && ends ? { id: entry, type: "eventPage", locale: "en", sys: { publishUntil: "2027-04-25T16:00:00Z", publishUntilEntry: "2027-05-01T16:00:00Z", publishUntilLocale: "2027-04-25T16:00:00Z" }, fields: {} } : null,
+          entry: first && ends ? { id: entry, type: "eventPage", locale: "en", sys: { publishUntil: "2027-04-25T16:00:00Z", publishUntilEntry: "2027-05-01T16:00:00Z", publishUntilLocale: "2027-04-25T16:00:00Z" }, fields: {} } : first && until ? { id: entry, type: "eventPage", locale: "en", sys: { publishUntil: until, publishUntilEntry: until, publishUntilLocale: null }, fields: {} } : null,
           changes: nothing ? [] : (changed[entry] ?? []).map((at) => ({ path: at, before: null, after: "New" })),
           warnings: nothing ? [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }] : first ? lacks.map((target): Json => ({ code: "refNotLive", path: target === PICTURE ? "/fields/image" : "/fields/related", message: "It won't be live.", entry, target, locales: ["en"], count: null, entries: null })) : [],
           published: { version: "v2", number: 2, locales: ["en"], parts: [{ locale: "en", version: "v2", number: 2 }], routes: first ? [{ site: "main", locale: "en", path: "/garden-talk-in-april" }] : [] },
         },
       };
     }
-    if (path === `/entries/${ids.news}/drafts`) return { status: 200, body: { entry: ids.news, items: [{ changeset: { id: CHANGESET, title: "Norwegian news", kind: "named", state: "open", owner: people.nora }, locale: "nb", revision: 4, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(90) }] } };
-    if (path === `/entries/${ids.volunteer}/drafts`) return { status: 200, body: { entry: ids.volunteer, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(180) }] } };
-    if (/^\/entries\/[^/]+\/drafts$/.test(path)) return { status: 200, body: { entry: path.split("/")[2]!, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.ola, updatedAt: ago(5) }] } };
+    if (path === `/entries/${ids.news}/drafts`) return { status: 200, body: { entry: ids.news, items: [{ changeset: { id: CHANGESET, title: "Norwegian news", kind: "named", state: "open", owner: people.nora }, locale: "nb", revision: 4, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(90) }], changes: [] } };
+    if (path === `/entries/${ids.volunteer}/drafts`) return { status: 200, body: { entry: ids.volunteer, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.nora, updatedAt: ago(180) }], changes: [] } };
+    if (/^\/entries\/[^/]+\/drafts$/.test(path)) return { status: 200, body: { entry: path.split("/")[2]!, items: [{ changeset: null, locale: "en", revision: 1, changedFields: ["title"], conflicts: 0, updatedBy: people.ola, updatedAt: ago(5) }], changes: [] } };
     if (path === `/entries/${ids.news}`) return { status: 200, body: { id: ids.news, type: "landingPage", locale: "en", sys: { site: "main", title: "News", status: "published", url: null, locales: ["en"], leases: [] }, fields: { title: "News" } } };
     const read = rows.find((r) => path === `/entries/${r.id}`);
     if (read && call.method === "GET")
@@ -103,13 +111,16 @@ function publishHost({ opened, ends, lacks = [], leased, fails }: Options = {}):
   };
 }
 
-function PublishPage() {
+const one: EndScope = { locales: ["en"], whole: true, current: "en" };
+const several: EndScope = { locales: ["en", "nb"], whole: true, current: "en" };
+
+function PublishPage({ end = one }: { end?: EndScope | null }) {
   const [open, setOpen] = useState(true);
   const { lang } = useI18n();
   const model = useMemo(() => readForm(manifest as Parameters<typeof readForm>[0], lang), [lang]);
   return (
     <StoryRouter path={`/entries/${ids.gardenTalk}`}>
-      <PublishEntryDialog isOpen={open} onOpenChange={setOpen} target={{ entry: ids.gardenTalk }} site="main" model={model} type={model.types.get("eventPage")!} title="Garden talk in April" onReleased={() => undefined} />
+      <PublishEntryDialog isOpen={open} onOpenChange={setOpen} target={{ entry: ids.gardenTalk }} site="main" model={model} type={model.types.get("eventPage")!} title="Garden talk in April" end={end} onReleased={() => undefined} />
     </StoryRouter>
   );
 }
@@ -157,6 +168,39 @@ export const Several: Story = {
   },
 };
 
+/** Ticks the end time and gives it a day far enough ahead to stay the same. */
+async function endAt(date = "2031-05-01") {
+  const fields = await dialog().findByTestId("end-fields");
+  await userEvent.click(within(fields).getAllByRole("checkbox")[0]!);
+  fireEvent.change(await dialog().findByTestId("end-date"), { target: { value: date } });
+  fireEvent.change(dialog().getByTestId("end-time"), { target: { value: "09:00" } });
+}
+
+/** Taken off the site at a time, chosen as it is published. */
+export const TakenOffLater: Story = { play: () => endAt() };
+
+/** In several languages: all of them at first, or the ones that are ticked. */
+export const TakenOffInOneLanguage: Story = {
+  args: { end: several },
+  play: async () => {
+    await endAt();
+    await userEvent.click(within(await dialog().findByTestId("end-languages")).getAllByRole("checkbox")[0]!);
+  },
+};
+
+/** What is in the way is named, with what to do. */
+export const EndTimeRefused: Story = { parameters: { fakeHost: publishHost({ below: true }) }, play: async () => (await endAt(), void (await dialog().findByTestId("end-refused"))) };
+
+/** Both times, in one time zone. */
+export const BothTimes: Story = {
+  args: { end: several },
+  play: async () => {
+    await press("publish-schedule");
+    fireEvent.change(await dialog().findByTestId("schedule-date"), { target: { value: "2031-04-01" } });
+    await endAt();
+  },
+};
+
 /** It has end times, which the publish keeps. */
 export const EndTime: Story = { parameters: { fakeHost: publishHost({ ends: true }) } };
 
@@ -198,6 +242,9 @@ export const RefersToOthers: Story = { parameters: { fakeHost: publishHost({ lac
 
 /** Both ticked, they go out together. */
 export const TickedBoth: Story = { parameters: { fakeHost: publishHost({ opened: "needs" }) }, play: () => press("publish-tick-with") };
+
+/** Nobody can approve it: said before they ask. */
+export const NobodyApproves: Story = { parameters: { fakeHost: publishHost({ opened: "approval", nobody: true }) } };
 
 /** Where the person may not publish directly, asking for approval is the main action. */
 export const NeedsApproval: Story = { parameters: { fakeHost: publishHost({ opened: "approval" }) } };

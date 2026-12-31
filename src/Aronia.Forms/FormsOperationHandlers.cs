@@ -2,6 +2,8 @@ using System.Buffers.Text;
 using System.Globalization;
 using System.Text;
 using Aronia.Content;
+using Aronia.Email;
+using Aronia.Hosting;
 using Aronia.Operations;
 using Aronia.Operations.Access;
 using Aronia.Problems;
@@ -34,13 +36,17 @@ internal static class FormsOperationSupport
         return names.View(new ActorRef(kind, id, null));
     }
 
-    public static FormSubmissionSummary Summary(FormSubmissionRow row, ActorNames names) =>
-        new(row.Id, row.FormId, row.Site, row.FormTitle, row.Locale, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
-            ActorOf(row.HandledBy, names), row.HandledAt, row.Summary);
+    /// <summary>The reason always; how many recipients missed it only with whole-form access.</summary>
+    public static FormEmailFailure? Failure(FormEmailFailure? failure, bool whole) =>
+        failure is null ? null : whole ? failure : failure with { Recipients = null };
 
-    public static FormSubmissionView View(FormSubmissionRow row, ActorNames names) =>
+    public static FormSubmissionSummary Summary(FormSubmissionRow row, ActorNames names, FormEmailFailure? emailFailure) =>
+        new(row.Id, row.FormId, row.Site, row.FormTitle, row.Locale, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
+            ActorOf(row.HandledBy, names), row.HandledAt, row.Summary, emailFailure);
+
+    public static FormSubmissionView View(FormSubmissionRow row, ActorNames names, FormEmailFailure? emailFailure) =>
         new(row.Id, row.FormId, row.Site, row.Locale, row.FormTitle, row.Answers, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
-            ActorOf(row.HandledBy, names), row.HandledAt, row.SuccessMessage, row.SuccessPage, row.Summary);
+            ActorOf(row.HandledBy, names), row.HandledAt, row.SuccessMessage, row.SuccessPage, row.Summary, emailFailure);
 
     /// <summary>The active forms of the sites the actor reads, read in pages from the content store.</summary>
     public static async ValueTask<List<EntryFindRow>> ActiveFormsAsync(OperationContext ctx, CancellationToken ct)
@@ -142,7 +148,7 @@ internal static class FormSubmissionCursor
             [new ProblemError("/cursor", "badCursor", "not a cursor of this list")]);
 }
 
-internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<ListForms, FormList>
+internal sealed class ListFormsHandler(FormAccess access, IEmailSender? sender = null) : IOperationHandler<ListForms, FormList>
 {
     public async ValueTask<FormList> Handle(ListForms op, OperationContext ctx, CancellationToken ct)
     {
@@ -158,6 +164,7 @@ internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<Li
             ? new Dictionary<Guid, IReadOnlyList<LiveDocumentRow>>()
             : (await ctx.Content.GetLiveDocumentsAsync(activeIds, ct).ConfigureAwait(false));
         var counts = await ctx.Session.Forms.CountByFormAsync(ctx.Actor.ReadableSites, null, ctx.Now, ct).ConfigureAwait(false);
+        var withRecipients = (await ctx.Session.Forms.FormsWithRecipientsAsync(ct).ConfigureAwait(false)).ToHashSet();
         // The store groups by site and form, so each pair is already unique.
         var byForm = counts.ToDictionary(c => (c.Site, c.FormId));
         var activeSet = activeIds.ToHashSet();
@@ -181,7 +188,8 @@ internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<Li
             items.Add(new FormSummary(row.Id, site, title ?? "", FormsOperationSupport.IsLive(liveDocuments, row.Id, ctx.Now), false, open,
                 site is null ? 0 : show ? found?.All ?? 0 : null,
                 site is null ? 0 : show ? found?.Unhandled ?? 0 : null,
-                site is null ? 0 : show ? found?.Spam ?? 0 : null));
+                site is null ? 0 : show ? found?.Spam ?? 0 : null,
+                open == FormSummaryAccess.Whole && withRecipients.Contains(row.Id)));
         }
         foreach (var row in counts)
         {
@@ -194,9 +202,10 @@ internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<Li
             items.Add(new FormSummary(row.FormId, row.Site, row.FormTitle ?? "", false, true, open,
                 show ? row.All : null,
                 show ? row.Unhandled : null,
-                show ? row.Spam : null));
+                show ? row.Spam : null,
+                open == FormSummaryAccess.Whole && withRecipients.Contains(row.FormId)));
         }
-        return new FormList([.. items.OrderBy(i => i.Site ?? "", StringComparer.Ordinal).ThenBy(i => i.Title, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id)]);
+        return new FormList([.. items.OrderBy(i => i.Site ?? "", StringComparer.Ordinal).ThenBy(i => i.Title, StringComparer.OrdinalIgnoreCase).ThenBy(i => i.Id)], sender is not null);
     }
 
     /// <summary>What the caller may open: nothing, some languages, or the whole form (which export and recipients need).</summary>
@@ -222,7 +231,7 @@ internal sealed class ListFormsHandler(FormAccess access) : IOperationHandler<Li
         !ctx.Actor.HasPermission(Permissions.FormsReadSubmissions) || access.Covers(ctx, site, form, locale: null);
 }
 
-internal sealed class ListFormSubmissionsHandler(FormAccess access) : IOperationHandler<ListFormSubmissions, FormSubmissionList>
+internal sealed class ListFormSubmissionsHandler(FormAccess access, IEmailSender? sender = null) : IOperationHandler<ListFormSubmissions, FormSubmissionList>
 {
     private const int Batch = 200;
 
@@ -287,7 +296,12 @@ internal sealed class ListFormSubmissionsHandler(FormAccess access) : IOperation
             }
         }
         var names = await ActorNames.LoadAsync(ctx, page.Where(r => r.HandledBy is not null).Select(r => r.HandledBy!), ct).ConfigureAwait(false);
-        return new FormSubmissionList([.. page.Select(r => FormsOperationSupport.Summary(r, names))], next);
+        var failures = await ctx.Session.Forms.GetEmailFailuresAsync([.. page.Select(r => r.Id)], ct).ConfigureAwait(false);
+        var recipients = await ctx.Session.Forms.GetRecipientsAsync(op.Form, ct).ConfigureAwait(false);
+        var whole = access.Covers(ctx, site, form.Id, locale: null);
+        return new FormSubmissionList([.. page.Select(r => FormsOperationSupport.Summary(r, names,
+                FormsOperationSupport.Failure(failures.GetValueOrDefault(r.Id), whole)))], next,
+            sender is not null, whole && recipients is { Recipients.Count: > 0 });
     }
 }
 
@@ -312,7 +326,9 @@ internal sealed class GetFormSubmissionHandler(FormAccess access) : IOperationHa
             throw FormsOperationSupport.SubmissionNotFound(op.Submission);
         }
         var names = await ActorNames.LoadAsync(ctx, row.HandledBy is null ? [] : [row.HandledBy], ct).ConfigureAwait(false);
-        return FormsOperationSupport.View(row, names);
+        var failures = await ctx.Session.Forms.GetEmailFailuresAsync([row.Id], ct).ConfigureAwait(false);
+        var whole = access.Covers(ctx, row.Site, row.FormId, locale: null);
+        return FormsOperationSupport.View(row, names, FormsOperationSupport.Failure(failures.GetValueOrDefault(row.Id), whole));
     }
 }
 
@@ -389,7 +405,8 @@ internal sealed class SetFormSubmissionsHandledHandler(FormAccess access) : IOpe
     }
 }
 
-internal sealed class SetFormSubmissionsSpamHandler(FormAccess access) : IOperationHandler<SetFormSubmissionsSpam, FormSubmissionChanges>
+internal sealed class SetFormSubmissionsSpamHandler(FormAccess access, EnvironmentState? environment = null)
+    : IOperationHandler<SetFormSubmissionsSpam, FormSubmissionChanges>
 {
     public async ValueTask<FormSubmissionChanges> Handle(SetFormSubmissionsSpam op, OperationContext ctx, CancellationToken ct)
     {
@@ -401,8 +418,21 @@ internal sealed class SetFormSubmissionsSpamHandler(FormAccess access) : IOperat
         var spam = op.Spam ?? true;
         var changes = await ctx.Session.Forms.MarkSpamAsync(form.Site!, op.Form, [.. rows.Select(r => r.Id)], spam, ctx.Now, ct).ConfigureAwait(false);
         var changed = changes.Changed;
-        // The store returns the ids that actually left spam in this transaction, so a later feature can send
-        // the email and the event once, in the same transaction.
+        if (!spam && changes.LeftSpam.Count > 0)
+        {
+            // Only the submissions this transaction moved out of spam are passed on, through the same place as the
+            // submission endpoint, so two "Not spam" calls at once send one email and one event.
+            var outbound = environment is null || await environment.AllowsOutboundAsync(ctx.Session, ct).ConfigureAwait(false);
+            // Never the bare system actor: code acting through an operation is system:{name}.
+            var actor = ctx.Actor.IsAronia ? Actor.ForCode(FormPassOn.ActorName, ctx.Access) : ctx.Actor;
+            foreach (var id in changes.LeftSpam)
+            {
+                if (await ctx.Session.Forms.GetAsync(id, ctx.Now, ct).ConfigureAwait(false) is { } row)
+                {
+                    await FormPassOn.PassOnAsync(ctx.Session, ctx.EventCatalog, ctx.Jobs, actor, row, outbound, ctx.Now, ct).ConfigureAwait(false);
+                }
+            }
+        }
         var sorted = SubmissionChanges.Sorted(changed);
         return new FormSubmissionChanges(op.Form, sorted, sorted.Count);
     }

@@ -376,7 +376,8 @@ One command that says what's wrong and what to run:
 Each finding has a severity and a `fix` command.
 
 `aronia doctor [--env <name>]` checks aronia.json, the manifest and whether `aronia.gen.ts` is generated
-from it, and for each environment (or the one named): reachability (the Query API serves public reads without a token),
+from it (an output at `codegen.output`, or one already at the default `src/aronia.gen.ts`; without either the `codegen`
+finding is `ok` and says the project has no codegen), and for each environment (or the one named): reachability (the Query API serves public reads without a token),
 sign-in, the server's version against the CLI's, the schema (pending steps, retired fields, and whether a loopback host
 runs the manifest here), each event consumer's lag (a warning at 1,000 events or an event older than five minutes),
 whether the host runs the worker role, the skill (current, stale or edited), and where each site is previewed (`info`
@@ -551,7 +552,7 @@ makes its own gate script or lock.
   decides instead), for the reason `aronia dev` does; a server whose port another process took before it could bind it starts again
   on another one. It learns that from the container's log, so test containers log with the `json-file` driver (which Docker always has, and Podman takes
   for its `k8s-file`): Podman's default is often journald, which drops lines on a busy machine. Testcontainers starts Ryuk itself, with the machine's default
-  driver, and waits for a line in its log; a start that loses Ryuk this way is tried again (three times) by `Aronia.Testing`, and where that still times out, set `log_driver = "k8s-file"` under `[containers]` in `containers.conf` and restart Podman's service. `ARONIA_TEST_POSTGRES` (a superuser connection
+  driver, and waits for a line in its log; a start that loses Ryuk this way is tried again (three times) by `Aronia.Testing`, and where that still times out, set `log_driver = "k8s-file"` under `[containers]` in `containers.conf` and restart Podman's service. One start of a test server has 3 minutes in all, retries included, and then fails with a message that names what was started and these ways on; `ARONIA_TEST_START_TIMEOUT` (seconds) raises the limit for a slow first image pull. The limit and the message hold for both shared servers, Postgres and pgvector. Once a shared server's start has timed out, every other test that needs that server fails at once with the same message instead of waiting again. `ARONIA_TEST_POSTGRES` (a superuser connection
   string) uses an existing server instead of a container, and `ARONIA_TEST_POSTGRES_IMAGE` overrides `docker.io/library/postgres:18`.
   The template database is built by the same startup code a host runs (migrations, then the schema plan), once per
   manifest hash. A template that failed isn't kept: the caller whose configuration made it gets the failure, whoever waited for
@@ -874,7 +875,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     placeholder, with `{hash}` as 8 hex characters stable per entry and field; else a required text field's with
     `scrubbed-{8 hex}`; else an empty list, the field's default when it can't be null, or null: values that publish,
     which the build checks, ARN0029 in [04](04-schema.md)); `entries` reads given entries again. Pages hold up to
-    `limit` entries (100, at most 500). It is every site's feed, so a reader whose `content.read` has a site limit is refused it
+    `limit` entries (100, at most 500). One call reads at most 10 event pages (10,000 events) and stops there with
+    `more: true` and the cursor it reached in `next`, even when it collected no items and even when the log ends exactly there,
+    so the next call may return no items. It is every site's feed, so a reader whose `content.read` has a site limit is refused it
     ([09](09-security.md#grant-limits-m21)). A page that names a file by anything but its SHA-256, a size and a media type is refused whole:
     `usage`/`badInput` for a push, `unavailable`/`syncSourceUnavailable` for a pull.
   - **Personal data on the source (M10-B2).** A source scrubs whatever the reader asks where `Aronia:Sync:RequireScrub`
@@ -921,14 +924,30 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     changeset abandoned meanwhile is dropped (its changes come again when they change again, or with `--reset`). Each
     published entry's state is then recorded (`sync_entries`, its hash) as the next pull's base. A changeset a person
     publishes later (after approval) can't be read back that way: an editor may have changed an entry here since. So
-    when it goes to review (and each step it is found waiting), the target records the hash each of its entries will
-    have once it publishes, computed as publishing would (`sync_pending_bases`; M10-C1), and the next
-    step of that source takes those as the bases, so an edit made here after that publish is a conflict, not the base.
-    For an entry that won't be live, the state is recorded with the hash when the changeset goes to review, so a change made here since is a conflict.
-    An entry without a recorded hash (its changeset was published before it went to review, or waited in review from
-    before the hashes were recorded) gets the hash of what the changeset published (its versions, `changeset_id`, and its other
-    parts as they were published then; M10-C2), so an edit made since is still a conflict and nothing else is. The
-    recorded hashes go whenever the changeset settles (published, abandoned or failed) or a page writes. Agents confirm the publish step with a dry run's token.
+    each page sync writes records for the entries it wrote the base they will have once that changeset publishes,
+    computed as publishing would (`sync_pending_bases`; M10-C1), and the next step of that source takes those as the
+    bases, so an edit made here after that publish is a conflict, not the base. Only what sync itself wrote becomes a
+    base: an entry sync didn't write keeps its earlier base, and an entry sync wrote that a reviewer changed further
+    in the changeset gets what sync wrote as its base, for a person's publish and the sync's own publish step alike;
+    an entry with no earlier base gets none, so the reviewer's edit is reported. A reviewer's edit already in the
+    sync changeset is a conflict when the source changes that entry again, unless `--theirs` is given. A page the
+    changeset creates is recorded with the parent publishing gives it. A page that isn't live in any language keeps
+    its place in the target; when it is live again it takes the source's place, or conflicts if it was moved here.
+    An end time on a language that isn't published is carried, set, changed and cleared alike, but only while the
+    entry has a live part after the publish; a time on a language the target has no part for is left out
+    until the source publishes it, when it comes with its time; a time set in the target meanwhile is a conflict, as
+    for a published language. For an entry that won't be live, the state is recorded with the hash, so a change made
+    here since is a conflict. A changeset with no pending bases at all (published without waiting, or from before they
+    were recorded) has nothing sync wrote recorded: its entries keep their earlier bases, or none, and what it published
+    is not adopted. An entry in the open sync changeset that the source changes again is taken out of it and compared
+    with the published state, so a source that reverses a change, changes it again, deletes, unpublishes or clears an
+    end time gets the published state as its base. An entry created in the changeset is written over while the source
+    has it live, taking out only the languages the source no longer has. Once the source no longer has it live, it and
+    what still refers to it or sits under it leave together, after the page's own changes; reviewer work in that set
+    makes it a conflict and keeps it, while work sync wrote that only goes because of it is set aside and reported.
+    A conflict keeps exactly what the changeset had. Pending bases keep only the state the comparison needs, not blob
+    metadata or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
+    publish step with a dry run's token.
   - **One bad entry doesn't stop a sync (M10-B2).** An incoming entry whose values wouldn't write here (they don't
     normalise for the model) or break a field rule publishing checks (a required value missing, a pattern, a length) is
     left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an

@@ -4,20 +4,20 @@
 import { isCancelledError, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useBlocker, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Button as AriaButton, Dialog, Heading, Modal, ModalOverlay, Tooltip, TooltipTrigger } from "react-aria-components";
+import { Dialog, Heading, Modal, ModalOverlay, Tooltip, TooltipTrigger } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { showsForms, useAccess, useAdminClient, useApp, useSessionInfo, useSite } from "../../app.js";
 import { useWidth } from "../../components/Charts.js";
 import { confirmed } from "../../confirmation.js";
-import { useBreadcrumbs } from "../../components/frame.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { NotFound } from "../../components/Shell.js";
 import { SiteMark } from "../../components/SiteMark.js";
 import { Toast, type ToastMessage } from "../../components/Toast.js";
-import { Badge, Button, EmptyState, Notice, PageHeader, TextAreaField } from "../../components/ui.js";
-import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
+import { DocumentPage, DocumentPart, EmptyDocument } from "../../components/DocumentPage.js";
+import { Badge, Button, Notice, TextAreaField } from "../../components/ui.js";
+import { useI18n } from "../../i18n/i18n.js";
 import { deletesSoon, neighbourOf, recipientLines, showOf, shortTime, summaryOfRow, type FormItem, type FormRecipients, type InboxSearch, type InboxShow, type SubmissionSummary, type SubmissionView } from "../../model/forms.js";
 import { actorName } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
@@ -55,92 +55,94 @@ export function FormLayout({ formId, children }: { formId: string; children?: Re
   const { item, data, isPending, isError, error } = useFormItem(formId, shown);
   const { sites, ready } = useSite();
   const title = item?.title || t("entry.untitled");
-  useDocumentTitle(item?.title || t("nav.forms"));
-  useBreadcrumbs(item ? [{ label: t("nav.forms"), to: "/forms" }, { label: title }] : [{ label: t("nav.forms"), to: "/forms" }]);
   if (access.isPending) return <Loading label={t("common.loading")} />;
   if (!shown) return <NotFound />;
   if (isPending && data === undefined) return <Loading label={t("common.loading")} />;
   if (item === null) {
     if (isError) {
       return (
-        <div className="forms-form-page">
-          <PageHeader title={t("nav.forms")} />
+        <DocumentPage title={t("nav.forms")}>
           <ProblemNotice error={error} />
-        </div>
+        </DocumentPage>
       );
     }
     return <NotFound />;
   }
   const site = item.site !== null && ready ? sites.find((s) => s.id === item.site) : undefined;
   const siteName = item.site !== null && ready ? siteLabelOf(sites, item.site, lang) : null;
+  const state = item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>;
+  const meta = (
+    <span className="forms-form-meta">
+      {siteName !== null ? (
+        <span className="forms-form-site">
+          {site !== undefined ? <SiteMark site={site} label={siteName} size="chip" /> : null}
+          {siteName}
+        </span>
+      ) : null}
+      {state}
+    </span>
+  );
   const tabs: { to: "/forms/$form" | "/forms/$form/spam" | "/forms/$form/recipients"; label: string; count: number | null; testId: string }[] = [
     { to: "/forms/$form", label: t("forms.tab.inbox"), count: item.unhandled, testId: "forms-tab-inbox" },
     { to: "/forms/$form/spam", label: t("forms.tab.spam"), count: item.spam, testId: "forms-tab-spam" },
     ...(item.access === "whole" && !item.deleted ? [{ to: "/forms/$form/recipients" as const, label: t("forms.tab.recipients"), count: null, testId: "forms-tab-recipients" }] : []),
   ];
   return (
-    <div className="forms-form-page">
-      <PageHeader
-        title={title}
-        actions={
-          item.deleted ? null : (
-            <Link to="/entries/$id" params={{ id: item.id }} search={{}} className="button button-secondary button-sm" aria-label={t("forms.editFor", { title })} data-testid="forms-edit-form">
-              <Icon name="pencil" />
-              {t("forms.edit")}
-            </Link>
-          )
-        }
-      >
-        <div className="forms-form-meta">
-          {siteName !== null ? (
-            <span className="forms-form-site">
-              {site !== undefined ? <SiteMark site={site} label={siteName} size="chip" /> : null}
-              {siteName}
-            </span>
-          ) : null}
-          {item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>}
-        </div>
-      </PageHeader>
-      {isError && data !== undefined ? <ProblemNotice error={error} /> : null}
-      {item.deleted ? (
-        <Notice tone="info" testId="form-deleted-note">
-          <p>{t("forms.deletedNote")}</p>
-        </Notice>
-      ) : null}
-      {item.access === "none" ? (
-        <ClosedInbox item={item} />
-      ) : (
-        <>
-          {item.access === "locales" ? (
-            <Notice tone="info" testId="forms-locales-note">
-              <p>{t("forms.localesLimited")}</p>
-            </Notice>
-          ) : null}
-          <nav className="tabs" aria-label={t("forms.sections")}>
-            {tabs.map((entry) => (
-              <Link
-                key={entry.to}
-                to={entry.to}
-                params={{ form: formId }}
-                search={{}}
-                className="tab"
-                activeOptions={{ exact: true, includeSearch: false }}
-                activeProps={{ "aria-current": "page" }}
-                data-testid={entry.testId}
-              >
-                {entry.label}
-                {entry.count === null ? null : (
-                  <span className="forms-tab-count" data-testid={`${entry.testId}-count`}>
-                    {number(entry.count)}
-                  </span>
-                )}
-              </Link>
-            ))}
-          </nav>
-          <div className="forms-page">{children ?? <Outlet />}</div>
-        </>
-      )}
-    </div>
+    <DocumentPage
+      title={title}
+      trail={[{ label: t("nav.forms"), to: "/forms" }]}
+      lede={meta}
+      tools={
+        item.deleted ? null : (
+          <Link to="/entries/$id" params={{ id: item.id }} search={{}} className="button button-secondary button-sm" aria-label={t("forms.editFor", { title })} data-testid="forms-edit-form">
+            <Icon name="pencil" />
+            {t("forms.edit")}
+          </Link>
+        )
+      }
+    >
+      <div className="forms-form-page">
+        {isError && data !== undefined ? <ProblemNotice error={error} /> : null}
+        {item.deleted ? (
+          <Notice tone="info" testId="form-deleted-note">
+            <p>{t("forms.deletedNote")}</p>
+          </Notice>
+        ) : null}
+        {item.access === "none" ? (
+          <ClosedInbox item={item} />
+        ) : (
+          <>
+            {item.access === "locales" ? (
+              <Notice tone="info" testId="forms-locales-note">
+                <p>{t("forms.localesLimited")}</p>
+              </Notice>
+            ) : null}
+            <nav className="tabs" aria-label={t("forms.sections")}>
+              {tabs.map((entry) => (
+                <Link
+                  key={entry.to}
+                  to={entry.to}
+                  params={{ form: formId }}
+                  search={{}}
+                  className="tab"
+                  activeOptions={{ exact: true, includeSearch: false }}
+                  activeProps={{ "aria-current": "page" }}
+                  data-testid={entry.testId}
+                >
+                  {entry.label}
+                  {entry.count === null ? null : (
+                    <span className="forms-tab-count" data-testid={`${entry.testId}-count`}>
+                      {number(entry.count)}
+                    </span>
+                  )}
+                </Link>
+              ))}
+            </nav>
+            <div className="forms-page">{children ?? <Outlet />}</div>
+          </>
+        )}
+      </div>
+    </DocumentPage>
   );
 }
 
@@ -175,9 +177,7 @@ function localDate(date: Date): string {
 function RowAction({ icon, label, tip, onPress, disabled, testId }: { icon: IconName; label: string; tip?: string; onPress: () => void; disabled: boolean; testId: string }) {
   return (
     <TooltipTrigger delay={400}>
-      <AriaButton className="button button-quiet button-sm forms-row-action" aria-label={label} onPress={onPress} isDisabled={disabled} data-testid={testId}>
-        <Icon name={icon} />
-      </AriaButton>
+      <Button size="sm" variant="quiet" icon={icon} className="forms-row-action" aria-label={label} onPress={onPress} isDisabled={disabled} data-testid={testId} />
       <Tooltip className="forms-tip" placement="top">
         {tip ?? label}
       </Tooltip>
@@ -719,9 +719,7 @@ function SubmissionsView({
                 query.isFetchingNextPage ? (
                   <Loading label={t("common.loading")} />
                 ) : (
-                  <div className="card">
-                    <EmptyState icon="inbox" title={emptyTitle} />
-                  </div>
+                  <EmptyDocument icon="inbox" title={emptyTitle} />
                 )
               ) : (
                 <ul className="history-list forms-inbox-list" aria-labelledby={headingId} data-testid="forms-submission-list">
@@ -945,11 +943,10 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
   const nobody = text !== null && text.trim().length === 0;
   const conflictList = conflict ? (server ?? expected ?? []) : null;
   return (
-    <section className="forms-recipients" aria-labelledby="forms-recipients-title" data-testid="forms-recipients">
-      <h2 id="forms-recipients-title" className="section-title">
-        {t("forms.tab.recipients")}
-      </h2>
-      <p className="section-text">{t("forms.recipients.text")}</p>
+    <>
+      <DocumentPart id="forms-recipients-title" title={t("forms.tab.recipients")}>
+        <div className="forms-recipients" data-testid="forms-recipients">
+          <p className="section-text">{t("forms.recipients.text")}</p>
       {query.data === undefined ? (
         query.isPending && allowed ? (
           <Loading label={t("common.loading")} />
@@ -992,13 +989,15 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
               ) : null}
             </ProblemNotice>
           ) : null}
-          <div className="forms-recipients-actions">
-            <Button variant="primary" onPress={() => void save()} isPending={saving} isDisabled={saving || text === null} data-testid="forms-recipients-save">
-              {t("forms.recipients.save")}
-            </Button>
+            <div className="forms-recipients-actions">
+              <Button variant="primary" onPress={() => void save()} isPending={saving} isDisabled={saving || text === null} data-testid="forms-recipients-save">
+                {t("forms.recipients.save")}
+              </Button>
+            </div>
           </div>
+        )}
         </div>
-      )}
+      </DocumentPart>
       <Toast message={toast} onClose={() => setToast(null)} />
       {blocker.status === "blocked" ? (
         <ModalOverlay className="modal-overlay" isOpen onOpenChange={(open) => (open ? undefined : blocker.reset?.())} isDismissable>
@@ -1022,6 +1021,6 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
           </Modal>
         </ModalOverlay>
       ) : null}
-    </section>
+    </>
   );
 }

@@ -42,11 +42,11 @@ public enum FormSummaryAccess
     Whole,
 }
 
-/// <summary>One form in the list. Counts are null where the reader's limits leave the form out.</summary>
+/// <summary>One form in the list. Counts and whether it has recipients are absent where the reader's limits leave the form out.</summary>
 public sealed record FormSummary(Guid Id, string? Site, string Title, bool Live, bool Deleted, FormSummaryAccess Access,
-    long? Submissions, long? Unhandled, long? Spam);
+    long? Submissions, long? Unhandled, long? Spam, bool HasRecipients);
 
-public sealed record FormList(IReadOnlyList<FormSummary> Items);
+public sealed record FormList(IReadOnlyList<FormSummary> Items, bool EmailSender);
 
 [Operation("forms.listSubmissions", Effect = Effect.Read, Scope = Scopes.FormsRead, NoAgents = true,
     Summary = "List a form's submissions across languages, newest first, a page at a time, with optional filters for spam and handled state. A cursor belongs to its filters. Each submission says when it will be deleted. Agents may not run it.")]
@@ -82,7 +82,7 @@ public sealed record ListFormSubmissions : IOperation<FormSubmissionList>, IVali
     }
 }
 
-public sealed record FormSubmissionList(IReadOnlyList<FormSubmissionSummary> Items, string? Next);
+public sealed record FormSubmissionList(IReadOnlyList<FormSubmissionSummary> Items, string? Next, bool EmailSender, bool HasRecipients);
 
 public sealed record FormSubmissionSummary(
     Guid Id,
@@ -96,7 +96,8 @@ public sealed record FormSubmissionSummary(
     bool Handled,
     ActorView? HandledBy,
     DateTimeOffset? HandledAt,
-    IReadOnlyList<FormSubmissionSummaryItem> Summary);
+    IReadOnlyList<FormSubmissionSummaryItem> Summary,
+    FormEmailFailure? EmailFailure);
 
 [Operation("forms.getSubmission", Effect = Effect.Read, Scope = Scopes.FormsRead, NoAgents = true,
     Summary = "Read one of a form's submissions: its answers with the labels they had, when it was received and will be deleted, and whether it is handled or spam. Agents may not run it.")]
@@ -129,7 +130,8 @@ public sealed record FormSubmissionView(
     DateTimeOffset? HandledAt,
     string SuccessMessage,
     string? SuccessPage,
-    IReadOnlyList<FormSubmissionSummaryItem> Summary);
+    IReadOnlyList<FormSubmissionSummaryItem> Summary,
+    FormEmailFailure? EmailFailure);
 
 [Operation("forms.exportSubmissions", Effect = Effect.Read, Scope = Scopes.FormsRead, NoAgents = true,
     Summary = "Export a form's submissions as CSV: one row per submission, one column per input as it was, with an input's name as header or else its label. Cells a spreadsheet would read as a formula are made plain text. Agents may not run it.")]
@@ -277,6 +279,9 @@ public sealed record FormRecipientsChanged(Guid Form, int Count);
 [JsonSerializable(typeof(SetFormRecipients))]
 [JsonSerializable(typeof(FormRecipientsChanged))]
 [JsonSerializable(typeof(FormRecipientsChangedPayload))]
+[JsonSerializable(typeof(FormSubmittedPayload))]
+[JsonSerializable(typeof(FormSubmissionEmailInput))]
+[JsonSerializable(typeof(FormEmailFailure))]
 [JsonSerializable(typeof(FormSubmissionAnswer))]
 [JsonSerializable(typeof(FormSubmissionSummaryItem))]
 [JsonSerializable(typeof(FormSummaryAccess))]

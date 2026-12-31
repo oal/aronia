@@ -88,7 +88,7 @@ function site({ created = false, named = false, paged = false } = {}) {
     }
     const { changeset = null, set = {}, baseRevision } = call.body as { changeset?: string | null; set?: Fields; baseRevision: number };
     state.writes.push({ changeset, set });
-    if (changeset && state.changeset !== "open") return problem(409, "conflict", "changesetNotOpen", "The changeset isn't open.", "Work in an open changeset.");
+    if (changeset && state.changeset !== "open") return problem(409, "conflict", "changesetNotOpen", "The request isn't open.", "Work in an open changeset.");
     if (!changeset && !state.mayWriteShared) return problem(403, "refused", "missingPermission", "You may not write here.", "Ask for the permission.");
     if (!changeset && state.held && !state.warns) return problem(409, "refused", "draftLeased", "Anna is editing it.", "Take it over.");
     const layer = changeset && !state.out ? state.inside : state.shared;
@@ -127,12 +127,12 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-describe("a changeset that closes while someone writes in it", () => {
+describe("a request that closes while someone writes in it", () => {
   it.each([
     ["published", "“Spring campaign” was published without your last words"],
     ["scheduled", "“Spring campaign” was scheduled without your last words"],
     ["abandoned", "“Spring campaign” was discarded before your last words were saved"],
-  ])("goes on in the shared draft when it is %s, in the same field", async (how, title) => {
+  ])("goes on in the draft when it is %s, in the same field", async (how, title) => {
     const s = site();
     if (how !== "published") s.state.inside.fields = { ...s.state.shared.fields };
     sessionStorage.setItem("aronia:working-in", CS);
@@ -280,7 +280,7 @@ describe("a changeset that closes while someone writes in it", () => {
     s.state.shared = { fields: { heading: "Hello", summary: "Anna's words" }, revision: 11, status: "changed" };
     fireEvent.change(summary, { target: { value: "My last words" } });
     const conflict = await screen.findByTestId("field-conflict", {}, { timeout: 10_000 });
-    expect(conflict.textContent).toContain("The shared draft has something else here.");
+    expect(conflict.textContent).toContain("The draft has something else here.");
     expect(conflict.textContent).toContain("Anna's words");
     expect(conflict.textContent).toContain("My last words");
     const note = screen.getByTestId("editor-carried");
@@ -346,7 +346,7 @@ describe("a changeset that closes while someone writes in it", () => {
     s.state.mayWriteShared = false;
     fireEvent.change(summary, { target: { value: "My last words" } });
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
-    await waitFor(() => expect(note.textContent).toContain("You may not write in the shared draft, so they aren't saved. They stay here, and in this browser. Copy them, or ask someone who may write here to put them in."), { timeout: 10_000 });
+    await waitFor(() => expect(note.textContent).toContain("You may not write in the draft, so they aren't saved. They stay here, and in this browser. Copy them, or ask someone who may write here to put them in."), { timeout: 10_000 });
     stays(summary);
     expect(s.state.shared.fields["summary"]).toBe("In the request");
     // Nothing to try again: it would be refused again.
@@ -361,7 +361,7 @@ describe("a changeset that closes while someone writes in it", () => {
     s.state.held = true;
     fireEvent.change(summary, { target: { value: "My last words" } });
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 10_000 });
-    await waitFor(() => expect(note.textContent).toContain("Anna is editing the shared draft, so they aren't saved yet. They stay here, and in this browser. Take over to save them."), { timeout: 10_000 });
+    await waitFor(() => expect(note.textContent).toContain("Anna is editing the draft, so they aren't saved yet. They stay here, and in this browser. Take over to save them."), { timeout: 10_000 });
     stays(summary);
     expect(s.state.shared.fields["summary"]).toBe("In the request");
     expect(screen.queryByTestId("unsaved-changes")).toBeNull();

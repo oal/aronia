@@ -32,17 +32,21 @@ export interface ReviewPanelProps {
   /** What changed since the last review, over the entries. */
   since: ReactNode;
   history: ReactNode;
+  /** The entries to tick: all but those this person can't read. */
   count: number;
+  /** It has no entries at all. */
+  empty: boolean;
   ticked: number;
   wording: TickWording;
-  onNext: () => void;
+  /** Null at an entry this person can't read: they can't have reviewed it. */
+  onNext: (() => void) | null;
   onAdd: (() => void) | null;
   /** Null where the stage shows the wording already. */
   showsWording: boolean | null;
   onShowWording: (shows: boolean) => void;
 }
 
-export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, since, history, count, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
+export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, since, history, count, empty, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
   const i18n = useI18n();
   const adminClient = useAdminClient();
   const { t } = i18n;
@@ -116,7 +120,7 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, progress
             {t("review.progress", progress)}
           </p>
         ) : null}
-        {count === 0 ? <p className="review-note">{t(view.state === "published" ? "compare.published.listEmpty" : "csEntries.empty")}</p> : entries}
+        {empty ? <p className="review-note">{t(view.state === "published" ? "compare.published.listEmpty" : "csEntries.empty")}</p> : entries}
         {onAdd ? (
           <Button size="sm" variant="quiet" icon="plus" className="review-add" onPress={onAdd} data-testid="review-add-entry">
             {t("csEntries.add")}
@@ -125,12 +129,14 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, progress
       </section>
       {history}
       <HashDetails hash={contentHash} testId="content-hash" />
-      {count > 0 ? (
+      {count > 0 && (onNext !== null || showsWording !== null) ? (
         <div className="review-foot">
-          <Button icon="check" className="review-next" onPress={() => (all ? undefined : onNext())} {...(all ? { "aria-disabled": true as const, "aria-describedby": reasonId } : {})} data-testid="compare-next-reviewed">
-            {t(looked ? "compare.next.looked" : "compare.next")}
-          </Button>
-          {all ? (
+          {onNext !== null ? (
+            <Button icon="check" className="review-next" onPress={() => (all ? undefined : onNext())} {...(all ? { "aria-disabled": true as const, "aria-describedby": reasonId } : {})} data-testid="compare-next-reviewed">
+              {t(looked ? "compare.next.looked" : "compare.next")}
+            </Button>
+          ) : null}
+          {all && onNext !== null ? (
             <span id={reasonId} className="visually-hidden" data-testid="compare-all-reviewed">
               {t(looked ? "compare.allChecked" : "compare.allReviewed")}
             </span>

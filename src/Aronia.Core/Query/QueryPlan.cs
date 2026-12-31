@@ -253,6 +253,12 @@ public sealed record DocumentQuery(
     /// <summary>The sort values of the last row of the previous page (as JSON text, null for SQL NULL) and its entry id.</summary>
     public KeysetPosition? After { get; init; }
 
+    /// <summary>How many of the matches to skip before the page (0 when none).</summary>
+    public int Offset { get; init; }
+
+    /// <summary>The most rows a shape reads to fill the page after skipping <see cref="Offset"/>: the page, the row that says there is a next, and the skipped rows.</summary>
+    public long Reach => (long)Offset + Limit + 1;
+
     /// <summary>Count every match too (<c>count=exact</c>, one more query).</summary>
     public bool Count { get; init; }
 
@@ -278,6 +284,7 @@ public sealed record DocumentQuery(
     /// many of those it does), a preview stack, named entries, a sort no index gives, more ranges than <see cref="MaxRanges"/>, a filter beyond
     /// <see cref="MaxRangeTerms"/>, or one locale with a filter over both scopes. That one statement names both scopes in one condition, so no
     /// index gives it in order and the planner reads a filter's index where a filter matches little; ranges in order would be read through for it.
+    /// On SQLite a non-null list still takes one statement for one type, one locale, site-scoped, with an offset (`QuerySql.Merges`).
     /// </summary>
     public IReadOnlyList<string>? RangeTypes
     {
@@ -788,7 +795,7 @@ public static class QueryParser
         SystemField.Title => [],
         _ => field.Content!.Kind switch
         {
-            FieldKind.Text or FieldKind.Slug => [.. ScalarOperators, "startsWith", "match"],
+            FieldKind.Text or FieldKind.Slug => [.. ScalarOperators, "startsWith", "containsText", "match"],
             FieldKind.Decimal => ["eq", "ne", "in", "nin", "exists"],
             FieldKind.Number or FieldKind.Date or FieldKind.Time or FieldKind.Instant or FieldKind.Enum => ScalarOperators,
             FieldKind.Boolean => ["eq", "ne", "exists"],
@@ -823,7 +830,7 @@ public static class QueryParser
             return new Comparison(field, "exists", [JsonValue.Create(flag)]);
         }
         var raw = operand is JsonArray list ? list.ToList() : [operand];
-        if (op is "in" or "nin" or "contains" && raw.Count == 1 && raw[0] is JsonValue text && text.TryGetValue<string>(out var csv) && csv.Contains(',', StringComparison.Ordinal))
+        if (op is "in" or "nin" or "contains" && raw.Count == 1 && raw[0] is JsonValue textValue && textValue.TryGetValue<string>(out var csv) && csv.Contains(',', StringComparison.Ordinal))
         {
             raw = [.. csv.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Select(s => (JsonNode?)JsonValue.Create(s))];
         }
@@ -834,6 +841,21 @@ public static class QueryParser
         if (raw.Count is 0 or > 100)
         {
             throw BadValue(field, pointer, $"'{op}' takes 1 to 100 values");
+        }
+        if (op == "containsText")
+        {
+            if (raw[0] is not JsonValue given || !given.TryGetValue<string>(out var text))
+            {
+                throw BadValue(field, pointer, "a text");
+            }
+            if (text.Length == 0)
+            {
+                throw BadValue(field, pointer, "a non-empty text");
+            }
+            if (text.Length > QueryEngine.MaxSearchLength)
+            {
+                throw BadValue(field, pointer, $"at most {QueryEngine.MaxSearchLength} characters of text, as q is");
+            }
         }
         if (op == "match" && raw[0] is JsonValue asked && asked.TryGetValue<string>(out var search) && search.Length > QueryEngine.MaxSearchLength)
         {

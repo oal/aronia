@@ -170,16 +170,15 @@ is the locale whose origin the host is. Every URL the helpers write is then on i
 token or a group may read. There is no HTTP client for .NET.
 
 - **A reader trusts the groups it is given**: the caller has checked the visitor. It checks a preview token as the Query API does.
-- **An instance holds what its visitor may read.** A field or computed value that `[Visibility]` hides is `null` or an empty list. `[RequiresPermission]` and `[PersonalData]` hide nothing from a site's visitors ([04](04-schema.md#computed-values-rules)).
-- **`[Include]` names the references to read whole**, at most three deep. Reading one that wasn't included throws and names the include to add. An included reference that isn't live is `null`.
-  A component view's includes apply wherever the component is, except inside an included entry, so a read never grows past what the template says.
-- **The query offers only what the engine supports.** A filter or a sort the engine would refuse is a build error.
+- **An instance holds what its visitor may read.** A field or computed value that `[Visibility]` hides is `null` or an empty list. `[RequiresPermission]` and `[PersonalData]` hide nothing from visitors ([04](04-schema.md#computed-values-rules)).
+- **`[Include]` names the references to read whole**, at most three deep. Reading one that wasn't included throws and names the include to add; one that isn't live is `null`.
+  A component view's includes apply wherever it is, except inside an included entry.
+- **Numbered pages:** `Skip(count).Take(size).WithTotal()` reads by offset and sets `Total`; `Skip` refuses `After` and offsets over `Aronia:Query:MaxOffset`; cursors suit load more and exports.
+- **The query offers only what the engine supports.** A refused filter or sort is a build error.
 - **Several reads may run at once** on one reader. `ResolveAsync` sets the locale of the reads after it, so it is awaited first. Each read holds one connection and
   never waits for a second while it does, so a small pool makes reads slower and can't deadlock them.
-- **A typed projection** (`Select`) reads only the fields its selector touches. Only a returned, filtered, sorted or counted field with a visibility makes the answer restricted. An input of a computed value doesn't:
-  the value has a visibility of its own, and a reader it doesn't admit gets null, never the getter's result. A selector that hides what it reads (passing an entry or
-  a component to a helper, grouping a list of them) throws and names the expression.
-- **Cache tags** of every read are collected, misses included. `Personal` says that a response must stay out of shared caches.
+- **A typed projection** (`Select`) reads only the fields its selector touches. Only a returned, filtered, sorted or counted field with a visibility makes the answer restricted; a computed value's input doesn't, and a reader it doesn't admit gets null, never the getter's result. A selector that hides what it reads (passing entries on or grouping them) throws and names the expression.
+- **Cache tags** of every read are collected, misses included; `Personal` keeps a response out of shared caches.
 
 ### Requests
 
@@ -384,21 +383,21 @@ In the admin's pane, preview responses carry each field's address hidden in its 
 
 On the admin's stage the page follows the form as an editor types, and plain text can be edited on the page. Both go through the admin's editor session. **The site never writes, and its token is read-only** ([13](13-admin.md#on-the-page)).
 
-**From the form to the page.** A patch replaces a marked text only where it holds the field's previous value and nothing else. A cut, formatted or combined text waits for the server's render after the autosave.
+**From the form to the page.** A patch replaces a marked text only where it holds the field's previous value alone; a cut, formatted or combined text waits for the server's render.
 
 **From the page to the form**
 
 - A double-click, or Enter on a focused region, edits in place. A region can be edited when it holds exactly the field's text, the field is in the last `aronia:fields` and the entry is the form's. A press on another entry's field is a focus, and the admin says whose it is.
 - Enter or leaving commits, and Escape cancels. In a field with several lines Enter is a new line, and Ctrl or Cmd with Enter commits.
 - **One edit at a time, bound to its field.** `start` and `input` need the person's activation in the frame. `commit` and `cancel` don't, since none is left after leaving the frame, but they write only while the field holds what the page last set. Typing in the form since then wins.
-- **The accepted risk:** a script on the site can type into the field a person is editing there, visibly. It writes drafts only, and the history can undo it.
-- An edit ends, cancelled, when the page or the form goes to something else, when the field is no longer offered and when a render removes its element. Refreshes wait while a region is edited, and one follows.
+- **The accepted risk:** a script on the site can type into the field a person is editing there, visibly. It writes drafts only, and history can undo it.
+- An edit ends, cancelled, when the page or form goes elsewhere, the field is no longer offered, or a render removes its element. Refreshes wait while a region is edited, and one follows. One already under way changes neither the text nor the caret.
 
 **Pointing.** While the admin asks for it (`aronia:point`), the next region chosen is sent as a focus, and no link is followed and no edit starts. Escape ends it on both sides.
 
 **Links.** A plain click follows a link, as on the site. Alt-click or Alt+Enter opens a region's field, and a hint over the link says so. A link's text isn't edited in place.
 
-**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, the click's activation could lapse.
+**A click's focus is sent at once, and the admin waits** 500 ms for a second click where the field can be edited in place. If the frame waited, that activation could lapse.
 
 ### Fields opened over the page
 
@@ -496,7 +495,7 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 
 - It keeps tagged, public GET answers with status 200 that set no cookie, for an hour at most. It is bounded by entries, bytes and eight variants a path.
 - **The key is the path without the host**, so made-up `Host` headers share one page, unless the page says `Vary: Host`. A kept page is served on its own origin and to a probe host, so an alias still reaches its redirect. A host seen to render the page itself, such as one a proxy rewrote, shares it too.
-- **A page being rendered when one of its tags is purged is sent but not kept.** A cache that an app writes itself in a shared store needs the same: take a ticket before reading, check it in the write's own atomic step, and keep the record of purges in the store, since the webhook reaches one process.
+- **A page being rendered when one of its tags is purged is sent but not kept.** A purge forgets the client's reads in flight (`forgetReads()`). A cache an app writes in a shared store needs the same: take a ticket before reading, check it atomically in the write, keep purges there, as the webhook reaches one process.
 - **One render at a time per page**, with the rules of [Razor's cache](#the-page-cache).
 - It never answers 304: the kept page's policy names that render's scripts, and the browser may hold another body.
 

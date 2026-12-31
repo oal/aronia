@@ -6,14 +6,15 @@
 // so an edit in between is refused and shown. What is ticked is scheduled, or sent for approval, through a changeset
 // made for it (`SharedMove`). In a changeset, the editor's publish is the changeset's (PublishChangesetDialog). Nothing here
 // decides what may publish: the dry run's answer does.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import { errorText } from "../api.js";
 import { mayRun, useAccess, useAdminClient, useApp, useSite, type Access } from "../app.js";
-import { confirmed, dryRunOutdated } from "../confirmation.js";
+import { captureDryRun, confirmed, dryRunOutdated } from "../confirmation.js";
+import { ApproversLine } from "../components/Approvers.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { NotLiveNotice } from "../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -21,14 +22,18 @@ import { refreshAfterChange } from "../components/refresh.js";
 import { Button, CheckboxField, Notice, RelativeTime, TextAreaField, TextInputField } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
-import { endTimes } from "../model/publishUntil.js";
+import { endTimes, type EndTime } from "../model/publishUntil.js";
 import { actorWithClient } from "../model/review.js";
 import { writes, type Rights } from "../model/rights.js";
 import { siteAddress } from "../model/site.js";
+import { endRefusal, refusesEnd } from "../model/endTime.js";
 import { asNoun } from "../pages/content/parts.js";
 import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
 import { formatInZone } from "../pages/changeset/zones.js";
+import { EndRefusal, type EndAct } from "./endTime/EndRefusal.js";
+import { EndTimeFields, useEndTime, type EndScope } from "./endTime/EndTimeFields.js";
+import { endsText, endText } from "./endTime/words.js";
 import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Lack, type Need, type Part, type Until, type Way } from "./publish/checks.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
@@ -65,7 +70,7 @@ export function topField(path: string): string {
 /** What the dialog did with what was ticked, and where it is now. */
 export type Released =
   /** `live`: how many of them really went live, as the core answered. */
-  | { kind: "published"; entries: readonly string[]; live: number; pages: boolean; /** Where the opened entry's page is on the site. */ page?: string | null }
+  | { kind: "published"; entries: readonly string[]; live: number; pages: boolean; /** When what was published comes off the site, where the person said so. */ ends?: { title: string; when: string } | null; /** Where the opened entry's page is on the site. */ page?: string | null }
   /** Moved into a changeset that waits for approval, or goes live at a time (in words). */
   | { kind: "asked"; entries: readonly string[]; changeset: { id: string; title: string } }
   | { kind: "scheduled"; entries: readonly string[]; changeset: { id: string; title: string }; when: string }
@@ -86,6 +91,8 @@ export function PublishEntryDialog({
   model,
   type,
   title,
+  end: endScope = null,
+  ends = [],
   onReleased,
   onFollow,
 }: {
@@ -101,6 +108,10 @@ export function PublishEntryDialog({
   model: FormModel;
   type: TypeDef;
   title: string;
+  /** What of the entry may be given an end time here; null where the person may give it none. */
+  end?: EndScope | null;
+  /** The end times it has already, in every language. */
+  ends?: readonly EndTime[];
   /** Told what was done, before the pages that show it are read again. */
   onReleased: (released: Released) => void | Promise<void>;
   /** A link in the dialog was followed, which closed it: where to. */
@@ -136,6 +147,7 @@ export function PublishEntryDialog({
   const body = useRef<HTMLDivElement>(null);
   const notice = useRef<HTMLDivElement>(null);
   const when = useScheduleTime();
+  const end = useEndTime(endScope, when);
 
   const saved = async () => session === undefined || (await session.saved());
   const isMedia = (key: string) => (model.types.get(key)?.assetKind ?? null) !== null;
@@ -170,6 +182,8 @@ export function PublishEntryDialog({
     setChanged(null);
     setBrought([]);
     when.start();
+    end.start();
+    asked.current = null;
     checks.ask({ entries: [opened], leftOut: new Set() });
     return checks.clear;
     // Checked again each time the dialog opens.
@@ -213,6 +227,11 @@ export function PublishEntryDialog({
 
   const { answer } = checks;
   const answered = answer?.kind === "answered" ? answer : null;
+  // Only the opened entry gets an end time here, and only as it goes out.
+  const offersEnd = endScope !== null && picked.has(opened) && answered?.parts.get(opened)?.nothing !== true;
+  const ending = offersEnd ? end.value : null;
+  /** The whole entry's goes with the publish itself. */
+  const until = ending?.locales === null ? ending.at : null;
   const ticked = new Set(picked);
   // Each comes after an entry that needs it.
   for (const { target, by } of answered?.brought ?? []) if (!leftOut.has(target) && by.some((entry) => ticked.has(entry))) ticked.add(target);
@@ -260,14 +279,57 @@ export function PublishEntryDialog({
   const underway = move.current.moved.size > 0;
   const changesetName = made?.title ?? (name ?? defaultName).trim();
 
-  const question = { entries: [...picked], leftOut };
+  /** What is asked about: with an end time, the entry it is for comes first. */
+  const about = (entries: ReadonlySet<string>, without: ReadonlySet<string>) => ({ entries: until !== null && entries.has(opened) ? [opened, ...[...entries].filter((e) => e !== opened)] : [...entries], leftOut: without, until: entries.has(opened) ? until : null });
+  const question = about(picked, leftOut);
+  // Another end time is another question.
+  const asked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!isOpen || asked.current === until) return;
+    asked.current = until;
+    setError(null);
+    setFailed(null);
+    if (move.current.moved.size === 0) checks.ask(question);
+  }, [isOpen, until]);
+  // For some of its languages it is set in a changeset, which would refuse it after everything had moved: asked before.
+  const some = ending !== null && ending.locales !== null ? { entry: opened, with: going.filter((e) => e !== opened), locales: [...ending.locales], publishUntil: ending.at } : null;
+  const someCheck = useQuery({
+    queryKey: ["entries", "end-check", some],
+    enabled: isOpen && some !== null && clear && !underway,
+    retry: false,
+    gcTime: 0,
+    queryFn: async () => {
+      try {
+        await captureDryRun((options) => api.call("entries.publish", some!, options));
+      } catch (err) {
+        if (refusesEnd(err, true)) return { refused: err };
+      }
+      return { refused: null };
+    },
+  });
+  const endRefused = answered?.refused && refusesEnd(answered.refused, until !== null) ? answered.refused : some !== null ? (someCheck.data?.refused ?? null) : null;
+  const endBlocks = (offersEnd && end.problem(view === "schedule" ? when.iso : null) !== null) || endRefused !== null || (some !== null && someCheck.isFetching);
+  /** What was refused, in the words of what the person did: the opened entry's end time is the only one chosen here. */
+  const endAct = (error: unknown): EndAct => {
+    const refused = endRefusal(error);
+    if (refused?.kind === "entries" && refused.own !== null && refused.own !== opened) return "other";
+    return !offersEnd ? "other" : end.on ? "set" : ends.length > 0 ? "kept" : "without";
+  };
+  /** Every language's end time as it is once this is out: those it has, and what is chosen here in their place. */
+  const endsAfter = (until: Until | null): EndTime[] => {
+    const whole = until?.publishUntilEntry ?? ends.find((e) => e.locale === null)?.at ?? null;
+    const own = new Map(ends.flatMap((e) => (e.locale === null ? [] : [[e.locale, e.at] as const])));
+    if (until?.locale && until.publishUntilLocale) own.set(until.locale, until.publishUntilLocale);
+    for (const locale of ending?.locales ?? []) own.set(locale, ending!.at);
+    return [...[...own].flatMap(([locale, at]) => endTimes({ publishUntilEntry: whole, publishUntilLocale: at }, locale).filter((e) => e.locale !== null)), ...(whole === null ? [] : [{ locale: null, at: whole }])].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  };
   const choose = (entries: ReadonlySet<string>, without: ReadonlySet<string> = leftOut) => {
     setError(null);
     setFailed(null);
     setChanged(null);
     setPicked(entries);
     setLeftOut(without);
-    checks.ask({ entries: [...entries], leftOut: without });
+    checks.ask(about(entries, without));
   };
   const tick = (entry: string, on: boolean) => {
     const others = [...leftOut].filter((e) => e !== entry);
@@ -290,6 +352,7 @@ export function PublishEntryDialog({
     return now;
   };
 
+  const saysEnd = (live: readonly string[]) => (ending === null || !live.includes(opened) ? null : { title, when: endsText((ending.locales ?? [null]).map((locale) => ({ locale, at: ending.at })), i18n) });
   const publish = async (shown: Answer & { kind: "answered" }) => {
     const { input, token } = shown;
     try {
@@ -298,7 +361,7 @@ export function PublishEntryDialog({
       const live = wentLive(result, input.entry);
       const at = result.published?.routes ?? [];
       const own = at.find((r) => r.locale === result.entry.locale) ?? at[0];
-      await finish({ kind: "published", entries: live, live: live.length, pages: live.every(isPage), page: own ? siteAddress(sites, own) : null });
+      await finish({ kind: "published", entries: live, live: live.length, pages: live.every(isPage), ends: saysEnd(live), page: own ? siteAddress(sites, own) : null });
     } catch (err) {
       if (mayPass(err)) throw err;
       keys.current.forget("entries.publish", input);
@@ -315,6 +378,10 @@ export function PublishEntryDialog({
     const changeset = move.current.changeset!;
     const entries = [...move.current.moved];
     if (goal.kind === "review") await finish({ kind: "asked", entries, changeset });
+    else if (goal.kind === "publish") {
+      const at = answered?.parts.get(opened)?.publishes?.published.routes[0];
+      await finish({ kind: "published", entries, live: entries.length, pages: entries.every(isPage), ends: saysEnd(entries), page: at ? siteAddress(sites, at) : null });
+    }
     else await finish({ kind: "scheduled", entries, changeset, when: formatInZone(goal.at, when.own, i18n.lang) });
   };
 
@@ -330,7 +397,7 @@ export function PublishEntryDialog({
     }
     const entries = going.map((entry) => ({ entry, revision: reread.current.get(entry) ?? shown.revisions.get(entry) ?? null }));
     try {
-      const outcome = await move.current.run(entries, changesetName, goal, moveAnyway);
+      const outcome = await move.current.run(entries, changesetName, goal, moveAnyway, ending === null ? null : { entry: opened, ...ending });
       if (outcome.kind === "leased") return setView({ leased: outcome.warnings, goal });
       if (outcome.kind === "lapse") return setView({ lapse: outcome.lapse, goal });
     } catch (err) {
@@ -365,7 +432,7 @@ export function PublishEntryDialog({
         // read again once it closes.
         const step = move.current.failed;
         const moving = move.current.moved.size > 0;
-        if (step?.step === "schedule" && isAroniaError(err) && err.reason === "approvalRequired" && mayAsk) setView("ask");
+        if ((step?.step === "schedule" || step?.step === "publish") && isAroniaError(err) && err.reason === "approvalRequired" && mayAsk) setView("ask");
         else if (what === "publish") setView("pick");
         else if (what === "schedule") setView("schedule");
         else setView(needsApproval && !moving ? "pick" : "ask");
@@ -384,14 +451,24 @@ export function PublishEntryDialog({
 
   const review = (): Goal => ({ kind: "review", comment: comment.trim() });
   const asking = view === "ask" || (view === "pick" && needsApproval);
+  // Who could approve what is ticked, before a changeset has it.
+  const sending = [...going].sort();
+  const approvers = useQuery({
+    queryKey: ["entries", "approvers", sending],
+    queryFn: () => api.call("entries.approvers", { entries: sending }),
+    enabled: isOpen && asking && mayAsk && !underway && sending.length > 0 && mayRun(access, "entries.approvers"),
+    retry: false,
+  });
+  const whoCanApprove = mayAsk ? <ApproversLine approvers={approvers.isError ? null : approvers.data?.approvers} /> : null;
   const mainDisabled =
-    busy !== null || count === 0 || !clear || (asking && (!mayAsk || changesetName.length === 0)) || (view === "schedule" && (when.iso === null || when.passed()));
+    busy !== null || count === 0 || !clear || endBlocks || (asking && (!mayAsk || changesetName.length === 0)) || (view === "schedule" && (when.iso === null || when.passed()));
   /** The button on the right, which Ctrl/Cmd+Enter presses too. */
   const main = () => {
     if (mainDisabled) return;
     if (typeof view === "object") release("leased" in view ? view.goal : { ...view.goal, ...(view.goal.kind === "schedule" ? { despiteLapse: true } : {}) }, "leased" in view);
     else if (asking) release(review());
     else if (view === "schedule") release({ kind: "schedule", at: when.iso!, despiteLapse: false });
+    else if (some !== null || underway) release({ kind: "publish" });
     else run("publish", publish);
   };
   const onKey = (event: KeyboardEvent) => {
@@ -413,7 +490,7 @@ export function PublishEntryDialog({
         : busy === "schedule"
           ? t("publish.scheduling")
           : typeof view === "object"
-            ? t("leased" in view ? (view.goal.kind === "schedule" ? "publish.leased.schedule" : "publish.request.moveAnyway") : "publish.schedule.anyway")
+            ? t("leased" in view ? (view.goal.kind === "schedule" ? "publish.leased.schedule" : view.goal.kind === "publish" ? "publish.leased.publish" : "publish.request.moveAnyway") : "publish.schedule.anyway")
             : retry
               ? t("publish.request.retry")
               : asking
@@ -451,6 +528,8 @@ export function PublishEntryDialog({
           <Notice tone="warning" role="alert" testId="publish-changed">
             <p>{t("publish.changedMoving", { title: titleOf(failed.entry) })}</p>
           </Notice>
+        ) : refusesEnd(error, ending !== null) ? (
+          <EndRefusal error={error} title={titleOf(opened)} act={endAct(error)} />
         ) : isAroniaError(error) ? (
           <PublishProblems error={error} changeset={made !== null && failed?.entry === null ? made.id : null} entry={failed?.entry ?? undefined} />
         ) : (
@@ -459,7 +538,7 @@ export function PublishEntryDialog({
         {made !== null ? (
           <Notice tone="info" testId="publish-request-made">
             <p>
-              {i18n.rich(move.current.unsure ? "publish.madeUnsure" : madeKey(move.current.moved.size, going.filter((e) => !move.current.moved.has(e)).length, asking), {
+              {i18n.rich(move.current.unsure ? "publish.madeUnsure" : madeKey(move.current.moved.size, going.filter((e) => !move.current.moved.has(e)).length, asking ? "review" : (failed?.goal ?? "schedule")), {
                 changeset: (
                   <Link to="/changesets/$id" params={{ id: made.id }} search={{}}>
                     {made.title}
@@ -478,6 +557,19 @@ export function PublishEntryDialog({
       <TextAreaField label={t("publish.request.message")} value={comment} onChange={setComment} maxLength={2000} rows={3} />
     </>
   );
+  const endFields = !offersEnd ? null : (
+    <EndTimeFields end={end} scope={endScope} beside={view === "schedule" ? when : null} title={count > 1 ? title : null} hasOne={ends.length > 0} isDisabled={busy !== null} isSettled={underway}>
+      {endRefused !== null && end.on ? <EndRefusal error={endRefused} title={title} act={endAct(endRefused)} /> : null}
+    </EndTimeFields>
+  );
+  // It comes off the site as planned before what is scheduled here puts it back, and that has no end of its own.
+  const sooner = view === "schedule" && offersEnd && when.iso !== null ? ends.filter((e) => Date.parse(e.at) < Date.parse(when.iso!)) : [];
+  const goesFirst =
+    sooner.length === 0 ? null : (
+      <Notice tone="info" role="status" testId="publish-ends-first">
+        <p>{t(end.on ? "end.goesFirst.ends" : "end.goesFirst", { end: endsText(sooner, i18n), when: formatInZone(when.iso!, when.zone, i18n.lang) })}</p>
+      </Notice>
+    );
   const names = (
     <ul className="publish-names" data-testid="publish-names">
       {going.map((e) => (
@@ -496,9 +588,10 @@ export function PublishEntryDialog({
       type={known.get(entry)?.type ?? type.key}
       edit={edit}
       part={partOf(entry)}
+      ends={entry === opened ? endsAfter : null}
       isTicked={ticked.has(entry)}
       isChecking={checks.checking}
-      isDisabled={busy !== null}
+      isDisabled={busy !== null || underway}
       onTick={(on) => tick(entry, on)}
       rest={chosen.length < 2 ? null : needsApproval ? "ask" : "publish"}
       needs={(partOf(entry)?.needs ?? []).map((need) => ({ ...need, title: (need.way.kind === "changeset" ? need.way.entryTitle : null) ?? titleOf(need.target), type: known.get(need.target)?.type ?? null }))}
@@ -547,9 +640,12 @@ export function PublishEntryDialog({
               {view === "pick" ? (
                 <>
                   {needsApproval ? (
-                    <Notice tone="info" testId="publish-needs-approval">
-                      <p>{t(mayAsk ? "publish.request.text" : "publish.request.cannot")}</p>
-                    </Notice>
+                    <>
+                      <Notice tone="info" testId="publish-needs-approval">
+                        <p>{t(mayAsk ? "publish.request.text" : "publish.request.cannot")}</p>
+                      </Notice>
+                      {whoCanApprove}
+                    </>
                   ) : nothingToTick ? null : (
                     <p>{t("publish.pick.text")}</p>
                   )}
@@ -573,10 +669,11 @@ export function PublishEntryDialog({
                       </Notice>
                     </div>
                   ) : null}
-                  {answered?.refused && ticked.size > 0 ? <PublishProblems error={answered.refused} changeset={null} entry={chosen.length === 1 ? chosen[0] : undefined} /> : null}
+                  {!answered?.refused || ticked.size === 0 || (endRefused !== null && end.on) ? null : endRefused !== null ? <EndRefusal error={endRefused} title={title} act={endAct(endRefused)} /> : <PublishProblems error={answered.refused} changeset={null} entry={chosen.length === 1 ? chosen[0] : undefined} />}
                   <ul className="publish-rows publish-here" data-testid="publish-here">
                     {[opened, ...extra].map((e) => rowOf(e, undefined))}
                   </ul>
+                  {endFields}
                   {needsApproval && mayAsk ? askFields : null}
                   {listOf("mine", t("publish.mine"), mine)}
                   {listOf("others", t("publish.others"), others, t("publish.othersText"))}
@@ -584,19 +681,30 @@ export function PublishEntryDialog({
               ) : view === "ask" ? (
                 <>
                   <p>{t("publish.request.text")}</p>
+                  {whoCanApprove}
                   {names}
+                  {endFields}
                   {askFields}
                 </>
               ) : view === "schedule" ? (
                 <>
                   <p>{t("publish.schedule.text")}</p>
                   {names}
-                  <ScheduleFields when={when} />
+                  {endFields === null ? (
+                    <ScheduleFields when={when} />
+                  ) : (
+                    <fieldset className="end-when">
+                      <legend className="field-label">{t("end.goesLive")}</legend>
+                      <ScheduleFields when={when} />
+                    </fieldset>
+                  )}
                   {when.passed() ? (
                     <Notice tone="warning" role="alert" testId="publish-schedule-passed">
                       <p>{t("publish.schedule.passed")}</p>
                     </Notice>
                   ) : null}
+                  {goesFirst}
+                  {endFields}
                 </>
               ) : "leased" in view ? (
                 <Notice tone="warning" role="alert" testId="publish-request-leased" title={t("publish.request.leasedTitle")}>
@@ -628,7 +736,7 @@ export function PublishEntryDialog({
                 </Button>
               )}
               {view === "pick" && !nothingToTick && maySchedule ? (
-                <Button icon="clock" onPress={() => setView("schedule")} isDisabled={busy !== null || count === 0 || !clear} data-testid="publish-schedule">
+                <Button icon="clock" onPress={() => setView("schedule")} isDisabled={busy !== null || count === 0 || !clear || endRefused !== null} data-testid="publish-schedule">
                   {t("manage.schedule")}
                 </Button>
               ) : null}
@@ -657,10 +765,10 @@ export function PublishEntryDialog({
 }
 
 /** Where what was ticked is, after a step failed. */
-function madeKey(moved: number, waiting: number, asking: boolean) {
+function madeKey(moved: number, waiting: number, goal: Goal["kind"]) {
   if (moved === 0) return "publish.request.made" as const;
   if (waiting > 0) return "publish.request.madeSome" as const;
-  return asking ? ("publish.request.madeMoved" as const) : ("publish.schedule.madeMoved" as const);
+  return ({ review: "publish.request.madeMoved", schedule: "publish.schedule.madeMoved", publish: "publish.do.madeMoved" } as const)[goal];
 }
 
 /** One entry: its tick, whose edit it is, and once ticked what publishing it does or why it can't. */
@@ -671,6 +779,7 @@ function PublishRow({
   type,
   edit,
   part,
+  ends,
   isTicked,
   isChecking,
   isDisabled,
@@ -690,6 +799,8 @@ function PublishRow({
   edit: Edit | undefined;
   /** Its part of the answer: none while it isn't ticked, or not checked yet. */
   part: Part | undefined;
+  /** Every language's end time, where they are known (the opened entry's); else the answer's, which has one language's. */
+  ends: ((until: Until | null) => EndTime[]) | null;
   isTicked: boolean;
   isChecking: boolean;
   isDisabled: boolean;
@@ -735,7 +846,7 @@ function PublishRow({
           ) : null}
         </p>
         {part?.nothing ? <p data-testid="publish-nothing">{t("publish.entry.nothing", { title })}</p> : null}
-        {part?.publishes ? <Facts publishes={part.publishes} until={part.publishes.until ?? edit} model={model} type={type} /> : null}
+        {part?.publishes ? <Facts publishes={part.publishes} ends={ends !== null ? ends(part.publishes.until) : endTimes(part.publishes.until ?? edit, (part.publishes.until ?? edit)?.locale)} model={model} type={type} /> : null}
       </div>
       {isTicked && part === undefined && isChecking ? <Loading label={t("publish.checking")} /> : null}
       {isStopped ? (
@@ -878,7 +989,7 @@ function WayText({ way }: { way: Exclude<Way, { kind: "tick" }> }) {
 }
 
 /** What a dry run says publishing does: the languages, the fields that change, the address and when it comes off the site again. */
-function Facts({ publishes, until, model, type }: { publishes: NonNullable<Part["publishes"]>; until: Until | Edit | undefined; model: FormModel; type: string }) {
+function Facts({ publishes, ends, model, type }: { publishes: NonNullable<Part["publishes"]>; ends: readonly EndTime[]; model: FormModel; type: string }) {
   const i18n = useI18n();
   const { t } = i18n;
   const def = model.types.get(type);
@@ -891,7 +1002,6 @@ function Facts({ publishes, until, model, type }: { publishes: NonNullable<Part[
   const locales = parts.flatMap((p) => (p.locale ? [i18n.languageName(p.locale)] : []));
   const invariant = parts.some((p) => p.locale === null) && def?.localized === true;
   const routes = publishes.published.routes;
-  const ends = endTimes(until, until?.locale);
   return (
     <dl className="publish-facts" data-testid="publish-facts">
       {locales.length > 0 || invariant ? (
@@ -911,7 +1021,11 @@ function Facts({ publishes, until, model, type }: { publishes: NonNullable<Part[
       {ends.length > 0 ? (
         <>
           <dt>{t("publishUntil.label")}</dt>
-          <dd data-testid="publish-until">{i18n.list(ends.map((end) => (end.locale === null ? i18n.dateTime(end.at) : t("publishUntil.locale", { language: i18n.languageName(end.locale), when: i18n.dateTime(end.at) }))))}</dd>
+          <dd data-testid="publish-until">
+            {ends.map((end) => (
+              <p key={end.locale ?? ""}>{endText(end, i18n)}</p>
+            ))}
+          </dd>
         </>
       ) : null}
     </dl>
