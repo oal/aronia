@@ -288,6 +288,36 @@ describe("the demonstration's scenes", () => {
     expect((assets["items"] as Body[]).some((a) => (a["asset"] as Body | undefined)?.["name"] === "harbour.png")).toBe(true);
   });
 
+  it("lists the library's video and audio assets and opens them", async () => {
+    const host = libraryWorld();
+    const listed = await ask(host, "GET", "/entries?type=image&type=video&type=audio&type=document");
+    const items = listed["items"] as Body[];
+    expect(items.map((item) => item["type"])).toEqual(expect.arrayContaining(["video", "audio"]));
+    const video = await ask(host, "GET", `/entries/${assetIds.video}`);
+    expect(video["fields"]).toMatchObject({ title: "Reading room tour", blob: { mediaType: "video/webm", name: "reading-room-tour.webm" } });
+    const audio = await ask(host, "GET", `/entries/${assetIds.audio}`);
+    expect(audio["fields"]).toMatchObject({ title: "Interview at the kitchen table", blob: { mediaType: "audio/wav", name: "interview.wav" } });
+  });
+
+  it("serves WebM/WAV fixture bytes for any video or audio upload in the library world", async () => {
+    const handler = libraryWorld();
+    const host = fakeHost(handler);
+    for (const [name, dataType, mediaType] of [
+      ["clip.mp4", "data:video/webm;base64,", "video/webm"],
+      ["notes.mp3", "data:audio/wav;base64,", "audio/wav"],
+    ] as const) {
+      const uploaded = await handler({ method: "POST", path: `${BASE}/uploads`, body: null, authorization: null, idempotencyKey: null, file: name, confirmToken: null });
+      expect(uploaded?.status).toBe(201);
+      const sha = ((uploaded!.body as Body)["blob"] as Body)["sha256"] as string;
+      const linked = (await (await host.fetch(`${BASE}/uploads/${sha}/link`)).json()) as { url: string };
+      expect(linked.url.startsWith(dataType)).toBe(true);
+      const content = await host.fetch(`${BASE}/uploads/${sha}/content`, { headers: { Range: "bytes=0-3" } });
+      expect(content.status).toBe(206);
+      expect(content.headers.get("content-type")).toBe(mediaType);
+      expect(content.headers.get("content-range")).toMatch(new RegExp(`^bytes 0-3/\\d+$`));
+    }
+  });
+
   it("publishes several edits together, as the publish dialog asks", async () => {
     const host = publishingTogether(libraryWorld());
     await ask(host, "PATCH", `/entries/${ids.about}`, { locale: "en", set: { title: "About the library" } });

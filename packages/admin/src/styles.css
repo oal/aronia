@@ -4716,7 +4716,7 @@ select.input {
   width: 15px;
   height: 15px;
 }
-/* The languages of a matched list in the publish dialog: ready ones ticked, the others named as left out. */
+/* The languages of an entry in the publish dialog: those that can go are there to tick, the others say why not. */
 .publish-languages {
   display: grid;
   gap: var(--space-1);
@@ -4739,9 +4739,24 @@ select.input {
   display: grid;
   gap: var(--space-1);
 }
+.publish-language-why,
+.publish-language-about {
+  margin: 0;
+  padding-left: calc(18px + var(--space-2));
+}
 .publish-language-why {
-  padding-left: calc(22px + var(--space-2));
   color: var(--attn);
+}
+.publish-languages > .button {
+  justify-self: start;
+}
+.publish-languages > p,
+.publish-languages-all p {
+  margin: 0;
+}
+.publish-languages-all {
+  display: grid;
+  gap: var(--space-2);
 }
 .problem-fix {
   display: grid;
@@ -9867,6 +9882,40 @@ tr[data-chosen] {
   flex-basis: 100%;
   margin: 0;
   font-size: var(--text-xs);
+}
+/* An asset's video or audio, on the stage or in the form: the browser's own controls, no wider than its place and no
+   taller than the stage leaves room for. */
+.media-player {
+  display: grid;
+  gap: var(--space-3);
+  width: 100%;
+  justify-items: start;
+}
+.media-player video {
+  display: block;
+  width: 100%;
+  max-height: max(200px, calc(100vh - var(--bar-top) - 170px));
+  border-radius: var(--radius);
+  background: var(--canvas);
+}
+.media-player audio {
+  width: 100%;
+  max-width: 640px;
+}
+.media-player-note {
+  margin: 0;
+  color: var(--text-2);
+}
+.media-player-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .media-player .button {
+    min-height: 44px;
+  }
 }
 .blob-meta {
   font-size: var(--text-sm);

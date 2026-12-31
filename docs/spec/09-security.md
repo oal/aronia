@@ -864,8 +864,9 @@ an unknown id: `not_found`/`changeset` with the same detail and hint, from every
 version overlay, and a plan whose `changeset.id` names it (`plans.check` reports it at `/changeset/id`, and applying
 answers the same refusal as `changesets.get`). A plan's steps that name entries the changeset holds find them only
 where the actor reads their sites, as other reads do. `changesets.list` leaves such a changeset out in SQL before
-its limit and cursor paging, so a page is full unless it is the last; `site`, `state`, `awaitingMyReview` and the
-`site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
+its limit and cursor paging, so they leave no hole in a page (but with `awaitingMyReview` one call looks at no more
+than 200 changesets, so a page may be short or empty: [06 API](06-api.md#the-operation-catalog)); `site`, `state`,
+`awaitingMyReview` and the `site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
 entries' answers, and a refusal that would break a scheduled changeset the actor doesn't see keeps the failure's code
 and reason and when it is due, without its title, id, entries or fix. An entry's history leaves out checkpoints and
 events of a changeset the actor doesn't see, in SQL before the limit and cursor, so a checkpoint's changeset and note
@@ -1592,9 +1593,10 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   host's pages get session-bound tokens instead, ADR 0025). The posts that do read the session (the session token, the
   step-up page's, sign-out) check `Sec-Fetch-Site`/`Origin`, and those that change it carry a CSRF value derived from it.
 - The review UI (`/admin`, M8-C) has the auth pages' hardening: `Content-Security-Policy: default-src 'none';
-  script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self';
+  script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; font-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
   page in a meta tag; the diff shows an image's reference, never loads it from another origin (M9-A)), `X-Frame-Options: DENY`, `nosniff`, no referrer,
+  `media-src 'self'` lets the player load video and audio only from the admin's origin, never a site's or `Aronia:Media:BaseUrl`. `uploads.link` signs its address for one blob until the end of the next hour; signing out doesn't end one already given.
   `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`, since M14-B;
   `/admin/assets` is the media library) are cached for a year as immutable, its scripts and styles sent
   with Brotli to browsers that accept it (as the scripts `Aronia.Razor` serves are), and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address

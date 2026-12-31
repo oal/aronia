@@ -829,6 +829,8 @@ export function editorHost(options: EditorOptions = {}): Handler {
     }
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
+    if (path === `${BASE}/entries/${ids.gardenTalk}/drafts`)
+      return ok({ entry: ids.gardenTalk, items: [["en", people.ola, 12], ["nb", people.nora, 90]].map(([locale, by, minutes]) => ({ changeset: null, locale: locale as string, revision: 7, changedFields: ["summary"], conflicts: 0, updatedBy: by as Json, updatedAt: ago(minutes as number) })), changes: [] });
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/drafts")) return ok({ entry: path.split("/").at(-2)!, items: [], changes: [] });
     if (path.startsWith(`${BASE}/entries/`) && call.method === "GET" && path.split("/").length === 6) {
       const id = path.split("/")[5]!;
@@ -1383,6 +1385,120 @@ export function sharedAuthorHost(): Handler {
   };
 }
 
+// The media fixtures: a tiny valid WebM and a generated WAV, served with HTTP range support so the video and audio
+// players' addresses answer bytes as the real uploads content endpoint does.
+const WEBM_BASE64 = "GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAKlEU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggKP7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjIuMy4xMDBXQYxMYXZmNjIuMy4xMDBEiYhAdAAAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WICGX1bu9Y4LmcgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QCYloA4JCwgUC6gSSagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYyLjMuMTAwc3PWY8CLY8WICGX1bu9Y4LlnyKFFo4dFTkNPREVSRIeUTGF2YzYyLjExLjEwMCBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAwLjMyMDAwMDAwMAAfQ7Z1QObngQCjuoEAAIDQAgCdASpAACQAAEcIhYWIhYSIAgICdPJmuLzzMeb6QP79Aa//1dt//q7b//V23/V20YTSR2CjloEAKADRAQABEBAAGAAYWC/0AAiMAACjloEAUADRAQABEBAAGAAYWC/0AAiMAACjloEAeADRAQABEBAAGAAYWC/0AAiMAACjloEAoADRAQABEBAAGAAYWC/0AAiMAACjloEAyADRAQABEBAAGAAYWC/0AAiMAACjloEA8ADRAQABEBAAGAAYWC/0AAiMAACjlYEBGACxAQABEBAUYABhYL/QACIwABxTu2uRu4+zgQC3iveBAfGCAaPwgQM=";
+
+/** A tiny valid WebM video (one VP8 frame). */
+export const fixtureWebm = (): Uint8Array => Uint8Array.from(atob(WEBM_BASE64), (c) => c.charCodeAt(0));
+
+/** A short 440 Hz mono PCM WAV, generated in code. */
+export function fixtureWav(seconds = 0.25, sampleRate = 8000): Uint8Array {
+  const samples = Math.round(seconds * sampleRate);
+  const dataSize = samples * 2;
+  const bytes = new Uint8Array(44 + dataSize);
+  const view = new DataView(bytes.buffer);
+  const text = (at: number, value: string) => {
+    for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i);
+  };
+  text(0, "RIFF");
+  view.setUint32(4, 36 + dataSize, true);
+  text(8, "WAVE");
+  text(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  text(36, "data");
+  view.setUint32(40, dataSize, true);
+  for (let i = 0; i < samples; i++) view.setInt16(44 + i * 2, Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 8000), true);
+  return bytes;
+}
+
+/** A small AVI header: sniffed as video/x-msvideo, which no browser plays. */
+export function fixtureAvi(length = 256): Uint8Array {
+  const bytes = new Uint8Array(length);
+  const view = new DataView(bytes.buffer);
+  const text = (at: number, value: string) => {
+    for (let i = 0; i < value.length; i++) bytes[at + i] = value.charCodeAt(i);
+  };
+  text(0, "RIFF");
+  view.setUint32(4, length - 8, true);
+  text(8, "AVI ");
+  for (let i = 12; i < length; i++) bytes[i] = i % 251;
+  return bytes;
+}
+
+/** Bytes as a data: URL, for the fixture media a browser plays without a network request. */
+export function mediaDataUrl(bytes: Uint8Array, contentType: string): string {
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  return `data:${contentType};base64,${btoa(binary)}`;
+}
+
+/** The fixture media type a demo serves for a stored media type: any video as WebM, any audio as WAV, or null. */
+export function fixturePlayableType(mediaType: string): string | null {
+  if (mediaType === "video/x-msvideo") return "video/x-msvideo";
+  if (mediaType.startsWith("video/")) return "video/webm";
+  if (mediaType.startsWith("audio/")) return "audio/wav";
+  return null;
+}
+
+/** A fixture's media as a data: URL for its media type, or null for a kind with no fixture bytes. */
+export function fixtureMediaDataUrl(mediaType: string): string | null {
+  switch (mediaType) {
+    case "video/webm":
+      return mediaDataUrl(fixtureWebm(), "video/webm");
+    case "audio/wav":
+      return mediaDataUrl(fixtureWav(), "audio/wav");
+    case "video/x-msvideo":
+      return mediaDataUrl(fixtureAvi(), "video/x-msvideo");
+    default:
+      return null;
+  }
+}
+
+/** The bytes ranged as a media element asks: full 200, 206 with Content-Range, or 416 past the end. */
+export function mediaAnswer(bytes: Uint8Array, contentType: string, range: string | null | undefined, filename?: string | null): Answer {
+  const length = bytes.length;
+  const headers: { [name: string]: string } = {
+    "content-type": contentType,
+    "accept-ranges": "bytes",
+    "cache-control": "private, max-age=3600",
+    ...(filename ? { "content-disposition": `inline; filename="${filename}"` } : {}),
+  };
+  const match = range === null || range === undefined ? null : /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+  if (range !== null && range !== undefined && match === null) {
+    return { status: 200, bytes, headers: { ...headers, "content-length": String(length) } };
+  }
+  if (match !== null) {
+    const from = match[1] ?? "";
+    const to = match[2] ?? "";
+    let start: number;
+    let end: number;
+    if (from === "" && to === "") {
+      return { status: 200, bytes, headers: { ...headers, "content-length": String(length) } };
+    } else if (from === "") {
+      const suffix = Number(to);
+      start = Math.max(0, length - suffix);
+      end = length - 1;
+    } else {
+      start = Number(from);
+      end = to === "" ? length - 1 : Math.min(Number(to), length - 1);
+    }
+    if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= length || end < start) {
+      return { status: 416, bytes: new Uint8Array(), headers: { ...headers, "content-range": `bytes */${length}` } };
+    }
+    const slice = bytes.subarray(start, end + 1);
+    return { status: 206, bytes: slice, headers: { ...headers, "content-length": String(slice.length), "content-range": `bytes ${start}-${end}/${length}` } };
+  }
+  return { status: 200, bytes, headers: { ...headers, "content-length": String(length) } };
+}
+
 // The media library: the library's images and a PDF, with thumbnails drawn as SVG (no files needed).
 
 const svg = (sky: string, ground: string, shapes: string): string =>
@@ -1424,6 +1540,8 @@ export const assetIds = {
   childrensCorner: "0195f3b0-0000-7000-8000-0000000003a3",
   courtyard: "0195f3b0-0000-7000-8000-0000000003a4",
   programme: "0195f3b0-0000-7000-8000-0000000003a5",
+  video: "0195f3b0-0000-7000-8000-0000000003a6",
+  audio: "0195f3b0-0000-7000-8000-0000000003a7",
   oldBanner: "0195f3b0-0000-7000-8000-0000000003a9",
 } as const;
 
@@ -1435,6 +1553,8 @@ export function assetRows(): Json[] {
     assetRow(assetIds.childrensCorner, "Garlic bulbs and rosemary in a metal bowl", "image", assetFile("a3".repeat(32), "garlic.jpg", "image/jpeg", { width: 1400, height: 934, size: 153_218 }), 60 * 5, { status: "changed" }),
     assetRow(assetIds.courtyard, "A cluttered workshop lit by two lamps", "image", assetFile("a4".repeat(32), "chisel.jpg", "image/jpeg", { width: 1400, height: 934, size: 119_947 }), 30, { status: "unpublished", lastEdit: { by: people.claude, at: ago(30) } }),
     assetRow(assetIds.programme, "Spring programme", "document", assetFile("a5".repeat(32), "spring-programme.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30, { visibility: ["members"] }),
+    assetRow(assetIds.video, "Reading room tour", "video", assetFile("a6".repeat(32), "reading-room-tour.webm", "video/webm", { width: 64, height: 36, size: fixtureWebm().length }), 45),
+    assetRow(assetIds.audio, "Interview at the kitchen table", "audio", assetFile("a7".repeat(32), "interview.wav", "audio/wav", { width: null, height: null, size: fixtureWav().length }), 75),
   ];
 }
 
@@ -1444,9 +1564,11 @@ export const assetManifest: Json = {
   types: [
     ...((manifest as { types: Json[] }).types.filter((t) => (t as { key: string }).key !== "image")),
     { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text", nullable: true }, { key: "blob", kind: "blob", required: true }] },
+    { key: "video", kind: "asset", name: "Video", label: "Video", assetKind: "video", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
+    { key: "audio", kind: "asset", name: "Audio", label: "Audio", assetKind: "audio", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
     { key: "document", kind: "asset", name: "Document", label: "Document", assetKind: "file", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
   ],
-  labels: { nb: { ...((manifest as { labels: { nb: { [key: string]: Json } } }).labels.nb), document: "Dokument", "image.alt": "Alternativ tekst" } },
+  labels: { nb: { ...((manifest as { labels: { nb: { [key: string]: Json } } }).labels.nb), document: "Dokument", video: "Video", audio: "Lyd", "image.alt": "Alternativ tekst" } },
 };
 
 export interface AssetOptions {
@@ -1456,7 +1578,10 @@ export interface AssetOptions {
   deleted?: boolean;
 }
 
-const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "drafts.lease", "drafts.checkpoint", "entries.versions", "entries.events"];
+const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "uploads.link", "drafts.lease", "drafts.checkpoint", "entries.versions", "entries.events"];
+
+/** A player asset's blob and the form fields its entry answers with. */
+const playerAsset = (sha: string, name: string, mediaType: string, extra: { [key: string]: Json } = {}): Json => assetFile(sha, name, mediaType, extra);
 
 /** The library's host with its media library, an image's form (Snow on a mountain ridge under moving clouds) and where it is used. */
 export function assetHost(options: AssetOptions = {}): Handler {
@@ -1476,6 +1601,29 @@ export function assetHost(options: AssetOptions = {}): Handler {
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) {
       const picture = pictures[path.split("/")[5] ?? ""];
       return picture ? { status: 200, headers: { "content-type": "image/svg+xml" }, body: picture } : { status: 404, body: { code: "not_found", status: 404, title: "Not found", reason: "blob" } };
+    }
+    if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/link")) {
+      const sha = path.split("/")[5] ?? "";
+      const fixture = sha === "a6".repeat(32) ? "video/webm" : sha === "a7".repeat(32) ? "audio/wav" : sha === "a8".repeat(32) ? "video/x-msvideo" : null;
+      const media = fixture === null ? null : fixtureMediaDataUrl(fixture);
+      return ok({ url: media ?? `${BASE}/uploads/${sha}/content?access=4102444800~fixture`, expiresAt: "2100-01-01T00:00:00Z" });
+    }
+    if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/content")) {
+      const sha = path.split("/")[5] ?? "";
+      if (sha === "a6".repeat(32)) return mediaAnswer(fixtureWebm(), "video/webm", call.range, "reading-room-tour.webm");
+      if (sha === "a7".repeat(32)) return mediaAnswer(fixtureWav(), "audio/wav", call.range, "interview.wav");
+      if (sha === "a8".repeat(32)) return mediaAnswer(fixtureAvi(), "video/x-msvideo", call.range, "archive-clip.avi");
+      return { status: 404, body: { code: "not_found", status: 404, title: "Not found", reason: "blob" } };
+    }
+    if (path === `${BASE}/entries/${assetIds.video}` && call.method === "GET")
+      return ok({ id: assetIds.video, type: "video", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Reading room tour", url: null, locales: [], createdAt: ago(60 * 24 * 20), updatedAt: ago(45), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 20), parent: null, leases: [] }, fields: { title: "Reading room tour", blob: playerAsset("a6".repeat(32), "reading-room-tour.webm", "video/webm", { width: 64, height: 36, size: fixtureWebm().length }) } });
+    if (path === `${BASE}/entries/${assetIds.audio}` && call.method === "GET")
+      return ok({ id: assetIds.audio, type: "audio", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Interview at the kitchen table", url: null, locales: [], createdAt: ago(60 * 24 * 20), updatedAt: ago(75), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 20), parent: null, leases: [] }, fields: { title: "Interview at the kitchen table", blob: playerAsset("a7".repeat(32), "interview.wav", "audio/wav", { width: null, height: null, size: fixtureWav().length }) } });
+    if (path.startsWith(`${BASE}/entries/${assetIds.video}/`) || path.startsWith(`${BASE}/entries/${assetIds.audio}/`)) {
+      const id = path.includes(assetIds.video) ? assetIds.video : assetIds.audio;
+      if (path.endsWith("/leases")) return ok({ entry: id, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 });
+      if (path.endsWith("/leases/release")) return ok({ released: true });
+      if (path.endsWith("/events") || path.endsWith("/versions") || path.endsWith("/references") || path.endsWith("/drafts")) return ok({ items: [], next: null });
     }
     if (path === `${BASE}/entries/${assetIds.blossom}` && call.method === "GET")
       return ok({

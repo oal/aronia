@@ -211,6 +211,15 @@ export function Notice({
   );
 }
 
+/** A message under a control that holds something that can't be saved yet. `held`: keeps its room without showing it or announcing it. */
+export function InputError({ id, held = false, testId, children }: { id?: string | undefined; held?: boolean | undefined; testId?: string | undefined; children: ReactNode }) {
+  return (
+    <p className={`field-local-error${held ? " field-local-error-held" : ""}`} id={id} data-testid={testId} {...(held ? {} : { role: "alert" })}>
+      {children}
+    </p>
+  );
+}
+
 export interface Option<T extends string> {
   id: T;
   label: string;

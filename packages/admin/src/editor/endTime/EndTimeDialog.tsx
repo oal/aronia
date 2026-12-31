@@ -12,7 +12,7 @@ import { ApproversLine } from "../../components/Approvers.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField } from "../../components/ui.js";
-import { useLayerFor } from "../../components/WorkingIn.js";
+import { useLayerFor, useWorkingChangeset } from "../../components/WorkingIn.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { endRefusal, refusesEnd } from "../../model/endTime.js";
@@ -84,6 +84,8 @@ export function EndTimeDialog({
   const [layer, setLayer] = useState(target.changeset);
   const [moved, setMoved] = useState(false);
   const layerFor = useLayerFor();
+  const { data: changeset } = useWorkingChangeset();
+  const isApproved = layer !== null && sameId(changeset?.id ?? null, layer) && changeset?.state === "approved";
   const inputFor = (changeset: string | null) => ({ entry: target.entry, publishUntil: at, ...(locales ? { locales: [...locales] } : {}), ...(changeset ? { changeset } : { target: "shared" }) });
 
   const [check, setCheck] = useState<Check>({ state: "none" });
@@ -224,6 +226,11 @@ export function EndTimeDialog({
                 </>
               )}
               {layer !== null ? <p className="muted">{t("end.inRequest")}</p> : null}
+              {isApproved ? (
+                <Notice tone="warning" role="status" testId="end-drops-approval">
+                  <p>{t("end.inRequest.approved")}</p>
+                </Notice>
+              ) : null}
               {needsApproval ? (
                 <>
                   <Notice tone="info" testId="end-needs-approval">

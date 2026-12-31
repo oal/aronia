@@ -215,6 +215,16 @@ public sealed record ValidateEntry : IOperation<EntryValidation>, IValidatableOp
 {
     public required EntryRef Entry { get; init; }
 
+    /// <summary>
+    /// The variants to validate with the invariant part, as <c>entries.publish</c>'s <c>locales</c>: null validates
+    /// every variant with unpublished changes, an empty list the invariant part alone, and named locales only those
+    /// variants. About <c>entry</c> alone; <c>with</c> entries keep all their pending parts.
+    /// </summary>
+    public IReadOnlyList<string>? Locales { get; init; }
+
+    /// <summary>Whether to validate the invariant part's draft too (default true), as <c>entries.publish</c>'s <c>invariant</c>. About <c>entry</c> alone.</summary>
+    public bool? Invariant { get; init; }
+
     /// <summary>More entries to judge together with it, as <c>entries.publish</c> would publish them: each problem and warning names its entry.</summary>
     [MaxItems(PublishEntry.MaxWith)]
     public IReadOnlyList<EntryRef>? With { get; init; }
@@ -266,9 +276,18 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>, IValidatableOp
 
     /// <summary>
     /// When the published entry stops being published, in UTC. On the whole entry (the invariant part) unless locales are chosen,
-    /// then on those languages. Later publishes keep it; taking the entry down clears it.
+    /// then on those languages; <c>publishUntilLocales</c> chooses its parts explicitly. Later publishes keep it; taking the entry
+    /// down clears it.
     /// </summary>
     public DateTimeOffset? PublishUntil { get; init; }
+
+    /// <summary>
+    /// Which parts <c>publishUntil</c> applies to: null uses the publish's chosen <c>locales</c> (those languages), or the whole
+    /// entry (its invariant part) when none are chosen; an empty list sets the whole entry's (its invariant part's) time even
+    /// when <c>locales</c> are named; a non-empty list sets those variants' times. It applies only to <c>entry</c>, not to
+    /// <c>with</c>, and has no effect when <c>publishUntil</c> is null. Every named locale must exist on the entry.
+    /// </summary>
+    public IReadOnlyList<string>? PublishUntilLocales { get; init; }
 
     /// <summary>
     /// More entries to publish from the shared draft in the same transaction: all of them go live, or none does. They are judged
