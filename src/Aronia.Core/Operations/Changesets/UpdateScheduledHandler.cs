@@ -244,7 +244,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
 
     private sealed record EntryTakes(Guid EntryId, LoadedEntry Loaded, IReadOnlyList<PartTake> Parts,
         IReadOnlyDictionary<string, Dictionary<string, JsonObject>> BringBack,
-        IReadOnlyDictionary<string, JsonArray> BringBackTemplates);
+        IReadOnlyDictionary<string, JsonArray> BringBackTemplates,
+        IReadOnlyDictionary<string, HashSet<string>> RemovedByShared);
 
     private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings);
 
@@ -376,8 +377,14 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     {
                         // All three in the current model's shape; a never-published language's base is a live language's list.
                         listBase ??= MatchedWrites.BaseFieldsFor(ctx, entry, part);
-                        var merge = MatchedLists.Merge(ctx.Schema, schemaField, MatchedContext.Entry,
-                            listBase[field] as JsonArray, sharedList, changesetList);
+                        var fieldBase = listBase[field] as JsonArray;
+                        if (part.Published is null && part.LastPublished is null)
+                        {
+                            // Those texts are another language's. With no text as the base, an empty text in a shared
+                            // draft that started again is no change, and the changeset's text stays.
+                            fieldBase = MatchedLists.EmptyCopy(ctx.Schema, schemaField, MatchedContext.Entry, fieldBase);
+                        }
+                        var merge = MatchedLists.Merge(ctx.Schema, schemaField, MatchedContext.Entry, fieldBase, sharedList, changesetList);
                         if (bringBack.TryGetValue(field, out var brought) && brought.Count > 0)
                         {
                             var ensured = MatchedLists.BringBack(ctx.Schema, schemaField, MatchedContext.Entry,
@@ -480,6 +487,14 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     mergedLists.TryGetValue(f, out var merge)
                         ? merge.Replaced
                         : draft.ChangedFields.Contains(f, StringComparer.Ordinal)).ToList();
+                foreach (var field in replaced)
+                {
+                    if (mergedLists.TryGetValue(field, out var merge) && merge.LostTexts)
+                    {
+                        plan.Warnings.Add(new WriteWarning("textsLost", "/fields/" + field,
+                            $"The shared drafts removed texts the changeset had in the matched list '{field}' in '{part.Locale}'; they are kept in a checkpoint in the entry's history.") { Locales = [part.Locale] });
+                    }
+                }
                 takes.Add(new PartTake(part, mergedRaw, bases, viewChanged, taken, replaced, [.. unknownChanged]));
                 invariantTaken |= part.IsInvariant;
             }
@@ -490,12 +505,46 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             }
             if (takes.Count > 0)
             {
-                plan.Entries.Add(new EntryTakes(id, entry, takes, bringBack, bringBackTemplates));
+                plan.Entries.Add(new EntryTakes(id, entry, takes, bringBack, bringBackTemplates, RemovedByShared(ctx, entry, takes)));
             }
         }
         if (withheld)
             plan.Warnings.Add(new WriteWarning("localeLeftOut", null, "Shared drafts you may not read were left out."));
         return plan;
+    }
+
+    /// <summary>
+    /// The matched items the taken shared drafts removed, by field. The removal wins over a change the changeset made
+    /// to the item in any language, also one whose shared draft isn't taken in. An item a merge kept stays.
+    /// </summary>
+    private static Dictionary<string, HashSet<string>> RemovedByShared(OperationContext ctx, LoadedEntry entry, IReadOnlyList<PartTake> takes)
+    {
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        if (ctx.MatchedCarryDisabled || !entry.Type.HasMatchedList || !entry.Type.HasVariants)
+        {
+            return result;
+        }
+        foreach (var field in entry.Type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
+        {
+            var removed = new HashSet<string>(StringComparer.Ordinal);
+            var kept = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var take in takes.Where(t => !t.Part.IsInvariant))
+            {
+                MatchedLists.CollectKeys(ctx.Schema, field, MatchedContext.Entry, take.Part.Schema.Upgrade(take.MergedRaw)[field.Key] as JsonArray, kept);
+                if (take.Part.SharedInChangeset is { } shared && shared.ChangedFields.Contains(field.Key, StringComparer.Ordinal))
+                {
+                    MatchedLists.CollectKeys(ctx.Schema, field, MatchedContext.Entry,
+                        MatchedWrites.BaseFieldsFor(ctx, entry, take.Part)[field.Key] as JsonArray, removed);
+                    MatchedLists.CollectKeys(ctx.Schema, field, MatchedContext.Entry, take.Part.Schema.Upgrade(shared.Data)[field.Key] as JsonArray, kept);
+                }
+            }
+            removed.ExceptWith(kept);
+            if (removed.Count > 0)
+            {
+                result[field.Key] = removed;
+            }
+        }
+        return result;
     }
 
     private static List<string> ChangedUnknownKeys(PartSchema schema, JsonObject left, JsonObject right)
@@ -602,7 +651,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             if (takenIn.Count > 0)
             {
                 loaded = (await MatchedWrites.ReconcileEnteringAsync(ctx, target, loaded, takenIn, existing, draftRevision,
-                    loaded.CurrentParent, ct, group.BringBack, group.BringBackTemplates).ConfigureAwait(false)).Loaded;
+                    loaded.CurrentParent, ct, group.BringBack, group.BringBackTemplates, group.RemovedByShared).ConfigureAwait(false)).Loaded;
             }
 
             var entryChanges = await ctx.Content.GetEntryChangesAsync(group.EntryId, ct).ConfigureAwait(false);

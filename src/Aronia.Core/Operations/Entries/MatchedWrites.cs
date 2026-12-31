@@ -635,7 +635,8 @@ internal static class MatchedWrites
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true,
         IReadOnlyDictionary<string, Dictionary<string, JsonObject>>? bringBack = null,
-        IReadOnlyDictionary<string, JsonArray>? bringBackTemplates = null)
+        IReadOnlyDictionary<string, JsonArray>? bringBackTemplates = null,
+        IReadOnlyDictionary<string, HashSet<string>>? removedByShared = null)
     {
         var type = loaded.Type;
         if (!type.HasMatchedList || !type.HasVariants || loaded.Layer is null || target.Layer is null || ctx.MatchedCarryDisabled)
@@ -713,6 +714,34 @@ internal static class MatchedWrites
             else
             {
                 pending[locale] = new ReconcileWrite(locale, loaded.Variant(locale)!, (JsonObject)before.DeepClone(), (JsonObject)current[locale].DeepClone(), changed, lostFields);
+            }
+        }
+        // An item the shared drafts removed goes from the changeset's other drafts before they are carried: a value one
+        // of them changed in it would otherwise put it back in every language, without its texts.
+        foreach (var locale in removedByShared is { Count: > 0 } ? enteringSet.Concat(existingSet) : [])
+        {
+            var before = current[locale];
+            var after = (JsonObject)before.DeepClone();
+            var changed = new List<string>();
+            var lostFields = new List<string>();
+            foreach (var field in fields)
+            {
+                if (removedByShared!.TryGetValue(field.Key, out var gone) &&
+                    MatchedLists.PruneKeys(ctx.Schema, field, MatchedContext.Entry, before[field.Key], gone.Contains) is JsonArray left &&
+                    !JsonNode.DeepEquals(left, before[field.Key]))
+                {
+                    after[field.Key] = left;
+                    changed.Add(field.Key);
+                    if (MatchedLists.FindLostTexts(ctx.Schema, field, MatchedContext.Entry, before[field.Key] as JsonArray, left))
+                    {
+                        lostFields.Add(field.Key);
+                    }
+                }
+            }
+            if (changed.Count > 0)
+            {
+                current[locale] = after;
+                Note(locale, before, changed, lostFields);
             }
         }
         if (bringBack is { Count: > 0 })
@@ -961,10 +990,11 @@ internal static class MatchedWrites
         OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, IReadOnlyList<string> entering, IReadOnlyList<string> existing,
         long revision, Guid? parentId, CancellationToken ct,
         IReadOnlyDictionary<string, Dictionary<string, JsonObject>>? bringBack = null,
-        IReadOnlyDictionary<string, JsonArray>? bringBackTemplates = null)
+        IReadOnlyDictionary<string, JsonArray>? bringBackTemplates = null,
+        IReadOnlyDictionary<string, HashSet<string>>? removedByShared = null)
     {
         var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct,
-            bringBack: bringBack, bringBackTemplates: bringBackTemplates).ConfigureAwait(false);
+            bringBack: bringBack, bringBackTemplates: bringBackTemplates, removedByShared: removedByShared).ConfigureAwait(false);
         return await SaveEnteringAsync(ctx, target, plan, revision, parentId, ct).ConfigureAwait(false);
     }
 

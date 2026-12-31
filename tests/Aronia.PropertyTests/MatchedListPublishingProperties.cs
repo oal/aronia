@@ -1351,7 +1351,9 @@ internal sealed class MatchedListPublishingModel
                 merges[l] = (Copy(_changeset[l]!), false);
                 continue;
             }
-            merges[l] = MergeShared(MergeBase(l), Copy(_shared[l]), _changeset[l]!);
+            // A never-published language has no text to compare with: its base is a live language's items without texts.
+            var neverLive = _published[l] is null && _lastPublished[l] is null;
+            merges[l] = MergeShared([.. MergeBase(l).Select(i => neverLive ? i with { Label = null } : i)], Copy(_shared[l]), _changeset[l]!);
         }
         // Rule 1: a language in the changeset with a shared draft brings every shared draft in. One whose merge changes
         // nothing in the changeset isn't taken, and keeps its shared draft.
@@ -1444,6 +1446,24 @@ internal sealed class MatchedListPublishingModel
         var savedEntered = outcome.Entered.Count;
         var savedTaken = outcome.UpdateTaken.Count;
         var existing = InSiteOrder(drafted.Where(l => !taken.Contains(l)));
+        // An item the shared drafts removed goes in every language, also where the changeset changed a value in it.
+        var sharedTakes = taken.Where(l => _shared[l].Count > 0 || _published[l] is not null || _lastPublished[l] is not null).ToList();
+        var gone = sharedTakes.SelectMany(l => MergeBase(l).Where(i => _shared[l].All(s => s.Key != i.Key))).Select(i => i.Key)
+            .Except(taken.SelectMany(l => candidate[l]!.Concat(_shared[l])).Select(i => i.Key)).ToHashSet(StringComparer.Ordinal);
+        foreach (var l in existing.Where(l => candidate[l]!.Any(i => gone.Contains(i.Key))))
+        {
+            var left = candidate[l]!.Where(i => !gone.Contains(i.Key)).ToList();
+            foreach (var text in LostTexts(candidate[l]!, left))
+            {
+                outcome.Lost.Add((l, true, text));
+                outcome.ResponseLost.Add((l, text));
+            }
+            if (!_changesetCarried[l] && !ChangesetHasOwnChanges(l))
+            {
+                _changesetCarried[l] = true;
+            }
+            candidate[l] = left;
+        }
         for (var l = 0; l < 3; l++)
         {
             if (candidate[l] is not null)
@@ -1654,6 +1674,19 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "a", null),
             new PubUpdateScheduled(),
         ],
+        // Seed ba6HfGZZ_PY1: the shared drafts removed an item the changeset gave another value in a never-published language.
+        [
+            new PubFork(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Name, "a", "inv-cs"),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Remove, "a", null),
+            new PubUpdateScheduled(),
+        ],
+        // A never-published language starts again in the shared drafts: its empty texts don't replace the changeset's.
+        [
+            new PubFork(MatchedListPublishingModel.De, Move: true),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Name, "a", "inv-shared"),
+            new PubUpdateScheduled(),
+        ],
         // A never-published language: the shared item text wins, is reported replaced and gets a checkpoint.
         [
             new PubUnpublishInChangeset(MatchedListPublishingModel.De),
@@ -1697,6 +1730,7 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
     private readonly HashSet<string> _removedKeys = new(StringComparer.Ordinal);
     // The items a command wrote in a language's shared draft since that language last published.
     private readonly HashSet<(int Locale, string Key)> _sharedEdits = [];
+    private readonly HashSet<int> _everPublished = [];
 
     public IReadOnlyDictionary<string, int> Reasons => _reasons;
 
@@ -1723,6 +1757,7 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         _publishedViews.Clear();
         _removedKeys.Clear();
         _sharedEdits.Clear();
+        _everPublished.Clear();
         await SetupAsync();
         await RefreshPublishedAsync();
         await CheckViewsAsync(model, "setup");
@@ -2042,13 +2077,18 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         return list;
     }
 
-    /// <summary>Whether no draft has an empty text, and each language has a title and a text for every item any of them has.</summary>
-    private static bool HasEveryText(Dictionary<int, JsonObject> shared, IEnumerable<KeyValuePair<int, JsonObject>> changeset)
+    /// <summary>
+    /// Whether no draft has an empty text, and each language has a title and a text for every item any of them has. A language
+    /// that was never published starts again with empty texts, which are no missing text where another draft has one.
+    /// </summary>
+    private bool HasEveryText(Dictionary<int, JsonObject> shared, IEnumerable<KeyValuePair<int, JsonObject>> changeset)
     {
         var views = shared.Concat(changeset).Select(v => (Locale: v.Key, View: v.Value, Items: ReadItems(v.Value))).ToList();
         var keys = views.SelectMany(v => v.Items).Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
-        return views.All(v => !string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label))) &&
-            Enumerable.Range(0, 3).All(l => keys.IsSubsetOf(views.Where(v => v.Locale == l).SelectMany(v => v.Items).Select(i => i.Key)));
+        return views.All(v => !_everPublished.Contains(v.Locale) ||
+                (!string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label)))) &&
+            Enumerable.Range(0, 3).All(l => views.Any(v => v.Locale == l && !string.IsNullOrEmpty((string?)v.View["fields"]?["title"])) &&
+                keys.IsSubsetOf(views.Where(v => v.Locale == l).SelectMany(v => v.Items).Where(i => !string.IsNullOrEmpty(i.Label)).Select(i => i.Key)));
     }
 
     private static Dictionary<string, PubItem> Index(List<PubItem> items)
@@ -2078,6 +2118,7 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         var draftedAfter = await ChangesetDraftedLocalesAsync();
         bool Warned(int locale) => warnings.OfType<JsonObject>().Any(w =>
             (string?)w["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains($"'{Locale(locale)}'", StringComparison.Ordinal));
+        JsonObject? Taken(int locale) => (updateJson?["taken"] as JsonArray ?? []).OfType<JsonObject>().FirstOrDefault(t => (string?)t["locale"] == Locale(locale));
         var sharedItems = Enumerable.Range(0, 3).ToDictionary(l => l, l => ReadItems(beforeShared[l]));
         var baseItems = Enumerable.Range(0, 3).ToDictionary(l => l, l => ReadItems(BaseView(l)));
         var csBeforeItems = Enumerable.Range(0, 3).ToDictionary(l => l, l => ReadItems(beforeChangeset[l]));
@@ -2108,6 +2149,33 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                 {
                     throw new PropertyFailure($"Step (updateScheduled): '{Locale(locale)}' lost the text '{item.Label}' of item '{key}' without a textsLost warning: {updateJson?.ToJsonString()}");
                 }
+            }
+        }
+
+        // Nor a text the changeset had typed.
+        foreach (var locale in Enumerable.Range(0, 3).Where(l => draftedBefore.Contains(Locale(l)) && !Warned(l)))
+        {
+            var after = Index(csAfterItems[locale]);
+            var own = Index(baseItems[locale]);
+            foreach (var item in csBeforeItems[locale].Where(i => !string.IsNullOrEmpty(i.Label) && i.Label != own.GetValueOrDefault(i.Key)?.Label))
+            {
+                // Another text in its place is reported in 'replaced', with a checkpoint; no text at all needs the warning.
+                var now = after.GetValueOrDefault(item.Key)?.Label;
+                if (string.IsNullOrEmpty(now) || (now != item.Label && Taken(locale)?["replaced"]!.AsArray().Any(f => (string?)f == "inputs") != true))
+                {
+                    throw new PropertyFailure($"Step (updateScheduled): '{Locale(locale)}' lost the changeset's text '{item.Label}' of item '{item.Key}' without a warning: {updateJson?.ToJsonString()}");
+                }
+            }
+        }
+
+        // An item a taken shared draft removed is gone in every language, whatever the changeset changed in it.
+        var takenLists = Enumerable.Range(0, 3).Where(l => Taken(l) is { } t && t["fields"]!.AsArray().Any(f => (string?)f == "inputs")).ToList();
+        foreach (var key in takenLists.SelectMany(l => baseItems[l].Where(i => sharedItems[l].All(s => s.Key != i.Key))).Select(i => i.Key)
+            .Except(takenLists.SelectMany(l => sharedItems[l]).Select(i => i.Key)).Distinct(StringComparer.Ordinal))
+        {
+            foreach (var code in draftedAfter.Where(c => csAfterItems[Array.IndexOf(MatchedListPublishingModel.Locales, c)].Any(i => i.Key == key)))
+            {
+                throw new PropertyFailure($"Step (updateScheduled): the item '{key}' the shared drafts removed is still in '{code}': {updateJson?.ToJsonString()}");
             }
         }
 
@@ -2340,6 +2408,10 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         for (var locale = 0; locale < 3; locale++)
         {
             _publishedViews[locale] = await TryReadPublishedAsync(locale);
+            if (_publishedViews[locale] is not null)
+            {
+                _everPublished.Add(locale);
+            }
         }
     }
 

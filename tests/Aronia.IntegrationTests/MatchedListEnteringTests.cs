@@ -1660,4 +1660,40 @@ public sealed class MatchedListEnteringTests
             Assert.Equal("Kept " + locale, (string?)FieldsOf(InputAt(await EntryAsync(host, id, locale, changeset), "a"))[field]);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task UpdateScheduled_removes_an_item_in_a_language_where_the_changeset_changed_its_value(bool another)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await BothLiveAsync(host, another ? ["a", "b"] : ["a"]);
+        (await AddLocaleAsync(host, id, "de", Fields("Formular", another ? [Input("a", "A de"), Input("b", "B de")] : [Input("a", "A de")]), "en")).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Changes a value of an item that goes");
+        // de moves into the changeset, so its shared draft starts again: b with an empty text, or no items, which is no change.
+        (await AddEntryAsync(host, changeset, id, ["de"], move: true)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:a].name"] = "changed" }, changeset)).Expect(HttpStatusCode.OK);
+        await ScheduleAsync(host, changeset);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Op("remove", "a"))).Expect(HttpStatusCode.OK);
+
+        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
+
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(another ? ["b"] : [], Keys(entry));
+            if (another)
+            {
+                Assert.Equal("B " + locale, (string?)FieldsOf(InputAt(entry, "b"))["label"]);
+            }
+        }
+        Assert.Contains(updated["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost" && ((string)w["message"]!).Contains("'de'", StringComparison.Ordinal));
+        var checkpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=de&kind=checkpoint&changeset={changeset}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var texts = new List<string>();
+        foreach (var checkpoint in checkpoints)
+        {
+            texts.Add((await host.Authoring.GetJson($"entries/{id}/versions/{(string)checkpoint!["id"]!}")).Expect(HttpStatusCode.OK).Json.ToJsonString());
+        }
+        Assert.Contains(texts, t => t.Contains("A de", StringComparison.Ordinal) && t.Contains("changed", StringComparison.Ordinal));
+    }
 }

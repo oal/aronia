@@ -727,16 +727,17 @@ relations.
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Updating what is scheduled.** `changesets.updateScheduled` takes shared drafts' changes into a scheduled
   changeset, keeping its time, in one transaction. Where both changed a field, the shared value wins, with the
-  changeset's old draft checkpointed. A matched list merges by item key: shared changes apply and win a
-  conflict, and changeset-only items keep their texts. When a taken shared draft changed an item the changeset
-  removed, the item comes back in every language at its place, from the language's shared draft, else its
-  published version, else empty. Carried changes and a never-published language's texts don't count, and an
-  item the changeset replaced stays replaced (`textsLost`). A field put back to its published value stays changed. An unresolved conflict in either draft refuses. It takes
-  the parts the changeset drafts, or `locales` names. A differing part left out warns; an unpublished part is skipped with a warning, refused when asked for. The actor becomes the scheduler, needing
-  scheduling's rights and confirmation for all of it. A later scheduled changeset blocks it only if the new content
-  breaks it. With approval required, it validates at its time, leaves the schedule (refused if a later one breaks)
-  and goes to `in_review` with `wantedPublishAt`. The worker never publishes at a wanted time; edits and approvals
-  keep it, scheduling, publishing, unscheduling or abandoning clears it.
+  changeset's old draft checkpointed. A matched list merges by item key, and changeset-only items stay. An item the
+  shared drafts removed goes in every language, even if the changeset changed it; a lost changeset text warns
+  (`textsLost`). An item the changeset removed and a shared draft changed comes back in every language at its place,
+  from its shared draft, else its published version, else empty. Carried changes and a never-published language's
+  texts don't count, and an item the changeset replaced stays so (`textsLost`). A field put back to its published
+  value stays changed. An unresolved conflict in either refuses. It takes the parts the changeset drafts, or `locales`
+  names. A differing part left out warns; an unpublished part is skipped with a warning, refused when asked for. The
+  actor becomes the scheduler and needs scheduling's rights and confirmation for all of it. A later scheduled
+  changeset blocks it only if the new content breaks it. With approval required, it validates at its time, leaves the
+  schedule (refused if a later one breaks) and goes to `in_review` with `wantedPublishAt`. The worker never publishes
+  at a wanted time; edits and approvals keep it, scheduling, publishing, unscheduling or abandoning clears it.
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
   every valid changeset due before it produces, following the timeline above, and refuses with its own problem if that
   fails. A publishUntil change it holds must end after `publishAt` (`usage`/`badInput`). "One timeline" above has the rule for
@@ -987,7 +988,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     shared drafts publish; those already hold the pending item. A live-only item goes away only when someone
     removes it. In `changesets.addEntry` or a write the changeset's value wins a conflict,
     with the shared value checkpointed and a `textsLost` warning naming the item; in `changesets.updateScheduled` the
-    shared value wins, with the changeset's old draft checkpointed. A write then applies and carries as any other there. Live languages
+    shared value wins. A write then applies and carries as any other there. Live languages
     outside get a difference as from a write. A carry is one edit: one revision, one approval drop; shared ones drop none.
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named
     in `otherLocales` with revision and changed fields. A carry leaves conflict markers; a stale edit gets
