@@ -1211,9 +1211,11 @@ internal static class PlanExecutor
     {
         // The steps' placement locks come as each step places a page, after the steps before it wrote.
         ctx.PlacesInSteps = true;
-        // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too.
+        // The entries keyless create steps make (their ids are made before this, KeylessIds) are written too; so are
+        // any the caller names (sync's entries leaving its changeset).
         var ids = CreateIds(plan, idOf);
         ids.UnionWith(keyless ?? []);
+        ids.UnionWith(also ?? []);
         foreach (var step in plan.Steps)
         {
             if (step.Action != "create" && (step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) is { } target)
