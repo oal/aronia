@@ -101,6 +101,25 @@ describe("the editor's schema is the document format", () => {
     }
   });
 
+  it("gives headings without text between them (and a trailing heading) an empty paragraph to write in, never stored", () => {
+    const heading = (text: string): JsonObject => ({ type: "heading", attrs: { level: 2 }, content: [{ type: "text", text }] });
+    const headingsOnly: JsonObject = { type: "doc", attrs: { schemaVersion: 1 }, content: [heading("Overview"), heading("Details")] };
+    const loaded = toEditorNode(schema, headingsOnly);
+    expect([...Array(loaded.childCount)].map((_, index) => loaded.child(index).type.name)).toEqual(["heading", "paragraph", "heading", "paragraph"]);
+    expect(fromEditorNode(loaded)).toEqual(headingsOnly);
+
+    const trailing: JsonObject = { type: "doc", attrs: { schemaVersion: 1 }, content: [heading("Only")] };
+    expect(fromEditorNode(toEditorNode(schema, trailing))).toEqual(trailing);
+
+    const typed = schema.nodes["doc"]!.create(null, [
+      schema.nodes["heading"]!.create({ level: 2 }, schema.text("Overview")),
+      schema.nodes["paragraph"]!.create(null, schema.text("The first sentence.")),
+      schema.nodes["heading"]!.create({ level: 2 }, schema.text("Details")),
+      schema.nodes["paragraph"]!.create(),
+    ]);
+    expect(fromEditorNode(typed)["content"]).toEqual([heading("Overview"), { type: "paragraph", content: [{ type: "text", text: "The first sentence." }] }, heading("Details")]);
+  });
+
   it("writes the attributes a node didn't have only when they differ from their defaults", () => {
     const doc = toEditorNode(schema, { type: "doc", attrs: { schemaVersion: 1 }, content: [] });
     expect(fromEditorNode(doc)).toEqual({ type: "doc", attrs: { schemaVersion: 1 }, content: [] });

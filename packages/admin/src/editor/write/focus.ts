@@ -1,4 +1,5 @@
 // Moving the caret between write mode's places: into what a place writes in, at its start or end, once it is drawn.
+import type { Editor } from "@tiptap/core";
 
 /** The first thing to write in inside an element: rich text, else a text box, else a control (in that order, not the page's). */
 export function writable(root: Element): HTMLElement | null {
@@ -9,13 +10,36 @@ export function writable(root: Element): HTMLElement | null {
   );
 }
 
+/**
+ * Where typing starts in a text that opens with headings: inside the first paragraph under them (the editor's
+ * writing slot), not at the start of the heading's own text. Null when the text doesn't open with a heading, or
+ * what follows the headings isn't a paragraph.
+ */
+function underHeadings(editor: Editor): number | null {
+  const doc = editor.state.doc;
+  let offset = 0;
+  let heading = false;
+  for (let index = 0; index < doc.childCount; index++) {
+    const node = doc.child(index);
+    if (node.type.name === "heading") {
+      heading = true;
+      offset += node.nodeSize;
+      continue;
+    }
+    if (!heading || node.type.name !== "paragraph") return null;
+    return offset + 1;
+  }
+  return null;
+}
+
 /** Focuses what a place writes in, at its start or end (rich text through its editor, which TipTap puts on its element). */
 export function focusInto(root: Element, at: "start" | "end"): boolean {
   const el = writable(root);
   if (!el) return false;
-  const editor = (el as HTMLElement & { editor?: { commands: { focus: (at: "start" | "end") => boolean } } }).editor;
+  const editor = (el as HTMLElement & { editor?: Editor }).editor;
   if (editor) {
-    editor.commands.focus(at);
+    const position = at === "start" ? underHeadings(editor) : null;
+    editor.commands.focus(position ?? at);
     return true;
   }
   el.focus();

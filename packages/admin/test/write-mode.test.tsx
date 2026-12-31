@@ -2,6 +2,9 @@
 // order and groups, through the form's own rows. The layout model; the document on the stage in Edit, with the page in
 // Browse and the form while translating; Enter and ArrowUp between places; chips and their popover (Go to field opens
 // one); a component list's last line; and the `/` menu going elsewhere and Escape coming back.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import type { Editor } from "@tiptap/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
@@ -371,6 +374,41 @@ describe("write mode", () => {
     expect(screen.getByTestId("preview-frame")).toBe(frame);
   });
 
+  it("puts the caret in the paragraph under a leading heading when Enter reaches the text, and stores what is typed as a paragraph", async () => {
+    const startingBody = doc(
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Overview" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Details" }] },
+    );
+    const fake = host({ fields: { heading: "Planting garlic", summary: "Cloves in by October.", body: startingBody } });
+    await open(fake);
+    const { editor, dom } = body();
+    // The editor has a paragraph to write in under each heading; none of them is stored yet.
+    expect([...Array(editor.state.doc.childCount)].map((_, index) => editor.state.doc.child(index).type.name)).toEqual(["heading", "paragraph", "heading", "paragraph"]);
+    const summary = screen.getByRole("textbox", { name: "Summary" });
+    summary.focus();
+    fireEvent.keyDown(summary, { key: "Enter" });
+    await waitFor(() => expect(document.activeElement?.closest('[data-path="body"]')).toBeTruthy());
+    const { $from } = editor.state.selection;
+    expect($from.parent.type.name).toBe("paragraph");
+    expect($from.parent.textContent).toBe("");
+    expect(editor.state.doc.child(0).textContent).toBe("Overview");
+    // The hint in the empty paragraph is the field's placeholder, not text.
+    expect(dom.querySelector(".is-empty")?.getAttribute("data-placeholder")).toBe("Start writing");
+    // What is typed goes into the paragraph under Overview, not into the heading's text.
+    act(() => editor.commands.insertContent("Garlic wants a cold spell to split into cloves."));
+    expect([...Array(editor.state.doc.childCount)].map((_, index) => [editor.state.doc.child(index).type.name, editor.state.doc.child(index).textContent])).toEqual([
+      ["heading", "Overview"],
+      ["paragraph", "Garlic wants a cold spell to split into cloves."],
+      ["heading", "Details"],
+      ["paragraph", ""],
+    ]);
+    fireEvent.blur(dom);
+    await waitFor(() => expect(patches(fake)).toHaveLength(1));
+    const stored = (patches(fake)[0]!.body as { set: { body: { content: Json[] } } }).set.body.content;
+    expect(stored.map((node) => (node as { type: string }).type)).toEqual(["heading", "paragraph", "heading"]);
+    expect(stored[1]).toEqual({ type: "paragraph", content: [{ type: "text", text: "Garlic wants a cold spell to split into cloves." }] });
+  });
+
   it("goes on with Enter from the title and the subtitle, and back with ArrowUp at a place's start", async () => {
     const fake = host();
     await open(fake);
@@ -701,6 +739,14 @@ describe("write mode", () => {
     expect(screen.getByRole("group", { name: "Om denne (artikkel)" })).toBeTruthy();
     expect(screen.getByRole("radiogroup", { name: "Sidemodus" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("the sample article's starting content", () => {
+  it("is its headings only, with no hint text that could be published", () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const manifest = JSON.parse(readFileSync(join(root, "samples/Example.Model/aronia.schema.json"), "utf8")) as { types: { key: string; startingContent?: unknown }[] };
+    expect(manifest.types.find((type) => type.key === "article")?.startingContent).toEqual({ body: { $markdown: "## Overview\n\n## Details" } });
   });
 });
 

@@ -155,7 +155,8 @@ public static StartingContent<Article> StartingContent { get; } = StartingConten
     .Set(a => a.Summary, "What this story is about, in a sentence or two.")
     .Markdown(a => a.Body, """
         ## Overview
-        Start with what the reader will learn.
+
+        ## Details
         """)
     .Set(a => a.Sections, [new Hero { Headline = "A banner" }]);
 ```
@@ -165,7 +166,8 @@ the type doesn't have is a C# compiler error. The generator reads the builder ch
 as it reads `Route`; no model code runs at build time. The generator writes the value into the manifest as the type's
 `startingContent` (input wire form: constants as values, components as `{ "type": "…", "fields": { … } }`, plain objects
 as objects), which is the one source every host reads it from. There is exactly one starting set per type; there is no
-choice between templates.
+choice between templates. It is real content only: there is no separate hint value for a place in the text; a hint is
+the field's placeholder.
 
 - **Applied only by `entries.create`**, on every surface (admin, CLI, MCP, REST, code), to every top-level field the
   call's `fields` leaves out. A field given as `null`, `""`, `[]` or an empty document was given and stays as sent. The

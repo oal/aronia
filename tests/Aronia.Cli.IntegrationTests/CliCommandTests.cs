@@ -36,7 +36,7 @@ public sealed class CliCommandTests
         var created = (await cli.RunAsync("create", "article", "slug=guide", "heading=Guide", "publishedOn=2027-03-01", $"author={author}", "--site", "main", "--shared")).Ok();
         var fields = created.Data!["entry"]!["fields"]!;
         Assert.Equal("Overview", (string?)fields["body"]!["content"]![0]!["content"]![0]!["text"]);
-        Assert.Equal("Details", (string?)fields["body"]!["content"]![2]!["content"]![0]!["text"]);
+        Assert.Equal("Details", (string?)fields["body"]!["content"]![1]!["content"]![0]!["text"]);
         Assert.Null(fields["summary"]);
         Assert.Empty(fields["sections"]!.AsArray());
     }
