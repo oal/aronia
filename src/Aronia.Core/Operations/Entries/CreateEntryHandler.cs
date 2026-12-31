@@ -31,7 +31,13 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
         }
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct).ConfigureAwait(false);
-        ValidatePlacement(type, op.Parent, op.After, op.Before);
+        // Sync creates an entry whose source has no published language with the invariant part alone: no variant's empty
+        // draft, and no parent yet (sync has none to send; the page is placed when a language is published).
+        var withoutLanguage = type.HasVariants && op.Id is { } requested && ctx.CreatedWithoutLanguage?.Contains(requested) == true;
+        if (!withoutLanguage)
+        {
+            ValidatePlacement(type, op.Parent, op.After, op.Before);
+        }
         Guid? parentId = null;
         if (op.Parent is { } parentRef)
         {
@@ -99,20 +105,24 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
         {
             locale = op.Locale;
         }
+        if (withoutLanguage)
+        {
+            locale = null;
+        }
 
         var defaults = type.CreateDefaults();
         var outcome = await EntryWrites.PatchAsync(ctx, type, defaults, fields, null, siteId, FieldRights.ForNew(ctx, type), ct, target.Layer, stored,
             freshKeysInFields: fromStarting.Count == 0 ? null : fromStarting).ConfigureAwait(false);
         const long revision = 1;
         // Grant limits: a page is created where its parent (or its route's anchor) is, in the layer written (ADR 0033).
-        await EntryLimits.RequireCreateAsync(ctx, id, siteId, type, parentId, outcome.Snapshot, target.Layer, type.HasVariants ? [null, locale] : [null], ct).ConfigureAwait(false);
+        await EntryLimits.RequireCreateAsync(ctx, id, siteId, type, parentId, outcome.Snapshot, target.Layer, type.HasVariants && !withoutLanguage ? [null, locale] : [null], ct).ConfigureAwait(false);
         ctx.LimitChecked.Add(id);
 
         await ctx.Content.InsertEntryAsync(entry, ct).ConfigureAwait(false);
         ctx.CreatedEntries.Add(id);
         await MoveEntryHandler.ApplyReKeysAsync(ctx, target.Changeset?.Id, reKeys, ct).ConfigureAwait(false);
         var parts = new List<PartState> { NewPart(ctx, type.Invariant, id, PartRow.Invariant, outcome, revision, target.Layer) };
-        if (type.HasVariants)
+        if (type.HasVariants && !withoutLanguage)
         {
             parts.Add(NewPart(ctx, type.Variant, id, locale!, outcome, revision, target.Layer));
         }
@@ -157,7 +167,7 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
             await ctx.Content.InsertChangeAsync(new ChangeRow(changeset.Id, id, null, ChangeKinds.Create, created, ctx.Now, ctx.Actor.ToRef()), ct).ConfigureAwait(false);
         }
 
-        ctx.Emit(EventTypes.EntryCreated, id, target.Layer, new EntryCreatedPayload(type.Key, siteId, parentId, type.HasVariants ? locale : null), AroniaJson.Context.EntryCreatedPayload);
+        ctx.Emit(EventTypes.EntryCreated, id, target.Layer, new EntryCreatedPayload(type.Key, siteId, parentId, type.HasVariants && !withoutLanguage ? locale : null), AroniaJson.Context.EntryCreatedPayload);
         foreach (var part in saved)
         {
             EntryWrites.EmitDraftSaved(ctx, id, part, revision, part.Draft?.ChangedFields ?? [], outcome.ChangedFields.Where(f => part.Schema.FindField(f) is not null));
