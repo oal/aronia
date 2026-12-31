@@ -1,9 +1,44 @@
 import type { TemplateProps } from "@aronia-cms/astro";
-import { presetsOf, type AroniaClient, type PageEntry, type Selected, type Where } from "@aronia-cms/client";
+import { isAroniaError, presetsOf, type AroniaClient, type PageEntry, type Selected, type Where } from "@aronia-cms/client";
+import { addressLocale } from "@aronia-cms/preview";
 import { schema, type Schema } from "./aronia.gen";
 import { maxPages, pageCount, pageNumber, sliceOf } from "./paging";
+import { localeOfPath, type Locale } from "./words";
 
-// What the pages share. The blog has one locale; with more, pass `locale` to each read (client.entries, tree, search).
+// What the pages share.
+
+/** The locale of the page being shown: the route's, else the request host's or the address's. */
+export async function requestLocale(
+  astro: { locals: { aronia?: { client: AroniaClient<Schema>; preview: unknown; url?: URL; responseHeaders?: Headers } }; url: URL; request?: { headers: Headers } },
+  page: { entry: { locale: string }; route?: { locale: string } } | null | undefined,
+): Promise<Locale> {
+  if (page) return (page.route?.locale ?? page.entry.locale) as Locale;
+  const aronia = astro.locals.aronia;
+  if (!aronia) return localeOfPath(astro.url.pathname);
+  const url = aronia.url ?? astro.url;
+  try {
+    const site = await aronia.client.site();
+    if (site.urlStrategy === "hostPerLocale") aronia.responseHeaders?.set("Vary", "Host");
+    return (
+      addressLocale(site, { url: url.href, headers: astro.request?.headers ?? new Headers() }, { path: url.pathname, preview: aronia.preview !== null }) ??
+      site.defaultLocale
+    ) as Locale;
+  } catch (error) {
+    if (isAroniaError(error, "not_found")) return localeOfPath(astro.url.pathname);
+    throw error;
+  }
+}
+
+/** The front page's URL in a locale, or null when none is published. */
+export async function frontPageUrl(client: AroniaClient<Schema>, locale: Locale): Promise<string | null> {
+  try {
+    const tree = await client.run(client.q.tree({ depth: 1, limit: 100, select: { sys: true }, locale }));
+    return tree.items[0]?.sys.url ?? null;
+  } catch (error) {
+    if (isAroniaError(error, "not_found")) return null;
+    throw error;
+  }
+}
 
 /** What resolving a page reads: all its fields, and a post's author whole, for the bio. Other references have their title and URL without it. */
 export const pageSelect = { "*": true, "...post": { author: { name: true, bio: true } } } as const;
@@ -32,6 +67,7 @@ export async function readPosts(
   client: AroniaClient<Schema>,
   entry: Pick<PageEntry<Schema>, "type" | "id">,
   url: URL,
+  locale: Locale,
 ): Promise<Posts | null | undefined> {
   let where: Where<Schema, "post">;
   let lead = false;
@@ -63,6 +99,7 @@ export async function readPosts(
     limit,
     select: cardSelect,
     count: "exact",
+    locale,
   });
   const pages = pageCount(total ?? 0, lead);
   if (page > pages) return null;

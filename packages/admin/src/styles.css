@@ -5151,17 +5151,32 @@ img.ProseMirror-separator {
   display: grid;
   min-width: 0;
   position: relative;
+}
+/* The field's own box: its border and focus ring go around the toolbar and text, never the hint below it. The focus
+   ring is an input's (violet border, 2 px outline, 4 px halo). Focus inside one of its components isn't the field's own:
+   the field or button there draws its ring, and the text around it draws none. */
+.rt-box {
+  display: grid;
+  min-width: 0;
   border: 1px solid var(--control-border);
   border-radius: var(--radius);
   background: var(--surface);
 }
-.rt:focus-within {
-  border-color: var(--accent);
+:where(.rt:not(:has(.rt-component :focus))) > .rt-box:focus-within {
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 4px var(--accent-soft);
 }
-.rt-invalid {
+.rt-invalid > .rt-box {
   border-color: var(--danger);
 }
-.rt-readonly {
+:where(.rt.rt-invalid:not(:has(.rt-component :focus))) > .rt-box:focus-within {
+  border-color: var(--danger);
+  outline-color: var(--danger);
+  box-shadow: 0 0 0 4px var(--danger-soft);
+}
+.rt-readonly > .rt-box {
   background: var(--surface-2);
 }
 .rt-toolbar {
@@ -5266,11 +5281,10 @@ img.ProseMirror-separator {
   line-height: 1.6;
   color: var(--text);
 }
-/* The text area's focus ring, as an input's (inset, under the toolbar): the border's colour alone was too faint (WCAG 2.4.7). */
-.rt-editor:focus {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-  border-radius: 0 0 var(--radius) var(--radius);
+/* The box draws the focus ring (its border, outline and halo); the text area itself has none, so a field has one outline. */
+.rt-editor:focus,
+.rt-editor:focus-visible {
+  outline: none;
 }
 /* Blocks are spaced by the gap above each one after the first (`:where` keeps the reset below that rule's weight). */
 .rt-editor :where(p, h1, h2, h3, h4, h5, h6, ul, ol, blockquote, pre, table, hr) {
@@ -5504,10 +5518,11 @@ img.ProseMirror-separator {
   color: var(--text-3);
 }
 /* The Markdown a rich text field takes, said under it while it has focus (and always to a screen reader). Its room is
-   there all along: a hint that took room on focus would move whatever is pressed below it. */
+   there all along: a hint that took room on focus would move whatever is pressed below it. It sits outside the field's
+   box, aligned with the other fields' hints. */
 .rt-hint {
   margin: 0;
-  padding: 0 var(--space-3) var(--space-2);
+  padding: var(--space-2) 0 0;
   font-size: var(--text-xs);
   color: var(--text-3);
 }
@@ -5553,7 +5568,7 @@ img.ProseMirror-separator {
   padding-block: 6px;
   white-space: normal;
 }
-.rt-place .rt-no-pictures {
+.rt-place > .rt-box > .rt-no-pictures {
   margin-inline: 0;
 }
 .rt:not(:focus-within) .rt-hint {
@@ -5570,8 +5585,10 @@ img.ProseMirror-separator {
   line-height: 1.5;
   white-space: normal;
 }
-.rt-component-selected,
-.ProseMirror-selectednode > .rt-component {
+/* A selected component is an object in the text (to move or remove); while focus is in one of its own fields, the
+   field's ring is the one that shows. */
+.rt-component-selected:not(:focus-within),
+.ProseMirror-selectednode > .rt-component:not(:focus-within) {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -6665,12 +6682,13 @@ img.ProseMirror-separator {
 .form-field-lede[data-target] {
   box-shadow: none;
 }
-/* A rich-text place: the text on the page, its toolbar without a box (at full contrast: dimmed, its labels would fail AA). */
-.rt-place {
+/* A rich-text place: the text on the page, its toolbar without a box (at full contrast: dimmed, its labels would fail AA).
+   Only the place itself: a rich-text field inside one of its components is an ordinary field. */
+.rt-place > .rt-box {
   border: 0;
   background: transparent;
 }
-.editor-form .rt-place .rt-toolbar {
+.editor-form .rt-place > .rt-box > .rt-toolbar {
   position: sticky;
   top: 0;
   z-index: 2;
@@ -6678,19 +6696,20 @@ img.ProseMirror-separator {
   border-bottom-color: transparent;
   background: var(--surface);
 }
-.editor-form .rt-place .rt-editor {
+.editor-form .rt-place > .rt-box > .rt-content > .rt-editor {
   min-height: 9rem;
   padding: var(--space-2) 0;
   font-size: 1.125rem;
   line-height: 1.6;
 }
-.rt-place .rt-hint {
+.rt-place > .rt-hint {
   padding: var(--space-3) 0 0;
 }
-.rt-place:focus-within {
-  border-color: transparent;
+.rt-place > .rt-box:focus-within {
+  outline: none;
+  box-shadow: none;
 }
-.rt-place .rt-editor:focus-visible {
+.rt-place > .rt-box > .rt-content > .rt-editor:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 6px;
   border-radius: var(--radius-sm);

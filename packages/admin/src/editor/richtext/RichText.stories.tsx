@@ -67,6 +67,53 @@ export const ComponentNode: Story = {
   parameters: { fakeHost: formHost(nodeScratch) },
 };
 
+const box: Json = {
+  key: "box",
+  kind: "component",
+  name: "Box",
+  label: "Box",
+  titleField: "title",
+  fields: [
+    { key: "title", kind: "text", label: "Title", constraints: { maxLength: 80 } },
+    { key: "text", kind: "richText", label: "Text" },
+  ],
+};
+const withNestedText = doc(
+  p(text("Press / for lists, quotes and boxes.")),
+  {
+    type: "component",
+    attrs: {
+      key: "b1",
+      componentType: "box",
+      fields: {
+        title: "Before you glue a chair",
+        text: doc(
+          {
+            type: "bulletList",
+            content: [
+              { type: "listItem", content: [p(text("Turn it upside down."))] },
+              { type: "listItem", content: [p(text("Close the door."))] },
+              { type: "listItem", content: [p(text("C"))] },
+            ],
+          },
+        ),
+      },
+    },
+  },
+);
+const nestedScratch: Scratch = { fields: [{ key: "body", kind: "richText", label: "Text", components: ["box"] }], values: { body: withNestedText }, types: [box] };
+
+/** A component whose own form has a rich-text field: its editor sits inside the outer text's editor. */
+export const ComponentWithRichText: Story = {
+  args: states,
+  render: () => (
+    <StoryRouter path="/entries/sample">
+      <ScratchForm scratch={nestedScratch} />
+    </StoryRouter>
+  ),
+  parameters: { fakeHost: formHost(nestedScratch) },
+};
+
 function LinkOpen({ text, link, gone }: { text: string; link: LinkAttrs | null; gone?: boolean }) {
   const [words, setWords] = useState<ChosenWords | null>({ spans: [{ from: 1, to: 1 + text.length }], text, link, gone: gone === true });
   const close = () => setWords(null);

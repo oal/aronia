@@ -2,22 +2,31 @@
 // The site's document, around every page. The only script is the one that counts pages and searches (AroniaStatistics.astro, SearchStatistics.astro); a <script> or an island is how one gets interactive.
 import type { AroniaHead } from "@aronia-cms/astro";
 import SeoHead from "@aronia-cms/astro/SeoHead.astro";
+import { requestLocale } from "../blog";
 import "../styles/site.css";
+import { wordsOf, type Locale } from "../words";
 
 interface Props {
   /** For a page that isn't an entry: { title, noIndex }. */
   head: Partial<AroniaHead>;
+  /** The current language's feed. */
+  feedUrl?: string;
+  /** For the error page, which can't ask the CMS for it. */
+  locale?: Locale;
 }
 
 const head = { title: null, description: null, noIndex: false, canonical: null, alternates: [], ...Astro.props.head };
+const feedUrl = Astro.props.feedUrl ?? "/feed.xml";
+const locale = Astro.props.locale ?? await requestLocale(Astro, Astro.locals.aronia?.page);
+const words = wordsOf(locale);
 ---
 <!doctype html>
-<html lang="en">
+<html lang={locale}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml" />
+    <link rel="alternate" type="application/rss+xml" title={words.posts} href={feedUrl} />
     <SeoHead head={head} />
     <slot name="head" />
   </head>

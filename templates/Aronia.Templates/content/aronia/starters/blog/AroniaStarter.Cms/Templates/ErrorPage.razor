@@ -2,10 +2,14 @@
 @inherits ErrorTemplate
 @layout PlainLayout
 
-<PageHead Title="Something went wrong" />
+@{
+    var words = Words.Of(Request.Locale);
+}
+
+<PageHead Title="@words.ErrorTitle" />
 <article class="text intro">
-    <h1>Something went wrong</h1>
-    <p>The page couldn't be loaded. Please try again later.</p>
+    <h1>@words.ErrorTitle</h1>
+    <p>@words.ErrorText</p>
     @* The host's log has the same identifier. *@
     <p><code>@TraceId</code></p>
 </article>
