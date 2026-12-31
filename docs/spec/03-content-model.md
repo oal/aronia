@@ -541,7 +541,9 @@ changeset.
 - **Later publishes.** A publish is refused (`publishUntilConflict`) if it would make an end time impossible: a new
   required reference to an entry that ends sooner, a required reference, parent, child or mount relation whose times
   leave something needing an entry after it ends (a mounted page can't outlive its mount page or the settings singleton
-  that makes its mount).
+  that makes its mount). An unpublish of one language, direct or recorded in a changeset, that leaves the entry live in
+  another language is refused too when something that requires the entry would then outlive the language that stays
+  live, through its fallback chain.
 - **At its time.** One due-work loop processes scheduled changesets and end times together, in time order. After
   downtime it goes through the moments one by one, each as it would have been then. At a moment T everything whose end
   time is at or before T comes down together, judged on the state after all of it is down. Each changeset due at T
