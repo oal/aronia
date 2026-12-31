@@ -1436,6 +1436,11 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
         await ListAsync($"SELECT {ChangeColumns} FROM changes WHERE changeset_id = $1 ORDER BY entry_id, kind, locale COLLATE \"C\" NULLS FIRST",
             MapChange, ct, Sql.Uuid(changesetId)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(Guid changesetId, IReadOnlyCollection<Guid> entryIds, CancellationToken ct) =>
+        entryIds.Count == 0 ? []
+            : await ListAsync($"SELECT {ChangeColumns} FROM changes WHERE changeset_id = $1 AND entry_id = ANY($2) ORDER BY entry_id, kind, locale COLLATE \"C\" NULLS FIRST",
+                MapChange, ct, Sql.Uuid(changesetId), Sql.UuidArray(entryIds)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<ChangeRow>> GetChangesAsync(IReadOnlyCollection<Guid> changesetIds, CancellationToken ct) =>
         await ListAsync($"SELECT {ChangeColumns} FROM changes WHERE changeset_id = ANY($1) ORDER BY changeset_id, entry_id, kind, locale COLLATE \"C\" NULLS FIRST",
             MapChange, ct, Sql.UuidArray(changesetIds)).ConfigureAwait(false);

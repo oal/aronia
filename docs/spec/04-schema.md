@@ -611,7 +611,7 @@ only with plain objects.
 | `types[].computed` | *M2*, when declared: computed values (`[Computed]`), each with `key`, `kind`, `format`, `nullable` (and `enum` or `item`), and its own `visibility`, `requiresPermission` and `personalData` where declared; since #705 also `label`, `description`, `group`, `order` and `hidden` where declared (the admin's `[Display]` without `Placeholder`, and `[Hidden]`; admin metadata the schema planner ignores) |
 | `types[].renamedFrom` | *M2*, when declared: the type's earlier keys (`[RenamedFrom("label")]` on the class) |
 | `types[].retired` | *M2*, `true` on a `[Retired]` type: no new entries, its entries still served until it is pruned |
-| `types[].visibility` | *As built (M20-A)*, when declared: the type's minimum visibility (`signedIn` or group names) |
+| `types[].visibility` | When declared: the type's minimum visibility (`signedIn` or group names) |
 | `types[].writeMode` | *Write mode*, `true` on a `[WriteMode]` type: the admin's editor opens it in write mode ([13](13-admin.md#write-mode)). Written only when declared; it changes the hash and no storage, API or plan |
 | `types[].startingContent` | *Starting content*, when the type declares a static `StartingContent` property: the JSON object of field values `entries.create` applies to fields its input leaves out ([03](03-content-model.md#starting-content)); Markdown is `{ "$markdown": "…" }`, converted by the core as input. Written only when declared; it changes the hash and no storage, API or plan |
 | `types[].fields[]` | Fields in declaration order. Pages start with the built-in `slug`. |
@@ -636,7 +636,7 @@ only with plain objects.
 | `fields[].enum` | *M2*, `enum` only: the enum's name in `enums[]` |
 | `fields[].item` | *M2*, `list` only: the items' `kind`, `format` (and `enum`) |
 | `fields[].requiresPermission` | *M2*, when declared: the `IPermission` type's name |
-| `fields[].visibility` | *As built (M20-B)*, when declared: who reads the field on the Query API (`signedIn`, group names, or `nobody`), sorted |
+| `fields[].visibility` | When declared: who reads the field on the Query API (`signedIn`, group names, or `nobody`), sorted |
 | `fields[].renamedFrom` | *M2*, when declared: the field's earlier keys (`[RenamedFrom("title")]`); stored values under them read as the field, and the Query API and codegen serve them as deprecated aliases |
 | `fields[].retired` | *M2*, `true` on a `[Retired]` field: read-only, still served and marked deprecated, never required, and its values never checked (nor is any field inside it) |
 | `fields[].filterable`, `fields[].sortable` | *M2*, `true` with `[Filterable]`/`[Sortable]`: the schema plan keeps an expression index for the field (`ARN0007` for kinds that can't be indexed) |
@@ -1203,7 +1203,7 @@ The generator reports model errors at compile time. Examples:
 | `ARN0049` | *Content packages*, a warning: a package with `Labels.*.resx` files doesn't set `<AroniaContentPackage>true</AroniaContentPackage>` in its project, so its labels aren't packed; add the property to the package's project |
 | `ARN0050` | A `new` field hides a base field's `[Visibility]`, `[RequiresPermission<…>]` or `[PersonalData]` without repeating it (a warning): repeat the attribute, with the same or another value, or add `ARN0050` to `NoWarn` in the model project if losing the rule is meant |
 | `ARN0051` | A derived declaration that isn't a field hides or overrides a base field (a get-only `override`, a `new`, or a non-public or `static new` declaration): a field must be a public property with a getter and an init or set accessor, and the field isn't dropped |
-| `ARN0052` | A site type's constructor assigns a stored field, its own or an inherited one, with a value other than the field's manifest default, or through an accessor that doesn't store it unchanged (a warning): includes a base record's constructor in the same compilation and base arguments passed to positional primary-constructor fields; a required field has no default, and an assignment that can't be told apart from the default of a list or plain object doesn't warn; add `ARN0052` to `NoWarn` in the model project if a constructor value is meant. Packages keep the constructor rule of `ARN0044` |
+| `ARN0052` | A site type's constructor assigns a stored field, its own or inherited, with another value than the manifest default, or through an accessor that doesn't store it unchanged (a warning): includes base constructors in the same compilation, compiler-made ones of intermediate types too, base arguments of positional primary constructors, and omitted optional or `params` arguments; a required field has no default, and an assignment indistinguishable from a list or plain object's default doesn't warn; add `ARN0052` to `NoWarn` in the model project if a constructor value is meant. Packages keep the constructor rule of `ARN0044` |
 | `ARN0053` | `[RequiresTargetLanguage]` on a field that isn't a `Ref<T>` or `Refs<T>` |
 
 `ARN0034` and `ARN0035` come with `Aronia.Razor`, not `Aronia.Abstractions`: they run in the site's project, not the model's, and

@@ -1185,12 +1185,14 @@ public sealed class NoteModel
                     part.Shared ??= new Draft();
                 }
             }
+            // A part that isn't live keeps the time for its next publish, while any part of the entry is live.
+            var anyLive = e.Parts.Any(p => p.Published is not null);
             for (var i = 0; i < 3; i++)
             {
                 var part = e.Parts[i];
                 if (!deletedHere && !takenDown.Contains(i))
                 {
-                    if (part.Published is not null && part.PublishUntilIn.TryGetValue(slot, out var until))
+                    if (anyLive && part.PublishUntilIn.TryGetValue(slot, out var until))
                     {
                         part.PublishUntil = until;
                         part.PublishUntilFailure = null;
