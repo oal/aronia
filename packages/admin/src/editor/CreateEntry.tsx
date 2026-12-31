@@ -324,7 +324,6 @@ export function CreateStep({
     for (const object of model.objects.values()) collect(object.fields);
     return keys;
   }, [model]);
-  const fixedLanguages = type?.localized ? languages : undefined;
   const siteLocales = useMemo(() => {
     const here = sites.find((s) => s.id === entrySite) ?? sites.find((s) => s.id === form.site);
     const initial = locale ?? form.locale;
@@ -332,6 +331,11 @@ export function CreateStep({
   }, [sites, entrySite, form.site, locale, form.locale]);
   const ownLanguages = scope !== undefined && type?.localized === true && siteLocales.length > 1 && markedTargets.has(type.key);
   const siteNow = sites.find((s) => s.id === entrySite) ?? sites.find((s) => s.id === form.site);
+  // An entry without languages of its own is live in all of its site's, so its target needs them all.
+  const wanted = languages?.length === 0 ? [...siteLocales].sort((a, b) => Number(b === siteNow?.defaultLocale) - Number(a === siteNow?.defaultLocale)) : languages;
+  // A site that is chosen here may have other languages than the open entry.
+  const onSite = wanted?.filter((l) => !siteNow || siteLocales.includes(l));
+  const fixedLanguages = !type?.localized ? undefined : onSite?.length === 0 && locale !== null ? [locale] : onSite;
   const defaultLanguage = locale ?? (siteNow ? siteLocales.find((l) => l === siteNow.defaultLocale) : undefined) ?? siteLocales[0] ?? null;
   const pickedLanguages = ownLanguages ? (chosenLanguages ?? (defaultLanguage ? [defaultLanguage] : [])).filter((l) => siteLocales.includes(l)) : (fixedLanguages ?? []);
   const choosesLanguages = ownLanguages || fixedLanguages !== undefined;
@@ -484,7 +488,7 @@ export function CreateStep({
       {locked ? <p className="muted">{t("picker.create.made")}</p> : null}
       {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}
       <div className="dialog-actions">
-        {locked ? null : <Button onPress={onBack}>{t("picker.create.back")}</Button>}
+        {locked ? null : <Button onPress={onBack} isDisabled={busy}>{t("picker.create.back")}</Button>}
         <Button type="submit" variant="primary" isDisabled={busy || (!locked && (needsParent || slugInvalid || needsLanguage))}>
           {locked ? t("picker.create.openMade") : t("picker.create.confirm")}
         </Button>

@@ -338,7 +338,7 @@ assets never use the document, and a region of the page can't be edited in place
 **The entry picker** searches entries of the allowed types in the current layer, with title, type, status and locale. **Create new…** makes
 an entry of a type the field takes: title and slug first (and a page's parent), then its own form in the same dialog. Once it exists, only **Done** closes and picks it; it is written where
 the form's edits go. A create retried after a lost answer makes no second entry.
-A `[RequiresTargetLanguage]` reference gives the new entry the open entry's languages, the edited one first, the others empty (`entries.addLocale`), named in the dialog; if one fails, the entry is still picked and it is named. A marked reference's target type offers languages on its own only if the site has several, from its default; other types are created as before.
+A `[RequiresTargetLanguage]` reference gives the new entry the open entry's languages, the edited one first, the others empty, and the dialog names them. One that fails is named, and the entry still picked. Made on its own, its languages are chosen where the site has several, from its default.
 
 ### Rich text
 
@@ -418,7 +418,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
   are held with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all; each can be
   tried again, changed or discarded.
 - **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form;
-  a notice says so. Once published, it goes there by itself and says the entry is live, with a link.
+  a notice says so. The browser keeps it till then. Once published, it goes there by itself and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
 - **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run; history keeps it.
@@ -477,8 +477,8 @@ problems show on their fields as they come back.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it; it follows when unticked,
   as does a published picture described anew in the open form, also with no edits of its own.
   Any other entry it refers to is named, to tick, or with what to do.
-- **What will be missing on the site is said above the buttons**: each reference that won't be live, and in a changeset's review and
-  publish dialog and Check for problems too, pictures without a description.
+- **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
+  publish dialog and Check for problems say the same, and name pictures without a description.
 - **Right before anything goes out**, what is typed is saved, or it stops. If an entry changed since the
   dry run, nothing goes out, and the dialog shows it as it is now.
 - **Schedule…** and **Ask for approval…** are in the same dialog: they move what is ticked into a changeset of its own, named after the entry, then
@@ -495,7 +495,7 @@ problems show on their fields as they come back.
   - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
-- **A missing target language** (`targetLanguageMissing`) has a button per target and language, such as **Add Norwegian to Contact form**: it adds it in that layer (`entries.addLocale`) and offers to open it there. The entry's rights (`sys.rights`) decide; without them it says why, with no button.
+- **A missing target language** has a button per target and language: it adds it in that layer, or in the shared draft when the target is only there, says it has no text yet and offers to open it. Without the right (`sys.rights`), or the language on its site, it says why instead.
 
 ### Visibility (M20)
 
@@ -947,7 +947,7 @@ first of them. A page opened by hand without its permission says so. The forms s
 Only with the [forms package](10-platform.md#forms).
 
 - **The list** (`/admin/forms`) has one row per form: title, site when several, state, the unhandled count standing out, the total muted and spam only when nonzero. Deleted says Deleted only. A row opens the inbox; Edit form is its second action. Forms with unhandled items come first.
-- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line, cut with an ellipsis. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, which holds Delete. It opens on `handled: false`; a filter shows handled or all.
+- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in the opened submission. It opens on `handled: false`; a filter shows handled or all.
 - **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one and offers **Undo**. Deleting runs its dry run, says how many and sends its confirm token. A colleague's change says so.
 - **A failed email** has a quiet mark on its row with screen-reader text, and a notice in the opened one with a sentence for each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`), what to do, and that the submission is safe.
 - **Spam** has **Not spam**, which sends its email and event then.
@@ -963,7 +963,7 @@ operations.
 
 - **The section** (`/admin/statistics`) follows the site switcher (under All sites the person picks one first) and opens
   on **To do**: findings, each with a count, why it matters and an action, in three groups (people can't find it; AI may
-  be out of date; popular but old). A finding can be dismissed for everyone on the site; it returns when its count doubles
+  be out of date; popular, not updated in a year). A finding can be dismissed for everyone on the site; it returns when its count doubles
   or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and **Sources**, for 7, 28 or 90 days.
 - **People and AI never share a chart or a total.** People are violet, AI grey, and both are named in words. The numbers are called searches, views and
   fetches, and nothing claims more than they show: "hasn't fetched it since it changed", not "has an old copy".
@@ -981,7 +981,7 @@ operations.
   match another analytics tool's, with a link to how they are counted ([getaronia.com](https://getaronia.com/docs/topics/statistics)).
 - **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Strangers type the terms and addresses: they show as text.
 
-The panel holds filters, period and sorting; To do is the last 28 days.
+The panel holds filters, period and sorting; the address has them and the opened page. To do is the last 28 days.
 
 ## Permissions in the admin
 

@@ -1300,3 +1300,60 @@ describe("links and answers", () => {
     expect(writes(fake)).toEqual([]);
   });
 });
+
+describe("languages missing in several places", () => {
+  const err = (target: string, locale: string) => ({ pointer: "/fields/form", code: "targetLanguageMissing", message: "x", entry: HERE, locale, target });
+  const refuse = (errors: Json[]) => problem(422, "validation", "targetLanguageMissing", "The entry can't be published", "Add.", { errors });
+  const withLocale = { operations: [...operations, "entries.addLocale"] };
+  it("keeps the button of the second target after the first got its language", async () => {
+    const added = new Set<string>();
+    const fake = host({ access: withLocale, first: (call) => {
+      const path = pathOf(call);
+      const m = /^\/entries\/([^/]+)\/locales$/.exec(path);
+      if (m && call.method === "POST") { added.add(m[1]!); return { status: 201, body: { entry: { id: m[1]!, type: "author", locale: null, sys: { title: "x", locales: [] }, fields: {} } } }; }
+      if (path === `/entries/${HERE}/publish` && isDry(call)) { const left = [AUTHOR, MINE].filter((t) => !added.has(t)); if (left.length) return refuse(left.map((t) => err(t, "nb"))); }
+      return undefined;
+    } });
+    const dialog = await open(fake);
+    await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Pruning roses" });
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
+    await within(dialog).findByTestId(`language-added-${AUTHOR}-nb`);
+    await waitFor(() => expect(within(dialog).queryByText(/Ingrid Berg has no text/)).toBeNull());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(within(dialog).getByText(/Pruning roses has no text/)).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Add Norwegian Bokmål to Pruning roses" })).not.toBeNull();
+  });
+  it("keeps the button of the second language after the first was added", async () => {
+    const added = new Set<string>();
+    const fake = host({ access: withLocale, first: (call) => {
+      const path = pathOf(call);
+      if (path === "/sites") return { status: 200, body: { items: [{ id: "main", locales: ["en", "nb", "sv"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false }] } };
+      if (path === `/entries/${AUTHOR}/locales` && call.method === "POST") { added.add((call.body as { locale: string }).locale); return { status: 201, body: { entry: { id: AUTHOR, type: "author", locale: null, sys: { title: "x", locales: [] }, fields: {} } } }; }
+      if (path === `/entries/${HERE}/publish` && isDry(call)) { const left = ["nb", "sv"].filter((t) => !added.has(t)); if (left.length) return refuse(left.map((l) => err(AUTHOR, l))); }
+      return undefined;
+    } });
+    const dialog = await open(fake);
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
+    await waitFor(() => expect(within(dialog).queryByText(/Norwegian Bokmål yet/)).toBeNull());
+    await new Promise((r) => setTimeout(r, 100));
+    expect(within(dialog).queryByRole("button", { name: "Add Swedish to Ingrid Berg" })).not.toBeNull();
+  });
+  it("offers the button at a matched list's language that is left out, and finds it ready afterwards", async () => {
+    const m2 = JSON.parse(JSON.stringify(manifest)) as { types: { fields: Json[] }[] };
+    m2.types[0]!.fields.push({ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: [] });
+    let added = false;
+    const fake = host({ access: withLocale, first: (call) => {
+      const path = pathOf(call);
+      if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: m2 as unknown as Json } };
+      if (path === `/entries/${HERE}` && call.method === "GET") return { status: 200, body: { id: HERE, type: "article", locale: "en", sys: { site: "main", version: null, revision: 3, status: "changed", title: "Planning a spring garden", url: null, locales: ["en", "nb"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { slug: "a", heading: "Planning a spring garden", summary: "New" } } };
+      if (path === `/entries/${AUTHOR}/locales` && call.method === "POST") { added = true; return { status: 201, body: { entry: { id: AUTHOR, type: "author", locale: null, sys: { title: "x", locales: [] }, fields: {} } } }; }
+      if (path === `/entries/${HERE}/publish` && isDry(call) && !added && ((call.body as { locales?: string[] }).locales ?? ["nb"]).includes("nb")) return refuse([err(AUTHOR, "nb")]);
+      return undefined;
+    } });
+    const dialog = await open(fake);
+    const left = await within(dialog).findByTestId("publish-language-left-out-nb");
+    expect(left.textContent).toBe("It uses an entry that has no text in this language yet.");
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
+    await waitFor(() => expect(within(dialog).queryByTestId("publish-language-left-out-nb")).toBeNull());
+  });
+});

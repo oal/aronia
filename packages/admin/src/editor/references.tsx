@@ -131,6 +131,7 @@ export function RefEditor(p: FieldEditorProps) {
               size="sm"
               variant="quiet"
               onPress={() => {
+                setMissingLanguages([]);
                 p.onChange(null);
                 p.onBlur();
               }}
@@ -230,6 +231,7 @@ export function RefsEditor(p: FieldEditorProps) {
                       variant="quiet"
                       aria-label={t("editor.list.remove", { name })}
                       onPress={() => {
+                        setMissingLanguages([]);
                         p.onChange(items.filter((_, j) => j !== i));
                         p.onBlur();
                         ctx.announce(t("editor.list.removed", { name }));

@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { isAroniaError, type ProblemError, type ProblemFix } from "@aronia-cms/client";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { aboutFields, brokenRequest, cyclePages, describeAdding, describeProblem, errorHint, errorsToShow, errorText, type ProblemView } from "../../api.js";
-import { mayRun, useAccess, useApp } from "../../app.js";
+import { mayRun, useAccess, useApp, useSite } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { Button, Notice } from "../../components/ui.js";
@@ -82,7 +82,7 @@ export function useTargetLanguageProblem(error: unknown, changeset: string | nul
   const sentences = [...new Map(missing.map((m) => [`${m.target}|${m.locale}`, m])).values()].map((m) =>
     i18n.t("reason.targetLanguageMissing.each", { target: titles.get(m.target)?.title ?? untitled, language: i18n.languageName(m.locale, true) }),
   );
-  return { ...base, message: sentences.join(" "), hint: i18n.t("reason.targetLanguageMissing.hint") };
+  return { ...base, message: sentences.join(" "), hint: isAroniaError(error) && error.fix ? i18n.t("reason.targetLanguageMissing.hint") : null };
 }
 
 /** The model's form, for field labels (the schema is read once and cached). */
@@ -222,6 +222,7 @@ export function LanguageAddedNotice({ added }: { added: AddedLanguage }) {
   return (
     <Notice tone="success" role="status" testId={`language-added-${added.target}-${added.locale}`}>
       <p>{t("publish.targetLanguage.added", { language, target: added.title })}</p>
+      <p>{t("publish.targetLanguage.empty", { language })}</p>
       <Button
         ref={open}
         size="sm"
@@ -293,7 +294,7 @@ export function ProblemList({
               )}
             </div>
             {missingLanguage ? (
-              <TargetLanguageFix target={e.target!} locale={e.locale!} changeset={changeset} targetTitle={targetTitle} onAdded={onLanguageAdded} />
+              <TargetLanguageFix key={`${e.target}|${e.locale}`} target={e.target!} locale={e.locale!} changeset={changeset} targetTitle={targetTitle} onAdded={onLanguageAdded} />
             ) : null}
             {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
           </li>
@@ -303,11 +304,26 @@ export function ProblemList({
   );
 }
 
+/** A fix for each target and language in the errors, for a list that says what is missing in words of its own. */
+export function TargetLanguageFixes({ errors, onLanguageAdded }: { errors: readonly ProblemError[]; onLanguageAdded: (added: AddedLanguage) => void }) {
+  const { t } = useI18n();
+  const missing = [...new Map(errors.flatMap((e) => (e.code === "targetLanguageMissing" && e.target && e.locale ? [[`${e.target}|${e.locale}`, { target: e.target, locale: e.locale }] as const] : [])))];
+  const titles = useEntryTitles(missing.map(([, m]) => m.target), null);
+  return (
+    <>
+      {missing.map(([key, m]) => (
+        <TargetLanguageFix key={key} target={m.target} locale={m.locale} changeset={null} targetTitle={titles.get(m.target)?.title ?? t("entry.untitled")} onAdded={onLanguageAdded} />
+      ))}
+    </>
+  );
+}
+
 /**
  * The button that adds a missing language to a referenced entry, from the publish refusal: it reads the target entry's
  * rights for that language from the core (`sys.rights`), adds the language in the same layer (entries.addLocale, empty,
  * so a matched list keeps its items with empty texts) and then offers to open the entry there. Someone whose rights
- * don't cover that language gets the reason and no button.
+ * don't cover that language, or a target whose site doesn't have it, gets the reason and no button. A target that is only
+ * in the shared draft gets it there: a changeset with that language alone couldn't be published.
  */
 function TargetLanguageFix({
   target,
@@ -326,6 +342,7 @@ function TargetLanguageFix({
   const { t } = i18n;
   const { api } = useApp();
   const access = useAccess().data;
+  const { sites } = useSite();
   const [busy, setBusy] = useState(false);
   const [added, setAdded] = useState<AddedLanguage | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -339,6 +356,15 @@ function TargetLanguageFix({
   if (added !== null) return onAdded === undefined ? <LanguageAddedNotice added={added} /> : null;
   if (read.isError) return <ProblemNotice error={read.error} />;
   if (!read.data) return null;
+  const site = read.data.sys.site;
+  if (sites.some((s) => s.id === site && !s.locales.includes(locale))) {
+    return (
+      <p className="field-hint" data-testid={`add-language-not-on-site-${target}-${locale}`}>
+        {t("publish.targetLanguage.notOnSite", { language, target: targetTitle })}
+      </p>
+    );
+  }
+  const layer = changeset !== null && (read.data.sys.locales?.length ?? 1) > 0 ? changeset : null;
   const mayAdd = mayRun(access, "entries.addLocale") && writes(rightsFor(access, read.data.sys.site, read.data.type, read.data.sys.rights));
   if (!mayAdd) {
     return (
@@ -351,8 +377,8 @@ function TargetLanguageFix({
     setBusy(true);
     setError(null);
     try {
-      await api.call("entries.addLocale", { entry: target, locale, ...(changeset ? { changeset } : { target: "shared" }) });
-      const info = { target, locale, title: targetTitle, changeset };
+      await api.call("entries.addLocale", { entry: target, locale, ...(layer ? { changeset: layer } : { target: "shared" }) });
+      const info = { target, locale, title: targetTitle, changeset: layer };
       setAdded(info);
       onAdded?.(info);
     } catch (err) {

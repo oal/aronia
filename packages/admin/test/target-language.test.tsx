@@ -555,3 +555,53 @@ describe("adding a missing language from the publish refusal", () => {
     expect(await axeViolations()).toEqual([]);
   });
 });
+
+describe("a target's languages at the edges", () => {
+  it("gives a target of an entry without languages of its own all the site's languages", async () => {
+    const scratch: Scratch = { ...pageScratch([]), localized: false };
+    const { fake, step } = await openCreate(scratch);
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
+    expect((within(step).getByRole("button", { name: "Create" }) as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await screen.findByTestId("create-form");
+    expect(localeAdds(fake).map((c) => c.body)).toEqual([{ locale: "nb", target: "shared" }]);
+  });
+  it("keeps Back off while the entry is being made", async () => {
+    const { step } = await openCreate(pageScratch(["en", "nb"]), { holdCreate: true });
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    expect((within(step).getByRole("button", { name: /Back/ }) as HTMLButtonElement).disabled).toBe(true);
+  });
+  it("has no button for a language the target's site doesn't have", async () => {
+    const fake = fakeHost(async (call): Promise<Answer | undefined> => {
+      const path = pathOf(call);
+      if (path === `${BASE}/sites`) return { status: 200, body: { items: [{ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: null, aliases: [], indexable: false }] } };
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: targetManifest } };
+      if (path === `${BASE}/entries/${FORM_ID}`) return { status: 200, body: formEntry(["en"], "en") };
+      if (path === `${BASE}/entries/${PAGE_ID}`) return { status: 200, body: { id: PAGE_ID, type: "formPage", locale: "en", sys: { site: "docs", title: "Contact page", locales: ["en", "nb"] }, fields: {} } };
+      return undefined;
+    });
+    renderProblems(fake);
+    await screen.findByText("Contact form has no text in Norwegian Bokmål yet.");
+    await new Promise((r) => setTimeout(r, 200));
+    expect(screen.queryByRole("button", { name: /Add Norwegian/ })).toBeNull();
+    expect(screen.getByTestId(`add-language-not-on-site-${FORM_ID}-nb`)).toBeTruthy();
+  });
+  it("adds the language in the shared draft when the changeset has nothing of the target, and says it is empty", async () => {
+    const fake = fakeHost(async (call): Promise<Answer | undefined> => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+      if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: targetManifest } };
+      if (path === `${BASE}/entries/${FORM_ID}/locales`) return { status: 201, body: { entry: formEntry(["en", "nb"], "nb") } };
+      if (path === `${BASE}/entries/${FORM_ID}`) return { status: 200, body: formEntry(queryOf(call).has("changeset") ? [] : ["en"], "nb") };
+      if (path === `${BASE}/entries/${PAGE_ID}`) return { status: 200, body: { id: PAGE_ID, type: "formPage", locale: "en", sys: { site: "main", title: "Contact page", locales: ["en", "nb"] }, fields: {} } };
+      return undefined;
+    });
+    renderProblems(fake, CS);
+    fireEvent.click(await screen.findByRole("button", { name: "Add Norwegian Bokmål to Contact form" }));
+    const notice = await screen.findByTestId(`language-added-${FORM_ID}-nb`);
+    expect(notice.textContent).toContain("It has no text there yet.");
+    expect(localeAdds(fake).map((c) => c.body)).toEqual([{ locale: "nb", target: "shared" }]);
+  });
+});

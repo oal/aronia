@@ -1803,6 +1803,8 @@ export const en = {
   "publish.targetLanguage.add": "Add {language} to {target}",
   "publish.targetLanguage.adding": "Adding…",
   "publish.targetLanguage.added": "{language} was added to {target}.",
+  "publish.targetLanguage.empty": "It has no text there yet. Until you have written and published it, visitors don't see it in {language}.",
+  "publish.targetLanguage.notOnSite": "{target} belongs to a site that doesn't have {language}. Choose another entry in the field.",
   "publish.targetLanguage.open": "Open {target} in {language}",
   "publish.targetLanguage.noPermission": "You can't add {language} to {target}: your access doesn't cover it.",
   "publish.approval.title": "Publishing this needs approval",

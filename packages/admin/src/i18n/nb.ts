@@ -1790,6 +1790,8 @@ export const nb: Catalog = {
   "publish.targetLanguage.add": "Legg til {language} i {target}",
   "publish.targetLanguage.adding": "Legger til …",
   "publish.targetLanguage.added": "{language} ble lagt til i {target}.",
+  "publish.targetLanguage.empty": "Den har ingen tekst der ennå. Besøkende ser den ikke på {language} før du har skrevet og publisert teksten.",
+  "publish.targetLanguage.notOnSite": "{target} hører til et nettsted som ikke har {language}. Velg en annen oppføring i feltet.",
   "publish.targetLanguage.open": "Åpne {target} på {language}",
   "publish.targetLanguage.noPermission": "Du kan ikke legge til {language} i {target}: tilgangen din dekker det ikke.",
   "publish.approval.title": "Dette må godkjennes før det publiseres",
