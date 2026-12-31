@@ -543,6 +543,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     {
         var type = loaded.Type;
         var entryId = loaded.Entry.Id;
+        var originalLoaded = loaded;
         IReadOnlyList<ChangeRow>? entryChanges = target.Changeset is { } layer
             ? (ctx.PlanEntries is { } planned ? await planned.ChangesAsync(ctx, entryId, ct).ConfigureAwait(false) : await ctx.Content.GetEntryChangesAsync(entryId, ct).ConfigureAwait(false))
             : null;
@@ -553,26 +554,54 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         }
         ordered.AddRange(sets.Keys.Where(l => l != writerLocale).Order(StringComparer.Ordinal));
 
-        // A grant limited to some languages changes all of them or none: refused whole, naming every language it leaves out.
-        if (!EntryLimits.Unlimited(ctx))
+        // In a changeset, the same language-entry rule as a write applies: a language that enters from the shared
+        // draft brings every language with a shared draft, and one that enters from the published version only
+        // receives and joins only when the write changes it or reconciliation gives it something.
+        MatchedWrites.EnteringPlan? enteringPlan = null;
+        var entering = new List<string>();
+        var companions = new List<string>();
+        var fromShared = new HashSet<string>(StringComparer.Ordinal);
+        if (target.Changeset is not null && type.HasMatchedList && type.HasVariants && !ctx.MatchedCarryDisabled)
         {
-            var refused = new List<string>();
-            foreach (var locale in ordered)
+            var initialEntering = ordered.Where(l => loaded.Variant(l) is { Draft: null } part &&
+                    (part.Published is not null || part.SharedDraft is not null))
+                .Concat(MatchedWrites.LiveUndrafted(ctx, loaded, target, entryChanges ?? []))
+                .Distinct(StringComparer.Ordinal)
+                .ToList();
+            fromShared = initialEntering.Where(l => loaded.Variant(l) is { Published: null, SharedDraft: not null })
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var locale in fromShared.ToList())
             {
-                var place = await EntryLimits.PlaceAsync(ctx, loaded, [locale], ct).ConfigureAwait(false);
-                if (ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, ctx.LimitPermissions, [place]) is { } refusal)
+                foreach (var companion in MatchedWrites.ComingAlong(loaded, entryChanges ?? [], [locale]))
                 {
-                    if (refusal.Code != ProblemCode.Refused || refusal.Reason != "missingPermission")
+                    if (companions.Contains(companion, StringComparer.Ordinal))
                     {
-                        throw new ProblemException(refusal);
+                        continue;
                     }
-                    refused.Add(locale);
+                    companions.Add(companion);
+                    fromShared.Add(companion);
                 }
             }
-            if (refused.Count > 0)
+            entering = [.. initialEntering.Concat(companions).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+            if (entering.Count > 0)
             {
-                var fields = sets.Values.SelectMany(set => set.Select(p => p.Key)).Select(EntryWrites.TopField).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-                MatchedWrites.RefuseForLocales(ctx, loaded, refused, fields, Access.Permissions.ContentWrite);
+                if (companions.Count > 0)
+                {
+                    var asked = initialEntering.Where(l => loaded.Variant(l) is { Published: null }).Order(StringComparer.Ordinal).ToList();
+                    MatchedWrites.WarnEntering(ctx, companions, asked.Count > 0 ? asked : null);
+                }
+                var existing = loaded.Variants.Values.Where(p => p.Draft is not null && !entering.Contains(p.Locale, StringComparer.Ordinal))
+                    .Select(p => p.Locale).Order(StringComparer.Ordinal).ToList();
+                var enteringRevision = loaded.Entry.Revision + 1;
+                foreach (var language in entering)
+                {
+                    var part = loaded.Variant(language)!;
+                    Forking.EnsureNotTakenDown(part, entryChanges ?? []);
+                    var source = fromShared.Contains(language) ? Forking.FromShared : Forking.FromPublished;
+                    loaded = loaded.WithPart(Forking.Fork(ctx, part, source, enteringRevision, out _));
+                }
+                enteringPlan = await MatchedWrites.PlanEnteringAsync(ctx, target, loaded, entering, existing, ct).ConfigureAwait(false);
+                loaded = enteringPlan.Loaded;
             }
         }
 
@@ -605,7 +634,77 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
             plans.Add((locale, outcome, part, current));
         }
-        if (plans.Count == 0)
+
+        var combined = new Dictionary<string, LocaleWrite>(StringComparer.Ordinal);
+        if (enteringPlan is not null)
+        {
+            MatchedWrites.WarnLost(ctx, enteringPlan.Writes);
+            foreach (var write in enteringPlan.Writes)
+            {
+                combined[write.Locale] = new LocaleWrite(loaded.Variant(write.Locale)!, write.Part, write.After,
+                    [.. write.ChangedFields], [.. write.LostFields], [.. write.LostItems], null);
+            }
+        }
+        foreach (var plan in plans)
+        {
+            if (combined.TryGetValue(plan.Locale, out var prior))
+            {
+                combined[plan.Locale] = prior with
+                {
+                    After = plan.Outcome.Snapshot,
+                    ChangedFields = [.. prior.ChangedFields.Concat(plan.Outcome.ChangedFields).Distinct(StringComparer.Ordinal)],
+                    CarriedOnly = false,
+                };
+            }
+            else
+            {
+                combined[plan.Locale] = new LocaleWrite(plan.Part, plan.Part, plan.Outcome.Snapshot,
+                    [.. plan.Outcome.ChangedFields], [], [], false);
+            }
+        }
+        foreach (var locale in entering.Where(l => fromShared.Contains(l) && !combined.ContainsKey(l)))
+        {
+            if (loaded.Variant(locale) is not { Draft: { } draft } part || draft.ChangedFields.Count == 0)
+            {
+                continue;
+            }
+            combined[locale] = new LocaleWrite(part, originalLoaded.Variant(locale) ?? part, part.CurrentFields,
+                [.. draft.ChangedFields], [], [], draft.CarriedOnly);
+        }
+        var writeOrder = new List<string>();
+        foreach (var plan in plans)
+        {
+            if (!writeOrder.Contains(plan.Locale, StringComparer.Ordinal))
+            {
+                writeOrder.Add(plan.Locale);
+            }
+        }
+        if (enteringPlan is not null)
+        {
+            foreach (var write in enteringPlan.Writes)
+            {
+                if (!writeOrder.Contains(write.Locale, StringComparer.Ordinal))
+                {
+                    writeOrder.Add(write.Locale);
+                }
+            }
+        }
+        foreach (var locale in combined.Keys.Order(StringComparer.Ordinal))
+        {
+            if (!writeOrder.Contains(locale, StringComparer.Ordinal))
+            {
+                writeOrder.Add(locale);
+            }
+        }
+        // A published language that received nothing and was not changed by the write stays out.
+        foreach (var locale in entering)
+        {
+            if (!writeOrder.Contains(locale, StringComparer.Ordinal) && originalLoaded.Variant(locale) is { } before)
+            {
+                loaded = loaded.WithPart(before);
+            }
+        }
+        if (writeOrder.Count == 0)
         {
             var unchanged = loaded.PartsFor(writerLocale).Where(p => p.Draft is not null).ToList();
             var unchangedDraft = unchanged.Count == 0 ? null : DraftCompletion.DraftInfo(unchanged, unchanged.Max(d => d.Draft!.Revision));
@@ -622,26 +721,84 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 DryRun = ctx.DryRun,
             };
         }
+
+        // A grant limited to some languages changes all of them or none: refused whole, naming every language it leaves out.
+        if (!EntryLimits.Unlimited(ctx))
+        {
+            var refused = new List<string>();
+            foreach (var locale in writeOrder)
+            {
+                var place = await EntryLimits.PlaceAsync(ctx, loaded, [locale], ct).ConfigureAwait(false);
+                if (ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, ctx.LimitPermissions, [place]) is { } refusal)
+                {
+                    if (refusal.Code != ProblemCode.Refused || refusal.Reason != "missingPermission")
+                    {
+                        throw new ProblemException(refusal);
+                    }
+                    refused.Add(locale);
+                }
+            }
+            if (refused.Count > 0)
+            {
+                var fields = sets.Values.SelectMany(set => set.Select(p => p.Key)).Select(EntryWrites.TopField).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+                MatchedWrites.RefuseForLocales(ctx, loaded, refused, fields, Access.Permissions.ContentWrite);
+            }
+        }
+        if (target.Changeset is { } changeset)
+        {
+            var enteringWritten = entering.Where(l => writeOrder.Contains(l, StringComparer.Ordinal)).ToList();
+            if (enteringWritten.Count > 0)
+            {
+                await MatchedWrites.RequireEnteringAsync(ctx, loaded, changeset.Id, enteringWritten, sharedLayer: false, ct).ConfigureAwait(false);
+            }
+            var otherFields = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+            foreach (var write in enteringPlan?.Writes ?? [])
+            {
+                if (!otherFields.TryGetValue(write.Locale, out var list))
+                {
+                    otherFields[write.Locale] = list = [];
+                }
+                list.AddRange(write.ChangedFields);
+            }
+            foreach (var companion in companions)
+            {
+                if (!otherFields.ContainsKey(companion) && combined.TryGetValue(companion, out var plan))
+                {
+                    otherFields[companion] = plan.ChangedFields;
+                }
+            }
+            if (otherFields.Count > 0)
+            {
+                await MatchedWrites.RequireRightsAsync(ctx, loaded, [.. otherFields.Keys.Order(StringComparer.Ordinal)],
+                    l => otherFields[l], ct).ConfigureAwait(false);
+            }
+        }
+
         var completed = await DraftCompletion.CompleteAsync(ctx, target, entryId, revision =>
         {
             var writes = new List<DraftCompletion.PartWrite>();
-            foreach (var plan in plans)
+            foreach (var locale in writeOrder)
             {
+                var plan = combined[locale];
                 var part = plan.Part;
                 if (target.Layer is not null && part.Draft is null)
                 {
                     part = Forking.Fork(ctx, part, null, revision, out _);
                 }
-                writes.Add(new DraftCompletion.PartWrite(part, plan.Outcome.Snapshot, plan.Outcome.ChangedFields, plan.Outcome.ChangedFields)
+                var carriedOnly = plan.CarriedOnly ?? (part.Draft is { ChangedFields.Count: > 0 } ? part.Draft.CarriedOnly : true);
+                writes.Add(new DraftCompletion.PartWrite(part, plan.After, plan.ChangedFields, plan.ChangedFields)
                 {
-                    RowFields = plan.Outcome.ChangedFields,
+                    RowFields = plan.ChangedFields,
+                    CheckpointBeforeRemoval = plan.LostFields.Count > 0 || plan.LostItems.Count > 0,
+                    CheckpointPart = plan.CheckpointPart,
+                    CarriedOnly = carriedOnly,
                 });
             }
             return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(loaded, loaded.CurrentParent, writes, DraftLocale: writerLocale));
         }, ct).ConfigureAwait(false);
         var after = completed.Loaded;
-        var otherLocales = plans.Where(p => p.Locale != writerLocale)
-            .Select(p => new OtherLocale(p.Locale, completed.Revision, after.Variant(p.Locale)?.Draft?.ChangedFields ?? []))
+        var otherLocales = writeOrder.Where(l => l != writerLocale).Order(StringComparer.Ordinal)
+            .Select(l => new OtherLocale(l, completed.Revision, after.Variant(l)?.Draft?.ChangedFields ?? []))
             .ToList();
         return new EntryWriteResult
         {
@@ -884,6 +1041,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         }
         return new MatchedWrites.EnteringPlan(second.Loaded, [.. writes.Values]);
     }
+
+    private sealed record LocaleWrite(PartState Part, PartState CheckpointPart, JsonObject After,
+        List<string> ChangedFields, List<string> LostFields, List<(string Field, string Item)> LostItems, bool? CarriedOnly);
 
     private sealed record EnteringOther(string Locale, PartState Part, JsonObject Before, JsonObject After,
         List<string> ChangedFields, List<string> LostFields, List<(string Field, string Item)> LostItems, bool CarriedOnly);

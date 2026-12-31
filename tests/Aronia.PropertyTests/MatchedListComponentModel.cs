@@ -308,6 +308,27 @@ internal sealed class MatchedListComponentModel
             outcome.Reason = "notSupported";
             return;
         }
+        if (layer == 1)
+        {
+            // A language that enters the changeset from its published version receives the drafts' item differences.
+            var existing = Enumerable.Range(0, LanguageCount).Where(l => View(true, l).HasDraft)
+                .OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+            foreach (var target in Enumerable.Range(0, LanguageCount).Where(l => !View(true, l).HasDraft).ToList())
+            {
+                var targetItems = View(true, target).Items.Select(i => i.Copy()).ToList();
+                foreach (var source in existing)
+                {
+                    var sourceBase = _base[source].Select(i => i.Copy()).ToList();
+                    var sourceItems = View(true, source).Items;
+                    if (!StructureChanged(sourceBase, sourceItems))
+                    {
+                        continue;
+                    }
+                    targetItems = Carry(sourceBase, sourceItems, targetItems);
+                }
+                _views[1, target].Items = targetItems;
+            }
+        }
         var tick = ++_tick;
         foreach (var l in Enumerable.Range(0, LanguageCount))
         {
