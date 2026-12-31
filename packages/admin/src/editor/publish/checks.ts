@@ -220,8 +220,12 @@ class Asker {
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
         return { kind: "answered", input, parts, brought: [], token, refused: null, revisions };
       }
-      // Its end time, or another entry's, is in the way: nothing is wrong with the writing.
-      if (refusesEnd(error, until !== null)) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions };
+      // Its end time, or another entry's, is in the way: nothing is wrong with the writing. That somebody has to approve it is known all the same.
+      if (refusesEnd(error, until !== null)) {
+        const asks = entries.filter((entry) => error.fieldErrors.some((e) => e.code === "approvalRequired" && (e.entry ?? entry) === entry));
+        const parts = new Map(asks.map((entry): [string, Part] => [entry, { publishes: null, nothing: false, approval: true, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false }]));
+        return { kind: "answered", input, parts, brought: [], token: null, refused: error, revisions };
+      }
       const only = entries.length === 1 ? { entry: entries[0]! } : {};
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;

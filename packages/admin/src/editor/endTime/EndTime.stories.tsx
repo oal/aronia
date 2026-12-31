@@ -5,7 +5,7 @@ import { SAMPLE_ID, ScratchForm, formHost, type Scratch } from "../../../testing
 import { approvers, ids } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { EndTimeDialog, type EndAsk } from "./EndTimeDialog.js";
-import { EndFailedNote } from "./EndTimes.js";
+import { EndFailedNotes } from "./EndTimes.js";
 
 const scratch: Scratch = { fields: [{ key: "title", kind: "text", label: "Title", localized: true }], values: { title: "Garden talk in April" }, localized: true, sys: { status: "published" } };
 const AT = "2031-05-01T07:00:00Z";
@@ -49,6 +49,9 @@ export const CancelIt: Story = { args: { ask: { kind: "cancel", locale: "nb", at
 /** A required reference that stays: named, linked, and what to do. */
 export const ContentNeedsIt: Story = { parameters: { fakeHost: endHost({ reason: "referenced", errors: [ids.hours, ids.about].map((target, i) => ({ pointer: `/referrers/${i}`, code: "referenced", message: "", target, locale: "en" })) }) } };
 
+/** Without its end time it would outlast what it needs. */
+export const CannotBeCancelled: Story = { args: { ask: { kind: "cancel", locale: null, at: AT } }, parameters: { fakeHost: endHost({ reason: "publishUntilConflict", errors: [{ pointer: "/entry", code: "publishUntilConflict", message: "", entry: SAMPLE_ID, target: ids.about }], extensions: { entry: SAMPLE_ID, other: ids.about } }) } };
+
 /** A scheduled request would no longer publish. */
 export const BreaksARequest: Story = { parameters: { fakeHost: endHost({ reason: "breaksScheduled", extensions: { changeset: { id: ids.hours, title: "Summer opening hours", publishAt: "2031-06-01T07:00:00Z" } } }) } };
 
@@ -64,14 +67,13 @@ export const CouldNotBeTakenDown: Story = {
   render: () => (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
-        {({ session }) => (
+        {() => (
           <div className="editor">
             <div className="editor-strip">
               <div className="editor-slot">
-                <EndFailedNote
-                  sys={{ ...session.sys, publishUntilEntry: "2026-11-20T08:00:00Z", publishUntilFailed: { title: "No", reason: "liveChildren", errors: [{ pointer: "/children/0", code: "liveChildren", message: "", target: ids.hours, locale: "en" }] } }}
+                <EndFailedNotes
+                  failures={[{ locale: null, at: "2026-11-20T08:00:00Z", problem: { title: "No", reason: "liveChildren", errors: [{ pointer: "/children/0", code: "liveChildren", message: "", target: ids.hours, locale: "en" }] } }, { locale: "nb", at: "2026-11-21T08:00:00Z", problem: { title: "Something broke" } }]}
                   title="Garden talk in April"
-                  locale="en"
                   onEnd={() => undefined}
                 />
               </div>

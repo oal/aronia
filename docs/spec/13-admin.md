@@ -490,7 +490,7 @@ problems show on their fields as they come back.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
 - **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen in the same dialog, beside when it goes live, and is off by default. It is for the whole entry or for
   chosen languages. Before the first publish both times are one scheduled changeset. The words say that the page is taken off the site, not deleted.
-  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset as publishing does.
+  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset as publishing does, and they say so.
   - A review says it as a change of its own, which can be taken out. A list says it in the row.
   - A refusal names what is in the way, with links, and what to do.
   - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.

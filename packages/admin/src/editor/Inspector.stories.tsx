@@ -80,6 +80,7 @@ function Inspector({ tab: initial, check: state, others = false, ends, mayEnd = 
                 ]}
                 others={others ? [claude] : []}
                 ends={ends === undefined ? [] : [...(ends === "later" ? [{ locale: "en", at: "2027-04-25T16:00:00Z" }] : []), { locale: null, at: "2027-05-01T16:00:00Z" }]}
+                failures={ends === undefined || ends === "later" ? [] : [{ locale: null, at: "2027-05-01T16:00:00Z", problem: { title: "The entry is still used" } }]}
                 onEnd={mayEnd ? () => undefined : null}
               />
             </div>

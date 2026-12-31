@@ -2,6 +2,7 @@
 // the takedown it recorded as failed: which entries, by id, and how each is in the way. Holds no rule: a refusal it doesn't
 // know is shown as the core says it.
 import { isAroniaError } from "@aronia-cms/client";
+import { endTimes, type EndTimed } from "./publishUntil.js";
 
 /** How an entry is in the way of another's end time. */
 export type InTheWay =
@@ -45,6 +46,11 @@ const NAMED: { readonly [reason: string]: InTheWay } = { referenced: "needs", li
 const OWN_REASONS = ["publishUntilConflict", "publishUntilPassed"];
 
 function read(reason: unknown, errors: readonly ErrorLike[], facts: { readonly [key: string]: unknown }): EndRefused | null {
+  // Where an approval is needed, the core names that first and what else is wrong among the errors.
+  if (reason === "approvalRequired") {
+    const code = errors.map((e) => text(e.code)).find((c) => c !== null && (c in NAMED || OWN_REASONS.includes(c)));
+    return code ? read(code, errors.filter((e) => e.code === code), facts) : null;
+  }
   if (reason === "publishUntilPassed" || (reason === "badInput" && errors.some((e) => e.pointer === "/publishUntil"))) return { kind: "passed" };
   if (reason === "breaksScheduled") {
     const broken = facts["changeset"] as { [key: string]: unknown } | null | undefined;
@@ -69,13 +75,34 @@ function read(reason: unknown, errors: readonly ErrorLike[], facts: { readonly [
   return blockers.size === 0 ? null : { kind: "entries", own: null, blockers: [...blockers.values()] };
 }
 
+/** An end time that has passed without its takedown: the whole entry's, or a language's. */
+export interface Failed {
+  locale: string | null;
+  at: string | null;
+  problem: Problem;
+}
+
+type Problem = { readonly [key: string]: unknown };
+
+/** Each read of the entry says one failure at most, in its own language or for all of it: the soonest time is the one that failed. */
+export function allFailed(reads: readonly (EndTimed & { locale: string | null; publishUntilFailed?: Problem | null })[]): Failed[] {
+  const found = new Map<string | null, Failed>();
+  for (const read of reads) {
+    if (!read.publishUntilFailed) continue;
+    const end = endTimes(read, read.locale)[0] ?? null;
+    const locale = end?.locale ?? null;
+    if (!found.has(locale)) found.set(locale, { locale, at: end?.at ?? null, problem: read.publishUntilFailed });
+  }
+  return [...found.values()];
+}
+
 /** What a refused call says of an end time, or null for a refusal about something else. */
 export function endRefusal(error: unknown): EndRefused | null {
   return isAroniaError(error) ? read(error.reason, error.fieldErrors, error.extensions) : null;
 }
 
 /** The same for the problem kept with an entry that couldn't be taken off the site. */
-export function failedTakedown(problem: { readonly [key: string]: unknown } | null | undefined): EndRefused | null {
+export function failedTakedown(problem: Problem | null | undefined): EndRefused | null {
   if (!problem) return null;
   const facts = problem["extensions"];
   return read(problem["reason"], Array.isArray(problem["errors"]) ? (problem["errors"] as ErrorLike[]) : [], typeof facts === "object" && facts !== null ? (facts as { [key: string]: unknown }) : problem);

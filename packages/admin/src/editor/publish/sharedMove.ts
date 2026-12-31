@@ -104,7 +104,7 @@ export class SharedMove {
   unsure = false;
   #goal: Goal | null = null;
   #version = 0;
-  /** It stopped before anything moved, for a reason that isn't the changeset's: closing drops the empty changeset. */
+  /** It stopped with nothing moved: closing drops the changeset, which has at most an end time in it. */
   #stoppedEmpty = false;
   /** The end time it has by now, as it was sent. */
   #ended: string | null = null;
@@ -135,7 +135,7 @@ export class SharedMove {
       try {
         await this.#step("end", end.entry, () => this.#end(changeset, end));
       } catch (error) {
-        this.#stoppedEmpty = this.moved.size === 0 && this.#ended === null;
+        this.#stoppedEmpty = this.moved.size === 0;
         throw error;
       }
     this.#goal = goal;
@@ -147,6 +147,7 @@ export class SharedMove {
       } catch (error) {
         // The answer may be what got lost: the changeset says whether it went through.
         if (mayPass(error) && (await this.wentThrough())) return { kind: "done" };
+        this.#stoppedEmpty = this.moved.size === 0;
         throw error;
       }
     });
@@ -170,12 +171,25 @@ export class SharedMove {
     return this.#goal;
   }
 
-  /** A changeset that nothing moved into, because of a lease warning or an entry saved since, goes again. */
+  /** A changeset that nothing moved into goes again: after a lease warning, an entry saved since, or an end time that was refused. */
   async dropIfEmpty(): Promise<string | null> {
     const made = this.changeset;
     if (made === null || !this.#stoppedEmpty || this.moved.size > 0) return null;
+    try {
+      // An end time in it made it another version, and it may have been sent after all.
+      if (this.#goal !== null || this.failed?.step === "end") {
+        const now = await this.#api.call("changesets.get", { changeset: made.id });
+        if (now.state !== "open") return null;
+        this.#version = now.version;
+      }
+    } catch {
+      return null;
+    }
     this.#stoppedEmpty = false;
     this.changeset = null;
+    this.#ended = null;
+    // The next one is another changeset, though it is asked for with the same words.
+    this.#keys.forget("changesets.create", { title: made.title });
     try {
       const input = { changeset: made.id, version: this.#version };
       const send = (options: AuthoringCallOptions) => this.#api.call("changesets.abandon", input, options);

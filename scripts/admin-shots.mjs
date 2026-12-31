@@ -10872,14 +10872,14 @@ export async function endTimesFlow({ browser, host, storageState, out, dev }) {
   await pick(ends, "end", "2031-03-03", "09:30");
   await settled(ends.getByTestId("end-confirm"), page).click({ timeout: 15_000 });
   const details = page.getByTestId("publish-until");
-  await seen(details.filter({ hasText: /March 3, 2031.*9:30/ }), "the details don't say when the page is taken off the site");
+  await seen(details.filter({ hasText: /3 March 2031.*09:30/ }), "the details don't say when the page is taken off the site");
   await check(page, a.errors, "a live page with an end time", { strict: true });
   await shoot(page, "details-en-light-desktop");
   await details.getByTestId("end-change").click();
   await pick(ends, "end", "2031-03-10", "12:00");
   await settled(ends.getByTestId("end-confirm"), page).click({ timeout: 15_000 });
   await until("the end time wasn't changed", async () => at((await sysOf(fair)).publishUntilEntry) === at("2031-03-10T11:00:00Z"));
-  await seen(details.filter({ hasText: /March 10, 2031/ }), "the details don't say the changed end time");
+  await seen(details.filter({ hasText: /10 March 2031/ }), "the details don't say the changed end time");
   await details.getByTestId("end-cancel").click();
   await settled(ends.getByTestId("end-confirm"), page).waitFor({ timeout: 15_000 });
   await check(page, a.errors, "cancelling an end time", { strict: true });

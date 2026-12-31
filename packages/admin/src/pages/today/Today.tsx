@@ -2,10 +2,10 @@
 // its thing on the stage. First what was sent back to them, then the reviews that wait for them, what they asked others to look at, what they were
 // writing, and below that what goes on around them: changesets in progress, scheduled and published lately, and what the
 // statistics found. A section without anything isn't drawn, and a changeset is in one of them only.
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, type MouseEvent, type ReactNode } from "react";
-import { mayRun, useAccess, useAdminClient, useAnyPreview, useIsMe, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
+import { mayRun, useAccess, useAdminClient, useAnyPreview, useApp, useIsMe, useSessionInfo, useSite, useWorkingIn } from "../../app.js";
 import { nobodyCan, whoCan } from "../../components/Approvers.js";
 import { ChangesetSites } from "../../components/ChangesetSites.js";
 import { useStaged } from "../../components/frame.js";
@@ -21,7 +21,8 @@ import { askForCaret } from "../../editor/caret.js";
 import { useContentModel } from "../content/ContentLayout.js";
 import { NewPage, useNewPage } from "../content/NewPage.js";
 import type { FormModel } from "../../model/form.js";
-import { failedTakedown } from "../../model/endTime.js";
+import { allFailed, failedTakedown } from "../../model/endTime.js";
+import { formatHere } from "../changeset/zones.js";
 import { useToSharedDraft } from "../content/scope.js";
 import { useFindings, WorthALook } from "../statistics/WorthALook.js";
 import { useChangesets, useFailedTakedowns, useKept, useMine, useMyEntries, useRows, type Listed, type Waiting } from "./reads.js";
@@ -391,14 +392,29 @@ function TakedownRow({ entry }: { entry: Entry }) {
   const pick = (event: MouseEvent) => {
     if (!(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) && changeset !== null) toSharedDraft();
   };
-  const refused = failedTakedown(entry.publishUntilFailed);
+  // A list has the entry in one language: where the one that failed is another, each is asked.
+  const others = entry.publishUntilFailed ? [] : entry.locales.filter((l) => l !== entry.locale);
+  const { api } = useApp();
+  const elsewhere = useQuery({
+    queryKey: ["entries", "today", "takedown-in", entry.id, others.join(), entry.updatedAt],
+    enabled: others.length > 0,
+    queryFn: async () => {
+      const reads = await Promise.all(others.map((locale) => api.call("entries.get", { entry: entry.id, locale }).then(({ sys }) => ({ ...sys, locale }), () => null)));
+      return allFailed(reads.flatMap((read) => (read === null ? [] : [read])))[0] ?? null;
+    },
+  }).data;
+  const failed = entry.publishUntilFailed ? { locale: entry.locale, at: entry.publishUntil ?? null, problem: entry.publishUntilFailed } : (elsewhere ?? null);
+  const refused = failedTakedown(failed?.problem);
+  const reason = refused?.kind === "entries" ? (`today.stillLive.${refused.blockers[0]!.how}` as const) : refused?.kind === "breaks" ? ("today.stillLive.breaks" as const) : null;
+  const locale = failed?.locale ?? entry.locale;
+  const name = entry.title ?? t("entry.untitled");
   return (
     <li className="today-row">
-      <Link to="/entries/$id" params={{ id: entry.id }} search={entry.locale ? { locale: entry.locale } : {}} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick} data-testid="today-takedown">
+      <Link to="/entries/$id" params={{ id: entry.id }} search={locale ? { locale } : {}} className="today-link" activeOptions={{ includeSearch: false }} activeProps={{ "aria-current": "page" }} onClick={pick} data-testid="today-takedown">
         <Face icon="alert" />
-        <RowText title={entry.title ?? t("entry.untitled")}>
-          <span>{entry.publishUntil ? t("today.stillLive.at", { when: i18n.dateTime(entry.publishUntil) }) : t("today.stillLive")}</span>
-          <span>{t(refused?.kind === "entries" ? `today.stillLive.${refused.blockers[0]!.how}` : refused?.kind === "breaks" ? "today.stillLive.breaks" : "today.stillLive.see")}</span>
+        <RowText title={elsewhere?.locale ? t("sent.titleIn", { title: name, language: i18n.languageName(elsewhere.locale, true) }) : name}>
+          <span>{failed?.at ? t("today.stillLive.at", { when: formatHere(failed.at, i18n.lang) }) : t("today.stillLive")}</span>
+          {reason === null ? null : <span>{t(reason)}</span>}
           <span>{t("today.stillLive.again")}</span>
         </RowText>
       </Link>

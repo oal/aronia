@@ -3,9 +3,10 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AroniaError, toProblem } from "@aronia-cms/client";
-import { createI18n } from "../src/i18n/i18n.js";
 import { endRefusal, failedTakedown, refusesEnd } from "../src/model/endTime.js";
-import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Answer, type Call, type Json } from "./harness.js";
+import { formatHere } from "../src/pages/changeset/zones.js";
+import { CS, HERE, CHILD, LATE, EARLY, urlOf, pathOf, isDry, operations, ola, host, sent, enabled, press, day, iso, open, tickEnd, details, below, type Fake } from "./endTimeHost.js";
+import { axeViolations, problem, renderAt, sizeWindow, type Json } from "./harness.js";
 
 beforeEach(() => sizeWindow());
 afterEach(() => {
@@ -13,130 +14,6 @@ afterEach(() => {
   localStorage.clear();
   sessionStorage.clear();
 });
-
-const BASE = "/api/authoring/v1";
-const CS = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e51";
-const HERE = "0195f3b0-1a2b-7c3d-8e4f-000000000e01";
-const CHILD = "0195f3b0-1a2b-7c3d-8e4f-000000000e02";
-const LATE = "2031-05-01T16:00:00Z";
-const EARLY = "2031-04-25T16:00:00Z";
-const en = createI18n("en");
-const urlOf = (call: Call) => new URL(call.path, "https://cms.example.com");
-const pathOf = (call: Call) => urlOf(call).pathname.slice(BASE.length);
-const isDry = (call: Call) => urlOf(call).searchParams.get("dryRun") === "true";
-const text = (key: string, label: string): Json => ({ key, kind: "text", label, localized: true, nullable: true });
-const manifest: Json = { types: [{ key: "article", name: "Article", label: "Article", kind: "page", localized: true, titleField: "heading", fields: [text("heading", "Heading"), text("summary", "Summary")] }] };
-const operations = [
-  "access.mine", "entries.find", "entries.get", "entries.update", "entries.publish", "entries.setPublishUntil", "entries.unpublish", "drafts.list", "schema.get", "changesets.get", "changesets.list", "changesets.create",
-  "changesets.addEntry", "changesets.requestReview", "changesets.schedule", "changesets.publish", "changesets.updateScheduled", "changesets.abandon",
-];
-const ola = { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" };
-
-interface Options {
-  status?: "published" | "changed" | "unpublished";
-  locales?: string[];
-  sys?: { [key: string]: Json };
-  /** Answers before the host does. */
-  first?: (call: Call) => Answer | undefined;
-  operations?: string[];
-  /** A changeset that is there from the start, with the entry's changes. */
-  made?: { title: string; state: string; publishAt?: string };
-  drafts?: Json[];
-}
-
-function host({ status = "changed", locales = ["en"], sys = {}, first, operations: may = operations, made, drafts }: Options = {}) {
-  const changeset = { title: made?.title ?? "", state: made?.state ?? "open", publishAt: made?.publishAt ?? null, entries: made ? [HERE] : ([] as string[]) };
-  const ends: { [part: string]: string | null } = {};
-  const view = (): Json => ({
-    id: CS, title: changeset.title, description: null, kind: "named", state: changeset.state, owner: ola, publishAt: changeset.publishAt, version: 1, contentHash: "sha256:1", createdAt: "2026-11-29T09:00:00Z", updatedAt: "2026-11-29T09:00:00Z",
-    publishedAt: null, reviewRequestedAt: null, failure: null, conflicts: 0, authors: [], warnings: [],
-    entries: changeset.entries.map((e) => ({ id: e, type: "article", title: "Spring sale", created: false, parts: [{ locale: "en", revision: 3, changedFields: ["summary"], conflicts: [] }], changes: [] })),
-    review: { requested: changeset.state === "in_review" ? { by: { ...ola, client: ADMIN_CLIENT }, at: "2026-11-29T09:05:00Z", contentHash: "sha256:1", comment: null } : null, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: "", history: [], authors: [] },
-  });
-  const body = (locale: string | null): Json => ({
-    id: HERE, type: "article", locale: locale ?? "en",
-    sys: {
-      site: "main", version: null, revision: 3, status, title: "Spring sale", url: "/spring-sale", locales, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: status === "unpublished" ? null : "2026-11-02T08:00:00Z",
-      firstPublishedAt: null, parent: null, leases: [], publishUntilEntry: ends["whole"] ?? null, publishUntilLocale: ends[locale ?? "en"] ?? null, ...sys,
-    },
-    fields: { heading: "Spring sale", summary: "Seeds" },
-  });
-  const token = (call: Call, value: string) => (isDry(call) ? { headers: { "aronia-confirm-token": value } } : {});
-  const fake = fakeHost((call): Answer => {
-    const own = first?.(call);
-    if (own) return own;
-    const path = pathOf(call);
-    if (path === "/access") return { status: 200, body: accessOf({ operations: may }) };
-    if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
-    if (path === "/entries" && call.method === "GET") return { status: 200, body: { items: [], next: null } };
-    if (path === "/changesets" && call.method === "POST") {
-      changeset.title = String((call.body as { title: string }).title);
-      return { status: 201, body: view() };
-    }
-    if (path === "/changesets") return { status: 200, body: { items: [], next: null } };
-    if (path === `/changesets/${CS}/entries`) {
-      if (!isDry(call)) changeset.entries.push(HERE);
-      return { status: 200, body: view(), ...token(call, "move") };
-    }
-    for (const [step, state] of [["request-review", "in_review"], ["schedule", "scheduled"], ["publish", "published"]] as const)
-      if (path === `/changesets/${CS}/${step}`) {
-        if (!isDry(call)) Object.assign(changeset, { state, publishAt: (call.body as { publishAt?: string } | null)?.publishAt ?? null });
-        return { status: 200, body: view(), ...token(call, step) };
-      }
-    if (path === `/changesets/${CS}`) return { status: 200, body: view() };
-    if (path === `/entries/${CHILD}`) return { status: 200, body: { id: CHILD, type: "article", locale: "en", sys: { site: "main", status: "published", title: "Seeds for spring", revision: 1, locales: ["en"], leases: [] }, fields: {} } };
-    if (path === `/entries/${HERE}/drafts`) return { status: 200, body: { entry: HERE, items: drafts ?? [{ changeset: null, locale: "en", revision: 3, changedFields: ["summary"], conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }] } };
-    if (path === `/entries/${HERE}/events`) return { status: 200, body: { items: [], next: null } };
-    if (path === `/entries/${HERE}/leases`) return { status: 200, body: { entry: HERE, locale: "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
-    if (path === `/entries/${HERE}/publish-until`) {
-      const { publishUntil, locales: some, changeset: into } = call.body as { publishUntil: string | null; locales?: string[]; changeset?: string };
-      if (!isDry(call) && !into) for (const part of some ?? ["whole"]) ends[part] = publishUntil;
-      return { status: 200, body: { entry: body("en"), draft: null, changes: [], warnings: [], unchanged: false }, ...token(call, "until") };
-    }
-    if (path === `/entries/${HERE}/publish`) {
-      const until = (call.body as { publishUntil?: string }).publishUntil;
-      const entry = body("en") as { sys: { [key: string]: Json } };
-      return {
-        status: 200,
-        body: {
-          entry: { ...entry, sys: { ...entry.sys, ...(until ? { publishUntilEntry: until } : {}) } } as Json, draft: null, unchanged: false, warnings: [], changes: [{ path: "summary", before: "Old", after: "New" }],
-          published: { version: "v2", number: 2, routes: [{ site: "main", locale: "en", path: "/spring-sale" }], parts: [{ locale: "en", version: "v2", number: 2 }], locales: ["en"] },
-        },
-        ...token(call, "publish"),
-      };
-    }
-    if (path === `/entries/${HERE}`) return { status: 200, body: body(urlOf(call).searchParams.get("locale")) };
-    return undefined as unknown as Answer;
-  });
-  return { ...fake, changeset };
-}
-type Fake = ReturnType<typeof host>;
-const sent = (fake: Fake, path: string, dry = false) => fake.calls.filter((c) => c.method === "POST" && pathOf(c) === path && isDry(c) === dry).map((c) => c.body);
-const enabled = async (testId: string) => {
-  const at = await screen.findByTestId<HTMLButtonElement>(testId);
-  await waitFor(() => expect(at.disabled).toBe(false));
-  return at;
-};
-const press = async (testId: string) => fireEvent.click(await enabled(testId));
-const day = (testId: string, date: string, time = "09:00") => {
-  fireEvent.change(screen.getByTestId(`${testId}-date`), { target: { value: date } });
-  fireEvent.change(screen.getByTestId(`${testId}-time`), { target: { value: time } });
-};
-const iso = (date: string, time = "09:00") => new Date(`${date}T${time}:00`).toISOString();
-async function open(fake: Fake) {
-  renderAt(`/admin/entries/${HERE}?locale=en&mode=edit`, fake);
-  await press("editor-publish");
-  await enabled("publish-confirm");
-  return screen.getByTestId("publish-entry");
-}
-const tickEnd = () => fireEvent.click(within(screen.getByTestId("end-fields")).getAllByRole("checkbox")[0]!);
-async function details(fake: Fake) {
-  renderAt(`/admin/entries/${HERE}?locale=en&mode=edit`, fake);
-  const drawer = await screen.findByTestId("editor-drawer-toggle").catch(() => null);
-  if (screen.queryByRole("tab", { name: "Details" }) === null && drawer) fireEvent.click(drawer);
-  fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
-}
-const below = problem(422, "validation", "liveChildren", "The page still has live children", "Unpublish them first.", { errors: [{ pointer: "/children/0", code: "liveChildren", message: "It is live.", target: CHILD, locale: "en" }] });
 
 describe("what stands in the way of an end time", () => {
   const error = (reason: string, errors: Json[] = [], extensions: { [key: string]: Json } = {}) => new AroniaError(toProblem(422, { title: "No", code: "validation", reason, detail: "No.", errors, ...extensions }));
@@ -252,7 +129,7 @@ describe("an end time once it is live", () => {
     day("end", "2031-05-01");
     await press("end-confirm");
     const said = await screen.findByTestId("publish-until");
-    expect(said.textContent).toContain(en.dateTimeLong(iso("2031-05-01")));
+    expect(said.textContent).toContain(formatHere(iso("2031-05-01"), "en"));
     expect(await axeViolations()).toEqual([]);
 
     await press("end-change");
@@ -260,7 +137,7 @@ describe("an end time once it is live", () => {
     expect(screen.getByTestId<HTMLButtonElement>("end-confirm").disabled).toBe(true);
     day("end", "2031-06-01", "10:30");
     await press("end-confirm");
-    await waitFor(() => expect(screen.getByTestId("publish-until").textContent).toContain(en.dateTimeLong(iso("2031-06-01", "10:30"))));
+    await waitFor(() => expect(screen.getByTestId("publish-until").textContent).toContain(formatHere(iso("2031-06-01", "10:30"), "en")));
 
     await press("end-cancel");
     expect((await screen.findByTestId("end-dialog")).textContent).toContain("Without an end time it stays");
@@ -272,7 +149,7 @@ describe("an end time once it is live", () => {
   it("names each language that goes sooner, wherever the form is", async () => {
     const fake = host({ status: "published", locales: ["en", "nb"], sys: { publishUntilEntry: LATE }, first: (call) => (pathOf(call) === `/entries/${HERE}` && urlOf(call).searchParams.get("locale") === "nb" ? { status: 200, body: { id: HERE, type: "article", locale: "nb", sys: { site: "main", status: "published", title: "Vårsalg", revision: 3, locales: ["en", "nb"], leases: [], publishUntilEntry: LATE, publishUntilLocale: EARLY }, fields: {} } } : undefined) });
     await details(fake);
-    await waitFor(() => expect([...screen.getByTestId("publish-until").querySelectorAll("p")].map((p) => p.textContent)).toEqual([`${en.dateTimeLong(EARLY)} (Norwegian Bokmål)`, en.dateTimeLong(LATE)]));
+    await waitFor(() => expect([...screen.getByTestId("publish-until").querySelectorAll("p")].map((p) => p.textContent)).toEqual([`${formatHere(EARLY, "en")} (Norwegian Bokmål)`, formatHere(LATE, "en")]));
     fireEvent.click(screen.getAllByTestId("end-cancel")[0]!);
     await press("end-confirm");
     await waitFor(() => expect(sent(fake, `/entries/${HERE}/publish-until`)).toEqual([{ publishUntil: null, locales: ["nb"], target: "shared" }]));

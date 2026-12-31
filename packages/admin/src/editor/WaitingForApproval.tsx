@@ -10,6 +10,8 @@ import { Button, RelativeTime } from "../components/ui.js";
 import { useWorkingChangeset } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
 import { actorWithClient, changesetTitle, returnedOf, type ActorLike } from "../model/review.js";
+import { formatHere } from "../pages/changeset/zones.js";
+import { endsText } from "./endTime/words.js";
 import type { EditorTarget } from "./session.js";
 
 export interface Approval {
@@ -104,6 +106,12 @@ export interface SentWork {
   elsewhere: readonly string[];
   /** The shared draft has changes that are newer than what is scheduled. */
   newer: boolean;
+  /** The parts of the entry it has a draft of, with the fields they change. */
+  drafts: readonly { locale: string | null; fields: readonly string[] }[];
+  /** The end times it sets, for all of the entry (`locale` null) or a language, once they are read: null cancels the one there is. */
+  ends: readonly { locale: string | null; at: string | null }[];
+  /** An end time is all it changes. */
+  onlyEnd: boolean;
 }
 
 /** What the bar says in place of "Nothing to publish" while work is on its way. */
@@ -138,15 +146,15 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
         ? REFRESH_MS
         : false),
   });
-  const layers = new Map<string, SentWork["layer"] & { state: string; locales: (string | null)[]; changes: { kind: string; locale: string | null }[] }>();
+  const layers = new Map<string, SentWork["layer"] & { state: string; drafted: SentWork["drafts"][number][]; changes: { kind: string; locale: string | null }[] }>();
   const layerOf = (changeset: SentWork["layer"] & { id: string; state: string }) => {
-    const layer = layers.get(changeset.id) ?? { ...changeset, locales: [], changes: [] };
+    const layer = layers.get(changeset.id) ?? { ...changeset, drafted: [], changes: [] };
     layers.set(changeset.id, layer);
     return layer;
   };
   for (const d of enabled ? (drafts.data?.items ?? []) : []) {
     if (d.changeset === null || !(d.changeset.state in SENT_WORDS)) continue;
-    layerOf(d.changeset).locales.push(d.locale);
+    layerOf(d.changeset).drafted.push({ locale: d.locale, fields: d.changedFields });
   }
   for (const c of enabled ? (drafts.data?.changes ?? []) : []) {
     // A recorded restore does nothing here: `drafts.list` only answers for an entry that isn't deleted.
@@ -162,11 +170,32 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
       retry: false,
     })),
   });
+  // When an end time is, only the entry as the changeset has it says: one read for each language it is set for.
+  const ending = [...layers].flatMap(([id, { changes }]) => {
+    const locales = [...new Set(changes.filter((c) => c.kind === "publishUntil").map((c) => c.locale))];
+    return locales.length === 0 ? [] : [{ id, locales }];
+  });
+  const endReads = useQueries({
+    queries: ending.map(({ id, locales }) => ({
+      queryKey: ["changeset", id, "ends", target.entry, locales.join()],
+      queryFn: () =>
+        Promise.all(
+          locales.map(async (locale) => {
+            const { sys } = await api.call("entries.get", { entry: target.entry, changeset: id, ...(locale === null ? {} : { locale }) });
+            return { locale, at: (locale === null ? sys.publishUntilEntry : sys.publishUntilLocale) ?? null };
+          }),
+        ),
+      staleTime: REFRESH_MS,
+      refetchInterval: REFRESH_MS,
+      retry: false,
+    })),
+  });
   const newer = drafts.data?.items.some((d) => d.changeset === null && d.changedFields.length > 0) === true;
-  return [...layers].flatMap(([id, { locales, changes, ...layer }], i): SentWork[] => {
+  return [...layers].flatMap(([id, { drafted, changes, ...layer }], i): SentWork[] => {
     const changeset = records[i]?.data ?? null;
     const state = changeset?.state ?? layer.state;
     if (!(state in SENT_WORDS)) return [];
+    const locales = drafted.map((d) => d.locale);
     const here = [...locales.filter((l) => l === null || l === target.locale), ...changes.filter((c) => c.locale === null || c.locale === target.locale)].length > 0;
     const elsewhere = here
       ? []
@@ -175,7 +204,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
     const takenDown = here
       ? changes.some((c) => (c.locale === null || c.locale === target.locale) && takesDown(c.kind))
       : elsewhere.every((l) => changes.some((c) => c.locale === l && takesDown(c.kind)));
-    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown, newer: newer && state === "scheduled" && locales.length > 0 && !takenDown, elsewhere }];
+    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown, newer: newer && state === "scheduled" && locales.length > 0 && !takenDown, elsewhere, drafts: drafted, ends: endReads[ending.findIndex((e) => e.id === id)]?.data ?? [], onlyEnd: drafted.length === 0 && changes.every((c) => c.kind === "publishUntil") }];
   });
 }
 
@@ -203,7 +232,7 @@ export function SentNotes({ work, target, title: name, canWrite, hasChanges = fa
   }, [saidHere, dismissLeft]);
   return (
     <div role="status" className="sent-notes">
-      {work.map(({ id, state, changeset, layer, takenDown, elsewhere, newer }) => {
+      {work.map(({ id, state, changeset, layer, takenDown, elsewhere, newer, ends, onlyEnd }) => {
         const title = elsewhere.length > 0 ? t("sent.titleIn", { title: name, language: i18n.list(elsewhere.map((l) => i18n.languageName(l, true))) }) : name;
         const asked = changeset?.review?.requested ?? null;
         const mine = asked !== null && isMe(asked.by);
@@ -214,15 +243,17 @@ export function SentNotes({ work, target, title: name, canWrite, hasChanges = fa
           </Link>
         );
         const isBehind = state === "scheduled" && !takenDown && (newer || (hasChanges && elsewhere.length === 0));
-        const goesOn = state !== "scheduled" && !takenDown && canWrite && (mine || !reviews);
-        const says = takenDown
+        const goesOn = state !== "scheduled" && !takenDown && !onlyEnd && canWrite && (mine || !reviews);
+        const says = onlyEnd
+          ? t(ends.length === 0 ? `sent.end.${state}` : ends.every((e) => e.at === null) ? `sent.end.none.${state}` : `sent.end.set.${state}`, { title: name, when: endsText(ends.filter((e) => e.at !== null), i18n) })
+          : takenDown
           ? state === "scheduled"
-            ? (at ? t("sent.takenDown", { title, when: i18n.dateTime(at) }) : t("sent.takenDownPlain", { title }))
+            ? (at ? t("sent.takenDown", { title, when: formatHere(at, i18n.lang) }) : t("sent.takenDownPlain", { title }))
             : state === "approved"
               ? t("sent.takenDown.approved", { title })
               : t(mine ? "sent.takenDown.waiting.mine" : "sent.takenDown.waiting", { title })
           : state === "scheduled"
-            ? (at ? t("sent.scheduled", { title, when: i18n.dateTime(at) }) : t("sent.scheduledPlain", { title }))
+            ? (at ? t("sent.scheduled", { title, when: formatHere(at, i18n.lang) }) : t("sent.scheduledPlain", { title }))
             : t(state === "approved" ? "sent.approved" : mine ? "sent.waiting.mine" : "sent.waiting", { title });
         return (
           <div key={id} className="editor-note approval-note" data-testid="sent-note" data-state={state}>
@@ -232,9 +263,9 @@ export function SentNotes({ work, target, title: name, canWrite, hasChanges = fa
                 <strong className="editor-note-title">{says}</strong>{" "}
                 {state === "in_review" && asked
                   ? rich(mine ? "sent.asked.mine" : "sent.asked", { who: actorWithClient(asked.by, i18n, adminClient), when: <RelativeTime value={asked.at} />, changeset: link })
-                  : rich(takenDown ? (state === "approved" ? "sent.takenDownApprovedIn" : "sent.takenDownIn") : "sent.in", { changeset: link })}{" "}
+                  : rich(onlyEnd || (takenDown && state === "approved") ? "sent.takenDownApprovedIn" : takenDown ? "sent.takenDownIn" : "sent.in", { changeset: link })}{" "}
                 {state === "in_review" && mine && changeset?.review.approvers && !changeset.review.approvers.you ? `${approversText(changeset.review.approvers, i18n)} ` : null}
-                {takenDown || elsewhere.length > 0 ? null : isBehind ? t("sent.newer") : t("sent.without", { title })}
+                {takenDown || onlyEnd || elsewhere.length > 0 ? null : isBehind ? t("sent.newer") : t("sent.without", { title })}
               </span>
             </p>
             {isBehind && onUpdate !== null ? (

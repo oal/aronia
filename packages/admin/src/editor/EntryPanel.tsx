@@ -5,15 +5,20 @@ import { useAdminClient, useApp } from "../app.js";
 import { EntryStatusBadge, RelativeTime } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { actorName } from "../model/review.js";
+import type { Failed } from "../model/endTime.js";
 import type { EndTime } from "../model/publishUntil.js";
 import type { EndAsk } from "./endTime/EndTimeDialog.js";
 import { EndTimes } from "./endTime/EndTimes.js";
 import { holderName, type Lease } from "./lease.js";
 import type { LocaleStatus } from "./locales.js";
 import type { EditorTarget, Entry } from "./session.js";
+import type { SentWork } from "./WaitingForApproval.js";
 
-/** `ends`: when it is taken off the site; `onEnd` changes that, null where the person may not. */
-export function EntryPanel({ entry, target, statuses, others, ends, onEnd }: { entry: Entry["sys"]; target: EditorTarget; statuses: readonly LocaleStatus[]; others: readonly Lease[]; ends: readonly EndTime[]; onEnd: ((ask: EndAsk) => void) | null }) {
+/**
+ * `ends`: when it is taken off the site, `failures` the times that passed without it, `sent` the requests on their way, which may
+ * change it; `onEnd` changes it here, null where the person may not.
+ */
+export function EntryPanel({ entry, target, statuses, others, ends, failures = [], sent = [], onEnd }: { entry: Entry["sys"]; target: EditorTarget; statuses: readonly LocaleStatus[]; others: readonly Lease[]; ends: readonly EndTime[]; failures?: readonly Failed[]; sent?: readonly SentWork[]; onEnd: ((ask: EndAsk) => void) | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -90,7 +95,7 @@ export function EntryPanel({ entry, target, statuses, others, ends, onEnd }: { e
               </dd>
             </div>
           ) : null}
-          <EndTimes sys={entry} ends={ends} isLive={entry.status !== "unpublished" || target.changeset !== null} onEnd={onEnd} />
+          <EndTimes sys={entry} ends={ends} failures={failures} sent={sent} isLive={entry.status !== "unpublished" || target.changeset !== null} onEnd={onEnd} />
           {entry.address ? (
             <div>
               <dt>{t("editor.url")}</dt>

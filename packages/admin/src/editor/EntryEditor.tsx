@@ -11,6 +11,7 @@ import { createPortal, flushSync } from "react-dom";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent, type ChangesetRecord } from "../app.js";
 import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
+import { whenFocusIsLost } from "../components/focus.js";
 import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
 import { Icon } from "../components/icons.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -80,7 +81,7 @@ import { VisibilityPanel } from "./VisibilityPanel.js";
 import { UpdateScheduledDialog } from "./UpdateScheduled.js";
 import { EndTimeDialog, type EndAsk } from "./endTime/EndTimeDialog.js";
 import type { EndScope } from "./endTime/EndTimeFields.js";
-import { allEndTimes, EndFailedNote } from "./endTime/EndTimes.js";
+import { allEndFailures, allEndTimes, EndFailedNotes } from "./endTime/EndTimes.js";
 import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released } from "./PublishEntry.js";
 import { useReleasedToast } from "./publish/released.js";
 import { refreshAfterChange } from "../components/refresh.js";
@@ -1166,7 +1167,15 @@ function Editor({
   const endScope = useMemo((): EndScope => ({ locales: type.localized ? (sys.locales ?? []) : [], whole: rights.invariant.includes("content.publish"), current: target.locale }), [type.localized, sys.locales, rights, target.locale]);
   const mayEnd = mayPublishHere && mayRun(access.data, "entries.setPublishUntil") && (endScope.whole || endScope.locales.length > 0);
   const ends = allEndTimes(sys, target.locale, statuses);
+  const endFailures = target.changeset === null ? allEndFailures(sys, target.locale, statuses) : [];
   const [ending, setEnding] = useState<EndAsk | null>(null);
+  // Saved: the button that opened the dialog may be another one now. The focus goes to the one in its place.
+  const endButton = useRef<(() => void) | null>(null);
+  useEffect(() => () => endButton.current?.(), []);
+  const keepFocusAtEnd = () => {
+    endButton.current?.();
+    endButton.current = whenFocusIsLost(() => document.querySelector<HTMLElement>("[data-end-time] button"));
+  };
   const onEnd = mayEnd ? setEnding : null;
   const canEnd = onEnd !== null && (sys.status !== "unpublished" || target.changeset !== null);
   const wholeEnd = ends.find((e) => e.locale === null) ?? ends[0];
@@ -1442,7 +1451,7 @@ function Editor({
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
               <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onSite={onSite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
-              {target.changeset === null ? <EndFailedNote sys={sys} title={title} locale={target.locale} onEnd={onEnd} /> : null}
+              {target.changeset === null ? <EndFailedNotes failures={endFailures} title={title} onEnd={onEnd} /> : null}
               {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} hasChanges={sys.status === "changed"} onUpdate={canWrite && mayPublishHere && mayRun(access.data, "changesets.updateScheduled") ? (request) => leaveField(() => setUpdating(request)) : null} /> : <><ApprovalSays changeset={target.changeset} /><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => onTakeBack({ changeset: target.changeset!, entry: target.entry, title, neverLive: neverPublished({ sys }), saved: () => saving.saved(), handOver: () => saving.handOver() })) : null} /></>}
             </>,
             frame.strip,
@@ -1531,7 +1540,7 @@ function Editor({
             <ProblemsPanel check={check} model={model} type={type} onGo={goTo} changeset={target.changeset} onCheck={runCheck} />
           </div>
           <div {...panel("details")}>
-            <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} ends={ends} onEnd={onEnd} />
+            <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} ends={ends} failures={endFailures} sent={sentWork} onEnd={onEnd} />
             <VisibilityPanel
               sys={sys}
               target={target}
@@ -1613,7 +1622,7 @@ function Editor({
           title={title}
           site={sys.site}
           end={mayEnd ? endScope : null}
-          hasEnd={ends.length > 0}
+          ends={ends}
           onReleased={(released) => {
             // At once: the dialog is gone before this form is drawn again.
             const pictures = saving.usedPictures.some((p) => released.entries.includes(p));
@@ -1634,8 +1643,9 @@ function Editor({
             setEnding(null);
             announce(message);
             // Nothing in the draft changed: the form stays, and reads its entry again.
-            void session.reread();
+            void session.reread().finally(keepFocusAtEnd);
           }}
+          onFollow={onFollow}
           onAsked={(released) => {
             setEnding(null);
             void onReleased(released, false);
@@ -1650,12 +1660,14 @@ function Editor({
           locales={endScope.locales}
           type={type}
           model={model}
+          others={sentWork}
           saved={() => saving.saved()}
           onClose={() => setUpdating(null)}
           onUpdated={(released) => {
             saving.handOver();
             return onReleased(released, false);
           }}
+          onFollow={onFollow}
         />
       ) : null}
       {asking !== null ? <RequestReviewDialog view={asking} isOpen onClose={() => setAsking(null)} onAsked={async () => {}} onFollow={onFollow} onDone={() => announce(t("manage.reviewRequested"))} /> : null}

@@ -20,6 +20,8 @@ export interface LocaleStatus {
   status: string | null;
   /** When it alone is taken off the site, where that is known. */
   ends?: string | null;
+  /** Why it is still on the site after its end time, where that is known. */
+  failed?: Sys["publishUntilFailed"];
 }
 
 /** The locales the entry's site has (the entry's own first when it has no site), in the site's order. */
@@ -47,7 +49,7 @@ export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: reado
             ? Promise.resolve<LocaleStatus>({ locale, status: sys.status })
             : api
                 .call("entries.get", { entry: target.entry, locale, changeset: target.changeset })
-                .then((e): LocaleStatus => ({ locale, status: e.sys.status, ends: e.sys.publishUntilLocale ?? null }))
+                .then((e): LocaleStatus => ({ locale, status: e.sys.status, ends: e.sys.publishUntilLocale ?? null, failed: e.sys.publishUntilFailed ?? null }))
                 .catch((): LocaleStatus => ({ locale, status: "unknown" })),
         ),
       ),

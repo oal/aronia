@@ -442,6 +442,25 @@ public sealed class PublishUntilTests
 
     }
 
+    /// <summary>The admin asks this before it offers to ask for approval: the approval's refusal alone would hide the other.</summary>
+    [Fact]
+    public async Task Rule7_a_publish_of_the_time_alone_says_what_is_in_the_way_beside_the_approval_it_needs()
+    {
+        await using var setup = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(setup);
+        var child = await Entries.CreateAndPublishAsync(setup, Entries.Article("child", "Child", author, parent: root));
+        await using var host = await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" });
+        JsonObject Ask() => new()
+        {
+            ["with"] = new JsonArray(), ["locales"] = new JsonArray(), ["invariant"] = false, ["publishUntil"] = At(host, TimeSpan.FromHours(1)),
+        };
+
+        var both = (await host.Authoring.PostJson($"entries/{root}/publish?dryRun=true", Ask())).Problem(HttpStatusCode.Forbidden, "refused", "approvalRequired");
+        Assert.Equal([("approvalRequired", null), ("liveChildren", child)], both["errors"]!.AsArray().Select(e => ((string?)e!["code"], (string?)e["target"])));
+        var alone = (await host.Authoring.PostJson($"entries/{child}/publish?dryRun=true", Ask())).Problem(HttpStatusCode.Forbidden, "refused", "approvalRequired");
+        Assert.Equal("approvalRequired", (string?)alone["errors"]!.AsArray().Single()!["code"]);
+    }
+
     [Fact]
     public async Task Rule7_fallback_languages_are_part_of_whether_a_required_reference_counts_at_its_end()
     {
