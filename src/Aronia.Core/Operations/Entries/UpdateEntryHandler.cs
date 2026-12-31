@@ -323,6 +323,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                             enteredFromPublished.Add(language);
                         }
                         loaded = liveStep.Loaded;
+                        // The carry plan must read the entry after the live languages entered.
+                        matched = null;
                         foreach (var paired in liveStep.CarriedOnly)
                         {
                             carriedOnlyEntering[paired.Key] = paired.Value;
