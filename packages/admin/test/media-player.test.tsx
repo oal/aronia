@@ -2,15 +2,18 @@
 // signed link for playback and downloads, an expired link renewed once at the same place, an unsupported file with a
 // download, a video with no picture, and a failed probe with Try again. The player holds no rules: it asks uploads.link
 // and shows what the host answers.
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MediaPlayer, type MediaFile } from "../src/components/MediaPlayer.js";
+import { assetHost, fixtureWav } from "../testing/fixtures.js";
+import { demoHost } from "../demo/host.js";
+import { libraryWorld } from "../demo/scenes.js";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Call, type Json } from "../testing/fakeHost.js";
 
 const BASE = "/api/authoring/v1";
 const SHA = "aa".repeat(32);
 const VIDEO: MediaFile = { sha256: SHA, mediaType: "video/webm", name: "reading-room.webm" };
-const AUDIO: MediaFile = { sha256: SHA, mediaType: "audio/mpeg", name: "interview.mp3" };
+const AUDIO: MediaFile = { sha256: SHA, mediaType: "audio/wav", name: "interview.wav" };
 
 interface LinkAnswer {
   status: number;
@@ -48,6 +51,7 @@ function problemError(detail: string, hint: string): Response {
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
+  vi.unstubAllGlobals();
   sessionStorage.clear();
   localStorage.clear();
 });
@@ -76,7 +80,7 @@ describe("the media player", () => {
     expect(audio.autoplay).toBe(false);
     expect(audio.loop).toBe(false);
     expect(audio.getAttribute("preload")).toBe("metadata");
-    expect(audio.getAttribute("aria-label")).toBe("interview.mp3");
+    expect(audio.getAttribute("aria-label")).toBe("interview.wav");
     expect(audio.getAttribute("src")).toBe(`${BASE}/uploads/${SHA}/content?access=1~ok`);
     expect(second.links()).toBe(1);
   });
@@ -164,5 +168,116 @@ describe("the media player", () => {
     await waitFor(() => expect(links()).toBe(2));
     expect(await screen.findByTestId("media-player-video")).toBeTruthy();
     expect(fetchSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("stops when a renewed link is refused again and shows the problem", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+      new Response(
+        JSON.stringify({ type: "about:blank", title: "Refused", status: 403, code: "refused", reason: "signatureRequired", detail: "The signed link isn't valid.", hint: "Ask for a new link.", fix: null, errors: [] }),
+        { status: 403, headers: { "content-type": "application/problem+json" } },
+      ),
+    );
+    const { links } = show(VIDEO);
+    const video = await screen.findByTestId("media-player-video");
+    fireEvent.error(video);
+    await waitFor(() => expect(video.getAttribute("src")).toBe(`${BASE}/uploads/${SHA}/content?access=2~ok`));
+    fireEvent.error(video);
+
+    expect(await screen.findByText("The signed link isn't valid.")).toBeTruthy();
+    expect(links()).toBe(2);
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it("pauses when the player leaves view", async () => {
+    let notify: ((entries: { isIntersecting: boolean }[]) => void) | null = null;
+    vi.stubGlobal(
+      "IntersectionObserver",
+      class {
+        constructor(callback: (entries: { isIntersecting: boolean }[]) => void) {
+          notify = callback;
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    show(VIDEO);
+    const video = (await screen.findByTestId("media-player-video")) as HTMLVideoElement;
+    const pause = vi.fn();
+    Object.defineProperty(video, "pause", { configurable: true, value: pause });
+    act(() => notify!([{ isIntersecting: false }]));
+    expect(pause).toHaveBeenCalledTimes(1);
+    act(() => notify!([{ isIntersecting: true }]));
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  it("sets an empty download attribute when the blob has no stored name", async () => {
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 206 }));
+    let clicked: { href: string | null; hasDownload: boolean; download: string | null } | null = null;
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      clicked = { href: this.getAttribute("href"), hasDownload: this.hasAttribute("download"), download: this.getAttribute("download") };
+    });
+    show({ sha256: SHA, mediaType: "video/webm", name: null });
+    const video = await screen.findByTestId("media-player-video");
+    fireEvent.error(video);
+    await screen.findByText("This browser can't play this file. Download it to check it.");
+    fireEvent.click(screen.getByRole("button", { name: "Download" }));
+
+    await waitFor(() => expect(clicked).not.toBeNull());
+    expect(clicked).toEqual({ href: `${BASE}/uploads/${SHA}/content?access=2~ok`, hasDownload: true, download: "" });
+  });
+});
+
+describe("the media fixtures", () => {
+  const WEBM_SHA = "a6".repeat(32);
+  const WAV_SHA = "a7".repeat(32);
+
+  it.each([
+    ["assetHost", assetHost()],
+    ["libraryWorld", libraryWorld()],
+  ])("%s serves ranged WebM video and WAV audio at the signed content address", async (_, handler) => {
+    const host = fakeHost(handler);
+    const video = await host.fetch(`${BASE}/uploads/${WEBM_SHA}/content?access=4102444800~fixture`, { headers: { Range: "bytes=0-3" } });
+    expect(video.status).toBe(206);
+    expect(video.headers.get("content-type")).toBe("video/webm");
+    expect(video.headers.get("accept-ranges")).toBe("bytes");
+    expect(video.headers.get("content-range")).toMatch(/^bytes 0-3\/\d+$/);
+    expect([...(new Uint8Array(await video.arrayBuffer()))]).toEqual([0x1a, 0x45, 0xdf, 0xa3]);
+
+    const full = await host.fetch(`${BASE}/uploads/${WAV_SHA}/content?access=4102444800~fixture`);
+    expect(full.status).toBe(200);
+    expect(full.headers.get("content-type")).toBe("audio/wav");
+    expect(full.headers.get("accept-ranges")).toBe("bytes");
+    const wav = new Uint8Array(await full.arrayBuffer());
+    expect(String.fromCharCode(...wav.slice(0, 4))).toBe("RIFF");
+    expect(String.fromCharCode(...wav.slice(8, 12))).toBe("WAVE");
+
+    const part = await host.fetch(`${BASE}/uploads/${WAV_SHA}/content?access=4102444800~fixture`, { headers: { Range: "bytes=44-47" } });
+    expect(part.status).toBe(206);
+    expect(part.headers.get("content-range")).toBe(`bytes 44-47/${wav.length}`);
+    expect(new Uint8Array(await part.arrayBuffer())).toEqual(wav.slice(44, 48));
+
+    const past = await host.fetch(`${BASE}/uploads/${WAV_SHA}/content?access=4102444800~fixture`, { headers: { Range: `bytes=${wav.length}-` } });
+    expect(past.status).toBe(416);
+    expect(past.headers.get("content-range")).toBe(`bytes */${wav.length}`);
+  });
+
+  it("demoHost serves uploaded audio through its link with ranges", async () => {
+    const host = fakeHost(demoHost().handler);
+    const form = new FormData();
+    const bytes = fixtureWav();
+    const fileBytes = new Uint8Array(bytes.length);
+    fileBytes.set(bytes);
+    form.append("file", new File([fileBytes.buffer], "demo-notes.wav", { type: "audio/wav" }));
+    const uploaded = await host.fetch(`${BASE}/uploads`, { method: "POST", body: form });
+    expect(uploaded.status).toBe(201);
+    const sha = ((await uploaded.json()) as { blob: { sha256: string } }).blob.sha256;
+    const linked = await host.fetch(`${BASE}/uploads/${sha}/link`);
+    expect(linked.status).toBe(200);
+    const { url } = (await linked.json()) as { url: string };
+    const content = await host.fetch(url, { headers: { Range: "bytes=0-3" } });
+    expect(content.status).toBe(206);
+    expect(content.headers.get("content-type")).toBe("audio/wav");
+    expect(content.headers.get("content-range")).toMatch(new RegExp(`^bytes 0-3/\\d+$`));
+    expect(String.fromCharCode(...new Uint8Array(await content.arrayBuffer()))).toBe("RIFF");
   });
 });

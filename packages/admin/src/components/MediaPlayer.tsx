@@ -183,7 +183,7 @@ export function MediaPlayer({ file, label }: { file: MediaFile; label?: string |
       const fresh = await api.call("uploads.link", { sha256: file.sha256 });
       const anchor = document.createElement("a");
       anchor.href = fresh.url;
-      if (file.name) anchor.download = file.name;
+      anchor.download = file.name ?? "";
       anchor.rel = "noopener";
       document.body.appendChild(anchor);
       anchor.click();

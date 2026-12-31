@@ -5,7 +5,7 @@ import { MediaPlayer, type MediaFile } from "./MediaPlayer.js";
 
 const files: { [name: string]: MediaFile } = {
   video: { sha256: "a6".repeat(32), mediaType: "video/webm", name: "reading-room-tour.webm" },
-  audio: { sha256: "a7".repeat(32), mediaType: "audio/mpeg", name: "interview.mp3" },
+  audio: { sha256: "a7".repeat(32), mediaType: "audio/wav", name: "interview.wav" },
   unsupported: { sha256: "a8".repeat(32), mediaType: "video/x-msvideo", name: "archive-clip.avi" },
 };
 
