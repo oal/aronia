@@ -812,8 +812,15 @@ export class EditorSession {
       } else return false;
     }
     const { path } = removal;
-    if (this.restores.get(path) === removal) this.buffer.releaseHeld(path);
+    // An undo that waited and was discarded is made again.
+    if (this.restores.get(path) === removal && this.unsavedAt(path)) this.buffer.releaseHeld(path);
     else {
+      const there = getAt(this.values, path, this.buffer.shape);
+      if (there !== undefined && there !== null) {
+        // Someone put it back, or something else in its place, meanwhile: theirs stays.
+        this.restores.delete(path);
+        return isObject(there) && isObject(removal.item) && there["key"] === removal.item["key"];
+      }
       this.restores.set(path, removal);
       this.putBack(removal);
     }

@@ -185,4 +185,39 @@ describe("Undo of a removal while saves are slow or fail", () => {
     expect(both("a2")).toEqual(["Tickets", "Billetter"]);
     session.dispose();
   });
+
+  it("leaves the item a colleague put back meanwhile as it is, without a second one", async () => {
+    const { world, session, remove, both, writes } = await start();
+    const back = (locale: string, text: string) => {
+      const items = world.fields[locale]!["items"] as JsonObject[];
+      world.fields[locale] = { ...world.fields[locale]!, items: [...items, { key: "a2", type: "checklistItem", sys: { ref: null }, fields: { text, shortName: "second" } }] };
+    };
+    remove("a2");
+    await session.flush();
+    back("en", "Kari's tickets");
+    back("nb", "Karis billetter");
+    world.revision += 1;
+    await session.reread();
+    expect(await session.undoRemoval()).toEqual({ ok: true, missing: [] });
+    expect((session.valueAt("items") as JsonObject[]).map((i) => i["key"])).toEqual(["a1", "a2"]);
+    expect(both("a2")).toEqual(["Kari's tickets", "Karis billetter"]);
+    expect(writes()).toHaveLength(1);
+    expect(session.canUndoRemoval).toBe(false);
+    session.dispose();
+  });
+
+  it("can undo again after an undo that waited for a claim was discarded", async () => {
+    const { session, remove, both } = await start();
+    remove("a2");
+    await session.flush();
+    session.setClaimed(new Map([["items", colleagueClaim]]));
+    expect((await session.undoRemoval()).ok).toBe(false);
+    session.discardHeld("items");
+    session.setClaimed(new Map());
+    await session.reread();
+    expect(both("a2")).toEqual([undefined, undefined]);
+    expect((await session.undoRemoval()).ok).toBe(true);
+    expect(both("a2")).toEqual(["Tickets", "Billetter"]);
+    session.dispose();
+  });
 });

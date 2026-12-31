@@ -262,4 +262,69 @@ public sealed class MatchedListClaimUndoTests
         Assert.DoesNotContain((await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
             .OfType<JsonObject>(), d => (string?)d["changeset"]?["id"] == changeset);
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_language_that_comes_along_from_its_shared_draft_meets_claims_on_every_field_it_brings(bool blocking)
+    {
+        await using var host = await StartAsync(blocking);
+        var id = await FormAsync(host);
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Comes along" }))
+            .Expect(HttpStatusCode.Created).Json["id"]!;
+        using var kari = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+        // The removal changes 'inputs', but Norwegian enters with the title of its shared draft too.
+        (await ClaimAsync(kari, id, "nb", "title", changeset)).Expect(HttpStatusCode.OK);
+
+        var removed = await RemoveAsync(ola, id, changeset);
+
+        if (blocking)
+        {
+            removed.Problem(HttpStatusCode.Forbidden, "refused", "draftLeased");
+            Assert.DoesNotContain((await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+                .OfType<JsonObject>(), d => (string?)d["changeset"]?["id"] == changeset);
+            return;
+        }
+        var warning = Assert.Single(LeasedBy(removed.Expect(HttpStatusCode.OK).Json));
+        Assert.Contains("'title'", warning);
+        Assert.Contains("'nb'", warning);
+    }
+
+    [Theory]
+    [InlineData("title", false)]
+    [InlineData("inputs", true)]
+    public async Task Extracting_in_a_changeset_meets_only_claims_on_the_list(string field, bool refused)
+    {
+        await using var host = await StartAsync(blocking: true);
+        var id = await FormAsync(host);
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+            {
+                ["locale"] = locale, ["target"] = "shared",
+                ["set"] = new JsonObject
+                {
+                    ["inputs[k:a].shared"] = new JsonObject { ["key"] = "s1", ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Hero " + locale } },
+                },
+            })).Expect(HttpStatusCode.OK);
+        }
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Extract" }))
+            .Expect(HttpStatusCode.Created).Json["id"]!;
+        using var kari = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+        (await ClaimAsync(kari, id, "nb", field, changeset)).Expect(HttpStatusCode.OK);
+
+        var extracted = await ola.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["changeset"] = changeset });
+
+        if (refused)
+        {
+            extracted.Problem(HttpStatusCode.Forbidden, "refused", "draftLeased");
+        }
+        else
+        {
+            Assert.Empty(LeasedBy(extracted.Expect(HttpStatusCode.OK).Json["entry"]!));
+        }
+    }
 }

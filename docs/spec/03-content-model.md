@@ -937,13 +937,12 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   `[Matched]` is allowed on a localized `Components<T>` field of a type whose entries have languages: a page,
   entry, asset or localized standalone component. Only embedded, it is `ARN0046`, as is a non-localized field or a
   type without languages: a list in a matched item is already matched, one in an ordinary item has no counterpart.
-  A standalone embedded component keeps it. A type in a matched item is not warned about in an ordinary
-  list; `ARN0047` warns a site's type used only outside them, never a package's. A plain object field held only by
-  an entry, page or asset, in no list and unreachable from components, is `ARN0021`. Turning `[Matched]` on in an applied manifest is an `unsupported` plan step (existing languages may differ; `entries.alignList` is not built), as is becoming localized and matched at once (stay invariant or use a new field). Turning an item field's
+  A standalone embedded component keeps it. `ARN0047` warns a site's type used only outside matched items, never a package's. A plain object field held only by
+  an entry, page or asset, in no list and unreachable from components, is `ARN0021`. Turning `[Matched]` on in an applied manifest is an `unsupported` plan step (existing languages may differ), as is becoming localized and matched at once (stay invariant or use a new field). Turning an item field's
   `[Invariant]` on is refused only when matched lists in both models reach it, directly or nested. A new matched
   field, a newly allowed type in a matched list, and an `[Invariant]` on a component only in ordinary lists are
   allowed; replacing a plain object field of the same class or a matched field starts empty. Turning either off is
-  an `alterField` step changing no data; its hint says to remove it, move content or revert.
+  an `alterField` step changing no data.
 - **Matched lists on write.** A keyed node (item, single component, shared reference) pairs by the same key in
   the other language's field, wherever it stands; place pairs only keyless values. Other types, or shared and
   embedded, pair no texts. The other field is built from the writer's: a paired node keeps its per-language texts,
@@ -962,8 +961,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when
     lengths and types match and named keys match those positions, none elsewhere, warning `matchedListKeys`. Otherwise named keys stay, other items get new keys, and it warns when an item leaves. Nested matched
     lists compare with that key's item, or by position when the outer list paired, wherever it stood. A keyless
-    single component or object keeps its key. Unmatched lists reuse keys by position without warning. Stored keys
-    are unique.
+    single component or object keeps its key. Unmatched lists reuse keys by position without warning.
   - **Layers and revisions.** Shared drafts carry into other languages' shared drafts. In a changeset, a live other
     language forks from its published version; one unpublished, deleted or only in shared drafts is skipped until
     it publishes. A language entering a changeset (`changesets.addEntry` with `move`/`discardShared`,

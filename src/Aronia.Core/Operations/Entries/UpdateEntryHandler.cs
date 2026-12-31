@@ -156,7 +156,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         }
         var touched = target.Changeset is not null ? TouchedParts(loaded, locale, op) : [];
-        var leaseFields = TouchedFields(type, op).Select(f => f.Key).Distinct(StringComparer.Ordinal).ToList();
 
         // An undo's restoreTexts decides once which languages the write may bring into the changeset: those with a
         // draft there, those it names, and those added since the write it undoes. Nothing else enters.
@@ -193,6 +192,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             liveFromPublished = [.. liveFromPublished.Where(restoreAllowed.Contains)];
         }
         var enteredFromPublished = new HashSet<string>(StringComparer.Ordinal);
+        // A language that enters from its shared draft brings every field that draft changes, not only the ones written.
+        var enteredFromShared = new HashSet<string>(StringComparer.Ordinal);
         List<string> companions = [];
         long? enteringRevision = null;
         // A published language only receives when it enters, and so does one taken down without changes since. A write that
@@ -209,9 +210,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             var enteringStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], [locale],
                 bringCompanions: restored is null, allowStayOut: true, includeLiveTargets: restored is null,
-                revision: null, writerLocale: locale, ct, leaseFields).ConfigureAwait(false);
+                revision: null, writerLocale: locale, ct).ConfigureAwait(false);
             loaded = enteringStep.Loaded;
             companions = [.. enteringStep.Companions];
+            enteredFromShared.UnionWith(enteringStep.Entering.Where(l => !enteringStep.EnteredFromPublished.Contains(l)));
             mayStayOut = enteringStep.MayStayOut;
             foreach (var paired in enteringStep.CarriedOnly)
             {
@@ -322,6 +324,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             loaded = working = originalLoaded;
             touched = TouchedParts(loaded, locale, op);
             enteredFromPublished.Clear();
+            enteredFromShared.Clear();
             enteringPlan = null;
             enteringRevision = null;
             mayStayOut = false;
@@ -371,7 +374,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 {
                     var liveStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], live,
                         bringCompanions: false, allowStayOut: false, includeLiveTargets: restoreAllowed is null,
-                        revision: enteringRevision, writerLocale: locale, ct, checkLeases: false).ConfigureAwait(false);
+                        revision: enteringRevision, writerLocale: locale, ct).ConfigureAwait(false);
                     if (liveStep.Entering.Count > 0)
                     {
                         enteringRevision = liveStep.Revision;
@@ -511,9 +514,15 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
             await MatchedWrites.RequireRightsAsync(ctx, loaded, targetLocales,
                 l => otherWrites.TryGetValue(l, out var other) ? other.ChangedFields : (carryPlan.CheckedFields ?? []), ct).ConfigureAwait(false);
-            foreach (var other in otherWrites.Keys.Order(StringComparer.Ordinal))
+            foreach (var language in otherWrites.Keys.Union(enteredFromShared, StringComparer.Ordinal).Order(StringComparer.Ordinal))
             {
-                await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, other, target.Layer, ct, otherWrites.TryGetValue(other, out var written) ? written.ChangedFields : null).ConfigureAwait(false);
+                IEnumerable<string> fields = language == locale ? outcome.ChangedFields
+                    : otherWrites.TryGetValue(language, out var written) ? written.ChangedFields : [];
+                if (enteredFromShared.Contains(language))
+                {
+                    fields = fields.Union(loaded.Variant(language)?.Draft?.ChangedFields ?? [], StringComparer.Ordinal);
+                }
+                await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, language, target.Layer, ct, [.. fields]).ConfigureAwait(false);
             }
         }
 
@@ -878,6 +887,18 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 await MatchedWrites.RequireRightsAsync(ctx, loaded, [.. otherFields.Keys.Order(StringComparer.Ordinal)],
                     l => otherFields[l], ct).ConfigureAwait(false);
             }
+        }
+
+        // The leases of every language written, with the fields that change there; one entering from its shared draft
+        // brings every field that draft changes. A language left out is not checked.
+        foreach (var locale in writeOrder.Order(StringComparer.Ordinal))
+        {
+            IEnumerable<string> fields = combined[locale].ChangedFields;
+            if (entering.Contains(locale, StringComparer.Ordinal) && !enteringStep.EnteredFromPublished.Contains(locale))
+            {
+                fields = fields.Union(loaded.Variant(locale)?.Draft?.ChangedFields ?? [], StringComparer.Ordinal);
+            }
+            await EditLeases.CheckWriteAsync(ctx, entryId, locale, target.Layer, ct, [.. fields]).ConfigureAwait(false);
         }
 
         var checkpoints = new Dictionary<string, Guid>(StringComparer.Ordinal);
