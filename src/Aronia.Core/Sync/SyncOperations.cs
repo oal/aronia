@@ -1521,6 +1521,13 @@ internal static class SyncApplier
             {
                 PlanApplyResult applied;
                 ctx.DepthCheckedByPublish = true;
+                ctx.KeepsDeletedReferences = true;
+                // An entry live at the source with no published language is created without a language: its invariant part
+                // alone, with no variant drafted (its create handler skips the default language's empty draft).
+                ctx.CreatedWithoutLanguage = accepted
+                    .Where(a => a.Item.Live && a.Item.Variants is not { Count: > 0 })
+                    .Select(a => a.Item.Entry)
+                    .ToHashSet();
                 try
                 {
                     applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
@@ -1528,6 +1535,8 @@ internal static class SyncApplier
                 finally
                 {
                     ctx.DepthCheckedByPublish = false;
+                    ctx.KeepsDeletedReferences = false;
+                    ctx.CreatedWithoutLanguage = null;
                 }
                 appliedSteps = applied.Steps;
                 changeset = applied.Changeset ?? changeset;

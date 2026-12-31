@@ -1,5 +1,8 @@
 # Environment sync
 
+- While sync applies a page's steps, `OperationContext.KeepsDeletedReferences` lets `ReferenceResolver` accept a
+  reference to an entry deleted here, as the source has it; publishing judges required references. Only those steps
+  set it (reset in `finally`): never widen it to ordinary writes or plans.
 - Environment sync (M10-B, `src/Aronia.Core/Sync`): `SyncApplier` applies pages as plans through `PlanExecutor`, after
   locking every entry the steps touch and before anything is written (blob rows for fall-through included; read blobs
   with `GetBlobAsync`, not the key-share-locking `GetBlobsAsync`, before those locks). Publishing a sync changeset is a
@@ -41,7 +44,8 @@
   that state while the changeset waits. A stored item is read under the current model (`SyncItems.ContentHash`) so a
   model change while waiting isn't a false conflict. `PendingBaseAsync` gives a created page its parent, gives no
   placement to a page not live in any language, and `Steps` keeps that page's place; an existing page live again gets
-  the source's place from its drafted place too. End times are carried for unpublished languages too (`TimeChanges`
+  the source's place from its drafted place too. A create without a language must be in `ctx.CreatedWithoutLanguage`, or
+  `CreateEntryHandler` drafts the default one. End times are carried for unpublished languages too (`TimeChanges`
   covers `VariantPublishUntil` keys), only when any part of the entry is live after the publish
   (`ChangesetPublishing.Plan`), and skipped when the target has no such variant until the source publishes it. Pending
   bases hold only the state the hash compares (no blob metadata or signed access) and go when the changeset is
