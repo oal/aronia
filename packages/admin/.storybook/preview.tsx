@@ -120,6 +120,10 @@ const preview: Preview = {
         items: [
           { value: "en", title: "English" },
           { value: "nb", title: "Norsk bokmål" },
+          { value: "da", title: "Dansk" },
+          { value: "sv", title: "Svenska" },
+          { value: "de", title: "Deutsch" },
+          { value: "fr", title: "Français" },
         ],
         dynamicTitle: true,
       },

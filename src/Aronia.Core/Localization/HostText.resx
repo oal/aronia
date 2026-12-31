@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The host's own text (docs/spec/13-admin.md#the-admins-own-text): its sign-in, consent, device, invitation, recovery and
-  step-up pages, the problems they show and its emails, in American English (the default). HostText.nb.resx gives every key in
-  Norwegian Bokmål with the same placeholders (HostTextTests checks). {0}, {1}, … are composite-format placeholders.
+  step-up pages, the problems they show and its emails, in American English (the default). HostText.{language}.resx gives every key in
+  each shipped language with the same placeholders (HostTextTests checks). {0}, {1}, … are composite-format placeholders.
 -->
 <root>
   <resheader name="resmimetype">

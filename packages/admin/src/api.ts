@@ -395,7 +395,7 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
  * English message.
  */
 export function errorText(
-  error: { readonly pointer?: string; readonly code: string; readonly reason?: string | null; readonly message: string; readonly locale?: string | null; readonly title?: { readonly en?: string; readonly nb?: string } | null },
+  error: { readonly pointer?: string; readonly code: string; readonly reason?: string | null; readonly message: string; readonly locale?: string | null; readonly title?: { readonly [language: string]: string | undefined } | null },
   i18n: Pick<I18n, "t" | "lang">,
   field: FieldName | null = null,
 ): string {

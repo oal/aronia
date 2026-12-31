@@ -126,11 +126,22 @@ export function wallClockInputs(instant: number, zone: string): { date: string; 
   return { date: `${pad(w.year, 4)}-${pad(w.month)}-${pad(w.day)}`, time: `${pad(w.hour)}:${pad(w.minute)}` };
 }
 
+const FORMAT_LOCALES: { readonly [lang: string]: string } = {
+  en: "en-GB",
+  nb: "nb-NO",
+  da: "da-DK",
+  sv: "sv-SE",
+  de: "de-DE",
+  fr: "fr-FR",
+};
+
+const formatLocale = (lang: string): string => FORMAT_LOCALES[lang] ?? "en-GB";
+
 /** An instant written in a zone, the UI language's way, with the zone's name ("Tuesday 8 December 2026 at 09:00 CET"). */
 export function formatInZone(instant: Date | string, zone: string, lang: string): string {
   const date = typeof instant === "string" ? new Date(instant) : instant;
   if (Number.isNaN(date.getTime())) return "—";
-  return new Intl.DateTimeFormat(lang === "nb" ? "nb-NO" : "en-GB", {
+  return new Intl.DateTimeFormat(formatLocale(lang), {
     timeZone: zone,
     weekday: "long",
     day: "numeric",
@@ -149,7 +160,7 @@ export const formatHere = (instant: Date | string, lang: string): string => form
 export function formatShortInZone(instant: string, zone: string, lang: string): string {
   const date = new Date(instant);
   if (Number.isNaN(date.getTime())) return "—";
-  const locale = lang === "nb" ? "nb-NO" : "en-GB";
+  const locale = formatLocale(lang);
   const year = (d: Date) => new Intl.DateTimeFormat(locale, { timeZone: zone, year: "numeric" }).format(d);
   return new Intl.DateTimeFormat(locale, {
     timeZone: zone,
@@ -167,5 +178,5 @@ export function formatShortInZone(instant: string, zone: string, lang: string): 
 export function weekdayOf(date: string, lang: string): string {
   const clock = parseWallClock(date, "12:00");
   if (clock === null) return "";
-  return new Intl.DateTimeFormat(lang === "nb" ? "nb-NO" : "en-GB", { timeZone: "UTC", weekday: "long" }).format(Date.UTC(clock.year, clock.month - 1, clock.day, 12));
+  return new Intl.DateTimeFormat(formatLocale(lang), { timeZone: "UTC", weekday: "long" }).format(Date.UTC(clock.year, clock.month - 1, clock.day, 12));
 }

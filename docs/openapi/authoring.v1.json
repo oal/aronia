@@ -14067,7 +14067,7 @@
     "/users/me/preferences": {
       "put": {
         "operationId": "users.setPreferences",
-        "summary": "Set your own preferences: the language of the host's pages, the admin and the emails you get (en or nb; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.",
+        "summary": "Set your own preferences: the language of the host's pages, the admin and the emails you get (en, nb, da, sv, de or fr; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.",
         "tags": [
           "users"
         ],

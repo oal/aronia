@@ -35,6 +35,10 @@ export const Pending: Story = { args: { variant: "primary", children: "Publishin
 const words = {
   en: { primary: "Primary", secondary: "Secondary", quiet: "Quiet", danger: "Danger", icon: "With an icon", sm: "Small", disabled: "Disabled", pending: "Pending" },
   nb: { primary: "Primær", secondary: "Sekundær", quiet: "Stille", danger: "Fare", icon: "Med ikon", sm: "Liten", disabled: "Deaktivert", pending: "Venter" },
+  da: { primary: "Primær", secondary: "Sekundær", quiet: "Diskret", danger: "Fare", icon: "Med ikon", sm: "Lille", disabled: "Deaktiveret", pending: "Venter" },
+  sv: { primary: "Primär", secondary: "Sekundär", quiet: "Diskret", danger: "Fara", icon: "Med ikon", sm: "Liten", disabled: "Inaktiverad", pending: "Väntar" },
+  de: { primary: "Primär", secondary: "Sekundär", quiet: "Dezent", danger: "Gefahr", icon: "Mit Symbol", sm: "Klein", disabled: "Deaktiviert", pending: "Lädt" },
+  fr: { primary: "Principal", secondary: "Secondaire", quiet: "Discret", danger: "Danger", icon: "Avec icône", sm: "Petit", disabled: "Désactivé", pending: "En cours" },
 } as const;
 
 /** Every variant, size and state, each labelled with what it shows. */

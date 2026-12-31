@@ -20,7 +20,7 @@ approval, a lease) is the core's, and the admin shows what the core answered.
   `/admin/changesets/{id}` and `/admin/schema/plans/{hash}`, keep working.
 - **Devices.** Desktop first, and usable on a tablet and a phone ([On a phone](#on-a-phone)). Pages side by side and the tree's
   drag and drop are for wider windows.
-- **Languages.** The admin's own text is in English and Norwegian Bokmål, and so are the model's labels where the model translates
+- **Languages.** The admin's own text is in English, Norwegian Bokmål, Danish, Swedish, German and French, and so are the model's labels where the model translates
   them ([Languages](#languages)).
 
 ## Structure
@@ -1045,7 +1045,7 @@ and approval decisions still come from dry runs.
 
 ### The admin's own text
 
-- Every string the admin shows is in both languages. Plurals, dates, times, numbers and lists follow the UI language.
+- Every string the admin shows is in every shipped language (`en`, `nb`, `da`, `sv`, `de`, `fr`). Plurals, dates, times, numbers and lists follow the UI language.
 - **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft.**
 - The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
   from .NET resources.

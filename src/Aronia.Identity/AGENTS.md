@@ -12,9 +12,9 @@
   server does). A provider's trusted email finds a user who already signs in another way only with `LinkByEmail`
   (`IdentityFixTests`, `OAuthServerTests`).
 - The host's own pages and emails (`Aronia.Identity`, `UserAccounts`) take every word from `HostText.resx` and
-  `HostText.nb.resx` (`src/Aronia.Core/Localization`): a page through `PageText` (`t["Key"]`, `t.Html` encodes the
+  `HostText.{language}.resx` (`src/Aronia.Core/Localization`): a page through `PageText` (`t["Key"]`, `t.Html` encodes the
   template and takes encoded arguments), a problem a page shows as a `HostMessage` (key and arguments; its English is
-  what logs and the API see), an email in the recipient's `users.language`. Add a key to both files with the same
+  what logs and the API see), an email in the recipient's `users.language`. Add a key to every file with the same
   placeholders (`HostTextTests` fails otherwise, and on a key the code names that doesn't exist); developer-facing
-  protocol errors (token, register, revoke, client metadata) stay English. Norwegian wording follows `packages/admin/src/i18n/nb.ts`.
+  protocol errors (token, register, revoke, client metadata) stay English. Each language's wording follows `packages/admin/src/i18n/{language}.ts`.
 - The pages are styled only by `Assets/pages.css`, a copy of the admin's tokens: keep it in step with `packages/admin/src/styles.css` (`test/tokens.test.ts` checks both, in `pnpm test`).
