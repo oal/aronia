@@ -1,7 +1,7 @@
 import { useMatch, useRouterState } from "@tanstack/react-router";
 import { localeOfPath, usesHostLocale, type Locale } from "./words";
 
-/** The locale of the page being shown: its entry's, else the root menu's on a host per locale, else the address's. */
+/** The locale of the page being shown: its route's, else the root menu's on a host per locale, else the address's. */
 export function useLocale(): Locale {
   const data = useMatch({ from: "/$", shouldThrow: false })?.loaderData;
   const page = data?.kind === "page" ? data.page : undefined;
