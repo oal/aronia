@@ -27,8 +27,11 @@ public enum Is
     /// <summary><c>lte</c>.</summary>
     AtMost,
 
-    /// <summary><c>startsWith</c>, for text.</summary>
+    /// <summary><c>startsWith</c>, for text: ignores case and compares normalized forms.</summary>
     StartingWith,
+
+    /// <summary><c>containsText</c>, for text: ignores case and compares normalized forms.</summary>
+    ContainingText,
 }
 
 /// <summary>A page of a list.</summary>

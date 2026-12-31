@@ -444,7 +444,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         // A merged page's ranges, and a filter with ancestor terms, are estimated far above what they read, so Postgres
         // would compile them for longer than they run. The setting is local to the batch's transaction, never left on the connection.
         return await PageAsync(page, count, parameters, query.Sort.Count, ct,
-            withoutJit: query.RangeTypes is not null || QuerySql.FiltersByAncestor(query)).ConfigureAwait(false);
+            withoutJit: query.RangeTypes is not null || QuerySql.FiltersByAncestor(query) || QuerySql.FiltersByText(query)).ConfigureAwait(false);
     }
 
     public async ValueTask<IReadOnlyList<ValueCountRow>> CountValuesAsync(ValueCountQuery query, CancellationToken ct)
