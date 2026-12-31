@@ -118,11 +118,11 @@ public sealed partial class FormSubmissions(
                 var outbound = environment is null || await environment.AllowsOutboundAsync(session, cancellationToken).ConfigureAwait(false);
                 var actor = Actor.ForCode(FormPassOn.ActorName, access);
                 var jobs = jobQueue.In(session, null, actor.ToRef());
-                var passedOn = await FormPassOn.PassOnAsync(session, catalog, jobs, actor, stored, outbound, now, cancellationToken).ConfigureAwait(false);
-                if (passedOn)
+                await FormPassOn.PassOnAsync(session, catalog, jobs, actor, stored, outbound, now, cancellationToken).ConfigureAwait(false);
+                if (FirstEmailKey(form) is { } replyToKey)
                 {
-                    // Keep what reply-to reads, so removing the input later doesn't change the address.
-                    await session.Forms.SetReplyToKeyAsync(stored.Id, FirstEmailKey(form), cancellationToken).ConfigureAwait(false);
+                    // Keep what reply-to reads, also for spam, so removing the input later doesn't change the address.
+                    await session.Forms.SetReplyToKeyAsync(stored.Id, replyToKey, cancellationToken).ConfigureAwait(false);
                 }
             }
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);

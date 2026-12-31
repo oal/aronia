@@ -95,7 +95,7 @@ public sealed record FormSubmissionStoreResult(FormSubmissionRow Submission, boo
 /// addresses), and a failure that ended it.
 /// </summary>
 public sealed record FormEmailState(bool PassedOn, bool Suppressed, string? ReplyToKey, IReadOnlyList<string> SentHashes,
-    string? FailureReason, int? FailureRecipients);
+    string? FailureReason, int? FailureRecipients, bool Done);
 
 /// <summary>
 /// Why a form's email failed for good: our own reason code, never the mail server's text. The number of recipients is
@@ -161,7 +161,7 @@ public interface IFormsStore
     /// <summary>Remembers that one recipient (by its address's hash) got the submission's email.</summary>
     ValueTask RecordEmailSentAsync(Guid submissionId, string recipientHash, CancellationToken cancellationToken);
 
-    /// <summary>Clears the delivered hashes and any recorded failure: every recipient got the email.</summary>
+    /// <summary>Marks the email done, clears the delivered hashes and any recorded failure: every recipient got it.</summary>
     ValueTask FinishEmailAsync(Guid submissionId, CancellationToken cancellationToken);
 
     /// <summary>Records that the submission's email failed for good, with our reason code and how many recipients missed it.</summary>

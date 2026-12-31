@@ -69,9 +69,11 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 failure_recipients integer,
                 suppressed boolean NOT NULL DEFAULT false,
                 passed_on boolean NOT NULL DEFAULT false,
-                reply_to_key text
+                reply_to_key text,
+                done boolean NOT NULL DEFAULT false
             );
-            ALTER TABLE forms_submission_emails ADD COLUMN IF NOT EXISTS reply_to_key text
+            ALTER TABLE forms_submission_emails ADD COLUMN IF NOT EXISTS reply_to_key text;
+            ALTER TABLE forms_submission_emails ADD COLUMN IF NOT EXISTS done boolean NOT NULL DEFAULT false
             """, ct).ConfigureAwait(false);
 
     public ValueTask<FormSubmissionRow?> GetAsync(Guid id, DateTimeOffset now, CancellationToken ct) =>
@@ -138,10 +140,10 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
 
     public async ValueTask<FormEmailState?> GetEmailStateAsync(Guid submissionId, CancellationToken ct) =>
         await SingleAsync(
-            "SELECT passed_on, suppressed, reply_to_key, sent_hashes, failure_reason, failure_recipients FROM forms_submission_emails WHERE submission_id = $1",
+            "SELECT passed_on, suppressed, reply_to_key, sent_hashes, failure_reason, failure_recipients, done FROM forms_submission_emails WHERE submission_id = $1",
             r => new FormEmailState(r.GetBoolean(0), r.GetBoolean(1), r.GetText(2),
                 r.GetString(3).Length == 0 ? [] : r.GetString(3).Split(',', StringSplitOptions.RemoveEmptyEntries),
-                r.GetText(4), r.IsDBNull(5) ? null : r.GetInt32(5)),
+                r.GetText(4), r.IsDBNull(5) ? null : r.GetInt32(5), r.GetBoolean(6)),
             ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
 
     public async ValueTask<bool> TryClaimPassOnAsync(Guid submissionId, CancellationToken ct) =>
@@ -165,7 +167,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         await ExecuteAsync(
             """
             INSERT INTO forms_submission_emails (submission_id, reply_to_key)
-            SELECT $1::uuid, $2::text WHERE EXISTS (SELECT 1 FROM forms_submissions WHERE id = $1)
+            SELECT id, $2::text FROM (SELECT id FROM forms_submissions WHERE id = $1 FOR KEY SHARE) s
             ON CONFLICT (submission_id) DO UPDATE SET reply_to_key = coalesce(forms_submission_emails.reply_to_key, EXCLUDED.reply_to_key)
             """, ct, Sql.Uuid(submissionId), Sql.Text(replyToKey)).ConfigureAwait(false);
 
@@ -173,7 +175,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         await ExecuteAsync(
             """
             INSERT INTO forms_submission_emails (submission_id, sent_hashes)
-            SELECT $1::uuid, $2::text WHERE EXISTS (SELECT 1 FROM forms_submissions WHERE id = $1)
+            SELECT id, $2::text FROM (SELECT id FROM forms_submissions WHERE id = $1 FOR KEY SHARE) s
             ON CONFLICT (submission_id) DO UPDATE SET
                 sent_hashes = CASE
                     WHEN forms_submission_emails.sent_hashes = '' THEN $2
@@ -185,14 +187,14 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
 
     public async ValueTask FinishEmailAsync(Guid submissionId, CancellationToken ct) =>
         await ExecuteAsync(
-            "UPDATE forms_submission_emails SET sent_hashes = '', failure_reason = NULL, failure_recipients = NULL WHERE submission_id = $1",
+            "UPDATE forms_submission_emails SET sent_hashes = '', failure_reason = NULL, failure_recipients = NULL, done = true WHERE submission_id = $1",
             ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
 
     public async ValueTask RecordEmailFailureAsync(Guid submissionId, string reason, int recipients, CancellationToken ct) =>
         await ExecuteAsync(
             """
             INSERT INTO forms_submission_emails (submission_id, failure_reason, failure_recipients)
-            SELECT $1::uuid, $2::text, $3::integer WHERE EXISTS (SELECT 1 FROM forms_submissions WHERE id = $1)
+            SELECT id, $2::text, $3::integer FROM (SELECT id FROM forms_submissions WHERE id = $1 FOR KEY SHARE) s
             ON CONFLICT (submission_id) DO UPDATE SET failure_reason = $2, failure_recipients = $3
             """, ct, Sql.Uuid(submissionId), Sql.Text(reason), Sql.Int(recipients)).ConfigureAwait(false);
 
@@ -397,7 +399,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             """
             DELETE FROM forms_submissions WHERE id IN (
                 SELECT id FROM forms_submissions WHERE delete_at <= $1 ORDER BY delete_at, id LIMIT $2
-            )
+            ) AND delete_at <= $1
             RETURNING id
             """,
             r => r.GetGuid(0), ct, Sql.Time(now), Sql.Int(batch)).ConfigureAwait(false);

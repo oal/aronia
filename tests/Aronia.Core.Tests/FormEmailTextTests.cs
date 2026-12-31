@@ -66,6 +66,18 @@ public sealed class FormEmailTextTests
     }
 
     [Fact]
+    public void Header_cleaning_drops_direction_marks_and_other_format_characters()
+    {
+        var row = Row() with { FormTitle = "Title \u202Eabc\u200B\u200E\uFEFF x" };
+        var message = FormSubmissionEmailJob.BuildMessage(row, "one@example.com", null, false, null, FormMessages.English);
+        Assert.Equal("New submission: Title abc x", message.Subject);
+        Assert.DoesNotContain("\u202E", message.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u200B", message.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("\u200E", message.Subject, StringComparison.Ordinal);
+        Assert.DoesNotContain("\uFEFF", message.Subject, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void Address_hashes_are_keyed_by_the_submission()
     {
         var first = FormSubmissionEmailJob.HashAddress(Guid.Parse("0195f3b0-4000-7000-8000-000000000001"), "one@example.com");

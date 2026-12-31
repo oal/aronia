@@ -8,10 +8,6 @@ using Microsoft.Extensions.Logging;
 using Aronia.Email;
 using Aronia.Hosting;
 using Aronia.Jobs;
-using Aronia.Problems;
-using Aronia.Query;
-using Aronia.Reading;
-using Aronia.Schema;
 using Aronia.Storage;
 
 namespace Aronia.Forms;
@@ -20,15 +16,13 @@ namespace Aronia.Forms;
 public sealed record FormSubmissionEmailInput(Guid Submission);
 
 /// <summary>
-/// <c>forms.email</c>: emails one form submission to the form's live recipients, one message each. It reads the
-/// published form with the host's own trust whatever its visibility, and remembers which recipients got theirs by a
-/// keyed hash of the address, so a retry sends only to the rest. A failure that ends records only our reason code and
-/// how many recipients missed it, never the mail server's text.
+/// <c>forms.email</c>: emails one form submission to its stored recipients, one message each. It reads no form
+/// content: the title, labels, answers and reply-to's key are stored with the submission and the recipients are in
+/// <c>forms_recipients</c>, so an unpublished or deleted form still sends while its recipients are stored. It remembers
+/// which recipients got theirs by a submission-keyed hash of the address, so a retry sends only to the rest. A failure
+/// that ends records only our reason code and how many recipients missed it, never the mail server's text.
 /// </summary>
 internal sealed partial class FormSubmissionEmailJob(
-    SiteReaders readers,
-    ReadScopes scopes,
-    SchemaRegistry registry,
     FormsOptions options,
     FormMessagesRegistry messages,
     IConfiguration configuration,
@@ -41,15 +35,13 @@ internal sealed partial class FormSubmissionEmailJob(
     /// <summary>The most one recipient's send may take. Internal so tests can make it short.</summary>
     internal static TimeSpan SendTimeout { get; set; } = TimeSpan.FromSeconds(30);
 
-    /// <summary>How long one attempt may spend sending, well below the job's own timeout. Internal so tests can make it short.</summary>
-    internal static TimeSpan AttemptLimit { get; set; } = TimeSpan.FromMinutes(5);
-
     /// <summary>A slow mail server stops being tried after this many timeouts in a row in one attempt.</summary>
     internal const int MaxConsecutiveTimeouts = 3;
 
     public static JobDefinition Definition => new(JobName, null)
     {
-        MaxAttempts = 3,
+        // Eight attempts, spread over about an hour by the scheduler's backoff (30 s doubling).
+        MaxAttempts = 8,
         Timeout = TimeSpan.FromMinutes(15),
         Description = "Email a form submission to the form's recipients.",
     };
@@ -84,22 +76,25 @@ internal sealed partial class FormSubmissionEmailJob(
             {
                 return Skipped("suppressed");
             }
+            if (state is not { PassedOn: true })
+            {
+                // A submission that was never passed on, such as spam run by hand, sends nothing.
+                return Skipped("notPassedOn");
+            }
+            if (state.Done)
+            {
+                return Skipped("done");
+            }
             recipients = await read.Forms.GetRecipientsAsync(row.FormId, cancellationToken).ConfigureAwait(false);
         }
         if (recipients is null || recipients.Recipients.Count == 0)
         {
-            // Recipients are read from the form when the job runs. A form with none by then gets no email.
+            // Recipients are read when the job runs. A form with none gets no email.
             return Skipped("noRecipients");
         }
         if (environment is not null && !await environment.AllowsOutboundAsync(cancellationToken).ConfigureAwait(false))
         {
             return Skipped("restored");
-        }
-        var form = await ReadLiveFormAsync(row, cancellationToken).ConfigureAwait(false);
-        if (form is null)
-        {
-            // The form is gone, unpublished or no longer in the submission's language. Nothing is sent.
-            return Skipped("formMissing");
         }
         var linkOnly = options.EmailLinkOnly;
         var origin = configuration["Aronia:Admin:Origin"];
@@ -111,25 +106,26 @@ internal sealed partial class FormSubmissionEmailJob(
             throw new InvalidOperationException("Emails with only a link need Aronia:Admin:Origin to be set.");
         }
         var texts = messages.For(row.Locale);
-        var replyTo = linkOnly ? null : ReplyTo(row, form, state?.ReplyToKey);
-        var deliveredHashes = new HashSet<string>(state?.SentHashes ?? [], StringComparer.Ordinal);
-        var deadline = context.Clock.GetUtcNow() + (AttemptLimit > TimeSpan.Zero ? AttemptLimit : TimeSpan.FromMinutes(5));
-        var alreadySent = 0;
+        var replyTo = linkOnly ? null : ReplyTo(row, state.ReplyToKey);
+        var deliveredHashes = new HashSet<string>(state.SentHashes, StringComparer.Ordinal);
+        var pending = recipients.Recipients
+            .Where(recipient => !deliveredHashes.Contains(HashAddress(id, recipient)))
+            .ToList();
+        var alreadySent = recipients.Recipients.Count - pending.Count;
+        var attemptLimit = options.EmailAttemptLimit > TimeSpan.Zero ? options.EmailAttemptLimit : TimeSpan.FromMinutes(5);
+        var deadline = context.Clock.GetUtcNow() + attemptLimit;
         var sent = 0;
         var failed = 0;
         var timedOut = 0;
         var consecutiveTimeouts = 0;
         var stoppedAtDeadline = false;
         var stoppedForTimeouts = false;
-        foreach (var recipient in recipients.Recipients)
+        // Each attempt starts three recipients further along among those who are left.
+        var start = pending.Count == 0 ? 0 : ((context.Run.Attempts - 1) * MaxConsecutiveTimeouts) % pending.Count;
+        var ordered = pending.Skip(start).Concat(pending.Take(start)).ToList();
+        foreach (var recipient in ordered)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var hash = HashAddress(id, recipient);
-            if (deliveredHashes.Contains(hash))
-            {
-                alreadySent++;
-                continue;
-            }
             if (sender is null)
             {
                 failed++;
@@ -140,8 +136,9 @@ internal sealed partial class FormSubmissionEmailJob(
                 stoppedAtDeadline = true;
                 break;
             }
+            var hash = HashAddress(id, recipient);
             var message = BuildMessage(row, recipient, replyTo, linkOnly, link, texts);
-            var reason = await TrySendAsync(sender, message, context.Clock, cancellationToken).ConfigureAwait(false);
+            var (reason, errorType) = await TrySendAsync(sender, message, context.Clock, cancellationToken).ConfigureAwait(false);
             if (reason is not null)
             {
                 failed++;
@@ -154,7 +151,7 @@ internal sealed partial class FormSubmissionEmailJob(
                 {
                     consecutiveTimeouts = 0;
                 }
-                LogSendFailed(logger, id, reason);
+                LogSendFailed(logger, id, reason, errorType!);
                 if (consecutiveTimeouts >= MaxConsecutiveTimeouts)
                 {
                     // One slow server must not use the whole job: stop trying after a few timeouts in a row, then
@@ -177,7 +174,7 @@ internal sealed partial class FormSubmissionEmailJob(
         var remaining = recipients.Recipients.Count(recipient => !deliveredHashes.Contains(HashAddress(id, recipient)));
         if (remaining == 0)
         {
-            // Everybody got theirs: clear the address hashes and any old failure.
+            // Everybody got theirs: mark it done and clear the address hashes and any old failure.
             await using var write = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
             await write.Forms.FinishEmailAsync(id, cancellationToken).ConfigureAwait(false);
             await write.CommitAsync(cancellationToken).ConfigureAwait(false);
@@ -190,7 +187,8 @@ internal sealed partial class FormSubmissionEmailJob(
                 : stoppedForTimeouts || stoppedAtDeadline || (failed > 0 && timedOut == failed)
                     ? FormEmailFailureReasons.TimedOut
                     : FormEmailFailureReasons.SendFailed;
-            if (context.Run.Attempts >= Definition.MaxAttempts)
+            // Without a sender the inbox says so at once, not after the last attempt.
+            if (sender is null || context.Run.Attempts >= Definition.MaxAttempts)
             {
                 await using var write = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false);
                 await write.Forms.RecordEmailFailureAsync(id, reason, remaining, cancellationToken).ConfigureAwait(false);
@@ -203,54 +201,18 @@ internal sealed partial class FormSubmissionEmailJob(
         return new JsonObject { ["sent"] = sent, ["alreadySent"] = alreadySent };
     }
 
-    private async ValueTask<FormEntry?> ReadLiveFormAsync(FormSubmissionRow submission, CancellationToken cancellationToken)
-    {
-        if (registry.FindServedSite(submission.Site) is not { } site || !site.Locales.Contains(submission.Locale, StringComparer.Ordinal))
-        {
-            return null;
-        }
-        try
-        {
-            // The host's own trust: the published form whatever its visibility is, since who may read the form as a
-            // visitor has nothing to do with whether the form's recipients get the submission. QueryAccess is the
-            // core's trusted read scope, as a published-only preview token uses it, without marking it a preview.
-            var scope = await scopes.CreateAsync(site,
-                new QueryAccess(Reader.Preview, ReadSource.Published, Personal: true),
-                stega: false, cancellationToken).ConfigureAwait(false);
-            var reader = readers.Open(scope, submission.Locale, cancellationToken: cancellationToken);
-            var read = await reader.EntryAsync<FormEntry>(submission.FormId, cancellationToken: cancellationToken).ConfigureAwait(false);
-            return read is not null && string.Equals(read.Locale, submission.Locale, StringComparison.Ordinal) ? read.Entry : null;
-        }
-        catch (ProblemException ex) when (ex.Problem.Code is ProblemCode.NotFound or ProblemCode.Refused or ProblemCode.Unauthenticated)
-        {
-            return null;
-        }
-    }
-
     /// <summary>
     /// The answer to the form's first email input, as one plain address, or null. The key is the one kept with the
-    /// submission when it arrived, falling back to the live form. The answer was checked when it was stored, and is
-    /// checked again here so a header break could never pass.
+    /// submission when it arrived, also for spam. The answer was checked when it was stored, and is checked again
+    /// here so a header break could never pass.
     /// </summary>
-    private static string? ReplyTo(FormSubmissionRow row, FormEntry form, string? storedKey)
+    private static string? ReplyTo(FormSubmissionRow row, string? storedKey)
     {
-        var key = storedKey;
-        if (key is null)
-        {
-            foreach (var component in form.Inputs)
-            {
-                if (component.Value is EmailInput)
-                {
-                    key = component.Key;
-                    break;
-                }
-            }
-        }
-        if (string.IsNullOrEmpty(key))
+        if (string.IsNullOrEmpty(storedKey))
         {
             return null;
         }
-        var answer = row.Answers.FirstOrDefault(a => string.Equals(a.Key, key, StringComparison.Ordinal));
+        var answer = row.Answers.FirstOrDefault(a => string.Equals(a.Key, storedKey, StringComparison.Ordinal));
         if (answer is null || answer.Values.Count != 1)
         {
             return null;
@@ -324,7 +286,7 @@ internal sealed partial class FormSubmissionEmailJob(
     }
 
     /// <summary>
-    /// Normalizes every kind of line break to <c>\\n</c> and strips control characters except line breaks and tabs.
+    /// Normalizes every kind of line break to <c>\n</c> and strips control characters except line breaks and tabs.
     /// </summary>
     private static string CleanLines(string? text)
     {
@@ -366,9 +328,30 @@ internal sealed partial class FormSubmissionEmailJob(
     private static string CleanLabel(string? text) =>
         string.Concat(CleanLines(text).Select(c => c == '\n' ? ' ' : c)).Trim();
 
-    /// <summary>Control characters and Unicode line or paragraph separators become spaces in a header.</summary>
-    private static string CleanHeader(string? text) =>
-        text is null ? "" : string.Concat(text.Select(c => char.IsControl(c) || c is '\u2028' or '\u2029' ? ' ' : c)).Trim();
+    /// <summary>
+    /// Control characters and Unicode line or paragraph separators become spaces in a header; direction marks and
+    /// other invisible formatting characters are dropped.
+    /// </summary>
+    private static string CleanHeader(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return "";
+        }
+        var result = new StringBuilder(text.Length);
+        foreach (var c in text)
+        {
+            if (char.IsControl(c) || c is '\u2028' or '\u2029')
+            {
+                result.Append(' ');
+            }
+            else if (CharUnicodeInfo.GetUnicodeCategory(c) != UnicodeCategory.Format)
+            {
+                result.Append(c);
+            }
+        }
+        return result.ToString().Trim();
+    }
 
     /// <summary>The address's hash, keyed by the submission's id so one address never has the same hash in two submissions.</summary>
     internal static string HashAddress(Guid submissionId, string address)
@@ -380,35 +363,37 @@ internal sealed partial class FormSubmissionEmailJob(
 
     [System.Diagnostics.CodeAnalysis.SuppressMessage("Design", "CA1031:Do not catch general exception types",
         Justification = "Any failure of the sender is one reason code of ours; the sender's text may hold addresses.")]
-    private async ValueTask<string?> TrySendAsync(IEmailSender sender, EmailMessage message, TimeProvider clock, CancellationToken cancellationToken)
+    private async ValueTask<(string? Reason, string? ErrorType)> TrySendAsync(IEmailSender sender, EmailMessage message, TimeProvider clock,
+        CancellationToken cancellationToken)
     {
         using var timeout = new CancellationTokenSource(SendTimeout > TimeSpan.Zero ? SendTimeout : TimeSpan.FromSeconds(30), clock);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeout.Token);
         try
         {
             await sender.SendAsync(message, linked.Token).AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
-            return null;
+            return (null, null);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // The host is stopping or the run was cancelled: that run is taken up again and is not a failure.
             throw;
         }
-        catch (OperationCanceledException) when (timeout.IsCancellationRequested)
+        catch (Exception ex) when (ex is OperationCanceledException or TimeoutException)
         {
-            return FormEmailFailureReasons.TimedOut;
+            // A cancellation that isn't the caller's and a sender's own timeout are both timeouts.
+            return (FormEmailFailureReasons.TimedOut, ex.GetType().Name);
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // The sender's exception may name the address or the message. Its type is not logged either.
-            return FormEmailFailureReasons.SendFailed;
+            // The sender's exception may name the address or the message. Only its type is logged.
+            return (FormEmailFailureReasons.SendFailed, ex.GetType().Name);
         }
     }
 
     private static JsonObject Skipped(string reason) => new() { ["skipped"] = reason };
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The email for form submission {Submission} failed for a recipient ({Reason}).")]
-    private static partial void LogSendFailed(ILogger logger, Guid submission, string reason);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The email for form submission {Submission} failed for a recipient ({Reason}, {ErrorType}).")]
+    private static partial void LogSendFailed(ILogger logger, Guid submission, string reason, string errorType);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The email for form submission {Submission} failed for good for {Recipients} recipient(s) ({Reason}).")]
     private static partial void LogFailed(ILogger logger, Guid submission, string reason, int recipients);
@@ -436,6 +421,6 @@ internal sealed partial class FormEmailStartup(IStorage storage, ILogger<FormEma
 
     public Task RunSiteOnlyAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Some forms have recipients, but this host has no email sender, so their submissions are not emailed. Configure Aronia:Email (for example Aronia:Email:Sender and Aronia:Email:Smtp).")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Some forms have recipients, but this host has no email sender, so their submissions are not emailed. Configure Aronia:Email (for example Aronia:Email:From and Aronia:Email:Smtp).")]
     private static partial void LogNoSender(ILogger logger);
 }

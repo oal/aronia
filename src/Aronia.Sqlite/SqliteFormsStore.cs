@@ -50,7 +50,8 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             failure_recipients INTEGER,
             suppressed INTEGER NOT NULL DEFAULT 0,
             passed_on INTEGER NOT NULL DEFAULT 0,
-            reply_to_key TEXT
+            reply_to_key TEXT,
+            done INTEGER NOT NULL DEFAULT 0
         ) STRICT, WITHOUT ROWID
         """;
 
@@ -88,9 +89,14 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             db.Run(Table);
             db.Run(RecipientsTable);
             db.Run(EmailsTable);
-            if (!db.List("PRAGMA table_info(forms_submission_emails)", r => r.GetString(1)).Contains("reply_to_key", StringComparer.Ordinal))
+            var columns = db.List("PRAGMA table_info(forms_submission_emails)", r => r.GetString(1));
+            if (!columns.Contains("reply_to_key", StringComparer.Ordinal))
             {
                 db.Run("ALTER TABLE forms_submission_emails ADD COLUMN reply_to_key TEXT");
+            }
+            if (!columns.Contains("done", StringComparer.Ordinal))
+            {
+                db.Run("ALTER TABLE forms_submission_emails ADD COLUMN done INTEGER NOT NULL DEFAULT 0");
             }
             var there = db.List("SELECT name FROM sqlite_schema WHERE type = 'index'", r => r.GetString(0)).ToHashSet(StringComparer.Ordinal);
             foreach (var (name, sql) in Indexes)
@@ -170,10 +176,10 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
 
     public async ValueTask<FormEmailState?> GetEmailStateAsync(Guid submissionId, CancellationToken ct) =>
         await SingleAsync(
-            "SELECT passed_on, suppressed, reply_to_key, sent_hashes, failure_reason, failure_recipients FROM forms_submission_emails WHERE submission_id = $1",
+            "SELECT passed_on, suppressed, reply_to_key, sent_hashes, failure_reason, failure_recipients, done FROM forms_submission_emails WHERE submission_id = $1",
             r => new FormEmailState(r.GetInt64(0) != 0, r.GetInt64(1) != 0, r.GetText(2),
                 r.GetString(3).Length == 0 ? [] : r.GetString(3).Split(',', StringSplitOptions.RemoveEmptyEntries),
-                r.GetText(4), r.IsDBNull(5) ? null : (int)r.GetInt64(5)),
+                r.GetText(4), r.IsDBNull(5) ? null : (int)r.GetInt64(5), r.GetInt64(6) != 0),
             ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
 
     public async ValueTask<bool> TryClaimPassOnAsync(Guid submissionId, CancellationToken ct) =>
@@ -217,7 +223,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
 
     public async ValueTask FinishEmailAsync(Guid submissionId, CancellationToken ct) =>
         await ExecuteAsync(
-            "UPDATE forms_submission_emails SET sent_hashes = '', failure_reason = NULL, failure_recipients = NULL WHERE submission_id = $1",
+            "UPDATE forms_submission_emails SET sent_hashes = '', failure_reason = NULL, failure_recipients = NULL, done = 1 WHERE submission_id = $1",
             ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
 
     public async ValueTask RecordEmailFailureAsync(Guid submissionId, string reason, int recipients, CancellationToken ct) =>
