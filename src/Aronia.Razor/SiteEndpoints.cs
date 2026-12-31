@@ -27,7 +27,7 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
 
     public void Map(IEndpointRouteBuilder endpoints)
     {
-        var site = endpoints.MapGroup("");
+        var site = endpoints.MapGroup("").WithMetadata(new SiteSurface());
         site.RequireRateLimit(RateLimitPolicies.Query);
         site.ExcludeFromDescription();
         site.Map(PreviewRules.Path, Guarded(PreviewRoutes.RouteAsync));
@@ -43,6 +43,12 @@ internal sealed partial class SiteEndpoints(ILogger<SiteEndpoints> logger) : ISi
         site.MapMethods("/sitemap.xml", Read, Guarded(SitemapAsync)).WithOrder(int.MaxValue - 1);
         site.MapMethods("/robots.txt", Read, Guarded(RobotsAsync)).WithOrder(int.MaxValue - 1);
         site.MapMethods("{**path}", Read, PageAsync).WithOrder(int.MaxValue).WithDisplayName("Aronia site pages");
+        // Addresses packages map on the site's own host (forms' /__aronia/form and script), with their own limits.
+        var package = endpoints.MapGroup("").WithMetadata(new SiteSurface());
+        foreach (var route in endpoints.ServiceProvider.GetServices<ISiteRoute>())
+        {
+            route.Map(package);
+        }
     }
 
     private static RequestDelegate Guarded(RequestDelegate answer) =>

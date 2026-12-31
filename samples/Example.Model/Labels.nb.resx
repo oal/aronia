@@ -140,6 +140,9 @@
   <data name="landingPage.body" xml:space="preserve">
     <value>Tekst</value>
   </data>
+  <data name="landingPage.form" xml:space="preserve">
+    <value>Skjema</value>
+  </data>
   <data name="newsPage" xml:space="preserve">
     <value>Journal</value>
   </data>

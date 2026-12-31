@@ -73,16 +73,30 @@ public sealed record FormMessages
     public string EmailSubject { get; init; } = "New submission: {0}";
 
     /// <summary>The first line of the email to a form's recipients; <c>{0}</c> is the form's title.</summary>
-    public string EmailIntro { get; init; } = "A new submission was sent for the form \"{0}\".";
+    public string EmailIntro { get; init; } = "Someone has sent the form \"{0}\".";
 
-    /// <summary>The line above the answers in the email to a form's recipients.</summary>
-    public string EmailAnswers { get; init; } = "Answers:";
+    /// <summary>The line with the time it was sent; <c>{0}</c> is the date and time.</summary>
+    public string EmailSent { get; init; } = "Sent: {0}";
 
     /// <summary>The line with the link to the inbox; <c>{0}</c> is the link.</summary>
-    public string EmailLink { get; init; } = "Open the form's inbox in the admin: {0}";
+    public string EmailLink { get; init; } = "Open it in the admin: {0}";
 
     /// <summary>The value written for a ticked checkbox in the email to a form's recipients.</summary>
     public string EmailCheckboxYes { get; init; } = "Yes";
+    /// <summary>The heading of the summary of problems above a form.</summary>
+    public string ErrorSummary { get; init; } = "There are problems with your answers.";
+
+    /// <summary>The message when the form is too busy or couldn't be sent, with the answers kept.</summary>
+    public string TryAgain { get; init; } = "Something went wrong. Your answers are still here. Please try again.";
+
+    /// <summary>The note a preview shows beside a form: everything is checked, nothing is sent or stored.</summary>
+    public string Preview { get; init; } = "Preview: nothing is sent or stored.";
+
+    /// <summary>The short text after the label of a required input, beside the required attribute.</summary>
+    public string RequiredIndicator { get; init; } = "Required";
+
+    /// <summary>The message when the form can't be sent (a malformed post, an unavailable form or one too large).</summary>
+    public string CannotSend { get; init; } = "The form could not be sent. Please check the page and try again.";
 
     /// <summary>The built-in English messages.</summary>
     public static FormMessages English { get; } = new();
@@ -112,10 +126,15 @@ public sealed record FormMessages
         Checkbox = "Du må krysse av dette feltet.",
         Sent = "Takk. Svarene dine er sendt.",
         InvalidCharacters = "Denne teksten har tegn som ikke kan brukes.",
+        ErrorSummary = "Det er feil i svarene dine.",
+        TryAgain = "Noe gikk galt. Svarene dine er fortsatt her. Prøv igjen.",
+        Preview = "Forhåndsvisning: ingenting sendes eller lagres.",
+        RequiredIndicator = "Må fylles ut",
+        CannotSend = "Skjemaet kunne ikke sendes. Sjekk siden og prøv igjen.",
         EmailSubject = "Ny innsending: {0}",
-        EmailIntro = "En ny innsending ble sendt for skjemaet «{0}».",
-        EmailAnswers = "Svar:",
-        EmailLink = "Åpne innboksen for skjemaet i administrasjonen: {0}",
+        EmailIntro = "Noen har sendt inn skjemaet «{0}».",
+        EmailSent = "Sendt: {0}",
+        EmailLink = "Åpne den i administrasjonen: {0}",
         EmailCheckboxYes = "Ja",
     };
 
@@ -169,9 +188,14 @@ public sealed record FormMessages
         yield return (nameof(Checkbox), Checkbox, 0);
         yield return (nameof(Sent), Sent, 0);
         yield return (nameof(InvalidCharacters), InvalidCharacters, 0);
+        yield return (nameof(ErrorSummary), ErrorSummary, 0);
+        yield return (nameof(TryAgain), TryAgain, 0);
+        yield return (nameof(Preview), Preview, 0);
+        yield return (nameof(RequiredIndicator), RequiredIndicator, 0);
+        yield return (nameof(CannotSend), CannotSend, 0);
         yield return (nameof(EmailSubject), EmailSubject, 1);
         yield return (nameof(EmailIntro), EmailIntro, 1);
-        yield return (nameof(EmailAnswers), EmailAnswers, 0);
+        yield return (nameof(EmailSent), EmailSent, 1);
         yield return (nameof(EmailLink), EmailLink, 1);
         yield return (nameof(EmailCheckboxYes), EmailCheckboxYes, 0);
     }

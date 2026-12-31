@@ -3,4 +3,7 @@
   <PropertyGroup>
     <AroniaModelProject>true</AroniaModelProject>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Aronia.Forms/Aronia.Forms.csproj" />
+  </ItemGroup>
 </Project>

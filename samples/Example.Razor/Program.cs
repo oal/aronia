@@ -9,6 +9,8 @@ using Aronia.Postgres;
 using Aronia.Razor;
 using Aronia.Sqlite;
 using Aronia.Statistics;
+using Aronia.Forms;
+using Aronia.Forms.Razor;
 
 // The sample site in Razor: the CMS, its admin and the site in one process, without Node. It is the same site as
 // samples/web (TanStack Start), from the same model, content and database, so the two can be read side by side and run at the
@@ -41,6 +43,9 @@ builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIg
     .AddAdmin()
     // How people and AI find and read the site, by page. Counted outside development, or with Aronia:Statistics:Enabled.
     .AddStatistics()
+    // Forms editors build, drawn by the package's Razor views and posted to /__aronia/form.
+    .AddForms()
+    .AddRazorForms()
     .AddRazorSite<App>(site =>
     {
         // For the structured data in every page's head.

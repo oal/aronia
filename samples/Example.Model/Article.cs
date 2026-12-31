@@ -1,4 +1,5 @@
 using Aronia;
+using Aronia.Forms;
 
 namespace Example.Model;
 
@@ -77,6 +78,10 @@ public sealed partial record LandingPage : IPage<LandingPage>
 
     [Searchable(SearchWeight.D), Display("Text")]
     public RichText Body { get; init; } = RichText.Empty;
+
+    /// <summary>The contact form, where the page shows one.</summary>
+    [RequiresTargetLanguage, Display("Form")]
+    public Ref<FormEntry>? Form { get; init; }
 }
 
 /// <summary>
