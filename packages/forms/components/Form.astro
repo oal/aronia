@@ -14,7 +14,7 @@ import {
   type FormOptions,
   type FormState,
 } from "../dist/index.js";
-import { formStateOf, takeFormInstance } from "../dist/server.js";
+import { formStateOf, warnOnDuplicateForm } from "../dist/server.js";
 import FormFieldView from "./FormField.astro";
 
 type InputComponent = (props: { field: FormField; context: FormDataContext }) => unknown;
@@ -31,8 +31,8 @@ interface Props {
   /** The form's page, the path a plain post goes back to. Default `/`. */
   page?: string;
   /**
-   * Which copy of the form on the page. When left out, the copies of one form are numbered in the order they are drawn
-   * on an on-demand page (`0`, `1`, ...); give `instance` when the page is built statically.
+   * Which copy of the form on the page: `0` (default), `1`, ... at most `999`. Give each copy its own, as React's
+   * `instance` prop: in development, two copies with the same form id and instance warn in the console.
    */
   instance?: string | number | null;
   /** Whether the form is drawn in a preview: it says so and sending checks everything, storing nothing. */
@@ -60,11 +60,7 @@ interface Props {
 const props = Astro.props;
 const value = props.value ?? null;
 const live = isLiveForm(value);
-// Taken synchronously before anything awaits, so copies of one form keep the order they are drawn in.
-const givenInstance = props.instance;
-const instance = givenInstance !== undefined && givenInstance !== null
-  ? givenInstance
-  : (live ? takeFormInstance(value.id) : null) ?? 0;
+const instance = props.instance ?? 0;
 const state = props.state !== undefined
   ? props.state
   : live && typeof Astro.request?.url === "string"
@@ -80,6 +76,7 @@ const formOptions: FormOptions = {
   ...(props.endpoint !== undefined ? { endpoint: props.endpoint } : {}),
 };
 const context = live ? createFormContext(value, formOptions) : null;
+if (context !== null) warnOnDuplicateForm(context.formId, context.instance);
 const wrapperClass = context === null ? "" : ["aronia-form", props.class].filter((part): part is string => typeof part === "string" && part.length > 0).join(" ");
 const CustomForm = props.form ?? null;
 const components = props.components ?? {};

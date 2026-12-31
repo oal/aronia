@@ -1,15 +1,15 @@
 // The server-rendered front ends' form request scope (docs/spec/14-forms.md#two-forms-on-one-page): the post a
-// plain post is drawing again, the number of each copy of a form on this page, and the state of one form on it.
-// Astro's middleware runs every page in a scope and draws a posted page again in one with its post.
+// plain post is drawing again, the state of one form on the page, and the warning when two copies share an instance.
+// Astro's middleware runs a page in a scope and draws a posted page again in one with its post.
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { bypassesFormCache, normalizeInstance, showsSentMessage } from "./cookie.js";
 import type { FormPost, FormState } from "./context.js";
 
-/** What one request's form rendering needs: its post (or null) and how many copies of each form were drawn. */
+/** What one request's form rendering needs: its post (or null) and how many copies of each form and instance were drawn. */
 export interface FormRequestScope {
   post: FormPost | null;
-  instances: Map<string, number>;
+  copies: Map<string, number>;
 }
 
 const KEY = Symbol.for("aronia.forms.requestScope");
@@ -22,7 +22,7 @@ function storage(): AsyncLocalStorage<FormRequestScope> {
 
 /** Runs `run` in a fresh form request scope, with `post` for the page it draws (null on an ordinary page). */
 export function withFormRequestScope<T>(post: FormPost | null, run: () => T): T {
-  return storage().run({ post, instances: new Map<string, number>() }, run);
+  return storage().run({ post, copies: new Map<string, number>() }, run);
 }
 
 /** The form post being drawn, or null on an ordinary page. */
@@ -30,21 +30,36 @@ export function currentFormPost(): FormPost | null {
   return storage().getStore()?.post ?? null;
 }
 
-/** The form request scope of the page being rendered, or null outside one (a static build). */
-export function currentFormRequestScope(): FormRequestScope | null {
-  return storage().getStore() ?? null;
+/** Whether this process is a development server: NODE_ENV first, then Vite's import.meta.env.DEV. */
+export function isDevelopment(): boolean {
+  try {
+    const env = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process?.env;
+    if (env?.["NODE_ENV"] !== undefined) return env["NODE_ENV"] === "development";
+  } catch {
+    // No process: fall through to Vite's flag.
+  }
+  const vite = (import.meta as { env?: { DEV?: unknown } }).env;
+  return vite?.DEV === true;
 }
 
 /**
- * The next copy number of a form on the page being drawn (`0`, `1`, ...), per form id and in the order the forms are
- * drawn. Null outside a form request scope.
+ * Notes one drawn copy of a form and its instance, and in development warns once when a second copy on the same page
+ * has the same form id and instance: their ids and answers would collide. Returns whether it warned.
  */
-export function takeFormInstance(formId: string): string | null {
+export function warnOnDuplicateForm(formId: string, instance: string | number = 0): boolean {
   const scope = storage().getStore();
-  if (scope === undefined) return null;
-  const next = scope.instances.get(formId) ?? 0;
-  scope.instances.set(formId, next + 1);
-  return String(next);
+  if (scope === undefined) return false;
+  const copy = normalizeInstance(instance);
+  const key = `${formId}:${copy}`;
+  const count = (scope.copies.get(key) ?? 0) + 1;
+  scope.copies.set(key, count);
+  if (count !== 2 || !isDevelopment()) return false;
+  const { console } = globalThis as { console?: { warn(...data: unknown[]): void } };
+  console?.warn(
+    `Aronia: two forms with the id "${formId}" and the instance "${copy}" are drawn on this page. ` +
+      "Set a different instance prop on each copy (0, 1, ...) so their ids and answers stay apart.",
+  );
+  return true;
 }
 
 /**

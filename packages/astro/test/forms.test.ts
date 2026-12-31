@@ -16,7 +16,7 @@ import {
   messagesFor,
   summaryItemText,
 } from "@aronia-cms/forms";
-import { withFormRequestScope } from "@aronia-cms/forms/server";
+import { warnOnDuplicateForm, withFormRequestScope } from "@aronia-cms/forms/server";
 import { aroniaMiddleware, formStateOf, type AroniaMiddlewareOptions } from "../src/index.js";
 import { FORM_ID } from "./forms-fixture/src/form.js";
 import { FormsFakeCms, PREVIEW_TOKEN } from "./forms-cms.js";
@@ -66,38 +66,52 @@ function make(options: Partial<AroniaMiddlewareOptions> = {}, cms = new FormsFak
 }
 
 async function run(harn: Harness, request: Request, page?: (request: Request) => Response | Promise<Response>): Promise<Response> {
-  const context = contextFor(request);
-  const next = async (payload?: unknown): Promise<Response> => {
-    const target = payload instanceof Request
-      ? payload
-      : payload !== undefined
-        ? new Request(new URL(String(payload), request.url))
-        : request;
-    const state = formStateOf(target, FORM_ID, 0);
-    const seen: Seen = {
-      method: target.method,
-      path: new URL(target.url).pathname + new URL(target.url).search,
-      cookie: target.headers.get("cookie"),
-      previewHeader: target.headers.get("aronia-preview-slot"),
-      stateName: state?.answers?.["name"]?.[0] ?? null,
-      stateEmail: state?.answers?.["email"]?.[0] ?? null,
-      stateError: state?.problems?.["email"] ?? null,
-      stateProto: state?.problems?.["__proto__"] ?? null,
-      stateNotice: state?.notice === true,
-      stateSent: state?.sent === true,
+  const locals: Record<string, unknown> = {};
+  const execute = async (current: Request): Promise<Response> => {
+    const context = {
+      request: current,
+      url: new URL(current.url),
+      locals,
+      isPrerendered: false,
+      clientAddress: "203.0.113.50",
+      rewrite: (payload: unknown) => {
+        const target = payload instanceof Request ? payload : new Request(new URL(String(payload), current.url));
+        return execute(target);
+      },
+    } as unknown as APIContext;
+    const next = async (payload?: unknown): Promise<Response> => {
+      const target = payload instanceof Request
+        ? payload
+        : payload !== undefined
+          ? new Request(new URL(String(payload), current.url))
+          : current;
+      const state = formStateOf(target, FORM_ID, 0);
+      const seen: Seen = {
+        method: target.method,
+        path: new URL(target.url).pathname + new URL(target.url).search,
+        cookie: target.headers.get("cookie"),
+        previewHeader: target.headers.get("aronia-preview-slot"),
+        stateName: state?.answers?.["name"]?.[0] ?? null,
+        stateEmail: state?.answers?.["email"]?.[0] ?? null,
+        stateError: state?.problems?.["email"] ?? null,
+        stateProto: state?.problems?.["__proto__"] ?? null,
+        stateNotice: state?.notice === true,
+        stateSent: state?.sent === true,
+      };
+      harn.seen.push(seen);
+      if (page !== undefined) return page(target);
+      return new Response(
+        `<html lang="en"><body><form data-aronia-form=""><input name="answers[name]" value="${seen.stateName ?? ""}">` +
+          `<p class="aronia-form-error">${seen.stateError ?? ""}</p><p class="aronia-form-proto">${seen.stateProto ?? ""}</p>` +
+          `<p class="aronia-form-notice">${seen.stateNotice ? "try again" : ""}</p><p class="aronia-form-sent">${seen.stateSent ? "sent" : ""}</p></form></body></html>`,
+        { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Tag": "e:form" } },
+      );
     };
-    harn.seen.push(seen);
-    if (page !== undefined) return page(target);
-    return new Response(
-      `<html lang="en"><body><form data-aronia-form=""><input name="answers[name]" value="${seen.stateName ?? ""}">` +
-        `<p class="aronia-form-error">${seen.stateError ?? ""}</p><p class="aronia-form-proto">${seen.stateProto ?? ""}</p>` +
-        `<p class="aronia-form-notice">${seen.stateNotice ? "try again" : ""}</p><p class="aronia-form-sent">${seen.stateSent ? "sent" : ""}</p></form></body></html>`,
-      { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Tag": "e:form" } },
-    );
+    const response = await harn.middleware(context, next);
+    if (!(response instanceof Response)) throw new Error("the middleware answered nothing");
+    return response;
   };
-  const response = await harn.middleware(context, next);
-  if (!(response instanceof Response)) throw new Error("the middleware answered nothing");
-  return response;
+  return execute(request);
 }
 
 function jsonPost(answers: Record<string, unknown> = { name: "Ada", email: "ada@example.com" }, extra: Record<string, unknown> = {}, headers: Record<string, string> = {}): Request {
@@ -217,6 +231,57 @@ describe("POST /__aronia/form in the middleware", () => {
     expect(failing.cms.submissions).toHaveLength(0);
     expect(warn).toHaveBeenCalled();
   });
+
+  it("resolves the visitor hook and the preview check once for a plain post", async () => {
+    let visitorCalls = 0;
+    const harn = make({
+      visitor: () => {
+        visitorCalls++;
+        if (visitorCalls > 1) throw new Error("the second visitor call must not happen");
+        return { groups: ["members"] };
+      },
+    });
+    const answer = await run(harn, plainPost({ "answers[email]": "bad" }));
+    expect(answer.status).toBe(422);
+    expect(await answer.text()).toContain("Plain Ada");
+    expect(visitorCalls).toBe(1);
+    expect(harn.cms.submissions).toHaveLength(1);
+    expect(harn.cms.submissions[0]!.headers.get(VISITOR_GROUPS_HEADER)).toBe("members");
+
+    const preview = make();
+    const previewAnswer = await run(preview, plainPost({ "answers[email]": "bad" }, { Cookie: `aronia_preview=${PREVIEW_TOKEN}` }));
+    expect(previewAnswer.status).toBe(422);
+    expect(await previewAnswer.text()).toContain("Plain Ada");
+    expect(preview.cms.requests.filter((line) => line === "GET /api/query/v1/preview")).toHaveLength(1);
+  });
+
+  it("warns once in development when two copies of a form on a page share an instance", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const before = process.env["NODE_ENV"];
+    try {
+      process.env["NODE_ENV"] = "development";
+      withFormRequestScope(null, () => {
+        expect(warnOnDuplicateForm(FORM_ID, 0)).toBe(false);
+        expect(warnOnDuplicateForm(FORM_ID, 0)).toBe(true);
+        expect(warnOnDuplicateForm(FORM_ID, 0)).toBe(false);
+        expect(warnOnDuplicateForm(FORM_ID, 1)).toBe(false);
+        expect(warnOnDuplicateForm("0195f0e0-0000-7000-8000-000000000099", 0)).toBe(false);
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+      expect(String(warn.mock.calls[0]![0])).toContain(FORM_ID);
+      expect(String(warn.mock.calls[0]![0])).toContain('instance "0"');
+
+      process.env["NODE_ENV"] = "production";
+      withFormRequestScope(null, () => {
+        warnOnDuplicateForm(FORM_ID, 0);
+        warnOnDuplicateForm(FORM_ID, 0);
+      });
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      if (before === undefined) delete process.env["NODE_ENV"];
+      else process.env["NODE_ENV"] = before;
+    }
+  });
 });
 
 describe("the page drawn again after a plain post", () => {
@@ -283,18 +348,26 @@ describe("the page drawn again after a plain post", () => {
       forms: {},
     });
     const render = async (request: Request): Promise<Response> => {
-      const target = request.url.endsWith(FORM_ENDPOINT) ? new Request(new URL("/contact", request.url), { method: "GET", headers: request.headers }) : request;
-      const answer = await middleware(contextFor(request), async (payload) => {
-        const page = payload instanceof Request ? payload : target;
-        const state = formStateOf(page, FORM_ID, 0);
-        const name = state?.answers?.["name"]?.[0] ?? "";
-        if (name.length > 0) seen[name] = page.method;
-        return new Response(`page ${name} error ${state?.problems?.["email"] ?? ""}`, {
-          headers: { "Content-Type": "text/html; charset=utf-8" },
+      const locals: Record<string, unknown> = {};
+      const execute = async (current: Request): Promise<Response> => {
+        const context = {
+          ...contextFor(current),
+          locals,
+          rewrite: (payload: unknown) => execute(payload instanceof Request ? payload : new Request(new URL(String(payload), current.url))),
+        } as unknown as APIContext;
+        const answer = await middleware(context, async (payload) => {
+          const page = payload instanceof Request ? payload : current;
+          const state = formStateOf(page, FORM_ID, 0);
+          const name = state?.answers?.["name"]?.[0] ?? "";
+          if (name.length > 0) seen[name] = page.method;
+          return new Response(`page ${name} error ${state?.problems?.["email"] ?? ""}`, {
+            headers: { "Content-Type": "text/html; charset=utf-8" },
+          });
         });
-      });
-      if (!(answer instanceof Response)) throw new Error("the middleware answered nothing");
-      return answer;
+        if (!(answer instanceof Response)) throw new Error("the middleware answered nothing");
+        return answer;
+      };
+      return execute(request);
     };
     const [a, b] = await Promise.all([
       render(plainPost({ "answers[name]": "UNIQUE-A", "answers[email]": "bad-a" })),
@@ -373,13 +446,16 @@ describe("answers, the sent cookie and redirects", () => {
     const withParameter = await get("/contact?aronia_form=abc123");
     expect(withParameter.headers.get("X-Aronia-Cache")).toBeNull();
     expect(withParameter.headers.get("Cache-Control")).toBe("no-store");
+    expect(withParameter.headers.get("Cache-Tag")).toBeNull();
     expect(await withParameter.text()).not.toContain('<p class="aronia-form-sent">sent</p>');
     const withCookie = await get("/contact", cookie);
     expect(withCookie.headers.get("X-Aronia-Cache")).toBeNull();
     expect(withCookie.headers.get("Cache-Control")).toBe("no-store");
+    expect(withCookie.headers.get("Cache-Tag")).toBeNull();
     const sent = await get("/contact?aronia_form=abc123", cookie);
     expect(sent.headers.get("X-Aronia-Cache")).toBeNull();
     expect(sent.headers.get("Cache-Control")).toBe("no-store");
+    expect(sent.headers.get("Cache-Tag")).toBeNull();
     expect(harn.seen.at(-1)!.stateSent).toBe(true);
     const cachedAgain = await get("/contact");
     expect(cachedAgain.headers.get("X-Aronia-Cache")).toBe("hit");

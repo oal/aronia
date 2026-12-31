@@ -12,6 +12,7 @@ const path = Astro.url.pathname;
   <head><meta charset="utf-8" /><title>{fields.heading}</title></head>
   <body>
     <h1>{fields.heading}</h1>
+    <p id="own-path">{(Astro.locals as { ownPath?: string }).ownPath ?? ""}</p>
     <Form value={fields.form} locale={page.entry.locale} page={path} preview={preview !== null} />
   </body>
 </html>

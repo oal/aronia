@@ -8,5 +8,7 @@ export default defineConfig({
   output: "server",
   adapter: node({ mode: "standalone" }),
   integrations: [aronia({ contentSecurity: {}, requireUrl: false })],
+  // The public host a TLS-ending proxy forwards to this site, so Astro's own origin check accepts it.
+  security: { allowedDomains: [{ hostname: "www.example.com", protocol: "https" }] },
   logLevel: "error",
 });

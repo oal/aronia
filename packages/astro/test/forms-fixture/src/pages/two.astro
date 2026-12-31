@@ -8,7 +8,7 @@ const path = Astro.url.pathname;
   <head><meta charset="utf-8" /><title>Two forms</title></head>
   <body>
     <h1>Two forms</h1>
-    <div id="first"><Form value={FORM} locale="en" page={path} /></div>
-    <div id="second"><Form value={FORM} locale="en" page={path} /></div>
+    <div id="first"><Form value={FORM} locale="en" page={path} instance={0} /></div>
+    <div id="second"><Form value={FORM} locale="en" page={path} instance={1} /></div>
   </body>
 </html>

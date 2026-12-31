@@ -44,7 +44,7 @@ import {
 import { bypassesPageCacheForForm, currentFormPost, formStateOf, withFormRequestScope } from "@aronia-cms/forms/server";
 import { isGone, setAronia } from "./locals.js";
 
-/** The forms part of the middleware: `POST /__aronia/form`, the copy numbering and the post a page draws again. */
+/** The forms part of the middleware: `POST /__aronia/form` and the post a page draws again. */
 export interface FormsMiddlewareOptions {
   /**
    * The site a form is submitted to. Default: the middleware's `site` option, else `main`. In preview the session's
@@ -172,6 +172,28 @@ function tagsOf(value: string | null): string[] {
 function withNoStore(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-store");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** Per-request values shared by the middleware and its nested pass after a rewrite. */
+const REQUEST_MEMO = Symbol.for("aronia.astro.requestMemo");
+interface RequestMemo {
+  visitor?: Promise<Visitor | null>;
+  preview?: Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>>;
+}
+
+/** The memo kept on the request's locals, which a rewrite keeps. */
+function requestMemoOf(locals: object): RequestMemo {
+  const holder = locals as { [REQUEST_MEMO]?: RequestMemo };
+  return (holder[REQUEST_MEMO] ??= {});
+}
+
+/** A response without any cache tag header: what a form's state depends on is never tagged. */
+function withoutTagHeaders(response: Response, tagHeader: string): Response {
+  if (!response.headers.has(tagHeader) && !response.headers.has("Cache-Tag")) return response;
+  const headers = new Headers(response.headers);
+  headers.delete(tagHeader);
+  headers.delete("Cache-Tag");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
@@ -356,6 +378,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   const formContexts = new WeakMap<Request, Parameters<MiddlewareHandler>[0]>();
   /** Each POST /__aronia/form's visitor reader, from the request's own sign-in. */
   const formVisitors = new WeakMap<Request, () => Promise<Visitor | null>>();
+  /** Each POST /__aronia/form's preview check, shared with the page drawn again. */
+  const formPreviews = new WeakMap<Request, (request: Request) => Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>>>();
   /** Each POST /__aronia/form's renderer of the posted page, set by the request that received it. */
   const postedRenders = new WeakMap<Request, (post: FormPost) => Promise<Response>>();
   const formEndpoint: ((request: Request) => Promise<Response | null>) | null = options.forms === undefined
@@ -384,10 +408,13 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
         : {}),
       previewToken: async (request: Request) => {
         // Null for a token that stopped working. A check that fails throws, and the endpoint then sends nothing.
-        const checked = await previewSessionOfRequest(request, {
-          baseUrl,
-          ...(options.fetch ? { fetch: options.fetch } : {}),
-        });
+        const read = formPreviews.get(request);
+        const checked = read === undefined
+          ? await previewSessionOfRequest(request, {
+              baseUrl,
+              ...(options.fetch ? { fetch: options.fetch } : {}),
+            })
+          : await read(request);
         return checked === null ? null : { token: checked.token, site: checked.session.site };
       },
       renderPage: async (request, post) => {
@@ -537,6 +564,17 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       requestDeadlines.set(request, deadline);
     }
     const requestDeadline = deadline ?? null;
+    const memo = requestMemoOf(context.locals);
+    const previewOf = (target: Request): Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>> => {
+      if (memo.preview === undefined) {
+        const previewCheck = { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) };
+        memo.preview = previewSessionOfRequest(
+          target,
+          requestDeadline === null ? previewCheck : { ...previewCheck, timeoutMs: Math.max(1, requestDeadline - Date.now()) },
+        );
+      }
+      return memo.preview;
+    };
     const requestUrl = new URL(request.url);
     const revalidating = requestUrl.pathname === revalidatePath;
     const { url, failed: originsUnread } = revalidating ? { url: requestUrl, failed: false } : await publicUrlOf(request, requestDeadline);
@@ -591,35 +629,31 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     let visitor: Visitor | null = null;
     let signedIn = false;
     const resolveVisitor = async (): Promise<Visitor | null> => {
-      if (options.visitor && !hookFailed.has(request)) {
-        try {
-          visitor = (await options.visitor(context)) ?? null;
-        } catch (error) {
-          hookFailed.add(request);
-          console.error("Aronia: the visitor hook failed.", error);
-          throw error;
-        }
+      if (memo.visitor === undefined) {
+        memo.visitor = (async () => {
+          if (!options.visitor || hookFailed.has(request)) return null;
+          try {
+            return (await options.visitor(context)) ?? null;
+          } catch (error) {
+            hookFailed.add(request);
+            console.error("Aronia: the visitor hook failed.", error);
+            throw error;
+          }
+        })();
       }
+      visitor = await memo.visitor;
       signedIn = visitor !== null;
       return visitor;
     };
     let renderedSite: string | null = options.site ?? cms.siteId;
     let adminOrigin: string | null = null;
-    const renderPage = async (limit: PageCacheLimit, target?: { request: Request; address: Request; url: URL; invoke: () => Promise<Response> }): Promise<Response> => {
-      const posted = target !== undefined;
-      const renderAddress = target?.address ?? address;
-      const renderUrl = target?.url ?? url;
-      const invoke = target?.invoke ?? (() => next());
-      const previewCheck = { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) };
-      const session = await previewSessionOfRequest(
-        renderAddress,
-        requestDeadline === null ? previewCheck : { ...previewCheck, timeoutMs: Math.max(1, requestDeadline - Date.now()) },
-      );
+    const renderPage = async (limit: PageCacheLimit): Promise<Response> => {
+      const session = await previewOf(address);
       adminOrigin = session?.session.adminOrigin ?? null;
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
       const added = new Headers();
-      const missingRead = posted ? undefined : missing.get(request);
+      const missingRead = missing.get(request);
       if (missingRead !== undefined) {
         tags.add(missingRead.tags);
         for (const [name, value] of missingRead.headers) added.set(name, value);
@@ -634,9 +668,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       let bound: AroniaClient<S> = limited;
       let unknownHost: AroniaError | undefined;
       try {
-        const { site, perRequest } = await siteOfRequest(limited, { url: renderUrl.href }, { site: options.site ?? null, preview: session?.session ?? null });
+        const { site, perRequest } = await siteOfRequest(limited, { url: url.href }, { site: options.site ?? null, preview: session?.session ?? null });
         renderedSite = site;
-        requestSites.set(renderAddress, site);
+        requestSites.set(address, site);
         bound = limited.forSite(site as SiteOf<S>);
         if (perRequest) added.set("Vary", "Host");
       } catch (error) {
@@ -646,17 +680,17 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       }
       const client = (session ? bound.withToken(session.token).withStega(stega).withHints(true) : bound.withVisitor(visitor)).withTags(tags);
       setAronia(context.locals, {
-        client, preview: session?.session ?? null, page: null, tags, url: renderUrl, responseHeaders: added,
+        client, preview: session?.session ?? null, page: null, tags, url, responseHeaders: added,
         cacheAtMost: (seconds, by) => limit.atMost(seconds, by),
         ...(unknownHost ? { unknownHost } : {}),
       });
       let response: Response;
       try {
-        response = await invoke();
+        response = await next();
         // Read the 404 page whole, so a failing layout is caught here and its reads reach the tags.
         if (missingRead !== undefined && response.body !== null) response = new Response(await response.arrayBuffer(), response);
       } catch (error) {
-        if (missingRead === undefined || posted) throw error;
+        if (missingRead === undefined) throw error;
         console.error("Aronia: the 404 page failed:", error);
         return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Content-Type": "text/plain" } });
       }
@@ -665,7 +699,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       if (!cacheableStatus(response.status) && !/\bno-store\b/i.test(response.headers.get("Cache-Control") ?? "")) {
         added.set("Cache-Control", session ? "private, no-store" : "no-store");
       }
-      if (!posted && missingRead === undefined && response.status === 404 && response.body === null) {
+      if (missingRead === undefined && response.status === 404 && response.body === null) {
         const own = response.headers.get("Cache-Control");
         // With a preview cookie only the answer's own no-store stands: its own private could still be kept by the browser.
         const ownPrivate = own !== null && (inPreview ? /\bno-store\b/i : /\b(private|no-store)\b/i).test(own);
@@ -684,7 +718,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       // A path gone for good (410), marked by resolvePage: the site's not-found page (404.astro), with status 410,
       // and not counted as missing. Astro refuses to rewrite an on-demand page to a prerendered 404 page, so then
       // the answer is a short plain HTML body (with status 410 and the cache headers and tags kept).
-      if (!posted && isGone(context.locals) && response.status === 410 && response.body === null) {
+      if (isGone(context.locals) && response.status === 410 && response.body === null) {
         let page: Response | null = null;
         try {
           page = await next("/404");
@@ -784,28 +818,12 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       return limit.applyTo(response);
     };
 
-    /** Draws the posted page again for a plain form post, in a request scope holding the post. */
+    /** Draws the posted page again for a plain form post, with a real GET rewrite through the whole middleware chain. */
     const renderPosted = async (post: FormPost, postedRequest: Request): Promise<Response> => {
       const pageUrl = new URL(post.page, url);
       const inner = formPageRequest(postedRequest, pageUrl);
       await resolveVisitor();
-      const limit = createPageCacheLimit();
-      const outerLimit = rendering.get(context.locals);
-      rendering.set(context.locals, limit);
-      try {
-        const response = await withFormRequestScope(post, () => renderPage(limit, {
-          request: inner,
-          address: inner,
-          url: pageUrl,
-          invoke: () => next(inner),
-        }));
-        // The headers are final from here (a streaming page has sent them).
-        if (response.body !== null && response.status < 500) limit.close();
-        return limit.applyTo(response);
-      } finally {
-        if (outerLimit) rendering.set(context.locals, outerLimit);
-        else rendering.delete(context.locals);
-      }
+      return withFormRequestScope(post, () => context.rewrite(inner));
     };
 
     // POST /__aronia/form (and 405 for anything else there): the endpoint's answer is complete, kept out of the page
@@ -814,6 +832,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const formRequest = request.method === "POST" ? requestWithUrl(request, url) : address;
       formContexts.set(formRequest, context);
       formVisitors.set(formRequest, resolveVisitor);
+      formPreviews.set(formRequest, previewOf);
       postedRenders.set(formRequest, (post) => renderPosted(post, formRequest));
       const answered = await formEndpoint(formRequest);
       if (answered !== null) return secured(capped(answered, renderedSite), url, adminOrigin);
@@ -824,7 +843,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     const outer = rendering.get(context.locals);
     // A request with the sent cookie or the form's query parameter never reads from or fills the page cache, and its
     // answer is no-store (docs/spec/14-forms.md#the-page-cache-and-the-message).
-    const formBypass = bypassesPageCacheForForm(request);
+    const formBypass = bypassesPageCacheForForm(request) || currentFormPost() !== null;
     // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's
     // or one whose visitor hook failed. A request whose origin lookup failed may have fallen back to the first site, so
     // it is never kept or answered from it.
@@ -838,7 +857,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const page = becomesPage ? new Response(null, { status: 404, headers: { "Content-Type": "text/html" } }) : response;
       collector.page(address, page, { publicUrl: url, site: renderedSite, preview: inPreview });
     }
-    const final = originsUnread || formBypass ? withNoStore(response) : response;
+    const final = originsUnread || formBypass ? withoutTagHeaders(withNoStore(response), tagHeader) : response;
     return secured(capped(final, renderedSite), url, adminOrigin);
   };
 }

@@ -10,6 +10,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Server } from "node:http";
+import { request as httpRequest } from "node:http";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { Window } from "happy-dom";
 import type { Browser, BrowserContextOptions, Locator, Page } from "playwright-core";
@@ -55,6 +56,33 @@ function freePort(): Promise<number> {
 
 async function get(path: string, init: RequestInit = {}): Promise<Response> {
   return fetch(`${site}${path}`, { redirect: "manual", ...init });
+}
+
+interface RawAnswer {
+  status: number;
+  headers: Record<string, string | string[] | undefined>;
+  body: string;
+}
+
+/** An HTTP request that can set Host, as a proxy forwards it. */
+function rawRequest(url: string, init: { method?: string; headers?: Record<string, string>; body?: string } = {}): Promise<RawAnswer> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const request = httpRequest({
+      hostname: target.hostname,
+      port: target.port,
+      path: target.pathname + target.search,
+      method: init.method ?? "POST",
+      headers: init.headers ?? {},
+    }, (response) => {
+      const chunks: Buffer[] = [];
+      response.on("data", (chunk: Buffer) => chunks.push(chunk));
+      response.on("end", () => resolve({ status: response.statusCode ?? 0, headers: response.headers, body: Buffer.concat(chunks).toString("utf8") }));
+    });
+    request.on("error", reject);
+    if (init.body !== undefined) request.write(init.body);
+    request.end();
+  });
 }
 
 function docOf(html: string): Document {
@@ -252,6 +280,113 @@ describe("the forms fixture site over HTTP", () => {
     expect(posted.querySelector("#second .aronia-form-errors a")?.getAttribute("href")).toBe("#aronia-form-0195f0e0000070008000000000000001-1-2");
   });
 
+  it("keeps explicit copy instances when two async copies finish in the other order on the 422 page", async () => {
+    const firstDraw = docOf(await (await get("/timed?slow=first")).text());
+    expect(Array.from(firstDraw.querySelectorAll('#first input[name="instance"]')).map((i) => i.getAttribute("value"))).toEqual(["0"]);
+    expect(Array.from(firstDraw.querySelectorAll('#second input[name="instance"]')).map((i) => i.getAttribute("value"))).toEqual(["1"]);
+    expect(firstDraw.querySelector('#first input[name="answers[email]"]')?.getAttribute("id")).toBe("aronia-form-0195f0e0000070008000000000000001-0-2");
+    expect(firstDraw.querySelector('#second input[name="answers[email]"]')?.getAttribute("id")).toBe("aronia-form-0195f0e0000070008000000000000001-1-2");
+
+    const posted = await postPlain(plainBody({ "answers[name]": "Timed Ada", "answers[email]": "bad" }, { page: "/timed?slow=second", instance: "1" }));
+    expect(posted.status).toBe(422);
+    const postedDoc = docOf(await posted.text());
+    expect(postedDoc.querySelectorAll("#first .aronia-form-error")).toHaveLength(0);
+    expect(postedDoc.querySelectorAll("#second .aronia-form-error")).toHaveLength(1);
+    expect(postedDoc.querySelector('#first input[name="answers[name]"]')?.getAttribute("value")).toBe("");
+    expect(postedDoc.querySelector('#second input[name="answers[name]"]')?.getAttribute("value")).toBe("Timed Ada");
+  });
+
+  it("defaults an omitted instance to 0, as React does, and warns in development when two copies share it", async () => {
+    const duplicated = docOf(await (await get("/duplicate")).text());
+    expect(Array.from(duplicated.querySelectorAll('input[name="instance"]')).map((i) => i.getAttribute("value"))).toEqual(["0", "0"]);
+
+    const development = await startBuiltServer(join(root, "dist/server/entry.mjs"), {
+      CMS_ADDRESS: cmsUrl,
+      ARONIA_FORMS_TOKEN: "ars_fixture_token",
+      NODE_ENV: "development",
+      PORT: String(await freePort()),
+    });
+    try {
+      const address = `http://localhost:${new URL(development.site).port}`;
+      const answer = await fetch(`${address}/duplicate`);
+      expect(answer.status).toBe(200);
+      await answer.text();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      expect(development.output()).toContain(`Aronia: two forms with the id "${FORM_ID}" and the instance "0" are drawn on this page.`);
+    } finally {
+      development.child.kill();
+    }
+  });
+
+  it("does not let a page that rewrites fill the cache while a posted page is drawn", async () => {
+    const first = await postPlain(plainBody({ "answers[name]": "Rewrite Ada", "answers[email]": "bad" }, { page: "/rewrites" }));
+    expect(first.status).toBe(422);
+    const firstText = await first.text();
+    expect(firstText).toContain('value="Rewrite Ada"');
+    expect(firstText).toContain("Enter a valid email address.");
+
+    const ordinary = await get("/contact?from=rewrites");
+    expect(ordinary.status).toBe(200);
+    expect(ordinary.headers.get("x-aronia-cache")).not.toBe("hit");
+    const ordinaryText = await ordinary.text();
+    expect(ordinaryText).not.toContain("Rewrite Ada");
+    expect(ordinaryText).not.toContain('class="aronia-form-errors"');
+
+    const second = await postPlain(plainBody({ "answers[name]": "Second Ada", "answers[email]": "bad" }, { page: "/rewrites" }));
+    expect(second.status).toBe(422);
+    const secondText = await second.text();
+    expect(secondText).toContain('value="Second Ada"');
+    expect(secondText).not.toContain("Rewrite Ada");
+  });
+
+  it("runs an endpoint at a posted page address only as a GET of its own address", async () => {
+    const answer = await postPlain(plainBody({ "answers[name]": "Endpoint Ada", "answers[email]": "bad" }, { page: "/endpoint-target" }));
+    expect(answer.status).toBe(422);
+    const text = await answer.text();
+    expect(text).toContain("endpoint GET /endpoint-target");
+    expect(text).not.toContain("POST /__aronia/form");
+  });
+
+  it("accepts a plain post behind a TLS proxy with the public host in allowedDomains and no Sec-Fetch-Site", async () => {
+    const answer = await rawRequest(`${site}/__aronia/form`, {
+      method: "POST",
+      headers: {
+        Host: "www.example.com",
+        Origin: "https://www.example.com",
+        "X-Forwarded-Host": "www.example.com",
+        "X-Forwarded-Proto": "https",
+        "Content-Type": "application/x-www-form-urlencoded",
+      },
+      body: plainBody({ "answers[name]": "Proxy Plain Ada" }),
+    });
+    expect(answer.status).toBe(303);
+    expect(String(answer.headers["set-cookie"])).toContain("Secure");
+    expect(String(answer.headers["location"])).toMatch(/^\/contact\?aronia_form=/);
+  });
+
+  it("draws a preview's plain post with the preview note on the built site", async () => {
+    const slot = "previewslot1234";
+    const enter = await fetch(`${site}/__aronia/preview`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: site, "Sec-Fetch-Site": "same-origin" },
+      body: new URLSearchParams({ token: PREVIEW_TOKEN, slot, path: "/contact" }).toString(),
+      redirect: "manual",
+    });
+    expect(enter.status).toBe(303);
+    const cookie = enter.headers.getSetCookie().map((part) => part.split(";")[0]).join("; ");
+    const before = cms.requests.filter((line) => line === "GET /api/query/v1/preview").length;
+    const answer = await postPlain(plainBody({ "answers[email]": "bad" }, { page: "/contact" }), {
+      Cookie: cookie,
+      Referer: `${site}/contact?aronia_slot=${slot}`,
+    });
+    expect(answer.status).toBe(422);
+    const after = cms.requests.filter((line) => line === "GET /api/query/v1/preview").length;
+    expect(after - before).toBe(1);
+    const doc = docOf(await answer.text());
+    expect(doc.querySelector(".aronia-form-preview")?.textContent).toBe("Preview: nothing is sent or stored.");
+    expect(cms.submissions.at(-1)?.body["previewToken"]).toBe(PREVIEW_TOKEN);
+  });
+
   it("draws nothing for a form that isn't live, and draws a site's own input or whole form", async () => {
     const notLive = docOf(await (await get("/not-live")).text());
     expect(notLive.querySelector("#draft .aronia-form")).toBeNull();
@@ -338,6 +473,7 @@ describe("the forms fixture site over HTTP", () => {
     expect(invalid.headers.get("x-content-type-options")).toBe("nosniff");
     const invalidDoc = docOf(await invalid.text());
     expect(invalidDoc.querySelector("h1")?.textContent).toBe("Contact us");
+    expect(invalidDoc.querySelector("#own-path")?.textContent).toBe("/contact");
     expect(invalidDoc.querySelector('input[name="answers[name]"]')?.getAttribute("value")).toBe("Plain Ada");
     expect(invalidDoc.querySelector('input[name="answers[email]"]')?.getAttribute("value")).toBe("not an email");
     expect(invalidDoc.querySelector('input[name="answers[email]"]')?.getAttribute("aria-invalid")).toBe("true");
@@ -380,6 +516,7 @@ describe("the forms fixture site over HTTP", () => {
     expect(sentPage.status).toBe(200);
     expect(sentPage.headers.get("cache-control")).toBe("no-store");
     expect(sentPage.headers.get("x-aronia-cache")).toBeNull();
+    expect(sentPage.headers.get("cache-tag")).toBeNull();
     const sentDoc = docOf(await sentPage.text());
     expect(sentDoc.querySelector(".aronia-form-sent")?.textContent).toBe("Thank you for your message.");
     expect([sentDoc.querySelector(".aronia-form-sent")?.getAttribute("role"), sentDoc.querySelector(".aronia-form-sent")?.getAttribute("tabindex"), sentDoc.querySelector(".aronia-form-sent")?.hasAttribute("autofocus")]).toEqual(["status", "-1", true]);
@@ -387,9 +524,11 @@ describe("the forms fixture site over HTTP", () => {
 
     const cookieOnly = await get("/contact", { headers: { Cookie: cookie } });
     expect(cookieOnly.headers.get("cache-control")).toBe("no-store");
+    expect(cookieOnly.headers.get("cache-tag")).toBeNull();
     expect(await cookieOnly.text()).not.toContain('class="aronia-form-sent"');
     const paramOnly = await get(location);
     expect(paramOnly.headers.get("cache-control")).toBe("no-store");
+    expect(paramOnly.headers.get("cache-tag")).toBeNull();
     expect(await paramOnly.text()).not.toContain('class="aronia-form-sent"');
     const fresh = await get("/contact");
     expect(fresh.headers.get("x-aronia-cache")).toBe("hit");
