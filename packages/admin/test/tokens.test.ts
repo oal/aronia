@@ -138,7 +138,10 @@ it("draws one focus ring around a rich text field's box, never on its text area,
   const css = read("../src/styles.css");
   // The text area draws no outline of its own: the box around it draws the border, outline and halo an input has.
   expect(css).toMatch(/\.rt-editor:focus,\s*\.rt-editor:focus-visible \{\s*outline: none;\s*\}/);
-  expect(css).toMatch(/:where\(\.rt:not\(:has\(\.rt :focus\)\)\) > \.rt-box:focus-within \{[^}]*outline: 2px solid var\(--focus\);[^}]*box-shadow: 0 0 0 4px var\(--accent-soft\);/);
+  expect(css).toMatch(/:where\(\.rt:not\(:has\(\.rt-component :focus\)\)\) > \.rt-box:focus-within \{[^}]*outline: 2px solid var\(--focus\);[^}]*box-shadow: 0 0 0 4px var\(--accent-soft\);/);
+  // Focus on anything in a component (a plain field, its move button, another rich text) is not the outer field's, invalid or not.
+  expect(css).toMatch(/:where\(\.rt\.rt-invalid:not\(:has\(\.rt-component :focus\)\)\) > \.rt-box:focus-within/);
+  expect(css).not.toMatch(/:has\(\.rt :focus\)/);
   // A nested field in a write-mode text keeps the ordinary field's box, toolbar and editor.
   expect(css).toContain(".editor-form .rt-place > .rt-box > .rt-toolbar");
   expect(css).toContain(".editor-form .rt-place > .rt-box > .rt-content > .rt-editor");

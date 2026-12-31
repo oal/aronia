@@ -5153,8 +5153,8 @@ img.ProseMirror-separator {
   position: relative;
 }
 /* The field's own box: its border and focus ring go around the toolbar and text, never the hint below it. The focus
-   ring is an input's (violet border, 2 px outline, 4 px halo), and only the innermost rich text with the focus draws it,
-   so a field inside a component doesn't also light up the text around it. */
+   ring is an input's (violet border, 2 px outline, 4 px halo). Focus inside one of its components isn't the field's own:
+   the field or button there draws its ring, and the text around it draws none. */
 .rt-box {
   display: grid;
   min-width: 0;
@@ -5162,7 +5162,7 @@ img.ProseMirror-separator {
   border-radius: var(--radius);
   background: var(--surface);
 }
-:where(.rt:not(:has(.rt :focus))) > .rt-box:focus-within {
+:where(.rt:not(:has(.rt-component :focus))) > .rt-box:focus-within {
   border-color: var(--focus);
   outline: 2px solid var(--focus);
   outline-offset: -1px;
@@ -5171,7 +5171,7 @@ img.ProseMirror-separator {
 .rt-invalid > .rt-box {
   border-color: var(--danger);
 }
-:where(.rt.rt-invalid:not(:has(.rt :focus))) > .rt-box:focus-within {
+:where(.rt.rt-invalid:not(:has(.rt-component :focus))) > .rt-box:focus-within {
   border-color: var(--danger);
   outline-color: var(--danger);
   box-shadow: 0 0 0 4px var(--danger-soft);
