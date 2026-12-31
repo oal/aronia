@@ -134,6 +134,20 @@ it("styles compare diffs safely: auto tables scroll in their own focusable box, 
   expect(css).toContain(".diff-change-note");
 });
 
+it("draws one focus ring around a rich text field's box, never on its text area, and only for the innermost field", () => {
+  const css = read("../src/styles.css");
+  // The text area draws no outline of its own: the box around it draws the border, outline and halo an input has.
+  expect(css).toMatch(/\.rt-editor:focus,\s*\.rt-editor:focus-visible \{\s*outline: none;\s*\}/);
+  expect(css).toMatch(/:where\(\.rt:not\(:has\(\.rt :focus\)\)\) > \.rt-box:focus-within \{[^}]*outline: 2px solid var\(--focus\);[^}]*box-shadow: 0 0 0 4px var\(--accent-soft\);/);
+  // A nested field in a write-mode text keeps the ordinary field's box, toolbar and editor.
+  expect(css).toContain(".editor-form .rt-place > .rt-box > .rt-toolbar");
+  expect(css).toContain(".editor-form .rt-place > .rt-box > .rt-content > .rt-editor");
+  expect(css).toContain(".rt-place > .rt-hint");
+  // A selected component's outline stays off while focus is in one of its own fields.
+  expect(css).toContain(".rt-component-selected:not(:focus-within)");
+  expect(css).toContain(".ProseMirror-selectednode > .rt-component:not(:focus-within)");
+});
+
 it("keeps a link's address in its own direction, whatever the link's text holds", () => {
   const css = read("../src/styles.css");
   expect(css).toMatch(/\.link-note \{\s*unicode-bidi: isolate;\s*direction: ltr;/);

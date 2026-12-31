@@ -462,6 +462,9 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
   a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
   `opacity: 0`, the slug's `.field-local-error-held`).
+- **Rich text:** the border and focus ring wrap its toolbar and text (`.rt-box`); `.rt-hint` sits outside and below,
+  aligned with the field. Only the innermost rich text with focus draws the ring. A selected component's outline is
+  hidden while focus is in one of its fields.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
   until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
