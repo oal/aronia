@@ -55,9 +55,6 @@ internal static class MatchedWrites
         /// </summary>
         public IReadOnlyDictionary<string, JsonObject>? RestoredFields { get; set; }
 
-        /// <summary>Every other language the write named in <see cref="UpdateEntry.RestoreTexts"/>, including those changed without losing a text.</summary>
-        public IReadOnlySet<string>? RestoreLocales { get; set; }
-
         /// <summary>Languages whose named version is gone or can't be read: their items come back without texts, with a warning.</summary>
         public IReadOnlySet<string>? MissingRestoreVersions { get; set; }
 

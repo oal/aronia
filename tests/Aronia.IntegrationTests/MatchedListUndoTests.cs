@@ -765,4 +765,50 @@ public sealed class MatchedListUndoTests
         wrongLanguage["baseRevision"] = (long)(await EntryAsync(host, id, "en"))["sys"]!["revision"]!;
         (await kari.PatchJson($"entries/{id}", wrongLanguage)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
     }
+
+    [Fact]
+    public async Task Undo_in_a_changeset_brings_in_no_language_when_the_removal_changed_none()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormAsync(host, Input("a", "A en"));
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        // English is published with 'b', Norwegian stays live without it.
+        (await PatchAsync(host, id, "en", new JsonObject(), new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Only English" }))
+            .Expect(HttpStatusCode.Created).Json["id"]!;
+        var removed = (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset, ["ops"] = new JsonArray(
+                new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }),
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(removed["otherLocales"]!.AsArray());
+
+        var undone = await ApplyUndoAsync(host, id, removed);
+        Assert.Empty(undone["otherLocales"]!.AsArray());
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb", changeset)));
+    }
+
+    [Fact]
+    public async Task Undo_that_brings_back_no_text_is_not_refused_for_a_broken_reference_in_another_item()
+    {
+        await using var host = await Hosts.StartAsync();
+        var target = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "hero", ["locale"] = "en", ["target"] = "shared", ["fields"] = new JsonObject { ["headline"] = "Target" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var hero = Hero("s1", "Hero nb");
+        hero["fields"]!["callToAction"] = new JsonObject { ["kind"] = "internal", ["ref"] = target };
+        var id = await CreateFormFromPartsAsync(host,
+            [Input("a", "A en", shared: Hero("s1", "Hero en")), Input("b", "B en")],
+            [Input("a", "A nb", shared: hero), Input("b", null)]);
+        (await host.Authoring.PostJson($"entries/{target}/delete")).Expect(HttpStatusCode.OK);
+        var removed = (await PatchAsync(host, id, "en", new JsonObject(), new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK).Json;
+
+        await ApplyUndoAsync(host, id, removed);
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "nb")));
+    }
 }

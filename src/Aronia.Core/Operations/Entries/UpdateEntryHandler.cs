@@ -398,7 +398,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 PublishedLanguages = enteredFromPublished,
             };
             carryContext.RestoredFields = restored?.Fields;
-            carryContext.RestoreLocales = restored?.Locales;
             carryContext.MissingRestoreVersions = restored?.Missing;
             carryContext.AllowedLocales = restoreAllowed;
             carryContext.BaseRevision = op.BaseRevision;
@@ -458,7 +457,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             var updatedCarries = new List<MatchedWrites.LocaleCarry>();
             foreach (var carry in carryPlan.Locales)
             {
-                if (carry.Locale == locale)
+                // Without a version nothing is brought back there: it is a carry like any other.
+                if (carry.Locale == locale || !restored.Fields.ContainsKey(carry.Locale))
                 {
                     updatedCarries.Add(carry);
                     continue;
@@ -477,17 +477,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 }
             }
             carryPlan = carryPlan with { Locales = updatedCarries };
-            foreach (var other in otherWrites.Values.ToList())
-            {
-                if (carryPlan.Locales.Any(c => c.Locale == other.Locale) || !restored.Locales.Contains(other.Locale))
-                {
-                    continue;
-                }
-                var checkedWrite = await CheckRestoredAsync(ctx, loaded, other.Locale, other.After, other.ChangedFields, restored.Fields, ct).ConfigureAwait(false);
-                restoredNotes.AddRange(checkedWrite.Notes);
-                var checkedFields = other.ChangedFields.Concat(checkedWrite.ChangedFields).Distinct(StringComparer.Ordinal).ToList();
-                otherWrites[other.Locale] = other with { After = checkedWrite.Snapshot, ChangedFields = checkedFields };
-            }
         }
         var lostLocales = new HashSet<string>(StringComparer.Ordinal);
         foreach (var other in otherWrites.Values)
@@ -648,7 +637,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             OtherLocales = otherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op), .. restoredNotes],
             Links = new WriteLinks(null, null, null),
-            Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights, restoreTexts),
+            Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights, restoreTexts,
+                type.HasVariants && outcome.ChangedFields.Any(f => type.FindField(f)?.IsMatchedList(MatchedContext.Entry) == true)),
             Unchanged = false,
             DryRun = ctx.DryRun,
         };
@@ -911,20 +901,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var otherLocales = writeOrder.Where(l => l != writerLocale).Order(StringComparer.Ordinal)
             .Select(l => new OtherLocale(l, completed.Revision, after.Variant(l)?.Draft?.ChangedFields ?? []))
             .ToList();
-        var lostLocales = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var plan in plans)
-        {
-            if (plan.Locale != writerLocale &&
-                (plan.Outcome.ChangedFields.Any(f => type.FindField(f) is { } field && field.IsMatchedList(MatchedContext.Entry)) ||
-                 combined.TryGetValue(plan.Locale, out var write) && write.LostFields.Count > 0))
-            {
-                lostLocales.Add(plan.Locale);
-            }
-        }
-        foreach (var locale in otherLocales.Select(o => o.Locale).Where(l => !lostLocales.Contains(l)))
-        {
-            lostLocales.Add(locale);
-        }
+        var lostLocales = otherLocales.Select(o => o.Locale).ToHashSet(StringComparer.Ordinal);
         var restoreTexts = RestoreTextsFor(otherLocales, writerLocale, lostLocales, checkpoints, originalLoaded);
         return new EntryWriteResult
         {
@@ -1250,7 +1227,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     /// <paramref name="restoreTexts"/> names what the other languages the write changed bring back from versions.
     /// </summary>
     private static UndoCall? Undo(Guid entryId, string? locale, JsonObject before, PatchOutcome outcome, long revision, ResolvedTarget target, FieldRights rights,
-        IReadOnlyDictionary<string, Guid?>? restoreTexts = null)
+        IReadOnlyDictionary<string, Guid?>? restoreTexts = null, bool matchedChanged = false)
     {
         var set = new JsonObject();
         foreach (var field in outcome.ChangedFields)
@@ -1272,7 +1249,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             input["locale"] = locale;
         }
-        if (restoreTexts is { Count: > 0 })
+        // In a changeset an empty map says that no other language changed, so the undo brings none in.
+        if (restoreTexts is { Count: > 0 } || (restoreTexts is not null && target.Changeset is not null && matchedChanged))
         {
             var texts = new JsonObject();
             foreach (var (otherLocale, version) in restoreTexts.OrderBy(p => p.Key, StringComparer.Ordinal))
@@ -1283,10 +1261,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 }
                 texts[otherLocale] = version is { } id ? id.ToString() : null;
             }
-            if (texts.Count > 0)
-            {
-                input["restoreTexts"] = texts;
-            }
+            input["restoreTexts"] = texts;
         }
         if (target.Changeset is { } changeset)
         {

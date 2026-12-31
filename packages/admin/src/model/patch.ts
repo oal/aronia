@@ -205,6 +205,11 @@ export function pathOf(change: Change): string {
   return change.kind === "op" ? itemPath(change.op.path, opKey(change.op)) : change.path;
 }
 
+/** Whether a change takes out the item, or clears the single value, at a path. */
+export function isRemovalAt(change: Change, path: string): boolean {
+  return pathOf(change) === path && (change.kind === "op" ? change.op.op === "remove" : change.kind === "unset" || change.value === null);
+}
+
 /** Applies a list operation to a list (a new array). Unknown keys leave the list as it is. */
 export function applyOp(list: readonly JsonValue[], op: ListOp): JsonValue[] {
   const items = [...list];
@@ -1082,13 +1087,19 @@ export class EditBuffer {
     });
   }
 
+  /** Whether the item or value at a path stands in an unsent change that holds more than it, or isn't sent itself. */
+  holdsUnsent(path: string): boolean {
+    return getAt(this.sentView(), path, this.shape) === undefined ||
+      this.pending.some((c) => isInside(path, pathOf(c)) && (c.kind === "op" ? c.op.op === "insert" : c.kind === "set"));
+  }
+
   /**
    * Takes back an unsent removal of a list item: its remove op goes, and the item is shown again as `item` was.
    * Returns false when no unsent removal of that item is waiting.
    */
   takeBackRemoval(opPath: string, key: string, item: JsonObject): boolean {
     const itemAt = itemPath(opPath, key);
-    const match = (c: Change) => c.kind === "op" && c.op.op === "remove" && c.op.path === opPath && c.op.key === key;
+    const match = (c: Change) => isRemovalAt(c, itemAt);
     let found = false;
     if (this.pending.some(match)) {
       this.pending = normalise(this.pending.filter((c) => !match(c)), this.sentView(), this.shape);
@@ -1115,7 +1126,7 @@ export class EditBuffer {
    * is shown as `item` was. Returns false when no unsent removal there is waiting.
    */
   takeBackValueRemoval(path: string, item: JsonValue): boolean {
-    const match = (c: Change) => (c.kind === "unset" || (c.kind === "set" && c.value === null)) && c.path === path;
+    const match = (c: Change) => isRemovalAt(c, path);
     let found = false;
     if (this.pending.some(match)) {
       this.pending = normalise(this.pending.filter((c) => !match(c)), this.sentView(), this.shape);
@@ -1137,14 +1148,12 @@ export class EditBuffer {
    * or held changes, so it is never sent again. Returns false when no such change is waiting.
    */
   takeBackFailedRemoval(path: string): boolean {
-    const match = (c: Change) =>
-      (c.kind === "op" && c.op.op === "remove" && pathOf(c) === path) ||
-      ((c.kind === "set" && c.value === null) || c.kind === "unset") && c.path === path;
+    const match = (c: Change) => isRemovalAt(c, path);
     let found = false;
     if (this.inflight !== null) {
       const changes = this.inflight.changes.filter((c) => !match(c));
       if (changes.length !== this.inflight.changes.length) {
-        this.inflight = changes.length === 0 ? null : { ...this.inflight, changes };
+        this.inflight = changes.length === 0 ? null : { ...this.inflight, changes, idempotencyKey: this.newKey() };
         found = true;
       }
     }

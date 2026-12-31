@@ -31,9 +31,12 @@ export function useMatchedRemovalUndo(session: EditorSession): MatchedRemovalUnd
   );
   const onMatchedRemoved = useCallback(
     (name: string) => {
-      token.current = session.currentRemovalId;
+      const id = session.currentRemovalId;
+      token.current = id;
       latest.current.toast.undo(t("editor.list.removed", { name }), t("editor.list.undo"), () => {
         void session.undoRemoval().then((outcome) => {
+          // Another item was removed meanwhile: the toast is about that one now.
+          if (token.current !== 0 && token.current !== id) return;
           if (!outcome.ok) {
             latest.current.toast.warn(latest.current.i18n.t("matched.undoFailed"));
             return;
