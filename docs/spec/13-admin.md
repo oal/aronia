@@ -68,7 +68,7 @@ and while the panel is closed also that the assistant waits.
 
 ### Today
 
-What needs the person now, and what they were doing. The sections come in this order, and an empty one isn't drawn:
+What needs the person now, and what they were doing. The sections come in this order, and an empty one isn't drawn. Before them all comes what [couldn't be taken off the site](#publishing).
 
 1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
 2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
@@ -188,7 +188,8 @@ read can only go back to the shared draft.
 - **New content goes there too**, unless its parent or original is only in the changeset. The dialog says so.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
-- **In the shared draft, an entry says that changes of its, or its taking down, wait or go live later.**
+- **In the shared draft, an entry says that changes of its, or its taking down, wait or go live later.** When the draft is newer than what is scheduled it says so too, with
+  **Update what is scheduled…** (`changesets.updateScheduled`): what is taken in, what it replaces, and whether somebody must approve it again.
 - The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
 **An entry that exists only as a shared draft** is marked **Only in the draft** in a changeset's view, with **Add to the request**. A picker adds
@@ -487,9 +488,12 @@ problems show on their fields as they come back.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
   while it is live.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
-- **Publish until** is beside Publish: the end time of the entry or of chosen languages, set or cancelled now or in a
-  changeset ([03](03-content-model.md#publish-until)). When the worker is refused at the time, Details shows the problem. The publish dialog, Details and a review say the end times.
-  `entries.find` lists refused ones with `publishUntilFailed`.
+- **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen in the same dialog, beside when it goes live, and is off by default. It is for the whole entry or for
+  chosen languages. Before the first publish both times are one scheduled changeset. The words say that the page is taken off the site, not deleted.
+  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset as publishing does, and they say so.
+  - A review says it as a change of its own, which can be taken out. A list says it in the row.
+  - A refusal names what is in the way, with links, and what to do.
+  - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
 
@@ -1084,7 +1088,7 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## New operations and model attributes
 
-What the admin needed beyond the operations that were there. Each is an ordinary catalog operation, so the CLI and MCP have it too, or a model attribute.
+Each is an ordinary catalog operation, so the CLI and MCP have it too, or a model attribute.
 
 | What | Purpose |
 |---|---|
@@ -1093,36 +1097,28 @@ What the admin needed beyond the operations that were there. Each is an ordinary
 | `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
 | `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |
 | `entries.find` additions | Sorting, status, locale, `editedBy` and media-type filters; rows with status, locales, last edit and leases |
-| `entries.duplicate`, `entries.diff`, `entries.events` | Duplicate an entry; diff two versions; an entry's events |
-| `drafts.list`, `drafts.discard` | An entry's drafts across layers; discard one |
-| `drafts.lease`, `drafts.releaseLease` | Edit leases ([Edit leases](#edit-leases)) |
 | `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, in one transaction |
 | `changesets.list` additions | Kind, owner and author filters; `awaitingMyReview` |
 | `uploads.file` | A blob's file, or a transform within the unsigned policy, for unpublished assets |
-| `access.mine` | The actor's effective permissions ([Permissions in the admin](#permissions-in-the-admin)) |
 | `users.setPreferences`, `users.invite` `language` | The person's language; an invitation's language |
 
 - **`awaitingMyReview`** asks the approve gate's own rules, and leaves out changesets the caller wrote to, whether four-eyes is on or not.
 - **Duplicating** copies every part as the layer has it into a new draft, validated like any new entry and never published. The copy goes right after the original. A page's slug is the first of `{slug}-copy`,
   `{slug}-copy-2`, … whose path no page holds, published or drafted. While a draft moves what the path hangs off, it is checked both as drafted and as it would publish now, so the copy and the move can publish in either order. Its `[Unique]` fields are left
   empty. A singleton isn't duplicated.
-- **Discarding** writes a checkpoint of each part's draft first, because it is the one draft write that loses work. A person who discards by mistake gets it back with `entries.restoreVersion`. Agents confirm a discard, and people aren't asked
+- **Discarding** writes a checkpoint of each part's draft first, because it is the one draft write that loses work. `entries.restoreVersion` gets it back. Agents confirm a discard, and people aren't asked
   twice. `changesets.addEntry`'s `move` writes the same checkpoint of the shared draft it moves.
 - **Events** (`entries.events`): content events for anyone who reads content, the rest with `audit.read` or to the actor who did it ([09](09-security.md#audit)).
 - **`uploads.file`** serves with `content:read`, sandboxed and as an attachment for active types, and a transform only within the unsigned policy.
 
 ## Later
 
-The first cut keeps room for these; none of them is in it.
-
 - **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
   the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
   and loads into the editor registry.
-  The same mechanism can later give modules pages and navigation entries, panels in the editor and actions in Find.
   It needs a public, versioned API (`@aronia-cms/admin-extensions`: the registration, the session's typed client,
   i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
   CSP; that is an ADR of its own when it is built.
-  Extensions are code deployed with the host, never written in the admin.
 - More UI languages, cropping per preset, asset folders, and real-time co-editing on top of
   patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1
   in [12](12-roadmap.md#open-questions)).

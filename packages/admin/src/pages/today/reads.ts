@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useIsMe, useSite } from "../../app.js";
 import { returnedOf } from "../../model/review.js";
+import { mayChangeSomewhere } from "../../model/rights.js";
 import { needsDetail, sortChangesets, type Changeset, type Detail, type Entry, type Sorted } from "../../model/today.js";
 
 /** The entry somebody goes on writing in: not one the changeset deletes, which its review shows. */
@@ -69,6 +70,24 @@ export function useMyEntries(status: "draft" | "changed", enabled: boolean): Lis
     getNextPageParam: (page) => page.next,
   });
   return useListed(query, off === true);
+}
+
+/** What should be off the site by now and isn't, for somebody who can do something about it. */
+export function useFailedTakedowns(enabled: boolean): Listed<Entry> {
+  const { api } = useApp();
+  const access = useAccess().data;
+  const { ready } = useSite();
+  const off = useOff("entries.find");
+  const may = mayRun(access, "entries.setPublishUntil");
+  const query = useInfiniteQuery({
+    queryKey: ["entries", "today", "takedowns"],
+    enabled: enabled && ready && off === false && may,
+    initialPageParam: null as string | null,
+    queryFn: ({ pageParam }) => api.call("entries.find", { publishUntilFailed: true, sort: "-updatedAt", limit: PAGE, ...(pageParam ? { cursor: pageParam } : {}) }),
+    getNextPageParam: (page) => page.next,
+  });
+  const listed = useListed(query, off === true || !may);
+  return { ...listed, items: listed.items.filter((e) => mayChangeSomewhere(access, e.site, e.type, "content.publish")) };
 }
 
 /** Whether the person may not read a list at all, which then is as if it were empty; null until that is known. */
