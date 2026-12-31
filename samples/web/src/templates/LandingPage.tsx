@@ -1,6 +1,8 @@
 import { createContext, useContext } from "react";
-import { RichText, useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
-import type { LandingPage as LandingPageEntry, Schema } from "../aronia.gen";
+import { Form } from "@aronia-cms/forms/react";
+import type { FormState } from "@aronia-cms/forms";
+import { RichText, useEditable, usePreview, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
+import type { FormEntry, LandingPage as LandingPageEntry, Schema } from "../aronia.gen";
 import { ArticleCard } from "../components/ArticleCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { SiteChromeContext } from "../components/Chrome";
@@ -11,6 +13,9 @@ import { LatestArticles } from "./NewsPage";
 /** The page's section and the pages below it, read from the tree by the route (null when the section has none). */
 export const SectionNavContext = createContext<SectionNav | null>(null);
 
+/** The page's contact form, read whole by the route, and its state (a plain post's errors and answers, or the sent message). */
+export const ContactFormContext = createContext<{ form: FormEntry | null; state: FormState | null } | null>(null);
+
 /**
  * A page in the site's tree. The front page (the root: no breadcrumbs) opens with the company's line and shows the
  * newest journal articles under its text; the pages under it are text pages, with their section's pages beside the
@@ -19,7 +24,10 @@ export const SectionNavContext = createContext<SectionNav | null>(null);
 export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage">) {
   const { heading, summary, body } = entry.fields;
   const editable = useEditable();
+  const preview = usePreview() !== null;
   const nav = useContext(SectionNavContext);
+  const contact = useContext(ContactFormContext);
+  const words = wordsOf(entry.locale);
   if (page.breadcrumbs.length === 0) return <FrontPage entry={entry} />;
   return (
     <article className="text-page">
@@ -34,6 +42,18 @@ export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage"
         </div>
         {nav !== null && <SectionNavigation nav={nav} current={entry.id} locale={entry.locale} />}
       </div>
+      {contact !== null && contact.form !== null && (
+        <section className="contact" aria-labelledby="contact-form-heading">
+          <h2 id="contact-form-heading">{words.writeToUs}</h2>
+          <Form
+            value={contact.form}
+            locale={entry.locale}
+            page={page.route.path}
+            preview={preview}
+            state={contact.state}
+          />
+        </section>
+      )}
     </article>
   );
 }
