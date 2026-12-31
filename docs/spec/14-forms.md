@@ -9,7 +9,7 @@ There are two kinds of forms, for different things:
 - **An editor's form** is a `FormEntry` of the optional `Aronia.Forms` package, built in the admin without a deploy. Front-end components draw it, and it posts to `/__aronia/form` on the site. Its page stays cacheable and it has no antiforgery token. Razor sites add `Aronia.Forms.Razor` (`AddRazorForms()`): `<FormView Value="Entry.Form" />` draws it with a view per input (`FormInputView<T>`). A site replaces one input's view or the whole form. A form that isn't live draws nothing.
 - **An ordinary endpoint's form** is for typed input for business logic. It posts to the app's own endpoint with an antiforgery token, so the page is `no-store`; put it on a page of its own read a lot. It never posts to `/__aronia/form`.
 
-The contract for sending is written for every front end (Razor now, the JavaScript front ends later). `tests/fixtures/forms` holds its cases: `bodies.json`, `origin.json`, `answers.json` and `messages.json`.
+The contract for sending is written for every front end (Razor and TanStack Start now, Astro later). `tests/fixtures/forms` holds its cases: `bodies.json`, `origin.json`, `answers.json` and `messages.json`.
 
 ### Address and origin
 

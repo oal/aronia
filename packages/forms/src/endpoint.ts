@@ -330,17 +330,19 @@ export function createFormEndpoint(options: FormEndpointOptions): (request: Requ
     if (!isLocalPath(body.page)) {
       return json ? jsonAnswer(400, { status: "error" }) : emptyAnswer(400);
     }
-    // Only the preview the site resolved for this post is sent on, never another cookie or a posted token.
+    // The preview of the post: the site's resolved cookie preview, or the body's previewToken when it sent one.
+    // Nothing else from the cookie is passed on.
     let resolvedPreview: string | { token: string; site?: string | null } | null = null;
     try {
       resolvedPreview = (await options.previewToken?.(request)) ?? null;
     } catch {
       resolvedPreview = null;
     }
-    const previewToken = resolvedPreview === null ? null : typeof resolvedPreview === "string" ? resolvedPreview : resolvedPreview.token;
+    const resolvedToken = resolvedPreview === null ? null : typeof resolvedPreview === "string" ? resolvedPreview : resolvedPreview.token;
     const previewSite = resolvedPreview !== null && typeof resolvedPreview === "object" ? (resolvedPreview.site ?? null) : null;
+    const previewToken = body.previewToken !== null ? body.previewToken : resolvedToken;
     let site: string;
-    if (previewSite !== null) site = previewSite;
+    if (body.previewToken === null && previewSite !== null) site = previewSite;
     else if (typeof options.site === "function") site = await options.site(request, previewToken);
     else site = options.site ?? "main";
     const id = body.id ?? newSubmissionId();

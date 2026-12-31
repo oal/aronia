@@ -368,10 +368,13 @@ describe("preview and secrets", () => {
     expect(calls[0]!.body["site"]).toBe("docs");
   });
 
-  it("leaves out a preview token when the site has none, and never takes one from the body", async () => {
+  it("takes the body's previewToken when it sends one, and leaves the field out when neither the site nor the body has one", async () => {
     const { endpoint, calls } = setup(sentAnswer, { previewToken: () => null });
     await endpoint(post(FORM_ENDPOINT, jsonBody({ name: "Ada" }, { previewToken: "posted_token" })));
-    expect(calls[0]!.body).not.toHaveProperty("previewToken");
+    expect(calls[0]!.body["previewToken"]).toBe("posted_token");
+    const { endpoint: plain, calls: plainCalls } = setup(sentAnswer, { previewToken: () => null });
+    await plain(post(FORM_ENDPOINT, jsonBody()));
+    expect(plainCalls[0]!.body).not.toHaveProperty("previewToken");
   });
 
   it("never puts an answer in a log", async () => {
