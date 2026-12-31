@@ -961,7 +961,10 @@ pass_blog() {
   [[ "$frontend" == razor ]] && site="$CMS"
   step "dotnet new aronia -n Acme.Blog --starter blog --frontend $frontend --skill: the blog starter"
   rm -rf "$WORK/$BLOG_DIR"
-  local project="$WORK/$BLOG_DIR" file next image changeset token blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
+  local project="$WORK/$BLOG_DIR" file next image changeset token code blog="$ROOT/templates/Aronia.Templates/content/aronia/starters/blog"
+  front_end_log_clean() {
+    ! grep -qE '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" || { grep -E -A4 '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" | head -40 >&2; fail "the $frontend front end logged errors (blog) $1"; }
+  }
   dotnet new aronia -n Acme.Blog --starter blog --frontend "$frontend" --storage "$STORAGE" --skill --cms-port "$CMS_PORT" --web-port "$WEB_PORT" -o "$project" --debug:custom-hive "$WORK/hive" >"$WORK/new-blog.log" 2>&1 || { cat "$WORK/new-blog.log" >&2; fail "dotnet new aronia --starter blog failed"; }
   for file in Acme.Blog.Model/Post.cs seed/files/loaf.jpg seed/texts/loaf.md .claude/skills/aronia/SKILL.md; do
     [[ -f "$project/$file" ]] || fail "the blog has no $file"
@@ -1006,13 +1009,18 @@ pass_blog() {
   BLOG_CONTAINER_MADE=1
   (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog.log" 2>&1 &
   DEV_PID=$!
+  # Vite compiles on the first request. A poll that gives up on it is an aborted request, which the front end logs as an error.
   for _ in $(seq 1 1500); do
-    curl -fsS --max-time 3 -o "$WORK/blog.html" "$site/" 2>/dev/null && grep -q "The loaf that survives" "$WORK/blog.html" && break
+    code=0
+    curl -fsS --max-time 60 -o "$WORK/blog.html" "$site/" 2>/dev/null || code=$?
+    [[ $code != 28 ]] || fail "the $frontend blog's front page took more than a minute"
+    if [[ $code == 0 ]] && grep -q "The loaf that survives" "$WORK/blog.html"; then break; fi
     kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog.log" >&2; fail "aronia dev exited (blog)"; }
     sleep 0.2
   done
   expect_status 200 "$site/" "$WORK/blog.html"
   expect_contains "$WORK/blog.html" "<h1>Weekend projects, finished or not</h1>" "the front page is seeded"
+  front_end_log_clean "after the front page was ready"
   grep -qE '<a [^>]*href="/about"[^>]*>About</a>' "$WORK/blog.html" || fail "the menu isn't the site's tree"
   ok "the menu is the site's tree"
   [[ "$(grep -o '<article class="post' "$WORK/blog.html" | wc -l)" == 7 && "$(grep -o 'class="post lead"' "$WORK/blog.html" | wc -l)" == 1 ]] || fail "the front page doesn't have seven posts, one of them the lead"
@@ -1084,6 +1092,7 @@ pass_blog() {
   local blog_pages='{"/":"Weekend projects, finished or not","/posts/the-loaf-that-survives-a-busy-week":"The loaf that survives a busy week","/kitchen":"Kitchen","/search?q=sourdough":"Search","/no-such-page":"Page not found"}'
   local blog_preview='{"cms":"'"$CMS"'","token":"'"$token"'","path":"/posts/a-bench-from-one-plank","h1":"A bench from one plank"}'
   in_browser '{"label":"the '"$frontend"' blog under aronia dev","site":"'"$site"'","strict":false,"react":'"$react"',"pages":'"$blog_pages"',"pager":"/","preview":'"$blog_preview"'}'
+  front_end_log_clean "after the browser check"
   check_blog_skills
   step "The blog ($frontend) with 79 posts: nine numbered pages"
   local garden plan confirm
@@ -1182,7 +1191,7 @@ fs.writeFileSync(out, yaml);
   DEV_PID=""
   free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
-  ! grep -qE '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" || { grep -E -A4 '^\[web\].*("level":"error"|Error)' "$WORK/dev-blog.log" | head -40 >&2; fail "the $frontend front end logged errors (blog)"; }
+  front_end_log_clean "at the end"
   ok "nothing failed in the host's log or the front end's"
   only_a_file "$project/Acme.Blog.Cms"
   "$CONTAINER_CLI" rm -f "$BLOG_CONTAINER" >/dev/null 2>&1
