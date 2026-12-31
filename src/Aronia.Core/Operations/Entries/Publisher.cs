@@ -90,8 +90,8 @@ internal sealed class EntryOutcome(EntryPlan plan, LoadedEntry after, IReadOnlyL
 
     /// <summary>
     /// Finds the references of the entry's documents in <paramref name="live"/>, and gives those of the published parts whose target's type
-    /// must be read (<see cref="FieldValues.DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/>). Both look through one copy, which nothing
-    /// holds afterwards (<see cref="LoadedEntry.ToLookThrough"/>).
+    /// must be read (<see cref="FieldValues.DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/>). They look through one copy
+    /// (<see cref="LoadedEntry.ToLookThrough"/>), which is kept for the entry's own validation (<see cref="Looked"/>) and let go after it.
     /// </summary>
     public IReadOnlyList<Guid> FindReferences(OperationContext ctx, IReadOnlyList<DocumentKey> live)
     {
@@ -99,10 +99,28 @@ internal sealed class EntryOutcome(EntryPlan plan, LoadedEntry after, IReadOnlyL
         {
             _looked[key] = Stored(After, key);
         }
-        var copy = After.ToLookThrough();
-        References = Publishing.ReferencesIn(ctx, copy, live);
-        return [.. Published.SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, copy.AllParts.First(c => c.Locale == p.After.Locale).Published!.Data))];
+        _copy = After.ToLookThrough();
+        References = Publishing.ReferencesIn(ctx, _copy, live);
+        foreach (var (_, part) in Published)
+        {
+            _versionReferences[part.Published!.Data] = [.. ValueWalker.References(ctx.Schema, part.Schema, Looked(part.Locale))];
+        }
+        return [.. Published.SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, Looked(p.After.Locale)))];
     }
+
+    private LoadedEntry? _copy;
+
+    private readonly Dictionary<JsonObject, IReadOnlyList<ReferenceOccurrence>> _versionReferences = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>A published part's version values, to be looked through and not changed: the copy its references were found in, until <see cref="LetGo"/>.</summary>
+    public JsonObject Looked(string locale) => (_copy ??= After.ToLookThrough()).AllParts.First(p => p.Locale == locale).Published!.Data;
+
+    /// <summary>Lets go of the copy: a publish holds its outcomes until the last entry is written.</summary>
+    public void LetGo() => _copy = null;
+
+    /// <summary>The references in a version the publish makes, as validation found them.</summary>
+    public IReadOnlyList<ReferenceOccurrence> VersionReferences(ContentSchema schema, PartSchema part, VersionRow version) =>
+        _versionReferences.TryGetValue(version.Data, out var found) ? found : [.. ValueWalker.References(schema, part, (JsonObject)version.Data.DeepClone())];
 
     /// <summary>The entries a document refers to, found during validation, while <paramref name="entry"/> has the versions that were validated.</summary>
     public IReadOnlyList<Guid>? TargetsOf(LoadedEntry entry, DocumentKey key) =>
@@ -321,6 +339,7 @@ internal static class Publisher
                 }
                 problems.Add(new ChangesetProblem(named.Entry, named.Problem));
             }
+            outcome.LetGo();
         }
 
         if (problems is { Count: > 0 })
@@ -393,8 +412,8 @@ internal static class Publisher
         var issues = parts
             .SelectMany(p =>
             {
-                // The version made of it, in the part's shape, copied to be looked through.
-                var fields = (JsonObject)outcome.Published.First(made => made.After.Locale == p.Locale).After.Published!.Data.DeepClone();
+                // The version made of it, in the part's shape.
+                var fields = outcome.Looked(p.Locale);
                 return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Concat(RetiredTexts(p, fields)).Select(i => (Part: p, Issue: i));
             })
             .ToList();
@@ -1483,7 +1502,7 @@ internal static class Publisher
 
             await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
             await ctx.Content.InsertVersionReferencesAsync(
-                EntryWrites.VersionReferences(ctx.Schema, publishedPart.Schema, entry.Id, publishedPart.Locale, version.Id, (JsonObject)version.Data.DeepClone(), upgraded: true), ct).ConfigureAwait(false);
+                EntryWrites.VersionReferences(entry.Id, publishedPart.Locale, version.Id, outcome.VersionReferences(ctx.Schema, publishedPart.Schema, version)), ct).ConfigureAwait(false);
             await ctx.Content.SetPublishedReferencesAsync(entry.Id, publishedPart.Locale, version.Id, version.Id, beforePart.Base?.Id, ct).ConfigureAwait(false);
             after = after.WithPart(publishedPart with { Part = row, Published = version });
 

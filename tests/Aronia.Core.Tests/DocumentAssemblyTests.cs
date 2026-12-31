@@ -171,6 +171,10 @@ public sealed class DocumentAssemblyTests
         outcome.FindReferences(ctx, [Key]);
         Assert.Equal([TargetId], outcome.References!.Targets[Key]);
         Publishing.References(ctx, loaded, [Key]);
+        // The rows of the version's references come of the same look, and the copy looked through is kept until the entry is validated.
+        Assert.Equal([TargetId], outcome.VersionReferences(schema, loaded.Invariant.Schema, loaded.Invariant.Published!).Select(r => r.Target));
+        Assert.Same(outcome.Looked(PartRow.Invariant), outcome.Looked(PartRow.Invariant));
+        Assert.NotSame(data, outcome.Looked(PartRow.Invariant));
 
         // Copying a value nobody looked inside allocates the same however much is in it.
         Assert.InRange(CopyOf(data), 0, 4_000);

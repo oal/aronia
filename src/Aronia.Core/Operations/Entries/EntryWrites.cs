@@ -594,9 +594,13 @@ internal static class EntryWrites
         [.. ValueWalker.References(schema, new ValueWalker.SomeFields(part, changed), upgraded ? fields : part.UpgradeOnly(fields, changed))
             .Select(r => Row(entryId, locale, null, changesetId, true, r))];
 
-    /// <summary>A version's rows in the reference index. With <paramref name="upgraded"/>, its values are in the part's shape.</summary>
-    public static IReadOnlyList<ReferenceRow> VersionReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid versionId, JsonObject fields, bool upgraded = false) =>
-        [.. ValueWalker.References(schema, part, upgraded ? fields : part.Upgrade(fields)).Select(r => Row(entryId, locale, versionId, null, false, r))];
+    /// <summary>A version's rows in the reference index.</summary>
+    public static IReadOnlyList<ReferenceRow> VersionReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid versionId, JsonObject fields) =>
+        VersionReferences(entryId, locale, versionId, ValueWalker.References(schema, part, part.Upgrade(fields)));
+
+    /// <summary>A version's rows in the reference index, of the references found in it.</summary>
+    public static IReadOnlyList<ReferenceRow> VersionReferences(Guid entryId, string locale, Guid versionId, IEnumerable<ReferenceOccurrence> found) =>
+        [.. found.Select(r => Row(entryId, locale, versionId, null, false, r))];
 
     private static ReferenceRow Row(Guid entryId, string locale, Guid? versionId, Guid? changesetId, bool draft, ReferenceOccurrence r) =>
         new(entryId, locale, versionId, changesetId, draft, false, r.Path, r.Target, Kind(r.Kind), r.Required);
