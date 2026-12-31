@@ -35,7 +35,7 @@ import { usePublishedDiff, type Comparison } from "../compare/published.js";
 import { relayScroll, type CompareSide } from "../compare/scroll.js";
 import type { CompareDevice, CompareSearch, CompareView, SinceShow } from "../compare/search.js";
 import { useReviewRows, useTicks, type ReviewRow } from "./entries.js";
-import { useReviewPages, type ReviewPage } from "./pages.js";
+import { reviewLocale, useReviewPages, type ReviewPage } from "./pages.js";
 import { ReviewActions, type Decision, type ReviewDialog } from "./ReviewActions.js";
 import { ChangeSteps, DisplayItems, DisplayMenu, ReviewStrip, ViewControl, type ChangeStepsProps, type DisplayMenuProps } from "./ReviewBar.js";
 import { ReviewChanges, ReviewEntries, ReviewPages } from "./ReviewEntries.js";
@@ -46,7 +46,7 @@ import { REVIEW_TITLE_ID, ReviewPanel } from "./ReviewPanel.js";
 import { conflictSearch, isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
 import { sinceDiff, sinceMarks, useSinceReview } from "./since.js";
 import { SinceNote } from "./SinceNote.js";
-import { useLetterKeys, useSteps } from "./steps.js";
+import { useLetterKeys, useStepScroll, useStepState } from "./steps.js";
 import { changeTargets, useOutlines } from "./targets.js";
 
 /** Below this width there is room for one page at a time. */
@@ -156,10 +156,25 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const values = useMemo(() => (diff?.parts ?? []).flatMap((part) => part.changes.flatMap((c) => [c.before, c.after])), [diff]);
   const titles = useReferenceTitles(values, id);
 
+  // Change by change: where the person is is read before the pages, since its change's locale is the page to ask for.
+  const textRef = useRef<HTMLElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const enterRef = useRef<(entry: string, edge: "first" | "last" | null) => void>(() => {});
+  const start = useRef(search.change ?? null).current;
+  const steps = useStepState({
+    entry: selected,
+    asked: search.entry ?? null,
+    changes,
+    start,
+    neighbour: (delta) => rows[at + delta]?.id ?? null,
+    onEntry: (entry, edge) => enterRef.current(entry, edge),
+  });
+  const locale = reviewLocale(diff, steps.current);
+
   // Its page, and how it is shown.
   const mayPreview = anyPreview && mayRun(access.data, "preview.createToken");
   const pagesOn = mayPreview && !hidden && (published !== null || hasPages(view.state));
-  const pages = useReviewPages({ id, row, published: published !== null, search, enabled: pagesOn });
+  const pages = useReviewPages({ id, row, published: published !== null, search, enabled: pagesOn, locale });
   const page = pages.shown;
   const support = usePreviewSupport(page ? supportKey(page.template, page.site ?? "") : null);
   const older = support === "older";
@@ -188,28 +203,19 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
     }
   };
   const wordingInPanel = !showsText && showsWording;
+  useStepScroll(
+    steps.follow,
+    () => (showsText ? textRef.current : (panelRef.current?.closest<HTMLElement>(".side-panel-body") ?? null)),
+    `${showsText ? "text" : wordingInPanel ? "panel" : "none"}:${panelShows ? "open" : "closed"}`,
+  );
 
   // Change by change.
-  const textRef = useRef<HTMLElement>(null);
-  const panelRef = useRef<HTMLDivElement>(null);
   const [asked, setAsked] = useState(0);
   const select = (entry: string) => {
     if (entry === selected) setAsked((n) => n + 1);
     const { device, view: chosen, show } = searchRef.current;
     replace({ entry, ...(show ? { show } : {}), ...(device ? { device } : {}), ...(chosen ? { view: chosen } : {}) });
   };
-  const start = useRef(search.change ?? null).current;
-  const enterRef = useRef<(entry: string, edge: "first" | "last" | null) => void>(() => {});
-  const steps = useSteps({
-    entry: selected,
-    asked: search.entry ?? null,
-    changes,
-    start,
-    neighbour: (delta) => rows[at + delta]?.id ?? null,
-    onEntry: (entry, edge) => enterRef.current(entry, edge),
-    container: () => (showsText ? textRef.current : (panelRef.current?.closest<HTMLElement>(".side-panel-body") ?? null)),
-    shown: `${showsText ? "text" : wordingInPanel ? "panel" : "none"}:${panelShows ? "open" : "closed"}`,
-  });
   enterRef.current = (entry, edge) => {
     steps.enter(entry, edge);
     select(entry);
@@ -283,7 +289,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   // version the changeset replaced.
   const replaced = row?.compared?.parts.find((p) => p.before !== null)?.before ?? null;
   const beforeRef = row === null || row.created || page === null ? null : published ? (replaced === null ? null : `${selected}@${replaced}`) : selected;
-  const [wasTitled] = useQueries({ queries: (beforeRef === null ? [] : [beforeRef]).map((ref) => entryTitleQuery(api, ref)) });
+  const [wasTitled] = useQueries({ queries: (beforeRef === null ? [] : [beforeRef]).map((ref) => entryTitleQuery(api, ref, null, locale)) });
   const current = steps.current?.key ?? null;
   const changedOutlines = useOutlines({ on: outlined, row, isNew, diff, changes, current, titleBefore: wasTitled?.data?.title ?? null });
   // What changed since the review isn't marked on the page as it is on the site, which the reviewer's isn't either.
