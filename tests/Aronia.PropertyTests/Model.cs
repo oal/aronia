@@ -2005,6 +2005,10 @@ public sealed class NoteModel
         {
             return "entry";
         }
+        if (Entries[entry].Parts.All(p => p.Published is null))
+        {
+            return null;
+        }
         if (Foreign.Contains(entry))
         {
             return Limited;
@@ -2028,13 +2032,14 @@ public sealed class NoteModel
         {
             return "entry";
         }
-        if (Foreign.Contains(entry))
-        {
-            return Limited;
-        }
+        // With nothing to take down, the answer is a warning and nothing is written, whoever asks.
         if (Entries[entry].Parts[part].Published is null)
         {
             return null;
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
         }
         var after = Clone();
         TakeDownOne(after.Entries[entry].Parts[part]);
