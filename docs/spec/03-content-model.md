@@ -981,8 +981,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named in `otherLocales` with revision and fields. A carry leaves conflict markers; a stale edit gets
     `conflict`/`fieldConflict`. An undo puts back items, order, shared values and every language's texts in one
     write and revision, carrying no texts: `restoreTexts` maps each other language changed to the version holding
-    its texts, or null when none was lost. Only brought-back items or objects take its values, by key and type; others keep theirs. Values are checked as in any write.
-    A version of another language is `badInput`; one gone, not the entry's, not visible or unreadable brings items back empty, warned `textsNotRestored` naming it. Later changes elsewhere stay, warned `textsKept`. With `restoreTexts`, unnamed published languages outside the changeset stay out; ones with a draft there or added since get the items.
+    its texts, or null when none was lost; `undoneRevision` is the undone write's revision. Only brought-back items or objects take its values; others keep theirs. Values are checked as in any write.
+    A version of another language is `badInput`; a gone/other/invisible/unreadable one brings items back empty, warned `textsNotRestored` naming it. Changes elsewhere stay, warned `textsKept`. With `restoreTexts`, unnamed published languages outside the changeset stay out; ones drafted or added since get them.
   - **Removal wins, with a checkpoint.** Removing or replacing an item discards another language's texts in it
     unless an added or moved item takes them by key and type; replacing a component, plain object or shared
     reference loses texts, removing the whole item does not. Checkpoints keep each losing language's texts first,

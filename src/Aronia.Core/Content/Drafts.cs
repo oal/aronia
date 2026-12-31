@@ -725,6 +725,96 @@ public static partial class Drafts
         return (field, type.FindField(segments[0].Field!)!, value);
     }
 
+    /// <summary>The value at a patch path, or false when the path doesn't resolve in <paramref name="fields"/> (a missing item or component).</summary>
+    internal static bool TryReadPath(ContentTypeSchema type, JsonObject fields, string path, out JsonNode? value) =>
+        TryReadPath(type, fields, path, out value, out _);
+
+    /// <summary>
+    /// As <see cref="TryReadPath(ContentTypeSchema, JsonObject, string, out JsonNode?)"/>, also saying whether the path
+    /// exists there (a missing field reads as null, but is not present).
+    /// </summary>
+    internal static bool TryReadPath(ContentTypeSchema type, JsonObject fields, string path, out JsonNode? value, out bool present)
+    {
+        try
+        {
+            var canonical = CanonicalPath(type, path);
+            var (_, segments, _, current, _) = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
+            value = current?.DeepClone();
+            present = IsPresent(fields, segments);
+            return true;
+        }
+        catch (ProblemException)
+        {
+            value = null;
+            present = false;
+            return false;
+        }
+    }
+
+    /// <summary>Whether the path resolved by <see cref="Resolve"/> is actually in <paramref name="fields"/>, not merely readable as null.</summary>
+    private static bool IsPresent(JsonObject fields, IReadOnlyList<PathSegment> segments)
+    {
+        JsonNode? container = fields;
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var segment = segments[i];
+            if (segment.Key is { } key)
+            {
+                if (container is not JsonArray list)
+                {
+                    return false;
+                }
+                JsonObject? match = null;
+                foreach (var node in list)
+                {
+                    if (node is JsonObject item && item["key"] is JsonValue itemKey &&
+                        itemKey.GetValueKind() == System.Text.Json.JsonValueKind.String &&
+                        itemKey.GetValue<string>() == key)
+                    {
+                        match = item;
+                        break;
+                    }
+                }
+                if (match is null)
+                {
+                    return false;
+                }
+                if (i == segments.Count - 1)
+                {
+                    return true;
+                }
+                container = match["fields"];
+            }
+            else
+            {
+                if (segment.Field is not { } field || container is not JsonObject obj || !obj.TryGetPropertyValue(field, out var value))
+                {
+                    return false;
+                }
+                if (i == segments.Count - 1)
+                {
+                    return true;
+                }
+                container = segment.HasFields
+                    ? (value is JsonObject component ? component["fields"] : null)
+                    : value;
+            }
+            if (container is null)
+            {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>Sets the value at a patch path that resolves in <paramref name="fields"/>.</summary>
+    internal static void SetPath(ContentTypeSchema type, JsonObject fields, string path, JsonNode? value)
+    {
+        var canonical = CanonicalPath(type, path);
+        var (_, segments, _, _, _) = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
+        Lay(fields, segments, value?.DeepClone(), new ItemPositions());
+    }
+
     /// <summary>Parses a patch path into segments and finds the field it sets, with a JSON Pointer for errors and the value the path holds now.</summary>
     private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current, MatchedContext Context) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema, ItemPositions positions)
     {

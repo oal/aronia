@@ -131,6 +131,13 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     [Description("For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders.")]
     public IReadOnlyDictionary<string, Guid?>? RestoreTexts { get; init; }
 
+    /// <summary>
+    /// For an undo of a matched list: the entry revision of the write being undone. Lets the undo tell a language added
+    /// since from one that was there even when <see cref="BaseRevision"/> is newer. Only used with <see cref="RestoreTexts"/>.
+    /// </summary>
+    [Description("For an undo of a matched list: the entry revision of the write being undone. Lets the undo tell a language added since from one that was there even when baseRevision is newer. Only used with restoreTexts.")]
+    public long? UndoneRevision { get; init; }
+
     /// <summary>The draft revision the caller last saw.</summary>
     [Description(BaseRevisions.Description)]
     public long? BaseRevision { get; init; }
@@ -161,6 +168,14 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
         if (BaseRevision is < 0)
         {
             yield return new ProblemError("/baseRevision", "badInput", "'baseRevision' can't be negative");
+        }
+        if (UndoneRevision is < 0)
+        {
+            yield return new ProblemError("/undoneRevision", "badInput", "'undoneRevision' can't be negative");
+        }
+        if (UndoneRevision is not null && RestoreTexts is null)
+        {
+            yield return new ProblemError("/undoneRevision", "badInput", "'undoneRevision' is only used with 'restoreTexts'");
         }
     }
 }

@@ -61,8 +61,8 @@ internal static class MatchedWrites
         /// <summary>In a changeset with restore texts: the languages that may receive the carried items (those with a draft in the layer).</summary>
         public IReadOnlySet<string>? AllowedLocales { get; set; }
 
-        /// <summary>The revision the write was based on, to tell whether another language changed since.</summary>
-        public long? BaseRevision { get; set; }
+        /// <summary>The revision of the write being undone, to tell whether another language changed since.</summary>
+        public long? UndoneRevision { get; set; }
 
         private ContentTypeSchema Type => Loaded.Type;
 
@@ -148,7 +148,7 @@ internal static class MatchedWrites
                     JsonArray? restoredList = RestoredFields is not null && RestoredFields.TryGetValue(locale, out var restoredFields) &&
                         restoredFields.TryGetPropertyValue(field.Key, out var restoredValue)
                         ? restoredValue as JsonArray : null;
-                    if (restoredList is not null && BaseRevision is { } baseRevision && part.FieldRevision(field.Key) > baseRevision)
+                    if (restoredList is not null && UndoneRevision is { } undone && part.FieldRevision(field.Key) > undone)
                     {
                         Operation?.Warn(new WriteWarning("textsKept", "/fields/" + field.Key,
                             $"The matched list '{field.Key}' in '{locale}' changed since the write being undone; those changes are kept and the texts that come back are put in beside them.") { Locales = [locale] });

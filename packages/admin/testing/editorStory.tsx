@@ -172,7 +172,7 @@ export function formHost(scratch: Scratch, more?: Handler): Handler {
           draft: null,
           warnings: [],
           otherLocales,
-          undo: { operation: "entries.update", input: { entry: SAMPLE_ID, locale: scratch.locale ?? "en", restoreTexts } },
+          undo: { operation: "entries.update", input: { entry: SAMPLE_ID, locale: scratch.locale ?? "en", restoreTexts, undoneRevision: revision } },
           unchanged: false,
         } as unknown as Json,
       };

@@ -393,7 +393,7 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
             input: {
               entry: id,
               locale,
-              ...(carried.length > 0 ? { restoreTexts } : {}),
+              ...(carried.length > 0 ? { restoreTexts, undoneRevision: world.revision } : {}),
             },
           },
           unchanged: false,

@@ -82,6 +82,12 @@ public sealed record PartRow(
 
     /// <summary>How many times the worker failed to take the part down at its time.</summary>
     public int PublishUntilAttempts { get; init; }
+
+    /// <summary>
+    /// The entry revision of the write that created the part: a language added after a write has a larger one. Existing
+    /// parts from before the column keep 0, since their true creation revision isn't stored.
+    /// </summary>
+    public long CreatedRevision { get; init; }
 }
 
 /// <summary>A part's end time as a lookup for validation, indexing and the worker.</summary>
