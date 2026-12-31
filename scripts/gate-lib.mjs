@@ -202,7 +202,7 @@ export const SELECTION_ROWS = [
   [/^packages\/admin\//, [...ADMIN_STEPS], "admin package"],
   [/^(packages\/admin\/demo|src\/Aronia\.Admin\.Demo)\//, ["admin-demo-shots"], "admin demonstration"],
   [/^packages\/(preview|client|react|richtext|tanstack-start)\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing"], "shared front-end packages"],
-  [/^packages\/forms\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing"], "forms package"],
+  [/^packages\/forms\//, ["e2e-razor", "e2e-testing"], "forms package"],
   [/^packages\/astro\//, ["e2e-template-astro", "e2e-template-blog-astro"], "Astro, which only the starters run"],
   [/^(templates\/|src\/Aronia\.Aspire\.Hosting\/)/, [...TEMPLATE_STEPS, "e2e-template-sqlite"], "template/Aspire"],
   [/^packages\/testing\//, ["e2e-testing"], "testing package"],
