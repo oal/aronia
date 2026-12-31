@@ -9,7 +9,8 @@ import type { BlockNode, RichText as RichTextValue } from "@aronia-cms/richtext"
 import { ComponentBox, FieldValue, JsonView, ReferenceAddresses, useReferenceAddresses, type Titles } from "../components/FieldDiff.js";
 import { ReviewText } from "../components/ReviewText.js";
 import { useSite } from "../app.js";
-import { Button } from "../components/ui.js";
+import { Button, InputError } from "../components/ui.js";
+import { useUnreadable } from "../components/unreadable.js";
 import { useI18n } from "../i18n/i18n.js";
 import { canonical, isObject, isReference, isRichText, referencedIds } from "../model/diff.js";
 import { enumLabel, typeLabel, type FieldDef, type FormModel } from "../model/form.js";
@@ -122,14 +123,6 @@ export function ColorEditor(p: FieldEditorProps) {
       />
       <input {...inputProps(p)} className="input" type="text" spellCheck={false} value={text} onChange={(e) => p.onChange(emptyText(p.field, e.target.value))} />
     </div>
-  );
-}
-
-function InputError({ id, children }: { id: string; children: ReactNode }) {
-  return (
-    <p className="field-local-error" id={id} role="alert">
-      {children}
-    </p>
   );
 }
 
@@ -262,25 +255,60 @@ function useTypedYear(p: FieldEditorProps, value: string, read: (text: string) =
 }
 
 export function DateEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
   const typed = useTypedYear(p, textOf(p.value), (text) => (text.length > 0 ? text : null));
-  return <input {...inputProps(p)} {...typed} className="input input-date" type="date" />;
+  const unreadable = useUnreadable(typed.value);
+  const errorId = useId();
+  useUnfinished(unreadable.bad);
+  return (
+    <>
+      <input
+        {...inputProps(p)}
+        {...typed}
+        {...unreadable.on}
+        onBlur={(e) => {
+          typed.onBlur();
+          unreadable.on.onBlur(e);
+        }}
+        aria-invalid={p.invalid || unreadable.bad || undefined}
+        aria-describedby={described(p.describedBy, unreadable.bad ? errorId : null)}
+        className="input input-date"
+        type="date"
+      />
+      {unreadable.bad ? <InputError id={errorId}>{t("date.unreadable")}</InputError> : unreadable.held ? <InputError held>{t("date.unreadable")}</InputError> : null}
+    </>
+  );
 }
 
 /** A time of day, stored as HH:mm:ss. */
 export function TimeEditor(p: FieldEditorProps) {
+  const { t } = useI18n();
   const text = textOf(p.value);
+  const unreadable = useUnreadable(text);
+  const errorId = useId();
+  useUnfinished(unreadable.bad);
   return (
-    <input
-      {...inputProps(p)}
-      className="input input-date"
-      type="time"
-      step={1}
-      value={text}
-      onChange={(e) => {
-        const v = e.target.value;
-        p.onChange(v.length === 0 ? null : v.length === 5 ? `${v}:00` : v);
-      }}
-    />
+    <>
+      <input
+        {...inputProps(p)}
+        {...unreadable.on}
+        onBlur={(e) => {
+          p.onBlur?.();
+          unreadable.on.onBlur(e);
+        }}
+        aria-invalid={p.invalid || unreadable.bad || undefined}
+        aria-describedby={described(p.describedBy, unreadable.bad ? errorId : null)}
+        className="input input-date"
+        type="time"
+        step={1}
+        value={text}
+        onChange={(e) => {
+          const v = e.target.value;
+          p.onChange(v.length === 0 ? null : v.length === 5 ? `${v}:00` : v);
+        }}
+      />
+      {unreadable.bad ? <InputError id={errorId}>{t("time.unreadable")}</InputError> : unreadable.held ? <InputError held>{t("time.unreadable")}</InputError> : null}
+    </>
   );
 }
 
@@ -309,17 +337,27 @@ export function fromLocalInput(text: string): string | null {
 export function InstantEditor(p: FieldEditorProps) {
   const { t } = useI18n();
   const zoneId = useId();
+  const errorId = useId();
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const typed = useTypedYear(p, toLocalInput(p.value), fromLocalInput);
+  const unreadable = useUnreadable(typed.value);
+  useUnfinished(unreadable.bad);
   return (
     <>
       <input
         {...inputProps(p)}
-        aria-describedby={described(p.describedBy, zoneId)}
+        {...typed}
+        {...unreadable.on}
+        onBlur={(e) => {
+          typed.onBlur();
+          unreadable.on.onBlur(e);
+        }}
+        aria-invalid={p.invalid || unreadable.bad || undefined}
+        aria-describedby={described(p.describedBy, zoneId, unreadable.bad ? errorId : null)}
         className="input input-date"
         type="datetime-local"
-        {...typed}
       />
+      {unreadable.bad ? <InputError id={errorId}>{t("instant.unreadable")}</InputError> : unreadable.held ? <InputError held>{t("instant.unreadable")}</InputError> : null}
       <p className="field-hint" id={zoneId}>
         {t("editor.instant.zone", { zone })}
       </p>
@@ -382,11 +420,7 @@ export function SlugEditor(p: FieldEditorProps) {
           }}
         />
       </div>
-      {bad ? (
-        <InputError id={errorId}>{t("editor.slug.invalid")}</InputError>
-      ) : held ? (
-        <p className="field-local-error field-local-error-held">{t("editor.slug.invalid")}</p>
-      ) : null}
+      {bad ? <InputError id={errorId}>{t("editor.slug.invalid")}</InputError> : held ? <InputError held>{t("editor.slug.invalid")}</InputError> : null}
       {ctx.slugAuto && fromTitle.length > 0 ? (
         <p className="field-hint">{t("editor.slug.auto")}</p>
       ) : fromTitle.length > 0 && fromTitle !== draft && !p.readOnly ? (

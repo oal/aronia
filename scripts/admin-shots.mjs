@@ -11638,7 +11638,14 @@ export async function endTimesFlow({ browser, host, storageState, out, dev }) {
   const dialog = page.getByTestId("publish-entry");
   await dialog.getByTestId("publish-schedule").click({ timeout: 20_000 });
   if ((await dialog.getByTestId("end-date").count()) !== 0) fail("an end time is asked for before anyone wants one");
+  // 31 April: the browser keeps the text and gives the page an empty value, so the field has to say what to enter.
+  const badDate = dialog.getByTestId("schedule-date");
+  await badDate.fill("");
+  await badDate.pressSequentially("04312031");
+  await badDate.blur();
+  await seen(dialog.getByTestId("schedule-date-unreadable"), "nothing says why 31 April isn't a date");
   await pick(dialog, "schedule", "2030-12-02", "09:00");
+  if ((await dialog.getByTestId("schedule-date-unreadable").count()) !== 0) fail("the unreadable date's message stays after a date is picked");
   await dialog.getByTestId("end-fields").getByText("Take it off the site at a set time").click();
   await pick(dialog, "end", "2030-12-01", "17:00");
   await seen(dialog.getByTestId("end-problem").filter({ hasText: "before it goes live" }), "nothing says that the page would be taken off before it goes live");
