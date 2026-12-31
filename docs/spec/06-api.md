@@ -1267,7 +1267,7 @@ changeset's with `changeset`), drafts included, a page at a time:
 changeset's, drafts and entries never published included, filtered by type, site and locale, each
 entry once with its summary (as `entries.find` gives one), the locale it matched in, whether it is a draft (`drafted`),
 whether its title alone matches (`inTitle`), its rank and a snippet with match offsets. `q` reads as a web search does (quoted
-phrases, `or`, `-word`), up to 200 characters. Words that are all stop words in a language are looked for in titles there, as written (phrases, `or` and `-word` still work): such hits have `inTitle: true` and a rank divided by the title's length, never in text, which most pages have. A query that only excludes finds nothing. Entries whose title matches come first, and the best match first in each part:
+phrases, `or`, `-word`), up to 200 characters. Words that are all stop words in a language are looked for in titles there, as written (phrases, `or` and `-word` still work): such hits have `inTitle: true` and a rank divided by the title's length, never in text, which most pages have. A stop-word-only query that only excludes finds nothing. Entries whose title matches come first, and the best match first in each part:
 a long text that says a word often would otherwise outrank the page named by it. Draft documents get search documents
 (`draft_search_documents`), built by the search indexer from the same events, so
 a draft write becomes searchable after the indexer's interval, as publishing does for the Query API. A search reads the

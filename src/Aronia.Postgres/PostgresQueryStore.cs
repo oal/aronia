@@ -2196,8 +2196,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         var stamp = SearchSections.Stamp(fields);
         await using (var connection = await writes.OpenConnectionAsync(ct).ConfigureAwait(false))
         await using (var command = new NpgsqlCommand(
-            // Or a search document has no words or no title: written by a host from before they were kept (a rolling deploy), which
-            // may also have rebuilt and recorded the configurations without them.
+            // Or a search document has no words, no title or no words of its title: written by a host from before they were kept
+            // (a rolling deploy), which may also have rebuilt and recorded the configurations without them.
             $"""
             SELECT ({fingerprint}) IS NOT DISTINCT FROM (SELECT value FROM system_keys WHERE name = 'search.fts')
                 AND NOT EXISTS (SELECT 1 FROM search_documents WHERE words IS NULL)
