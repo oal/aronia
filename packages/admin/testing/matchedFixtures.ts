@@ -209,6 +209,28 @@ const missingErrors = (world: MatchedWorld, locale: string): Json[] => {
   return errors;
 };
 
+/** What the other languages held before an undo, put beside what they hold now: current items and values win, missing ones come back. */
+function withRestore(current: JsonValue | undefined, saved: JsonValue): JsonValue {
+  if (current === null || current === undefined) return clone(saved);
+  if (Array.isArray(current) && Array.isArray(saved)) {
+    const out = current.map((item) => clone(item));
+    for (const item of saved) {
+      if (isObject(item) && typeof item["key"] === "string") {
+        const at = out.findIndex((one) => isObject(one) && one["key"] === item["key"]);
+        if (at >= 0) out[at] = withRestore(out[at], item);
+        else out.push(clone(item));
+      }
+    }
+    return out;
+  }
+  if (isObject(current) && isObject(saved)) {
+    const out: JsonObject = clone(current);
+    for (const [key, value] of Object.entries(saved)) out[key] = key in out ? withRestore(out[key], value) : clone(value);
+    return out;
+  }
+  return clone(current);
+}
+
 function carry(world: MatchedWorld, writer: string, before: JsonObject, after: JsonObject): string[] {
   const shape = (fields: JsonObject) =>
     JSON.stringify(
@@ -314,6 +336,14 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
       ];
       const after = applyAsPatch(before, changes);
       world.fields[locale] = after;
+      const restored = isObject(body["otherLocales"]) ? (body["otherLocales"] as JsonObject) : null;
+      for (const [otherLocale, value] of Object.entries(restored ?? {})) {
+        if (!isObject(value)) continue;
+        const current = world.fields[otherLocale] ?? {};
+        const fields: JsonObject = clone(current);
+        for (const [field, saved] of Object.entries(value)) fields[field] = field in fields ? withRestore(fields[field], saved) : clone(saved);
+        world.fields[otherLocale] = fields;
+      }
       const carried = carry(world, locale, before, after);
       world.revision += 1;
       const otherLocales = carried.map((at) => ({ locale: at, revision: world.revision, changedFields: ["items"] }));

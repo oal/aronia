@@ -35,7 +35,7 @@ import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { AroniaError, type JsonValue } from "@aronia-cms/client";
 import { describe, expect, it } from "vitest";
 import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
-import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type KeptChange, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
+import { identityOf, isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type KeptChange, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
 import { EditorSession, type Choice, type Entry } from "../src/editor/session.js";
 import { sessionOptions } from "../src/editor/useFormValue.js";
 import { readForm } from "../src/model/form.js";
@@ -391,6 +391,33 @@ class Host {
       next["box"] = null;
     }
     return next;
+  }
+
+  /** What another language held before an undo: current items and values win, missing ones come back. */
+  restoreOther(saved: JsonObject): void {
+    const merge = (current: JsonValue | undefined, before: JsonValue): JsonValue => {
+      if (current === null || current === undefined) return clone(before);
+      if (Array.isArray(current) && Array.isArray(before)) {
+        const out = current.map((item) => clone(item));
+        for (const item of before) {
+          if (isObject(item) && typeof item["key"] === "string") {
+            const at = out.findIndex((one) => isObject(one) && one["key"] === item["key"]);
+            if (at >= 0) out[at] = merge(out[at], item);
+            else out.push(clone(item));
+          }
+        }
+        return out;
+      }
+      if (isObject(current) && isObject(before)) {
+        const out: JsonObject = clone(current);
+        for (const [key, value] of Object.entries(before)) out[key] = key in out ? merge(out[key], value) : clone(value);
+        return out;
+      }
+      return clone(current);
+    };
+    const next: JsonObject = clone(this.other);
+    for (const [key, value] of Object.entries(saved)) next[key] = merge(next[key], value);
+    this.other = next;
   }
 
   private checkCarriedKeys(): void {
@@ -1085,8 +1112,9 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
       else next.resolve(host.entry(host.fields, host.revision));
       return;
     }
-    const { set, unset, ops, baseRevision } = next.input as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[]; baseRevision: number };
+    const { set, unset, ops, baseRevision, otherLocales } = next.input as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[]; baseRevision: number; otherLocales?: { [locale: string]: JsonObject } };
     const patch: Patch = { ...(set ? { set } : {}), ...(unset ? { unset } : {}), ...(ops ? { ops } : {}) };
+    if (otherLocales?.["nb"] !== undefined) host.restoreOther(otherLocales["nb"]!);
     if (how === "lost") {
       next.reject(problem(503, "unavailable", "unreachable"));
       return;
@@ -1250,6 +1278,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
         const key = pickOf(keysAt(values, list), cmd.pick);
         if (!key) break;
         changeIn(`${list}[k:${key}]`);
+        if (field !== null) session.noteRemovedTexts(`${list}[k:${key}]`, ["nb"], new Map([["nb", host.other]]));
         operate({ op: "remove", path: list, key });
         forget(`${list}[k:${key}]`);
         break;
@@ -1987,7 +2016,7 @@ async function writeTogether(commands: readonly TextCommand[]): Promise<{ joined
 }
 
 describe("a matched list and Undo (#827)", () => {
-  it("undoes a removed item in this language and carries it back empty to the other, without a refused write", async () => {
+  it("undoes a removed item in this language and brings its texts back in the other, without a refused write", async () => {
     const world = matchedWorld();
     const services = servicesFor(fakeHost(matchedHost(world)));
     const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
@@ -1996,7 +2025,7 @@ describe("a matched list and Undo (#827)", () => {
     const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
     const keys = (locale: string) => ((world.fields[locale]!["items"] as JsonObject[]) ?? []).map((item) => item["key"]);
     session.trackUndo(["items"]);
-    session.noteRemovedTexts("items[k:a2]", ["nb"]);
+    session.noteRemovedTexts("items[k:a2]", ["nb"], new Map([["nb", world.fields["nb"]!]]));
     session.op({ op: "remove", path: "items", key: "a2" });
     await session.flush();
     expect([session.unsaved, session.heldAt().length]).toEqual([false, 0]);
@@ -2004,12 +2033,96 @@ describe("a matched list and Undo (#827)", () => {
     session.undo();
     await session.flush();
     expect([session.unsaved, session.heldAt().length]).toEqual([false, 0]);
-    expect(session.undoLostIn).toEqual(["nb"]);
+    expect(session.undoLostIn).toEqual([]);
     expect([keys("en"), keys("nb")]).toEqual([["a1", "a2"], ["a1", "a2"]]);
-    // The item comes back in Norwegian with empty text, its text kept in the history.
     const nb = (world.fields["nb"]!["items"] as JsonObject[]).find((item) => item["key"] === "a2")!;
-    expect((nb["fields"] as JsonObject)["text"]).toBeNull();
+    expect((nb["fields"] as JsonObject)["text"]).toBe("Billetter");
     session.dispose();
+  });
+
+  it("undoes a moved item in both languages, keeping each language's texts", async () => {
+    const world = matchedWorld();
+    const services = servicesFor(fakeHost(matchedHost(world)));
+    const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
+    const type = model.types.get("checklist")!;
+    const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
+    const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
+    const items = (locale: string) => world.fields[locale]!["items"] as JsonObject[];
+    session.trackUndo(["items"]);
+    session.op({ op: "move", path: "items", key: "a2", before: "a1" });
+    await session.flush();
+    expect([items("en").map((i) => i["key"]), items("nb").map((i) => i["key"])]).toEqual([["a2", "a1"], ["a2", "a1"]]);
+    session.undo();
+    await session.flush();
+    expect([items("en").map((i) => i["key"]), items("nb").map((i) => i["key"])]).toEqual([["a1", "a2"], ["a1", "a2"]]);
+    expect([(items("en")[1]!["fields"] as JsonObject)["text"], (items("nb")[1]!["fields"] as JsonObject)["text"]]).toEqual(["Tickets", "Billetter"]);
+    session.dispose();
+  });
+
+  it("undoes a replaced item and brings back the other language's text, without a refused write", async () => {
+    const world = matchedWorld();
+    const services = servicesFor(fakeHost(matchedHost(world)));
+    const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
+    const type = model.types.get("checklist")!;
+    const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
+    const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
+    session.trackUndo(["items"]);
+    session.noteRemovedTexts("items[k:a2]", ["nb"], new Map([["nb", world.fields["nb"]!]]));
+    session.set("items[k:a2]", { key: "a2", type: "checklistItem", sys: { ref: null }, fields: { text: "Replaced", shortName: "second" } });
+    await session.flush();
+    session.undo();
+    await session.flush();
+    expect([session.unsaved, session.heldAt().length]).toEqual([false, 0]);
+    const nb = (world.fields["nb"]!["items"] as JsonObject[]).find((item) => item["key"] === "a2")!;
+    expect((nb["fields"] as JsonObject)["text"]).toBe("Billetter");
+    session.dispose();
+  });
+});
+
+describe("a matched list and Undo after any write", () => {
+  it("brings every language back as it was", async () => {
+    const command = fc.record({ kind: fc.nat(5), locale: fc.nat(2), pick: fc.nat(2), value: fc.constantFrom("A", "B", "C") });
+    await fc.assert(
+      fc.asyncProperty(fc.array(command, { minLength: 1, maxLength: 4 }), async (commands) => {
+        const world = matchedWorld({ locales: ["en", "nb", "sv"] });
+        const services = servicesFor(fakeHost(matchedHost(world)));
+        const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
+        const type = model.types.get("checklist")!;
+        const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
+        const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
+        const locales = ["en", "nb", "sv"];
+        for (const cmd of commands) {
+          const locale = "en";
+          const snapshot = Object.fromEntries(locales.map((locale) => [locale, JSON.parse(JSON.stringify(identityOf(world.fields[locale]!)))]));
+          const items = world.fields[locale]!["items"] as JsonObject[];
+          const pick = items[cmd.pick % items.length]!;
+          const key = String(pick["key"]);
+          session.trackUndo(["items"]);
+          if (cmd.kind === 0) {
+            session.noteRemovedTexts(`items[k:${key}]`, locales.filter((l) => l !== locale), new Map(locales.filter((l) => l !== locale).map((l) => [l, world.fields[l]!])));
+            session.op({ op: "remove", path: "items", key });
+          } else if (cmd.kind === 1) {
+            const other = items.find((i) => i["key"] !== key)!;
+            session.op({ op: "move", path: "items", key, before: String(other["key"]) });
+          } else if (cmd.kind === 2) {
+            session.op({ op: "insert", path: "items", value: { key: `n${cmd.value}`, type: "checklistItem", sys: { ref: null }, fields: { text: `${cmd.value} ${locale}`, shortName: cmd.value } } });
+          } else if (cmd.kind === 3) {
+            session.set(`items[k:${key}].text`, `${cmd.value} ${locale}`);
+          } else if (cmd.kind === 4) {
+            session.set(`items[k:${key}].shortName`, cmd.value);
+          } else {
+            session.set(`items[k:${key}]`, { key, type: "checklistItem", sys: { ref: null }, fields: { text: `Replaced ${cmd.value} ${locale}`, shortName: (pick["fields"] as JsonObject)["shortName"] ?? null } });
+          }
+          await session.flush();
+          session.undo();
+          await session.flush();
+          expect(Object.fromEntries(locales.map((locale) => [locale, identityOf(world.fields[locale]!)]))).toEqual(snapshot);
+          session.trackUndo(null);
+        }
+        session.dispose();
+      }),
+      { numRuns: Math.min(300, Math.ceil(iterations / 20)) },
+    );
   });
 });
 

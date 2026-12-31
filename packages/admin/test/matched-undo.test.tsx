@@ -1,6 +1,6 @@
-// Undo in a field open over the page (#827): after removing an item of a matched list, Undo puts it back in this
-// language through the core; the other language gets the item back with empty text, and the surface says which
-// languages lost their text and that it is in History. Its write is not refused.
+// Undo in a field open over the page (#827): after removing an item of a matched list, Undo puts it back through the
+// core, with the other language's own text in the same write, and the surface says nothing is lost. Its write is not
+// refused.
 import { AppProvider } from "../src/app.js";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -88,7 +88,7 @@ function open() {
 }
 
 describe("Undo of a removed matched-list item", () => {
-  it("asks before the removal, puts the item back, and says which language's text is now empty and in History, without a refused write", async () => {
+  it("asks before the removal, puts the item back with the other language's text, without a refused write", async () => {
     const fake = open();
     const remove = await screen.findByRole("button", { name: /Remove Item: Tickets/ });
     fireEvent.click(remove);
@@ -104,12 +104,13 @@ describe("Undo of a removed matched-list item", () => {
     await waitFor(() => expect(undo.disabled).toBe(false));
     fireEvent.click(undo);
     await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
-    const message = await screen.findByTestId("matched-undo-texts");
-    expect(message.textContent).toBe("The item is back with empty text in Norwegian Bokmål. The text is in History or in the published version, so it can be brought back.");
+    expect(screen.queryByTestId("matched-undo-texts")).toBeNull();
     expect(screen.queryByTestId("field-refused")).toBeNull();
-    // The undo write inserted the item back, as an ordinary update.
-    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { ops?: { op: string; path: string }[] });
+    // The undo write inserted the item back, with what Norwegian held, as an ordinary update.
+    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { ops?: { op: string; path: string }[]; otherLocales?: { nb?: { items?: { key: string; fields: { text?: string } }[] } } });
     expect(patches.at(-1)?.ops).toContainEqual(expect.objectContaining({ op: "insert", path: "items" }));
+    const nb = patches.at(-1)?.otherLocales?.nb?.items ?? [];
+    expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Din e-post");
   });
 });
 

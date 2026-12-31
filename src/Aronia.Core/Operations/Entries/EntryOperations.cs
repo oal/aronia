@@ -122,6 +122,13 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     [MaxItems(MaxOps)]
     public IReadOnlyList<FieldOp>? Ops { get; init; }
 
+    /// <summary>
+    /// The values other languages had before an earlier write, by locale and top-level field: an undo that puts a
+    /// matched list's removed or replaced items back gives each language's own texts from here.
+    /// </summary>
+    [Description("For an undo of a matched list: the values the entry's other languages had before the write, by locale and top-level field. Each language keeps its own texts for items that come back.")]
+    public IReadOnlyDictionary<string, JsonObject>? OtherLocales { get; init; }
+
     /// <summary>The draft revision the caller last saw.</summary>
     [Description(BaseRevisions.Description)]
     public long? BaseRevision { get; init; }

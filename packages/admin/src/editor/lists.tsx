@@ -224,8 +224,8 @@ function KeyedList({
   const limitId = matchedLimitId(p.id);
   // Items start open; the keys collapsed here (a new item is open). One control collapses or expands them all.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  // A removal that other languages' texts in the item make worth asking about first.
-  const [removing, setRemoving] = useState<{ key: string; name: string; languages: readonly string[] } | null>(null);
+  // A removal that other languages' texts in the item make worth asking about first, and what they held.
+  const [removing, setRemoving] = useState<{ key: string; name: string; languages: readonly string[]; others: ReadonlyMap<string, JsonObject> } | null>(null);
   const anyOpen = items.some((item) => !collapsed.has(item.key));
   // A field inside a collapsed item that the preview or the Problems tab goes to: its item opens.
   useEffect(() => {
@@ -285,7 +285,7 @@ function KeyedList({
         ctx.otherLanguages,
         (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
       );
-      if (languages.length > 0) setRemoving({ key: item.key, name: nameOf(item), languages });
+      if (languages.length > 0) setRemoving({ key: item.key, name: nameOf(item), languages, others });
       else removeItem(item.key);
     })();
   };
@@ -349,7 +349,7 @@ function KeyedList({
         confirmLabel={t("matched.removeConfirm")}
         onConfirm={() => {
           if (removing === null) return;
-          ctx.session.noteRemovedTexts(itemPath(p.path, removing.key), removing.languages);
+          ctx.session.noteRemovedTexts(itemPath(p.path, removing.key), removing.languages, removing.others);
           removeItem(removing.key);
           setRemoving(null);
         }}
@@ -563,7 +563,7 @@ export function ComponentEditor(p: FieldEditorProps) {
   const matched = ctx.isMatchedList(p.path);
   const locked = matched && !ctx.mayChangeItems;
   const limitId = matchedLimitId(p.id);
-  const [removing, setRemoving] = useState<readonly string[] | null>(null);
+  const [removing, setRemoving] = useState<{ languages: readonly string[]; others: ReadonlyMap<string, JsonObject> } | null>(null);
   const remove = () => {
     p.onChange(null);
     p.onBlur();
@@ -585,7 +585,7 @@ export function ComponentEditor(p: FieldEditorProps) {
         ctx.otherLanguages,
         (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
       );
-      if (languages.length > 0) setRemoving(languages);
+      if (languages.length > 0) setRemoving({ languages, others });
       else remove();
     })();
   };
@@ -596,12 +596,13 @@ export function ComponentEditor(p: FieldEditorProps) {
       title={t("matched.removeTitle", { name: p.label })}
       confirmLabel={t("matched.removeConfirm")}
       onConfirm={() => {
+        if (removing !== null) ctx.session.noteRemovedTexts(p.path, removing.languages, removing.others);
         remove();
         setRemoving(null);
       }}
     >
       <p data-testid="matched-remove-question">
-        {t("matched.removeQuestion", { languages: i18n.list((removing ?? []).map((locale) => i18n.languageName(locale))) })}
+        {t("matched.removeQuestion", { languages: i18n.list((removing?.languages ?? []).map((locale) => i18n.languageName(locale))) })}
       </p>
     </ConfirmDialog>
   );

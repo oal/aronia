@@ -14,6 +14,7 @@ import {
   applyChanges,
   EditBuffer,
   getAt,
+  identityOf,
   isInside,
   isWithin,
   itemPath,
@@ -220,6 +221,35 @@ interface Words {
 
 const wordsKey = ({ path, value }: Pick<Words, "path" | "value">) => JSON.stringify([path, value]);
 
+function cloneJson<T extends JsonValue>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** Keeps an older read's values where a newer lacks them (an item removed before another), and the newer where only it has them. */
+function mergeRestore(earlier: JsonValue, later: JsonValue): JsonValue {
+  if (Array.isArray(earlier) && Array.isArray(later)) {
+    const out = earlier.map((v) => cloneJson(v));
+    for (const item of later) {
+      if (isObject(item) && typeof item["key"] === "string") {
+        const at = out.findIndex((o) => isObject(o) && o["key"] === item["key"]);
+        if (at >= 0) out[at] = mergeRestore(out[at]!, item);
+        else out.push(cloneJson(item));
+      } else if (!out.some((o) => same(o, item))) {
+        out.push(cloneJson(item));
+      }
+    }
+    return out;
+  }
+  if (isObject(earlier) && isObject(later)) {
+    const out: JsonObject = cloneJson(earlier);
+    for (const [key, value] of Object.entries(later)) {
+      out[key] = key in out ? mergeRestore(out[key]!, value) : cloneJson(value);
+    }
+    return out;
+  }
+  return cloneJson(earlier);
+}
+
 /** The other languages a write's result changed, from `otherLocales`. */
 function otherLocalesOf(result: unknown): string[] {
   if (typeof result !== "object" || result === null) return [];
@@ -301,9 +331,13 @@ export class EditorSession {
   private readonly onWritten: SessionOptions["onWritten"];
   /** Texts a matched-list item held in other languages when it was removed, by the item's path: what Undo must tell about. */
   private readonly removedTexts = new Map<string, readonly string[]>();
-  /** Languages whose texts Undo puts back empty in the draft, said once its write is saved. */
+  /** What other languages held when a matched-list item was removed, by the item's path: the texts Undo puts back. */
+  private readonly removedOthers = new Map<string, ReadonlyMap<string, JsonObject>>();
+  /** What Undo lost that no read gave back, said once its write is saved. */
   private undoLostPending: readonly string[] | null = null;
   undoLostIn: readonly string[] = [];
+  /** What other languages held before what is being undone, sent with the next undo write. */
+  private pendingOtherLocales: { [locale: string]: JsonObject } | null = null;
   /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
   private readonly kept = new Map<string, JsonValue[]>();
   private readonly choosing = new Set<string>();
@@ -545,10 +579,37 @@ export class EditorSession {
     return this.undoable.can;
   }
 
-  /** Remembers that an item being removed holds another language's own texts, for what Undo says after it. */
-  noteRemovedTexts(path: string, locales: readonly string[]): void {
-    if (locales.length === 0) this.removedTexts.delete(path);
-    else this.removedTexts.set(path, [...locales]);
+  /**
+   * Remembers that an item being removed holds another language's own texts, and what those languages held, so
+   * Undo writes them back with this language's change. The languages kept without a value are those Undo still has
+   * to warn about (their text couldn't be read).
+   */
+  noteRemovedTexts(path: string, locales: readonly string[], others?: ReadonlyMap<string, JsonObject>): void {
+    if (locales.length === 0) {
+      this.removedTexts.delete(path);
+      this.removedOthers.delete(path);
+      return;
+    }
+    this.removedTexts.set(path, [...locales]);
+    if (others === undefined) this.removedOthers.delete(path);
+    else this.removedOthers.set(path, new Map([...others].map(([locale, fields]) => [locale, cloneJson(fields)])));
+  }
+
+  /** What other languages held of these top fields, from what was read before removals in them, as entries.update takes it. */
+  private otherLocalesFor(tops: ReadonlySet<string>): { [locale: string]: JsonObject } {
+    const out: { [locale: string]: JsonObject } = {};
+    for (const [path, others] of this.removedOthers) {
+      if (!tops.has(topOf(path))) continue;
+      for (const [locale, fields] of others) {
+        for (const top of tops) {
+          if (!(top in fields)) continue;
+          const target = (out[locale] ??= {});
+          const value = identityOf(fields[top]) ?? null;
+          target[top] = top in target ? mergeRestore(target[top]!, value) : cloneJson(value);
+        }
+      }
+    }
+    return out;
   }
 
   /**
@@ -561,7 +622,14 @@ export class EditorSession {
     if (this.place?.closed) this.place = null;
     this.undoLostIn = [];
     const back = [...this.buffer.undo(paths, Object.fromEntries([...fields].map(([top, f]) => [top, f.was ?? null])), this.undoing.unsaved, () => this.undoWrites())];
-    const lost = [...new Set(back.flatMap((w) => (w.kind === "op" && w.op.op === "insert" ? (this.removedTexts.get(itemPath(w.op.path, opKey(w.op))) ?? []) : [])))];
+    const tops = new Set(back.map((w) => topOf(w.kind === "op" ? w.op.path : w.path)));
+    const otherLocales = this.otherLocalesFor(tops);
+    this.pendingOtherLocales = Object.keys(otherLocales).length > 0 ? otherLocales : null;
+    const lost = [...new Set(back.flatMap((w) => {
+      if (w.kind !== "op" || w.op.op !== "insert") return [];
+      const at = itemPath(w.op.path, opKey(w.op));
+      return (this.removedTexts.get(at) ?? []).filter((locale) => otherLocales[locale] === undefined);
+    }))];
     this.undoLostPending = lost.length > 0 ? lost : null;
     for (const [top, f] of fields) f.was = f.last = this.values[top];
     if (this.buffer.pending.length > 0) this.schedule();
@@ -1024,9 +1092,12 @@ export class EditorSession {
     const patch = toPatch(batch.changes);
     // An ordinary request is cancelled as its tab closes.
     const options = { idempotencyKey, ...(this.leaving ? { keepalive: true } : {}) };
+    const otherLocales = this.pendingOtherLocales !== null && batch.changes.some((c) => c.back)
+      ? { otherLocales: this.pendingOtherLocales }
+      : {};
     return this.missing && locale !== null
       ? this.api.call("entries.addLocale", { entry, locale, ...layer, fields: patch.set ?? {} }, options)
-      : this.api.call("entries.update", { entry, locale, ...layer, ...patch, baseRevision: batch.baseRevision }, options);
+      : this.api.call("entries.update", { entry, locale, ...layer, ...patch, ...otherLocales, baseRevision: batch.baseRevision }, options);
   }
 
   /** Holds the batch, as someone else has the lease. */
@@ -1129,6 +1200,9 @@ export class EditorSession {
         const result = await this.write(batch);
         this.taken = changeset;
         wrote = true;
+        if (!this.buffer.pending.some((c) => c.back) && !(this.buffer.inflight?.changes.some((c) => c.back) ?? false)) {
+          this.pendingOtherLocales = null;
+        }
         for (const other of otherLocalesOf(result)) carried.add(other);
         if (this.undoLostPending !== null) {
           this.undoLostIn = this.undoLostPending;

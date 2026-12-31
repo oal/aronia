@@ -48,6 +48,15 @@ internal static class MatchedWrites
         /// <summary>Languages that entered the changeset from their published version in this write, so their old texts are held by the published version.</summary>
         public IReadOnlySet<string>? PublishedLanguages { get; init; }
 
+        /// <summary>
+        /// What other languages held before the write being undone, by locale and top-level field
+        /// (<see cref="UpdateEntry.OtherLocales"/>): items the carry adds or replaces take their texts from here.
+        /// </summary>
+        public IReadOnlyDictionary<string, JsonObject>? RestoredFields { get; set; }
+
+        /// <summary>The revision the write was based on, to tell whether another language changed since.</summary>
+        public long? BaseRevision { get; set; }
+
         private ContentTypeSchema Type => Loaded.Type;
 
         /// <summary>
@@ -124,8 +133,17 @@ internal static class MatchedWrites
                     {
                         continue;
                     }
+                    JsonArray? restoredList = RestoredFields is not null && RestoredFields.TryGetValue(locale, out var restoredFields) &&
+                        restoredFields.TryGetPropertyValue(field.Key, out var restoredValue)
+                        ? restoredValue as JsonArray : null;
+                    if (restoredList is not null && BaseRevision is { } baseRevision && part.FieldRevision(field.Key) > baseRevision)
+                    {
+                        Operation?.Warn(new WriteWarning("textsKept", "/fields/" + field.Key,
+                            $"The matched list '{field.Key}' in '{locale}' changed since the write being undone; those changes are kept and the texts that come back are put in beside them.") { Locales = [locale] });
+                    }
                     var carried = MatchedLists.Carry(Schema, field, MatchedContext.Entry,
-                        writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray);
+                        writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray,
+                        step: null, restored: restoredList);
                     writerLost |= carried.WriterLostTexts;
                     if (!carried.Changed)
                     {

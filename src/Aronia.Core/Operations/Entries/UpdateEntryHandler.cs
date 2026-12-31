@@ -345,6 +345,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 WriterHistory = originalLoaded.Variant(locale),
                 PublishedLanguages = enteredFromPublished,
             };
+            carryContext.RestoredFields = op.OtherLocales;
+            carryContext.BaseRevision = op.BaseRevision;
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, touchedFieldKeys);
         }
 
@@ -512,6 +514,22 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
         }
         otherLocales = [.. otherLocales.DistinctBy(o => o.Locale).OrderBy(o => o.Locale, StringComparer.Ordinal)];
+        var otherBefore = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var other in otherWrites.Values)
+        {
+            if (other.Locale != locale && MatchedBefore(type, other.Before, other.ChangedFields) is { Count: > 0 } fields)
+            {
+                otherBefore[other.Locale] = fields;
+            }
+        }
+        foreach (var carry in carryPlan.Locales)
+        {
+            if (carry.Locale != locale && !otherBefore.ContainsKey(carry.Locale) &&
+                MatchedBefore(type, carry.Before, carry.ChangedFields) is { Count: > 0 } fields)
+            {
+                otherBefore[carry.Locale] = fields;
+            }
+        }
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct, savedDraft?.Conflicts).ConfigureAwait(false),
@@ -521,7 +539,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             OtherLocales = otherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
-            Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights),
+            Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights, otherBefore),
             Unchanged = false,
             DryRun = ctx.DryRun,
         };
@@ -776,6 +794,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var otherLocales = writeOrder.Where(l => l != writerLocale).Order(StringComparer.Ordinal)
             .Select(l => new OtherLocale(l, completed.Revision, after.Variant(l)?.Draft?.ChangedFields ?? []))
             .ToList();
+        var otherBefore = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var plan in plans)
+        {
+            if (plan.Locale != writerLocale && MatchedBefore(type, plan.Current, plan.Outcome.ChangedFields) is { Count: > 0 } fields)
+            {
+                otherBefore[plan.Locale] = fields;
+            }
+        }
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, writerLocale, ct, completed.Draft?.Conflicts).ConfigureAwait(false),
@@ -786,7 +812,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, after.CurrentFields(writerLocale), ct).ConfigureAwait(false), .. (writerOutcome?.Notes ?? [])],
             Links = new WriteLinks(null, null, null),
             Undo = writerOutcome is not null && writerBefore is not null && writerRights is not null
-                ? Undo(entryId, writerLocale, writerBefore, writerOutcome, completed.Revision, target, writerRights)
+                ? Undo(entryId, writerLocale, writerBefore, writerOutcome, completed.Revision, target, writerRights, otherBefore)
                 : null,
             Unchanged = false,
             DryRun = ctx.DryRun,
@@ -961,10 +987,30 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
     }
 
     /// <summary>
+    /// What an update's other languages had, of its matched-list fields that changed: the texts an undo puts back in
+    /// each language. Empty for a write that changed no matched list in another language.
+    /// </summary>
+    private static JsonObject? MatchedBefore(ContentTypeSchema type, JsonObject fields, IEnumerable<string> changedFields)
+    {
+        var matched = new JsonObject();
+        foreach (var key in changedFields)
+        {
+            if (type.FindField(key) is { } field && field.IsMatchedList(MatchedContext.Entry) &&
+                fields.TryGetPropertyValue(key, out var value))
+            {
+                matched[key] = value?.DeepClone();
+            }
+        }
+        return matched;
+    }
+
+    /// <summary>
     /// An update that sets the changed top-level fields back to what they were, but for what the actor can't change and the
     /// write took from the shared draft: the undo leaves that out, so it stays. Null when there is nothing else to put back.
+    /// <paramref name="otherBefore"/> is what other languages had of the matched fields, by locale.
     /// </summary>
-    private static UndoCall? Undo(Guid entryId, string? locale, JsonObject before, PatchOutcome outcome, long revision, ResolvedTarget target, FieldRights rights)
+    private static UndoCall? Undo(Guid entryId, string? locale, JsonObject before, PatchOutcome outcome, long revision, ResolvedTarget target, FieldRights rights,
+        IReadOnlyDictionary<string, JsonObject>? otherBefore = null)
     {
         var set = new JsonObject();
         foreach (var field in outcome.ChangedFields)
@@ -985,6 +1031,30 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         if (locale is not null)
         {
             input["locale"] = locale;
+        }
+        if (otherBefore is { Count: > 0 })
+        {
+            var locales = new JsonObject();
+            foreach (var (otherLocale, fields) in otherBefore.OrderBy(p => p.Key, StringComparer.Ordinal))
+            {
+                if (otherLocale == locale || fields.Count == 0)
+                {
+                    continue;
+                }
+                var copy = new JsonObject();
+                foreach (var (key, value) in fields)
+                {
+                    copy[key] = value?.DeepClone();
+                }
+                if (copy.Count > 0)
+                {
+                    locales[otherLocale] = copy;
+                }
+            }
+            if (locales.Count > 0)
+            {
+                input["otherLocales"] = locales;
+            }
         }
         if (target.Changeset is { } changeset)
         {
