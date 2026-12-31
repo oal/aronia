@@ -981,7 +981,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   const added = a.page.locator('[data-path="sections"] .item-card').last();
   await added.locator("textarea").first().fill("Prune for light and air.");
   await added.getByRole("button", { name: /up$/ }).click();
-  await a.page.locator('[data-testid="announcer"]').filter({ hasText: "moved to position 2 of 3" }).waitFor({ timeout: 5_000 });
+  await a.page.locator('[data-testid="announcer"]').filter({ hasText: /Moved .* to position 2 of 3/ }).waitFor({ timeout: 5_000 });
   await a.page.locator('[data-path="summary"] textarea').focus();
   await saved(a.page, "the new component");
   const sections = (await read(article)).sections;
@@ -1716,7 +1716,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await h.page.getByTestId("version-bring-back").and(h.page.locator(":enabled")).click();
   // The text and the shared fields differ, and the shared ones change Norwegian too: which, is asked. Both come back in one write.
   const parts = h.page.getByTestId("bring-back-dialog");
-  await parts.getByText(/this also changes Norwegian/).waitFor({ timeout: 10_000 }).catch(() => fail("bringing back the shared fields doesn't say that Norwegian changes too"));
+  await parts.getByText(/this also affects Norwegian/).waitFor({ timeout: 10_000 }).catch(() => fail("bringing back the shared fields doesn't say that Norwegian changes too"));
   await check(h.page, h.errors, "which parts to bring back (en, light, desktop)");
   await shoot(h.page, "bring-back-parts-en-light-desktop");
   const revision = (await asDev("GET", `entries/${article}?locale=en`)).sys.revision;
@@ -5184,7 +5184,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await asOla("POST", `entries/${child}/locales`, { locale: "nb", from: "en", target: "shared", fields: { heading: "Grusstier" } });
   const english = await openDialog(h.page, child);
   const lacks = rowOf(english, child).getByTestId("publish-needs");
-  await lacks.filter({ hasText: "Garden paths, which isn't on the site in Norwegian Bokmål yet. It has no unpublished edits that would put it there." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
+  await lacks.filter({ hasText: "Requires Garden paths, which isn't published in Norwegian Bokmål yet. No unpublished edits would make it live." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
   if ((await lacks.getByRole("button").count()) > 0) fail("the dialog offers to tick a parent that has nothing in the language");
   await check(h.page, h.errors, "publish dialog, a parent in English only");
   await shoot(h.page, "publish-needs-language-en-light-desktop");
@@ -5194,7 +5194,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const seedlings = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: held, locale: "en", target: "shared", fields: { slug: "seedlings", heading: "Seedlings for sale", summary: "From April.", body: md("From April.") } })).entry.id;
   await asOla("POST", `changesets/${nursery}/entries`, { entry: held, move: true });
   const waiting = await openDialog(h.page, seedlings);
-  await rowOf(waiting, seedlings).getByTestId("publish-needs").filter({ hasText: /The nursery, .* is in the request Nursery launch/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which changeset has the section: ${await waiting.innerText()}`));
+  await rowOf(waiting, seedlings).getByTestId("publish-needs").filter({ hasText: /The nursery.*in request Nursery launch/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which changeset has the section: ${await waiting.innerText()}`));
   await shoot(h.page, "publish-needs-changeset-en-light-desktop");
 
   // An edit saved right before the press isn't published unseen: the dialog says so, and the next press takes it.
@@ -9316,7 +9316,7 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   ok("To do lists the core's findings; Dismiss takes one off for everyone and Undo brings it back");
 
   // 4. A page for a search that finds nothing: Content's own step, titled with the search.
-  await a.page.getByRole("button", { name: "Create a page: gift card" }).click();
+  await a.page.getByRole("button", { name: "Create page: gift card" }).click();
   await a.page.getByTestId("new-entry-types").getByText("Landing page", { exact: true }).click();
   await a.page.getByTestId("new-entry-types").locator("button[type=submit]").click();
   const step = a.page.getByTestId("create-step");
@@ -10735,7 +10735,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await asDev("POST", `entries/${loan}/unpublish`, { changeset: down });
   await asDev("POST", `changesets/${down}/schedule`, { publishAt: "2031-03-01T08:00:00Z" });
   await i.goto(`${host}/admin/entries/${loan}?locale=en`);
-  await seen(sent.filter({ hasText: /Borrow boots will be taken down .*2031/ }), "nothing says when the page is taken off the site");
+  await seen(sent.filter({ hasText: /Borrow boots will be unpublished .*2031/ }), "nothing says when the page is taken off the site");
   await check(i, ingrid.errors, "a page that will be taken down", { strict: true });
   await shoot(i, "taken-down-later-en-light-desktop");
   await asDev("POST", `changesets/${down}/unschedule`, {});
@@ -10947,9 +10947,9 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   });
   await check(a, anna.errors, "scheduled, back in the shared draft", { strict: true });
   await shoot(a, "scheduled-en-light-desktop");
-  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours go live .*2030/ }), "the page doesn't say when its changes go live");
+  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours publish .*2030/ }), "the page doesn't say when its changes go live");
   await a.reload();
-  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours go live .*2030/ }), "opened again, the page doesn't say when its changes go live");
+  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours publish .*2030/ }), "opened again, the page doesn't say when its changes go live");
   if (/Nothing to publish/.test(await a.getByTestId("editor-nothing").innerText())) fail("a page with scheduled changes says that there is nothing to publish");
   await a.waitForTimeout(500);
   await check(a, anna.errors, "a page with scheduled changes", { strict: true });
@@ -11671,7 +11671,7 @@ export async function endTimesFlow({ browser, host, storageState, out, dev }) {
   };
   await text();
   const words = page.getByTestId("review-publish-until").filter({ visible: true });
-  await seen(words.filter({ hasText: /taken off the site .*2030/i }), "the review doesn't say when the page is taken off the site");
+  await seen(words.filter({ hasText: /Unpublishes .*2030/i }), "the review doesn't say when the page is taken off the site");
   if ((await words.getByTestId("end-take-out").count()) !== 0) fail("the end time can be taken out of a scheduled request, which takes no changes");
   await reviewAct(page, "manage-unschedule");
   await waitState(cs, "open", "after unscheduling");

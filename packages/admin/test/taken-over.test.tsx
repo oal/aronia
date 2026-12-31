@@ -452,7 +452,7 @@ describe("someone takes over while a field is open over the page", () => {
     act(() => copy.focus());
     fireEvent.click(copy);
     expect(copied).toHaveBeenCalledWith("Summary: One. Two. Three.");
-    await within(notice).findByText(/backed up in History/);
+    await within(notice).findByText(/saved (?:to|in) History/);
     expect([field.readOnly, field.value]).toEqual([true, "One. Two. Three."]);
     expect(site.history).toMatchObject([{ by: "Ingrid Berg", set: { summary: "One. Two. Three." } }]);
     expect(site.entries[PAGE]!.fields["summary"]).toBe("One. Two.");
@@ -625,7 +625,7 @@ describe("someone takes over while a field is open over the page", () => {
     expect(aloud).toContain("Anna Dahl took over editing");
     fireEvent.change(field, { target: { value: "Mine." } });
     leave(notice);
-    await within(notice).findByText(/backed up in History/);
+    await within(notice).findByText(/saved (?:to|in) History/);
     expect(within(notice).getByRole("alert").textContent).toBe(aloud);
     await site.leaves();
     await within(notice).findByText("Anna Dahl finished editing");
@@ -673,7 +673,7 @@ describe("someone takes over while a field is open over the page", () => {
     expect(alt.readOnly).toBe(false);
     fireEvent.change(alt, { target: { value: "A lake at dawn" } });
     leave(notice);
-    await within(notice).findByText(/backed up in History/);
+    await within(notice).findByText(/saved (?:to|in) History/);
     expect([alt.readOnly, alt.value]).toEqual([true, "A lake at dawn"]);
     expect(site.history).toMatchObject([{ entry: PICTURE, set: { alt: "A lake at dawn" } }]);
     expect(site.entries[PICTURE]!.fields["alt"]).toBe("A lake");
