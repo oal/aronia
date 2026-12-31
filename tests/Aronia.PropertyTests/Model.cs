@@ -1104,6 +1104,25 @@ public sealed class NoteModel
             {
                 return problem;
             }
+            if (trial.RequiredReferenceProblem(entry) is { } required)
+            {
+                return required;
+            }
+            if (ChangesetPending(entry, slot, beforeDue).Count > 0 && TargetLanguageProblem(trial, entry) is { } targetLanguage)
+            {
+                AddCount(targetLanguage);
+                return targetLanguage;
+            }
+            // A passed time can't go live again: publishing now is refused with publishUntilPassed, as the publisher
+            // refuses it, before the refusals of the unpublish it would cause (a referrer, live children, a mount).
+            for (var part = 1; part < 3; part++)
+            {
+                if (trial.LiveIn(entry, part) && trial.EffectiveEnd(entry, part) is { } end && end <= publishAt)
+                {
+                    AddCount("publishUntilPassed");
+                    return "publishUntilPassed";
+                }
+            }
             // At a due moment the state may already have lost the entry's last variant to an end time that a live
             // referrer refuses; a changeset that takes the entry down on the stored state still can't.
             var wasLive = Enumerable.Range(1, 2).Any(part => LiveIn(entry, part))
@@ -1114,15 +1133,6 @@ public sealed class NoteModel
             {
                 return lost;
             }
-            if (trial.RequiredReferenceProblem(entry) is { } required)
-            {
-                return required;
-            }
-            if (ChangesetPending(entry, slot, beforeDue).Count > 0 && TargetLanguageProblem(trial, entry) is { } targetLanguage)
-            {
-                AddCount(targetLanguage);
-                return targetLanguage;
-            }
             foreach (var part in Enumerable.Range(0, 3))
             {
                 if (trial.Entries[entry].Parts[part].Published is not null
@@ -1131,15 +1141,6 @@ public sealed class NoteModel
                 {
                     AddCount(timed);
                     return timed;
-                }
-            }
-            // A passed time can't go live again: publishing now is refused with publishUntilPassed, as the publisher refuses it.
-            for (var part = 1; part < 3; part++)
-            {
-                if (trial.LiveIn(entry, part) && trial.EffectiveEnd(entry, part) is { } end && end <= publishAt)
-                {
-                    AddCount("publishUntilPassed");
-                    return "publishUntilPassed";
                 }
             }
             // Rule 8 guards publishing and setting an end time (and moves, which a note doesn't have), and an unpublish
@@ -1785,11 +1786,8 @@ public sealed class NoteModel
         {
             return targetLanguage;
         }
-        if (timePart is { } part && time is { } at && after.EndSetProblem(entry, part, at) is { } endSet)
-        {
-            return endSet;
-        }
-        // A passed end time can't go live again by a publish at now, even when only another part's time is being set.
+        // A passed end time can't go live again by a publish at now, even when only another part's time is being set,
+        // and is reported before the refusals of the unpublish it would cause.
         for (var livePart = 1; livePart < 3; livePart++)
         {
             if (after.LiveIn(entry, livePart) && after.EffectiveEnd(entry, livePart) is { } end && end <= Now)
@@ -1797,6 +1795,10 @@ public sealed class NoteModel
                 AddCount("publishUntilPassed");
                 return "publishUntilPassed";
             }
+        }
+        if (timePart is { } part && time is { } at && after.EndSetProblem(entry, part, at) is { } endSet)
+        {
+            return endSet;
         }
         if (after.PublishUntilConflictProblem(entry) is { } conflict)
         {

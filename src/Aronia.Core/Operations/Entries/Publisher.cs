@@ -445,6 +445,9 @@ internal static class Publisher
         }
         await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, required, ct).ConfigureAwait(false);
 
+        // A passed end time is reported before the refusals of the unpublish it would cause: the time can't succeed whatever else changes.
+        PublishUntilRules.ValidatePassed(ctx, state, outcome, publishMoment);
+
         var liveBefore = state.LiveKeys(before);
         var liveAfter = state.LiveKeys(after);
         if (liveBefore.Any(k => !liveAfter.Contains(k)))
@@ -453,7 +456,7 @@ internal static class Publisher
             await Publishing.CheckChildrenAsync(ctx, state, before, after, ct).ConfigureAwait(false);
         }
 
-        await PublishUntilRules.ValidateAsync(ctx, state, outcome, required, publishMoment, ct).ConfigureAwait(false);
+        await PublishUntilRules.ValidateAsync(ctx, state, outcome, required, ct).ConfigureAwait(false);
 
         // Last: a field that breaks a rule says more than the model's code failing on it.
         outcome.Computed = Publishing.CheckComputed(ctx, state, after);

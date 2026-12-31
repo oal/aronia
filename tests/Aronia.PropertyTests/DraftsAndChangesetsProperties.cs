@@ -103,6 +103,44 @@ public sealed class DraftsAndChangesetsProperties(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// The program CsCheck found for seed 6fBUzxKDT4z8: a changeset setting an end time on an entry whose other
+    /// language's end time has passed, while a live entry still requires it: publishUntilPassed comes before
+    /// referenced (#1125).
+    /// </summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_handles_seed_6fBUzxKDT4z8()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(0, 2, 600),
+            new Tick(),
+            new Unpublish(0),
+            new Set(null, 0, 0, "sections", "f1"),
+            new SectionOp(0, 0, "move", "f1", null, true),
+            new SectionOp(0, 0, "move", "f1", "f1", true),
+            new Checkpoint(null, 0, 1),
+            new SetPublishUntil(0, 1, 1, 3000),
+            new ResolveAll(null, 0, 0, false),
+            new UpdateScheduled(0, 1, ["en", "nb"]),
+            new RestoreVersion(1, 0, 1, 6),
+            new SetPublishUntil(null, 1, 0, null),
+            new BasedSet(new Set(null, 1, 0, "tagline", "Ålesund"), 6),
+            new CreateIn(0),
+            new SetTarget(1, 0, 0),
+            new SetPublishUntil(1, 0, 2, 600),
+            new RestoreVersion(1, 1, 2, 7),
+            new Set(null, 1, 1, "summary", ""),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>
     /// Unpublishing a required entry's fallback language while it stays live is refused when the referrer outlives
     /// it, directly or through a changeset (#1114).
     /// </summary>
