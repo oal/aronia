@@ -91,12 +91,17 @@ public sealed record FormSubmissionStoreResult(FormSubmissionRow Submission, boo
 
 /// <summary>
 /// A submission's passing on: whether it was passed on already, whether passing on was suppressed (it came in while the
-/// database was restored), which recipients were sent to (hashes, never addresses), and a failure that ended it.
+/// database was restored), the first email input's key for reply-to, which recipients were sent to (hashes, never
+/// addresses), and a failure that ended it.
 /// </summary>
-public sealed record FormEmailState(bool PassedOn, bool Suppressed, IReadOnlyList<string> SentHashes, string? FailureReason, int? FailureRecipients);
+public sealed record FormEmailState(bool PassedOn, bool Suppressed, string? ReplyToKey, IReadOnlyList<string> SentHashes,
+    string? FailureReason, int? FailureRecipients);
 
-/// <summary>Why a form's email failed for good: our own reason code, never the mail server's text.</summary>
-public sealed record FormEmailFailure(string Reason, int Recipients);
+/// <summary>
+/// Why a form's email failed for good: our own reason code, never the mail server's text. The number of recipients is
+/// left out for a reader whose access does not cover the whole form.
+/// </summary>
+public sealed record FormEmailFailure(string Reason, int? Recipients);
 
 /// <summary>The reason codes stored when a form's email could not be sent.</summary>
 public static class FormEmailFailureReasons
@@ -150,8 +155,14 @@ public interface IFormsStore
     /// <summary>Marks that a submission is never passed on (it came in while the database was restored).</summary>
     ValueTask SuppressPassOnAsync(Guid submissionId, CancellationToken cancellationToken);
 
+    /// <summary>Remembers the key of the form's first email input, so reply-to survives the input being removed later.</summary>
+    ValueTask SetReplyToKeyAsync(Guid submissionId, string? replyToKey, CancellationToken cancellationToken);
+
     /// <summary>Remembers that one recipient (by its address's hash) got the submission's email.</summary>
     ValueTask RecordEmailSentAsync(Guid submissionId, string recipientHash, CancellationToken cancellationToken);
+
+    /// <summary>Clears the delivered hashes and any recorded failure: every recipient got the email.</summary>
+    ValueTask FinishEmailAsync(Guid submissionId, CancellationToken cancellationToken);
 
     /// <summary>Records that the submission's email failed for good, with our reason code and how many recipients missed it.</summary>
     ValueTask RecordEmailFailureAsync(Guid submissionId, string reason, int recipients, CancellationToken cancellationToken);

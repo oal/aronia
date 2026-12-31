@@ -36,6 +36,10 @@ internal static class FormsOperationSupport
         return names.View(new ActorRef(kind, id, null));
     }
 
+    /// <summary>The reason always; how many recipients missed it only with whole-form access.</summary>
+    public static FormEmailFailure? Failure(FormEmailFailure? failure, bool whole) =>
+        failure is null ? null : whole ? failure : failure with { Recipients = null };
+
     public static FormSubmissionSummary Summary(FormSubmissionRow row, ActorNames names, FormEmailFailure? emailFailure) =>
         new(row.Id, row.FormId, row.Site, row.FormTitle, row.Locale, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
             ActorOf(row.HandledBy, names), row.HandledAt, emailFailure);
@@ -295,7 +299,8 @@ internal sealed class ListFormSubmissionsHandler(FormAccess access, IEmailSender
         var failures = await ctx.Session.Forms.GetEmailFailuresAsync([.. page.Select(r => r.Id)], ct).ConfigureAwait(false);
         var recipients = await ctx.Session.Forms.GetRecipientsAsync(op.Form, ct).ConfigureAwait(false);
         var whole = access.Covers(ctx, site, form.Id, locale: null);
-        return new FormSubmissionList([.. page.Select(r => FormsOperationSupport.Summary(r, names, failures.GetValueOrDefault(r.Id)))], next,
+        return new FormSubmissionList([.. page.Select(r => FormsOperationSupport.Summary(r, names,
+                FormsOperationSupport.Failure(failures.GetValueOrDefault(r.Id), whole)))], next,
             sender is not null, whole && recipients is { Recipients.Count: > 0 });
     }
 }
@@ -322,7 +327,8 @@ internal sealed class GetFormSubmissionHandler(FormAccess access) : IOperationHa
         }
         var names = await ActorNames.LoadAsync(ctx, row.HandledBy is null ? [] : [row.HandledBy], ct).ConfigureAwait(false);
         var failures = await ctx.Session.Forms.GetEmailFailuresAsync([row.Id], ct).ConfigureAwait(false);
-        return FormsOperationSupport.View(row, names, failures.GetValueOrDefault(row.Id));
+        var whole = access.Covers(ctx, row.Site, row.FormId, locale: null);
+        return FormsOperationSupport.View(row, names, FormsOperationSupport.Failure(failures.GetValueOrDefault(row.Id), whole));
     }
 }
 

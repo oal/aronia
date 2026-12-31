@@ -68,8 +68,10 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 failure_reason text,
                 failure_recipients integer,
                 suppressed boolean NOT NULL DEFAULT false,
-                passed_on boolean NOT NULL DEFAULT false
-            )
+                passed_on boolean NOT NULL DEFAULT false,
+                reply_to_key text
+            );
+            ALTER TABLE forms_submission_emails ADD COLUMN IF NOT EXISTS reply_to_key text
             """, ct).ConfigureAwait(false);
 
     public ValueTask<FormSubmissionRow?> GetAsync(Guid id, DateTimeOffset now, CancellationToken ct) =>
@@ -136,10 +138,10 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
 
     public async ValueTask<FormEmailState?> GetEmailStateAsync(Guid submissionId, CancellationToken ct) =>
         await SingleAsync(
-            "SELECT passed_on, suppressed, sent_hashes, failure_reason, failure_recipients FROM forms_submission_emails WHERE submission_id = $1",
-            r => new FormEmailState(r.GetBoolean(0), r.GetBoolean(1),
-                r.GetString(2).Length == 0 ? [] : r.GetString(2).Split(',', StringSplitOptions.RemoveEmptyEntries),
-                r.GetText(3), r.IsDBNull(4) ? null : r.GetInt32(4)),
+            "SELECT passed_on, suppressed, reply_to_key, sent_hashes, failure_reason, failure_recipients FROM forms_submission_emails WHERE submission_id = $1",
+            r => new FormEmailState(r.GetBoolean(0), r.GetBoolean(1), r.GetText(2),
+                r.GetString(3).Length == 0 ? [] : r.GetString(3).Split(',', StringSplitOptions.RemoveEmptyEntries),
+                r.GetText(4), r.IsDBNull(5) ? null : r.GetInt32(5)),
             ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
 
     public async ValueTask<bool> TryClaimPassOnAsync(Guid submissionId, CancellationToken ct) =>
@@ -159,6 +161,14 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             WHERE forms_submission_emails.passed_on = false
             """, ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
 
+    public async ValueTask SetReplyToKeyAsync(Guid submissionId, string? replyToKey, CancellationToken ct) =>
+        await ExecuteAsync(
+            """
+            INSERT INTO forms_submission_emails (submission_id, reply_to_key)
+            SELECT $1::uuid, $2::text WHERE EXISTS (SELECT 1 FROM forms_submissions WHERE id = $1)
+            ON CONFLICT (submission_id) DO UPDATE SET reply_to_key = coalesce(forms_submission_emails.reply_to_key, EXCLUDED.reply_to_key)
+            """, ct, Sql.Uuid(submissionId), Sql.Text(replyToKey)).ConfigureAwait(false);
+
     public async ValueTask RecordEmailSentAsync(Guid submissionId, string recipientHash, CancellationToken ct) =>
         await ExecuteAsync(
             """
@@ -172,6 +182,11 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 failure_reason = NULL,
                 failure_recipients = NULL
             """, ct, Sql.Uuid(submissionId), Sql.Text(recipientHash)).ConfigureAwait(false);
+
+    public async ValueTask FinishEmailAsync(Guid submissionId, CancellationToken ct) =>
+        await ExecuteAsync(
+            "UPDATE forms_submission_emails SET sent_hashes = '', failure_reason = NULL, failure_recipients = NULL WHERE submission_id = $1",
+            ct, Sql.Uuid(submissionId)).ConfigureAwait(false);
 
     public async ValueTask RecordEmailFailureAsync(Guid submissionId, string reason, int recipients, CancellationToken ct) =>
         await ExecuteAsync(
@@ -187,7 +202,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             ? new Dictionary<Guid, FormEmailFailure>()
             : (await ListAsync(
                 "SELECT submission_id, failure_reason, failure_recipients FROM forms_submission_emails WHERE submission_id = ANY($1::uuid[]) AND failure_reason IS NOT NULL",
-                r => (Id: r.GetGuid(0), Failure: new FormEmailFailure(r.GetString(1), r.IsDBNull(2) ? 0 : r.GetInt32(2))), ct,
+                r => (Id: r.GetGuid(0), Failure: new FormEmailFailure(r.GetString(1), r.IsDBNull(2) ? null : r.GetInt32(2))), ct,
                 Sql.UuidArray(submissionIds)).ConfigureAwait(false)).ToDictionary(r => r.Id, r => r.Failure);
 
     public async ValueTask<IReadOnlyList<Guid>> FormsWithRecipientsAsync(CancellationToken ct) =>

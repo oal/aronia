@@ -14,7 +14,8 @@ public sealed class FormEmailTextTests
             new("email", "Email", "email", ["ada@example.com"], [], null),
             new("message", "Message", "message", ["Hello there"], [], null),
         ],
-        DateTimeOffset.UnixEpoch, DateTimeOffset.UnixEpoch.AddDays(30), DateTimeOffset.UnixEpoch.AddDays(30),
+        new DateTimeOffset(2027, 3, 1, 9, 0, 0, TimeSpan.Zero), new DateTimeOffset(2027, 3, 31, 9, 0, 0, TimeSpan.Zero),
+        new DateTimeOffset(2027, 3, 31, 9, 0, 0, TimeSpan.Zero),
         false, null, null, "Thank you.", null);
 
     [Fact]
@@ -24,8 +25,9 @@ public sealed class FormEmailTextTests
             "https://cms.example.com/admin/forms/0195f3b0-3000-7000-8000-000000000001", FormMessages.English);
         Assert.Equal("New submission: Contact us", message.Subject);
         Assert.Equal(
-            "A new submission was sent for the form \"Contact us\".\n\nAnswers:\nName: Ada\nEmail: ada@example.com\nMessage: Hello there\n\n"
-            + "Open the form's inbox in the admin: https://cms.example.com/admin/forms/0195f3b0-3000-7000-8000-000000000001",
+            "Someone has sent the form \"Contact us\".\nSent: 2027-03-01 09:00 UTC\n\n"
+            + "Name\n  Ada\n\nEmail\n  ada@example.com\n\nMessage\n  Hello there\n\n"
+            + "Open it in the admin: https://cms.example.com/admin/forms/0195f3b0-3000-7000-8000-000000000001",
             message.Text);
         Assert.Equal("ada@example.com", message.ReplyTo);
         Assert.True(message.Private);
@@ -44,8 +46,8 @@ public sealed class FormEmailTextTests
             "https://cms.example.com/admin/forms/0195f3b0-3000-7000-8000-000000000001", FormMessages.Norwegian);
         Assert.Equal("Ny innsending: Kontakt oss", message.Subject);
         Assert.Equal(
-            "En ny innsending ble sendt for skjemaet «Kontakt oss».\n\n"
-            + "Åpne innboksen for skjemaet i administrasjonen: https://cms.example.com/admin/forms/0195f3b0-3000-7000-8000-000000000001",
+            "Noen har sendt inn skjemaet «Kontakt oss».\nSendt: 2027-03-01 09:00 UTC\n\n"
+            + "Åpne den i administrasjonen: https://cms.example.com/admin/forms/0195f3b0-3000-7000-8000-000000000001",
             message.Text);
         Assert.Null(message.ReplyTo);
         Assert.DoesNotContain("Ada", message.Text, StringComparison.Ordinal);
@@ -60,6 +62,16 @@ public sealed class FormEmailTextTests
         Assert.Equal("New submission: Contact  us", message.Subject);
         Assert.DoesNotContain("\r", message.Subject, StringComparison.Ordinal);
         Assert.DoesNotContain("\n", message.Subject, StringComparison.Ordinal);
-        Assert.Contains("Name: Ada", message.Text, StringComparison.Ordinal);
+        Assert.Contains("Name\n  Ada", message.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Address_hashes_are_keyed_by_the_submission()
+    {
+        var first = FormSubmissionEmailJob.HashAddress(Guid.Parse("0195f3b0-4000-7000-8000-000000000001"), "one@example.com");
+        var second = FormSubmissionEmailJob.HashAddress(Guid.Parse("0195f3b0-4000-7000-8000-000000000002"), "one@example.com");
+        Assert.NotEqual(first, second);
+        Assert.Equal(first, FormSubmissionEmailJob.HashAddress(Guid.Parse("0195f3b0-4000-7000-8000-000000000001"), " ONE@example.com "));
+        Assert.DoesNotContain("one@example.com", first, StringComparison.OrdinalIgnoreCase);
     }
 }

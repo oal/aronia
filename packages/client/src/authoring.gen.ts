@@ -6377,7 +6377,7 @@ export interface FormsGetSubmissionResult {
   successPage: string | null;
   emailFailure: {
     reason: string;
-    recipients: number;
+    recipients: number | null;
   } | null;
 }
 
@@ -6427,7 +6427,7 @@ export interface FormsListSubmissionsResult {
     handledAt: string | null;
     emailFailure: {
       reason: string;
-      recipients: number;
+      recipients: number | null;
     } | null;
   })[];
   next: string | null;

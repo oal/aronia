@@ -118,7 +118,12 @@ public sealed partial class FormSubmissions(
                 var outbound = environment is null || await environment.AllowsOutboundAsync(session, cancellationToken).ConfigureAwait(false);
                 var actor = Actor.ForCode(FormPassOn.ActorName, access);
                 var jobs = jobQueue.In(session, null, actor.ToRef());
-                await FormPassOn.PassOnAsync(session, catalog, jobs, actor, stored, outbound, now, cancellationToken).ConfigureAwait(false);
+                var passedOn = await FormPassOn.PassOnAsync(session, catalog, jobs, actor, stored, outbound, now, cancellationToken).ConfigureAwait(false);
+                if (passedOn)
+                {
+                    // Keep what reply-to reads, so removing the input later doesn't change the address.
+                    await session.Forms.SetReplyToKeyAsync(stored.Id, FirstEmailKey(form), cancellationToken).ConfigureAwait(false);
+                }
             }
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
             scheduler.Wake();
@@ -314,6 +319,18 @@ public sealed partial class FormSubmissions(
     }
 
     private static FormAnswer Clean(FormAnswer answer) => new([.. answer.Values.Select(Stega.Unmark)]);
+
+    private static string? FirstEmailKey(FormEntry form)
+    {
+        foreach (var component in form.Inputs)
+        {
+            if (component.Value is EmailInput)
+            {
+                return component.Key is { Length: > 0 } key ? key : null;
+            }
+        }
+        return null;
+    }
 
     private static string? NameOf(IFormInput input) => string.IsNullOrWhiteSpace(input.Name) ? null : input.Name.Trim();
 

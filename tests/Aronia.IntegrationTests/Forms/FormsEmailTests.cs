@@ -41,11 +41,11 @@ public sealed class FormsEmailTests
         })).Expect(System.Net.HttpStatusCode.OK);
 
     private static async Task<Guid> SubmitAsync(AroniaTestHost host, HttpClient root, string token, string form, JsonObject answers,
-        string locale = "en", string? hidden = null)
+        string locale = "en", string? hidden = null, Action<HttpRequestMessage>? configure = null)
     {
         var id = Guid.CreateVersion7();
         FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
-            FormsSubmissions.Submission(id, form, answers, locale: locale, hidden: hidden)));
+            FormsSubmissions.Submission(id, form, answers, locale: locale, hidden: hidden), configure));
         return id;
     }
 
@@ -90,8 +90,8 @@ public sealed class FormsEmailTests
             Assert.Equal("en", message.Language);
             Assert.True(message.Private);
             Assert.Equal(
-                "A new submission was sent for the form \"Contact us\".\n\nAnswers:\nName: Ada\nEmail: ada@example.com\nMessage: Hello there\n\n"
-                + $"Open the form's inbox in the admin: https://cms.example.com/admin/forms/{form}",
+                "Someone has sent the form \"Contact us\".\nSent: 2027-03-01 09:00 UTC\n\nName\n  Ada\n\nEmail\n  ada@example.com\n\n"
+                + $"Message\n  Hello there\n\nOpen it in the admin: https://cms.example.com/admin/forms/{form}",
                 message.Text);
             Assert.DoesNotContain("first@example.com", message.Text, StringComparison.Ordinal);
             Assert.DoesNotContain("second@example.com", message.Text, StringComparison.Ordinal);
@@ -129,8 +129,8 @@ public sealed class FormsEmailTests
         Assert.Equal("ada@example.com", message.ReplyTo);
         Assert.True(message.Private);
         Assert.Equal(
-            "En ny innsending ble sendt for skjemaet «Kontakt oss».\n\nSvar:\nNavn: Ada\nE-post: ada@example.com\nMelding: Hei der\n\n"
-            + $"Åpne innboksen for skjemaet i administrasjonen: https://cms.example.com/admin/forms/{form}",
+            "Noen har sendt inn skjemaet «Kontakt oss».\nSendt: 2027-03-01 09:00 UTC\n\nNavn\n  Ada\n\nE-post\n  ada@example.com\n\n"
+            + $"Melding\n  Hei der\n\nÅpne den i administrasjonen: https://cms.example.com/admin/forms/{form}",
             message.Text);
     }
 
@@ -167,7 +167,7 @@ public sealed class FormsEmailTests
         Assert.Null(en.ReplyTo);
         Assert.True(en.Private);
         Assert.Equal(
-            $"A new submission was sent for the form \"Contact us\".\n\nOpen the form's inbox in the admin: https://cms.example.com/admin/forms/{english}",
+            $"Someone has sent the form \"Contact us\".\nSent: 2027-03-01 09:00 UTC\n\nOpen it in the admin: https://cms.example.com/admin/forms/{english}",
             en.Text);
         Assert.DoesNotContain("Ada", en.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("ada@example.com", en.Text, StringComparison.Ordinal);
@@ -176,7 +176,7 @@ public sealed class FormsEmailTests
         var nb = sender.Sent.Single(m => m.To == "nb@example.com");
         Assert.Null(nb.ReplyTo);
         Assert.Equal(
-            $"En ny innsending ble sendt for skjemaet «Kontakt oss».\n\nÅpne innboksen for skjemaet i administrasjonen: https://cms.example.com/admin/forms/{norwegian}",
+            $"Noen har sendt inn skjemaet «Kontakt oss».\nSendt: 2027-03-01 09:00 UTC\n\nÅpne den i administrasjonen: https://cms.example.com/admin/forms/{norwegian}",
             nb.Text);
         Assert.DoesNotContain("Ada", nb.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("ada@example.com", nb.Text, StringComparison.Ordinal);
@@ -197,7 +197,7 @@ public sealed class FormsEmailTests
         var message = Assert.Single(sender.Sent);
         Assert.Equal("ada@example.com", message.ReplyTo);
         Assert.Equal(
-            "A new submission was sent for the form \"Contact us\".\n\nAnswers:\nName: Ada\nEmail: ada@example.com\nMessage: Hello there",
+            "Someone has sent the form \"Contact us\".\nSent: 2027-03-01 09:00 UTC\n\nName\n  Ada\n\nEmail\n  ada@example.com\n\nMessage\n  Hello there",
             message.Text);
         Assert.DoesNotContain("http", message.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("/admin/forms/", message.Text, StringComparison.Ordinal);
@@ -462,6 +462,17 @@ public sealed class FormsEmailTests
             var submissions = (await host.Authoring.GetJson($"forms/{form}/submissions")).Expect(System.Net.HttpStatusCode.OK).Json;
             Assert.False((bool)submissions["emailSender"]!);
             Assert.True((bool)submissions["hasRecipients"]!);
+
+            using var root2 = FormsSubmissions.Root(host);
+            var id = await SubmitAsync(host, root2, token, form, ContactAnswers());
+            Assert.Equal(1, await RunJobsAsync(host));
+            host.Clock.Advance(TimeSpan.FromSeconds(31));
+            Assert.Equal(1, await RunJobsAsync(host));
+            host.Clock.Advance(TimeSpan.FromSeconds(61));
+            Assert.Equal(1, await RunJobsAsync(host));
+            var failedItem = await SubmissionItemAsync(host, form, id);
+            Assert.Equal("noEmailSender", (string?)failedItem["emailFailure"]!["reason"]);
+            Assert.Equal(1L, (long?)failedItem["emailFailure"]!["recipients"]);
         }
         finally
         {
@@ -715,6 +726,353 @@ public sealed class FormsEmailTests
         }
     }
 
+    [Fact]
+    public async Task A_non_public_form_is_read_with_host_trust_when_its_email_sends()
+    {
+        var sender = new ScriptedEmailSender();
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
+        await SetRecipientsAsync(host, form, "one@example.com");
+        (await host.Authoring.PostJson($"entries/{form}/visibility", new JsonObject { ["visibility"] = new JsonArray("signedIn") }))
+            .Expect(System.Net.HttpStatusCode.OK);
+        var id = await SubmitAsync(host, root, token, form, ContactAnswers(),
+            configure: request => request.Headers.TryAddWithoutValidation("Aronia-Visitor-Groups", "signedIn"));
+        Assert.Equal(1, await RunJobsAsync(host));
+        var message = Assert.Single(sender.Sent);
+        Assert.Equal("one@example.com", message.To);
+        Assert.Contains("Name\n  Ada", message.Text, StringComparison.Ordinal);
+        Assert.Equal("ada@example.com", message.ReplyTo);
+    }
+
+    [Fact]
+    public async Task A_slow_sender_stops_after_a_few_timeouts_and_records_sendTimedOut_after_the_last_attempt()
+    {
+        var sender = new ScriptedEmailSender();
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
+        await SetRecipientsAsync(host, form, "one@example.com", "two@example.com", "three@example.com", "four@example.com", "five@example.com");
+        var id = await SubmitAsync(host, root, token, form, ContactAnswers());
+        sender.OnSend = async (_, cancellationToken) =>
+        {
+            host.Clock.Advance(TimeSpan.FromSeconds(31));
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+        };
+
+        // One attempt tries only a few recipients after timeouts in a row, then stops well before the job's own timeout.
+        Assert.Equal(1, await RunJobsAsync(host));
+        Assert.Equal(3, sender.Calls);
+        Assert.Empty(sender.Sent);
+
+        // The last attempt records sendTimedOut with everyone who missed it.
+        host.Clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.Equal(1, await RunJobsAsync(host));
+        host.Clock.Advance(TimeSpan.FromSeconds(61));
+        Assert.Equal(1, await RunJobsAsync(host));
+        var item = await SubmissionItemAsync(host, form, id);
+        Assert.Equal("sendTimedOut", (string?)item["emailFailure"]!["reason"]);
+        Assert.Equal(5L, (long?)item["emailFailure"]!["recipients"]);
+        Assert.Equal(9, sender.Calls);
+    }
+
+    [Fact]
+    public async Task A_run_started_again_after_a_recorded_failure_sends_the_rest_and_clears_the_failure()
+    {
+        const string Fail = "fail@example.com";
+        var shouldFail = true;
+        var sender = new ScriptedEmailSender
+        {
+            OnSend = (message, _) => shouldFail && message.To == Fail
+                ? throw new IOException($"Cannot send to {message.To}")
+                : ValueTask.CompletedTask,
+        };
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
+        await SetRecipientsAsync(host, form, "ok@example.com", Fail);
+        var id = await SubmitAsync(host, root, token, form, ContactAnswers());
+
+        Assert.Equal(1, await RunJobsAsync(host));
+        host.Clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.Equal(1, await RunJobsAsync(host));
+        host.Clock.Advance(TimeSpan.FromSeconds(61));
+        Assert.Equal(1, await RunJobsAsync(host));
+        var failed = await SubmissionItemAsync(host, form, id);
+        Assert.Equal("sendFailed", (string?)failed["emailFailure"]!["reason"]);
+        Assert.Equal(1L, (long?)failed["emailFailure"]!["recipients"]);
+        Assert.Equal(["ok@example.com"], sender.Sent.Select(m => m.To));
+
+        // A person runs the job again: only the missing recipient gets it, and the failure is cleared.
+        shouldFail = false;
+        await host.Services.GetRequiredService<IJobQueue>().QueueAsync<FormSubmissionEmailJob, FormSubmissionEmailInput>(
+            new FormSubmissionEmailInput(id), ct: Ct);
+        Assert.Equal(1, await RunJobsAsync(host));
+        Assert.Equal(["ok@example.com", Fail], sender.Sent.Select(m => m.To));
+        var cleared = await SubmissionItemAsync(host, form, id);
+        Assert.Null(cleared["emailFailure"]);
+        Assert.Equal("", await SentHashesAsync(host, id));
+    }
+
+    [Fact]
+    public async Task Email_answers_are_indented_under_their_labels_with_control_characters_stripped()
+    {
+        var sender = new ScriptedEmailSender();
+        await using var host = await FormsSubmissions.StartAsync(
+            new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://cms.example.com" },
+            configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var inputs = new JsonArray(
+            FormsSubmissions.ShortText("Name", required: true, name: "name"),
+            FormsSubmissions.LongText("Message", required: true, name: "message"),
+            FormsSubmissions.Email("Email", required: false, name: "email"));
+        var form = await FormsSubmissions.CreateFormAsync(host, inputs);
+        await SetRecipientsAsync(host, form, "one@example.com");
+        var id = Guid.CreateVersion7();
+        var at = new DateTimeOffset(2027, 3, 1, 10, 30, 0, TimeSpan.Zero);
+        var formId = Guid.Parse(form);
+        var answers = new List<Aronia.Storage.FormSubmissionAnswer>
+        {
+            new("name", "Name", "name", ["Ada"], [], null),
+            new("message", "Message", "message", ["First\r\nSecond\rThird\nFourth\fFifth\u0085Sixth\u2028Seventh\u2029Eighth\u0007Ninth\tTab"], [], null),
+            new("email", "Empty", "email", ["   "], [], null),
+        };
+        var storage = host.Services.GetRequiredService<Aronia.Storage.IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            await session.Forms.StoreOnceAsync(new Aronia.Storage.FormSubmissionRow(id, "main", "en", formId, "Contact us", answers,
+                at, at.AddDays(30), at.AddDays(30), false, null, null, "Thank you.", null), Ct);
+            await session.CommitAsync(Ct);
+        }
+        await host.Services.GetRequiredService<IJobQueue>().QueueAsync<FormSubmissionEmailJob, FormSubmissionEmailInput>(
+            new FormSubmissionEmailInput(id), ct: Ct);
+        Assert.Equal(1, await RunJobsAsync(host));
+        var message = Assert.Single(sender.Sent);
+        Assert.Equal(
+            "Someone has sent the form \"Contact us\".\nSent: 2027-03-01 10:30 UTC\n\n"
+            + "Name\n  Ada\n\n"
+            + "Message\n  First\n  Second\n  Third\n  Fourth\n  Fifth\n  Sixth\n  Seventh\n  EighthNinth\tTab\n\n"
+            + $"Open it in the admin: https://cms.example.com/admin/forms/{form}",
+            message.Text);
+        Assert.DoesNotContain("Empty", message.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_language_limited_reader_gets_the_email_failure_reason_without_the_count()
+    {
+        var sender = new ScriptedEmailSender
+        {
+            OnSend = (_, _) => throw new IOException("The mail server is away."),
+        };
+        await using var host = await FormsSubmissions.StartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Access:Roles:formsReader:0"] = "content.read",
+            ["Aronia:Access:Roles:formsReader:1"] = "forms.readSubmissions",
+            ["Aronia:Access:Grants:limited@example.com:Roles:0"] = "formsReader",
+            ["Aronia:Access:Grants:limited@example.com:Site"] = "main",
+            ["Aronia:Access:Grants:limited@example.com:Locales:0"] = "en",
+        }, configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
+        await SetRecipientsAsync(host, form, "one@example.com");
+        var id = await SubmitAsync(host, root, token, form, ContactAnswers());
+        Assert.Equal(1, await RunJobsAsync(host));
+        host.Clock.Advance(TimeSpan.FromSeconds(31));
+        Assert.Equal(1, await RunJobsAsync(host));
+        host.Clock.Advance(TimeSpan.FromSeconds(61));
+        Assert.Equal(1, await RunJobsAsync(host));
+
+        var whole = await SubmissionItemAsync(host, form, id);
+        Assert.Equal("sendFailed", (string?)whole["emailFailure"]!["reason"]);
+        Assert.Equal(1L, (long?)whole["emailFailure"]!["recipients"]);
+
+        using var limited = host.CreateAuthoringClient(
+            await host.Services.IssueUserTokenAsync("limited@example.com", "Limited", ["content:read", "forms:read"], Ct));
+        var listed = (await limited.GetJson($"forms/{form}/submissions")).Expect(System.Net.HttpStatusCode.OK).Json;
+        var item = Assert.Single(listed["items"]!.AsArray().OfType<JsonObject>());
+        Assert.Equal("sendFailed", (string?)item["emailFailure"]!["reason"]);
+        Assert.Null(item["emailFailure"]!["recipients"]);
+        var read = (await limited.GetJson($"forms/{form}/submissions/{id}")).Expect(System.Net.HttpStatusCode.OK).Json;
+        Assert.Equal("sendFailed", (string?)read["emailFailure"]!["reason"]);
+        Assert.Null(read["emailFailure"]!["recipients"]);
+    }
+
+    [Fact]
+    public async Task Hashes_are_keyed_by_submission_cleared_when_all_got_it_and_removed_when_deleted_pruned_or_replaced()
+    {
+        var sender = new ScriptedEmailSender();
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs(), retentionDays: 1);
+        await SetRecipientsAsync(host, form, "one@example.com");
+        var first = await SubmitAsync(host, root, token, form, ContactAnswers());
+        Assert.Equal(1, await RunJobsAsync(host));
+        Assert.Equal("", await SentHashesAsync(host, first));
+
+        var storage = host.Services.GetRequiredService<Aronia.Storage.IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            await session.Forms.DeleteAsync("main", Guid.Parse(form), [first], host.Clock.GetUtcNow(), Ct);
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal(0, await DeliveryRowsAsync(host, first));
+
+        var second = await SubmitAsync(host, root, token, form, ContactAnswers());
+        Assert.Equal(1, await RunJobsAsync(host));
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            Assert.True(await session.Forms.PruneAsync(host.Clock.GetUtcNow(), 100, Ct) >= 1);
+            await session.CommitAsync(Ct);
+        }
+        Assert.Equal(0, await DeliveryRowsAsync(host, second));
+
+        // A partial failure keeps the delivered hash, keyed by its submission's id.
+        sender.OnSend = (message, _) => message.To == "fail@example.com"
+            ? throw new IOException("No")
+            : ValueTask.CompletedTask;
+        var partialForm = await FormsSubmissions.CreateFormAsync(host, ContactInputs(), retentionDays: 1);
+        await SetRecipientsAsync(host, partialForm, "one@example.com", "fail@example.com");
+        var a = await SubmitAsync(host, root, token, partialForm, ContactAnswers());
+        Assert.Equal(1, await RunJobsAsync(host));
+        var b = await SubmitAsync(host, root, token, partialForm, ContactAnswers());
+        Assert.Equal(1, await RunJobsAsync(host));
+        var hashA = await SentHashesAsync(host, a);
+        var hashB = await SentHashesAsync(host, b);
+        Assert.NotNull(hashA);
+        Assert.NotNull(hashB);
+        Assert.NotEmpty(hashA);
+        Assert.NotEmpty(hashB);
+        Assert.NotEqual(hashA, hashB);
+
+        // A new submission with the same id after expiry replaces the row and removes its delivery state.
+        host.Clock.Advance(TimeSpan.FromDays(2));
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
+            FormsSubmissions.Submission(a, partialForm, ContactAnswers(), hidden: "bot")));
+        Assert.Equal(0, await DeliveryRowsAsync(host, a));
+    }
+
+    [Fact]
+    public async Task An_input_removed_after_the_answer_is_still_emailed_with_its_label_and_reply_to()
+    {
+        var sender = new ScriptedEmailSender();
+        await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
+        await SetRecipientsAsync(host, form, "one@example.com");
+        await SubmitAsync(host, root, token, form, ContactAnswers());
+        (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+            ["set"] = new JsonObject
+            {
+                ["inputs"] = new JsonArray(
+                    FormsSubmissions.ShortText("Name", required: true, name: "name"),
+                    FormsSubmissions.LongText("Message", required: true, name: "message")),
+            },
+        })).Expect(System.Net.HttpStatusCode.OK);
+        await FormsSubmissions.PublishFormAsync(host, form);
+        Assert.Equal(1, await RunJobsAsync(host));
+        var message = Assert.Single(sender.Sent);
+        Assert.Equal("ada@example.com", message.ReplyTo);
+        Assert.Contains("Email\n  ada@example.com", message.Text, StringComparison.Ordinal);
+        Assert.Contains("Message\n  Hello there", message.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Two_posts_with_one_id_at_once_send_one_email_and_one_event()
+    {
+        var sender = new ScriptedEmailSender();
+        var barrier = new MeetingSpamCheck(2);
+        await using var host = await FormsSubmissions.StartAsync(configure: cms =>
+        {
+            cms.Services.AddSingleton<IEmailSender>(sender);
+            cms.Services.AddSingleton<IFormSpamCheck>(barrier);
+        });
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
+        await SetRecipientsAsync(host, form, "one@example.com");
+        var id = Guid.CreateVersion7();
+        var body = FormsSubmissions.Submission(id, form, ContactAnswers());
+        var first = FormsSubmissions.SubmitAsync(root, token, body);
+        var second = FormsSubmissions.SubmitAsync(root, token, body.DeepClone().AsObject());
+        FormsSubmissions.ExpectSent(await first);
+        FormsSubmissions.ExpectSent(await second);
+        Assert.Equal(1, await RunJobsAsync(host));
+        Assert.Single(sender.Sent);
+        Assert.Equal(1, await EventCountAsync(host, "form.submitted"));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.job_runs WHERE job = 'forms.email'"));
+    }
+
+    private sealed class MeetingSpamCheck(int count) : IFormSpamCheck
+    {
+        private readonly TaskCompletionSource _met = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _arrived;
+
+        public async ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken)
+        {
+            if (Interlocked.Increment(ref _arrived) >= count)
+            {
+                _met.TrySetResult();
+            }
+            await _met.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+    }
+
+    private static Task<string?> SentHashesAsync(AroniaTestHost host, Guid id) =>
+        Database.ScalarTextAsync(host, "SELECT sent_hashes FROM aronia.forms_submission_emails WHERE submission_id = $1", id);
+
+    private static Task<long> DeliveryRowsAsync(AroniaTestHost host, Guid id) =>
+        Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submission_emails WHERE submission_id = $1", id);
+
+    [Fact]
+    public async Task The_jobs_own_attempt_deadline_stops_the_loop_and_records_sendTimedOut()
+    {
+        var previous = FormSubmissionEmailJob.AttemptLimit;
+        FormSubmissionEmailJob.AttemptLimit = TimeSpan.FromSeconds(1);
+        try
+        {
+            var sender = new ScriptedEmailSender();
+            await using var host = await FormsSubmissions.StartAsync(configure: cms => cms.Services.AddSingleton<IEmailSender>(sender));
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            var form = await FormsSubmissions.CreateFormAsync(host, ContactInputs());
+            await SetRecipientsAsync(host, form, "one@example.com", "two@example.com", "three@example.com", "four@example.com");
+            var id = await SubmitAsync(host, root, token, form, ContactAnswers());
+            sender.OnSend = (_, _) =>
+            {
+                host.Clock.Advance(TimeSpan.FromSeconds(2));
+                return ValueTask.CompletedTask;
+            };
+
+            // Each attempt sends one message before its own deadline ends the loop, well before the job's timeout.
+            Assert.Equal(1, await RunJobsAsync(host));
+            Assert.Single(sender.Sent);
+            host.Clock.Advance(TimeSpan.FromSeconds(31));
+            Assert.Equal(1, await RunJobsAsync(host));
+            Assert.Equal(2, sender.Sent.Count);
+            host.Clock.Advance(TimeSpan.FromSeconds(61));
+            Assert.Equal(1, await RunJobsAsync(host));
+            Assert.Equal(3, sender.Sent.Count);
+            var item = await SubmissionItemAsync(host, form, id);
+            Assert.Equal("sendTimedOut", (string?)item["emailFailure"]!["reason"]);
+            Assert.Equal(1L, (long?)item["emailFailure"]!["recipients"]);
+        }
+        finally
+        {
+            FormSubmissionEmailJob.AttemptLimit = previous;
+        }
+    }
+
     private static async Task<Aronia.Storage.FormSubmissionRow?> StoredAsync(AroniaTestHost host, Guid id)
     {
         var storage = host.Services.GetRequiredService<Aronia.Storage.IStorage>();
@@ -760,10 +1118,15 @@ internal sealed class ScriptedEmailSender : IEmailSender
 
     public Func<EmailMessage, CancellationToken, ValueTask>? OnSend { get; set; }
 
+    private int _calls;
+
+    public int Calls => Volatile.Read(ref _calls);
+
     public IReadOnlyList<EmailMessage> Sent => [.. _sent];
 
     public async ValueTask SendAsync(EmailMessage message, CancellationToken cancellationToken)
     {
+        Interlocked.Increment(ref _calls);
         if (OnSend is { } onSend)
         {
             await onSend(message, cancellationToken).ConfigureAwait(false);
