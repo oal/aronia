@@ -4006,7 +4006,7 @@
           {
             "code": "validation",
             "reason": "draftedChildren",
-            "description": "Pages created in the changeset are drafted under the page being removed from it.",
+            "description": "Pages created in the changeset or moved there by environment sync are drafted under the page being removed from it.",
             "hint": "Remove those pages from the changeset first, or move them elsewhere."
           },
           {
