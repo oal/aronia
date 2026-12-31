@@ -89,6 +89,9 @@ public sealed class RichTextBudget
 
     private readonly record struct Work(IFieldSet? Set, FieldSchema? Field, JsonNode? Value, string Pointer, bool Item);
 
+    /// <summary>Whether a value of the field can hold rich text at any depth: writing one that can't leaves its part's node count as it was.</summary>
+    internal static bool CanHold(FieldSchema field) => field.HoldsAny(f => f.Kind is FieldKind.RichText or FieldKind.Component or FieldKind.Components);
+
     private static bool HoldsRichText(FieldSchema field) =>
         field.Kind is FieldKind.RichText or FieldKind.Component or FieldKind.Components or FieldKind.Object or FieldKind.Objects;
 

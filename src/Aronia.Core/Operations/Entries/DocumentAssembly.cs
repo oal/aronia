@@ -19,9 +19,9 @@ internal static class DocumentAssembly
     /// <summary>
     /// An entry's values in one locale: <see cref="Upgraded"/> in this model's shape (read-only, what a route is computed
     /// from), and <see cref="Fields"/> with a newer model's keys carried beside them, which <see cref="Publish"/> and
-    /// <see cref="Draft"/> add computed values and the stored shape to. A draft's <see cref="Fields"/> is always a
-    /// separate object from <see cref="Upgraded"/>, so a route read before the draft is built is never changed by it; a
-    /// published document without newer keys shares the one upgraded object (no extra copy).
+    /// <see cref="Draft"/> add computed values and the stored shape to. A draft of a type with computed values has
+    /// <see cref="Fields"/> of its own, so a route read before the draft is built is never changed by it; another document
+    /// without newer keys shares the one upgraded object (no extra copy).
     /// </summary>
     internal readonly record struct Values(JsonObject Upgraded, JsonObject Fields, bool CarriesUnknown);
 
@@ -54,7 +54,7 @@ internal static class DocumentAssembly
         var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));
         var upgraded = type.UpgradeTaking(raw);
         var fields = carriesUnknown ? type.Invariant.Carry(upgraded, raw)
-            : draft ? (JsonObject)upgraded.DeepClone()
+            : draft && type.Computed.Count > 0 ? (JsonObject)upgraded.DeepClone()
             : upgraded;
         return new(upgraded, fields, carriesUnknown);
     }

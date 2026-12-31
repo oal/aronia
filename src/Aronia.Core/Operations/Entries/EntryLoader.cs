@@ -66,12 +66,22 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     public JsonObject? DraftFallback { get; init; }
 
     /// <summary>The stored values the part's drafts are based on (the defaults when never published), with <see cref="Fallback"/> filled in.</summary>
-    private JsonObject BaseData()
+    private JsonObject BaseData(Func<string, bool>? only = null)
     {
-        var data = (JsonObject?)Base?.Data.DeepClone() ?? Schema.CreateDefaults();
+        var data = only is null ? (JsonObject?)Base?.Data.DeepClone() ?? Schema.CreateDefaults() : [];
+        if (only is not null)
+        {
+            foreach (var (key, value) in Base?.Data ?? Schema.CreateDefaults())
+            {
+                if (only(key))
+                {
+                    data[key] = value?.DeepClone();
+                }
+            }
+        }
         foreach (var (key, value) in Fallback ?? [])
         {
-            if (Base is null || !Base.Data.ContainsKey(key))
+            if ((Base is null || !Base.Data.ContainsKey(key)) && only?.Invoke(key) != false)
             {
                 data[key] = value?.DeepClone();
             }
@@ -86,39 +96,32 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     public JsonObject BaseFields => Schema.Upgrade(BaseStored);
 
     /// <summary><see cref="BaseFields"/> with only <paramref name="fields"/>' values.</summary>
-    public JsonObject BaseOf(IEnumerable<string> fields)
-    {
-        var stored = BaseStored;
-        var result = new JsonObject();
-        foreach (var field in fields.Select(Schema.FindField).OfType<FieldSchema>())
-        {
-            result[field.Key] = field.TryRead(stored, out var value) ? field.UpgradeValue(value?.DeepClone()) : field.CreateDefault();
-        }
-        return result;
-    }
+    public JsonObject BaseOf(IReadOnlyCollection<string> fields) => Schema.UpgradeOnly(BaseStored, fields);
 
     /// <summary>
     /// The stored values the authoring view is made of: the shared draft's changed fields over what is published now,
     /// including keys the running schema doesn't know. Writes start from this, so they keep those keys.
     /// </summary>
-    public JsonObject RawCurrent
+    public JsonObject RawCurrent => Raw(null);
+
+    /// <summary>What of <see cref="RawCurrent"/> a write carries beside the part's fields (<see cref="PartSchema.Carries"/>): nearly always nothing.</summary>
+    public JsonObject RawCarried => Raw(Schema.Carries);
+
+    private JsonObject Raw(Func<string, bool>? only)
     {
-        get
+        var published = BaseData(only);
+        if (Draft is not null)
         {
-            var published = BaseData();
-            if (Draft is not null)
-            {
-                Drafts.OverlayInPlace(published, Draft.Data, Draft.ChangedFields);
-            }
-            foreach (var (key, value) in DraftFallback ?? [])
-            {
-                if ((Draft is null || !Draft.ChangedFields.Contains(key)) && (Base is null || !Base.Data.ContainsKey(key)))
-                {
-                    published[key] = value?.DeepClone();
-                }
-            }
-            return published;
+            Drafts.OverlayInPlace(published, Draft.Data, only is null ? Draft.ChangedFields : Draft.ChangedFields.Where(only));
         }
+        foreach (var (key, value) in DraftFallback ?? [])
+        {
+            if ((Draft is null || !Draft.ChangedFields.Contains(key)) && (Base is null || !Base.Data.ContainsKey(key)) && only?.Invoke(key) != false)
+            {
+                published[key] = value?.DeepClone();
+            }
+        }
+        return published;
     }
 
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>

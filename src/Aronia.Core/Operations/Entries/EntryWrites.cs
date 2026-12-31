@@ -52,8 +52,14 @@ internal static class EntryWrites
         // Each part's rich text as written stays within its node limit (06).
         normalizer.CheckRichTextNodes(outcome.Snapshot);
         // Keys are unique within a part: the invariant part's fields, and a variant's.
-        ComponentKeys.CheckUnique(ctx.Schema, type.Invariant, outcome.Snapshot);
-        ComponentKeys.CheckUnique(ctx.Schema, type.Variant, outcome.Snapshot);
+        // A part is looked through only when the patch writes a value that can hold one.
+        foreach (var part in new[] { type.Invariant, type.Variant })
+        {
+            if (prepared.Any(c => part.FindField(c.Field) is not null && (c.Schema is null || ComponentKeys.CanHold(c.Schema))))
+            {
+                ComponentKeys.CheckUnique(ctx.Schema, part, outcome.Snapshot);
+            }
+        }
         return outcome;
     }
 
@@ -477,7 +483,7 @@ internal static class EntryWrites
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
         var changed = schema.ChangedFrom(fields, part.BaseStored);
-        schema.CarryInto(fields, part.RawCurrent);
+        schema.CarryInto(fields, part.RawCarried);
         if (unknownChanged is not null)
         {
             // An explicit set of unknown changed fields (changesets.updateScheduled's merge): their values come from view.
@@ -585,8 +591,7 @@ internal static class EntryWrites
     /// <summary>A draft's rows in the reference index: the references in the fields it changes (its other fields are the published version's).</summary>
     public static IReadOnlyList<ReferenceRow> DraftReferences(ContentSchema schema, PartSchema part, Guid entryId, string locale, Guid? changesetId, JsonObject fields, IReadOnlyCollection<string> changed,
         bool upgraded = false) =>
-        [.. ValueWalker.References(schema, part, upgraded ? fields : part.Upgrade(fields))
-            .Where(r => changed.Contains(TopField(r.Path)))
+        [.. ValueWalker.References(schema, new ValueWalker.SomeFields(part, changed), upgraded ? fields : part.UpgradeOnly(fields, changed))
             .Select(r => Row(entryId, locale, null, changesetId, true, r))];
 
     /// <summary>A version's rows in the reference index. With <paramref name="upgraded"/>, its values are in the part's shape.</summary>

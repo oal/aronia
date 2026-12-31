@@ -199,6 +199,14 @@ public static class ValueWalker
         public FieldSchema? FindField(string key) => key == field.Key ? field : null;
     }
 
+    /// <summary>Some fields of a set, in its order, to walk their values alone.</summary>
+    internal sealed class SomeFields(IFieldSet set, IReadOnlyCollection<string> keys) : IFieldSet
+    {
+        public IReadOnlyList<FieldSchema> Fields { get; } = [.. set.Fields.Where(f => keys.Contains(f.Key))];
+
+        public FieldSchema? FindField(string key) => keys.Contains(key) ? set.FindField(key) : null;
+    }
+
     /// <summary>Every component in the tree, outermost first.</summary>
     public static IEnumerable<ComponentSite> Components(ContentSchema schema, IFieldSet set, JsonObject values, string pointer = "/fields") =>
         Fields(schema, set, values, pointer).SelectMany(ComponentsAt);
@@ -799,6 +807,10 @@ public static class ComponentKeys
             }
         }
     }
+
+    /// <summary>Whether a value of the field can hold a component or a keyed list item, at any depth.</summary>
+    internal static bool CanHold(FieldSchema field) => field.HoldsAny(f =>
+        f.Kind is FieldKind.Component or FieldKind.Components or FieldKind.Objects || (f.Kind == FieldKind.RichText && f.Components.Count > 0));
 
     /// <summary>The keys used anywhere in a part's values.</summary>
     public static HashSet<string> Collect(ContentSchema schema, IFieldSet set, JsonObject values)

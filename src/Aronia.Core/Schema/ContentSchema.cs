@@ -538,6 +538,36 @@ public sealed class FieldSchema
         return null;
     }
 
+    /// <summary>Whether <paramref name="test"/> holds for the field or a field of the plain objects its values are made of, at any depth.</summary>
+    internal bool HoldsAny(Func<FieldSchema, bool> test)
+    {
+        if (test(this))
+        {
+            return true;
+        }
+        if (Object is null)
+        {
+            return false;
+        }
+        var met = new HashSet<ObjectSchema> { Object };
+        var open = new Stack<ObjectSchema>(met);
+        while (open.TryPop(out var next))
+        {
+            foreach (var field in next.Fields)
+            {
+                if (test(field))
+                {
+                    return true;
+                }
+                if (field.Object is { } inner && met.Add(inner))
+                {
+                    open.Push(inner);
+                }
+            }
+        }
+        return false;
+    }
+
     /// <summary>The type or object that declares the field, for messages.</summary>
     public string Owner { get; }
 
@@ -795,18 +825,30 @@ public sealed class PartSchema : IFieldSet
     {
         foreach (var (key, value) in stored ?? [])
         {
-            if (result.ContainsKey(key) || Type.IsEarlierKey(key) || Type.IsPrunedKey(key))
-            {
-                // A renamed field's value is written under its current key; the earlier key goes, and so do pruned fields' values.
-                continue;
-            }
-            // Unknown keys are carried; so is a localized field's value in the invariant part, written before the field
-            // was localized: variants that haven't set their own read it.
-            if (Type.FindField(key) is not { } field || (IsInvariant && field.Localized))
+            if (!result.ContainsKey(key) && Carries(key))
             {
                 result[key] = value?.DeepClone();
             }
         }
+    }
+
+    /// <summary>
+    /// Whether a write keeps what is stored under <paramref name="key"/> beside the part's fields. Unknown keys are carried; so is a localized
+    /// field's value in the invariant part, written before the field was localized: variants that haven't set their own read it. A renamed
+    /// field's value is written under its current key; the earlier key goes, and so do pruned fields' values.
+    /// </summary>
+    internal bool Carries(string key) =>
+        !Type.IsEarlierKey(key) && !Type.IsPrunedKey(key) && (Type.FindField(key) is not { } field || (IsInvariant && field.Localized));
+
+    /// <summary><see cref="Upgrade"/> of the fields <paramref name="keys"/> names alone, in schema order.</summary>
+    internal JsonObject UpgradeOnly(JsonObject? stored, IReadOnlyCollection<string> keys)
+    {
+        var result = new JsonObject();
+        foreach (var field in Fields.Where(f => keys.Contains(f.Key)))
+        {
+            result[field.Key] = field.TryRead(stored, out var value) ? field.UpgradeValue(value?.DeepClone()) : field.CreateDefault();
+        }
+        return result;
     }
 
     /// <summary>Whether stored values hold keys the type doesn't know.</summary>
@@ -826,7 +868,7 @@ public sealed class PartSchema : IFieldSet
         foreach (var field in Fields)
         {
             var value = field.TryRead(stored, out var storedValue) ? field.UpgradeValue(storedValue) : field.CreateDefault();
-            if (!JsonNode.DeepEquals(draft[field.Key], value))
+            if (!Content.Drafts.SameValue(draft[field.Key], value))
             {
                 changed.Add(field.Key);
             }

@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -116,7 +117,7 @@ public static partial class Drafts
         {
             var (field, segments, pointer, current, context) = ResolveIn(path);
             targets.Add((path, value, isUnset, field, segments, pointer, context));
-            if (normalizer is not null && !isUnset && !inside.Contains(path))
+            if (normalizer is not null && !isUnset && !inside.Contains(path) && RichTextBudget.CanHold(field))
             {
                 // What the write replaces doesn't count against its part's rich-text budget (a value inside another the
                 // patch writes is part of what that one replaces).
@@ -140,7 +141,7 @@ public static partial class Drafts
             }
             if (normalizer is not null)
             {
-                normalizer.RichTextBudget = Budget(segments);
+                normalizer.RichTextBudget = RichTextBudget.CanHold(field) ? Budget(segments) : null;
             }
             var replacesItem = segments[^1].Key is not null;
             if (replacesItem && normalizer is null)
@@ -276,11 +277,16 @@ public static partial class Drafts
                 wholeNexts[rootField.Key] = result;
                 return result;
             }
-            var taken = ComponentKeys.Collect(normalizer.Schema, type, snapshot);
-            taken.UnionWith(used);
-            foreach (var change in changes)
+            // A text or a number has nowhere to put a key, so a patch of those alone doesn't look for the ones taken.
+            var keyed = changes.Where(c => c.Value is not null && c.Schema is { } field && ComponentKeys.CanHold(field)).ToList();
+            if (keyed.Count > 0)
             {
-                Walk(change, (set, values) => ComponentKeys.Assign(normalizer.Schema, set, values, taken));
+                var taken = ComponentKeys.Collect(normalizer.Schema, type, snapshot);
+                taken.UnionWith(used);
+                foreach (var change in keyed)
+                {
+                    Walk(change, (set, values) => ComponentKeys.Assign(normalizer.Schema, set, values, taken));
+                }
             }
 
             void Walk(PreparedChange change, Action<IFieldSet, JsonObject> action)
@@ -615,6 +621,65 @@ public static partial class Drafts
         {
             result[key] = draft[key]?.DeepClone();
         }
+    }
+
+    /// <summary>
+    /// <see cref="JsonNode.DeepEquals"/>, which makes a node of everything in both values. Here objects and lists are compared as they are
+    /// written first: stored values nobody has looked inside are then compared without a node made, and what is written alike is alike.
+    /// </summary>
+    internal static bool SameValue(JsonNode? a, JsonNode? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+        if ((a, b) is not ((JsonObject, JsonObject) or (JsonArray, JsonArray)))
+        {
+            return JsonNode.DeepEquals(a, b);
+        }
+        using (var first = new Written(a!))
+        using (var second = new Written(b!))
+        {
+            if (first.Bytes.SequenceEqual(second.Bytes))
+            {
+                return true;
+            }
+        }
+        return JsonNode.DeepEquals(a, b);
+    }
+
+    /// <summary>A value as it is written, in a rented buffer.</summary>
+    private sealed class Written : IBufferWriter<byte>, IDisposable
+    {
+        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(4096);
+        private int _length;
+
+        public Written(JsonNode value)
+        {
+            using var writer = new Utf8JsonWriter(this, new JsonWriterOptions { SkipValidation = true });
+            value.WriteTo(writer);
+        }
+
+        public ReadOnlySpan<byte> Bytes => _buffer.AsSpan(0, _length);
+
+        public void Advance(int count) => _length += count;
+
+        public Memory<byte> GetMemory(int sizeHint = 0)
+        {
+            var needed = _length + Math.Max(sizeHint, 1);
+            if (needed > _buffer.Length)
+            {
+                var larger = ArrayPool<byte>.Shared.Rent(Math.Max(needed, _buffer.Length * 2));
+                Bytes.CopyTo(larger);
+                ArrayPool<byte>.Shared.Return(_buffer);
+                _buffer = larger;
+            }
+            return _buffer.AsMemory(_length);
+        }
+
+        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+
+        public void Dispose() => ArrayPool<byte>.Shared.Return(_buffer);
     }
 
     /// <summary>A patch path with a renamed field's earlier key replaced by its current key (input may still name the old one).</summary>

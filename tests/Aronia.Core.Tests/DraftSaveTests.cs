@@ -1,0 +1,163 @@
+using System.Text.Json.Nodes;
+using Aronia.Content;
+using Aronia.Operations;
+using Aronia.Operations.Entries;
+using Aronia.Schema;
+using Aronia.Storage;
+
+namespace Aronia.Core.Tests;
+
+/// <summary>What a draft write leaves out because its patch can't change it, and that what it leaves out was right to leave.</summary>
+public sealed class DraftSaveTests
+{
+    private static readonly ContentSchema Schema = ContentSchema.Parse("""
+        {
+          "formatVersion": 1, "hash": "sha256:draft-save",
+          "sites": [ { "id": "main", "locales": ["en"], "defaultLocale": "en", "urlStrategy": "localePrefix" } ],
+          "types": [
+            { "key": "page", "name": "Page", "kind": "entry", "localized": true, "titleField": "heading",
+              "fields": [
+                { "key": "heading", "kind": "text", "nullable": true, "localized": true, "renamedFrom": ["title"] },
+                { "key": "body", "kind": "richText", "localized": true, "default": { "type": "doc", "content": [] } },
+                { "key": "sections", "kind": "components", "localized": true, "default": [], "components": ["hero"] },
+                { "key": "seo", "kind": "object", "localized": true, "default": { "note": null }, "object": "Seo" },
+                { "key": "about", "kind": "object", "localized": true, "default": { "text": null }, "object": "About" },
+                { "key": "links", "kind": "refs", "localized": true, "default": [], "targets": ["page"] },
+                { "key": "next", "kind": "ref", "nullable": true, "localized": true, "targets": ["page"] },
+                { "key": "rank", "kind": "number", "format": "int32", "default": 0 }
+              ] },
+            { "key": "hero", "name": "Hero", "kind": "component", "standalone": false,
+              "fields": [ { "key": "headline", "kind": "text", "nullable": true } ] }
+          ],
+          "objects": [
+            { "name": "Seo", "fields": [ { "key": "note", "kind": "text", "nullable": true } ] },
+            { "name": "About", "fields": [ { "key": "text", "kind": "richText", "nullable": true }, { "key": "seo", "kind": "object", "nullable": true, "object": "Seo" } ] }
+          ]
+        }
+        """);
+
+    private static readonly ContentTypeSchema Page = Schema.FindType("page")!;
+    private static readonly DateTimeOffset Now = new(2026, 1, 1, 12, 0, 0, TimeSpan.Zero);
+
+    private static JsonObject To(Guid id) => new() { ["id"] = id.ToString(), ["type"] = "page" };
+
+    [Theory]
+    [InlineData("heading", false, false)]
+    [InlineData("seo", false, false)]
+    [InlineData("links", false, false)]
+    [InlineData("rank", false, false)]
+    [InlineData("body", true, false)]
+    [InlineData("about", true, false)]
+    [InlineData("sections", true, true)]
+    public void What_a_field_can_hold_goes_through_the_objects_in_it(string field, bool richText, bool keys)
+    {
+        Assert.Equal(richText, RichTextBudget.CanHold(Page.FindField(field)!));
+        Assert.Equal(keys, ComponentKeys.CanHold(Page.FindField(field)!));
+    }
+
+    [Fact]
+    public void Only_a_patch_that_can_change_the_rich_text_counts_it()
+    {
+        var current = Page.CreateDefaults();
+        current["body"] = JsonNode.Parse("""{ "type": "doc", "content": [ { "type": "paragraph" }, { "type": "paragraph" }, { "type": "paragraph" } ] }""");
+        var normalizer = new ValueNormalizer(Schema) { MaxRichTextNodes = 5 };
+
+        Drafts.Prepare(Page, current, new JsonObject { ["heading"] = "A", ["seo.note"] = "B", ["rank"] = 3 }, null, normalizer);
+        Assert.Empty(normalizer.PartBudgets);
+
+        // Another rich text of the part has what the body leaves, beside a text in the same patch.
+        JsonObject Text(int paragraphs) => new() { ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = new JsonArray([.. Enumerable.Range(0, paragraphs).Select(_ => (JsonNode)new JsonObject { ["type"] = "paragraph" })]) };
+        Drafts.Prepare(Page, current, new JsonObject { ["heading"] = "A", ["about.text"] = Text(0) }, null, normalizer);
+        Assert.Equal(4, Assert.Single(normalizer.PartBudgets).Value.Had);
+        var refused = Assert.Throws<Problems.ProblemException>(() =>
+            Drafts.Prepare(Page, current, new JsonObject { ["heading"] = "A", ["about.text"] = Text(3) }, null, new ValueNormalizer(Schema) { MaxRichTextNodes = 5 }));
+        Assert.StartsWith("/fields/about/text", refused.Problem.Errors[0].Pointer, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("""{ "a": 1, "b": [ "x", null ] }""", """{ "a": 1, "b": [ "x", null ] }""")]
+    [InlineData("""{ "a": 1, "b": 2 }""", """{ "b": 2, "a": 1 }""")]
+    [InlineData("""{ "a": "\u00e5" }""", """{ "a": "å" }""")]
+    [InlineData("""{ "a": 1.0 }""", """{ "a": 1 }""")]
+    [InlineData("""{ "a": null }""", "{}")]
+    [InlineData("""[ 1, 2 ]""", """[ 2, 1 ]""")]
+    [InlineData("""[]""", "{}")]
+    [InlineData("\"a\"", "\"a\"")]
+    [InlineData("null", "{}")]
+    public void Values_compared_as_they_are_written_are_alike_when_they_are_deeply_equal(string a, string b)
+    {
+        var (first, second) = (JsonNode.Parse(a), JsonNode.Parse(b));
+        var expected = JsonNode.DeepEquals(JsonNode.Parse(a), JsonNode.Parse(b));
+        Assert.Equal(expected, Drafts.SameValue(first, second));
+        Assert.Equal(expected, Drafts.SameValue(second, first)); // now with nodes made
+        var large = new JsonObject { ["text"] = new string('å', 50_000), ["value"] = first?.DeepClone() };
+        Assert.Equal(expected, Drafts.SameValue(large, new JsonObject { ["text"] = new string('å', 50_000), ["value"] = second?.DeepClone() }));
+    }
+
+    /// <summary>Parts as they can be stored: published or not, drafted or not, with earlier keys, unknown keys and values from before a field was localized.</summary>
+    private static IEnumerable<PartState> Parts()
+    {
+        var random = new Random(1107);
+        for (var round = 0; round < 400; round++)
+        {
+            var schema = random.Next(4) == 0 ? Page.Invariant : Page.Variant;
+            var data = Values(random);
+            var published = random.Next(4) == 0 ? null
+                : new VersionRow(Guid.NewGuid(), Guid.Empty, "en", 1, VersionRow.Published, data, null, Schema.Hash, [], null, Actor.System.ToRef(), Now);
+            var draft = Values(random);
+            // A draft's changed fields go by their current keys, and may name one it has no value of.
+            var changed = draft.Select(p => p.Key).Where(k => k != "title" && random.Next(2) == 0).Concat(random.Next(5) == 0 ? ["next"] : []).Distinct().ToList();
+            yield return new PartState(schema, new PartRow(Guid.Empty, "en", published?.Id, null, null, 1, [], Now, Now),
+                random.Next(4) == 0 ? null : new DraftRow(Guid.Empty, "en", null, 2, draft, null, changed, [], [], Actor.System.ToRef(), Now), published)
+            {
+                Fallback = random.Next(3) == 0 ? Values(random) : null,
+                DraftFallback = random.Next(3) == 0 ? Values(random) : null,
+            };
+        }
+
+        static JsonObject Values(Random random)
+        {
+            var values = new JsonObject();
+            foreach (var (key, value) in new (string, Func<JsonNode?>)[]
+            {
+                ("heading", () => "H" + random.Next(2)), ("title", () => "T" + random.Next(2)), ("rank", () => random.Next(2)), ("future", () => new JsonArray(random.Next(2))),
+                ("next", () => null), ("links", () => new JsonArray(To(new Guid(random.Next(3), 0, 0, new byte[8])))),
+                ("seo", () => new JsonObject { ["note"] = "N" + random.Next(2) }),
+            })
+            {
+                if (random.Next(2) == 0)
+                {
+                    values[key] = value();
+                }
+            }
+            return values;
+        }
+    }
+
+    [Fact]
+    public void A_write_carries_what_the_whole_view_would_give_it()
+    {
+        var carried = 0;
+        foreach (var part in Parts())
+        {
+            var (expected, saved) = (part.CurrentFields, part.CurrentFields);
+            part.Schema.CarryInto(expected, part.RawCurrent);
+            part.Schema.CarryInto(saved, part.RawCarried);
+            Assert.Equal(expected.ToJsonString(), saved.ToJsonString());
+            carried += expected.Count > part.Schema.Fields.Count ? 1 : 0;
+        }
+        Assert.InRange(carried, 50, 390);
+    }
+
+    [Fact]
+    public void A_drafts_references_are_those_of_its_changed_fields()
+    {
+        foreach (var part in Parts().Where(p => p.Draft is not null))
+        {
+            var (data, changed) = (part.Draft!.Data, part.Draft.ChangedFields);
+            var expected = ValueWalker.References(Schema, part.Schema, part.Schema.Upgrade(data)).Where(r => changed.Contains(EntryWrites.TopField(r.Path))).Select(r => (r.Path, r.Target));
+            Assert.Equal(expected, EntryWrites.DraftReferences(Schema, part.Schema, Guid.Empty, "en", null, data, changed).Select(r => (r.FieldPath, r.ToEntryId)));
+            Assert.Equal(expected, EntryWrites.DraftReferences(Schema, part.Schema, Guid.Empty, "en", null, part.Schema.Upgrade(data), changed, upgraded: true).Select(r => (r.FieldPath, r.ToEntryId)));
+        }
+    }
+}
