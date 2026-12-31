@@ -483,6 +483,10 @@ const ADDED = [
   { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/publishUntil$/, is: same(null), why: "the change to an entry's end time" },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/sites$/, is: same(['main']), why: 'the sites a changeset changes' },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/mayRename$/, is: same(null), why: 'whether someone limited to some sites may rename the changeset: not asked for anyone else' },
+  { url: /^\/entries\//, path: /^\/body\/sys\/address$/, is: (v, sys) => (sys.url === null ? v === null || /^\//.test(v) : v === sys.url), why: "the entry's path in the layer read: the published one, or a draft's own" },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/wantedPublishAt$/, is: same(null), why: 'the time asked for in a review: none' },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/review\/approvers$/, is: same({ names: [], count: 0, you: true }), why: 'who may approve: only the reader' },
+  { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/(entries\/\d+\/)?since$/, is: same(null), why: 'what changed since a review: none was given' },
 ];
 let models = null; // { from, before, after }: the version compared with, and both versions' manifests (check-dev reads them)
 
@@ -496,6 +500,13 @@ const at = (root, path) => path.split('/').slice(1).reduce((o, k) => o?.[k], roo
 function upgradeAllowance(url, d) {
   const changed = CHANGED.find((c) => c.url.test(url) && c.path.test(d.path));
   if (changed) return !hasCommit(models.from, changed.commit) && changed.is(d) ? `${changed.why} (${changed.commit})` : null;
+  // The listing of a type the old model doesn't have: nothing to compare with, and nothing in it.
+  const listed = d.path === '' && d.before === undefined ? url.match(/\/entries\?site=main&type=(\w+)&/)?.[1] : undefined;
+  if (listed !== undefined) {
+    const has = (model) => model.types.some((t) => t.key === listed);
+    const empty = d.after?.status === 200 && same([])(d.after.body?.items);
+    return !has(models.before) && has(models.after) && empty ? `the type ${listed} added by the sample's model, with no entries` : null;
+  }
   if (!d.added) return null;
   const parent = at(d.old, d.path.replace(/\/[^/]+$/, ''));
   const named = ADDED.find((a) => (!a.url || a.url.test(url)) && a.path.test(d.path) && (!a.link || parent?.kind === 'internal'));
