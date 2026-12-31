@@ -471,24 +471,26 @@ export default function RichTextEditor(p: FieldEditorProps) {
         data-path={p.path}
         data-slash-open={menuOpen ? "" : undefined}
       >
-        {p.readOnly
-          ? null
-          : tools.place(
-              <Toolbar
-                editor={editor}
-                allowed={allowed}
-                model={ctx.model}
-                label={p.label}
-                editorId={p.id}
-                toolbarRef={toolbarRef}
-                onLink={() => openLinkRef.current()}
-                onInsertComponent={insert}
-                picture={pictureField === null ? null : { label: pictureField.label, go: () => toPicture(pictureField.key) }}
-                aside={tools.apart ? <OnSite path={p.path} value={p.value} /> : null}
-              />,
-            )}
-        <EditorContent editor={editor} className="rt-content" />
-        {noPictures && !p.readOnly ? <NoPictures components={allowed.components} onInsert={insert} onClose={() => setNoPictures(false)} /> : null}
+        <div className="rt-box">
+          {p.readOnly
+            ? null
+            : tools.place(
+                <Toolbar
+                  editor={editor}
+                  allowed={allowed}
+                  model={ctx.model}
+                  label={p.label}
+                  editorId={p.id}
+                  toolbarRef={toolbarRef}
+                  onLink={() => openLinkRef.current()}
+                  onInsertComponent={insert}
+                  picture={pictureField === null ? null : { label: pictureField.label, go: () => toPicture(pictureField.key) }}
+                  aside={tools.apart ? <OnSite path={p.path} value={p.value} /> : null}
+                />,
+              )}
+          <EditorContent editor={editor} className="rt-content" />
+          {noPictures && !p.readOnly ? <NoPictures components={allowed.components} onInsert={insert} onClose={() => setNoPictures(false)} /> : null}
+        </div>
         {p.readOnly ? null : (
           <p
             className="rt-hint"
