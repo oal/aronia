@@ -61,13 +61,17 @@ internal sealed class PlanReport(bool publish)
         return false;
     }
 
+    /// <summary>Whether a key at this place passes the report's filters and is new: the rule <see cref="AddKey"/> lists by.</summary>
+    public bool AcceptKey(PlanPath path, string key, bool insideRefused) =>
+        !insideRefused && !_around.Contains(path.Hash) && _seenKeys.Add(path.HashWith(key));
+
     /// <summary>
     /// A key no step defines, once every problem is known: one whose place, or something around or inside it, has a problem isn't listed as well.
     /// <paramref name="insideRefused"/> is <see cref="IsInsideRefused"/> of its place.
     /// </summary>
     public void AddKey(int step, PlanPath path, string key, bool insideRefused)
     {
-        if (!insideRefused && !_around.Contains(path.Hash) && _seenKeys.Add(path.HashWith(key)))
+        if (AcceptKey(path, key, insideRefused))
         {
             _keys.Add(new Key(step, path, key));
         }

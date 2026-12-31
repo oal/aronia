@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:5d3d7316029ff7b249b283d28ced887f102dbcdc457e5ef8720ac70ed948f6e3"
+    "x-aronia-catalog-hash": "sha256:37336c1cc8c24c6c49d20d0e278a0b3ee7d34050d32992a9e7504e6f14529539"
   },
   "servers": [
     {
@@ -8630,7 +8630,7 @@
     "/plans/check": {
       "post": {
         "operationId": "plans.check",
-        "summary": "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets.",
+        "summary": "Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. With empty true it ignores stored content, as after a reset, so every key and id must come from the plan itself.",
         "tags": [
           "plans"
         ],
@@ -8663,6 +8663,29 @@
                       ],
                       "publish": false
                     }
+                  }
+                },
+                "example2": {
+                  "summary": "Check a plan as if the database were empty",
+                  "value": {
+                    "plan": {
+                      "version": 1,
+                      "namespace": "6f1c2a8e-0b7d-4e7a-9a3e-2c1f0d9b8a7c",
+                      "changeset": {
+                        "title": "Seed"
+                      },
+                      "steps": [
+                        {
+                          "create": "author",
+                          "key": "kari",
+                          "fields": {
+                            "name": "Kari Nordmann"
+                          }
+                        }
+                      ],
+                      "publish": false
+                    },
+                    "empty": true
                   }
                 }
               }
@@ -49604,6 +49627,9 @@
               }
             },
             "additionalProperties": false
+          },
+          "empty": {
+            "type": "boolean"
           }
         },
         "required": [

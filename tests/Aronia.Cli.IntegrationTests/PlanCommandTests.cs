@@ -1546,4 +1546,123 @@ public sealed class PlanCommandTests
         var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
         Assert.Equal("Layering for autumn hikes", (string?)page["entry"]!["fields"]!["heading"]);
     }
+
+    [Fact]
+    public async Task Reset_checks_the_seed_as_empty_and_works_after_a_seed_entry_was_deleted()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        var deleted = Aronia.Plans.DeterministicId.Create(Guid.Parse("3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6"), "autumn-layering");
+        await host.ExecuteAsync(new Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(deleted) });
+
+        cli.Requests.Clear();
+        var unconfirmed = await cli.RunAsync("reset");
+        Assert.Equal(6, unconfirmed.Exit);
+        var requests = cli.Requests.ToArray();
+        var check = Array.FindIndex(requests, r => r.Contains("plans/check", StringComparison.Ordinal));
+        var resetCall = Array.FindIndex(requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+        Assert.True(check >= 0, string.Join("\n", requests));
+        Assert.True(resetCall > check, string.Join("\n", requests));
+
+        var reset = (await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        Assert.True((long)reset.Data!["reset"]!["entries"]! > 10);
+        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Layering for autumn hikes", (string?)page["entry"]!["fields"]!["heading"]);
+    }
+
+    private static async Task SeedProjectAsync(CliSession cli, string? plan)
+    {
+        var seedFolder = Directory.CreateDirectory(Path.Combine(cli.Home, "seed")).FullName;
+        File.WriteAllText(Path.Combine(cli.Home, "aronia.json"),
+            """{ "environments": { "local": { "url": "http://localhost" } }, "seed": "seed/plan.yaml" }""");
+        if (plan is not null)
+        {
+            File.WriteAllText(Path.Combine(seedFolder, "plan.yaml"), plan);
+        }
+    }
+
+    [Fact]
+    public async Task Reset_refuses_an_invalid_seed_before_deleting_anything()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        await SeedProjectAsync(cli, """
+            version: 1
+            namespace: 6f1c2a52-5d0e-4c55-9a43-1f0e7a2b9c11
+            publish: true
+            steps:
+              - create: author
+                key: kari
+                fields:
+                  name: Kari
+                  nope: 1
+            """);
+        var existing = (string)(await cli.RunAsync("create", "author", "name=Existing")).Ok().Data!["entry"]!["id"]!;
+
+        async Task Refused(params string[] args)
+        {
+            cli.Requests.Clear();
+            var run = await cli.RunAsync(args);
+            Assert.Equal(5, run.Exit);
+            Assert.Equal("validation", (string?)run.Problem["code"]);
+            Assert.Equal("planInvalid", (string?)run.Problem["reason"]);
+            Assert.Contains("The seed plan can't be applied to an empty database, so nothing was deleted", (string?)run.Problem["message"], StringComparison.Ordinal);
+            Assert.Contains("/steps/0/fields/nope", (string?)run.Problem["message"], StringComparison.Ordinal);
+            Assert.False((bool?)run.Problem["details"]!["check"]!["valid"] ?? true);
+            Assert.Contains("--check --empty", (string?)run.Problem["hint"], StringComparison.Ordinal);
+            Assert.Contains("--no-seed", (string?)run.Problem["hint"], StringComparison.Ordinal);
+            Assert.DoesNotContain(cli.Requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+            Assert.DoesNotContain(cli.Requests, r => r.Contains("uploads", StringComparison.Ordinal));
+            (await cli.RunAsync("get", existing)).Ok();
+        }
+
+        await Refused("reset", "--json");
+        await Refused("reset", "--dry-run", "--json");
+        await Refused("reset", "--confirm", "token", "--json");
+    }
+
+    [Fact]
+    public async Task Reset_refuses_a_missing_seed_file_before_deleting_anything()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        await SeedProjectAsync(cli, plan: null);
+        var existing = (string)(await cli.RunAsync("create", "author", "name=Existing")).Ok().Data!["entry"]!["id"]!;
+
+        cli.Requests.Clear();
+        var run = await cli.RunAsync("reset", "--json");
+        Assert.NotEqual(0, run.Exit);
+        Assert.Equal("fileNotFound", (string?)run.Problem["reason"]);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("uploads", StringComparison.Ordinal));
+        (await cli.RunAsync("get", existing)).Ok();
+    }
+
+    [Fact]
+    public async Task Reset_no_seed_skips_the_seed_check()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        await SeedProjectAsync(cli, plan: null);
+        (await cli.RunAsync("create", "author", "name=Existing")).Ok();
+
+        cli.Requests.Clear();
+        var unconfirmed = await cli.RunAsync("reset", "--no-seed", "--json");
+        Assert.Equal(6, unconfirmed.Exit);
+        Assert.Equal("confirmTokenRequired", (string?)unconfirmed.Problem["reason"]);
+        Assert.Contains(cli.Requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/check", StringComparison.Ordinal));
+
+        cli.Requests.Clear();
+        var reset = (await cli.RunAsync("reset", "--no-seed", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!, "--json")).Ok();
+        Assert.True((long)reset.Data!["entries"]! >= 1);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/check", StringComparison.Ordinal));
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/apply", StringComparison.Ordinal));
+        Assert.False((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
+    }
 }

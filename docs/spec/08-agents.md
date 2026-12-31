@@ -431,11 +431,9 @@ publish: true
   The CLI prints the warning (`warning: …` on stderr in text, `meta.warnings` in JSON), also when `aronia apply` or
   `seed` runs that dry run itself and stops with `needs_confirmation`. The dry-run refusal's hint names
   `aronia apply --check` too.
-- **Checking a plan without applying it (issue 507).** *As built:* `plans.check` (`POST plans/check`, read effect, scope
+- **Checking a plan without applying it (issue 507).** `plans.check` (`POST plans/check`, read effect, scope
   `content:read`, under the `authoring` rate limit) takes `{ "plan": … }` and checks it without a transaction, without
-  writing, locking or emitting events. It has no dry-run limit: a plan of any practical size is one request (the
-  Authoring API has no `Query:MaxRequestBytes` cap; a 10,000-step plan is about 0.66 MB; checking 10,000 steps took
-  about 0.5 s and allocated linearly in the test host). A plan over `Aronia:Plans:CheckStepLimit` (default 50,000
+  writing, locking or emitting events. It has no dry-run limit: a plan of any practical size is one request. A plan over `Aronia:Plans:CheckStepLimit` (default 50,000
   steps) is refused before any work with `usage`/`tooComplex`. The input is checked by the same input binding as every
   operation; every problem the plan and the model can tell is returned at once in `problems`, at most 100 with
   `problemCount` the total. Each problem has `step` (or null for the plan itself), `path` (a JSON Pointer into the plan,
@@ -463,6 +461,17 @@ publish: true
   not in the entries the actor may read is reported as missing (`not_found`/`validation`) as applying would refuse it,
   and then isn't also listed as unresolved; one that exists is checked by its stored type. A malformed target, `$key`
   or `$asset` shape is a typed `usage` problem (`badRef` or `badInput`), never a crash.
+  - **Checking an empty database (issue 1039).** `empty: true` checks the plan as if nothing were stored, as a seed is
+    applied after `system.reset`: stored entries, changesets, changes and drafts are ignored, a stored entry with the
+    same id makes no difference, and a named `changeset.id` is kept only as the layer. Every key and id must then come
+    from the plan itself, from a create step that isn't `mode: update` or a `$asset` value. A name the plan doesn't
+    make is `not_found`/`entry` where it is used, even where applying never looks it up (`set` without fields, the
+    parent of a repeated create), and `unresolvedKeys` is empty; a parent given by `path` is `not_found`/`route` on a
+    fresh create or move. A reference to a `$asset` value before the step that makes it is
+    `validation`/`fieldInvalid`. The model, served sites, the actor's site rights and uploaded blobs still count.
+    `notChecked` leaves out stored fields, published content, changesets and writes that change nothing, and names
+    uniqueness between the plan's own entries and approvals. Without `empty`, a reset's check would judge the seed
+    against the content the reset deletes.
   - **What each step kind checks, in order and against what exists.** `create` resolves the target id/key and reads
     the stored head in bulk. When the entry exists in the layer the plan applies into (shared or the named changeset),
     or when any create step of the same plan makes it (applying creates all fresh create steps before its steps run, so
@@ -546,19 +555,16 @@ publish: true
     nodes; a plan over it is refused with `usage`/`tooComplex` saying it walked or copied the plan's values, and to
     split the plan or run `aronia apply --dry-run`. A simple scalar set on a large entry therefore stays linear in the
     fields it changes, while repeated sets of a component or rich-text field on a large entry stop at the budget (not
-    quadratic outside it). Cost tests count the work for four times the steps with many problems, many links, undefined
-    set targets, and mixed unknown fields/types with undefined keys; measure the bytes allocated for 8,000 invalid-
-    locale sets, for 2,000 simple-field sets on a 2,000-component entry, and for 50,000-step plans setting `blocks` on
-    a 2,000-component note or `body` on a 1,000-component article (changed and unchanged, refused at the budget with
-    bounded allocation); measure the bytes allocated for each byte of a plan at two sizes for long names over many
-    values, deep nesting, many problems, many keys and long keys (`PlanCheckInputCostTests`); and check that 5,000 or 10,000 two-locale notes with 20 invariant components each and 10,000
-    notes whose second-locale heading is set fit the relative budget.
+    quadratic outside it).
   - **The CLI.** `aronia apply --check` reads the plan file, fails on missing `$asset`, `$blob` or `$markdown` files
     before any request, fills local files' SHA-256 into the plan without uploading anything, calls `plans.check`, and
     prints the problems, warnings (publishing and advisory), unresolved keys and the `notChecked` list (or in `--json`, the usual
     `{"ok":true,"data":…}` envelope with the result). It exits 0 when valid (even with publishing warnings) and 5
     (validation) when there are problems. `--check` conflicts with `--dry-run`, `--confirm`, `--idempotency-key`,
-    `--no-wait` and `--skip-refused-files`. The CLI's text for too-large dry runs suggests `--check`.
+    `--no-wait` and `--skip-refused-files`; `--empty` needs `--check` and checks the plan as if the database were empty.
+    `aronia reset` checks its seed with `empty: true` before `system.reset`, deletes nothing when it is invalid (exit 5,
+    `validation`/`planInvalid`, with the check in `details.check`), and `--no-seed` skips the check; `--dry-run` and
+    unconfirmed calls check too. The CLI's text for too-large dry runs suggests `--check`.
   - **MCP.** Plans aren't curated MCP tools (`plans.apply` has no `[McpTool]`), so `plans.check` isn't one either; MCP
     hosts reach it through the generic operation call like `plans.apply`.
 
