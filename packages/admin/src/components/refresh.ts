@@ -4,7 +4,9 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
-const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
+// The open editor is not listed: its own session reads the entry from the change hints, and invalidating the outer
+// read while a changeset is being published drops the form, and what is typed in it.
+const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
 
 export async function refreshAfterChange(client: QueryClient, changeset: string | null): Promise<void> {
   await Promise.all([

@@ -8,6 +8,7 @@
 // E2E_PREVIEW_TOKEN is the preview token of the preview flow.
 import { mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { gotoQuiet, quiet, trackNetwork } from "./quiet.mjs";
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const WEB = env("E2E_WEB", "http://127.0.0.1:3192");
@@ -89,7 +90,7 @@ async function forms() {
 
   // With JavaScript: an error in place, then the message in place, and the cached page unchanged.
   const tab = await open();
-  await tab.page.goto(WEB + CONTACT, { waitUntil: "networkidle" });
+  await gotoQuiet(tab.page, WEB + CONTACT);
   await axe(tab.page, "contact form");
   await tab.page.screenshot({ path: `${SHOTS}/forms-empty.png`, fullPage: true });
   await fill(tab.page, { email: "not an email", groups: false });
@@ -124,7 +125,7 @@ async function forms() {
 
   // Keyboard only: Tab to each field, type, Tab to the button, Enter.
   const keys = await open();
-  await keys.page.goto(WEB + CONTACT, { waitUntil: "networkidle" });
+  await gotoQuiet(keys.page, WEB + CONTACT);
   const focused = () => keys.page.evaluate(() => ({
     name: document.activeElement?.getAttribute("name") ?? null,
     tag: document.activeElement?.tagName ?? null,
@@ -199,7 +200,9 @@ async function forms() {
   await fill(early.page, { name: "Early Ada", email: "not an email", groups: false });
   blocked = false;
   early.errors.length = 0;
-  const [earlyReply] = await Promise.all([early.page.waitForNavigation({ waitUntil: "networkidle" }), early.page.getByRole("button", { name: "Send" }).click()]);
+  trackNetwork(early.page);
+  const [earlyReply] = await Promise.all([early.page.waitForNavigation({ waitUntil: "load" }), early.page.getByRole("button", { name: "Send" }).click()]);
+  await quiet(early.page);
   expect(earlyReply?.status() === 422, `the early post answered ${earlyReply?.status()}`);
   await early.page.waitForFunction(() => document.documentElement.dataset.aroniaFormsListening === "true", null, { timeout: 15_000 });
   expect(pathOf(early.page.url()) === CONTACT, `the early post's page is at ${early.page.url()}`);
@@ -235,7 +238,7 @@ async function formsDown() {
   const cached = await get(WEB, CONTACT);
   expect(cached.status === 200 && cached.body.includes("data-aronia-form"), `${CONTACT} is not served while the CMS is stopped`);
   const tab = await open();
-  await tab.page.goto(WEB + CONTACT, { waitUntil: "networkidle" });
+  await gotoQuiet(tab.page, WEB + CONTACT);
   await fill(tab.page, { name: "Offline Ada", email: "offline@example.com", message: "The CMS is stopped." });
   await tab.page.getByRole("button", { name: "Send" }).click();
   const notice = tab.page.locator(".aronia-form-notice");

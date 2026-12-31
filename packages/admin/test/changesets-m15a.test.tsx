@@ -1014,7 +1014,7 @@ describe("entries that exist only as a shared draft, in a request's view", () =>
     renderAt("/admin/content/types/article", fake);
     const table = await screen.findByTestId("type-list");
     expect(await within(table).findByText("Draft only")).toBeTruthy();
-    fireEvent.click(within(table).getByRole("button", { name: "Add A fresh page to request" }));
+    fireEvent.click(within(table).getByRole("button", { name: "Add to request: A fresh page" }));
     await waitFor(() => expect(fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries`)?.body).toEqual({ entry: E3, from: "shared" }));
     expect(await axeViolations()).toEqual([]);
   });

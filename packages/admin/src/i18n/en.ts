@@ -1810,7 +1810,7 @@ export const en = {
   "shared.only": "Draft only",
   "shared.onlyText": "Never published and not in this request (shown from draft).",
   "shared.add": "Add to request",
-  "shared.addNamed": "Add {title} to request",
+  "shared.addNamed": "Add to request: {title}",
   "shared.adding": "Adding…",
   "shared.added": "Added {title} to request.",
   "shared.addThenChoose": "Selecting this adds it to the request",
