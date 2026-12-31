@@ -598,8 +598,8 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                 }
                 var parts = loaded.AllParts.Where(p => p.Draft is not null).Select(p =>
                 {
-                    var fields = p.Schema.ChangedFields(p.CurrentFields, p.BaseFields);
-                    var changes = FieldChanges.Between(p.Schema, p.Published is null ? null : p.BaseFields, p.CurrentFields, fields);
+                    var (fields, before, after) = p.DraftedChanges();
+                    var changes = FieldChanges.Between(p.Schema, p.Published is null ? null : before, after, fields);
                     return new ChangesetPartDiff(p.IsInvariant ? null : p.Locale, changes, (JsonArray)p.Draft!.Conflicts.DeepClone());
                 }).ToList();
                 var locale = Entries.FindEntriesHandler.SummaryLocale(ctx, loaded);
@@ -623,7 +623,7 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                     var before = loaded.AllParts.FirstOrDefault(p => p.Locale == key)?.Part.PublishUntil;
                     return new PublishUntilPartChange(c.Locale, before, EntryLoader.ParsePublishUntil(c.Payload));
                 }).ToList();
-                entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, EntryLoader.Title(loaded.Type, loaded.CurrentFields(locale)), plan.Create, parts,
+                entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, loaded.TitleIn(locale), plan.Create, parts,
                     [.. plan.Changes.Where(c => c.Kind != ChangeKinds.Create).Select(c => new ChangesetChange(c.Kind, c.Locale))])
                 {
                     Visibility = visibility,

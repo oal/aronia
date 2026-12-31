@@ -320,6 +320,7 @@ internal static class PlanExecutor
         var tracking = plan.Publish ? null : new PlanWarnings();
         var assets = AssetIndex.Build(plan);
         var assetTypes = await ResolveAssetTypesAsync(ctx, names, assets, changesetId, ct).ConfigureAwait(false);
+        var projections = ctx.DeferredProjections = CanDeferProjections(plan.Steps) ? new DeferredProjections(changesetId) : null;
         try
         {
             // Markdown's key links (aronia:$routes) name the plan's entries as $key does; the first key-link scan
@@ -358,6 +359,7 @@ internal static class PlanExecutor
             ctx.ParsedMarkdown = null;
             names.ParsedMarkdown = null;
             ctx.PlanEntries = null;
+            ctx.DeferredProjections = null;
         }
 
         var published = false;
@@ -383,6 +385,11 @@ internal static class PlanExecutor
             && await UnnamedEntriesAsync(ctx, plan, changesetId, [.. results.Select(r => r.Entry)], changes, plan.Publish, ct).ConfigureAwait(false) is { } unnamed)
         {
             warnings.Add(unnamed);
+        }
+        if (projections is not null && !(plan.Publish && hasContent))
+        {
+            // Publishing validates and writes from the drafts, and removes the changeset's draft documents: they needn't be made for it.
+            await DraftProjection.ProjectDeferredAsync(ctx, projections, ct).ConfigureAwait(false);
         }
         if (plan.Publish && hasContent)
         {
@@ -445,6 +452,7 @@ internal static class PlanExecutor
             var inputs = new Dictionary<Guid, EntryInputs>();
             var missing = new List<Guid>();
             var asked = new HashSet<Guid>();
+            var keys = EntryLoader.SummaryKeys(ctx.Schema);
             foreach (var step in steps)
             {
                 if (!asked.Add(step.Entry))
@@ -453,7 +461,8 @@ internal static class PlanExecutor
                 }
                 if (ctx.PlanEntries?.TryGetInputs(step.Entry, out var held) == true)
                 {
-                    inputs[step.Entry] = held;
+                    // Whole documents: a title is read from as little of them as one read from storage is.
+                    inputs[step.Entry] = PlanEntries.Cut(held, keys);
                 }
                 else
                 {
@@ -594,6 +603,7 @@ internal static class PlanExecutor
         var results = new List<PlanStepResult>();
         var warnings = new List<WriteWarning>();
         var tracking = plan.Publish ? null : new PlanWarnings();
+        var projections = ctx.DeferredProjections = CanDeferProjections(chunk.Steps) ? new DeferredProjections(changesetId) : null;
         try
         {
             ctx.MarkdownKeys = key => IdOf(key);
@@ -623,9 +633,22 @@ internal static class PlanExecutor
             ctx.ParsedMarkdown = null;
             names.ParsedMarkdown = null;
             ctx.PlanEntries = null;
+            ctx.DeferredProjections = null;
+        }
+        if (projections is not null)
+        {
+            // Each chunk commits, and is previewed until the last one: also of a plan that publishes.
+            await DraftProjection.ProjectDeferredAsync(ctx, projections, ct).ConfigureAwait(false);
         }
         return (results, warnings);
     }
+
+    /// <summary>
+    /// Whether steps only create entries and set their fields, so none of them reads what the ones before it projected: their draft documents and
+    /// routes can wait for the last step. Moving, placing, deleting, unpublishing and changing a visibility find the pages below by them.
+    /// </summary>
+    internal static bool CanDeferProjections(IReadOnlyList<PlanStep> steps) =>
+        steps.All(s => s.Action is "create" or "set" && s.Visibility is null && s.After is null && s.Before is null);
 
     private static async ValueTask<PlanStepResult> ApplyStepAsync(OperationContext ctx, PlanStep step, int index, Guid changeset, Func<string, Guid> idOf,
         AssetIndex assets, List<WriteWarning> warnings, PlanNames names, IReadOnlyDictionary<int, Guid> created, PlanWarnings? tracking,

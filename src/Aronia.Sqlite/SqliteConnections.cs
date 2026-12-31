@@ -7,6 +7,7 @@ using Microsoft.Data.Sqlite;
 using SQLitePCL;
 using Microsoft.Extensions.Logging;
 using Aronia.Content;
+using Aronia.Query;
 
 namespace Aronia.Sqlite;
 
@@ -32,6 +33,9 @@ internal sealed class SqliteDb : IDisposable
 
     /// <summary>Whether this connection has the temporary tables a preview stack is read through (<see cref="PreviewStack"/>).</summary>
     public bool HasStackTables { get; set; }
+
+    /// <summary>The preview stack those tables hold, if one is left in them.</summary>
+    public WeakReference<StackSource>? Stack { get; set; }
 
     /// <summary>How long a connection waits for another process's lock on the file (a backup tool's, the sqlite3 shell's): writers of this one queue before it.</summary>
     public const int BusySeconds = 5;
@@ -480,11 +484,19 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
         PRAGMA synchronous = {(options.Durability == SqliteDurability.Full ? "FULL" : "NORMAL")};
         PRAGMA journal_size_limit = {options.LogLimit};
         PRAGMA cache_size = -{CacheKilobytes};
+        PRAGMA mmap_size = {MappedBytes};
         {(options.MaxPages is { } pages ? $"PRAGMA max_page_count = {pages};" : "")}
         """);
 
     /// <summary>Each connection's own pages in memory. Others come from the system's cache of the file, which it can take back.</summary>
     private const int CacheKilobytes = 2000;
+
+    /// <summary>
+    /// How much of the file a connection reads straight from the system's cache, not through a copy in its own pages. The system can take
+    /// these pages back too. What sorts and temporary tables spill still goes to files (<c>temp_store</c>), as it has no limit in memory.
+    /// A disk read error, or a file another process truncated, can end the process rather than return a SQLite error.
+    /// </summary>
+    internal const int MappedBytes = 256 << 20;
 
     private readonly SemaphoreSlim _opening = new(1, 1);
     private ProcessLock? _process;

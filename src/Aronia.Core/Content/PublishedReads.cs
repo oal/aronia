@@ -16,7 +16,14 @@ public static class PublishedReads
     /// components (in rich text too) get theirs, as codegen declares them. Rich text that <paramref name="plain"/> says
     /// holds no component isn't walked, so it is never built into nodes here.
     /// </summary>
-    public static void AddAliases(ContentTypeSchema type, JsonObject fields, Func<JsonObject, bool>? plain = null) => AddAliases(type.Schema, type, fields, plain, 0);
+    public static void AddAliases(ContentTypeSchema type, JsonObject fields, Func<JsonObject, bool>? plain = null)
+    {
+        // Most models have renamed nothing: their documents aren't walked.
+        if (type.Schema is not { HasFieldRenames: false })
+        {
+            AddAliases(type.Schema, type, fields, plain, 0);
+        }
+    }
 
     private static void AddAliases(ContentSchema? schema, IFieldSet set, JsonObject fields, Func<JsonObject, bool>? plain, int depth)
     {

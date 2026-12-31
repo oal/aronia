@@ -30,6 +30,7 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(UpdateEntry))]
 [JsonSerializable(typeof(ReplacePart))]
 [JsonSerializable(typeof(GetEntry))]
+[JsonSerializable(typeof(GetEntries))]
 [JsonSerializable(typeof(MoveEntry))]
 [JsonSerializable(typeof(SetEntryVisibility))]
 [JsonSerializable(typeof(SetPublishUntil))]
@@ -77,6 +78,7 @@ namespace Aronia.Json;
 // Results
 [JsonSerializable(typeof(EntryWriteResult))]
 [JsonSerializable(typeof(EntryView))]
+[JsonSerializable(typeof(EntryReads))]
 [JsonSerializable(typeof(PublishedEntry))]
 [JsonSerializable(typeof(EntryStub))]
 [JsonSerializable(typeof(ReferenceList))]

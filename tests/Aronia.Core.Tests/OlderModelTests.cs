@@ -433,5 +433,15 @@ public sealed class OlderModelTests
         Assert.DoesNotContain("\"image\"", taken.ToJsonString(), StringComparison.Ordinal);
         // A value only one field reads is taken; one two fields read, or none, stays.
         Assert.Equal(left.Length == 0 ? [] : [left], values.Select(p => p.Key));
+
+        // Asked for some of the fields, it gives those and leaves the others' values.
+        values = JsonNode.Parse(stored)!.AsObject();
+        taken = article.UpgradeTaking(values, f => f.Key is "covers" or "strap");
+        foreach (var key in copied.Select(p => p.Key).Except(["covers", "strap"]).ToList())
+        {
+            copied.Remove(key);
+        }
+        Assert.Equal(copied.ToJsonString(), taken.ToJsonString());
+        Assert.Equal(JsonNode.Parse(stored)!.AsObject().Select(p => p.Key).Except(["covers", "strap"]), values.Select(p => p.Key));
     }
 }

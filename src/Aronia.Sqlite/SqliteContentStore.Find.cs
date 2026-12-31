@@ -1,6 +1,8 @@
 using Aronia.Content;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Aronia.Json;
 using Aronia.Storage;
 
 namespace Aronia.Sqlite;
@@ -106,7 +108,10 @@ internal sealed partial class SqliteContentStore
             var conditions = new List<string> { $"{row}.lifecycle = {Param(Sql.Text(query.Deleted ? "deleted" : "active"))}" };
             if (query.Types is { } types)
             {
-                conditions.Add($"{row}.type IN (SELECT value FROM json_each({Param(Sql.TextArray(types))}))");
+                // One type as a value: SQLite reads an index's range in its order only where the columns before it have one value each.
+                conditions.Add(types is { Count: 1 }
+                    ? $"{row}.type = {Param(Sql.Text(types.First()))}"
+                    : $"{row}.type IN (SELECT value FROM json_each({Param(Sql.TextArray(types))}))");
             }
             if (query.SiteId is { } site)
             {
@@ -212,19 +217,30 @@ internal sealed partial class SqliteContentStore
         var variants = $"k.type IN (SELECT value FROM json_each({variantTypes}))";
         var rows = query.Locale is { } wanted
             ? $"((k.locale = {Param(Sql.Text(wanted))} AND {variants}) OR (NOT {variants} AND {InLocale("k", "k.locale")}))"
-            : keyed ? $"(k.locale <> '') = ({variants})" : "k.locale = ''";
+            : keyed ? $"(k.locale <> '') = ({variants})"
+            // The entries' own rows. Written out, entry_find_keys_view_edited has them of every type in the order of their last edit.
+            // With types asked for, a range of each type's own index has no other type's rows to pass over: SQLite doesn't see that the
+            // concatenation is what the other index is of (it would see it of a parameter, whose value it looks at).
+            : query.Types is null ? "k.locale = ''" : "k.locale = '' || ''";
         if (keyed)
         {
             rows += $" AND k.status = {Param(Sql.Text(query.Status))}";
         }
         // Who last wrote each part in the view is in the keys (the rows' editor): a row of the entry has it, not the row listed here.
-        var view = changeset is null ? "k.shared" : "NOT k.shared";
+        // Compared with a value where an index begins with what is asked for: SQLite looks up none by a bare "k.shared". A status or a
+        // locale of every type has no such index, and is read from the table: a comparison there has SQLite go through a whole index
+        // and look up each row.
+        var indexed = query.Types is not null || (query.Locale is null && !keyed);
+        var view = (changeset is null, indexed) switch { (true, true) => "k.shared = 1", (false, true) => "k.shared = 0", (true, false) => "k.shared", _ => "NOT k.shared" };
         var edited = query.EditedBy is not { } editor ? "true"
             : $"k.entry_id IN (SELECT k.entry_id FROM entry_find_keys k WHERE k.editor = {Param(Sql.Text(editor))} AND {view})";
         var column = query.Sort == EntrySorts.CreatedAt ? "ke.created_at" : !title ? "k.edited_at" : keyed && query.Locale is null ? "k.default_title_key" : "k.title_key";
+        // Each of some types' newest, from the index that has them in that order. The planner takes the indexes by title and by last edit
+        // for the same (they differ after the locale), and by title every row of the types is read.
+        var ranges = query is { Sort: EntrySorts.UpdatedAt, Types.Count: > 1, Status: null, Locale: null, EditedBy: null, Under: null } ? " INDEXED BY entry_find_keys_edited" : "";
         var page = $"""
             SELECT * FROM (
-                SELECT DISTINCT k.entry_id AS id, {column} AS sort_key FROM entry_find_keys k JOIN entries ke ON ke.id = k.entry_id
+                SELECT DISTINCT k.entry_id AS id, {column} AS sort_key FROM entry_find_keys k{ranges}{(query.Sort == EntrySorts.CreatedAt ? " JOIN entries ke ON ke.id = k.entry_id" : "")}
                 WHERE {view}{(changeset is null ? "" : " AND k.entry_id NOT IN (SELECT m.entry_id FROM members m)")}
                   AND {Entry("k")} AND {rows} AND {Scheduled("k.entry_id")} AND {edited} AND {Titled("k.entry_id", null)} AND {HasMediaType("k.entry_id")} AND {Position(column, "k.entry_id")}
                 ORDER BY {column} {direction} NULLS LAST, k.entry_id {direction} LIMIT {limit})
@@ -284,7 +300,7 @@ internal sealed partial class SqliteContentStore
             {ofParent}
             {with}
             page AS ({page})
-            SELECT e.id, e.created_at, coalesce(({LastEdit("at")}), e.created_at), coalesce(({LastEdit("by")}), e.created_by),
+            SELECT e.id, e.created_at, coalesce(({LastEdit("at || w.by")}), e.created_at || e.created_by),
                    {(title ? "page.sort_key" : "NULL")},
                    (SELECT min(c.publish_at) FROM changesets c WHERE c.state = 'scheduled'
                       AND (c.id IN (SELECT d.changeset_id FROM drafts d WHERE d.entry_id = e.id AND d.changeset_id IS NOT NULL)
@@ -292,9 +308,15 @@ internal sealed partial class SqliteContentStore
             FROM page JOIN entries e ON e.id = page.id
             ORDER BY page.sort_key {direction} NULLS LAST, page.id {direction} LIMIT {limit}
             """,
-            r => new EntryFindRow(r.GetGuid(0), r.GetTime(1), r.GetTime(2), r.GetActor(3), r.GetText(4), r.GetTimeOrNull(5)), ct, [.. parameters]).ConfigureAwait(false);
+            r =>
+            {
+                var edit = r.GetString(2);
+                var by = edit.IndexOf('{', StringComparison.Ordinal);
+                return new EntryFindRow(r.GetGuid(0), r.GetTime(1), Sql.ReadTime(edit[..by]), JsonSerializer.Deserialize(edit.AsSpan(by), AroniaJson.Context.ActorRef)!, r.GetText(3), r.GetTimeOrNull(4));
+            }, ct, [.. parameters]).ConfigureAwait(false);
 
-        // The entry's (e) newest draft in the layer or published version.
+        // The entry's (e) newest draft in the layer or published version: when, by whom, or both in one text (a time, then an object),
+        // so that a row asks once.
         string LastEdit(string what) => $"""
             SELECT w.{what} FROM (
                 SELECT d.updated_at AS at, d.updated_by AS by FROM drafts d WHERE d.entry_id = e.id AND d.changeset_id IS {changeset ?? "NULL"}

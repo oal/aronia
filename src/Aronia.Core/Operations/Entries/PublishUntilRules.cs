@@ -72,7 +72,7 @@ internal static class PublishUntilRules
     /// their ancestors, and, only for entries that end, their referrers and descendants, with their times and live
     /// documents. An entry without an end time reads no referrers or descendants here.
     /// </summary>
-    public static async ValueTask PrefetchAsync(OperationContext ctx, FutureState state, IEnumerable<EntryOutcome> outcomes, CancellationToken ct)
+    public static async ValueTask PrefetchAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
     {
         var targets = new HashSet<Guid>();
         var ancestors = new HashSet<Guid>();
@@ -106,7 +106,7 @@ internal static class PublishUntilRules
             {
                 continue;
             }
-            targets.UnionWith(Publishing.RequiredReferences(ctx, after, live).Select(r => r.Ref.Target).Where(id => id != after.Entry.Id));
+            targets.UnionWith((outcome.References ?? Publishing.References(ctx, after, live)).Required.Select(r => r.Ref.Target).Where(id => id != after.Entry.Id));
             if (live.Any(k => Effective(after, k.Locale) is not null))
             {
                 finiteEntries.Add(after.Entry.Id);
