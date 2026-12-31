@@ -235,7 +235,7 @@ describe("what the publish dialog lists", () => {
     expect(within(mine).getAllByTestId("publish-row").map((r) => r.dataset["entry"])).toEqual([MINE, AUTHOR]);
     expect(within(others).getAllByTestId("publish-row").map((r) => r.dataset["entry"])).toEqual([THEIRS]);
     expect(row(dialog, THEIRS).textContent).toContain("Kari Nordmann");
-    expect(row(dialog, MINE).textContent).toContain("Not on the site");
+    expect(row(dialog, MINE).textContent).toContain("Not published");
     for (const name of ["Pruning roses", "Ingrid Berg", "Seeds to sow in March"]) expect((await box(dialog, name)).checked).toBe(false);
     await ready(dialog, HERE);
     // Only what is ticked is checked.
@@ -264,7 +264,7 @@ describe("what the publish dialog lists", () => {
     expect(within(dialog).queryByTestId("publish-schedule")).toBeNull();
     expect(within(dialog).queryByTestId("publish-ask")).toBeNull();
     await press(dialog, "Publish 2 pages");
-    expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published 2 pages.");
   });
 });
 
@@ -279,7 +279,7 @@ describe("what an entry refers to that isn't on the site", () => {
     await ready(dialog, PICTURE);
     expect(await checked(dialog, "ridge.jpg")).toBe(true);
     expect(row(dialog, HERE).contains(row(dialog, PICTURE))).toBe(true);
-    expect(row(dialog, PICTURE).textContent).toContain("Picture in Planning a spring garden");
+    expect(row(dialog, PICTURE).textContent).toContain("Image in Planning a spring garden");
     expect(within(await within(dialog).findByTestId("publish-mine")).queryByRole("checkbox", { name: "ridge.jpg" })).toBeNull();
     expect(within(dialog).queryByTestId("not-live")).toBeNull();
     // The dry run that asked whether the picture would do is the one that is shown.
@@ -311,10 +311,10 @@ describe("what an entry refers to that isn't on the site", () => {
     const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE] }, held: (call) => (pathOf(call) === "/access" ? late : undefined) }));
     await ready(dialog, HERE);
     await within(dialog).findByRole("checkbox", { name: "ridge.jpg" });
-    expect(dialog.textContent).not.toContain("Ask them before you tick it");
+    expect(dialog.textContent).not.toContain("Check with them before selecting");
     known();
     await waitFor(async () => expect(await checked(dialog, "ridge.jpg")).toBe(true));
-    expect(dialog.textContent).not.toContain("Ask them before you tick it");
+    expect(dialog.textContent).not.toContain("Check with them before selecting");
   });
 
   it.each([1, 3])("the picture isn't ticked again by an answer that comes after the person unticked it (pressed %i times)", async (times) => {
@@ -341,8 +341,8 @@ describe("what an entry refers to that isn't on the site", () => {
     await ready(dialog, PICTURE);
     fireEvent.click(await box(dialog, "ridge.jpg"));
     const missing = await within(dialog).findByTestId("not-live");
-    expect(missing.textContent).toContain("This won't show on the site");
-    expect(missing.textContent).toContain("ridge.jpg in Planning a spring garden, under Picture");
+    expect(missing.textContent).toContain("Won't appear on the live site");
+    expect(missing.textContent).toContain("ridge.jpg in Planning a spring garden (Picture)");
     expect(missing.compareDocumentPosition(within(dialog).getByTestId("publish-confirm")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row(dialog, HERE).contains(row(dialog, PICTURE))).toBe(true);
     await ready(dialog, HERE);
@@ -350,7 +350,7 @@ describe("what an entry refers to that isn't on the site", () => {
     await press(dialog, "Schedule…");
     expect(within(dialog).getByTestId("not-live")).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId("publish-back"));
-    await press(dialog, "Publish this page");
+    await press(dialog, "Publish page");
     await screen.findByTestId("toast");
     expect(published(fake, HERE, false)[0]!.body).toEqual({ with: [] });
   });
@@ -360,7 +360,7 @@ describe("what an entry refers to that isn't on the site", () => {
     const dialog = await open(host({ rows: with_(theirs), absent: { [HERE]: [PICTURE, MINE] } }));
     const lacks = await within(row(dialog, HERE)).findByTestId("publish-lacks");
     await waitFor(() => expect(lacks.textContent).toContain("ridge.jpg"));
-    expect(lacks.textContent).toContain("Kari Nordmann edited it last. Ask them before you tick it.");
+    expect(lacks.textContent).toContain("Last edited by Kari Nordmann. Check with them before selecting.");
     expect(lacks.textContent).toContain("Pruning roses");
     expect(within(dialog).getByTestId("not-live").textContent).toContain("Pruning roses");
     expect(await checked(dialog, "Pruning roses")).toBe(false);
@@ -383,7 +383,7 @@ describe("what an entry refers to that isn't on the site", () => {
     const fake = host({ rows: with_(picture), absent: { [HERE]: [PICTURE] }, refused: { [HERE]: approval } });
     const dialog = await open(fake);
     await waitFor(async () => expect(await checked(dialog, "ridge.jpg")).toBe(true));
-    await press(dialog, "Ask for approval");
+    await press(dialog, "Request approval");
     await askedNote();
     expect(fake.changeset.entries).toEqual([HERE, PICTURE]);
   });
@@ -391,7 +391,7 @@ describe("what an entry refers to that isn't on the site", () => {
   it("a picture that needs an approval the entry doesn't is named, not ticked", async () => {
     const approval = problem(403, "refused", "approvalRequired", "Someone has to approve it.", "Ask.", {});
     const dialog = await open(host({ rows: with_(picture), absent: { [HERE]: [PICTURE] }, refused: { [PICTURE]: approval } }));
-    expect((await within(row(dialog, HERE)).findByTestId("publish-lacks")).textContent).toContain("Someone has to approve it first.");
+    expect((await within(row(dialog, HERE)).findByTestId("publish-lacks")).textContent).toContain("Requires approval.");
     expect(await checked(dialog, "ridge.jpg")).toBe(false);
   });
 });
@@ -400,8 +400,8 @@ describe("publishing", () => {
   it("one page goes out with its own dry run's token and an idempotency key", async () => {
     const fake = host();
     const dialog = await open(fake);
-    await press(dialog, "Publish this page");
-    expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
+    await press(dialog, "Publish page");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published page.");
     const [call] = published(fake, HERE, false);
     expect(call!.confirmToken).toBe(`publish-${HERE}`);
     expect(call!.idempotencyKey).not.toBeNull();
@@ -413,7 +413,7 @@ describe("publishing", () => {
     const dialog = await open(fake);
     await tickTwo(dialog);
     await press(dialog, "Publish 2 pages");
-    expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published 2 pages.");
     const [call, ...more] = writes(fake);
     expect(more).toEqual([]);
     expect([pathOf(call!), call!.body, call!.confirmToken]).toEqual([`/entries/${HERE}/publish`, { with: [MINE] }, "ct_2"]);
@@ -443,12 +443,12 @@ describe("publishing", () => {
   it("says plainly that the page is the same as on the site, and still publishes the others", async () => {
     const fake = host({ same: [HERE] });
     const dialog = await open(fake);
-    expect((await within(dialog).findByTestId("publish-nothing")).textContent).toContain("“Planning a spring garden” is the same as on the site, so there is nothing to publish.");
+    expect((await within(dialog).findByTestId("publish-nothing")).textContent).toContain("“Planning a spring garden” matches the live site — nothing to publish.");
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
     fireEvent.click(await box(dialog, "Pruning roses"));
     await press(dialog, "Publish 1 page");
     // What went live is counted as the core answers, not by the ticks.
-    expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published page.");
   });
 
   it("with nothing to publish anywhere, only closes", async () => {
@@ -466,13 +466,13 @@ describe("publishing", () => {
     const problems = await within(row(dialog, MINE)).findByTestId("publish-problems");
     expect(within(problems).getAllByRole("link").some((a) => a.getAttribute("href")!.startsWith(`/admin/entries/${MINE}`) && a.getAttribute("href")!.includes("field=heading"))).toBe(true);
     await stoppedRow(dialog, MINE, "Pruning roses");
-    expect(within(row(dialog, MINE)).getByText("Untick it to publish the rest.")).toBeTruthy();
+    expect(within(row(dialog, MINE)).getByText("Uncheck to publish the rest.")).toBeTruthy();
     // Nothing is said of what the others would do: the dry run didn't say.
     expect(within(dialog).queryByTestId("publish-facts")).toBeNull();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(await box(dialog, "Pruning roses"));
-    await press(dialog, "Publish this page");
-    expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
+    await press(dialog, "Publish page");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published page.");
     expect(published(fake, HERE, false)[0]!.body).toEqual({ with: [] });
   });
 
@@ -496,7 +496,7 @@ const askedNote = () => screen.findByTestId("approval-note", {}, { timeout: 4000
 async function askFor(dialog: HTMLElement) {
   await waitFor(() => expect(within(dialog).getByTestId<HTMLButtonElement>("publish-ask").disabled).toBe(false));
   fireEvent.click(within(dialog).getByTestId("publish-ask"));
-  await press(dialog, "Ask for approval");
+  await press(dialog, "Request approval");
 }
 
 describe("a step that fails", () => {
@@ -512,7 +512,7 @@ describe("a step that fails", () => {
     await askFor(dialog);
     expect(await within(dialog).findByText(/The entries are busy/)).toBeTruthy();
     expect(within(dialog).queryByTestId("publish-request-made")).toBeNull();
-    await press(dialog, "Ask for approval");
+    await press(dialog, "Request approval");
     await askedNote();
     const made = writes(fake).filter((c) => pathOf(c) === "/changesets");
     expect(made).toHaveLength(2);
@@ -526,9 +526,9 @@ describe("a step that fails", () => {
     await tickTwo(dialog);
     await askFor(dialog);
     const made = await within(dialog).findByTestId("publish-request-made");
-    expect(made.textContent).toContain("Some of what you ticked is in the request Planning a spring garden and 1 more");
+    expect(made.textContent).toContain("Some selected items moved to request Planning a spring garden and 1 more");
     expect(within(made).getByRole("link").getAttribute("href")).toBe(`/admin/changesets/${CS}`);
-    expect(within(dialog).getByText("It stopped at Pruning roses.")).toBeTruthy();
+    expect(within(dialog).getByText("Stopped at Pruning roses.")).toBeTruthy();
     expect(within(dialog).queryByTestId("publish-back")).toBeNull();
     expect(await button(dialog, "Close")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
@@ -548,7 +548,7 @@ describe("a step that fails", () => {
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
     expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("but it isn't scheduled yet");
     fireEvent.click(await button(dialog, "Close"));
-    expect((await screen.findByTestId("toast")).textContent).toContain("Your work is in the request “Planning a spring garden and 1 more” now.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Moved to request “Planning a spring garden and 1 more”");
     expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
   });
 
@@ -558,8 +558,8 @@ describe("a step that fails", () => {
     await tickTwo(dialog);
     fireEvent.click(within(dialog).getByTestId("publish-schedule"));
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
-    expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("nobody is asked to approve it yet");
-    await press(dialog, "Ask for approval");
+    expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("approval hasn't been requested yet");
+    await press(dialog, "Request approval");
     expect((await askedNote()).textContent).toContain("Sent for approval");
     expect(writes(fake).filter((c) => pathOf(c) === "/changesets")).toHaveLength(1);
   });
@@ -580,10 +580,10 @@ describe("asking for approval", () => {
     fireEvent.click(await box(dialog, "Pruning roses"));
     await waitFor(() => expect(line()).toBe("Kari Nord can approve this."));
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Spring gardening" } });
-    await press(dialog, "Ask for approval");
+    await press(dialog, "Request approval");
     const note = await askedNote();
     expect(note.textContent).toContain("Kari Nord can approve this.");
-    expect(note.textContent).not.toContain("An editor decides");
+    expect(note.textContent).not.toContain("An editor must approve");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -610,9 +610,9 @@ describe("asking for approval", () => {
 
   it("says before one asks that nobody can approve it", async () => {
     const dialog = await open(host({ access: { approve: false }, refused: { [HERE]: needs }, approvers: () => ({ names: [], count: 0, you: false }) }));
-    expect((await within(dialog).findByTestId("approvers-none")).textContent).toContain("Nobody can approve this yet.");
+    expect((await within(dialog).findByTestId("approvers-none")).textContent).toContain("No one has permission to approve this yet.");
     // It can still be sent: the right may come later.
-    expect(within(dialog).getByRole("button", { name: /^Ask for approval/ })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: /^Request approval/ })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -627,11 +627,11 @@ describe("asking for approval", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Spring gardening" } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Message (optional)" }), { target: { value: "For Monday." } });
     expect(await axeViolations()).toEqual([]);
-    await press(dialog, "Ask for approval");
+    await press(dialog, "Request approval");
     const note = await askedNote();
-    expect(note.textContent).toMatch(/Sent for approval .*An editor decides whether it goes on the site/);
+    expect(note.textContent).toMatch(/Sent for approval .*An editor must approve before this goes live/);
     expect(within(note).getByTestId("approval-comment").textContent).toBe("For Monday.");
-    expect(within(note).getByRole("link", { name: "See what was sent" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
+    expect(within(note).getByRole("link", { name: "View submitted changes" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(writes(fake).at(-1)!.body).toEqual({ comment: "For Monday." });
     await waitFor(() => expect(screen.getByTestId("bar").textContent).toContain("Waiting for approval"));
     expect(screen.queryByTestId("working-left")).toBeNull();
@@ -651,7 +651,7 @@ describe("asking for approval", () => {
       const dialog = await open(fake);
       const problems = await within(dialog).findByTestId("publish-problems");
       expect(within(problems).getAllByRole("link").some((a) => a.getAttribute("href")!.includes("field=summary"))).toBe(true);
-      expect((await button(dialog, "Ask for approval")).disabled).toBe(true);
+      expect((await button(dialog, "Request approval")).disabled).toBe(true);
       expect(writes(fake)).toEqual([]);
       expect(await axeViolations()).toEqual([]);
     });
@@ -659,7 +659,7 @@ describe("asking for approval", () => {
     it("asks where nothing is wrong", async () => {
       const fake = host({ access, refused: { [HERE]: denied }, first: checks([]) });
       const dialog = await open(fake);
-      await press(dialog, "Ask for approval");
+      await press(dialog, "Request approval");
       await askedNote();
       expect(fake.changeset.state).toBe("in_review");
     });
@@ -670,11 +670,11 @@ describe("asking for approval", () => {
     const dialog = await open(fake);
     await ready(dialog, HERE);
     fireEvent.click(within(dialog).getByTestId("publish-ask"));
-    expect(within(dialog).getByRole("heading", { level: 2 }).textContent).toBe("Ask for approval of Planning a spring garden");
+    expect(within(dialog).getByRole("heading", { level: 2 }).textContent).toBe("Request approval for Planning a spring garden");
     fireEvent.click(await button(dialog, "Back"));
-    expect(await button(dialog, "Publish this page")).toBeTruthy();
+    expect(await button(dialog, "Publish page")).toBeTruthy();
     fireEvent.click(within(dialog).getByTestId("publish-ask"));
-    await press(dialog, "Ask for approval");
+    await press(dialog, "Request approval");
     await askedNote();
     expect(fake.changeset.state).toBe("in_review");
   });
@@ -684,7 +684,7 @@ describe("asking for approval", () => {
     const dialog = await open(host({ refused: { [MINE]: denied } }));
     fireEvent.click(await box(dialog, "Pruning roses"));
     await waitFor(() => expect(row(dialog, MINE).dataset["state"]).toBe("approval"));
-    expect(await button(dialog, "Ask for approval")).toBeTruthy();
+    expect(await button(dialog, "Request approval")).toBeTruthy();
     expect(within(dialog).queryByTestId("publish-confirm")).toBeNull();
   });
 
@@ -694,7 +694,7 @@ describe("asking for approval", () => {
     await tickTwo(dialog);
     await askFor(dialog);
     const leased = await within(dialog).findByTestId("publish-request-leased");
-    await waitFor(() => expect(leased.textContent).toContain("Kari Nordmann is editing Planning a spring garden now, in Norwegian Bokmål."));
+    await waitFor(() => expect(leased.textContent).toContain("Kari Nordmann is currently editing Planning a spring garden (Norwegian Bokmål)."));
     expect(leased.textContent).not.toContain("the shared draft (English)");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(await button(dialog, "Back"));
@@ -715,7 +715,7 @@ describe("scheduling", () => {
     expect(within(dialog).getByTestId("schedule-weekday").textContent).toBe("Monday");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
-    expect((await screen.findByTestId("toast")).textContent).toContain("goes live");
+    expect((await screen.findByTestId("toast")).textContent).toContain("scheduled for");
     const sent = writes(fake).at(-1)!;
     expect(sent.confirmToken).toBe("schedule");
     expect(new Date((sent.body as { publishAt: string }).publishAt).getTime()).toBe(new Date(2027, 2, 1, 9, 30).getTime());
@@ -816,12 +816,12 @@ describe("what goes out is what was shown", () => {
     await tickTwo(dialog);
     edit();
     await press(dialog, "Publish 2 pages");
-    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses changed after you ticked it, so nothing has gone out.");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses changed after you selected it, so nothing was published.");
     expect(screen.queryByTestId("toast")).toBeNull();
     expect((await box(dialog, "Pruning roses")).checked).toBe(true);
     expect(await axeViolations()).toEqual([]);
     await press(dialog, "Publish 2 pages");
-    expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published 2 pages.");
     const keys = published(fake, HERE, false).map((c) => c.idempotencyKey);
     expect(new Set(keys).size).toBe(2);
   });
@@ -833,11 +833,11 @@ describe("what goes out is what was shown", () => {
     if (needed) await within(dialog).findByTestId("publish-needs-approval");
     else await ready(dialog, HERE);
     edit();
-    if (needed) await press(dialog, "Ask for approval");
+    if (needed) await press(dialog, "Request approval");
     else await askFor(dialog);
-    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Planning a spring garden changed after you ticked it");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Planning a spring garden changed after you selected it");
     expect(fake.changeset.entries).toEqual([]);
-    if (needed) await press(dialog, "Ask for approval");
+    if (needed) await press(dialog, "Request approval");
     else await askFor(dialog);
     await askedNote();
     // The changeset made the first time takes it.
@@ -857,7 +857,7 @@ describe("what goes out is what was shown", () => {
     const dialog = await open(fake);
     await tickTwo(dialog);
     await askFor(dialog);
-    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses was edited after you ticked it, so it hasn't moved.");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses was edited after you selected it, so it wasn't moved.");
     expect(fake.changeset.entries).toEqual([HERE]);
     await press(dialog, "Try again");
     await askedNote();
@@ -883,12 +883,12 @@ describe("what goes out is what was shown", () => {
     moveIt();
     await press(dialog, "Publish 2 pages");
     const said = (await within(dialog).findByTestId("publish-changed")).textContent;
-    expect(said).toBe("Pruning roses gets another address than when you ticked it: /beta/roses. It was moved, or a page above it was moved or renamed.Nothing has gone out. Go on when it is right.");
+    expect(said).toBe("Pruning roses now has a different URL: /beta/roses. It or a parent page was moved or renamed.Nothing was published. Continue when ready.");
     expect(row(dialog, MINE).textContent).toContain("/beta/roses");
     expect(screen.queryByTestId("toast")).toBeNull();
     expect(await axeViolations()).toEqual([]);
     await press(dialog, "Publish 2 pages");
-    expect((await screen.findByTestId("toast")).textContent).toContain("2 pages are published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published 2 pages.");
   });
 
   it.each(["ask", "schedule"])("a page moved right before it goes into a request stops that, with nothing made (%s)", async (how) => {
@@ -901,7 +901,7 @@ describe("what goes out is what was shown", () => {
       fireEvent.click(await within(dialog).findByTestId("publish-schedule"));
       fireEvent.click(await within(dialog).findByTestId("publish-schedule-confirm"));
     }
-    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses gets another address than when you ticked it: /beta/roses.");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses now has a different URL: /beta/roses.");
     expect(writes(fake)).toEqual([]);
     await askFor(dialog);
     await askedNote();
@@ -928,8 +928,8 @@ describe("what goes out is what was shown", () => {
     edit();
     refused[MINE] = problem(404, "not_found", "entry", `There is no entry '${MINE}'.`, "Check the id.");
     await press(dialog, "Publish 2 pages");
-    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses changed after you ticked it");
-    expect(within(row(dialog, MINE)).getByTestId("publish-gone").textContent).toBe("It isn't there any more. Someone may have deleted it.Untick it to publish the rest.");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Pruning roses changed after you selected it");
+    expect(within(row(dialog, MINE)).getByTestId("publish-gone").textContent).toBe("No longer exists — it may have been deleted.Uncheck to publish the rest.");
     expect(dialog.textContent).not.toContain(MINE);
     expect(dialog.textContent).not.toContain("Untitled");
   });
@@ -944,8 +944,8 @@ describe("what goes out is what was shown", () => {
     await press(dialog, "Publish 2 pages");
     await within(dialog).findByTestId("publish-changed");
     expect(within(row(dialog, MINE)).getByTestId("publish-nothing")).toBeTruthy();
-    await press(dialog, "Publish this page");
-    expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
+    await press(dialog, "Publish page");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published page.");
   });
 
   it("names only the new page whose draft went into a request, and links that", async () => {
@@ -961,14 +961,14 @@ describe("what goes out is what was shown", () => {
     refused[MINE] = problem(422, "validation", "requiredMissing", "'heading' is required to publish in 'en'.", "Set the fields.", { errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish in 'en'", entry: MINE, locale: "en" }] });
     drafts[MINE] = [{ changeset: null, locale: "en", revision: 4, changedFields: [], conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }, { changeset: { id: CS, title: "Frost", state: "open" }, locale: "en", revision: 5, changedFields: ["heading"], conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" }];
     await press(dialog, "Publish 2 pages");
-    expect((await within(dialog).findByTestId("publish-changed")).textContent).toMatch(/^Pruning roses changed after you ticked it/);
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toMatch(/^Pruning roses changed after you selected it/);
     const away = within(row(dialog, MINE)).getByTestId("publish-away");
-    expect(away.textContent).toContain("Its edits aren't in the draft any more. They are in Frost.");
+    expect(away.textContent).toContain("Edits are no longer in the draft — they're in Frost.");
     expect(within(away).getByRole("link", { name: "Frost" }).getAttribute("href")).toContain(`/changesets/${CS}`);
     expect(within(dialog).queryByTestId("publish-problems")).toBeNull();
     fireEvent.click(await box(dialog, "Pruning roses"));
-    await press(dialog, "Publish this page");
-    expect((await screen.findByTestId("toast")).textContent).toContain("The page is published.");
+    await press(dialog, "Publish page");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published page.");
   });
 });
 
@@ -981,7 +981,7 @@ describe("text that isn't saved", () => {
     fireEvent.change(heading, { target: { value: "Typed" } });
     fireEvent.click(await screen.findByTestId("editor-publish"));
     const dialog = await screen.findByTestId("publish-entry");
-    expect((await within(dialog).findByTestId("publish-unsaved")).textContent).toContain("Something you typed here isn't saved");
+    expect((await within(dialog).findByTestId("publish-unsaved")).textContent).toContain("You have unsaved changes, so nothing was published.");
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
     expect(published(fake, HERE, true)).toHaveLength(0);
     expect(await axeViolations()).toEqual([]);
@@ -995,7 +995,7 @@ describe("text that isn't saved", () => {
     broken = false;
     fireEvent.click(await box(dialog, "Pruning roses"));
     fireEvent.click(await box(dialog, "Typed"));
-    await press(dialog, "Publish this page");
+    await press(dialog, "Publish page");
     await screen.findByTestId("toast");
   });
 });
@@ -1038,14 +1038,14 @@ describe("an entry that needs another", () => {
     const fake = host({ refused: { [HERE]: needing(code, AUTHOR) } });
     const dialog = await open(fake);
     const notice = await within(dialog).findByTestId("publish-needs");
-    await waitFor(() => expect(notice.textContent).toContain("Needs the author Ingrid Berg, which isn't on the site in English yet. It has unpublished edits that can go out with this."));
+    await waitFor(() => expect(notice.textContent).toContain("Requires author Ingrid Berg, which isn't published in English yet. Has unpublished edits that can be published together."));
     await stoppedRow(dialog, HERE, "Planning a spring garden");
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(notice).getByRole("button", { name: "Tick both" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Select both" }));
     await ready(dialog, AUTHOR);
     await ready(dialog, HERE);
     await press(dialog, "Publish 2 entries");
-    expect((await screen.findByTestId("toast")).textContent).toContain("2 entries are published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published 2 entries.");
     expect(writes(fake).map((c) => c.body)).toEqual([{ with: [AUTHOR] }]);
   });
 
@@ -1054,19 +1054,19 @@ describe("an entry that needs another", () => {
     const dialog = await open(fake);
     fireEvent.click(await within(row(dialog, HERE)).findByTestId("publish-tick-with"));
     const next = await within(await waitFor(() => row(dialog, MINE))).findByTestId("publish-needs");
-    await waitFor(() => expect(next.textContent).toContain("Needs the article Seeds to sow in March"));
+    await waitFor(() => expect(next.textContent).toContain("Requires article Seeds to sow in March"));
     // The first is met now, and says no more.
     expect(within(row(dialog, HERE)).queryByTestId("publish-needs")).toBeNull();
     fireEvent.click(within(next).getByTestId("publish-tick-with"));
     await press(dialog, "Publish 3 pages");
-    expect((await screen.findByTestId("toast")).textContent).toContain("3 pages are published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published 3 pages.");
   });
 
   it("says in the language what a parent without it lacks, and offers nothing that can't work", async () => {
     const fake = host({ refused: { [HERE]: needing("parentNotLive", MINE, "nb") }, same: [MINE] });
     const dialog = await open(fake);
     const notice = await within(dialog).findByTestId("publish-needs");
-    await waitFor(() => expect(notice.textContent).toContain("Needs the article Pruning roses, which isn't on the site in Norwegian Bokmål yet. It has no unpublished edits that would put it there."));
+    await waitFor(() => expect(notice.textContent).toContain("Requires article Pruning roses, which isn't published in Norwegian Bokmål yet. No unpublished edits would make it live."));
     expect(within(notice).queryByRole("button")).toBeNull();
     // Ticking it by hand says the same.
     fireEvent.click(await box(dialog, "Pruning roses"));
@@ -1079,7 +1079,7 @@ describe("an entry that needs another", () => {
     const fake = host({ rows: rows.map((r) => (r.id === MINE ? { ...r, movedAway: true } : r)), refused: { [HERE]: needing("parentNotLive", MINE) }, same: [MINE], drafts: { [MINE]: [inChangeset("en")] } });
     const dialog = await open(fake);
     const notice = await within(dialog).findByTestId("publish-needs");
-    await waitFor(() => expect(notice.textContent).toContain("What would put it there is in the request Spring launch, so publish that first."));
+    await waitFor(() => expect(notice.textContent).toContain("Required changes are in request Spring launch — publish that first."));
     expect(within(notice).getByRole("link", { name: "Spring launch" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(within(notice).queryByRole("button")).toBeNull();
   });
@@ -1096,7 +1096,7 @@ describe("an entry that needs another", () => {
     });
     const dialog = await open(fake);
     const notice = await within(dialog).findByTestId("publish-needs");
-    await waitFor(() => expect(notice.textContent).toContain("Pruning roses, which isn't on the site in English yet. What would put it there is in the request Spring launch, so publish that first."));
+    await waitFor(() => expect(notice.textContent).toContain("Pruning roses, which isn't published in English yet. Required changes are in request Spring launch — publish that first."));
     expect(within(notice).getByRole("link", { name: "Pruning roses" }).getAttribute("href")).toContain(`changeset=${CS}`);
     expect(within(notice).queryByRole("button")).toBeNull();
   });
@@ -1104,7 +1104,7 @@ describe("an entry that needs another", () => {
   it("says why the other can't go out either", async () => {
     const dialog = await open(host({ refused: { [HERE]: needing("parentNotLive", MINE), [MINE]: refusal(MINE) } }));
     const notice = await within(row(dialog, HERE)).findByTestId("publish-needs");
-    await waitFor(() => expect(notice.textContent).toContain("It has unpublished edits, but they can't go out: The heading is required."));
+    await waitFor(() => expect(notice.textContent).toContain("Has unpublished edits that can't be published: The heading is required."));
     expect(within(notice).queryByRole("button")).toBeNull();
   });
 
@@ -1148,12 +1148,12 @@ describe("a missing language on a target", () => {
     });
     const dialog = await open(fake);
     const add = await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" });
-    expect(within(dialog).getByText("Ingrid Berg has no text in Norwegian Bokmål yet.")).toBeTruthy();
+    expect(within(dialog).getByText("Ingrid Berg doesn't have content in Norwegian Bokmål yet.")).toBeTruthy();
     expect(within(dialog).getByText("Add the language, then publish.")).toBeTruthy();
     fireEvent.click(add);
     const notice = await within(dialog).findByTestId(`language-added-${AUTHOR}-nb`);
     await waitFor(() => expect(row(dialog, HERE).dataset["state"]).toBe("ready"));
-    await waitFor(() => expect(within(dialog).queryByText("Ingrid Berg has no text in Norwegian Bokmål yet.")).toBeNull());
+    await waitFor(() => expect(within(dialog).queryByText("Ingrid Berg doesn't have content in Norwegian Bokmål yet.")).toBeNull());
     expect(within(dialog).getByTestId(`language-added-${AUTHOR}-nb`)).toBe(notice);
     const openButton = within(notice).getByRole("button", { name: "Open Ingrid Berg in Norwegian Bokmål" });
     await waitFor(() => expect(document.activeElement).toBe(openButton));
@@ -1181,7 +1181,7 @@ describe("a missing language on a target", () => {
     const dialog = await open(fake);
     fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
     await within(dialog).findByTestId(`language-added-${AUTHOR}-nb`);
-    expect(await within(dialog).findByText("“Heading” must be filled in before this can be published.")).toBeTruthy();
+    expect(await within(dialog).findByText("“Heading” is required before publishing.")).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" })).toBeNull();
     expect(within(dialog).getByTestId(`language-added-${AUTHOR}-nb`)).toBeTruthy();
   });
@@ -1208,7 +1208,7 @@ describe("links and answers", () => {
     const failed = await within(dialog).findByTestId("publish-check-failed");
     expect((await box(dialog, "Planning a spring garden")).checked).toBe(true);
     fireEvent.click(within(failed).getByRole("button", { name: "Try again" }));
-    await press(dialog, "Publish this page");
+    await press(dialog, "Publish page");
     await screen.findByTestId("toast");
   });
 
@@ -1230,8 +1230,8 @@ describe("links and answers", () => {
     const dialog = await open(host({ bare: { [HERE]: [MINE] }, ...(asks ? { refused: { [HERE]: denied } } : {}) }));
     const note = await within(dialog).findByTestId("without-text");
     await waitFor(() => expect(note.textContent).toContain("Pruning roses in Planning a spring garden"));
-    expect(note.textContent).toContain("This doesn't stop you.");
-    expect((await button(dialog, asks ? "Ask for approval" : "Publish this page")).hasAttribute("disabled")).toBe(false);
+    expect(note.textContent).toContain("won't block publishing");
+    expect((await button(dialog, asks ? "Request approval" : "Publish page")).hasAttribute("disabled")).toBe(false);
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -1254,16 +1254,16 @@ describe("links and answers", () => {
     const note = await within(dialog).findByTestId("without-text");
     await waitFor(() => expect(note.textContent).toContain("ridge.jpg in Planning a spring garden"));
     expect(row(dialog, PICTURE)).toBeTruthy();
-    expect((await button(dialog, "Ask for approval")).hasAttribute("disabled")).toBe(false);
+    expect((await button(dialog, "Request approval")).hasAttribute("disabled")).toBe(false);
   });
 
   it("a refusal about none of the entries stands above them", async () => {
     const fake = host({ first: (call) => (isDry(call) && pathOf(call) === `/entries/${HERE}/publish` ? problem(422, "validation", "breaksScheduled", "The changeset 'Launch' (0195f3b0-0000-7000-8000-0000000000c9), scheduled for 2026-12-08 08:00 UTC, would fail.", "Unschedule it first.", { changeset: { id: "0195f3b0-0000-7000-8000-0000000000c9", title: "Launch", publishAt: "2026-12-08T08:00:00Z" }, cause: { code: "validation", reason: "requiredMissing" }, errors: [{ pointer: "/scheduled/0195f3b0-0000-7000-8000-0000000000c9", code: "requiredMissing", message: "'heading' is required to publish" }, { pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish.", entry: MINE }] }) : undefined) });
     const dialog = await open(fake);
-    expect(await within(dialog).findByText(/^Launch is scheduled for .*2026.*After this change it couldn't be published\.$/)).toBeTruthy();
+    expect(await within(dialog).findByText(/^Launch is scheduled for .*2026.*and couldn't be published after this change\.$/)).toBeTruthy();
     expect(within(dialog).getByTestId("broken-request").getAttribute("href")).toContain("/changesets/0195f3b0-0000-7000-8000-0000000000c9");
     // What is wrong in it, by title and field, without the core's sentence with its ids and UTC time. The dialog names the reader's own time zone, which may be UTC.
-    await waitFor(() => expect(within(dialog).getByTestId("publish-problems").textContent).toBe("Pruning roses · Heading“Heading” must be filled in before this can be published."));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-problems").textContent).toBe("Pruning roses · Heading“Heading” is required before publishing."));
     expect(dialog.textContent).not.toMatch(/08:00 UTC, would fail|0195f3b0/);
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
   });
@@ -1285,10 +1285,10 @@ describe("links and answers", () => {
     await ready(dialog, HERE);
     fireEvent.click(within(dialog).getByTestId("publish-schedule"));
     fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
-    expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("so it may have gone through");
+    expect((await within(dialog).findByTestId("publish-request-made")).textContent).toContain("The final step timed out");
     down = false;
     fireEvent.click(await button(dialog, "Close"));
-    expect((await screen.findByTestId("toast")).textContent).toContain("goes live");
+    expect((await screen.findByTestId("toast")).textContent).toContain("scheduled for");
   });
 
   it("refuses a time that has passed before anything moves", async () => {
@@ -1297,7 +1297,7 @@ describe("links and answers", () => {
     await ready(dialog, HERE);
     fireEvent.click(within(dialog).getByTestId("publish-schedule"));
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2020-03-02" } });
-    expect((await within(dialog).findByTestId("publish-schedule-passed")).textContent).toContain("That time has passed. Pick a later one.");
+    expect((await within(dialog).findByTestId("publish-schedule-passed")).textContent).toContain("That time is in the past. Choose a future time.");
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-schedule-confirm").disabled).toBe(true);
     expect(writes(fake)).toEqual([]);
   });
@@ -1320,9 +1320,9 @@ describe("languages missing in several places", () => {
     await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Pruning roses" });
     fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
     await within(dialog).findByTestId(`language-added-${AUTHOR}-nb`);
-    await waitFor(() => expect(within(dialog).queryByText(/Ingrid Berg has no text/)).toBeNull());
+    await waitFor(() => expect(within(dialog).queryByText(/Ingrid Berg doesn't have content/)).toBeNull());
     await new Promise((r) => setTimeout(r, 100));
-    expect(within(dialog).getByText(/Pruning roses has no text/)).toBeTruthy();
+    expect(within(dialog).getByText(/Pruning roses doesn't have content/)).toBeTruthy();
     expect(within(dialog).queryByRole("button", { name: "Add Norwegian Bokmål to Pruning roses" })).not.toBeNull();
   });
   it("keeps the button of the second language after the first was added", async () => {
@@ -1355,7 +1355,7 @@ describe("languages missing in several places", () => {
     } });
     const dialog = await open(fake);
     const left = await within(dialog).findByTestId("publish-language-left-out-nb");
-    expect(left.textContent).toBe("It uses an entry that has no text in this language yet.");
+    expect(left.textContent).toBe("This references an entry that doesn't have content in this language yet.");
     fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
     await waitFor(() => expect(within(dialog).queryByTestId("publish-language-left-out-nb")).toBeNull());
     expect(within(within(dialog).getByTestId("publish-language-nb")).getByRole<HTMLInputElement>("checkbox").disabled).toBe(false);

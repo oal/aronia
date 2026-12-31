@@ -25,7 +25,7 @@ describe("a long section", () => {
   it("lists the pages right under the page, to search and filter, in the address", async () => {
     const h = fakeHost(bigSiteHost());
     const { router } = renderAt(`/admin/content?under=${under}&status=changed`, h);
-    expect(await screen.findByRole("heading", { level: 1, name: "Pages in Reading lists" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 1, name: "Pages under Reading lists" })).toBeTruthy();
     const table = await screen.findByTestId("section-list");
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     expect(within(table).getByRole("link", { name: "Reading list 45" })).toBeTruthy();
@@ -34,12 +34,12 @@ describe("a long section", () => {
     expect(screen.queryByRole("radio", { name: "Deleted" })).toBeNull();
     expect(await axeViolations()).toEqual([]);
 
-    fireEvent.click(screen.getByRole("radio", { name: "Everything" }));
+    fireEvent.click(screen.getByRole("radio", { name: "All" }));
     await waitFor(() => expect(within(screen.getByTestId("section-list")).getAllByRole("row")).toHaveLength(51));
-    expect(screen.getByTestId("list-count").textContent).toBe("The first 50 in the list");
+    expect(screen.getByTestId("list-count").textContent).toBe("First 50 items");
     fireEvent.change(screen.getByTestId("list-search"), { target: { value: "list 120" } });
     await waitFor(() => expect(router.state.location.search).toEqual({ under, q: "list 120" }));
-    await waitFor(() => expect(screen.getByTestId("list-count").textContent).toBe("11 in the list"));
+    await waitFor(() => expect(screen.getByTestId("list-count").textContent).toBe("11 items"));
     // Reading the tree's level of 2,140 pages is not what the list costs.
     expect(finds(h.calls).every((f) => f["limit"] === "50")).toBe(true);
   });
@@ -55,9 +55,9 @@ describe("a long section", () => {
     });
     renderAt(`/admin/content?under=${under}`, h);
     const [, first, second, third] = within(await screen.findByTestId("section-list")).getAllByRole("row");
-    expect(first!.textContent).toMatch(/Taken off the site .*2031/);
-    expect(second!.textContent).toMatch(/Still on the site after .*2031/);
-    expect(third!.textContent).not.toMatch(/the site (after|\w+day|\d)/);
+    expect(first!.textContent).toMatch(/Unpublishes .*2031/);
+    expect(second!.textContent).toMatch(/Still live after .*2031/);
+    expect(third!.textContent).not.toMatch(/Unpublishes|Still live after/);
   });
 
   it("asks in the changeset the tab works in", async () => {
@@ -70,14 +70,14 @@ describe("a long section", () => {
 
   it("goes to the pages' order and back, with the focus on each one's heading", async () => {
     const { router } = renderAt(`/admin/content?under=${under}&q=list&sort=title`, fakeHost(bigSiteHost()));
-    fireEvent.click(await screen.findByRole("link", { name: "Change the order" }));
+    fireEvent.click(await screen.findByRole("link", { name: "Reorder" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ under, order: true, q: "list", sort: "title" }));
     await waitFor(() => expect(screen.queryByTestId("list-panel")).toBeNull());
-    expect(document.activeElement?.textContent).toBe("Pages in Reading lists");
-    fireEvent.click(screen.getByRole("link", { name: "Back to the list" }));
+    expect(document.activeElement?.textContent).toBe("Pages under Reading lists");
+    fireEvent.click(screen.getByRole("link", { name: "Back to list" }));
     await screen.findByTestId("section-list");
     expect(router.state.location.search).toEqual({ under, q: "list", sort: "title" });
-    expect(document.activeElement?.textContent).toBe("Pages in Reading lists");
+    expect(document.activeElement?.textContent).toBe("Pages under Reading lists");
     await act(() => router.history.back());
     await waitFor(() => expect(screen.queryByTestId("section-list")).toBeNull());
   });
@@ -86,7 +86,7 @@ describe("a long section", () => {
     renderAt("/admin/content?under=0195f3b0-0000-7000-8000-00000000dead", fakeHost(bigSiteHost()));
     await screen.findByRole("heading", { level: 1 });
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
-    expect(screen.queryByRole("link", { name: "Change the order" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Reorder" })).toBeNull();
     expect(screen.queryByRole("button", { name: "New page" })).toBeNull();
   });
 

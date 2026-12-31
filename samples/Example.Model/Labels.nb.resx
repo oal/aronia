@@ -302,6 +302,9 @@
   <data name="image.alt" xml:space="preserve">
     <value>Alternativ tekst</value>
   </data>
+  <data name="image.decorative" xml:space="preserve">
+    <value>Dekorativt bilde</value>
+  </data>
   <data name="image.caption" xml:space="preserve">
     <value>Bildetekst</value>
   </data>

@@ -13,7 +13,7 @@ export interface ImageProps extends Omit<ImgHTMLAttributes<HTMLImageElement>, "s
   widths?: readonly number[];
   /** The formats, best first; the last is the `<img>` fallback. Default AVIF, WebP, then JPEG (those of a preset's own formats with one). */
   formats?: readonly ImageFormat[];
-  /** Alternative text. Default the asset's (localized) `alt`, or empty (decorative) when it has none. */
+  /** Alternative text. Default the asset's (localized) `alt`, or empty when it has none or is marked decorative. */
   alt?: string;
   /** Load eagerly with high priority (the largest image above the fold). */
   priority?: boolean;

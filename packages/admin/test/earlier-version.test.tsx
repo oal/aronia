@@ -206,14 +206,14 @@ describe("an earlier version on the stage", () => {
     expect(cms.tokens().at(-1)).toMatchObject({ published: true });
     fireEvent.click(screen.getAllByTestId("history-pick")[0]!);
     expect(await screen.findByTestId("version-text")).toBeTruthy();
-    expect(screen.getByTestId("version-note").textContent).toContain("A saved version has no page to show");
+    expect(screen.getByTestId("version-note").textContent).toContain("Saved versions don't have a page preview");
   });
 
   it("loads no second frame for an older overlay, which would show the wrong page", async () => {
     const cms = new Cms();
     await open(cms, "", ["fields"]);
     const stage = await pick(2);
-    await waitFor(() => expect(screen.getByTestId("version-note").textContent).toContain("too old to show two versions"));
+    await waitFor(() => expect(screen.getByTestId("version-note").textContent).toContain("too old to compare versions"));
     expect(within(stage).queryByTestId("preview-frame")).toBeNull();
   });
 
@@ -244,10 +244,10 @@ describe("an earlier version on the stage", () => {
     const cms = new Cms();
     await open(cms);
     await pick(2);
-    fireEvent.click(await screen.findByRole("button", { name: "Bring back Summary" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Summary" }));
     await waitFor(() => expect(cms.fields).toMatchObject({ heading: "New heading", summary: "Old summary" }));
     expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: ["summary"], dry: false, base: 3 }]);
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Bring back Summary" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Restore Summary" })).toBeNull());
     expect(screen.getByTestId("version-stage")).toBeTruthy();
     fireEvent.click(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(cms.fields["summary"]).toBe("New summary"));
@@ -269,10 +269,10 @@ describe("an earlier version on the stage", () => {
     const cms = new Cms();
     const dialog = await choosing(cms);
     expect(screen.getAllByTestId("history-pick")[2]!.textContent).toContain("Changed Heading, Summary, and Place");
-    expect(within(screen.getByTestId("history-differs")).getByRole("button", { name: /^Place/ }).textContent).toContain("Shared by all languages");
-    expect(within(dialog).getByRole("checkbox", { name: "The English text" })).toHaveProperty("checked", true);
+    expect(within(screen.getByTestId("history-differs")).getByRole("button", { name: /^Place/ }).textContent).toContain("Shared across languages");
+    expect(within(dialog).getByRole("checkbox", { name: "English content" })).toHaveProperty("checked", true);
     expect(within(dialog).getByRole("checkbox", { name: "Shared fields" })).toHaveProperty("checked", true);
-    expect(dialog.textContent).toContain("this also changes Norwegian Bokmål");
+    expect(dialog.textContent).toContain("this also affects Norwegian Bokmål");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("bring-back-confirm"));
     await waitFor(() => expect(cms.fields).toEqual({ ...OLD, place: "The old barn" }));
@@ -289,7 +289,7 @@ describe("an earlier version on the stage", () => {
     await pick(2);
     const back = await screen.findByTestId<HTMLButtonElement>("version-bring-back");
     await waitFor(() => expect(back.disabled).toBe(false));
-    expect(screen.getByTestId("version-note").textContent).toContain("What the shared fields were then isn't kept, so only the text is shown and brought back.");
+    expect(screen.getByTestId("version-note").textContent).toContain("Shared field values weren't recorded for this version, so only localized text can be restored.");
     fireEvent.click(back);
     await waitFor(() => expect(cms.fields).toEqual({ ...OLD, place: "The new hall" }));
     expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: null, dry: false, base: 3, versions: ["v-2"] }]);
@@ -301,14 +301,14 @@ describe("an earlier version on the stage", () => {
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Shared fields" }));
     fireEvent.click(within(dialog).getByTestId("bring-back-confirm"));
     await waitFor(() => expect(cms.fields).toEqual({ ...OLD, place: "The new hall" }));
-    expect((await screen.findByTestId("toast")).textContent).toContain("The English text from");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Restored English content from");
   });
 
   it("brings back a shared field by its own part's version", async () => {
     const cms = new Cms();
     await choosing(cms);
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Bring back Place" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Restore Place" }));
     await waitFor(() => expect(cms.fields["place"]).toBe("The old barn"));
     expect(cms.restores.filter((r) => !r.dry)).toEqual([{ fields: ["place"], dry: false, base: 3, versions: ["s-2"] }]);
     expect(cms.fields["heading"]).toBe("New heading");
@@ -419,17 +419,17 @@ describe("two texts to decide between", () => {
     const cms = new Cms();
     cms.markers = [marker("summary", "Kari's summary", "New summary"), marker("heading", "Kari's heading", "New heading")];
     const { say, sent } = await open(cms);
-    fireEvent.click(await screen.findByRole("button", { name: "2 to decide" }));
+    fireEvent.click(await screen.findByRole("button", { name: "2 to resolve" }));
     await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "heading", locale: "en" } }));
     say({ type: "aronia:region", path: "heading", rect });
     const surface = await screen.findByTestId("field-surface");
-    expect(await within(surface).findByText("Kari Nordmann published another version of this")).toBeTruthy();
+    expect(await within(surface).findByText("Kari Nordmann published a newer version")).toBeTruthy();
     expect(within(surface).getByText("Kari's heading")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(surface).getByRole("button", { name: "Take theirs" }));
+    fireEvent.click(within(surface).getByRole("button", { name: "Use published" }));
     await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "summary" } }));
     say({ type: "aronia:region", path: "summary", rect });
-    expect(screen.getByRole("button", { name: "1 to decide" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1 to resolve" })).toBeTruthy();
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Summary" })).getByRole("button", { name: "Keep mine" }));
     await waitFor(() => expect(screen.queryByTestId("editor-decide")).toBeNull());
     expect(screen.getByRole("dialog", { name: "Summary" })).toBeTruthy();
@@ -467,7 +467,7 @@ describe("two texts to decide between", () => {
     cms.late = true;
     fireEvent.change(screen.getByRole("textbox", { name: /^Heading/ }), { target: { value: "My heading" } });
     fireEvent.change(screen.getByRole("textbox", { name: /^Summary/ }), { target: { value: "My summary" } });
-    await screen.findByRole("button", { name: "2 to decide" }, { timeout: 4000 });
+    await screen.findByRole("button", { name: "2 to resolve" }, { timeout: 4000 });
     return { cms, ...site };
   }
   const drawerField = (name: RegExp) => within(screen.getByTestId("editor-drawer")).getByRole<HTMLInputElement>("textbox", { name });
@@ -475,7 +475,7 @@ describe("two texts to decide between", () => {
   it("never takes a key for a decision over the page: the field stays, nothing is saved, and Done with a third text is one", async () => {
     const { cms, say, sent } = await conflicted();
     fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
-    fireEvent.click(screen.getByRole("button", { name: "2 to decide" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 to resolve" }));
     await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "heading" } }));
     say({ type: "aronia:region", path: "heading", rect });
     const surface = await screen.findByRole("dialog", { name: "Heading" });
@@ -491,27 +491,27 @@ describe("two texts to decide between", () => {
     // Both texts are still there to choose between, and theirs is still the one saved.
     expect(within(surface).getByText("My heading")).toBeTruthy();
     expect(within(surface).getByText("Kari's heading")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "2 to decide" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "2 to resolve" })).toBeTruthy();
     expect(cms.fields["heading"]).toBe("Kari's heading");
     expect(await axeViolations()).toEqual([]);
     fireEvent.change(input, { target: { value: "A third heading" } });
     fireEvent.click(within(surface).getByRole("button", { name: "Done" }));
     await waitFor(() => expect(cms.fields).toMatchObject({ heading: "A third heading", summary: "Kari's summary" }));
     await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "summary" } }));
-    expect(screen.getByRole("button", { name: "1 to decide" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "1 to resolve" })).toBeTruthy();
   });
 
   it("never takes a key for a decision in the drawer either, where a button keeps the third text", async () => {
     const { cms } = await conflicted();
-    fireEvent.click(screen.getByRole("button", { name: "2 to decide" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 to resolve" }));
     const heading = drawerField(/^Heading/);
     await waitFor(() => expect(document.activeElement).toBe(heading));
     fireEvent.change(heading, { target: { value: "K" } });
     await act(() => new Promise((resolve) => setTimeout(resolve, 1200)));
     expect(document.activeElement).toBe(heading);
-    expect(screen.getByRole("button", { name: "2 to decide" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "2 to resolve" })).toBeTruthy();
     expect(cms.fields["heading"]).toBe("Kari's heading");
-    fireEvent.click(screen.getByRole("button", { name: "Keep the field as it is now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep current value" }));
     await waitFor(() => expect(document.activeElement).toBe(drawerField(/^Summary/)));
     await waitFor(() => expect(cms.fields["heading"]).toBe("K"), { timeout: 4000 });
   });
@@ -521,7 +521,7 @@ describe("two texts to decide between", () => {
     cms.markers = [marker("heading", "Kari's heading", "New heading"), marker("summary", "Kari's summary", "New summary")];
     const { say, sent } = await open(cms, "&mode=edit");
     const lead = async () => {
-      fireEvent.click(await screen.findByRole("button", { name: "2 to decide" }));
+      fireEvent.click(await screen.findByRole("button", { name: "2 to resolve" }));
       await waitFor(() => expect(sent("aronia:opened").at(-1)).toMatchObject({ ref: { path: "heading" } }));
       say({ type: "aronia:region", path: "heading", rect });
       return screen.findByRole("dialog", { name: "Heading" });

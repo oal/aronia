@@ -327,7 +327,7 @@ describe("picking an entry whose pages aren't known yet (#458)", () => {
   const reveals = (iframe: HTMLIFrameElement) => sent(iframe, "aronia:scrollTo").filter((m) => "entry" in m).map((m) => m["entry"]);
   const frameNow = (side: "before" | "after") => within(screen.getByTestId(`compare-frame-${side}`)).queryByTestId("preview-frame");
   const pathOfFrame = async (side: "before" | "after") => new URL((await frameOf(side)).src).searchParams.get("path");
-  const loading = () => within(screen.getByTestId("compare-rail")).queryByText("Finding its page…");
+  const loading = () => within(screen.getByTestId("compare-rail")).queryByText("Finding page…");
   const chosen = () => screen.getByTestId("compare-rail").querySelector<HTMLElement>('[data-selected="true"]')!;
   const search = (router: ReturnType<typeof memoryRouter>) => router.state.location.search as { entry?: string; path?: string };
   async function pick(title: string) {

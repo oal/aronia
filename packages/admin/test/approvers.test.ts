@@ -16,7 +16,7 @@ describe("who can approve", () => {
     ["one without a name, and the person", of([], 1, true), "1 other person or you can approve this.", "1 annen person eller du kan godkjenne dette."],
     ["people without a name, and the person", of([], 2, true), "2 other people or you can approve this.", "2 andre eller du kan godkjenne dette."],
     ["only the person", of([], 0, true), "Only you can approve this.", "Bare du kan godkjenne dette."],
-    ["nobody", of([]), "Nobody can approve this yet. Ask an administrator to give someone the right to.", "Ingen kan godkjenne dette ennå. Be en administrator gi noen rett til det."],
+    ["nobody", of([]), "No one has permission to approve this yet. Ask an administrator to grant approval access.", "Ingen har tillatelse til å godkjenne dette ennå. Be en administrator gi godkjenningstilgang."],
   ])("%s", (_, approvers, en, nb) => {
     expect(approversText(approvers, createI18n("en"))).toBe(en);
     expect(approversText(approvers, createI18n("nb"))).toBe(nb);

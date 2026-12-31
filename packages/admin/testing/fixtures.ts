@@ -92,7 +92,7 @@ export const manifest: Json = {
     { key: "tag", kind: "entry", name: "Tag", label: "Tag", localized: true, titleField: "label", fields: [{ key: "label", kind: "text", label: "Label", required: true, localized: true }] },
     { key: "siteSettings", kind: "entry", name: "Site settings", label: "Site settings", singleton: true, fields: [{ key: "name", kind: "text", label: "Name" }] },
     { key: "menu", kind: "entry", name: "Menu", label: "Menu", singleton: true, singletonKey: "key", localized: true, titleField: "key", fields: [{ key: "key", kind: "text", label: "Key", required: true, localized: true }] },
-    { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }] },
+    { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text" }, { key: "decorative", kind: "boolean", label: "Decorative" }] },
     { key: "hero", kind: "component", name: "Hero", label: "Hero", fields: [] },
     { key: "quote", kind: "component", name: "Quote", label: "Quote", titleField: "text", fields: [{ key: "text", kind: "text", label: "Quotation", multiLine: true }, { key: "by", kind: "text", label: "Said by", nullable: true }] },
   ],
@@ -129,6 +129,7 @@ export const manifest: Json = {
       "eventPage.speaker": "Foredragsholder",
       "eventPage.seats": "Plasser",
       "eventPage.signUp": "Påmeldingslenke",
+      "image.decorative": "Dekorativt bilde",
       "group:When and where": "Tid og sted",
       "group:Sign-up": "Påmelding",
     },
@@ -1563,12 +1564,12 @@ export const assetManifest: Json = {
   ...(manifest as { [key: string]: Json }),
   types: [
     ...((manifest as { types: Json[] }).types.filter((t) => (t as { key: string }).key !== "image")),
-    { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text", nullable: true }, { key: "blob", kind: "blob", required: true }] },
+    { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text", nullable: true }, { key: "decorative", kind: "boolean", label: "Decorative" }, { key: "blob", kind: "blob", required: true }] },
     { key: "video", kind: "asset", name: "Video", label: "Video", assetKind: "video", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
     { key: "audio", kind: "asset", name: "Audio", label: "Audio", assetKind: "audio", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
     { key: "document", kind: "asset", name: "Document", label: "Document", assetKind: "file", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
   ],
-  labels: { nb: { ...((manifest as { labels: { nb: { [key: string]: Json } } }).labels.nb), document: "Dokument", video: "Video", audio: "Lyd", "image.alt": "Alternativ tekst" } },
+  labels: { nb: { ...((manifest as { labels: { nb: { [key: string]: Json } } }).labels.nb), document: "Dokument", video: "Video", audio: "Lyd", "image.alt": "Alternativ tekst", "image.decorative": "Dekorativt bilde" } },
 };
 
 export interface AssetOptions {
@@ -1631,7 +1632,7 @@ export function assetHost(options: AssetOptions = {}): Handler {
         type: "image",
         locale: null,
         sys: { site: null, version: null, revision: 3, status: "published", title: "Snow on a mountain ridge under moving clouds", url: null, locales: [], createdAt: ago(60 * 24 * 40), updatedAt: ago(12), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 40), parent: null, leases: [] },
-        fields: { alt: "Snow on a mountain ridge under moving clouds", blob: assetFile("a1".repeat(32), "lake.jpg", "image/jpeg", { focalPoint: { x: 0.5, y: 0.55 }, width: 1400, height: 934, size: 81_711 }) },
+        fields: { alt: "Snow on a mountain ridge under moving clouds", decorative: false, blob: assetFile("a1".repeat(32), "lake.jpg", "image/jpeg", { focalPoint: { x: 0.5, y: 0.55 }, width: 1400, height: 934, size: 81_711 }) },
       });
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
     if (path === `${BASE}/entries/${assetIds.blossom}/leases`) return ok({ entry: assetIds.blossom, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 });

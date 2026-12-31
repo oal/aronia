@@ -21,7 +21,7 @@ describe("a request with a page the person can't read", () => {
     renderAt(path, fake, { previewUrl: PREVIEW });
     await waitFor(() => expect(screen.getAllByTestId("compare-entry")).toHaveLength(3));
     await waitFor(() => expect(screen.getAllByTestId("compare-entry").at(-1)).toBe(row(ids.board)));
-    expect(within(row(ids.board)).getByTestId("compare-entry-pick").textContent).toContain("A page you can't see");
+    expect(within(row(ids.board)).getByTestId("compare-entry-pick").textContent).toContain("Hidden page");
     expect(within(row(ids.board)).queryByRole("checkbox")).toBeNull();
     expect(within(row(ids.gardenTalk)).getByRole("checkbox")).toBeTruthy();
     // Two to look through, not three.
@@ -29,7 +29,7 @@ describe("a request with a page the person can't read", () => {
     expect(screen.queryByText("Untitled")).toBeNull();
     // In the bar and, with why, in the panel.
     expect(screen.getByTestId("review-says").textContent).toBe("Kari Nilsen or Nora Berg can approve this.");
-    expect(screen.getByTestId("review-panel").textContent).toContain("You can't see everything in this request, so you can't approve it or send it back.");
+    expect(screen.getByTestId("review-panel").textContent).toContain("You don't have access to all entries in this request, so you can't approve or send it back.");
     for (const id of ["compare-approve", "compare-reject", "manage-publish"]) expect(screen.queryByTestId(id)).toBeNull();
     expect(await axeViolations()).toEqual([]);
   });
@@ -37,7 +37,7 @@ describe("a request with a page the person can't read", () => {
   it("says why nothing of it shows, asks for nothing about it, and offers no way into it", async () => {
     const fake = fakeHost(compareHost(changesets.newsletter, { unreadable: true }));
     renderAt(`${path}?entry=${ids.board}`, fake, { previewUrl: PREVIEW });
-    expect((await screen.findAllByTestId("review-unreadable"))[0]!.textContent).toBe("This is on a site you don't have access to, so you can't see what changes here.");
+    expect((await screen.findAllByTestId("review-unreadable"))[0]!.textContent).toBe("This belongs to a site you don't have access to, so its changes are hidden.");
     expect(screen.queryByText(/No field changes/)).toBeNull();
     expect(screen.queryByTestId("review-edit")).toBeNull();
     expect(screen.queryByTestId("review-remove")).toBeNull();
@@ -59,8 +59,8 @@ describe("a request with a page the person can't read", () => {
   });
 
   it.each([
-    ["en-GB", "Somebody who sees all of it must ask for approval", "You can't see everything in this request, so you can't ask for approval of it. Somebody who sees all of it must ask."],
-    ["nb-NO", "Noen som ser alt, må be om godkjenning", "Du kan ikke se alt i denne forespørselen, så du kan ikke be om godkjenning av den. Noen som ser alt, må be om det."],
+    ["en-GB", "Someone with full access must request approval", "You don't have access to all entries in this request. Someone with access to all of them must request approval."],
+    ["nb-NO", "Noen med full tilgang må be om godkjenning", "Du har ikke tilgang til alt i denne forespørselen. Noen med full tilgang må be om godkjenning."],
   ])("says who must ask for approval, and offers nothing that is done with all of it (%s)", async (language, short, long) => {
     renderAt(path, fakeHost(compareHost(changesets.newsletter, { unreadable: true, state: "open" })), { previewUrl: PREVIEW, browserLanguages: [language] });
     await waitFor(() => expect(screen.getByTestId("review-says").textContent).toBe(short));
@@ -73,7 +73,7 @@ describe("a request with a page the person can't read", () => {
 
   it("is said in Norwegian", async () => {
     renderAt(path, fakeHost(compareHost(changesets.newsletter, { unreadable: true })), { previewUrl: PREVIEW, browserLanguages: ["nb-NO"] });
-    await waitFor(() => expect(within(row(ids.board)).getByTestId("compare-entry-pick").textContent).toContain("En side du ikke kan se"));
+    await waitFor(() => expect(within(row(ids.board)).getByTestId("compare-entry-pick").textContent).toContain("Skjult side"));
     expect(screen.getByTestId("review-says").textContent).toBe("Kari Nilsen eller Nora Berg kan godkjenne dette.");
   });
 });
