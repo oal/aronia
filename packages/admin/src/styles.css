@@ -4739,9 +4739,19 @@ select.input {
   display: grid;
   gap: var(--space-1);
 }
+.publish-language-why,
+.publish-language-about {
+  margin: 0;
+  padding-left: calc(18px + var(--space-2));
+}
 .publish-language-why {
-  padding-left: calc(22px + var(--space-2));
   color: var(--attn);
+}
+.publish-languages > .button {
+  justify-self: start;
+}
+.publish-languages > p {
+  margin: 0;
 }
 .problem-fix {
   display: grid;

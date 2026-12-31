@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Aronia.Testing;
 
 namespace Aronia.IntegrationTests;
 
@@ -9,6 +10,227 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class VariantTests
 {
+    private static async Task AddNbAsync(AroniaTestHost host, string id, JsonObject? fields = null)
+    {
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb",
+            ["fields"] = fields ?? new JsonObject { ["heading"] = "Hjem", ["slug"] = "home" },
+        })).Expect(HttpStatusCode.Created);
+    }
+
+    private static async Task<DateTimeOffset?> UntilAsync(AroniaTestHost host, string id, string locale = "")
+    {
+        var value = await Database.ScalarTextAsync(host, "SELECT publish_until::text FROM aronia.parts WHERE entry_id = $1 AND locale = $2", Guid.Parse(id), locale);
+        return value is null ? null : DateTimeOffset.Parse(value, System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    [Fact]
+    public async Task Publishing_only_en_leaves_a_complete_nb_draft_unpublished()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        await AddNbAsync(host, root);
+        (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Home, changed" } }))
+            .Expect(HttpStatusCode.OK);
+
+        var published = (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("en") }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["en"], published["published"]!["parts"]!.AsArray().Select(p => (string?)p!["locale"]).ToList());
+        Assert.Equal("Home, changed", (string?)(await host.Query.GetJson("sites/docs/resolve?path=/en")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["heading"]);
+        (await host.Query.GetJson("sites/docs/resolve?path=/nb")).Problem(HttpStatusCode.NotFound, "not_found", "route");
+        Assert.Equal("unpublished", (string?)(await host.Authoring.GetJson($"entries/{root}?locale=nb")).Expect(HttpStatusCode.OK).Json["sys"]!["status"]);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale = 'nb'", Guid.Parse(root)));
+    }
+
+    [Fact]
+    public async Task Validating_chosen_locales_accepts_an_invalid_unticked_draft_and_reports_it_when_selected()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        // A draft write takes an incomplete variant; publishing it would refuse it.
+        await AddNbAsync(host, root, new JsonObject { ["slug"] = "home" });
+
+        var enOnly = (await host.Authoring.PostJson($"entries/{root}/validate", new JsonObject { ["locales"] = new JsonArray("en") }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)enOnly["valid"]!, enOnly.ToJsonString());
+        var nbOnly = (await host.Authoring.PostJson($"entries/{root}/validate", new JsonObject { ["locales"] = new JsonArray("nb") }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)nbOnly["valid"]!);
+        Assert.Equal("requiredMissing", (string?)nbOnly["problem"]!["reason"]);
+        var error = Assert.Single(nbOnly["problem"]!["errors"]!.AsArray());
+        Assert.Equal("nb", (string?)error!["locale"]);
+        Assert.Equal("/fields/heading", (string?)error["pointer"]);
+
+        // With no locales chosen, every pending variant is validated, and the same nb problem is reported.
+        var every = (await host.Authoring.PostJson($"entries/{root}/validate")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)every["valid"]!);
+        Assert.Contains(every["problem"]!["errors"]!.AsArray(), e => (string?)e!["locale"] == "nb" && (string?)e["code"] == "requiredMissing");
+
+        // The English-only publish still succeeds.
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        Assert.Equal("unpublished", (string?)(await host.Authoring.GetJson($"entries/{root}?locale=nb")).Expect(HttpStatusCode.OK).Json["sys"]!["status"]);
+    }
+
+    [Fact]
+    public async Task Validating_and_publishing_choose_the_invariant_part_and_locales_as_publish_takes_them()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        await AddNbAsync(host, root, new JsonObject { ["slug"] = "home" });
+        (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Home, changed" } }))
+            .Expect(HttpStatusCode.OK);
+        // An invalid invariant draft (a required field is unset).
+        (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["unset"] = new JsonArray("publishedOn") }))
+            .Expect(HttpStatusCode.OK);
+
+        var withInvariant = (await host.Authoring.PostJson($"entries/{root}/validate",
+            new JsonObject { ["locales"] = new JsonArray("en"), ["invariant"] = true })).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)withInvariant["valid"]!);
+        var invariantError = Assert.Single(withInvariant["problem"]!["errors"]!.AsArray());
+        Assert.Equal(("requiredMissing", (string?)null), ((string?)invariantError!["code"], (string?)invariantError["locale"]));
+
+        var withoutInvariant = (await host.Authoring.PostJson($"entries/{root}/validate",
+            new JsonObject { ["locales"] = new JsonArray("en"), ["invariant"] = false })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)withoutInvariant["valid"]!, withoutInvariant.ToJsonString());
+
+        // An empty locales list is the invariant part alone: it still reports the invariant draft, not nb's.
+        var invariantOnly = (await host.Authoring.PostJson($"entries/{root}/validate",
+            new JsonObject { ["locales"] = new JsonArray() })).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)invariantOnly["valid"]!);
+        Assert.All(invariantOnly["problem"]!["errors"]!.AsArray(), e => Assert.Null((string?)e!["locale"]));
+        // Neither locales nor invariant: nothing is validated, and it is valid.
+        var none = (await host.Authoring.PostJson($"entries/{root}/validate",
+            new JsonObject { ["locales"] = new JsonArray(), ["invariant"] = false })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)none["valid"]!, none.ToJsonString());
+
+        // Publishing with the same selection publishes only en and leaves the invariant draft and nb behind.
+        var published = (await host.Authoring.PostJson($"entries/{root}/publish",
+            new JsonObject { ["locales"] = new JsonArray("en"), ["invariant"] = false })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["en"], published["published"]!["parts"]!.AsArray().Select(p => (string?)p!["locale"]).ToList());
+        Assert.Equal("Home, changed", (string?)(await host.Query.GetJson("sites/docs/resolve?path=/en")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["heading"]);
+        Assert.Equal("2027-03-01", (string?)(await host.Query.GetJson("sites/docs/resolve?path=/en")).Expect(HttpStatusCode.OK).Json["entry"]!["fields"]!["publishedOn"]);
+        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale = 'nb'", Guid.Parse(root)));
+    }
+
+    [Fact]
+    public async Task Validating_with_keeps_all_pending_parts_of_another_entry()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var first = await Entries.CreateAndPublishAsync(host, Entries.Article("first", "First", author, parent: root));
+        var second = await Entries.CreateAsync(host, Entries.Article("second", "Second", author, parent: root));
+        await AddNbAsync(host, second, new JsonObject { ["slug"] = "second" });
+
+        var valid = (await host.Authoring.PostJson($"entries/{first}/validate", new JsonObject { ["locales"] = new JsonArray("en") }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)valid["valid"]!, valid.ToJsonString());
+        var together = (await host.Authoring.PostJson($"entries/{first}/validate",
+            new JsonObject { ["locales"] = new JsonArray("en"), ["with"] = new JsonArray(second) })).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)together["valid"]!);
+        Assert.Contains(together["problem"]!["errors"]!.AsArray(),
+            e => (string?)e!["entry"] == second && (string?)e!["locale"] == "nb" && (string?)e!["code"] == "requiredMissing");
+    }
+
+    [Fact]
+    public async Task PublishUntilLocales_chooses_the_end_time_parts_beside_the_published_locales()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        await AddNbAsync(host, root);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        async Task DraftEnAsync(string heading) =>
+            (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = heading } }))
+                .Expect(HttpStatusCode.OK);
+
+        // [] sets the whole entry's time (the invariant part's) even beside named locales.
+        var whole = host.Clock.GetUtcNow().AddHours(2).ToString("O");
+        await DraftEnAsync("Home, changed");
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"),
+            ["publishUntil"] = whole,
+            ["publishUntilLocales"] = new JsonArray(),
+        })).Expect(HttpStatusCode.OK);
+        Assert.Equal(DateTimeOffset.Parse(whole, System.Globalization.CultureInfo.InvariantCulture), await UntilAsync(host, root));
+        Assert.Null(await UntilAsync(host, root, "en"));
+        Assert.Null(await UntilAsync(host, root, "nb"));
+        var nbView = (await host.Authoring.GetJson($"entries/{root}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(DateTimeOffset.Parse(whole, System.Globalization.CultureInfo.InvariantCulture), (DateTimeOffset)nbView["sys"]!["publishUntil"]!);
+        Assert.Null(nbView["sys"]!["publishUntilLocale"]);
+
+        // A named locale sets that variant's own time only.
+        var nbOnly = host.Clock.GetUtcNow().AddHours(3).ToString("O");
+        await DraftEnAsync("Home, changed again");
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"),
+            ["publishUntil"] = nbOnly,
+            ["publishUntilLocales"] = new JsonArray("nb"),
+        })).Expect(HttpStatusCode.OK);
+        Assert.Equal(DateTimeOffset.Parse(whole, System.Globalization.CultureInfo.InvariantCulture), await UntilAsync(host, root));
+        Assert.Null(await UntilAsync(host, root, "en"));
+        Assert.Equal(DateTimeOffset.Parse(nbOnly, System.Globalization.CultureInfo.InvariantCulture), await UntilAsync(host, root, "nb"));
+        var enView = (await host.Authoring.GetJson($"entries/{root}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(enView["sys"]!["publishUntilLocale"]);
+    }
+
+    [Fact]
+    public async Task Omitted_publishUntilLocales_keeps_the_published_locales_as_the_end_time_parts()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        await AddNbAsync(host, root);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Home, changed" } }))
+            .Expect(HttpStatusCode.OK);
+
+        var until = host.Clock.GetUtcNow().AddHours(2).ToString("O");
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"),
+            ["publishUntil"] = until,
+        })).Expect(HttpStatusCode.OK);
+        Assert.Null(await UntilAsync(host, root));
+        Assert.Equal(DateTimeOffset.Parse(until, System.Globalization.CultureInfo.InvariantCulture), await UntilAsync(host, root, "en"));
+        Assert.Null(await UntilAsync(host, root, "nb"));
+    }
+
+    [Fact]
+    public async Task PublishUntilLocales_names_an_existing_variant_when_an_end_time_is_set_and_does_nothing_without_one()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, root) = await Entries.DocsRootAsync(host);
+        await AddNbAsync(host, root);
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{root}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Home, changed" } }))
+            .Expect(HttpStatusCode.OK);
+
+        var until = host.Clock.GetUtcNow().AddHours(2).ToString("O");
+        var refused = (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"),
+            ["publishUntil"] = until,
+            ["publishUntilLocales"] = new JsonArray("de"),
+        })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains("no variant in 'de'", (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Null(await UntilAsync(host, root));
+        Assert.Null(await UntilAsync(host, root, "en"));
+
+        // No publishUntil: publishUntilLocales has no effect, not even its locale check.
+        (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"),
+            ["publishUntilLocales"] = new JsonArray("de"),
+        })).Expect(HttpStatusCode.OK);
+        Assert.Equal(2, await Database.ScalarAsync(host,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale IN ('en', 'nb')", Guid.Parse(root)));
+        Assert.Null(await UntilAsync(host, root));
+        Assert.Null(await UntilAsync(host, root, "en"));
+        Assert.Null(await UntilAsync(host, root, "nb"));
+    }
+
     [Fact]
     public async Task A_new_entry_is_written_in_the_default_locale_and_live_only_there()
     {

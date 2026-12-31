@@ -89,7 +89,21 @@ describe("an end time beside Publish", () => {
     await waitFor(() => expect(fake.changeset.state).toBe("published"));
     expect(sent(fake, `/entries/${HERE}/publish-until`)).toEqual([{ publishUntil: iso("2031-05-01"), locales: ["nb"], changeset: CS }]);
     expect(sent(fake, `/entries/${HERE}/publish`)).toEqual([]);
+    // Asked before anything moved, and only what is ticked moves.
+    expect(sent(fake, `/entries/${HERE}/publish`, true)).toContainEqual({ with: [], locales: ["en"], publishUntil: iso("2031-05-01"), publishUntilLocales: ["nb"] });
+    expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([{ entry: HERE, parts: ["en"], move: true, baseRevision: 3 }]);
     expect((await screen.findByTestId("toast")).textContent).toContain("published");
+  });
+
+  it("for the whole entry says so beside the languages that are published", async () => {
+    const fake = host({ locales: ["en", "nb"] });
+    await open(fake);
+    tickEnd();
+    day("end", "2031-05-01");
+    const input = { with: [], locales: ["en"], publishUntil: iso("2031-05-01"), publishUntilLocales: [] };
+    await waitFor(() => expect(sent(fake, `/entries/${HERE}/publish`, true).at(-1)).toEqual(input));
+    await press("publish-confirm");
+    await waitFor(() => expect(sent(fake, `/entries/${HERE}/publish`)).toEqual([input]));
   });
 
   it("needs a language where there are several", async () => {

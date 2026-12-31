@@ -466,31 +466,32 @@ problems show on their fields as they come back.
 
 ### Publishing
 
-- **From the shared draft**, Publish… opens a dialog about the entry it was opened from, which is ticked. The person's other unpublished edits and then
-  others', with their names, are listed under it, unticked. The list has the site's own edits and those of entries that belong to no site, but no entry
+- **From the shared draft**, Publish… opens a dialog about the open entry, which is ticked. The person's other unpublished edits, then
+  others' with their names, are listed under it, unticked: the site's own and those without a site, but none
   whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each
-  would publish or its problems, each linked to its field.
+  would publish, or its problems with links to the fields.
 - **A ticked entry with a problem stops the publish** until the person unticks it. The
-  other rows say nothing meanwhile, since a refused dry run doesn't tell.
-- **A matched list publishes ready languages**: ready ones are ticked, the others named with the core's reason. Another tab showing a changed language reads it again and reloads its page once no edit is open or unsaved.
+  other rows say nothing meanwhile.
+- **The person chooses the languages.** Only the open one is ticked. The others say who edited them, or why they can't go. A lease only warns.
+  Shared fields go with any language, and alone when only they changed.
+- **Another tab showing a changed language** reads it again and reloads its page once no edit is open or unsaved.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
-  So does a published picture described anew in the open form, also when the entry has no edits of its own.
+  So does a published picture described anew in the open form, even if the entry has no edits.
   Any other entry it refers to is named, to tick, or with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
-  publish dialog and Check for problems say the same, and name pictures without a description.
-- **Right before anything goes out**, what is typed is saved, or it stops. If an entry changed since the
-  dry run, nothing goes out, and the dialog shows it as it is now.
-- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
-  schedule it or ask for its review, with the names of who can approve it. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
+  publish dialog and Check for problems do too, and name pictures without a description.
+- **Right before anything goes out**, what is typed is saved, or it stops. If something ticked changed since the
+  dry run, nothing goes out, and the dialog shows it as it is now. A change in an unticked language only reruns the dry run.
+- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked, by language, into a changeset named after the entry, then
+  schedule it or ask for its review, naming who can approve it. Others' edit leases and what would stop it (`entries.validate`) are shown first, also to those who may not publish.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. An empty one is abandoned.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
-- **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
-  while it is live.
-- **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
+- **Afterwards** a message says what went live, or which changeset it waits in. It names the languages when some stay drafts, and links to the live page, as the entry's "…" menu does.
+- **In a changeset**, [the changeset](#changesets) publishes.
 - **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen in the same dialog, beside when it goes live, and is off by default. It is for the whole entry or for
-  chosen languages. Before the first publish both times are one scheduled changeset. The words say that the page is taken off the site, not deleted.
+  chosen languages. Before the first publish both times are one scheduled changeset. The words say "taken off the site", not deleted.
   - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset as publishing does, and they say so.
   - A review says it as a change of its own, which can be taken out. A list says it in the row.
   - A refusal names what is in the way, with links, and what to do.

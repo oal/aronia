@@ -124,17 +124,27 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
         };
     }
 
-    /// <summary>The parts whose end time the publish changes: the chosen languages', or the whole entry's (its invariant part's).</summary>
-    private static Dictionary<string, DateTimeOffset?> UntilChanges(DateTimeOffset? until, PublishEntry op, LoadedEntry loaded)
+    /// <summary>
+    /// The parts whose end time the publish changes. <c>publishUntilLocales</c> chooses them when given (an empty list is
+    /// the whole entry, its invariant part); otherwise the publish's chosen languages, or the whole entry when none are chosen.
+    /// </summary>
+    private static Dictionary<string, DateTimeOffset?> UntilChanges(DateTimeOffset? until, PublishEntry op, LoadedEntry loaded) =>
+        UntilChanges(until, op.Locales, op.PublishUntilLocales, loaded);
+
+    private static Dictionary<string, DateTimeOffset?> UntilChanges(DateTimeOffset? until, IReadOnlyList<string>? locales, IReadOnlyList<string>? untilLocales, LoadedEntry loaded)
     {
         var changes = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
         if (until is not { } at)
         {
             return changes;
         }
-        IReadOnlyList<string> targets = op.Locales is { Count: > 0 } locales
-            ? [.. locales.Distinct(StringComparer.Ordinal)]
-            : [PartRow.Invariant];
+        IReadOnlyList<string> targets = untilLocales switch
+        {
+            { Count: > 0 } named => [.. named.Distinct(StringComparer.Ordinal)],
+            not null => [PartRow.Invariant],
+            null when locales is { Count: > 0 } chosen => [.. chosen.Distinct(StringComparer.Ordinal)],
+            _ => [PartRow.Invariant],
+        };
         foreach (var locale in targets)
         {
             var part = locale == PartRow.Invariant ? loaded.Invariant : loaded.Variant(locale)
@@ -203,16 +213,23 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     /// The parts to publish: the invariant part (unless excluded) and the chosen variants (by default every variant with
     /// unpublished changes), each only when it has something to publish.
     /// </summary>
-    private static List<PartState> ChooseParts(PublishEntry op, OperationContext ctx, LoadedEntry loaded, out List<PartState> skipped)
+    private static List<PartState> ChooseParts(PublishEntry op, OperationContext ctx, LoadedEntry loaded, out List<PartState> skipped) =>
+        ChooseParts(op.Locales, op.Invariant, ctx, loaded, out skipped);
+
+    /// <summary>
+    /// The parts to publish (or validate): the invariant part (unless excluded) and the chosen variants (by default every
+    /// variant with unpublished changes), each only when it has something to publish.
+    /// </summary>
+    internal static List<PartState> ChooseParts(IReadOnlyList<string>? locales, bool? invariant, OperationContext ctx, LoadedEntry loaded, out List<PartState> skipped)
     {
         var pending = new List<PartState>();
-        if (op.Invariant != false && loaded.Invariant.HasPending)
+        if (invariant != false && loaded.Invariant.HasPending)
         {
             pending.Add(loaded.Invariant);
         }
         if (!loaded.Type.HasVariants)
         {
-            foreach (var locale in op.Locales ?? [])
+            foreach (var locale in locales ?? [])
             {
                 EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, locale);
             }
@@ -220,8 +237,8 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             return pending;
         }
 
-        var locales = op.Locales ?? [.. loaded.Variants.Values.Where(v => v.HasPending).Select(v => v.Locale)];
-        foreach (var locale in locales.Distinct(StringComparer.Ordinal))
+        var chosen = locales ?? [.. loaded.Variants.Values.Where(v => v.HasPending).Select(v => v.Locale)];
+        foreach (var locale in chosen.Distinct(StringComparer.Ordinal))
         {
             EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, locale);
             var variant = loaded.Variant(locale)
