@@ -288,10 +288,11 @@ function rewriteModel() {
   sub('    public Components<ISection> Sections { get; init; } = [];\n',
     '    public Components<ISection> Sections { get; init; } = [];\n\n    /// <summary>A short label above the heading (added by the upgrade harness, with a default).</summary>\n    [MaxLength(40)]\n    public string Kicker { get; init; } = "News";\n');
   const landing = src.indexOf('public sealed partial record LandingPage');
-  const at = src.indexOf('    [MaxLength(300)]\n    public string? Summary { get; init; }', landing);
-  if (at < 0) throw new Error('model: LandingPage.Summary not found');
-  const renamed = v >= 3 ? '    [MaxLength(300)]\n    public string? Teaser { get; init; }' : '    [MaxLength(300), RenamedFrom("summary")]\n    public string? Teaser { get; init; }';
-  src = src.slice(0, at) + renamed + src.slice(at + '    [MaxLength(300)]\n    public string? Summary { get; init; }'.length);
+  const summary = '    [MaxLength(300), Searchable(SearchWeight.C)]\n    public string? Summary { get; init; }';
+  const at = src.indexOf(summary, landing);
+  if (landing < 0 || at < 0) throw new Error('model: LandingPage.Summary not found');
+  const renamed = `    [MaxLength(300), Searchable(SearchWeight.C)${v >= 3 ? '' : ', RenamedFrom("summary")'}]\n    public string? Teaser { get; init; }`;
+  src = src.slice(0, at) + renamed + src.slice(at + summary.length);
   // v4: Author.Bio removed (a prune with stored values: destructive).
   if (v >= 4) sub('    [Localized, MaxLength(500)]\n    public string? Bio { get; init; }\n', '');
   writeFileSync(args.file, src);

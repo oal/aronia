@@ -1262,9 +1262,9 @@ describe("links and answers", () => {
     const dialog = await open(fake);
     expect(await within(dialog).findByText(/^Launch is scheduled for .*2026.*After this change it couldn't be published\.$/)).toBeTruthy();
     expect(within(dialog).getByTestId("broken-request").getAttribute("href")).toContain("/changesets/0195f3b0-0000-7000-8000-0000000000c9");
-    // What is wrong in it, by title and field, without the core's sentence with its ids and UTC times.
+    // What is wrong in it, by title and field, without the core's sentence with its ids and UTC time. The dialog names the reader's own time zone, which may be UTC.
     await waitFor(() => expect(within(dialog).getByTestId("publish-problems").textContent).toBe("Pruning roses · Heading“Heading” must be filled in before this can be published."));
-    expect(dialog.textContent).not.toMatch(/UTC|0195f3b0/);
+    expect(dialog.textContent).not.toMatch(/08:00 UTC, would fail|0195f3b0/);
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
   });
 
