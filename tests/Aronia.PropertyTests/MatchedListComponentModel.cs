@@ -152,6 +152,7 @@ internal sealed class MatchedListComponentModel
         }
         if (after is null || SameItems(before, after))
         {
+            // Every language here is published, so it stays out of a changeset when a write changes nothing.
             outcome.Unchanged = true;
             return;
         }
@@ -322,6 +323,10 @@ internal sealed class MatchedListComponentModel
             }
             _shared[layer, l] = command.Extract;
             _stamps[layer, l] = tick;
+            if (layer == 1)
+            {
+                _views[layer, l].HasDraft = true;
+            }
         }
         foreach (var other in OtherLocales(locale))
         {
@@ -334,6 +339,10 @@ internal sealed class MatchedListComponentModel
         var view = _views[layer, locale];
         var changed = !SameItems(view.Items, after);
         view.Items = after;
+        if (layer == 1)
+        {
+            view.HasDraft = true;
+        }
         if (changed)
         {
             _stamps[layer, locale] = tick;

@@ -200,9 +200,11 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
         const input = { entry: target.entry, ...versionsOf(parts.map((p) => p.part)), ...(into ? { changeset: into } : { target: "shared" }), baseRevision, ...(field === null ? {} : { fields: [field] }) };
         const { token } = await dryRun(api, "entries.restoreVersion", input);
         // What it left, as it was answered: a read after it may hold someone's later save, which isn't this one's to undo.
-        const { entry } = await api.call("entries.restoreVersion", input, confirmed(token));
+        const answer = await api.call("entries.restoreVersion", input, confirmed(token));
+        const { entry } = answer;
         after = isObject(entry.fields) ? entry.fields : {};
         restored = entry.sys.revision;
+        return answer;
       })
       .then(async () => {
         if (session.buffer.revision < restored) await session.reread();

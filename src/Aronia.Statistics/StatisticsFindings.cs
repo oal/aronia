@@ -8,7 +8,7 @@ namespace Aronia.Statistics;
 /// <summary>A kind of finding: how often what it is about must have happened, and how much it counts beside the others.</summary>
 internal sealed record FindingRule(string Kind, string Unit, int Minimum, double Weight, bool OfSite);
 
-/// <summary>The rules (docs/plans/statistics.md, item 11).</summary>
+/// <summary>The rules (docs/spec/10-platform.md#statistics).</summary>
 internal static class FindingRules
 {
     public static readonly FindingRule WithoutResults = new("searchWithoutResults", "searches", 3, 1, OfSite: true);

@@ -20,6 +20,9 @@ public sealed record JobDefinition(string Name, string? Schedule)
 {
     public bool Destructive { get; init; }
 
+    /// <summary>Whether it runs on a restored database before adoption (it is outbound by default, so it doesn't).</summary>
+    public bool RunsWhenRestored { get; init; }
+
     public TimeSpan Timeout { get; init; } = TimeSpan.FromMinutes(10);
 
     public string? ConcurrencyKey { get; init; }
@@ -439,11 +442,12 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
                 await session.Platform.EnsureJobAsync(job.Definition.Name, job.Schedule?.Next(now), now, cancellationToken).ConfigureAwait(false);
             }
         }
-        // On a restored database nothing comes due (its jobs are registered all the same).
-        var schedules = await AllowedAsync(cancellationToken).ConfigureAwait(false)
+        // On a restored database only the jobs that run there come due (its jobs are registered all the same).
+        var allowed = await AllowedAsync(cancellationToken).ConfigureAwait(false);
+        var schedules = allowed || _jobs.Values.Any(j => j.Definition.RunsWhenRestored)
             ? await session.Platform.GetJobSchedulesAsync(cancellationToken).ConfigureAwait(false)
             : new Dictionary<string, DateTimeOffset?>();
-        foreach (var job in _jobs.Values.Where(j => j.Schedule is not null))
+        foreach (var job in _jobs.Values.Where(j => j.Schedule is not null && (allowed || j.Definition.RunsWhenRestored)))
         {
             if (schedules.GetValueOrDefault(job.Definition.Name) is { } due && due <= now
                 && await session.Platform.TakeScheduledSlotAsync(job.Definition.Name, now, job.Schedule!.Next(now), cancellationToken).ConfigureAwait(false))
@@ -524,7 +528,12 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
 
     private async Task<Task?> StartNextAsync(bool waitForSlot, CancellationToken cancellationToken)
     {
-        if (!AcceptsWork || !await AllowedAsync(cancellationToken).ConfigureAwait(false))
+        if (!AcceptsWork)
+        {
+            return null;
+        }
+        var jobs = await AllowedAsync(cancellationToken).ConfigureAwait(false) ? null : WhenRestored();
+        if (jobs is { Count: 0 })
         {
             return null;
         }
@@ -540,12 +549,13 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         try
         {
             // Asked again after waiting: this host may no longer take work now.
-            if (!AcceptsWork || !await AllowedAsync(cancellationToken).ConfigureAwait(false))
+            jobs = await AllowedAsync(cancellationToken).ConfigureAwait(false) ? null : WhenRestored();
+            if (!AcceptsWork || jobs is { Count: 0 })
             {
                 _slots.Release();
                 return null;
             }
-            run = await ClaimAsync(cancellationToken).ConfigureAwait(false);
+            run = await ClaimAsync(jobs, cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -560,10 +570,14 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
         return RunInSlotAsync(run, cancellationToken);
     }
 
-    private async Task<JobRunRow?> ClaimAsync(CancellationToken cancellationToken)
+    /// <summary>The names of the jobs that run on a restored database.</summary>
+    private IReadOnlyCollection<string> WhenRestored() =>
+        [.. _jobs.Values.Where(j => j.Definition.RunsWhenRestored).Select(j => j.Definition.Name)];
+
+    private async Task<JobRunRow?> ClaimAsync(IReadOnlyCollection<string>? jobs, CancellationToken cancellationToken)
     {
         await using var session = await storage.BeginAsync(cancellationToken).ConfigureAwait(false);
-        var run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken).ConfigureAwait(false);
+        var run = await session.Platform.ClaimJobRunAsync(clock, options.Lease, cancellationToken, jobs).ConfigureAwait(false);
         await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         return run;
     }
@@ -571,7 +585,8 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
     private async Task<bool> HasRunnableAsync(CancellationToken cancellationToken)
     {
         await using var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false);
-        return await session.Platform.HasRunnableJobRunAsync(clock, cancellationToken).ConfigureAwait(false);
+        var jobs = await AllowedAsync(cancellationToken).ConfigureAwait(false) ? null : WhenRestored();
+        return await session.Platform.HasRunnableJobRunAsync(clock, cancellationToken, jobs).ConfigureAwait(false);
     }
 
     private async Task RunInSlotAsync(JobRunRow run, CancellationToken cancellationToken)
@@ -597,9 +612,9 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
     {
         EnsureNotInJob();
         var finished = 0;
-        if (!await AllowedAsync(cancellationToken).ConfigureAwait(false))
+        if (!await AllowedAsync(cancellationToken).ConfigureAwait(false) && WhenRestored().Count == 0)
         {
-            // A restored database runs no job (queued runs wait; adopting fails them) until it is adopted.
+            // A restored database runs no job (queued runs wait; adopting fails them) unless it runs when restored.
             return 0;
         }
         var running = new List<Task>();
@@ -622,7 +637,7 @@ public sealed partial class JobScheduler(IStorage storage, IServiceProvider serv
             }
             // No slot was free (or this host doesn't take work now). Wait for one only when something is runnable:
             // beside a loop holding every slot with nothing queued, RunPendingAsync still returns.
-            if (!AcceptsWork || !await AllowedAsync(cancellationToken).ConfigureAwait(false)
+            if (!AcceptsWork || (!await AllowedAsync(cancellationToken).ConfigureAwait(false) && WhenRestored().Count == 0)
                 || !await HasRunnableAsync(cancellationToken).ConfigureAwait(false))
             {
                 return finished;

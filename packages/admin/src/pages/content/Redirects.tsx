@@ -300,7 +300,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
       </div>
       {query.hasNextPage ? (
         <div className="load-more">
-          <Button onPress={() => void query.fetchNextPage()} isDisabled={query.isFetchingNextPage}>
+          <Button onPress={() => void query.fetchNextPage()} isPending={query.isFetchingNextPage}>
             {query.isFetchingNextPage ? t("common.loading") : t("content.more")}
           </Button>
         </div>
@@ -310,6 +310,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
         entry={acting?.id ?? ""}
         title={acting?.from ?? ""}
         changeset={changeset}
+        type={type.key}
         onClose={() => setActing(null)}
         onDone={() => {
           if (acting?.id === made?.id) setMade(null);

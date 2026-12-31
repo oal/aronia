@@ -144,6 +144,25 @@ public sealed class OperationContext
     /// </summary>
     internal bool DepthCheckedByPublish { get; set; }
 
+    /// <summary>
+    /// Environment sync records its own moves: a page may move under a parent the same sync changeset created, which
+    /// publishing validates with everything else. Only sync's page steps set it, and it ends with them: a reviewer's
+    /// move into the same changeset is still refused. No input sets it.
+    /// </summary>
+    internal bool MovesUnderCreatedParents { get; set; }
+
+    /// <summary>
+    /// Environment sync keeps a reference to an entry deleted here as the source has it. Only sync sets it, no input can, and
+    /// publishing judges required references; it ends with the page's steps.
+    /// </summary>
+    internal bool KeepsDeletedReferences { get; set; }
+
+    /// <summary>
+    /// Entries sync creates with no published language: the create keeps the invariant part alone and drafts no variant.
+    /// Only sync sets it, no input can, and it ends with the page's steps: anyone else's create drafts the default language.
+    /// </summary>
+    internal IReadOnlySet<Guid>? CreatedWithoutLanguage { get; set; }
+
     /// <summary>Whether a publish may carry a time already past (sync's carried time, which the worker takes down next).</summary>
     internal bool AllowsPastPublishUntil { get; set; }
 
@@ -277,6 +296,11 @@ public sealed class OperationContext
     /// applies another environment's published content into its own changeset (docs/spec/13-admin.md#edit-leases).
     /// </summary>
     internal bool LeasesExempt { get; set; }
+
+    /// <summary>
+    /// Matched-list carry is off: environment sync writes every language as the source has it (rule 16).
+    /// </summary>
+    internal bool MatchedCarryDisabled { get; set; }
 
     /// <summary>Entries this operation created (no lease can be on them).</summary>
     internal HashSet<Guid> CreatedEntries { get; } = [];

@@ -5,7 +5,7 @@ using Aronia.Storage;
 namespace Aronia.Postgres;
 
 /// <summary>
-/// The statistics module's totals on Postgres (docs/plans/statistics.md, item 8). No foreign keys: a count never holds up a
+/// The statistics module's totals on Postgres (docs/spec/10-platform.md#statistics). No foreign keys: a count never holds up a
 /// change to content. <see cref="EnsureAsync"/> makes the tables; a later change of shape is an <c>ALTER TABLE … IF NOT EXISTS</c>
 /// there. <c>SqliteStatisticsStore</c> answers the same: a change to one is a change to both.
 /// </summary>

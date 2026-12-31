@@ -151,7 +151,7 @@ internal sealed class TokenQueryAccess(TokenAuthenticator tokens, Aronia.Query.Q
             context.Items[AuthenticatedKey] = (token, keptRow);
         }
         var access = Aronia.Reading.ReadScopes.AccessOf(keptRow, siteId);
-        // A visitor's groups narrow the token's for this request (docs/spec/06-api.md#tokens); the response varies on them.
+        // A visitor's groups narrow the token's for this request (docs/spec/06-api.md#query-api); the response varies on them.
         return context.Request.Headers.TryGetValue(Aronia.Reading.ReadScopes.VisitorGroupsHeader, out var visitor)
             ? Aronia.Reading.ReadScopes.WithVisitorGroups(access, keptRow, visitor.ToString())
             : access;

@@ -325,7 +325,7 @@ describe("a request under review", () => {
     fireEvent.change(zoneSelect, { target: { value: "America/New_York" } });
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-08" } });
     fireEvent.change(within(dialog).getByTestId("schedule-time"), { target: { value: "09:00" } });
-    expect(await within(dialog).findByText(/Another scheduled changeset publishes first/)).toBeTruthy();
+    expect(await within(dialog).findByText(/couldn't be published after this change/)).toBeTruthy();
     expect(within(dialog).getByTestId("schedule-when").textContent).toContain("09:00");
     if (browserZone() !== "America/New_York") expect(within(dialog).getByTestId("schedule-when-own")).toBeTruthy();
     expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(true);
@@ -464,6 +464,38 @@ describe("a request under review", () => {
     expect(new URL(fake.calls.find((c) => pathOf(c) === `${BASE}/entries`)!.path, "https://x").searchParams.has("changeset")).toBe(false);
   });
 
+  it("shows which languages came along and where texts are kept when a draft moves into the request", async () => {
+    const fake = host("open", (call) => {
+      if (pathOf(call) === `${BASE}/entries` && call.method === "GET") {
+        return { status: 200, body: { items: [{ id: E3, type: "article", locale: "en", title: "A fresh page", status: "unpublished", site: "main", url: null, locales: ["en"], parent: null, updatedAt: "2026-11-29T09:00:00Z" }], next: null } };
+      }
+      if (pathOf(call) === `${BASE}/changesets/${CS}/entries`) {
+        return {
+          status: 200,
+          body: {
+            ...(view("open") as { [key: string]: Json }),
+            warnings: [
+              { code: "languagesEntered", path: null, message: "The shared drafts of 'nb' entered the changeset", locales: ["nb"] },
+              { code: "textsLost", path: "/fields/items", message: "Carrying the changeset's matched list replaced the shared value", locales: ["sv"] },
+            ],
+          },
+        };
+      }
+      return undefined;
+    });
+    renderAt(`/admin/changesets/${CS}`, fake);
+    await act("add-entry");
+    const dialog = await screen.findByTestId("add-entry-dialog");
+    fireEvent.click(await within(dialog).findByText("A fresh page"));
+    fireEvent.click(await within(dialog).findByText("Move the draft here"));
+    fireEvent.click(within(dialog).getByTestId("add-entry-confirm"));
+    const warnings = await within(dialog).findByTestId("add-entry-warnings");
+    expect(warnings.textContent).toContain("The request also gets the drafts in Norwegian Bokmål.");
+    expect(warnings.textContent).toContain("Some of the content in Swedish is replaced or removed");
+    fireEvent.click(within(dialog).getByTestId("add-entry-warnings-close"));
+    await waitFor(() => expect(screen.queryByTestId("add-entry-dialog")).toBeNull());
+  });
+
   it("removes an entry after a dry run", async () => {
     const fake = host("open", (call) => (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E2}/remove` ? { status: 200, body: view("open") } : undefined));
     renderAt(`/admin/changesets/${CS}`, fake);
@@ -515,7 +547,7 @@ describe("a request under review", () => {
     const fake = host("open", (call) => {
       if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: withChild };
       if (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E2}/remove`) {
-        return problem(422, "validation", "draftedChildren", `1 page(s) created in the changeset sit under '${E2}' (${E3}).`, "Remove those pages from the request first.", { children: [E3] });
+        return problem(422, "validation", "draftedChildren", `1 page(s) sit under '${E2}' in the changeset (${E3}).`, "Remove those pages from the request first.", { children: [E3] });
       }
       if (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E3}/remove`) return { status: 200, body: view("open") };
       return undefined;
@@ -819,7 +851,9 @@ describe("publishing from the editor", () => {
     const dialog = await screen.findByTestId("publish-entry");
     fireEvent.click(await within(dialog).findByTestId("publish-request-confirm"));
     const leased = await within(dialog).findByTestId("publish-request-leased");
-    expect(leased.textContent).toContain("Kari Nordmann is editing the shared draft");
+    // Nobody holds a lease by the time it is read.
+    await waitFor(() => expect(leased.textContent).toContain("Someone is editing"));
+    expect(leased.textContent).not.toContain("the shared draft (English)");
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries` && !isDry(c))).toBe(false);
     fireEvent.click(within(dialog).getByTestId("publish-request-anyway"));
     const made = await within(dialog).findByTestId("publish-request-made");

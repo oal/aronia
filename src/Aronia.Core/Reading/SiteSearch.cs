@@ -85,7 +85,7 @@ public sealed record SnippetSection(string Field, int Index, string Heading, int
 
 /// <summary>
 /// A full-text search of a site's entries of a type (or of every type with an interface) in the reader's locale, as the
-/// Query API's <c>search</c> (docs/spec/06-api.md#search): <c>q</c> in web-search syntax (words, <c>"phrases"</c>,
+/// Query API's <c>search</c> (docs/spec/06-api.md#preview-stacks-batch-and-search): <c>q</c> in web-search syntax (words, <c>"phrases"</c>,
 /// <c>or</c>, <c>-word</c>), ranked by the title and the <c>[Searchable]</c> fields. Make one per read; it isn't safe to share.
 /// </summary>
 public sealed class SiteSearch<T> where T : class

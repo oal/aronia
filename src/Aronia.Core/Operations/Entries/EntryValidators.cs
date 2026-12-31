@@ -249,7 +249,7 @@ internal sealed partial class EntryValidators
                 ComputedValues.Set(type, pointerFields, computedValues);
             }
             var errorLocale = type.HasVariants ? locale : null;
-            var context = new ValidationContext(after.Entry.Id, errorLocale);
+            var context = new ValidationContext(after.Entry.Id, errorLocale, after.Entry.SiteId);
             for (var r = 0; r < check.Registrations.Length; r++)
             {
                 var registration = check.Registrations[r];

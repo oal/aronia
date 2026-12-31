@@ -54,7 +54,7 @@ internal static class DevReset
             ValidateToken(confirm, facts, DateTimeOffset.UtcNow.ToUnixTimeSeconds());
             return null;
         }
-        if (context.IsInteractive && !context.IsAgent && !output.IsJson)
+        if (context.IsInteractive && !context.IsAgent && !output.IsJson && !DevTermination.WatchesInput.Value)
         {
             context.Error.Write("Reset the database? [y/N] ");
             if ((await context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false))?.Trim().ToLowerInvariant() is not ("y" or "yes"))

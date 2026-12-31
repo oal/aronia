@@ -1548,7 +1548,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             error["locations"] = new JsonArray(new JsonObject { ["line"] = location.Line, ["column"] = location.Column });
         }
         error["path"] = new JsonArray(path);
-        // A restricted direct read (docs/spec/09-security.md#visibility) says so in its code, with the visibility it needs.
+        // A restricted direct read (docs/spec/09-security.md#visibility-m20) says so in its code, with the visibility it needs.
         var restricted = problem.Reason == "restricted";
         var extensions = new JsonObject
         {

@@ -1,0 +1,9 @@
+@inherits FormInputView<DateInput>
+<label for="@InputId">@(Value.Required ? Value.Label + " " : Value.Label)@if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</label>
+@if (HelpId is not null)
+{
+    <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>
+}
+<input type="date" id="@InputId" name="@InputName" value="@Text" autocomplete="@Autocomplete"
+       min="@FieldFormat.Date(Value.Min)" max="@FieldFormat.Date(Value.Max)" required="@Value.Required"
+       @attributes="Aria" />

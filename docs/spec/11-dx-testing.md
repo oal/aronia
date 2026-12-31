@@ -246,13 +246,11 @@ Then the loop is:
   `{ "seeded": false, "reason": "hasEntries" }` in JSON and exit code 0; `aronia seed` without it applies the plan
   again and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later
   starts skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it.
-  `aronia reset` drops and reseeds the database, and is refused unless the environment is `development` or `test`.
-  It checks the seed as empty before deleting anything.
   `aronia seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and
-  publishes nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users
-  and tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
-  operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
-  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. In both environments the dry
+  publishes nothing). `aronia reset` reads the seed and checks it with `plans.check` (`empty: true`) first, so a missing or invalid
+  one deletes nothing (one too large to check is a warning; `--no-seed` skips it). It then runs `system.reset`,
+  which deletes all content and keeps the schema, sites, users and tokens, and applies the seed again. The domain core
+  refuses it outside `development` and `test`. `test` is allowed so a deployed demo or QA host can start over. The dry
   run counts with a plain read (the entry count and the event log's last position and size, which a confirm token
   binds to) and locks nothing: the real call locks the
   content and the event log before it reads that state, so nothing is written between the check and the reset. In
@@ -323,11 +321,12 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume, and so does SIGTERM. `aronia dev` exits only when
-  that is done, however long it takes, and holds the project's lock until then, so a new `aronia dev` meanwhile is refused.
-  After two seconds it says it is still stopping. A second Ctrl+C (or SIGTERM) ends it at once, and the container may then
-  keep running; one within half a second of the first is taken for the same signal, which `npm run` and the `dotnet` host
-  pass on twice. The container stop runs in a process group of its own, so the terminal's Ctrl+C doesn't reach it, and it
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume, and so does SIGTERM. With `--stop-on-stdin-end` so does the
+  end of standard input, whatever arrives before it, so dev never outlives a program that starts it and holds the other end; dev then asks no questions. It exits only when
+  all has stopped, and holds the project's lock until then, so a new `aronia dev` is refused.
+  After two seconds it says it is still stopping. A Ctrl+C or SIGTERM after the first request ends it at once, and the container may then
+  keep running; one within half a second is taken for the same request, since `npm run` and the `dotnet` host
+  pass signals on twice. The container stop runs in a process group of its own, so the terminal's Ctrl+C doesn't reach it, and it
   ends with `aronia dev`. A stop that leaves the container running is run once more; if it still runs, `aronia dev` says
   how to stop it and ends with `internal`/`processFailed`. A container command that fails as Ctrl+C arrives is a stop,
   not a failed start. Only a dev that passed the
@@ -850,8 +849,6 @@ Playwright fixtures:
 
 ## Environment sync
 
-Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
-
 - **`aronia sync pull --from prod`** brings content into a lower environment:
   - It follows the source's change feed from a cursor that **the target keeps** (`sync_sources`), not a client file.
   - It applies the changes as a changeset on the target, upserting by id, then publishes it.
@@ -864,7 +861,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
 - **`aronia sync push --to staging`** creates a changeset on the target. On production-like environments it waits
   for approval there ([09 Security](09-security.md#environments-and-policies)). Outside development the target takes it only from the environments it lists,
   `Aronia:Sync:PushFrom`.
-- As built (M10-B; the rules in the core's `Aronia.Sync`, the CLI a loop over them):
+- The rules are in the core's `Aronia.Sync`:
   - **The feed.** `sync.changes` (Authoring API, `content:read`) is an environment's change feed in sync's form: the
     entries whose published state changed after a cursor (`{transaction}.{position}` in the event log, read in
     transaction order as every consumer reads it, so a late commit is never skipped: an item's state is read as it is
@@ -881,11 +878,11 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     so the next call may return no items. It is every site's feed, so a reader whose `content.read` has a site limit is refused it
     ([09](09-security.md#grant-limits-m21)). A page that names a file by anything but its SHA-256, a size and a media type is refused whole:
     `usage`/`badInput` for a push, `unavailable`/`syncSourceUnavailable` for a pull.
-  - **Personal data on the source (M10-B2).** A source scrubs whatever the reader asks where `Aronia:Sync:RequireScrub`
+  - **Personal data on the source.** A source scrubs whatever the reader asks where `Aronia:Sync:RequireScrub`
     is on (unset: on everywhere but development), and for a reader without the permission `sync.readPersonalData`
     (which `*` doesn't stand for and no built-in role has: name it in a role, `Aronia:Access:Roles`; the local
     developer, an identity of development only, holds it). The page says so (`scrubbed`). A push of a scrubbed page
-    is refused (`refused`/`environmentPolicy`) when it would replace a real value (M10-C1): an entry live on the target
+    is refused (`refused`/`environmentPolicy`) when it would replace a real value: an entry live on the target
     with a non-empty `[PersonalData]` value that differs from the placeholder; entries the target lacks, or whose
     personal data there is empty, are pushed with the placeholders. So a developer signed in through an identity
     provider on a development host (not the local developer: without `sync.readPersonalData` their feed is scrubbed
@@ -907,7 +904,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
     values with the invariant part's, a set per other published variant, an unpublish of each variant published here
     that isn't published there (variants aren't deleted: there is no such operation, and the values stay as a draft), a
-    move when a page's parent changed, an unpublish or delete for what isn't live there. An entry new to the target
+    move when a page's parent changed, an unpublish or delete for what isn't live there. A page may move under a
+    parent the same changeset creates: both publish together. An entry new to the target
     keeps when it was first published at the source as its [original publish time](03-content-model.md#original-publish-time)
     (capped at the target's now, since clocks may disagree) when the actor syncing holds `content.backdate` without grant
     limits (the local developer does), in a pull and a push alike: a pushed page is the caller's to write, so without the permission the
@@ -915,9 +913,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     deleted here that is live there is restored in the changeset (a changeset that records an entry's restore may draft
     it; publishing restores it and publishes those drafts in one step), and parts published there but unpublished here
     are forked into the changeset, so they publish even where their values here are already the same. The cursor moves
-    in the same transaction, so a page is applied once or not at all, and a failed step is simply repeated. An item's
-    end time is carried as the source has it even if it has passed at the target: the sync changeset publishes the entry
-    with that time and the worker takes it down on its next run. If the entry is already down here and the source's time
+    in the same transaction, so a page is applied once or not at all; a failed step repeats. An item's end time is
+    carried as the source has it even if it passed here: the sync changeset publishes the entry with it and the
+    worker takes it down next. If the entry is already down here and the source's time
     has passed here, the item settles as unchanged and records the entry's place here as its base, so repeating the sync
     neither brings it up nor takes it down again. Once read to
     its end, the next step publishes the changeset through the publishing pipeline, or, where the target's approval
@@ -926,7 +924,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     published entry's state is then recorded (`sync_entries`, its hash) as the next pull's base. A changeset a person
     publishes later (after approval) can't be read back that way: an editor may have changed an entry here since. So
     each page sync writes records for the entries it wrote the base they will have once that changeset publishes,
-    computed as publishing would (`sync_pending_bases`; M10-C1), and the next step of that source takes those as the
+    computed as publishing would (`sync_pending_bases`), and the next step of that source takes those as the
     bases, so an edit made here after that publish is a conflict, not the base. Only what sync itself wrote becomes a
     base: an entry sync didn't write keeps its earlier base, and an entry sync wrote that a reviewer changed further
     in the changeset gets what sync wrote as its base, for a person's publish and the sync's own publish step alike;
@@ -934,6 +932,8 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     sync changeset is a conflict when the source changes that entry again, unless `--theirs` is given. A page the
     changeset creates is recorded with the parent publishing gives it. A page that isn't live in any language keeps
     its place in the target; when it is live again it takes the source's place, or conflicts if it was moved here.
+    An entry new to the target with no published language gets its invariant part alone. A page among them is drafted
+    at the site's top level until a language is published.
     An end time on a language that isn't published is carried, set, changed and cleared alike, but only while the
     entry has a live part after the publish; a time on a language the target has no part for is left out
     until the source publishes it, when it comes with its time; a time set in the target meanwhile is a conflict, as
@@ -948,17 +948,17 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     makes it a conflict and keeps it, while work sync wrote that only goes because of it is set aside and reported,
     except one already settled as unchanged here, which leaves unreported.
     A conflict keeps exactly what the changeset had. Pending bases keep only the state the comparison needs, not blob
-    metadata or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
+    metadata or signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
     publish step with a dry run's token.
-  - **One bad entry doesn't stop a sync (M10-B2).** An incoming entry whose values wouldn't write here (they don't
-    normalise for the model) or break a field rule publishing checks (a required value missing, a pattern, a length) is
-    left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an
-    entry the target lacks) are reported `missingReference`. Before the changeset publishes or goes to review, it is
-    validated as publishing would; an entry the validation names (its route taken here, a unique value another entry
-    here has, a computed value the code here can't compute, a publish check that throws, a page deeper in its tree than
-    one may be) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
-    created, and the next step publishes the rest. The cursor has moved on: an entry set aside comes again when it
-    changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
+  - **One bad entry doesn't stop a sync.** An incoming entry whose values wouldn't write here (they don't normalise)
+    or break a publishing field rule (a required value, pattern or length) is left out and reported
+    (`invalid`, with reason); entries that refer to one left out or one the target lacks are reported
+    `missingReference`. A reference to an entry deleted here is kept as the source has it: an optional one reads as
+    `null` (left out of lists), a required one sets the entry aside (`invalid`). Before the changeset publishes or is reviewed, it is validated as publishing would; an entry validation names (its route taken, a duplicate value, a
+    computed value this code can't compute, a publish check that throws, a page deeper in its tree than one may be) is removed from the
+    changeset and reported (`invalid`), with drafts referring to an entry it created, and the next step publishes the
+    rest. The cursor moves on: an entry set aside returns on its change or `--reset` (not a
+    conflict, so `--theirs` skips it).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded
     base, it was moved or given another visibility or end time while unpublished, or it has drafts written here; for
@@ -971,7 +971,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     doesn't bring are reported (`missingReference`) and skipped; references are the declared reference fields
     (references, assets, links, links in rich text, shared components) and a page's parent.
   - **Refused:** a source running another schema (`conflict`/`schemaMismatch`: sync moves content, not schema; deploy
-    the same model), and a source that is now another environment than the one the cursor came from
+    the same model), and a source now another environment than the cursor's
     (`conflict`/`syncSourceChanged`; `--reset` reads its feed from the start).
   - **Blob fall-through.** A pulled asset's blob is recorded with `metadata.fallthrough` (the source, the asset, the
     file name), not copied. The first time its bytes are needed (the asset or a transform is served, a background
@@ -979,7 +979,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     blob, and keeps them; anything else isn't kept and the asset isn't served. Requests for the same missing blob share
     one fetch; the fetch has a total timeout (`Aronia:Sync:Timeout`, the bytes included), and one that fails, is cut off
     or times out keeps nothing, is logged, and the asset answers 404 (never a 500). Nothing is fetched on a restored
-    database until it is adopted. A restricted asset's file (M20-C, [09](09-security.md#visibility-m20)) is served by the
+    database until it is adopted. A restricted asset's file ([09](09-security.md#visibility-m20)) is served by the
     source only on a signed URL: when the plain one is refused, the target reads the asset from the source's
     `sync.changes` (`entries=`) with the source's `Token`, whose items sign each restricted asset's file (`blobs[].access`,
     for a reader of the feed sees every asset, as an authoring reader does), and asks again with it. A source that refuses
@@ -1025,7 +1025,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   starts against a database that belongs to another environment (a `pg_dump` of production restored locally), it
   starts in **restored mode**: the scheduler, webhooks and outbound integrations are off until
   `aronia env adopt` is run. Host names come from configuration anyway, so nothing points at production.
-- As built (M10-B): the `environment` table holds one row, `environment_id` (a UUIDv7 of its own),
+- The `environment` table holds one row, `environment_id` (a UUIDv7 of its own),
   `name`, `kind`, `created_at`, and `adopted_at`, `adopted_by` and `adopted_from` (the identity it replaced). The first
   host that starts against a database stamps it (a startup task, `EnvironmentState`, after the migrations) with its
   configured kind (`Aronia:Environment`) and name (`Aronia:EnvironmentName`, lower-case letters, digits and dashes;
@@ -1034,7 +1034,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   waits), the webhook dispatcher and sender do nothing, email is refused (`users.invite` is
   `unavailable`/`restoredDatabase`, recovery requests wait for the job, sign-in notices aren't sent), the vector
   indexer and query embeddings call no provider (vector searches rank by full text), `sync.pull` and `sync.fetchFiles` are `unavailable`/`restoredDatabase`, sync's blob fall-through
-  fetches nothing, and the admin assistant (M22, designed) is off; content, the Query API, publishing, scheduled publishing, runs and the full-text indexer work as
+  fetches nothing, and the admin assistant is off; content, the Query API, publishing, scheduled publishing, runs and the full-text indexer work as
   usual (they touch only this database). Per the policy table ([09](09-security.md#environments-and-policies)) a
   `production` host reports a restored database (`restoredOutboundOn`) and keeps outbound work on (a restore there is a
   recovery). Loops, the assistant and the admin's page read the identity again while restored (every 5 seconds at most),
@@ -1044,7 +1044,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   (`disabledReason` names the source; their URLs were the other environment's; enable them again with
   `webhooks.update` once checked), deliveries not sent are dropped, the webhook consumer moves to the end of the log
   (nothing from before the adoption goes out), queued and running job runs fail, the input of job runs and of finished runs (a plan's content) is cleared, and pending recovery requests are
-  removed. The credentials that came with the copy are revoked too (before v1): every API token (personal, service,
+  removed. The credentials that came with the copy are revoked too: every API token (personal, service,
   read, preview, agent and OAuth), every OAuth connection with its unused codes and refresh tokens, every session, and
   every service client's secret (rotate one, `clients.rotateSecret`, to use it here), and every invitation and recovery
   link not yet used (it expires: an emailed link signs its holder in, so one sent from production mustn't open the copy;
@@ -1056,7 +1056,7 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
   copy's users sign in again. Rows are only marked revoked, never removed, so stored work that names them still
   resolves, and approvals given with a revoked token are voided. `keepCredentials` (`--keep-credentials`) keeps them all.
   That needs the confirm token from a dry run, which shows the counts (`quieted`: `webhooks`, `deliveries`,
-  `jobRuns`, `recoveryRequests` (M10-B2, including queued invitation and administrator recovery emails), `tokens`, `connections`, `sessions`, `clientSecrets`, `links` and `keptToken`). A
+  `jobRuns`, `recoveryRequests` (including queued invitation and administrator recovery emails), `tokens`, `connections`, `sessions`, `clientSecrets`, `links` and `keptToken`). A
   production host only stamps the database again (no token; `quieted` all zeros): its webhooks, deliveries, jobs and
   credentials are production's own, a restore there being a recovery. Nothing is ever
   adopted silently. `aronia env status`

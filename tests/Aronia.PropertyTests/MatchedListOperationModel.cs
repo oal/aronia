@@ -208,6 +208,7 @@ internal sealed class MatchedListOperationModel
         }
         if (after is null || SameItems(before, after))
         {
+            // Every language here is published, so it stays out of a changeset when a write changes nothing.
             outcome.Unchanged = true;
             return;
         }

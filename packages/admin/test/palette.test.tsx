@@ -189,6 +189,26 @@ describe("global search", () => {
     await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ABOUT}`)).toBe(true));
   });
 
+  it("puts a page found by a stop-word search in the titles group beside a redirect", async () => {
+    const hit = (id: string, title: string, type: string) => ({ entry: summary(id, title, type, "published", null), matchedLocale: "en", inTitle: true, score: 1 });
+    const h = host((call) =>
+      pathOf(call) === `${BASE}/entries/search`
+        ? { status: 200, body: { items: [hit(ABOUT, "About us", "page"), hit(STORY, "About", "redirect")], next: null } }
+        : undefined,
+    );
+    renderAt("/admin/", h);
+    await frame();
+    const { palette, input } = await openPalette();
+    fireEvent.change(input, { target: { value: "about" } });
+    const titles = await within(palette).findByRole("group", { name: "In the title" });
+    const found = within(titles).getAllByRole("option");
+    expect(found.map((o) => o.querySelector(".palette-option-label")?.textContent)).toEqual(["About us", "About"]);
+    expect(within(found[0]!).getByText("Page")).toBeTruthy();
+    expect(within(found[1]!).getByText("Redirect")).toBeTruthy();
+    expect(within(palette).queryByRole("group", { name: "In the text" })).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("lists the entries with the words in their title first, whatever their type, and Enter opens the best of them", async () => {
     const hit = (id: string, title: string, type: string, inTitle: boolean) => ({ entry: summary(id, title, type, "published", null), matchedLocale: "en", inTitle, score: 1 });
     const h = host((call) =>

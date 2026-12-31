@@ -112,6 +112,7 @@ export function NewEntryDialog({
                   </Radio>
                 ))}
               </RadioGroup>
+              <p className="muted">{t(scope.changeset ? "picker.create.whereChangeset" : "picker.create.whereShared")}</p>
               <div className="dialog-actions">
                 <Button onPress={onClose}>{t("common.cancel")}</Button>
                 <Button type="submit" variant="primary">

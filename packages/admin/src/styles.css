@@ -84,7 +84,6 @@
   --cs-ink: #0b4f4b;
   --on-cs: #ffffff;
   --cs-shared: #5c5a7b;
-  --cs-shared-soft: #eaeaf4;
   /* Colour: agents (only their spark mark; agents are always named), people's carets */
   --agent: #9a2a60;
   --agent-soft: #f8e7ef;
@@ -216,7 +215,6 @@
   --cs-ink: #9fe0d9;
   --on-cs: #06201e;
   --cs-shared: #a4a6c6;
-  --cs-shared-soft: #231f3b;
   --agent: #ee8fbd;
   --agent-soft: #371a30;
   --agent-ink: #f5b6d4;
@@ -293,7 +291,6 @@
     --cs-ink: #9fe0d9;
     --on-cs: #06201e;
     --cs-shared: #a4a6c6;
-    --cs-shared-soft: #231f3b;
     --agent: #ee8fbd;
     --agent-soft: #371a30;
     --agent-ink: #f5b6d4;
@@ -545,7 +542,7 @@ html:has(.bar) {
     border-top: 1px solid var(--border-strong);
     border-right: 0;
   }
-  .app[data-pointing] :is(.panel-tabs, .assistant > :not(.assistant-compose), .assistant-compose > :not(.assistant-pointing)) {
+  .app[data-pointing] :is(.panel-tabs, .side-panel-foot, .assistant > :not(.assistant-compose), .assistant-compose > :not(.assistant-pointing)) {
     display: none;
   }
 }
@@ -800,6 +797,10 @@ html:has(.bar) {
 .panel-nav-foot .nav-link .icon {
   width: 16px;
   height: 16px;
+}
+/* Four sections fit on one line in both languages by their names alone. */
+.panel-nav-foot .nav-list:has(> :nth-child(4)) .icon {
+  display: none;
 }
 /* A low window (a phone on its side, a zoomed one): the tab and the foot scroll as one under the tabs, which stay. */
 @media (max-height: 560px) {
@@ -1720,10 +1721,6 @@ html:has(.bar) {
 .section-text {
   color: var(--text-2);
 }
-.section-head {
-  display: grid;
-  gap: var(--space-1);
-}
 .buttons {
   display: flex;
   flex-wrap: wrap;
@@ -2417,7 +2414,8 @@ a.row-title:hover {
   color: var(--text);
   font-weight: var(--weight-bold);
 }
-.dialog-body > .radio-group ~ .take-out-steps,
+.dialog-body > .radio-group ~ :is(.take-out-steps, .take-out-rest),
+.take-out-rest ~ :is(p, .notice),
 .take-out-steps ~ :is(p, .notice) {
   margin-top: var(--space-3);
 }
@@ -2446,18 +2444,6 @@ a.row-title:hover {
   align-items: flex-end;
   gap: var(--space-3) var(--space-4);
   margin-bottom: var(--space-5);
-}
-.event-id-link {
-  display: inline-flex;
-  align-items: center;
-  min-width: 24px;
-  min-height: 24px;
-  padding: 0 var(--space-1);
-}
-@media (max-width: 760px) {
-  .event-id-link {
-    min-height: 44px;
-  }
 }
 .filters-clear {
   margin-bottom: 4px;
@@ -2577,10 +2563,6 @@ table.list tbody tr:hover td {
   align-items: center;
   gap: var(--space-2);
 }
-.decide {
-  display: grid;
-  gap: var(--space-3);
-}
 .problem-list {
   padding-left: var(--space-5);
 }
@@ -2594,37 +2576,10 @@ table.list tbody tr:hover td {
 .problem-summary {
   overflow-wrap: anywhere;
 }
-.changes {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
-.entry {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
-.entry-title {
-  font-size: var(--text-md);
-  margin-right: var(--space-1);
-}
-/* An entry's name in ink (underlined when pointed at), its type a quiet label beside it, as the tree has them. */
-.entry-title a {
-  color: var(--text);
-  font-weight: var(--weight-semibold);
-  text-decoration: none;
-}
-.entry-title a:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
 .entry-changes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-}
-.entry + .entry {
-  margin-top: 0;
 }
 .structural {
   display: flex;
@@ -2941,8 +2896,7 @@ table.list tbody tr:hover td {
   padding: 0;
   list-style: none;
 }
-.component-rows,
-.refs {
+.component-rows {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
@@ -3243,8 +3197,9 @@ table.list tbody tr:hover td {
 .facts dd {
   margin: 0;
 }
-/* Hosts and preview addresses are long words. */
-.site-facts dd {
+/* Hosts, preview addresses and configuration keys are long words. */
+.site-facts dd,
+.site-facts ~ :is(.notice, .section-text) {
   overflow-wrap: anywhere;
 }
 /* A list of like things (your passkeys): one panel, its rows apart by hairlines, never cards in a stack. */
@@ -3588,7 +3543,7 @@ table.list tbody tr:hover td {
     padding-block: 4px 6px;
   }
 }
-/* Three places and the person on one line on the narrowest phones: the icons over their names. */
+/* The places and the person on one line on the narrowest phones: the icons over their names. */
 @media (max-width: 367px) {
   .panel-nav-foot .nav-list {
     flex-wrap: nowrap;
@@ -3639,17 +3594,11 @@ table.list tbody tr:hover td {
   .panel-nav-foot .nav-link {
     min-height: 44px;
   }
-  .search-button {
-    height: 44px;
-  }
   .side-panel-foot {
     padding-block: 2px;
   }
   .panel-nav-foot .nav-link {
     padding: 0 6px;
-  }
-  .search-button-key {
-    display: none;
   }
   .stage-notes .working-closed {
     padding-inline: var(--space-4);
@@ -3818,10 +3767,6 @@ table.list tbody tr:hover td {
 .form-field-head .field-label {
   margin: 0;
 }
-.field-required {
-  color: var(--text-3);
-  font-size: var(--text-xs);
-}
 .field-readonly {
   color: var(--text-3);
   font-size: var(--text-xs);
@@ -3897,6 +3842,38 @@ table.list tbody tr:hover td {
   margin: 0;
   color: var(--text-3);
   font-size: var(--text-sm);
+}
+/* A matched list: the text another language has beside an empty field, the reason its item controls are off, and
+   what Undo says about texts now empty in another language. */
+.matched-hint {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-1);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.matched-hint-label {
+  color: var(--text-3);
+  font-weight: var(--weight-semibold);
+}
+.matched-hint-value {
+  min-width: 0;
+  white-space: pre-wrap;
+}
+.matched-limit {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--attn);
+  border-radius: var(--radius-sm);
+  background: var(--attn-soft);
+  color: var(--text-2);
+}
+.matched-undo-texts {
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--attn);
+  border-radius: var(--radius-sm);
+  background: var(--attn-soft);
+  color: var(--text-2);
 }
 .field-group {
   display: grid;
@@ -4384,12 +4361,6 @@ select.input {
   height: 100%;
   object-fit: cover;
 }
-.thumb-empty {
-  padding: var(--space-1);
-  color: var(--text-3);
-  font-size: var(--text-xs);
-  text-align: center;
-}
 .rich-readonly {
   display: grid;
   gap: var(--space-2);
@@ -4556,8 +4527,17 @@ select.input {
   width: 14px;
   height: 14px;
 }
+/* Several groups make a long badge: it takes more lines rather than more width than there is. */
 .badge-restricted {
   gap: 4px;
+  max-width: 100%;
+  padding-block: 2px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.badge-restricted .icon {
+  flex: none;
 }
 .field-visibility {
   display: inline-flex;
@@ -4687,8 +4667,7 @@ select.input {
 .locale-button[data-hovered] {
   background: var(--surface-2);
 }
-.locale-button[data-focus-visible],
-.toggle-button[data-focus-visible] {
+.locale-button[data-focus-visible] {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
@@ -4717,10 +4696,67 @@ select.input {
 .locale-menu .badge {
   margin-left: auto;
 }
-.toggle-button[data-selected] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
+.locale-marks {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+.locale-marks .badge {
+  margin-left: 0;
+}
+.locale-missing-mark {
+  display: inline-flex;
+  align-items: center;
+  color: var(--attn);
+}
+.locale-missing-mark .icon {
+  width: 15px;
+  height: 15px;
+}
+/* The languages of a matched list in the publish dialog: ready ones ticked, the others named as left out. */
+.publish-languages {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.publish-languages legend {
+  padding: 0;
+}
+.publish-language-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.publish-language {
+  display: grid;
+  gap: var(--space-1);
+}
+.publish-language-why {
+  padding-left: calc(22px + var(--space-2));
+  color: var(--attn);
+}
+.problem-fix {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  min-width: 0;
+}
+.problem-fix .button {
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-top: var(--space-1);
+  padding-bottom: var(--space-1);
+  white-space: normal;
+  text-align: left;
 }
 .translation-bar {
   display: flex;
@@ -5481,6 +5517,15 @@ img.ProseMirror-separator {
 .rt-no-pictures > p {
   flex: 1 1 20ch;
   margin: 0;
+}
+.rt-no-pictures .buttons {
+  min-width: 0;
+}
+/* A component's name may be longer than a phone is wide. */
+.rt-no-pictures .button {
+  max-width: 100%;
+  padding-block: 6px;
+  white-space: normal;
 }
 .rt-place .rt-no-pictures {
   margin-inline: 0;
@@ -10230,18 +10275,21 @@ select.input.native-select {
   overflow-wrap: anywhere;
 }
 /* The entry's publish dialog: one column inside the dialog, which takes its keys. */
-.publish-dialog {
+.publish-dialog,
+.dialog-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
-.publish-dialog .dialog-body {
+.publish-dialog .dialog-body,
+.dialog-form .dialog-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   outline: none;
 }
-.publish-dialog .dialog-body > * {
+.publish-dialog .dialog-body > *,
+.dialog-form .dialog-body > * {
   margin: 0;
 }
 /* When it is taken off the site: under its tick, and beside when it goes live. */
@@ -10780,6 +10828,122 @@ table.list tbody tr:hover th {
   margin-right: auto;
   color: var(--text-2);
   font-size: var(--text-sm);
+}
+/* The event log: a row an event, apart by hairlines. Pressing a row anywhere but on an id opens what it recorded. */
+.event-log {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  container-type: inline-size;
+}
+.event-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  padding: var(--space-2) var(--space-4);
+}
+.event-row + .event-row {
+  border-top: 1px solid var(--border);
+}
+.event-row:hover {
+  background: var(--hover);
+}
+.event-what {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-align: start;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.event-what::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.event-what:focus-visible {
+  outline: none;
+}
+.event-what:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.event-what .icon {
+  flex: none;
+  color: var(--text-3);
+}
+.event-by,
+.event-ids {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-width: 0;
+  margin: 0;
+  padding-inline-start: var(--space-6);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.event-id-link {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  font-family: var(--font-mono);
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .event-id-link {
+    min-height: 44px;
+  }
+}
+/* Over the row's own press, so its text can be selected. */
+.event-more {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-column: 1 / -1;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+}
+.event-more-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+@container (min-width: 620px) {
+  .event-row {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr) minmax(10rem, max-content);
+    align-items: center;
+    column-gap: var(--space-4);
+  }
+  .event-by,
+  .event-ids {
+    padding-inline-start: 0;
+  }
+  .event-by {
+    justify-content: space-between;
+    flex-wrap: nowrap;
+  }
+  .event-by time {
+    flex: none;
+  }
+  .event-ids {
+    flex-direction: column;
+    align-items: flex-end;
+  }
 }
 .handler-list {
   display: grid;
@@ -11602,6 +11766,10 @@ table.list .stats-num {
 .stats-finding .row-meta {
   display: block;
 }
+/* What a visitor typed is as long as they made it. */
+.stats-finding :is(.stats-finding-title, .row-meta) {
+  overflow-wrap: anywhere;
+}
 .stats-actions {
   flex: none;
   display: flex;
@@ -12368,5 +12536,558 @@ table.redirect-table th:nth-child(2) {
 @media not all and (any-pointer: fine) {
   .keys-only {
     display: none;
+  }
+}
+
+/* ---------- Forms (docs/spec/13-admin.md#forms) ---------- */
+.forms-list-page,
+.forms-form-page,
+.forms-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  min-width: 0;
+}
+.forms-list-page > .notice,
+.forms-form-page > .notice {
+  margin: 0;
+}
+.forms-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+.forms-form-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.forms-form-site {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.forms-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.tab[aria-current="page"] .forms-tab-count {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.forms-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.forms-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forms-filter {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.forms-filter:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.forms-filter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.forms-filter[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-semibold);
+}
+.forms-list-heading {
+  margin: 0;
+}
+.forms-detail .panel-title:focus-visible,
+.forms-list-heading:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.forms-submissions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.forms-submissions-beside {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.forms-submissions-beside .forms-detail {
+  position: sticky;
+  top: var(--space-4);
+  max-height: calc(100dvh - var(--bar-top) - 2 * var(--space-4));
+  overflow: auto;
+}
+.forms-detail {
+  min-width: 0;
+}
+.forms-detail .panel-header {
+  align-items: flex-start;
+}
+.forms-detail .panel-title {
+  min-width: 0;
+  padding-top: 5px;
+  overflow-wrap: anywhere;
+}
+.forms-detail-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+.forms-detail-body > :is(.loading, .notice) {
+  margin: 0;
+}
+.forms-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forms-detail-section {
+  margin: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.forms-facts {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+.forms-facts > div {
+  display: grid;
+  gap: 2px;
+}
+.forms-facts dt {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.forms-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.forms-answers {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+}
+.forms-answer {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.forms-answer-label {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.forms-answer-value {
+  margin: 0;
+  min-width: 0;
+}
+.forms-answer-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  unicode-bidi: plaintext;
+}
+.forms-answer-text + .forms-answer-text {
+  margin-top: var(--space-2);
+}
+.forms-recipients {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 720px;
+  min-width: 0;
+}
+.forms-recipients-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.forms-field-errors {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+.forms-recipients-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forms-drawer {
+  width: min(480px, 100vw);
+}
+.forms-drawer-dialog {
+  outline: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.forms-drawer .forms-detail {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  .forms-filters {
+    flex-wrap: nowrap;
+    margin-inline: calc(-1 * var(--space-4));
+    padding: 3px var(--space-4);
+    overflow-x: auto;
+  }
+  .forms-submissions-beside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .forms-detail {
+    position: static;
+    max-height: none;
+  }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .forms-filter {
+    min-height: 44px;
+  }
+}
+
+/* Forms: the compact forms list and the email-like inbox */
+.forms-view-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  min-width: 0;
+}
+.forms-list .forms-form-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.forms-form-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+}
+.forms-form-open:hover .forms-form-title {
+  color: var(--accent);
+}
+.forms-form-open-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  min-width: 0;
+}
+.forms-form-titles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.forms-list .forms-form-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.forms-list .forms-form-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.forms-list .forms-form-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.forms-form-unhandled {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+}
+.forms-unhandled-number {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.forms-list .forms-form-total,
+.forms-list .forms-form-spam {
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.forms-form-state {
+  flex: none;
+}
+.forms-form-edit {
+  flex: none;
+  white-space: nowrap;
+}
+.forms-inbox-list {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.forms-inbox-list .forms-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) 0 var(--space-2);
+}
+.forms-inbox-list .forms-row-current {
+  background: var(--accent-soft);
+}
+.forms-inbox-list .forms-row-current .forms-row-open,
+.forms-inbox-list .forms-row-current .forms-row-open:hover {
+  background: none;
+}
+.forms-inbox-list .forms-row:last-child {
+  border-bottom: none;
+}
+.forms-row-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-2);
+}
+.forms-row-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.forms-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.forms-row-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.forms-row-first {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 400;
+}
+.forms-row-first-unhandled {
+  font-weight: var(--weight-semibold);
+}
+.forms-row-time {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.forms-row-email {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--attn);
+}
+.forms-row-email .icon {
+  width: 14px;
+  height: 14px;
+}
+.forms-row-second {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.forms-row-second > :not(.forms-row-rest) {
+  flex: none;
+}
+.forms-row-rest {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.forms-row-sep {
+  flex: none;
+  margin-inline: 1px;
+  white-space: pre;
+}
+.forms-row-deletes {
+  color: var(--attn);
+  font-weight: var(--weight-medium);
+}
+.forms-row-action {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.forms-tip {
+  z-index: 60;
+  max-width: min(320px, 90vw);
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow-lg);
+}
+.forms-detail-head {
+  align-items: flex-start;
+}
+.forms-detail-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.forms-detail-time {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.forms-detail-actions {
+  align-items: center;
+}
+.forms-detail-actions-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+.forms-facts-small {
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.forms-facts-small dt {
+  font-size: var(--text-xs);
+}
+@media (max-width: 760px) {
+  .forms-list .forms-form-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .forms-form-open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .forms-form-edit {
+    justify-self: start;
+  }
+  .forms-detail-actions-end {
+    margin-inline-start: 0;
+  }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .forms-row-action {
+    width: 44px;
+    min-height: 44px;
+  }
+  .forms-row-open {
+    min-height: 56px;
+  }
+}
+
+/* Forms on a phone: the form's own header and the list take less room, so six rows fit above the bar. */
+@media (max-width: 760px) {
+  .forms-form-page {
+    gap: var(--space-3);
+  }
+  .forms-form-page > .page-header {
+    margin-bottom: 0;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+  }
+  .forms-form-page > .page-header .page-header-text {
+    flex: 1 1 140px;
+    gap: var(--space-1);
+  }
+  .forms-form-page > .page-header .page-actions {
+    flex: none;
+  }
+  .forms-form-page .tabs {
+    margin-bottom: 0;
+  }
+  .forms-view,
+  .forms-view-body {
+    gap: var(--space-2);
+  }
+  .forms-toolbar {
+    gap: var(--space-2);
+  }
+  .forms-inbox-list .forms-row {
+    padding: 0 var(--space-3) 0 var(--space-1);
+  }
+  .forms-row-open {
+    min-height: 50px;
+    padding: var(--space-1) var(--space-2);
+  }
+  .forms-list-heading {
+    font-size: var(--text-sm);
   }
 }

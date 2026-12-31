@@ -42,7 +42,7 @@ events sort after everything already read. Nothing is skipped, whatever order tr
 - The change feed and environment sync use the same cursor shape.
 - The ids are the server's: a database restored on another one brings ids that server hasn't given out ([Another server's ids](#another-servers-ids-413)).
 
-## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; mounts' settings, #189/#190; removing a created page, #204; recorded moves' cycle check, #211)
+## Lock order
 
 Every transaction takes its locks in one order, so two can't each hold what the other waits for:
 
@@ -109,7 +109,8 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    under that page in the changeset (after its entry lock, before it reads what is under it, #204), so a create under
    it can't land between its check and its purge. A create with a parent takes that lock before it reads the parent, so
    one that waited finds it gone (not found); a recorded move under a page a changeset created is refused anyway
-   (`notAllowedChild`, from its own check after the lock). Sync's set-aside, which removes several in one transaction, takes them all up
+   (`notAllowedChild`, from its own check after the lock), except environment sync's, which takes the placement lock
+   under that page first. Sync's set-aside, which removes several in one transaction, takes them all up
    front after its entry locks. With `move` it also writes the shared draft, so it takes the publish lock before the changeset's,
    then the entry's lock with those of the pages drafted under it in one call, then the placement lock of its new place there.
    Then the draft-routes locks (advisory, #185), for derived routes ([03](../spec/03-content-model.md#routes)): they are made of

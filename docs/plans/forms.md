@@ -53,6 +53,7 @@ forms don't wait for. Changes in the core go to `main` one by one. The forms pac
 ## The form
 
 - For forms editors build. Typed input for business logic stays an ordinary endpoint.
+- In this version a form belongs to one site: its page after sending, its submissions and its recipients belong to that site too. A shared form is refused at publish and cannot take submissions.
 - Always an entry of its own that pages refer to. An unpublished form shows nothing where the page has it. What to say about that is the page's text.
 - A form created from a page gets all the page's languages. One created on its own gets those the editor chooses.
 - A page can't be published in a language its form doesn't have. The refusal offers to add the language to the form. A fallback language doesn't count. A form that has

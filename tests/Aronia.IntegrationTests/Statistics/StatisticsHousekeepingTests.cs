@@ -12,7 +12,7 @@ using static Aronia.IntegrationTests.Statistics.Stats;
 
 namespace Aronia.IntegrationTests.Statistics;
 
-/// <summary>Where nothing is counted, how long counts are kept, and a host that sends them on (docs/plans/statistics.md, items 4, 7 and 8).</summary>
+/// <summary>Where nothing is counted, how long counts are kept, and a host that sends them on (docs/spec/10-platform.md#statistics).</summary>
 public sealed class StatisticsHousekeepingTests
 {
     private static readonly string[] Tables = ["views", "referrers", "searches", "search_clicks", "missing", "bots", "bot_pages", "bot_latest", "dismissals"];

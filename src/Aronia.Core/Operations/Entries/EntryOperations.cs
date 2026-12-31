@@ -82,7 +82,7 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
 
 [McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" } or { \"$html\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which. A baseRevision is the sys.revision of a get_entry where the change goes: with that changeset, or without one for shared.")]
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
-    Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.")]
+    Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. For an entry with a matched list and languages, a changeset write enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along.")]
 [HttpEndpoint("PATCH", "entries/{entry}")]
 [OperationExample("Set a field and a component's field by key", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "set": { "heading": "Hello, world", "sections[k:7Hq2].headline": "Welcome!" }, "baseRevision": 7 }""")]
 [OperationExample("Insert and remove components", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "ops": [ { "op": "insert", "path": "sections", "value": { "type": "hero", "fields": { "headline": "New" } } }, { "op": "remove", "path": "sections", "key": "Zr4k" } ] }""")]
@@ -157,7 +157,7 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
 }
 
 [Operation("entries.replacePart", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
-    Summary = "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing.")]
+    Summary = "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. For an entry with a matched list and languages, a changeset replace enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along.")]
 [HttpEndpoint("PUT", "entries/{entry}/parts/{locale}")]
 [OperationExample("Replace the en variant's fields", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "baseRevision": 7, "fields": { "heading": "Hello", "summary": null } }""")]
 [OperationReasons(UsageReason.UnknownField, ValidationReason.FieldInvalid, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.DraftLeased)]
@@ -208,11 +208,18 @@ public sealed record GetEntry : IOperation<EntryView>
     Summary = "Validate what publishing an entry's shared drafts now would put on the site, as entries.publish would, for anyone who may read the entry: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. It says nothing of who may publish it.")]
 [HttpEndpoint("POST", "entries/{entry}/validate")]
 [OperationExample("Would it publish?", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90" }""")]
+[OperationExample("Together with a new picture", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "with": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"] }""")]
 [OperationReasons(NotFoundReason.Entry)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record ValidateEntry : IOperation<EntryValidation>
+public sealed record ValidateEntry : IOperation<EntryValidation>, IValidatableOperation
 {
     public required EntryRef Entry { get; init; }
+
+    /// <summary>More entries to judge together with it, as <c>entries.publish</c> would publish them: each problem and warning names its entry.</summary>
+    [MaxItems(PublishEntry.MaxWith)]
+    public IReadOnlyList<EntryRef>? With { get; init; }
+
+    public IEnumerable<ProblemError> Validate() => PublishEntry.PlainEntries(With);
 }
 
 /// <summary>
@@ -273,11 +280,13 @@ public sealed record PublishEntry : IOperation<EntryWriteResult>, IValidatableOp
     [MaxItems(MaxWith)]
     public IReadOnlyList<EntryRef>? With { get; init; }
 
-    public IEnumerable<ProblemError> Validate()
+    public IEnumerable<ProblemError> Validate() => PlainEntries(With);
+
+    internal static IEnumerable<ProblemError> PlainEntries(IReadOnlyList<EntryRef>? with)
     {
-        for (var i = 0; i < (With?.Count ?? 0); i++)
+        for (var i = 0; i < (with?.Count ?? 0); i++)
         {
-            if (With![i] is { Version: not null } or { Locale: not null })
+            if (with![i] is { Version: not null } or { Locale: not null })
             {
                 yield return new ProblemError($"/with/{i}", "badRef", "'with' takes plain entries: each publishes everything its shared draft changes, not a version or one locale of it");
             }

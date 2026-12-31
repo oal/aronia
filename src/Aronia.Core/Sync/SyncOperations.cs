@@ -1037,6 +1037,8 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> ApplyPageAsync(OperationContext ctx, string key, string direction, string? pullSource, SyncSourceRow? row, SyncChanges page,
         SyncApplyOptions options, CancellationToken ct, IReadOnlyList<(Guid Entry, SyncBaseRow Base)>? settled = null)
     {
+        // Rule 16: sync writes every language as the source has it, and doesn't carry.
+        ctx.MatchedCarryDisabled = true;
         var sourceLabel = pullSource ?? page.Environment.Name;
         if (row?.SourceId is { } known && page.Environment.Id is { } now && known != now && !options.Reset)
         {
@@ -1519,6 +1521,14 @@ internal static class SyncApplier
             {
                 PlanApplyResult applied;
                 ctx.DepthCheckedByPublish = true;
+                ctx.MovesUnderCreatedParents = true;
+                ctx.KeepsDeletedReferences = true;
+                // An entry live at the source with no published language is created without a language: its invariant part
+                // alone, with no variant drafted (its create handler skips the default language's empty draft).
+                ctx.CreatedWithoutLanguage = accepted
+                    .Where(a => a.Item.Live && a.Item.Variants is not { Count: > 0 })
+                    .Select(a => a.Item.Entry)
+                    .ToHashSet();
                 try
                 {
                     applied = await PlanExecutor.ApplyAsync(ctx, plan, ChangesetKinds.Sync, ct).ConfigureAwait(false);
@@ -1526,6 +1536,9 @@ internal static class SyncApplier
                 finally
                 {
                     ctx.DepthCheckedByPublish = false;
+                    ctx.MovesUnderCreatedParents = false;
+                    ctx.KeepsDeletedReferences = false;
+                    ctx.CreatedWithoutLanguage = null;
                 }
                 appliedSteps = applied.Steps;
                 changeset = applied.Changeset ?? changeset;
@@ -2031,8 +2044,10 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
     {
         // Sync carries the source's end times even after they have passed here, so its own validation and publish allow them.
+        // It writes every language as the source has it, and matched-list carry stays off when it publishes too.
         var allowedPast = ctx.AllowsPastPublishUntil;
         ctx.AllowsPastPublishUntil = true;
+        ctx.MatchedCarryDisabled = true;
         try
         {
             return await FinishCoreAsync(ctx, row, publish, ct).ConfigureAwait(false);
@@ -2266,6 +2281,7 @@ internal static class SyncApplier
     private static List<PlanStep> Steps(OperationContext ctx, List<SyncItem> items, IReadOnlyDictionary<Guid, Accepted> accepted)
     {
         var steps = new List<PlanStep>();
+        var moves = new List<PlanStep>();
         foreach (var item in items)
         {
             var existing = accepted.GetValueOrDefault(item.Entry)?.Here;
@@ -2329,9 +2345,10 @@ internal static class SyncApplier
             // gets the source's place, also when it wasn't live before (its drafted place is where it is here).
             if (existing is not null && type.IsTreePage && hereParent != item.Parent && (!type.HasVariants || variants.Count > 0))
             {
-                steps.Add(new PlanStep { Move = JsonValue.Create(item.Entry.ToString()), Parent = item.Parent is { } to ? JsonValue.Create(to.ToString()) : null });
+                moves.Add(new PlanStep { Move = JsonValue.Create(item.Entry.ToString()), Parent = item.Parent is { } to ? JsonValue.Create(to.ToString()) : null });
             }
         }
-        return steps;
+        // Moves go last in the page: a parent and a page moved under it are created or changed before any move runs.
+        return [.. steps, .. moves];
     }
 }

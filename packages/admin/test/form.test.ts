@@ -29,6 +29,16 @@ const manifest = {
   labels: { nb: { article: "Artikkel", "article.heading": "Overskrift", "group:Details": "Detaljer", "ArticleKind.guide": "Veiledning", "SeoMeta.title": "Tittel" } },
 };
 
+describe("a type without a label of its own", () => {
+  const model = (language: string, extra: object = {}) => readForm({ types: [{ key: "menuItem", kind: "component", name: "MenuItem", fields: [], ...extra }, { key: "factBox", name: "FactBox", fields: [] }] }, language);
+  it("is called by its name in words, and a menu's item in the reader's language", () => {
+    expect(typeLabel(model("en"), "factBox")).toBe("Fact box");
+    expect(typeLabel(model("en"), "menuItem")).toBe("Menu item");
+    expect(typeLabel(model("nb"), "menuItem")).toBe("Menypunkt");
+    expect(typeLabel(model("nb", { label: "Lenke" }), "menuItem")).toBe("Lenke");
+  });
+});
+
 describe("the form model", () => {
   it("labels fields, types, groups and enum members in the UI language, falling back to the model's names", () => {
     const nb = readForm(manifest, "nb");
@@ -96,5 +106,11 @@ describe("editor values", () => {
     const local = toLocalInput("2027-03-01T08:30:00Z");
     expect(fromLocalInput(local)).toBe("2027-03-01T08:30:00Z");
     expect(fromLocalInput("")).toBeNull();
+  });
+
+  it("keeps a year that is being typed", () => {
+    for (const typed of ["0002-04-14T18:00", "0020-04-14T18:00", "0203-04-14T18:00", "2031-04-14T18:00"]) {
+      expect(toLocalInput(fromLocalInput(typed)!)).toBe(typed);
+    }
   });
 });

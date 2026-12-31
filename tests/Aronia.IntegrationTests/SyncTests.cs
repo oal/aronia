@@ -10,6 +10,7 @@ using Aronia.Problems;
 using Aronia.Sync;
 using Aronia.AspNetCore;
 using Aronia.TestStorage;
+using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -343,6 +344,39 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
         Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
     }
+
+    /// <summary>The source's feed page since the target's cursor, once <paramref name="shows"/> holds.</summary>
+    private static async Task<SyncChanges> FeedAsync(AroniaTestHost source, AroniaTestHost target, Func<IReadOnlyList<SyncItem>, bool> shows)
+    {
+        var since = await CursorAsync(target);
+        await WaitForFeedAsync(source, shows, since);
+        var changes = await source.ExecuteAsync(new GetSyncChanges { Limit = 500, Since = since });
+        Assert.False(changes.More);
+        return changes;
+    }
+
+    /// <summary>Pushes a page into the target's open sync changeset without finishing it.</summary>
+    private static async Task<Guid> PushOpenPageAsync(AroniaTestHost target, SyncChanges changes)
+    {
+        var result = await target.ExecuteAsync(new SyncPush { Changes = changes });
+        Assert.Empty(result.Conflicts);
+        return result.Changeset ?? throw new InvalidOperationException("the page opened no sync changeset");
+    }
+
+    private static async Task<SyncResult> FinishPushAsync(AroniaTestHost target, SyncChanges last)
+    {
+        var result = await target.ExecuteAsync(new SyncPush { Changes = last with { Items = [], Since = last.Next }, Finish = true });
+        Assert.Empty(result.Conflicts);
+        return result;
+    }
+
+    private static async Task HideAsync(AroniaTestHost host, string page) =>
+        (await host.Authoring.PostConfirmed($"entries/{page}/visibility", new JsonObject { ["visibility"] = new JsonArray("members") })).Expect(HttpStatusCode.OK);
+
+    private static JsonArray LinkTo(string entry) => new(new JsonObject
+    {
+        ["fields"] = new JsonObject { ["label"] = "Link", ["target"] = new JsonObject { ["kind"] = "internal", ["ref"] = entry } },
+    });
 
     /// <summary>Brings the source's changes over by push, or by pull, and returns what was reported and the last step.</summary>
     private static async Task<(Dictionary<string, string> Reported, string? Last)> BringAsync(AroniaTestHost source, AroniaTestHost target, bool push, string? since)
@@ -1852,6 +1886,464 @@ public sealed class SyncTests : IDisposable
         var resolved = (await target.Query.GetJson($"sites/main/resolve?path={Uri.EscapeDataString("/reports_2023--q4")}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(page, (string?)resolved["entry"]!["id"]);
         Assert.Equal("Reports", (string?)resolved["entry"]!["fields"]!["heading"]);
+    }
+
+    [Fact]
+    public async Task Rule_16_sync_writes_each_language_as_the_source_has_it_without_carrying()
+    {
+        await using var source = await SourceAsync();
+        JsonObject Input(string key, string label) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, id));
+
+        // The source's published languages differ on purpose: en has b, nb has only a.
+        var enWithB = new JsonArray(Input("a", "A en"), Input("b", "B en")).ToJsonString();
+        await Database.ExecuteAsync(source,
+            "UPDATE aronia.versions SET data = jsonb_set(data, '{inputs}', $2::jsonb) WHERE id = (SELECT published_version_id FROM aronia.parts WHERE entry_id = $1 AND locale = 'en')",
+            Guid.Parse(id), enWithB);
+
+        await using var target = await TargetAsync(source);
+        var steps = await PullAsync(target);
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        List<string?> Keys(JsonNode entry) => [.. entry["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])];
+        var en = (await target.Authoring.GetJson($"entries/{id}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        var nb = (await target.Authoring.GetJson($"entries/{id}?locale=nb")).Expect(HttpStatusCode.OK).Json;
+        // If sync carried from the first language written, nb's step would remove b from en (and nb would differ).
+        Assert.Equal(["a", "b"], Keys(en));
+        Assert.Equal(["a"], Keys(nb));
+        Assert.Equal("A nb", (string?)nb["fields"]!["inputs"]![0]!["fields"]!["label"]);
+    }
+
+    [Fact]
+    public async Task Sync_clears_carried_only_when_forking_a_shared_draft_so_a_live_source_language_publishes()
+    {
+        await using var source = await SourceAsync();
+        JsonObject Input(string key, string label) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await source.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (string)created["entry"]!["id"]!;
+        (await source.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await source.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, id));
+
+        await using var target = await TargetAsync(source);
+        (await target.Authoring.PostJson("entries", new JsonObject
+        {
+            ["id"] = id, ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created);
+        (await target.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb")) },
+        })).Expect(HttpStatusCode.Created);
+        (await target.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        var storage = target.Services.GetRequiredService<IStorage>();
+        await using (var session = await storage.BeginAsync(Ct))
+        {
+            var draft = (await session.Content.GetSharedDraftsAsync(Guid.Parse(id), Ct)).Single(d => d.Locale == "nb");
+            await session.Content.SaveDraftAsync(draft with { CarriedOnly = true }, Ct);
+            await session.CommitAsync(Ct);
+        }
+
+        var steps = await PullAsync(target, new JsonObject { ["theirs"] = true });
+        Assert.True((string?)steps[^1]["step"] is "published" or "upToDate", string.Join("\n", steps.Select(s => s.ToJsonString())));
+        Assert.True(await Database.ScalarAsync(target,
+            "SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale = 'nb'", Guid.Parse(id)) > 0);
+    }
+
+    [Theory]
+    [InlineData(true, "plain")]
+    [InlineData(false, "plain")]
+    [InlineData(true, "link")]
+    [InlineData(false, "link")]
+    public async Task A_page_moved_under_a_parent_created_in_the_same_sync_page_comes_over(bool push, string shape)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var guide = await Routes.PageAsync(source, "guide", root);
+        var below = await Routes.PageAsync(source, "below", guide);
+        await WaitForFeedAsync(source, items => Shows(items, below));
+        await using var target = await TargetAsync(source);
+        var (initial, first) = await BringAsync(source, target, push, null);
+        Assert.Equal("published", first);
+        Assert.Empty(initial);
+
+        var since = await CursorAsync(target);
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        if (shape == "link")
+        {
+            // Handbook links to Guide, so sync orders Guide before Handbook.
+            (await source.Authoring.PatchJson($"entries/{handbook}", new JsonObject
+            {
+                ["set"] = new JsonObject { ["links"] = LinkTo(guide) },
+            })).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(source, handbook);
+        }
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = handbook })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, handbook) && Shows(items, guide, i => i.Parent == Guid.Parse(handbook)), since);
+
+        var (reported, last) = await BringAsync(source, target, push, since);
+        Assert.Equal("published", last);
+        Assert.Empty(reported);
+        Assert.Equal(guide, await Routes.EntryAtAsync(target, "/handbook/guide"));
+        Assert.Equal(below, await Routes.EntryAtAsync(target, "/handbook/guide/below"));
+        Assert.Equal(("/handbook/guide", 301), await Routes.RedirectAsync(target, "/guide"));
+        Assert.Equal(("/handbook/guide/below", 301), await Routes.RedirectAsync(target, "/guide/below"));
+        if (!push)
+        {
+            Assert.Equal("upToDate", (string?)(await PullAsync(target))[^1]["step"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(true, "deep")]
+    [InlineData(false, "deep")]
+    [InlineData(true, "turned")]
+    [InlineData(false, "turned")]
+    public async Task Several_new_levels_and_a_turned_tree_move_under_them_in_one_sync(bool push, string shape)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var guide = await Routes.PageAsync(source, "guide", root);
+        var below = await Routes.PageAsync(source, "below", guide);
+        await WaitForFeedAsync(source, items => Shows(items, below));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (await BringAsync(source, target, push, null)).Last);
+        var since = await CursorAsync(target);
+
+        if (shape == "deep")
+        {
+            var handbook = await Routes.PageAsync(source, "handbook", root);
+            var one = await Routes.PageAsync(source, "one", handbook);
+            var two = await Routes.PageAsync(source, "two", one);
+            (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = two })).Expect(HttpStatusCode.OK);
+            (await Routes.SlugAsync(source, handbook, "manual")).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(source, handbook);
+            await WaitForFeedAsync(source, items => Shows(items, guide, i => i.Parent == Guid.Parse(two)), since);
+
+            var (reported, last) = await BringAsync(source, target, push, since);
+            Assert.Equal("published", last);
+            Assert.Empty(reported);
+            Assert.Equal(guide, await Routes.EntryAtAsync(target, "/manual/one/two/guide"));
+            Assert.Equal(below, await Routes.EntryAtAsync(target, "/manual/one/two/guide/below"));
+        }
+        else
+        {
+            // Below leaves Guide, gets a new page, and Guide moves under that one: the ancestor turns around.
+            (await Routes.MoveAsync(source, below, new JsonObject { ["parent"] = root })).Expect(HttpStatusCode.OK);
+            var fresh = await Routes.PageAsync(source, "fresh", below);
+            (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = fresh })).Expect(HttpStatusCode.OK);
+            await WaitForFeedAsync(source, items => Shows(items, guide, i => i.Parent == Guid.Parse(fresh)), since);
+
+            var (reported, last) = await BringAsync(source, target, push, since);
+            Assert.Equal("published", last);
+            Assert.Empty(reported);
+            Assert.Equal(below, await Routes.EntryAtAsync(target, "/below"));
+            Assert.Equal(guide, await Routes.EntryAtAsync(target, "/below/fresh/guide"));
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_parent_whose_address_is_taken_here_sets_it_and_the_moved_page_aside(bool push)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var guide = await Routes.PageAsync(source, "guide", root);
+        var below = await Routes.PageAsync(source, "below", guide);
+        await WaitForFeedAsync(source, items => Shows(items, below));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (await BringAsync(source, target, push, null)).Last);
+        var local = await Routes.PageAsync(target, "handbook", root);
+
+        var since = await CursorAsync(target);
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = handbook })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, handbook) && Shows(items, guide, i => i.Parent == Guid.Parse(handbook)), since);
+
+        var (reported, last) = await BringAsync(source, target, push, since);
+        Assert.Equal("upToDate", last);
+        Assert.Equal(new[] { handbook, guide }.Order(), reported.Keys.Order());
+        Assert.All(reported.Values, reason => Assert.Equal("invalid", reason));
+        Assert.Equal(local, await Routes.EntryAtAsync(target, "/handbook"));
+        Assert.Equal(guide, await Routes.EntryAtAsync(target, "/guide"));
+        Assert.Equal(below, await Routes.EntryAtAsync(target, "/guide/below"));
+    }
+
+    [Fact]
+    public async Task A_parent_created_in_an_earlier_page_of_an_open_sync_changeset_takes_a_move_in_the_next()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var guide = await Routes.PageAsync(source, "guide", root);
+        var below = await Routes.PageAsync(source, "below", guide);
+        await WaitForFeedAsync(source, items => Shows(items, below));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (await BringAsync(source, target, true, null)).Last);
+
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        var first = await FeedAsync(source, target, items => Shows(items, handbook));
+        var changeset = await PushOpenPageAsync(target, first);
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = handbook })).Expect(HttpStatusCode.OK);
+        var second = await FeedAsync(source, target, items => Shows(items, guide, i => i.Parent == Guid.Parse(handbook)));
+        Assert.Equal(changeset, await PushOpenPageAsync(target, second));
+        var done = await FinishPushAsync(target, second);
+
+        Assert.Equal("published", done.Step);
+        Assert.Equal(guide, await Routes.EntryAtAsync(target, "/handbook/guide"));
+        Assert.Equal(below, await Routes.EntryAtAsync(target, "/handbook/guide/below"));
+    }
+
+    [Theory]
+    [InlineData(true, "publicToMembers")]
+    [InlineData(false, "publicToMembers")]
+    [InlineData(true, "nested")]
+    [InlineData(false, "nested")]
+    [InlineData(true, "linkCycle")]
+    [InlineData(false, "linkCycle")]
+    public async Task A_move_under_a_new_parent_keeps_the_visibility_that_parent_will_have(bool push, string shape)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var area = await Routes.PageAsync(source, "area", root);
+        if (shape != "publicToMembers")
+        {
+            await HideAsync(source, area);
+        }
+        var guide = await Routes.PageAsync(source, "guide", area);
+        var below = await Routes.PageAsync(source, "below", guide);
+        await WaitForFeedAsync(source, items => Shows(items, below));
+        await using var target = await TargetAsync(source);
+        var (initial, first) = await BringAsync(source, target, push, null);
+        Assert.Equal("published", first);
+        Assert.Empty(initial);
+        var since = await CursorAsync(target);
+
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        await HideAsync(source, handbook);
+        var parent = handbook;
+        if (shape == "nested")
+        {
+            parent = await Routes.PageAsync(source, "deeper", handbook);
+            await HideAsync(source, parent);
+        }
+        if (shape == "linkCycle")
+        {
+            // Both pages link to each other: sync orders them as they come, before the move either way.
+            (await source.Authoring.PatchJson($"entries/{guide}", new JsonObject { ["set"] = new JsonObject { ["links"] = LinkTo(handbook) } })).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(source, guide);
+            (await source.Authoring.PatchJson($"entries/{handbook}", new JsonObject { ["set"] = new JsonObject { ["links"] = LinkTo(guide) } })).Expect(HttpStatusCode.OK);
+            await Routes.PublishAsync(source, handbook);
+        }
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = parent })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, handbook) && Shows(items, guide, i => i.Parent == Guid.Parse(parent)), since);
+
+        var (reported, last) = await BringAsync(source, target, push, since);
+        Assert.Equal("published", last);
+        Assert.Empty(reported);
+        var moved = (await target.Authoring.GetJson($"entries/{guide}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(parent, (string?)moved["sys"]!["parent"]);
+        Assert.Equal("members", await Database.ScalarTextAsync(target, "SELECT effective_visibility FROM aronia.entries WHERE id = $1", Guid.Parse(guide)));
+        Assert.Equal("members", await Database.ScalarTextAsync(target, "SELECT effective_visibility FROM aronia.entries WHERE id = $1", Guid.Parse(below)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_members_only_page_moved_under_a_new_members_only_parent_is_not_widened(bool push)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var area = await Routes.PageAsync(source, "area", root);
+        await HideAsync(source, area);
+        var guide = await Routes.PageAsync(source, "guide", area);
+        var below = await Routes.PageAsync(source, "below", guide);
+        await WaitForFeedAsync(source, items => Shows(items, below));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (await BringAsync(source, target, push, null)).Last);
+        var since = await CursorAsync(target);
+
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        await HideAsync(source, handbook);
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = handbook })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, handbook) && Shows(items, guide, i => i.Parent == Guid.Parse(handbook)), since);
+
+        Guid changeset;
+        if (push)
+        {
+            var changes = await FeedAsync(source, target, items => Shows(items, handbook) && Shows(items, guide, i => i.Parent == Guid.Parse(handbook)));
+            changeset = await PushOpenPageAsync(target, changes);
+            var diff = (await target.Authoring.GetJson($"changesets/{changeset}/diff")).Expect(HttpStatusCode.OK).Json;
+            var diffGuide = diff["entries"]!.AsArray().Single(e => (string?)e!["entry"] == guide)!;
+            Assert.Null(diffGuide["visibility"]);
+            Assert.Equal("published", (await FinishPushAsync(target, changes)).Step);
+        }
+        else
+        {
+            var opened = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+            Assert.Equal("pulled", (string?)opened["step"]);
+            changeset = Guid.Parse((string)opened["changeset"]!);
+            var diff = (await target.Authoring.GetJson($"changesets/{changeset}/diff")).Expect(HttpStatusCode.OK).Json;
+            var diffGuide = diff["entries"]!.AsArray().Single(e => (string?)e!["entry"] == guide)!;
+            Assert.Null(diffGuide["visibility"]);
+            Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        }
+        var moved = (await target.Authoring.GetJson($"entries/{guide}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(handbook, (string?)moved["sys"]!["parent"]);
+        Assert.Equal("members", await Database.ScalarTextAsync(target, "SELECT effective_visibility FROM aronia.entries WHERE id = $1", Guid.Parse(guide)));
+        Assert.Equal("members", await Database.ScalarTextAsync(target, "SELECT effective_visibility FROM aronia.entries WHERE id = $1", Guid.Parse(below)));
+    }
+
+    [Theory]
+    [InlineData("preview")]
+    [InlineData("removeParent")]
+    [InlineData("removeChild")]
+    [InlineData("abandon")]
+    [InlineData("reverse")]
+    [InlineData("reviewerMove")]
+    public async Task An_open_push_changeset_holds_a_move_under_a_new_parent(string shape)
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var guide = await Routes.PageAsync(source, "guide", root);
+        var below = await Routes.PageAsync(source, "below", guide);
+        var other = await Routes.PageAsync(source, "other", root);
+        await WaitForFeedAsync(source, items => Shows(items, below) && Shows(items, other));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (await BringAsync(source, target, true, null)).Last);
+
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = handbook })).Expect(HttpStatusCode.OK);
+        var feed = await FeedAsync(source, target, items => Shows(items, handbook) && Shows(items, guide, i => i.Parent == Guid.Parse(handbook)));
+        var changeset = (await PushOpenPageAsync(target, feed)).ToString();
+
+        switch (shape)
+        {
+            case "preview":
+                var token = (string)(await target.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["changesets"] = new JsonArray(changeset) }))
+                    .Expect(HttpStatusCode.Created).Json["secret"]!;
+                var tree = (await target.Query.GetJson($"sites/main/tree?root={handbook}&depth=2", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+                Assert.Contains(guide, tree.ToJsonString(), StringComparison.Ordinal);
+                var resolved = (await target.Query.GetJson("sites/main/resolve?path=/handbook/guide/below", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json;
+                Assert.Contains(below, resolved.ToJsonString(), StringComparison.Ordinal);
+                Assert.Equal(guide, await Routes.EntryAtAsync(target, "/guide"));
+                Assert.Equal("published", (await FinishPushAsync(target, feed)).Step);
+                Assert.Equal(below, await Routes.EntryAtAsync(target, "/handbook/guide/below"));
+                break;
+            case "removeParent":
+                var refused = await target.Authoring.PostJson($"changesets/{changeset}/entries/{handbook}/remove", new JsonObject());
+                var problem = refused.Problem(HttpStatusCode.UnprocessableEntity, "validation", "draftedChildren");
+                Assert.Contains("page(s) sit under", (string?)problem["detail"], StringComparison.Ordinal);
+                Assert.Contains(guide, (string?)problem["detail"], StringComparison.Ordinal);
+                break;
+            case "removeChild":
+                (await target.Authoring.PostJson($"changesets/{changeset}/entries/{guide}/remove", new JsonObject())).Expect(HttpStatusCode.OK);
+                Assert.Equal("published", (await FinishPushAsync(target, feed)).Step);
+                Assert.Equal(guide, await Routes.EntryAtAsync(target, "/guide"));
+                Assert.Equal(below, await Routes.EntryAtAsync(target, "/guide/below"));
+                break;
+            case "abandon":
+                (await target.Authoring.PostConfirmed($"changesets/{changeset}/abandon", new JsonObject())).Expect(HttpStatusCode.OK);
+                Assert.Equal(guide, await Routes.EntryAtAsync(target, "/guide"));
+                Assert.Equal(below, await Routes.EntryAtAsync(target, "/guide/below"));
+                Assert.Null(await Routes.EntryAtAsync(target, "/handbook"));
+                break;
+            case "reverse":
+                (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = root })).Expect(HttpStatusCode.OK);
+                (await source.Authoring.PostConfirmed($"entries/{handbook}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+                var back = await FeedAsync(source, target, items => Shows(items, guide, i => i.Parent == Guid.Parse(root)) && Shows(items, handbook, i => !i.Live));
+                await PushOpenPageAsync(target, back);
+                Assert.Empty((await FinishPushAsync(target, back)).Conflicts);
+                Assert.Equal(guide, await Routes.EntryAtAsync(target, "/guide"));
+                Assert.Equal(below, await Routes.EntryAtAsync(target, "/guide/below"));
+                Assert.Null(await Routes.EntryAtAsync(target, "/handbook"));
+                break;
+            case "reviewerMove":
+                (await Routes.MoveAsync(target, other, new JsonObject { ["parent"] = handbook, ["changeset"] = changeset }))
+                    .Problem(HttpStatusCode.UnprocessableEntity, "validation", "notAllowedChild");
+                (await Routes.MoveAsync(target, other, new JsonObject { ["parent"] = guide, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+                Assert.Equal("published", (await FinishPushAsync(target, feed)).Step);
+                Assert.Equal(other, await Routes.EntryAtAsync(target, "/handbook/guide/other"));
+                break;
+        }
+    }
+
+    [Fact]
+    public async Task A_limited_grant_sync_actor_is_checked_and_can_move_under_a_new_parent_it_covers()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        var guide = await Routes.PageAsync(source, "guide", root);
+        var below = await Routes.PageAsync(source, "below", guide);
+        await WaitForFeedAsync(source, items => Shows(items, below));
+        await using var target = await TargetAsync(source, new()
+        {
+            ["Aronia:Access:Grants:narrow@example.com:Roles:0"] = "editor",
+            ["Aronia:Access:Grants:narrow@example.com:Site"] = "main",
+            ["Aronia:Access:Grants:narrow@example.com:Subtree"] = guide,
+            ["Aronia:Access:Grants:broad@example.com:Roles:0"] = "editor",
+            ["Aronia:Access:Grants:broad@example.com:Site"] = "main",
+            ["Aronia:Access:Grants:broad@example.com:Subtree"] = root,
+        });
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        var since = await CursorAsync(target);
+        var handbook = await Routes.PageAsync(source, "handbook", root);
+        (await Routes.MoveAsync(source, guide, new JsonObject { ["parent"] = handbook })).Expect(HttpStatusCode.OK);
+        await WaitForFeedAsync(source, items => Shows(items, handbook) && Shows(items, guide, i => i.Parent == Guid.Parse(handbook)), since);
+
+        // The new parent is outside a grant confined to Guide: sync refuses, and nothing is applied.
+        using var narrow = target.CreateAuthoringClient(await target.Services.IssueUserTokenAsync("narrow@example.com", "Narrow editor",
+            ["content:read", "content:write", "content:publish"], Ct));
+        (await narrow.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        Assert.Equal(guide, await Routes.EntryAtAsync(target, "/guide"));
+        Assert.Null(await Routes.EntryAtAsync(target, "/handbook"));
+
+        // A grant that covers the new parent syncs the same page.
+        using var broad = target.CreateAuthoringClient(await target.Services.IssueUserTokenAsync("broad@example.com", "Broad editor",
+            ["content:read", "content:write", "content:publish"], Ct));
+        var steps = new List<JsonObject>();
+        for (var i = 0; i < 50; i++)
+        {
+            var step = (await broad.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+            steps.Add(step);
+            if ((bool?)step["more"] != true)
+            {
+                break;
+            }
+        }
+        Assert.Equal("published", (string?)steps[^1]["step"]);
+        Assert.Equal(guide, await Routes.EntryAtAsync(target, "/handbook/guide"));
+        Assert.Equal(below, await Routes.EntryAtAsync(target, "/handbook/guide/below"));
     }
 
     /// <summary>A sync source client that can be made to fail, or to be slow with files, around the real one; it counts the files it is asked for.</summary>

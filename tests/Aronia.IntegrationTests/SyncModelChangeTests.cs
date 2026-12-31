@@ -2256,6 +2256,222 @@ public sealed class SyncModelChangeTests : IDisposable
         Assert.Equal(left, await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", childId));
     }
 
+    private static async Task UnpublishLanguageAsync(Pair pair, string entry, string locale = "en")
+    {
+        (await pair.Source.Authoring.PostJson($"entries/{entry}/unpublish", new JsonObject { ["locales"] = new JsonArray(locale) })).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, entry, i => i.Live && i.Variants?.ContainsKey(locale) != true, pair.Target);
+    }
+
+    private static async Task<(Pair Pair, string Author, string Home, string Guide)> NewPageWithoutLanguageAsync(bool push, string sourceBlobs, string targetBlobs, bool review = false)
+    {
+        var pair = await Pair.StartAsync(push, sourceBlobs, targetBlobs, review: review);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        var home = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("home", "Home", author));
+        var guide = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("guide", "Guide", author, parent: home));
+        await UnpublishLanguageAsync(pair, guide);
+        return (pair, author, home, guide);
+    }
+
+    private static async Task AssertInvariantOnlyAsync(Pair pair, string entry)
+    {
+        var id = Guid.Parse(entry);
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = '' AND published_version_id IS NOT NULL", id));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale <> ''", id));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND locale <> ''", id));
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.draft_places WHERE entry_id = $1", id));
+        Assert.Null(await Database.ScalarTextAsync(pair.Target, "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", id));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.placements WHERE entry_id = $1", id));
+    }
+
+    private static async Task<string> HashAsync(AroniaTestHost host, string entry) =>
+        SyncItems.Hash((await host.ExecuteAsync(new GetSyncChanges { Entries = entry })).Items.Single());
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_page_with_no_published_language_is_synced_without_a_conflict(bool push)
+    {
+        var (pair, _, _, guide) = await NewPageWithoutLanguageAsync(push, _sourceBlobs, _targetBlobs);
+        await using var _ = pair;
+
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Empty(await pair.SyncAsync());
+        await AssertInvariantOnlyAsync(pair, guide);
+        Assert.Equal(await HashAsync(pair.Source, guide), await HashAsync(pair.Target, guide));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_page_with_no_published_language_is_placed_when_a_language_is_published_later(bool push)
+    {
+        var (pair, _, home, guide) = await NewPageWithoutLanguageAsync(push, _sourceBlobs, _targetBlobs);
+        await using var _ = pair;
+        Assert.Empty(await pair.SyncAsync());
+        await AssertInvariantOnlyAsync(pair, guide);
+
+        (await pair.Source.Authoring.PostJson($"entries/{guide}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, guide, i => i.Variants?.ContainsKey("en") == true, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        Assert.Equal(home, await Database.ScalarTextAsync(pair.Target,
+            "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", Guid.Parse(guide)));
+        Assert.Equal("Guide", await FieldAsync(pair.Target, guide, "heading", site: "docs", locale: "en"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unpublishing_the_last_language_of_an_existing_page_keeps_its_drafted_place(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        var home = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("home", "Home", author));
+        var guide = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("guide", "Guide", author, parent: home));
+        await WaitForChangeAsync(pair.Source, guide, i => i.Live && i.Variants?.ContainsKey("en") == true, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        var id = Guid.Parse(guide);
+        Assert.Equal(home, await Database.ScalarTextAsync(pair.Target,
+            "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", id));
+
+        await UnpublishLanguageAsync(pair, guide);
+        Assert.Empty(await pair.SyncAsync());
+
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = '' AND published_version_id IS NOT NULL", id));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = 'en' AND published_version_id IS NOT NULL", id));
+        Assert.Equal(author, await Database.ScalarTextAsync(pair.Target,
+            "SELECT v.data -> 'author' ->> 'id' FROM aronia.versions v JOIN aronia.parts p ON p.published_version_id = v.id WHERE p.entry_id = $1 AND p.locale = ''", id));
+        Assert.Equal(home, await Database.ScalarTextAsync(pair.Target,
+            "SELECT parent_id::text FROM aronia.draft_places WHERE entry_id = $1", id));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_entry_without_a_required_localized_field_is_synced_without_a_variant(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        await WaitForChangeAsync(pair.Source, author, i => i.Live && i.Variants?.ContainsKey("en") == true, pair.Target);
+        await UnpublishLanguageAsync(pair, author);
+        Assert.Empty(await pair.SyncAsync());
+
+        var id = Guid.Parse(author);
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = '' AND published_version_id IS NOT NULL", id));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale <> ''", id));
+        Assert.Equal(await HashAsync(pair.Source, author), await HashAsync(pair.Target, author));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_page_whose_type_needs_a_parent_is_synced_without_one_and_placed_when_a_language_is_published(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        await pair.RestartAsync(m => SchemaPlanTests.Type(m, "article")["parentTypes"] = new JsonArray("landingPage"));
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        var parent = await Entries.CreateAndPublishAsync(pair.Source, Entries.LandingPage("help", "Help", site: "docs"));
+        var guide = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("guide", "Guide", author, parent: parent));
+        await WaitForChangeAsync(pair.Source, guide, i => i.Live && i.Variants?.ContainsKey("en") == true, pair.Target);
+        await UnpublishLanguageAsync(pair, guide);
+
+        Assert.Empty(await pair.SyncAsync());
+        await AssertInvariantOnlyAsync(pair, guide);
+
+        (await pair.Source.Authoring.PostJson($"entries/{guide}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, guide, i => i.Variants?.ContainsKey("en") == true, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        Assert.Equal(parent, await Database.ScalarTextAsync(pair.Target,
+            "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", Guid.Parse(guide)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_page_with_no_published_language_carries_its_referrer(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        var home = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("home", "Home", author));
+        var guide = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("guide", "Guide", author, parent: home));
+        var referrer = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("referrer", "Referrer", author, parent: home,
+            extra: new JsonObject { ["related"] = guide }));
+        await UnpublishLanguageAsync(pair, guide);
+
+        Assert.Empty(await pair.SyncAsync());
+        await AssertInvariantOnlyAsync(pair, guide);
+        Assert.Equal("Referrer", await FieldAsync(pair.Target, referrer, "heading", site: "docs", locale: "en"));
+        Assert.Equal(guide, await Database.ScalarTextAsync(pair.Target,
+            "SELECT v.data -> 'related' ->> 'id' FROM aronia.versions v JOIN aronia.parts p ON p.published_version_id = v.id WHERE p.entry_id = $1 AND p.locale = ''", Guid.Parse(referrer)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_new_page_with_no_published_language_published_by_a_person_before_a_language_keeps_working(bool push)
+    {
+        var (pair, _, home, guide) = await NewPageWithoutLanguageAsync(push, _sourceBlobs, _targetBlobs, review: true);
+        await using var _ = pair;
+        var waiting = await pair.WaitingChangesetAsync();
+        await pair.PublishChangesetAsync(waiting);
+        await AssertInvariantOnlyAsync(pair, guide);
+        Assert.Empty(await pair.SyncAsync());
+
+        await pair.DisableReviewAsync();
+        (await pair.Source.Authoring.PostJson($"entries/{guide}/publish")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, guide, i => i.Variants?.ContainsKey("en") == true, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        Assert.Equal(home, await Database.ScalarTextAsync(pair.Target,
+            "SELECT parent_id::text FROM aronia.placements WHERE entry_id = $1", Guid.Parse(guide)));
+        Assert.Equal("Guide", await FieldAsync(pair.Target, guide, "heading", site: "docs", locale: "en"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_page_created_with_a_language_then_unpublished_in_the_open_changeset_publishes_without_one(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs, pageSize: push ? 0 : 1);
+        var author = await Entries.CreateAndPublishAsync(pair.Source, Entries.Author("Kari", "Bio"));
+        var home = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("home", "Home", author));
+        await WaitForChangeAsync(pair.Source, home, i => i.Live && i.Variants?.ContainsKey("en") == true, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        var guide = await Entries.CreateAndPublishAsync(pair.Source, Entries.Article("guide", "Guide", author, parent: home));
+        await WaitForChangeAsync(pair.Source, guide, i => i.Live && i.Variants?.ContainsKey("en") == true, pair.Target);
+        if (!push)
+        {
+            await KeepPullOpenAsync(pair, 0);
+        }
+        var waiting = await ApplyFirstPageAsync(pair, push);
+        var id = Guid.Parse(guide);
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'en'", id, waiting));
+
+        await UnpublishLanguageAsync(pair, guide);
+        await ApplyOpenAsync(pair, push, 1);
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'en'", id, waiting));
+
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale = '' AND published_version_id IS NOT NULL", id));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.parts WHERE entry_id = $1 AND locale <> '' AND published_version_id IS NOT NULL", id));
+        Assert.Equal(await HashAsync(pair.Source, guide), await HashAsync(pair.Target, guide));
+    }
+
     [Theory]
     [InlineData(false, "direct")]
     [InlineData(true, "direct")]

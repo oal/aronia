@@ -79,9 +79,8 @@ sites, and checking bots by their operators' published addresses.
 
 ## The admin on one stage
 
-Under way ([plan](../plans/admin-redesign.md), [ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md)): the
-site's own page fills the admin, with one panel to pick in and one bar for the place and the action, in place of three editors and two
-reviews. Decided after fifteen rounds of prototypes. It adds no operation and no rule. [13](13-admin.md) describes it.
+Done ([ADR 0045](../adr/0045-one-stage-for-browsing-editing-and-reviewing.md)): the site's own page fills the admin, with one panel to pick in and one bar for the place and the action, in place of three editors and two
+reviews. Decided after fifteen rounds of prototypes. [13](13-admin.md) describes it.
 
 ## Forms
 

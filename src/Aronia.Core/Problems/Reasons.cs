@@ -232,6 +232,9 @@ public enum NotFoundReason
 
     /// <summary>The event handler has no parked or failing event with the id (M18-A).</summary>
     HandlerFailure,
+
+    /// <summary>There is no form submission with the id that the actor may read (issue 829).</summary>
+    Submission,
 }
 
 public enum ConflictReason
@@ -338,8 +341,8 @@ public enum ValidationReason
     LiveChildren,
 
     /// <summary>
-    /// Pages created in the changeset are drafted under the entry being removed from it, so it can't go: their drafts name
-    /// it as their parent.
+    /// Pages created in the changeset or moved there by environment sync are drafted under the entry being removed from
+    /// it, so it can't go: their drafts name it as their parent.
     /// </summary>
     DraftedChildren,
 
@@ -490,7 +493,7 @@ public static class Fail
         Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, null, extensions, fix);
 
     /// <summary>
-    /// A direct read of a live entry the reader isn't admitted to (docs/spec/09-security.md#visibility): 401 for a reader
+    /// A direct read of a live entry the reader isn't admitted to (docs/spec/09-security.md#visibility-m20): 401 for a reader
     /// who isn't signed in (no read token, or one narrowed to no visitor), 403 otherwise, with the effective visibility it
     /// needs as <c>visibility</c> (its requirements, each a list of names any of which admits a reader).
     /// </summary>

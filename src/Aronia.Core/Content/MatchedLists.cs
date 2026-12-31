@@ -941,6 +941,19 @@ public static class MatchedLists
         bool LostFields(IFieldSet set, MatchedContext fieldsContext, JsonObject beforeFields, JsonObject? afterFields)
         {
             var any = false;
+            // A stored field the running model doesn't know is this language's too: kept when the same value stays,
+            // lost when the value goes or changes (an invariant value takes the writer's fields, which lack it).
+            foreach (var (key, beforeValue) in beforeFields)
+            {
+                if (!UnknownFields.IsUnknown(set, key) || IsEmptyUnknown(beforeValue))
+                {
+                    continue;
+                }
+                if (afterFields is null || !afterFields.TryGetPropertyValue(key, out var afterValue) || !SameNode(beforeValue, afterValue))
+                {
+                    any = true;
+                }
+            }
             foreach (var inner in set.Fields)
             {
                 if (inner.IsItemInvariant(fieldsContext) || !beforeFields.TryGetPropertyValue(inner.Key, out var beforeValue)) continue;
@@ -963,6 +976,10 @@ public static class MatchedLists
                         {
                             any |= LostIntoInvariant(inner, fieldsContext, beforeItem, afterItem);
                         }
+                        else if (itemKey is not null && afterIndex.TryGetValue(itemKey, out var moved) && SameItemShape(inner, beforeItem, moved))
+                        {
+                            any |= LostIntoInvariant(inner, fieldsContext, beforeItem, moved);
+                        }
                         else
                         {
                             any |= HasOwnedContent(inner, fieldsContext, beforeItem);
@@ -981,6 +998,12 @@ public static class MatchedLists
                              ItemSet(schema, inner, beforeComponent) is { } type && beforeComponent["fields"] is JsonObject beforeComponentFields)
                     {
                         any |= LostFields(type, inner.ChildContext(fieldsContext), beforeComponentFields, afterComponent["fields"] as JsonObject);
+                    }
+                    else if (Text(beforeComponent["key"]) is { } movedKey && afterIndex.TryGetValue(movedKey, out var movedComponent) &&
+                             !Shared(beforeComponent) && !Shared(movedComponent) && TypeOf(movedComponent) == TypeOf(beforeComponent) &&
+                             ItemSet(schema, inner, beforeComponent) is { } movedType && beforeComponent["fields"] is JsonObject movedFields)
+                    {
+                        any |= LostFields(movedType, inner.ChildContext(fieldsContext), movedFields, movedComponent["fields"] as JsonObject);
                     }
                     else
                     {
@@ -1005,6 +1028,8 @@ public static class MatchedLists
             }
             return any;
         }
+        static bool IsEmptyUnknown(JsonNode? value) =>
+            value is null || value is JsonValue text && text.GetValueKind() == JsonValueKind.String && text.GetValue<string>().Length == 0;
         bool HasOwnedContent(FieldSchema nodeField, MatchedContext parentContext, JsonObject beforeNode)
         {
             if (Shared(beforeNode)) return false;
@@ -1019,6 +1044,13 @@ public static class MatchedLists
         }
         bool HasOwnedFields(IFieldSet set, MatchedContext fieldsContext, JsonObject fields)
         {
+            foreach (var (key, value) in fields)
+            {
+                if (UnknownFields.IsUnknown(set, key) && !IsEmptyUnknown(value))
+                {
+                    return true;
+                }
+            }
             foreach (var inner in set.Fields)
             {
                 if (inner.IsItemInvariant(fieldsContext) || !fields.TryGetPropertyValue(inner.Key, out var value)) continue;
@@ -1040,6 +1072,109 @@ public static class MatchedLists
                 }
             }
             return false;
+        }
+    }
+    /// <summary>
+    /// The item keys whose shared invariant values or place in the list differ between two matched lists: what a
+    /// carry from another language replaces or reorders. Per-language texts do not count.
+    /// </summary>
+    internal static List<string> ChangedInvariantKeys(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? before, JsonArray? after)
+    {
+        var result = new List<string>();
+        var beforeItems = new Dictionary<string, (int Index, JsonObject Value)>(StringComparer.Ordinal);
+        var afterItems = new Dictionary<string, (int Index, JsonObject Value)>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var node in before ?? [])
+        {
+            if (node is JsonObject item && Text(item["key"]) is { } key)
+            {
+                beforeItems[key] = (index, NormalizeItem(field, context, item));
+            }
+            index++;
+        }
+        index = 0;
+        foreach (var node in after ?? [])
+        {
+            if (node is JsonObject item && Text(item["key"]) is { } key)
+            {
+                afterItems[key] = (index, NormalizeItem(field, context, item));
+            }
+            index++;
+        }
+        foreach (var key in afterItems.Keys.Concat(beforeItems.Keys).Distinct(StringComparer.Ordinal))
+        {
+            if (beforeItems.TryGetValue(key, out var old) && afterItems.TryGetValue(key, out var now) && !SameNode(old.Value, now.Value))
+            {
+                result.Add(key);
+            }
+        }
+        var beforeOrder = beforeItems.Where(p => afterItems.ContainsKey(p.Key)).OrderBy(p => p.Value.Index).Select(p => p.Key).ToList();
+        var afterOrder = afterItems.Where(p => beforeItems.ContainsKey(p.Key)).OrderBy(p => p.Value.Index).Select(p => p.Key).ToList();
+        if (!beforeOrder.SequenceEqual(afterOrder, StringComparer.Ordinal))
+        {
+            for (var i = 0; i < afterOrder.Count; i++)
+            {
+                if (i >= beforeOrder.Count || beforeOrder[i] != afterOrder[i])
+                {
+                    if (!result.Contains(afterOrder[i], StringComparer.Ordinal)) result.Add(afterOrder[i]);
+                }
+            }
+        }
+        return result;
+
+        JsonObject NormalizeItem(FieldSchema listField, MatchedContext listContext, JsonObject item)
+        {
+            var normalized = new JsonObject { ["key"] = item["key"]?.DeepClone(), ["type"] = TypeOf(item) };
+            if (Shared(item))
+            {
+                normalized["ref"] = item["ref"]?.DeepClone() ?? item["sys"]?["ref"]?.DeepClone();
+                return normalized;
+            }
+            if (ItemSet(schema, listField, item) is { } set && item["fields"] is JsonObject fields)
+            {
+                normalized["fields"] = NormalizeFields(set, listField.ChildContext(listContext), fields);
+            }
+            return normalized;
+        }
+        JsonArray NormalizeList(FieldSchema listField, MatchedContext listContext, JsonArray? list)
+        {
+            var normalized = new JsonArray();
+            foreach (var node in list ?? [])
+            {
+                if (node is JsonObject item)
+                {
+                    normalized.Add((JsonNode)NormalizeItem(listField, listContext, item));
+                }
+            }
+            return normalized;
+        }
+        JsonObject NormalizeFields(IFieldSet set, MatchedContext fieldsContext, JsonObject fields)
+        {
+            var normalized = new JsonObject();
+            foreach (var inner in set.Fields)
+            {
+                if (!fields.TryGetPropertyValue(inner.Key, out var value))
+                {
+                    continue;
+                }
+                if (inner.IsItemInvariant(fieldsContext))
+                {
+                    normalized[inner.Key] = value?.DeepClone();
+                }
+                else if (inner.IsMatchedList(fieldsContext))
+                {
+                    normalized[inner.Key] = NormalizeList(inner, fieldsContext, value as JsonArray);
+                }
+                else if (inner.Kind == FieldKind.Component && value is JsonObject component)
+                {
+                    normalized[inner.Key] = NormalizeItem(inner, fieldsContext, component);
+                }
+                else if (inner.Kind == FieldKind.Object && inner.Object is { } objectSchema && value is JsonObject plain)
+                {
+                    normalized[inner.Key] = NormalizeFields(objectSchema, inner.ChildContext(fieldsContext), plain);
+                }
+            }
+            return normalized;
         }
     }
     private static JsonObject CopyItemExtras(JsonObject item)

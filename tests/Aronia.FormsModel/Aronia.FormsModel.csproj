@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A test model that brings the forms package's types into one model with a page that refers to a form. -->
+  <PropertyGroup>
+    <AroniaModelProject>true</AroniaModelProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Aronia.Forms/Aronia.Forms.csproj" />
+  </ItemGroup>
+</Project>

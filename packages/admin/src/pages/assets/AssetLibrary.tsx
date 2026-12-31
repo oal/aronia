@@ -391,7 +391,7 @@ export function AssetList({
       )}
       {query.hasNextPage && !lost ? (
         <div className="load-more">
-          <Button onPress={() => void query.fetchNextPage()} isDisabled={query.isFetchingNextPage}>
+          <Button onPress={() => void query.fetchNextPage()} isPending={query.isFetchingNextPage}>
             {query.isFetchingNextPage ? t("common.loading") : t("assets.more")}
           </Button>
         </div>

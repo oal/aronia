@@ -199,7 +199,7 @@ function DeletedPages({ model, site, changeset }: { model: FormModel; site: stri
       )}
       {query.hasNextPage ? (
         <div className="load-more">
-          <Button onPress={() => void query.fetchNextPage()} isDisabled={query.isFetchingNextPage}>
+          <Button onPress={() => void query.fetchNextPage()} isPending={query.isFetchingNextPage}>
             {query.isFetchingNextPage ? t("common.loading") : t("content.more")}
           </Button>
         </div>

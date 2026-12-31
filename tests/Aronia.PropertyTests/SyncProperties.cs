@@ -86,6 +86,11 @@ public sealed class SyncProperties : IAsyncDisposable
         public override string ToString() => $"move {Which}";
     }
 
+    private sealed record SourceMoveUnderNew(int Which) : SyncCommand
+    {
+        public override string ToString() => $"move {Which} under a new page";
+    }
+
     private sealed record SourceVisibility(int Which) : SyncCommand
     {
         public override string ToString() => $"visibility {Which}";
@@ -116,6 +121,11 @@ public sealed class SyncProperties : IAsyncDisposable
         public override string ToString() => $"sync{(Theirs ? " --theirs" : "")}";
     }
 
+    private sealed record SyncFinish : SyncCommand
+    {
+        public override string ToString() => "finish";
+    }
+
     private sealed record ReviewerWork(Guid Entry, string? Locale, string? Field, string? Value);
 
     private static readonly Gen<int> Entry = Gen.Int[0, EntryCount - 1];
@@ -132,6 +142,7 @@ public sealed class SyncProperties : IAsyncDisposable
         (2, Entry.Select(e => (SyncCommand)new SourceDelete(e))),
         (2, Entry.Select(e => (SyncCommand)new SourceRestore(e))),
         (2, Entry.Select(e => (SyncCommand)new SourceMove(e))),
+        (2, Entry.Select(e => (SyncCommand)new SourceMoveUnderNew(e))),
         (2, Entry.Select(e => (SyncCommand)new SourceVisibility(e))),
         (3, Gen.Select(Entry, Gen.Int[-1, Locales.Length - 1], Gen.Bool,
             (e, l, clear) => (SyncCommand)new SourceEndTime(e, l < 0 ? null : Locales[l], clear))),
@@ -182,6 +193,22 @@ public sealed class SyncProperties : IAsyncDisposable
                 commands.Add(new SourceReferMissing(0));
                 commands.Add(new SyncNow(theirs));
                 break;
+            case 5:
+                commands.Add(new SyncNow(false));
+                commands.Add(new SyncFinish());
+                commands.Add(new SourceDelete(2));
+                commands.Add(new SyncNow(false));
+                commands.Add(new SyncFinish());
+                commands.Add(new SourceEdit(1, "en", "Source A changed " + text));
+                commands.Add(new SyncNow(false));
+                break;
+            case 6:
+                commands.Add(new SourceUnpublishLanguage(2, "en"));
+                commands.Add(new SourceUnpublishLanguage(2, "nb"));
+                commands.Add(new SyncNow(false));
+                commands.Add(new SourcePublishLanguage(2, locale));
+                commands.Add(new SyncNow(theirs));
+                break;
             default:
                 commands.AddRange(extra);
                 commands.Add(new SyncNow(false));
@@ -193,7 +220,7 @@ public sealed class SyncProperties : IAsyncDisposable
     }
 
     private static readonly Gen<SyncCase> Case = Gen.Select(
-        Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Frequency((3, Gen.Const(false)), (2, Gen.Const(true))),
+        Gen.Select(Gen.Bool, Gen.Int[0, 7], Gen.Frequency((3, Gen.Const(false)), (2, Gen.Const(true))),
             (push, scenario, theirs) => (push, scenario, theirs)),
         Locale,
         Text,
@@ -498,6 +525,7 @@ public sealed class SyncProperties : IAsyncDisposable
                 SourceDelete d => d.Which,
                 SourceRestore r => r.Which,
                 SourceMove m => m.Which,
+                SourceMoveUnderNew m => m.Which,
                 SourceVisibility v => v.Which,
                 SourceEndTime e => e.Which,
                 SourceReferMissing r => r.Which,
@@ -562,6 +590,14 @@ public sealed class SyncProperties : IAsyncDisposable
                     {
                         underLeft[move.Which] = !underLeft[move.Which];
                         var parent = underLeft[move.Which] ? pair.Left : pair.Right;
+                        await pair.Source.ExecuteConfirmedAsync(new MoveEntry { Entry = new EntryRef(ids[move.Which]), Parent = new EntryRef(parent) });
+                    });
+                    break;
+                case SourceMoveUnderNew move:
+                    await SourceOpAsync(pair, async () =>
+                    {
+                        var parent = await CreateArticleAsync(pair, pair.Root, $"new-{run}-{step}", $"New {run}-{step}");
+                        underLeft[move.Which] = false;
                         await pair.Source.ExecuteConfirmedAsync(new MoveEntry { Entry = new EntryRef(ids[move.Which]), Parent = new EntryRef(parent) });
                     });
                     break;
@@ -658,6 +694,14 @@ public sealed class SyncProperties : IAsyncDisposable
                     catch (ProblemException)
                     {
                         // The parent isn't visible in the target's changeset; nothing was made.
+                    }
+                    break;
+                }
+                case SyncFinish:
+                {
+                    foreach (var conflict in await SyncFinishAsync(pair))
+                    {
+                        conflicted.Add(conflict.Entry);
                     }
                     break;
                 }

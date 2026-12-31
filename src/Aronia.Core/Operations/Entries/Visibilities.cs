@@ -8,7 +8,7 @@ using Aronia.Storage;
 namespace Aronia.Operations.Entries;
 
 /// <summary>
-/// Effective visibility (docs/spec/09-security.md#visibility, ADR 0032): an entry's own visibility, its type's minimum
+/// Effective visibility (docs/spec/09-security.md#visibility-m20, ADR 0032): an entry's own visibility, its type's minimum
 /// and, for a placed tree page, its parent's effective visibility; a reader must be admitted by each. Publishing writes
 /// it (<see cref="Publisher"/>) and recomputes a page's placed subtree when the page's own changes or it moves
 /// (<see cref="CascadeAsync"/>), as it recomputes paths.
@@ -193,6 +193,12 @@ internal static class Visibilities
         var tree = loaded.Type.IsTreePage;
         var parents = tree ? new[] { parentBefore, parentAfter }.OfType<Guid>().Distinct().ToList() : [];
         var effective = parents.Count > 0 ? await ctx.Content.GetEffectiveVisibilitiesAsync(parents, ct).ConfigureAwait(false) : new Dictionary<Guid, string>();
+        if (tree && loaded.Layer is { } layer && parentAfter is { } target)
+        {
+            // The new parent may be created in this changeset: its stored effective visibility isn't what the
+            // changeset's own creates, moves and visibility changes give it.
+            effective = new Dictionary<Guid, string>(effective) { [target] = await EffectiveInLayerAsync(ctx, layer, target, ct).ConfigureAwait(false) };
+        }
         string? ParentOf(Guid? parent) => tree && parent is { } id ? effective.GetValueOrDefault(id) : null;
         var before = Effective(loaded.Type, ownBefore, ParentOf(parentBefore));
         var after = Effective(loaded.Type, ownAfter.Encoded, ParentOf(parentAfter));
@@ -219,6 +225,53 @@ internal static class Visibilities
         }
         ctx.Observe($"visibility:{entry.Id}", string.Join(";", pages.Select(p => $"{p.Entry}:{Text(p.Before)}>{Text(p.After)}")) + "|" + ownAfter.Encoded);
         return new VisibilityInfo(VisibilityRule.Parse(ownBefore).ToNames(), ownAfter.ToNames(), pages.Any(p => p.Widens), [.. pages.Take(MaxListedPages)], pages.Count);
+    }
+
+    /// <summary>
+    /// The effective visibility <paramref name="page"/> will have in <paramref name="layer"/>: climb with a loop through
+    /// pages created in that changeset (the changeset's tree, each one's recorded visibility), stop at the first page
+    /// outside it and combine back down. Reads the changeset's changes once and the chain's entry rows in one query.
+    /// </summary>
+    private static async ValueTask<string> EffectiveInLayerAsync(OperationContext ctx, Guid layer, Guid page, CancellationToken ct)
+    {
+        var changes = await ctx.Content.GetChangesAsync(layer, ct).ConfigureAwait(false);
+        var parents = MoveEntryHandler.LayerParents(changes);
+        var recorded = new Dictionary<Guid, string>();
+        foreach (var change in changes)
+        {
+            if (change.Kind == Changesets.ChangeKinds.Visibility && (string?)change.Payload["visibility"] is { } visibility)
+            {
+                recorded[change.EntryId] = VisibilityRule.Parse(visibility).Encoded;
+            }
+        }
+        var chain = new List<Guid>();
+        var seen = new HashSet<Guid>();
+        for (Guid? up = page; up is { } id && seen.Add(id);)
+        {
+            chain.Add(id);
+            up = parents.GetValueOrDefault(id);
+        }
+        var rows = (await ctx.Content.GetEntriesAsync(chain, ct).ConfigureAwait(false)).ToDictionary(r => r.Id);
+        var created = new List<(string Type, string Own)>();
+        Guid? above = null;
+        foreach (var id in chain)
+        {
+            if (!rows.TryGetValue(id, out var row) || row.CreatedIn != layer)
+            {
+                above = id;
+                break;
+            }
+            created.Add((row.Type, recorded.GetValueOrDefault(id) ?? row.Visibility));
+            above = parents.GetValueOrDefault(id);
+        }
+        var effective = above is { } outer
+            ? (await ctx.Content.GetEffectiveVisibilitiesAsync([outer], ct).ConfigureAwait(false)).GetValueOrDefault(outer)
+            : null;
+        for (var i = created.Count - 1; i >= 0; i--)
+        {
+            effective = Effective(ctx.Schema, created[i].Type, created[i].Own, effective).Encoded;
+        }
+        return effective ?? "";
     }
 
     /// <summary>How many pages a visibility change's result lists (it says how many there are).</summary>

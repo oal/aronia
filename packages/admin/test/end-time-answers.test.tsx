@@ -48,9 +48,13 @@ describe("updating what is scheduled", () => {
   });
 
   it("says who is still writing, and takes their text in only when the person says so again", async () => {
-    const { fake, at } = await dialog(() => takes({ warnings: [{ code: "leasedBy", path: null, message: "Kari Hansen is editing the shared draft." }] }));
+    const { fake, at } = await dialog(() => takes({ warnings: [{ code: "leasedBy", path: null, message: "Kari Hansen is editing the shared draft." }] }), [], (call) =>
+      pathOf(call) === `/entries/${HERE}` && urlOf(call).searchParams.get("changeset") === CS
+        ? { status: 200, body: { id: HERE, type: "article", locale: "en", sys: { site: "main", status: "published", title: "Spring sale", revision: 3, locales: ["en"], leases: [{ locale: null, layer: null, actor: { kind: "user", id: "kari@example.com" }, name: "Kari Hansen", since: "2026-11-29T09:00:00Z", expiresAt: "2026-11-29T09:02:00Z" }] }, fields: {} } }
+        : undefined,
+    );
     await press("update-confirm");
-    expect((await screen.findByTestId("update-leased")).textContent).toContain("Kari Hansen is editing");
+    await waitFor(() => expect(screen.getByTestId("update-leased").textContent).toMatch(/Kari Hansen is editing .+ now\./));
     expect(sent(fake, `/changesets/${CS}/update-scheduled`)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(at).getByRole("button", { name: "Back" }));
@@ -189,7 +193,7 @@ describe("an end time that needs approval", () => {
     await details(fake);
     const when = formatHere(LATE, "en");
     const waits = await screen.findByTestId("end-waits");
-    expect(waits.textContent).toContain(`${when}, once End time for Spring sale`);
+    expect(waits.textContent).toContain(`Taken off ${when}, once End time for Spring sale`);
     expect(waits.textContent).toContain(inDetails);
     expect(within(waits).getByRole("link").getAttribute("href")).toContain(CS);
     const note = screen.getByTestId("sent-note");

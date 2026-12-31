@@ -2370,6 +2370,7 @@ export interface ComponentsExtractResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          matchedItems: boolean;
           duplicate?: boolean;
         } | null;
       };
@@ -2570,6 +2571,7 @@ export interface ComponentsInlineResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          matchedItems: boolean;
           duplicate?: boolean;
         } | null;
       };
@@ -3047,6 +3049,7 @@ export interface DraftsResolveConflictsResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3244,6 +3247,7 @@ export interface EntriesAddLocaleResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3464,6 +3468,7 @@ export interface EntriesCreateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3658,6 +3663,7 @@ export interface EntriesDeleteResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3881,6 +3887,7 @@ export interface EntriesDuplicateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4186,6 +4193,7 @@ export interface EntriesGetResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
   };
@@ -4295,6 +4303,7 @@ export interface EntriesMoveResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4491,6 +4500,7 @@ export interface EntriesPublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4689,6 +4699,7 @@ export interface EntriesReplacePartResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4883,6 +4894,7 @@ export interface EntriesRestoreResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5082,6 +5094,7 @@ export interface EntriesRestoreVersionResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5370,6 +5383,7 @@ export interface EntriesSetPublishUntilResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5566,6 +5580,7 @@ export interface EntriesSetVisibilityResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5760,6 +5775,7 @@ export interface EntriesSingletonResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
   };
@@ -5821,6 +5837,7 @@ export interface EntriesUnpublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -6036,6 +6053,7 @@ export interface EntriesUpdateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -6180,6 +6198,7 @@ export interface EntriesUpdateResult {
 export interface EntriesValidateInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
+  with?: string[] | null;
 }
 
 export interface EntriesValidateResult {
@@ -6481,6 +6500,174 @@ export interface EventsTypesResult {
       nb: string;
     };
   })[];
+}
+
+export interface FormsDeleteSubmissionsInput {
+  form: string;
+  submissions: string[];
+}
+
+export interface FormsDeleteSubmissionsResult {
+  form: string;
+  submissions: string[];
+  changed: number;
+}
+
+export interface FormsExportSubmissionsInput {
+  form: string;
+  spam?: boolean | null;
+}
+
+export interface FormsExportSubmissionsResult {
+  form: string;
+}
+
+export interface FormsGetRecipientsInput {
+  form: string;
+}
+
+export interface FormsGetRecipientsResult {
+  form: string;
+  site: string | null;
+  recipients: string[];
+}
+
+export interface FormsGetSubmissionInput {
+  form: string;
+  submission: string;
+}
+
+export interface FormsGetSubmissionResult {
+  id: string;
+  form: string;
+  site: string;
+  locale: string;
+  formTitle: string;
+  answers: ({
+    key: string;
+    label: string;
+    name: string | null;
+    values: string[];
+    options: ({
+      key: string;
+      label: string;
+    })[];
+    agreedText: string | null;
+  })[];
+  receivedAt: string;
+  deleteAt: string;
+  spam: boolean;
+  handled: boolean;
+  handledBy: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
+  handledAt: string | null;
+  successMessage: string;
+  successPage: string | null;
+  summary: ({
+    label: string;
+    text: string;
+  })[];
+  emailFailure: {
+    reason: string;
+    recipients: number | null;
+  } | null;
+}
+
+export type FormsListInput = { [key: string]: JsonValue };
+
+export interface FormsListResult {
+  items: ({
+    id: string;
+    site: string | null;
+    title: string;
+    live: boolean;
+    deleted: boolean;
+    access: "none" | "locales" | "whole";
+    submissions: number | null;
+    unhandled: number | null;
+    spam: number | null;
+    hasRecipients: boolean;
+  })[];
+  emailSender: boolean;
+}
+
+export interface FormsListSubmissionsInput {
+  form: string;
+  spam?: boolean | null;
+  handled?: boolean | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface FormsListSubmissionsResult {
+  items: ({
+    id: string;
+    form: string;
+    site: string;
+    formTitle: string;
+    locale: string;
+    receivedAt: string;
+    deleteAt: string;
+    spam: boolean;
+    handled: boolean;
+    handledBy: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    handledAt: string | null;
+    summary: ({
+      label: string;
+      text: string;
+    })[];
+    emailFailure: {
+      reason: string;
+      recipients: number | null;
+    } | null;
+  })[];
+  next: string | null;
+  emailSender: boolean;
+  hasRecipients: boolean;
+}
+
+export interface FormsSetHandledInput {
+  form: string;
+  submissions: string[];
+  handled?: boolean | null;
+}
+
+export interface FormsSetHandledResult {
+  form: string;
+  submissions: string[];
+  changed: number;
+}
+
+export interface FormsSetRecipientsInput {
+  form: string;
+  recipients: string[];
+  expected?: string[] | null;
+}
+
+export interface FormsSetRecipientsResult {
+  form: string;
+  count: number;
+}
+
+export interface FormsSetSpamInput {
+  form: string;
+  submissions: string[];
+  spam?: boolean | null;
+}
+
+export interface FormsSetSpamResult {
+  form: string;
+  submissions: string[];
+  changed: number;
 }
 
 export interface GraphqlListDocumentsInput {
@@ -7268,6 +7455,7 @@ export interface RedirectsCheckResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
       movedAt?: string | null;
@@ -7370,6 +7558,7 @@ export interface RedirectsListResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
     movedAt?: string | null;
@@ -7710,6 +7899,7 @@ export interface SitesTreeResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
   })[];
@@ -9086,7 +9276,7 @@ export interface AuthoringOperations {
   "access.mine": { input: AccessMineInput; result: AccessMineResult };
   /** Abandon a changeset: its drafts are discarded and entries created in it removed, which can't be undone. Nothing published changes. A scheduled changeset must be unscheduled first. Confirmed with the token from a dry run. */
   "changesets.abandon": { input: ChangesetsAbandonInput; result: ChangesetsAbandonResult };
-  /** Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. */
+  /** Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language entering a changeset is reconciled with the languages already there: from the shared draft it brings every language with a shared draft, whatever parts named, and from the published version it brings nobody but receives their matched-list changes; the result's warnings name the languages that came along. */
   "changesets.addEntry": { input: ChangesetsAddEntryInput; result: ChangesetsAddEntryResult };
   /** Approve a changeset as it is (bound to its content hash): only a person, in a first-party session on the host's pages with a recent step-up (a passkey, or the identity provider's multi-factor sign-in); tokens with API scopes alone can't. Any edit afterwards drops the approval. With four-eyes on, nobody who wrote to it can. */
   "changesets.approve": { input: ChangesetsApproveInput; result: ChangesetsApproveResult };
@@ -9104,7 +9294,7 @@ export interface AuthoringOperations {
   "changesets.publish": { input: ChangesetsPublishInput; result: ChangesetsPublishResult };
   /** Send a changeset under review back to open, with a comment saying why. Its approvals stop counting. */
   "changesets.reject": { input: ChangesetsRejectInput; result: ChangesetsRejectResult };
-  /** Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in it are drafted under it (draftedChildren). */
+  /** Remove an entry's drafts (some parts, or all with its structural changes) from a changeset. With move, they are moved into the shared draft and nothing is lost; without it they are thrown away, and an entry created in the changeset is removed entirely, which is refused while other drafts in it refer to the entry (referenced) or pages created in the changeset or moved there by environment sync are drafted under it (draftedChildren). */
   "changesets.removeEntry": { input: ChangesetsRemoveEntryInput; result: ChangesetsRemoveEntryResult };
   /** Ask for the changeset to be reviewed: it is validated as publishing would, a checkpoint (reason review) is kept of each of its drafts, and it moves to in_review. A person then approves it (changesets.approve, on the approval page) or rejects it. */
   "changesets.requestReview": { input: ChangesetsRequestReviewInput; result: ChangesetsRequestReviewResult };
@@ -9114,7 +9304,7 @@ export interface AuthoringOperations {
   "changesets.unschedule": { input: ChangesetsUnscheduleInput; result: ChangesetsUnscheduleResult };
   /** Change a changeset's title or description. With version, refused when the changeset changed since. */
   "changesets.update": { input: ChangesetsUpdateInput; result: ChangesetsUpdateResult };
-  /** Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
+  /** Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. For an entry with a matched list and languages, taking in one language's shared draft takes in every language's shared draft together, whatever locales named; the result's warnings name the languages that came along. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt. */
   "changesets.updateScheduled": { input: ChangesetsUpdateScheduledInput; result: ChangesetsUpdateScheduledResult };
   /** Validate the changeset's whole future published state now, as publishing would: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. */
   "changesets.validate": { input: ChangesetsValidateInput; result: ChangesetsValidateResult };
@@ -9170,7 +9360,7 @@ export interface AuthoringOperations {
   "entries.move": { input: EntriesMoveInput; result: EntriesMoveResult };
   /** Publish an entry's shared drafts (the invariant part and the chosen variants) atomically, after validating the result: required fields, constraints, required references, publishing order and routes. Publishing applies exactly the fields the drafts changed. 'with' publishes more entries in the same transaction, judged together. */
   "entries.publish": { input: EntriesPublishInput; result: EntriesPublishResult };
-  /** Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. */
+  /** Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. For an entry with a matched list and languages, a changeset replace enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along. */
   "entries.replacePart": { input: EntriesReplacePartInput; result: EntriesReplacePartResult };
   /** Restore a deleted entry, with its drafts. It stays unpublished until it is published again. */
   "entries.restore": { input: EntriesRestoreInput; result: EntriesRestoreResult };
@@ -9186,7 +9376,7 @@ export interface AuthoringOperations {
   "entries.singleton": { input: EntriesSingletonInput; result: EntriesSingletonResult };
   /** Unpublish an entry, or some of its variants. Refused while published content requires it (a required reference), or while a tree page has live children. The content stays as a shared draft. */
   "entries.unpublish": { input: EntriesUnpublishInput; result: EntriesUnpublishResult };
-  /** Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. */
+  /** Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. For an entry with a matched list and languages, a changeset write enters and reconciles the written language, and every language with a shared draft when it starts from one, before the write; the result's warnings name the languages that came along. */
   "entries.update": { input: EntriesUpdateInput; result: EntriesUpdateResult };
   /** Validate what publishing an entry's shared drafts now would put on the site, as entries.publish would, for anyone who may read the entry: field rules, conflicts, publishing order, required references, uniqueness, routes and scheduled changesets. It says nothing of who may publish it. */
   "entries.validate": { input: EntriesValidateInput; result: EntriesValidateResult };
@@ -9200,6 +9390,24 @@ export interface AuthoringOperations {
   "events.list": { input: EventsListInput; result: EventsListResult };
   /** List every event type: its retention class, the document a webhook delivery of it carries with include: document (published, draft or none), whether it is about an entry (where and select are allowed only on webhooks whose events all are), and its label in English and Norwegian. */
   "events.types": { input: EventsTypesInput; result: EventsTypesResult };
+  /** Delete a form's submissions now. It can't be undone. The result holds only the ids removed and their count. Agents may not run it. */
+  "forms.deleteSubmissions": { input: FormsDeleteSubmissionsInput; result: FormsDeleteSubmissionsResult };
+  /** Export a form's submissions as CSV: one row per submission, one column per input as it was, with an input's name as header or else its label. Cells a spreadsheet would read as a formula are made plain text. Agents may not run it. */
+  "forms.exportSubmissions": { input: FormsExportSubmissionsInput; result: Blob };
+  /** The email addresses a form passes its submissions on to. Agents may not run it. */
+  "forms.getRecipients": { input: FormsGetRecipientsInput; result: FormsGetRecipientsResult };
+  /** Read one of a form's submissions: its answers with the labels they had, when it was received and will be deleted, and whether it is handled or spam. Agents may not run it. */
+  "forms.getSubmission": { input: FormsGetSubmissionInput; result: FormsGetSubmissionResult };
+  /** List the forms with how many submissions each has, how many are unhandled and how many are spam. Submissions and unhandled leave out suspected spam, which spam counts. A deleted form stays in the list under the title its latest submission kept while it still has submissions, and each says whether it is live. */
+  "forms.list": { input: FormsListInput; result: FormsListResult };
+  /** List a form's submissions across languages, newest first, a page at a time, with optional filters for spam and handled state. A cursor belongs to its filters. Each submission says when it will be deleted. Agents may not run it. */
+  "forms.listSubmissions": { input: FormsListSubmissionsInput; result: FormsListSubmissionsResult };
+  /** Mark a form's submissions as handled, or take that back. The result holds only the ids changed and their count. Agents may not run it. */
+  "forms.setHandled": { input: FormsSetHandledInput; result: FormsSetHandledResult };
+  /** Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. With expected, the list the caller read, it refuses with a conflict if the stored list differs (whatever the order). The event log records who changed them, never the addresses. Agents may not run it. */
+  "forms.setRecipients": { input: FormsSetRecipientsInput; result: FormsSetRecipientsResult };
+  /** Move a form's submissions into spam or out of it. Spam is deleted at the earlier of the normal time and 7 days after marking, and marking it again does not extend that; not spam restores the normal time. The result holds only the ids changed and their count. Agents may not run it. */
+  "forms.setSpam": { input: FormsSetSpamInput; result: FormsSetSpamResult };
   /** List the trusted GraphQL documents, newest first, each checked against the current schema: valid is false (with the problem) for one a schema change broke, which the Query API refuses until a front end registers a fixed one. */
   "graphql.listDocuments": { input: GraphqlListDocumentsInput; result: GraphqlListDocumentsResult };
   /** Register trusted GraphQL documents, which the Query API runs in production by id (GET /api/query/v1/graphql?id=<sha256>): a front end's deploy pipeline sends the documents aronia codegen extracted (aronia graphql register). Each is checked against the current schema (parsed, within the limits, valid) and stored by the SHA-256 of its text, so registering one again changes nothing. One that doesn't check refuses the whole call. */
@@ -9410,6 +9618,15 @@ export const AUTHORING_ROUTES = {
   "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
   "events.list": { method: "GET", path: "events", params: [], status: 200, dryRun: false, file: false },
   "events.types": { method: "GET", path: "events/types", params: [], status: 200, dryRun: false, file: false },
+  "forms.deleteSubmissions": { method: "POST", path: "forms/{form}/submissions/delete", params: ["form"], status: 200, dryRun: true, file: false },
+  "forms.exportSubmissions": { method: "GET", path: "forms/{form}/submissions/export", params: ["form"], status: 200, dryRun: false, file: true },
+  "forms.getRecipients": { method: "GET", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: false, file: false },
+  "forms.getSubmission": { method: "GET", path: "forms/{form}/submissions/{submission}", params: ["form", "submission"], status: 200, dryRun: false, file: false },
+  "forms.list": { method: "GET", path: "forms", params: [], status: 200, dryRun: false, file: false },
+  "forms.listSubmissions": { method: "GET", path: "forms/{form}/submissions", params: ["form"], status: 200, dryRun: false, file: false },
+  "forms.setHandled": { method: "POST", path: "forms/{form}/submissions/handled", params: ["form"], status: 200, dryRun: true, file: false },
+  "forms.setRecipients": { method: "PUT", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: true, file: false },
+  "forms.setSpam": { method: "POST", path: "forms/{form}/submissions/spam", params: ["form"], status: 200, dryRun: true, file: false },
   "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false },
   "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false },
   "handlers.failures": { method: "GET", path: "handlers/failures", params: [], status: 200, dryRun: false, file: false },

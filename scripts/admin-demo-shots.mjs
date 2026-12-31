@@ -96,6 +96,11 @@ const shots = {
     alt: "People: everyone who can sign in, with their state, roles, how they sign in and when they last did.",
     pins: { invite: "button:has-text('Invite')", roles: "main table th:has-text('Roles')", actions: '[data-testid="people-list"] a:has-text("Nora Berg")' },
   },
+  forms: {
+    scene: "forms",
+    alt: "Forms: the site's forms, with how many submissions are not handled yet, and the way into each inbox and the form's editor.",
+    pins: { list: '[data-testid="forms-list"]', count: '[data-testid="forms-list"] > li:first-child [data-testid="forms-unhandled"]', open: '[data-testid="forms-list"] > li:first-child .forms-form-open', edit: '[data-testid="forms-list"] > li:first-child .forms-form-edit' },
+  },
   statistics: {
     scene: "statistics",
     alt: "Statistics › To do: what is worth a look on the site in the last 28 days, in groups, each finding with what to do about it, and the site's numbers beside them.",

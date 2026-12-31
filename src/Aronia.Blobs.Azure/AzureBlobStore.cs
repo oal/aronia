@@ -12,7 +12,7 @@ using Aronia.Media;
 namespace Aronia.Blobs.Azure;
 
 /// <summary>
-/// Where an Azure Blob Storage blob store keeps its files (<c>Aronia:Blobs:Azure</c>; docs/spec/10-platform.md#blob-stores):
+/// Where an Azure Blob Storage blob store keeps its files (<c>Aronia:Blobs:Azure</c>; docs/spec/10-platform.md#media):
 /// a container in a storage account named by a connection string (Azurite, or an account key), or by its service URI
 /// with the default Azure credential chain (managed identity, workload identity, environment variables, the Azure
 /// CLI's sign-in). Nothing here is ever logged.
@@ -41,7 +41,7 @@ public sealed class AzureBlobStoreOptions
 }
 
 /// <summary>
-/// The Azure Blob Storage blob store (docs/spec/10-platform.md#blob-stores). A put streams the file as a block blob (staged
+/// The Azure Blob Storage blob store (docs/spec/10-platform.md#media). A put streams the file as a block blob (staged
 /// blocks committed at the end, so a reader never sees a partial blob) under an if-none-match condition, so a key that
 /// exists keeps its content. Reads are the SDK's seekable streams, which fetch blocks as they are read.
 /// </summary>
@@ -181,7 +181,7 @@ public sealed class AzureBlobStore : IBlobStore, IDisposable
 public static class AzureBlobsBuilderExtensions
 {
     /// <summary>
-    /// Keeps blobs in Azure Blob Storage (docs/spec/10-platform.md#blob-stores): <c>Aronia:Blobs:Azure</c> from
+    /// Keeps blobs in Azure Blob Storage (docs/spec/10-platform.md#media): <c>Aronia:Blobs:Azure</c> from
     /// configuration, then <paramref name="configure"/>.
     /// </summary>
     public static AroniaBuilder UseAzureBlobs(this AroniaBuilder builder, Action<AzureBlobStoreOptions>? configure = null)

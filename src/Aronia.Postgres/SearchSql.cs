@@ -15,13 +15,13 @@ namespace Aronia.Postgres;
 internal static class SearchSql
 {
     /// <summary>
-    /// " AND" the reader is admitted by <paramref name="column"/>'s visibility (docs/spec/09-security.md#visibility): a
+    /// " AND" the reader is admitted by <paramref name="column"/>'s visibility (docs/spec/09-security.md#visibility-m20): a
     /// single name it unlocks, or every requirement of a combined one (<c>visibility_admits</c>, the same rule as
     /// <c>VisibilityRule.Admits</c>). <paramref name="seen"/> is a text[] parameter.
     /// </summary>
     public static string VisibilityFilter(string column, string seen) => $" AND ({column} = ANY({seen}) OR visibility_admits({column}, {seen}))";
 
-    /// <summary>The most matches a search ranks (docs/spec/06-api.md#search).</summary>
+    /// <summary>The most matches a search ranks (docs/spec/06-api.md#preview-stacks-batch-and-search).</summary>
     public const int MaxCandidates = SearchQuery.MaxRanked;
 
     private const string Simple = "'simple'::regconfig";
@@ -39,6 +39,10 @@ internal static class SearchSql
 
     /// <summary>The words of a document's title alone (<c>search_documents.title</c>), in its locale's configuration.</summary>
     public static string TitleVector(string document) => $"to_tsvector({Config($"{document}.locale")}, coalesce({document}.head -> 'sys' ->> 'title', ''))";
+
+    /// <summary>The words of a document's title alone as written (<c>search_documents.title_words</c>), in the simple configuration.</summary>
+    public static string TitleWordsVector(string document) =>
+        $"setweight(to_tsvector('simple'::regconfig, coalesce({document}.head -> 'sys' ->> 'title', '')), 'A')";
 
     /// <summary>The options a Query API search snippet is made with (<c>ts_headline</c>).</summary>
     public static readonly string SnippetOptions = "StartSel=" + SearchSnippets.Start + ", StopSel=" + SearchSnippets.Stop + ", MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \"";

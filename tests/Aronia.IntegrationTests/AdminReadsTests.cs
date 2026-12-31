@@ -13,7 +13,7 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// The admin's reads and draft operations (M11-C, docs/spec/13-admin.md#new-operations-and-model-attributes): sites.tree,
+/// The admin's reads and draft operations (M11-C, docs/spec/13-admin.md): sites.tree,
 /// entries.search, entries.duplicate, entries.diff, entries.events, drafts.list, drafts.discard, changesets.addEntry with
 /// move, and uploads.file; and the verifier's M11-B findings on the core side (names, agent changeset titles,
 /// changesets.list by publish time, editedBy as a range, the find keys' site refresh).
@@ -351,6 +351,143 @@ public sealed partial class AdminReadsTests : IDisposable
         return hits;
     }
 
+    private static string Q(string text) => "q=" + Uri.EscapeDataString(text);
+
+    private static JsonObject TextBody(string text) => new() { ["body"] = new JsonObject { ["$markdown"] = text } };
+
+    private static async Task<List<(string Id, bool Drafted, string Locale, bool InTitle, string Snippet, int Matches)>> SearchHitsAsync(HttpClient client, string query)
+    {
+        var hits = new List<(string Id, bool Drafted, string Locale, bool InTitle, string Snippet, int Matches)>();
+        string? cursor = null;
+        do
+        {
+            var page = (await client.GetJson($"entries/search?{query}{(cursor is null ? "" : "&cursor=" + cursor)}")).Expect(HttpStatusCode.OK).Json;
+            foreach (var h in page["items"]!.AsArray())
+            {
+                var snippet = h!["snippet"]!;
+                hits.Add(((string)h["entry"]!["id"]!, (bool)h["drafted"]!, (string)h["matchedLocale"]!, (bool)h["inTitle"]!,
+                    (string?)snippet["text"] ?? "", snippet["matches"]!.AsArray().Count));
+            }
+            cursor = (string?)page["next"];
+        }
+        while (cursor is not null && hits.Count < 2_000);
+        return hits;
+    }
+
+    [Fact]
+    public async Task Entries_search_finds_a_stop_word_in_published_drafted_and_changeset_titles()
+    {
+        await using var host = await StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var about = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("about", "About", site: "main", parent: root, extra: TextBody("Opening words about gardens and more.")));
+        var halvard = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("halvard", "About Halvard", site: "main", parent: root));
+        var sea = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("sea", "What we know about the sea", site: "main", parent: root));
+        var onlyText = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("garden", "Garden", site: "main", parent: root, extra: TextBody("All about flowers.")));
+        var draft = await Entries.CreateAsync(host, Entries.LandingPage("draft", "About the draft", site: "main", parent: root));
+        var view = await Cs.CreateAsync(host, "Spring");
+        var made = Entries.LandingPage("made", "About in a changeset", site: "main", parent: root);
+        made["changeset"] = view;
+        var inView = await Entries.CreateAsync(host, made);
+        await IndexAsync(host);
+
+        var hits = await SearchHitsAsync(host.Authoring, Q("about") + "&locale=en");
+        // Titles only, shortest first: "About", "About Halvard" (2 words), "About the draft" (3 words), "What we know about the sea" (6).
+        Assert.Equal([about, halvard, draft, sea], hits.Select(h => h.Id));
+        Assert.All(hits, h => Assert.True(h.InTitle));
+        Assert.Equal([false, false, true, false], hits.Select(h => h.Drafted));
+        Assert.DoesNotContain(onlyText, hits.Select(h => h.Id));
+        // The snippet is the opening text with nothing marked.
+        Assert.All(hits, h => Assert.Equal(0, h.Matches));
+        Assert.Contains("Opening words", hits[0].Snippet, StringComparison.Ordinal);
+        // Paging a page at a time gives the same list.
+        Assert.Equal(hits.Select(h => h.Id), (await SearchHitsAsync(host.Authoring, Q("about") + "&locale=en&limit=1")).Select(h => h.Id));
+
+        // A changeset's view finds its own draft by its title too, as it finds the published ones.
+        var viewed = await SearchHitsAsync(host.Authoring, Q("about") + $"&locale=en&changeset={view}");
+        var hit = viewed.Single(h => h.Id == inView);
+        Assert.True(hit.InTitle);
+        Assert.True(hit.Drafted);
+        Assert.Contains(about, viewed.Select(h => h.Id));
+        Assert.Contains(halvard, viewed.Select(h => h.Id));
+    }
+
+    [Fact]
+    public async Task Entries_search_reads_phrases_or_and_exclusions_of_stop_words()
+    {
+        await using var host = await StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var who = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("who", "Who we are", site: "main", parent: root));
+        await Entries.CreateAndPublishAsync(host, Entries.LandingPage("sea", "About the sea", site: "main", parent: root));
+        var garden = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("garden", "The garden", site: "main", parent: root, extra: TextBody("All about flowers.")));
+        var contact = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("contact", "Contact us", site: "main", parent: root));
+        var halvard = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("halvard", "About Halvard", site: "main", parent: root));
+        await IndexAsync(host);
+
+        foreach (var q in new[] { "who we are", "\"who we are\"" })
+        {
+            var hits = await SearchHitsAsync(host.Authoring, Q(q) + "&locale=en");
+            Assert.Equal([who], hits.Select(h => h.Id));
+            Assert.True(hits[0].InTitle);
+        }
+        // Only exclusions, or a stop word beside one, find nothing.
+        foreach (var q in new[] { "-about", "the or -about", "!!!" })
+        {
+            Assert.Empty(await SearchHitsAsync(host.Authoring, Q(q) + "&locale=en"));
+        }
+        // Beside a stop word, an exclusion applies to the title only: this page's body still says "about".
+        var found = await SearchHitsAsync(host.Authoring, Q("the -about") + "&locale=en");
+        Assert.Equal([garden], found.Select(h => h.Id));
+        Assert.True(found[0].InTitle);
+        // Mixed queries keep their usual behaviour.
+        Assert.Equal([contact], (await SearchHitsAsync(host.Authoring, Q("contact us") + "&locale=en")).Select(h => h.Id));
+        Assert.Equal([halvard], (await SearchHitsAsync(host.Authoring, Q("about halvard") + "&locale=en")).Select(h => h.Id));
+    }
+
+    [Fact]
+    public async Task Entries_search_reads_stop_words_in_each_locale()
+    {
+        await using var host = await StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var about = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("about", "About", site: "main", parent: root));
+        var halvard = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("halvard", "About Halvard", site: "main", parent: root));
+        var (author, _) = await Entries.DocsRootAsync(host);
+        var nbRoot = await Entries.CreateAndPublishAsync(host, Entries.Article("hjem", "Hjem", author, locale: "nb"));
+        var norsk = await Entries.CreateAndPublishAsync(host, Entries.Article("havn", "Havn", author, parent: nbRoot, locale: "nb", extra: TextBody("Vi skriver about her.")));
+        var omOss = await Entries.CreateAndPublishAsync(host, Entries.Article("om-oss", "Om oss", author, parent: nbRoot, locale: "nb"));
+        await IndexAsync(host);
+
+        // Without a locale: English titles first, then the Norwegian text match; each entry once.
+        var all = await SearchHitsAsync(host.Authoring, Q("about"));
+        Assert.Equal([about, halvard, norsk], all.Select(h => h.Id));
+        Assert.Equal([true, true, false], all.Select(h => h.InTitle));
+        Assert.Equal(["en", "en", "nb"], all.Select(h => h.Locale));
+        Assert.Equal(all.Count, all.Select(h => h.Id).Distinct().Count());
+
+        // Norwegian's stop words are found in a Norwegian title; SQLite has no stop words but English's, and finds it too.
+        var norwegian = await SearchHitsAsync(host.Authoring, Q("om oss") + "&locale=nb");
+        Assert.Equal([omOss], norwegian.Select(h => h.Id));
+        Assert.True(norwegian[0].InTitle);
+    }
+
+    [Fact]
+    public async Task Entries_search_filters_a_stop_word_by_type_and_site()
+    {
+        await using var host = await StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        var main = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("about-main", "About main", site: "main", parent: root));
+        var person = await Entries.CreateAndPublishAsync(host, Entries.Author("About the author"));
+        var (author, docsRoot) = await Entries.DocsRootAsync(host);
+        var docs = await Entries.CreateAndPublishAsync(host, Entries.Article("about-docs", "About docs", author, parent: docsRoot));
+        await IndexAsync(host);
+
+        Assert.Equal([main], (await SearchHitsAsync(host.Authoring, Q("about") + "&type=landingPage")).Select(h => h.Id));
+        Assert.Equal([person], (await SearchHitsAsync(host.Authoring, Q("about") + "&type=author")).Select(h => h.Id));
+        Assert.Equal([docs], (await SearchHitsAsync(host.Authoring, Q("about") + "&site=docs&type=article")).Select(h => h.Id));
+        var inDocs = await SearchHitsAsync(host.Authoring, Q("about") + "&site=docs");
+        Assert.Contains(docs, inDocs.Select(h => h.Id));
+        Assert.DoesNotContain(main, inDocs.Select(h => h.Id));
+    }
+
     [Fact]
     public async Task Entries_search_finds_drafts_unpublished_entries_and_a_changesets_view_and_pages_by_rank()
     {
@@ -464,6 +601,30 @@ public sealed partial class AdminReadsTests : IDisposable
         await IndexAsync(host);
         Assert.Equal(all, await FindAsync());
         Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE title IS NULL"));
+    }
+
+    /// <summary>A host from before titles' words were kept may index first after the upgrade, and record the configurations as built.</summary>
+    [Theory]
+    [InlineData("search_documents")]
+    [InlineData("draft_search_documents")]
+    public async Task Search_documents_without_title_words_are_built_again(string table)
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "title_words is a Postgres column; SQLite's title index holds stop words already.");
+        await using var host = await StartAsync();
+        var published = await Entries.CreateAndPublishAsync(host, Entries.Author("About Rain"));
+        var draft = await Entries.CreateAsync(host, Entries.Author("Rain About"));
+        await IndexAsync(host);
+        async Task<List<(string, bool)>> FindAsync() => [.. (await host.Authoring.GetJson("entries/search?q=about")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray()
+            .Select(i => ((string)i!["entry"]!["id"]!, (bool)i["inTitle"]!)).Order()];
+        var all = new[] { (published, true), (draft, true) }.Order();
+        Assert.Equal(all, await FindAsync());
+
+        var missing = table == "search_documents" ? published : draft;
+        await Database.ExecuteAsync(host, $"UPDATE aronia.{table} SET title_words = NULL");
+        Assert.DoesNotContain(await FindAsync(), f => f.Item1 == missing);
+        await IndexAsync(host);
+        Assert.Equal(all, await FindAsync());
+        Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table} WHERE title_words IS NULL"));
     }
 
     /// <summary>A search reads the newest 1 000 matches of a language: an entry whose title matches is found whatever its age.</summary>

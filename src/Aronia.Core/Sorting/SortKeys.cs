@@ -3,7 +3,7 @@ using System.Buffers;
 namespace Aronia.Content;
 
 /// <summary>
-/// The stored sort key for text in a language's alphabet (docs/plans/sorting.md, ADR 0040). The key is
+/// The stored sort key for text in a language's alphabet (ADR 0040). The key is
 /// ASCII text: <c>!</c> and the characters of <see cref="SortTable.Alphabet"/>. Comparing keys with an
 /// ordinal comparison gives the language's order, and agrees with UTF-8 byte order and both databases'
 /// C/BINARY text order. The key has three parts separated by <c>!</c>: the letters, then the accents

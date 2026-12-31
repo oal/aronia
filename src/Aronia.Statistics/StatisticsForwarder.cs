@@ -11,7 +11,7 @@ namespace Aronia.Statistics;
 
 /// <summary>
 /// Counting on a host that serves the site alone (<c>Aronia:Roles=site</c>), which writes nothing: events are sent on to the
-/// CMS in batches, as the front ends' collector does (docs/plans/statistics.md, item 4). What can't be sent is dropped and
+/// CMS in batches, as the front ends' collector does (docs/spec/07-frontend.md#statistics). What can't be sent is dropped and
 /// never tried again: the numbers may be low, a page is never late.
 /// </summary>
 internal sealed partial class StatisticsForwarder : BackgroundService, IStatisticsCollector

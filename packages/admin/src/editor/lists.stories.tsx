@@ -1,5 +1,7 @@
 // Covers: lists.tsx, ItemCard.tsx, FieldProblems.tsx (the list editors builtins.ts registers, through the scratch form)
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
+import { useState } from "react";
 import type { Json } from "../../testing/fakeHost.js";
 import { FieldStates, formHost, ScratchForm, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
@@ -99,3 +101,67 @@ export const OneObject = story({
   problem: "Title is longer than 60 characters.",
   objects,
 });
+
+const input = (key: string, text: string, shortName: string) => ({ key, type: "checklistItem", sys: { ref: null }, fields: { text, shortName } });
+
+function matchedScratch(options: { missing?: boolean; limited?: boolean }): Scratch {
+  return {
+    localized: true,
+    fields: [{ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: ["checklistItem"], default: [] }],
+    types: [
+      {
+        key: "checklistItem",
+        kind: "component",
+        name: "Item",
+        label: "Item",
+        fields: [
+          { key: "text", kind: "text", label: "Text", required: true },
+          { key: "shortName", kind: "text", label: "Short name", matchedInvariant: true, nullable: true },
+        ],
+      },
+    ],
+    values: {
+      items: [input("a1", options.missing ? "" : "Passport", "first"), input("a2", "Tickets", "second")],
+    },
+    otherLanguages: ["nb"],
+    otherValues: { nb: { items: [input("a1", "Pass", "first"), input("a2", "Billetter", "second")] } },
+    ...(options.limited ? { sys: { rights: { variant: ["content.write", "content.publish"], invariant: [] } } } : {}),
+  };
+}
+
+function MatchedList({ options }: { options: { missing?: boolean; limited?: boolean } }) {
+  const [scratch] = useState(() => matchedScratch(options));
+  return (
+    <StoryRouter path="/entries/sample">
+      <div className="story-form">
+        <ScratchForm scratch={scratch} />
+      </div>
+    </StoryRouter>
+  );
+}
+
+/** A matched list in another language: the empty field shows the other language's text beside it as a hint. */
+export const MatchedWithHint: Story = {
+  args: { field: { kind: "text" }, label: "Label", value: null, problem: "" },
+  render: () => <MatchedList options={{ missing: true }} />,
+  parameters: { fakeHost: formHost(matchedScratch({ missing: true })) },
+};
+
+/** A grant limited to this language: the texts stay editable, the add, move and remove controls are off and say why. */
+export const MatchedLimited: Story = {
+  args: { field: { kind: "text" }, label: "Label", value: null, problem: "" },
+  render: () => <MatchedList options={{ limited: true }} />,
+  parameters: { fakeHost: formHost(matchedScratch({ limited: true })) },
+};
+
+/** Removing an item another language has text in asks first, naming that language and History. */
+export const MatchedRemoveQuestion: Story = {
+  args: { field: { kind: "text" }, label: "Label", value: null, problem: "" },
+  render: () => <MatchedList options={{}} />,
+  parameters: { fakeHost: formHost(matchedScratch({})) },
+  play: async () => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByRole("button", { name: /Remove Item: Tickets/ }));
+    await expect(await body.findByRole("alertdialog")).toBeTruthy();
+  },
+};

@@ -54,6 +54,18 @@ public sealed class ContentPackageReleaseTests
         Assert.Empty(ContentPackageReleases.Compare(Read(Released), Read(Current)));
     }
 
+    /// <summary>
+    /// The baseline is the manifest of the latest release with the forms package. A release copies
+    /// <c>aronia.schema.json</c> over it.
+    /// </summary>
+    [Fact]
+    public void The_forms_packages_current_manifest_only_removes_what_the_release_retired()
+    {
+        Assert.Empty(ContentPackageReleases.Compare(
+            Read("tests/Aronia.FormsPackageModel/aronia.schema.released.json"),
+            Read("tests/Aronia.FormsPackageModel/aronia.schema.json")));
+    }
+
     [Fact]
     public void An_empty_baseline_or_current_manifest_says_what_to_do()
     {

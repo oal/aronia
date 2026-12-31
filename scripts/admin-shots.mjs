@@ -60,9 +60,11 @@ export const E2E_FLOWS = {
   "review-again": { fns: ["reviewAgainFlow"], news: true },
   stage: { fns: ["stageFlow"], news: true },
   kept: { fns: ["keptFlow"] },
+  matched: { fns: ["matchedFlow"] },
   "end-times": { fns: ["endTimesFlow"] },
   week: { fns: ["weekFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
+  forms: { fns: ["formsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
   "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
   "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes", only: ["m15b"] },
@@ -86,7 +88,7 @@ export const E2E_PARTS = {
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
   changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept", "end-times"],
-  fields: ["m18c", "m23", "week", "statistics"],
+  fields: ["m18c", "m23", "week", "statistics", "matched", "forms"],
 };
 
 /** Whether a run takes a flow: all of them, a part's own, or those E2E_ONLY names. */
@@ -1622,19 +1624,26 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await check(a.page, a.errors, "add locale (en, light, desktop)");
   await shoot(a.page, "locales-add-en-light-desktop");
   const before = { aborted: a.refreshes.aborted(), logged: a.logged.length };
+  const previewFrame = await a.page.locator('[data-testid="preview-frame"]').elementHandle();
+  const previewSrc = await previewFrame.getAttribute("src");
   await addDialog.getByRole("button", { name: /^Add Norwegian/ }).click();
   await a.page.waitForURL(/locale=nb/, { timeout: 15_000 });
   await ready(a.page);
+  await until("the preview frame didn't go away or move after adding the locale", async () => {
+    const connected = await previewFrame.evaluate((el) => el.isConnected).catch(() => false);
+    return !connected || (await previewFrame.getAttribute("src").catch(() => null)) !== previewSrc;
+  });
+  await a.refreshes.settled("the preview after adding the locale");
   const english = await read(about, "en");
   await until("the Norwegian variant didn't start as a copy of English", async () => (await read(about, "nb").catch(() => ({}))).heading === english.heading);
   if ((await a.page.locator('[data-path="heading"] input').inputValue()) !== english.heading) fail("the editor didn't open the new Norwegian variant");
   // Add locale takes the pane away from the variant it showed. A frame still reading then has its call cut off and logs a
   // failed fetch, which says nothing about the page: only that console error, only from the preview site's scripts, and
   // only when a call was cut off by this step, is left out.
-  await a.refreshes.settled("the preview after adding the locale");
   if (a.refreshes.aborted() > before.aborted)
     for (const { text, url } of a.logged.slice(before.logged))
       if (text.startsWith("TypeError: Failed to fetch") && url.startsWith(`${new URL(previewSite).origin}/`)) a.errors.splice(a.errors.indexOf(text), 1);
+  await cspCheck(a.page, "the added locale (en, light, desktop)", a.errors);
   ok("the locale switcher listed Norwegian as missing; Add locale copied English into a Norwegian draft and opened it");
 
   // 2. Translation mode (Norwegian UI, light): the English form with Norwegian beside each localized field; then the
@@ -3595,7 +3604,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const a = await open();
   await openTree(a.page);
   const sections = [...(await a.page.getByRole("navigation", { name: "More sections" }).getByRole("link").allTextContents())];
-  if (sections.join("|") !== "Statistics|People|System") fail(`the panel's sections aren't Statistics, People, System: ${sections.join(", ")}`);
+  if (sections.join("|") !== "Forms|Statistics|People|System") fail(`the panel's sections aren't Forms, Statistics, People, System: ${sections.join(", ")}`);
   const also = (await a.page.getByTestId("also-on-site").locator(".nav-list").first().locator(".nav-link").allInnerTexts()).map((s) => s.trim());
   for (const name of ["Article", "Author", "Media", "Site settings"]) if (!also.includes(name)) fail(`Also on the site doesn't list ${name}: ${also.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Currently being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
@@ -4453,6 +4462,242 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
 }
 
 /**
+ * Matched lists in the admin (#827): a checklist whose items are the same in every language. Adds an item in English
+ * (carried to Norwegian with an empty text), moves it, asks before removing an item Norwegian has a text in and
+ * removes it, publishes only English from the publish dialog (Norwegian is named as left out), and opens Norwegian to
+ * see the hint from English and the switcher's missing-text mark. English desktop, Norwegian, dark and phone shots.
+ */
+export async function matchedFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const item = (key, text, shortName) => ({ key, type: "checklistItem", fields: { text, shortName } });
+  const created = await asDev("POST", "entries", {
+    type: "checklist",
+    site: "main",
+    locale: "en",
+    fields: { title: "Packing list", items: [item("i1", "Passport", "first"), item("i2", "Tickets", "second")] },
+  });
+  const id = created.entry.id;
+  await asDev("POST", `entries/${id}/publish`, {});
+  await asDev("POST", `entries/${id}/locales`, {
+    locale: "nb",
+    from: "en",
+    fields: { title: "Pakkeliste", items: [item("i1", "Pass", "first"), item("i2", "Billetter", "second")] },
+  });
+  await asDev("POST", `entries/${id}/publish`, {});
+  const read = async (locale) => asDev("GET", `entries/${id}?locale=${locale}`);
+  const itemsOf = async (locale) => (await read(locale)).fields.items ?? [];
+  const keysOf = async (locale) => (await itemsOf(locale)).map((item) => item.key);
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const open = async ({ lang = "en", theme = "light", device = "desktop" } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const shoot = async (target, name, options = {}) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file, ...options });
+    written.push(file);
+  };
+  const waitSaved = (page) => page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  const hintIn = (page, text) => page.getByTestId("matched-hint").filter({ hasText: text }).first();
+  ok(`made a checklist with a matched list in English and Norwegian: ${id}`);
+
+  // 1. English, light, desktop: add an item, give it English text, move it and remove one with a question.
+  const a = await open();
+  await a.page.goto(`${host}/admin/entries/${id}?locale=en&mode=edit`);
+  const list = a.page.locator('[data-path="items"]');
+  await list.waitFor({ timeout: 15_000 });
+  await list.getByRole("button", { name: "Add Item" }).click();
+  const cards = list.locator(".item-card");
+  await cards.nth(2).waitFor({ timeout: 10_000 });
+  const newText = cards.nth(2).locator('[data-path$=".text"] input');
+  await newText.fill("Insurance");
+  await newText.press("Tab");
+  let newKey = null;
+  await until("the new item wasn't saved in English and carried to Norwegian with an empty text", async () => {
+    const [en, nb] = [await itemsOf("en"), await itemsOf("nb")];
+    const made = en.find((item) => item.fields.text === "Insurance");
+    if (!made) return false;
+    newKey = made.key;
+    return en.length === 3 && nb.length === 3 && nb.some((item) => item.key === newKey && item.fields.text === null);
+  });
+  ok("adding an item saved it in English and carried it to Norwegian with an empty text, without asking");
+  await waitSaved(a.page);
+  const newCard = () => list.locator(".item-card").filter({ hasText: "Insurance" });
+  await newCard().locator('button[data-move="up"]').click();
+  await until("the moved item isn't in place in both languages", async () => (await keysOf("en")).join() === `i1,${newKey},i2` && (await keysOf("nb")).join() === `i1,${newKey},i2`);
+  ok("moving an item carried its place to Norwegian, without asking");
+  await waitSaved(a.page);
+  const second = list.locator(".item-card").filter({ hasText: "Tickets" });
+  await second.getByRole("button", { name: /^Remove / }).click();
+  const question = a.page.getByRole("alertdialog");
+  await question.waitFor({ timeout: 10_000 });
+  const questionText = (await question.textContent()) ?? "";
+  if (!questionText.includes("Norwegian Bokmål") || !questionText.includes("History")) fail(`the removal question doesn't name Norwegian and History: ${questionText}`);
+  await axeCheck(a.page, "matched removal question (en, light, desktop)");
+  await cspCheck(a.page, "matched removal question (en, light, desktop)", a.errors);
+  await shoot(a.page, "remove-question-en-light-desktop");
+  await question.getByRole("button", { name: "Remove from every language" }).click();
+  await until("the removed item is still in one language", async () => (await keysOf("en")).join() === `i1,${newKey}` && (await keysOf("nb")).join() === `i1,${newKey}`);
+  await waitSaved(a.page);
+  ok("removing an item Norwegian had text in asked first, naming Norwegian and History, and removed it in both");
+
+  // 2. Publish only English: Norwegian is left out and named.
+  await a.page.getByTestId("editor-publish").click();
+  const dialog = a.page.getByTestId("publish-entry");
+  await dialog.getByTestId("publish-languages").waitFor({ timeout: 15_000 });
+  await until("the English language isn't ticked", async () => dialog.getByTestId("publish-language-en").locator("input").isChecked());
+  if (await dialog.getByTestId("publish-language-nb").locator("input").isChecked()) fail("Norwegian was ticked to publish though its new item has no text");
+  if (!(await dialog.getByTestId("publish-language-nb").locator("input").isDisabled())) fail("Norwegian is not disabled in the publish dialog");
+  const leftOut = (await dialog.getByTestId("publish-language-left-out-nb").textContent()) ?? "";
+  if (!leftOut.includes("1 text is missing")) fail(`the publish dialog doesn't say why Norwegian is left out: ${leftOut}`);
+  await axeCheck(a.page, "matched publish dialog (en, light, desktop)");
+  await cspCheck(a.page, "matched publish dialog (en, light, desktop)", a.errors);
+  await shoot(dialog, "publish-languages-en-light-desktop");
+  // Asking for approval takes every language: its view shows no ticks and says so.
+  await until("Ask for approval isn't offered", async () => !(await dialog.getByTestId("publish-ask").isDisabled()));
+  await dialog.getByTestId("publish-ask").click();
+  await dialog.getByTestId("publish-languages-all").waitFor({ timeout: 10_000 });
+  await axeCheck(a.page, "matched publish ask view (en, light, desktop)");
+  await cspCheck(a.page, "matched publish ask view (en, light, desktop)", a.errors);
+  await shoot(dialog, "publish-ask-en-light-desktop");
+  await dialog.getByTestId("publish-back").click();
+  await dialog.getByTestId("publish-languages").waitFor({ timeout: 10_000 });
+  await dialog.getByTestId("publish-confirm").click();
+  await a.page.getByTestId("toast").waitFor({ timeout: 15_000 });
+  await until("publishing English didn't publish it alone or changed Norwegian's published state", async () => {
+    const [en, nb] = [await read("en"), await read("nb")];
+    const items = en.fields.items ?? [];
+    return en.sys.status === "published" && items.some((item) => item.fields.text === "Insurance") && nb.sys.status === "changed" && (nb.fields.items ?? []).some((item) => item.key === newKey && item.fields.text === null);
+  });
+  ok("the publish dialog ticked English, named Norwegian as left out, and published only English");
+  await a.context.close();
+
+  // 3. Norwegian in English UI, desktop light: the hint from English, and the switcher's mark.
+  const b = await open();
+  await b.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const hint = hintIn(b.page, "In English: Insurance");
+  await hint.waitFor({ timeout: 15_000 });
+  await axeCheck(b.page, "matched list with hint (en, light, desktop)");
+  await cspCheck(b.page, "matched list with hint (en, light, desktop)", b.errors);
+  await hint.scrollIntoViewIfNeeded();
+  await b.page.waitForTimeout(200);
+  await shoot(b.page, "list-hint-en-light-desktop");
+  const switcher = b.page.getByTestId("locale-switcher");
+  await until("the language switcher doesn't say Norwegian lacks text", async () => ((await switcher.getAttribute("aria-label")) ?? "").includes("1 missing text"));
+  await switcher.click();
+  await b.page.getByTestId("locale-missing-nb").waitFor({ timeout: 10_000 });
+  if (!((await b.page.getByTestId("locale-missing-nb").textContent()) ?? "").includes("1 missing text")) fail("the language menu doesn't mark Norwegian's missing text");
+  await axeCheck(b.page, "language switcher with missing text (en, light, desktop)");
+  await cspCheck(b.page, "language switcher with missing text (en, light, desktop)", b.errors);
+  await shoot(b.page, "locale-switcher-mark-en-light-desktop");
+  await b.context.close();
+  ok("Norwegian showed the English text as a hint and the language switcher marked Norwegian's missing text, also to a screen reader");
+
+  // 4. Dark, Norwegian UI and phone width.
+  const dark = await open({ theme: "dark" });
+  await dark.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const darkHint = hintIn(dark.page, "In English: Insurance");
+  await darkHint.waitFor({ timeout: 15_000 });
+  await axeCheck(dark.page, "matched list with hint (en, dark, desktop)");
+  await darkHint.scrollIntoViewIfNeeded();
+  await dark.page.waitForTimeout(200);
+  await shoot(dark.page, "list-hint-en-dark-desktop");
+  await dark.context.close();
+
+  const no = await open({ lang: "nb" });
+  await no.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const noHint = hintIn(no.page, "Insurance");
+  await noHint.waitFor({ timeout: 15_000 });
+  await axeCheck(no.page, "matched list with hint (nb, light, desktop)");
+  await noHint.scrollIntoViewIfNeeded();
+  await no.page.waitForTimeout(200);
+  await shoot(no.page, "list-hint-nb-light-desktop");
+  await no.context.close();
+
+  const phone = await open({ device: "phone" });
+  await phone.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const phoneHint = hintIn(phone.page, "In English: Insurance");
+  await phoneHint.waitFor({ timeout: 15_000 });
+  const wide = await phone.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+  if (wide) fail("the matched list scrolls sideways at a phone's width");
+  await axeCheck(phone.page, "matched list with hint (en, light, phone)");
+  await phoneHint.scrollIntoViewIfNeeded();
+  await phone.page.waitForTimeout(200);
+  await shoot(phone.page, "list-hint-en-light-phone");
+  await phone.context.close();
+
+  // 5. Two tabs of one browser: one adds an item while the other is typing its own language. The typing tab
+  // hears the announcement, reads the other language in the background, and waits for its own save before reading
+  // its entry (the same browser context, as real tabs share their BroadcastChannel).
+  const multi = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: "light", locale: "en-US", storageState });
+  await watch(multi);
+  const tabA = { context: multi, page: await multi.newPage() };
+  const tabB = { page: await multi.newPage() };
+  await tabA.page.goto(`${host}/admin/entries/${id}?locale=en&mode=edit`);
+  await tabB.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  await tabA.page.locator('[data-path="items"]').waitFor({ timeout: 15_000 });
+  await tabB.page.locator('[data-path="items"]').waitFor({ timeout: 15_000 });
+  await waitSaved(tabA.page);
+  await waitSaved(tabB.page);
+  const heard = { en: 0, nb: 0 };
+  tabB.page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() !== "GET" || !url.pathname.endsWith(`/entries/${id}`)) return;
+    const locale = url.searchParams.get("locale");
+    if (locale === "en" || locale === "nb") heard[locale]++;
+  });
+  heard.en = heard.nb = 0;
+  // Let tab A's write reach the server, hold its answer so tab B is typing when its announcement arrives.
+  let releaseAnswer = () => {};
+  const answerHeld = new Promise((resolve) => {
+    releaseAnswer = resolve;
+  });
+  await tabA.page.route("**/api/authoring/v1/entries/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const response = await route.fetch();
+    await answerHeld;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await tabA.page.locator('[data-path="items"]').getByRole("button", { name: "Add Item" }).click();
+  const addedCard = tabA.page.locator('[data-path="items"] .item-card').last();
+  const addedText = addedCard.locator('[data-path$=".text"] input');
+  await addedText.fill("Groceries");
+  await addedText.press("Tab");
+  await until("the extra item wasn't saved in English", async () => (await itemsOf("en")).length === 3);
+  const typed = tabB.page.locator('[data-path$=".text"] input').first();
+  await typed.fill("Typed while the announcement arrives");
+  const enRead = tabB.page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return request.method() === "GET" && url.pathname.endsWith(`/entries/${id}`) && url.searchParams.get("locale") === "en";
+  });
+  releaseAnswer();
+  await enRead;
+  if (heard.nb !== 0) fail(`the typing tab read its entry again before saving: ${heard.nb} reads`);
+  if ((await typed.inputValue()) !== "Typed while the announcement arrives") fail("the typing tab lost what was typed when the announcement arrived");
+  await typed.press("Tab");
+  await waitSaved(tabB.page);
+  await until("the typed text wasn't saved after the announcement", async () => ((await itemsOf("nb"))[0]?.fields.text) === "Typed while the announcement arrives");
+  await multi.close();
+  ok("another tab's carried write waited for the open edit to save, and the typed text stayed");
+
+  ok(`matched lists: add, move, remove with a question, publish one language, hint and marks; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
  * The preview on another site than the admin (http://127.0.0.1 framed by http://localhost): the token's cookies are
  * third-party there (Secure, SameSite=None, Partitioned), and the page, its edits and an unpublished image still show.
  */
@@ -4716,7 +4961,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
 
   // One entry taken out while it is scheduled: what will happen first, then off the schedule, out, and scheduled for the same time.
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "Spring opening hours, extended" }).click();
-  await a.page.getByRole("button", { name: "Take Spring opening hours, extended out of the schedule" }).click();
+  await a.page.getByRole("button", { name: "Take out of the schedule: Spring opening hours, extended" }).click();
   const takeOut = a.page.getByTestId("take-out-dialog");
   await takeOut.getByTestId("take-out-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out: ${await takeOut.innerText()}`));
   await check(a.page, a.errors, "take out of the schedule");
@@ -4972,7 +5217,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await moving.getByTestId("schedule-date").fill("2030-12-02");
   await moving.getByTestId("schedule-time").fill("09:00");
   await moving.getByTestId("publish-schedule-confirm").click();
-  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade has moved since you ticked it. Its address will be ${address}.` });
+  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade gets another address than when you ticked it: ${address}. It was moved` });
   await movedNotice("/pond/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved before it was scheduled didn't stop that: ${await moving.innerText().catch(() => "")}`));
   await asDev("POST", `entries/${bench}/move`, { parent: homeId, target: "shared" });
   await moving.getByTestId("publish-confirm").click();
@@ -5836,9 +6081,9 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     const tick = (name) => form.locator(".checkbox", { hasText: name }).first().click();
     await form.getByRole("textbox", { name: "Name" }).fill("search-index");
     await form.getByRole("textbox", { name: "Address" }).fill(hookUrl);
-    await tick(/Changeset created/);
+    await tick(/Request created/);
     if ((await form.getByTestId("webhook-documents").count()) !== 0) fail("the form offers documents for a changeset event");
-    await tick(/Changeset created/);
+    await tick(/Request created/);
     await tick(/Entry published/);
     await form.getByText("Filters").click();
     await form.getByRole("textbox", { name: "Content types" }).fill("article");
@@ -9206,6 +9451,339 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
 }
 
 /**
+ * Forms (13-admin.md#forms) on a real host with the package on: a form made through the API and submissions posted
+ * through the endpoint (two normal, one spam), then on a desktop and a phone: the list with counts, the inbox opened on
+ * unhandled, one submission read (its answers as text and never as links), handled with Undo, the filters, the CSV
+ * export as a file, spam moved out of the spam folder, one deleted through its dry run, and the counts after it.
+ * Screenshots in artifacts/admin-shots/forms/.
+ */
+export async function formsFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const site = "main";
+  const openAsOla = (options = {}) => open({ storageState, ...options });
+  const textOf = (locator) => locator.evaluate((el) => el.textContent ?? "");
+  const { secret: submitToken } = await asDev("POST", "tokens", { kind: "service", name: "Website forms", scopes: ["forms:submit"] });
+  const makeForm = async (title) => {
+    const made = await asDev("POST", "entries", {
+      type: "form",
+      site,
+      locale: "en",
+      target: "shared",
+      fields: {
+        title,
+        submitText: "Send",
+        successMessage: "Thank you for your message. We reply by email.",
+        inputs: [
+          { key: "name", type: "formShortTextInput", fields: { label: "Your name", required: true, name: "name" } },
+          { key: "email", type: "formEmailInput", fields: { label: "Email", required: true, name: "email" } },
+          { key: "message", type: "formLongTextInput", fields: { label: "Message", required: true, name: "message" } },
+        ],
+      },
+    });
+    const id = made.entry.id;
+    await asDev("POST", `entries/${id}/publish`, { locales: ["en"] });
+    return id;
+  };
+  const submit = async (form, name, email, message, spam = false) => {
+    const id = randomUUID();
+    const response = await fetch(`${host}/api/authoring/v1/forms/submit`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${submitToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id,
+        form,
+        site,
+        locale: "en",
+        page: "/contact",
+        answers: { name, email, message },
+        ...(spam ? { hidden: "a bot filled this in" } : {}),
+      }),
+    });
+    const body = await response.json().catch(() => null);
+    if (response.status !== 200 || body?.status !== "sent") fail(`a form submission answered ${response.status} ${JSON.stringify(body)}`);
+    return id;
+  };
+
+  // ---- Desktop ----
+  const title = "Contact us";
+  const form = await makeForm(title);
+  const firstId = await submit(form, "Ada Lovelace", "ada@example.com", "Hello! We would like to visit on Sunday.");
+  const secondId = await submit(form, "Grace Hopper", "grace@example.com", "Hello <b>not HTML</b> at https://example.com/info");
+  const thirdId = await submit(form, "Ola Nordmann", "ola@example.com", "Hei! Når er biblioteket åpent i påsken?");
+  const fourthId = await submit(form, "Mina Sørensen", "mina@example.com", "Can you send the spring programme by post?");
+  const fifthId = await submit(form, "Tobias Lind", "tobias@example.com", "Please call me back.\nI am free after 15:00.");
+  const longLine = "This is a very long question about opening hours, group visits, the reading room and what the library offers on Sundays. ".repeat(5).trim();
+  const sixthId = await submit(form, "Long Question", "long@example.com", `${longLine}\nAnd a second line of the message.`);
+  const spamId = await submit(form, "Promo", "promo@example.com", "Buy cheap tickets now!", true);
+  const a = await openAsOla({ device: "desktop" });
+  await a.page.goto(`${host}/admin/forms`);
+  const formRow = a.page.locator(`[data-testid="form-row"][data-form="${form}"]`);
+  await formRow.waitFor({ timeout: 15_000 });
+  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("6 unhandled")) fail(`the list doesn't show 6 unhandled: ${await formRow.innerText()}`);
+  if (!(await textOf(formRow.getByTestId("forms-submissions"))).includes("6 submissions")) fail(`the list doesn't show 6 submissions: ${await formRow.innerText()}`);
+  if (!(await textOf(formRow.getByTestId("forms-spam"))).includes("1 in spam")) fail(`the list doesn't show 1 in spam: ${await formRow.innerText()}`);
+  if (!((await formRow.getByRole("link", { name: "Edit form: Contact us" }).getAttribute("href")) ?? "").endsWith(`/admin/entries/${form}`)) fail("the form has no link to the ordinary editor");
+  await check(a.page, a.errors, "Forms, the list (en, light, desktop)", { strict: true });
+  await shoot(a.page, "forms-en-light-desktop", { fullPage: true });
+  ok("the Forms section lists the form with its counts and a link to the editor");
+
+  await formRow.getByTestId(`form-open-${form}`).click();
+  await a.page.getByTestId("forms-submission-list").waitFor({ timeout: 15_000 });
+  await until("the inbox doesn't show the six unhandled submissions newest first", async () => {
+    const rowIds = await a.page.getByTestId("submission-row").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-submission")));
+    return JSON.stringify(rowIds) === JSON.stringify([sixthId, fifthId, fourthId, thirdId, secondId, firstId]);
+  });
+  const longRowText = await a.page.getByTestId(`open-${sixthId}`).innerText();
+  for (const expected of ["Long Question", "long@example.com", "This is a very long question about opening hours"]) if (!longRowText.includes(expected)) fail(`the long submission's row doesn't show "${expected}": ${longRowText}`);
+  const cutStyle = await a.page.getByTestId(`open-${sixthId}`).locator(".forms-row-rest").evaluate((el) => getComputedStyle(el).textOverflow);
+  if (cutStyle !== "ellipsis") fail(`the long submission's row isn't cut with an ellipsis: ${cutStyle}`);
+  const multiRowText = await a.page.getByTestId(`open-${fifthId}`).innerText();
+  for (const expected of ["Tobias Lind", "tobias@example.com", "Please call me back."]) if (!multiRowText.includes(expected)) fail(`the multi-line submission's row doesn't show "${expected}": ${multiRowText}`);
+  const graceRowText = await a.page.getByTestId(`open-${secondId}`).innerText();
+  for (const expected of ["Grace Hopper", "grace@example.com", "Hello <b>not HTML</b> at https://example.com/info"]) if (!graceRowText.includes(expected)) fail(`the inbox row doesn't show "${expected}": ${graceRowText}`);
+  await check(a.page, a.errors, "Forms, the inbox (en, light, desktop)", { strict: true });
+  await shoot(a.page, "inbox-en-light-desktop", { fullPage: true });
+
+  // Read one: its answers as text, never markup or a link; no answer in the address or storage.
+  await a.page.getByTestId(`open-${secondId}`).click();
+  const detail = a.page.getByTestId("submission-detail");
+  await detail.waitFor({ timeout: 15_000 });
+  await detail.getByTestId("submission-actions").waitFor({ timeout: 15_000 });
+  const cutRow = await a.page.getByTestId(`open-${sixthId}`).locator(".forms-row-rest").evaluate((el) => ({ over: el.scrollWidth > el.clientWidth, style: getComputedStyle(el).textOverflow }));
+  if (!cutRow.over || cutRow.style !== "ellipsis") fail(`the long submission's row isn't cut with an ellipsis beside the submission: ${JSON.stringify(cutRow)}`);
+  const detailText = await detail.innerText();
+  for (const expected of ["Grace Hopper", "grace@example.com", "Hello <b>not HTML</b> at https://example.com/info"]) if (!detailText.includes(expected)) fail(`the submission doesn't show "${expected}": ${detailText}`);
+  if ((await detail.locator(".forms-answer-value b, .forms-answer-value img, .forms-answer-value script").count()) > 0) fail("an answer became markup");
+  if ((await detail.locator(".forms-answer-value a").count()) > 0) fail("an address in an answer became a link");
+  const kept = await a.page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].join("\n"));
+  for (const secret of ["grace@example.com", "Hello <b>not HTML</b>"]) if (kept.includes(secret)) fail(`the answer "${secret}" is in the address or browser storage`);
+  const [listWidth, detailWidth] = await a.page.evaluate(() => [
+    document.querySelector(".forms-inbox-list")?.getBoundingClientRect().width ?? 0,
+    document.querySelector(".forms-detail")?.getBoundingClientRect().width ?? 0,
+  ]);
+  if (Math.abs(listWidth - detailWidth) > 80) fail(`the list (${Math.round(listWidth)} px) and the submission (${Math.round(detailWidth)} px) aren't about equal width`);
+  await check(a.page, a.errors, "Forms, one submission (en, light, desktop)", { strict: true });
+  await shoot(a.page, "submission-en-light-desktop");
+  // The multi-line one in full, reached with Previous, to check lines stay text.
+  await detail.getByTestId("submission-previous").click();
+  await until("the previous submission didn't open", async () => (await a.page.getByTestId("submission-detail").getByTestId("submission-answers").innerText().catch(() => "")).includes("Hei!"));
+  await detail.getByTestId("submission-previous").click();
+  await until("the second previous submission didn't open", async () => (await a.page.getByTestId("submission-detail").getByTestId("submission-answers").innerText().catch(() => "")).includes("Can you send the spring programme"));
+  await detail.getByTestId("submission-previous").click();
+  await until("the multi-line submission didn't open", async () => (await a.page.getByTestId("submission-detail").getByTestId("submission-answers").innerText().catch(() => "")).includes("I am free after 15:00."));
+  await shoot(a.page, "submission-multiline-en-light-desktop");
+  await a.page.getByTestId("submission-close").click();
+  await a.page.getByTestId(`open-${secondId}`).click();
+  await detail.getByTestId("submission-handle").waitFor({ timeout: 15_000 });
+
+  // Mark as handled: the next unhandled opens, Undo brings the row back, then it is handled again.
+  await detail.getByTestId("submission-handle").click();
+  await a.page.getByTestId("toast").getByText("Marked as handled.").waitFor({ timeout: 10_000 });
+  await until("the handled row stayed in the unhandled list", async () => (await a.page.getByTestId(`open-${secondId}`).count()) === 0);
+  if ((await a.page.getByTestId("forms-tab-inbox-count").innerText()) !== "5") fail(`the inbox count after handling is ${await a.page.getByTestId("forms-tab-inbox-count").innerText()}`);
+  await a.page.getByTestId("toast").getByRole("button", { name: "Undo" }).click();
+  await a.page.getByTestId(`open-${secondId}`).waitFor({ timeout: 15_000 });
+  await a.page.getByTestId(`open-${secondId}`).click();
+  const again = a.page.getByTestId("submission-detail");
+  await again.getByTestId("submission-handle").click();
+  await until("the handled row stayed in the unhandled list after handling again", async () => (await a.page.getByTestId(`open-${secondId}`).count()) === 0);
+  await a.page.getByTestId("submission-close").click();
+  await a.page.getByTestId("forms-filter-all").click();
+  const handledRow = a.page.locator(`[data-testid="submission-row"][data-submission="${secondId}"]`);
+  await handledRow.waitFor({ timeout: 15_000 });
+  if (!(await handledRow.innerText()).includes("Handled by Ola Nordmann")) fail(`the handled row doesn't say who handled it: ${await handledRow.innerText()}`);
+  if ((await handledRow.locator(".forms-row-dot").count()) !== 0) fail("a handled row has the unhandled dot");
+  await a.page.getByTestId("forms-filter-unhandled").click();
+  await a.page.getByTestId(`open-${firstId}`).waitFor({ timeout: 15_000 });
+  ok("a submission was read as text, handled, undone and handled again, and the filter shows it as handled by Ola");
+
+  // Export as CSV: a file of its own, with the answers, and no spam.
+  const [download] = await Promise.all([a.page.waitForEvent("download"), a.page.getByTestId("forms-export").click()]);
+  const csvPath = await download.path();
+  const csv = readFileSync(csvPath, "utf8");
+  for (const expected of ["\uFEFFreceived,locale,name,email,message", "Ada Lovelace", "Grace Hopper", "https://example.com/info", "Please call me back."]) if (!csv.includes(expected)) fail(`the CSV doesn't hold "${expected}": ${csv.slice(0, 400)}`);
+  if (csv.includes("Buy cheap tickets now!")) fail("the CSV of the inbox includes spam");
+  if (!download.suggestedFilename().endsWith(".csv")) fail(`the exported file isn't named .csv: ${download.suggestedFilename()}`);
+  ok("the inbox exported as a CSV file with the answers and without spam");
+
+  // The spam folder: one spam, moved out with Not spam, and back in the inbox.
+  await a.page.getByTestId("forms-tab-spam").click();
+  await a.page.getByTestId(`not-spam-${spamId}`).waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Forms, spam (en, light, desktop)", { strict: true });
+  await shoot(a.page, "spam-en-light-desktop", { fullPage: true });
+  await a.page.getByTestId(`not-spam-${spamId}`).click();
+  await a.page.getByText("Moved out of spam.").waitFor({ timeout: 10_000 });
+  await until("the submission stayed in spam after Not spam", async () => (await a.page.getByTestId(`not-spam-${spamId}`).count()) === 0);
+  if ((await a.page.getByTestId("forms-tab-spam-count").innerText()) !== "0") fail("the spam count didn't drop after Not spam");
+  await a.page.getByTestId("forms-tab-inbox").click();
+  await a.page.getByTestId(`open-${spamId}`).waitFor({ timeout: 15_000 });
+
+  // Delete one from its opened submission: the dry run's count in the dialog, then the call with its confirm token.
+  await a.page.getByTestId(`open-${firstId}`).click();
+  const toDelete = a.page.getByTestId("submission-detail");
+  await toDelete.getByTestId("submission-delete").waitFor({ timeout: 15_000 });
+  await toDelete.getByTestId("submission-delete").click();
+  const deleteDialog = a.page.getByTestId("delete-submission-dialog");
+  await deleteDialog.getByText("This permanently deletes 1 submission. It can't be undone.").waitFor({ timeout: 15_000 });
+  await deleteDialog.getByTestId("delete-submission-confirm").click();
+  await a.page.getByText("Submission deleted.").waitFor({ timeout: 10_000 });
+  await until("the deleted submission stayed in the inbox", async () => (await a.page.getByTestId(`open-${firstId}`).count()) === 0);
+  ok("spam was moved back to the inbox and a submission was deleted through its dry run");
+
+  // Recipients, in the same form page.
+  await a.page.getByTestId("forms-tab-recipients").click();
+  await a.page.getByRole("textbox", { name: "Email addresses" }).waitFor({ timeout: 15_000 });
+  await check(a.page, a.errors, "Forms, recipients (en, light, desktop)", { strict: true });
+  await shoot(a.page, "recipients-en-light-desktop", { fullPage: true });
+
+  // Back to the list: the counts followed every change, without a reload.
+  await a.page.getByRole("link", { name: "Forms" }).first().click();
+  await formRow.waitFor({ timeout: 15_000 });
+  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("5 unhandled")) fail(`the list's unhandled count isn't 5: ${await formRow.innerText()}`);
+  await shoot(a.page, "forms-after-en-light-desktop", { fullPage: true });
+  await a.context.close();
+
+  // Norwegian and dark, inside the whole admin too.
+  for (const variant of [
+    { lang: "nb", theme: "dark", label: "nb-dark" },
+    { lang: "nb", theme: "light", label: "nb-light" },
+    { lang: "en", theme: "dark", label: "en-dark" },
+  ]) {
+    const other = await openAsOla({ lang: variant.lang, theme: variant.theme, device: "desktop" });
+    await other.page.goto(`${host}/admin/forms`);
+    await other.page.getByTestId("forms-list").waitFor({ timeout: 15_000 });
+    await other.page.mouse.move(1, 1);
+    await noSidewaysScroll(other.page, `Forms (${variant.label}, desktop)`);
+    await check(other.page, other.errors, `Forms (${variant.label}, desktop)`, { strict: true });
+    await shoot(other.page, `forms-${variant.label}-desktop`, { fullPage: true });
+    await other.page.locator(`[data-testid="form-row"][data-form="${form}"]`).getByTestId(`form-open-${form}`).click();
+    await other.page.getByTestId("forms-submission-list").waitFor({ timeout: 15_000 });
+    await other.page.mouse.move(1, 1);
+    await check(other.page, other.errors, `Forms, the inbox (${variant.label}, desktop)`, { strict: true });
+    await shoot(other.page, `inbox-${variant.label}-desktop`, { fullPage: true });
+    await other.context.close();
+  }
+
+  // ---- Phone ----
+  const phoneTitle = "Support form";
+  const phoneForm = await makeForm(phoneTitle);
+  const phoneFirst = await submit(phoneForm, "Phone One", "phone.one@example.com", "A question from a phone.");
+  const phoneSecond = await submit(phoneForm, "Phone Two", "phone.two@example.com", "Another question from a phone.");
+  const phoneSpam = await submit(phoneForm, "Phone Spam", "phone.spam@example.com", "Phone spam!", true);
+  const b = await openAsOla({ device: "phone" });
+  await b.page.goto(`${host}/admin/forms`);
+  const phoneRow = b.page.locator(`[data-testid="form-row"][data-form="${phoneForm}"]`);
+  await phoneRow.waitFor({ timeout: 15_000 });
+  await noSidewaysScroll(b.page, "Forms, the list (en, light, phone)");
+  await check(b.page, b.errors, "Forms, the list (en, light, phone)", { strict: true });
+  await shoot(b.page, "forms-en-light-phone", { fullPage: true });
+  await phoneRow.getByTestId(`form-open-${phoneForm}`).click();
+  await b.page.getByTestId("forms-submission-list").waitFor({ timeout: 15_000 });
+  await noSidewaysScroll(b.page, "Forms, the inbox (en, light, phone)");
+  await check(b.page, b.errors, "Forms, the inbox (en, light, phone)", { strict: true });
+  await shoot(b.page, "inbox-en-light-phone", { fullPage: true });
+  await b.page.getByTestId(`open-${phoneSecond}`).click();
+  const phoneDialog = b.page.getByRole("dialog");
+  const phoneDetail = phoneDialog.getByTestId("submission-detail");
+  await phoneDetail.waitFor({ timeout: 15_000 });
+  await phoneDetail.getByTestId("submission-actions").waitFor({ timeout: 15_000 });
+  const phoneText = await phoneDetail.innerText();
+  for (const expected of ["Phone Two", "phone.two@example.com", "Another question from a phone."]) if (!phoneText.includes(expected)) fail(`the phone's submission doesn't show "${expected}": ${phoneText}`);
+  const phoneKept = await b.page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].join("\n"));
+  for (const secret of ["phone.two@example.com", "Another question from a phone."]) if (phoneKept.includes(secret)) fail(`the answer "${secret}" is in the address or browser storage on the phone`);
+  await check(b.page, b.errors, "Forms, one submission (en, light, phone)", { strict: true });
+  await shoot(b.page, "submission-en-light-phone");
+  await phoneDetail.getByTestId("submission-handle").click();
+  await b.page.getByTestId("toast").getByText("Marked as handled.").waitFor({ timeout: 10_000 });
+  await b.page.getByTestId("toast").getByRole("button", { name: "Undo" }).click();
+  await until("the phone's handled row didn't come back on Undo", async () => (await b.page.getByTestId(`open-${phoneSecond}`).count()) > 0);
+  await b.page.getByTestId("submission-close").click();
+  await b.page.getByTestId(`open-${phoneSecond}`).click();
+  const phoneAgain = b.page.getByRole("dialog").getByTestId("submission-detail");
+  await phoneAgain.getByTestId("submission-handle").waitFor({ timeout: 15_000 });
+  await phoneAgain.getByTestId("submission-handle").click();
+  await until("the phone's handled row stayed in the unhandled list", async () => (await b.page.getByTestId(`open-${phoneSecond}`).count()) === 0);
+  await b.page.getByTestId("submission-close").click();
+  const [phoneDownload] = await Promise.all([b.page.waitForEvent("download"), b.page.getByTestId("forms-export").click()]);
+  const phoneCsv = readFileSync(await phoneDownload.path(), "utf8");
+  for (const expected of ["Phone One", "Phone Two"]) if (!phoneCsv.includes(expected)) fail(`the phone's CSV doesn't hold "${expected}"`);
+  if (phoneCsv.includes("Phone Spam")) fail("the phone's CSV of the inbox includes spam");
+  await b.page.getByTestId("forms-tab-spam").click();
+  await b.page.getByTestId(`not-spam-${phoneSpam}`).waitFor({ timeout: 15_000 });
+  await b.page.getByTestId(`not-spam-${phoneSpam}`).click();
+  await b.page.getByText("Moved out of spam.").waitFor({ timeout: 10_000 });
+  await b.page.getByTestId("forms-tab-inbox").click();
+  await b.page.getByTestId(`open-${phoneSpam}`).waitFor({ timeout: 15_000 });
+  await b.page.getByTestId(`open-${phoneFirst}`).click();
+  const phoneToDelete = b.page.getByRole("dialog").getByTestId("submission-detail");
+  await phoneToDelete.getByTestId("submission-delete").waitFor({ timeout: 15_000 });
+  await phoneToDelete.getByTestId("submission-delete").click();
+  const phoneDelete = b.page.getByTestId("delete-submission-dialog");
+  await phoneDelete.getByText("This permanently deletes 1 submission. It can't be undone.").waitFor({ timeout: 15_000 });
+  await phoneDelete.getByTestId("delete-submission-confirm").click();
+  await b.page.getByText("Submission deleted.").waitFor({ timeout: 10_000 });
+  await until("the phone's deleted submission stayed in the inbox", async () => (await b.page.getByTestId(`open-${phoneFirst}`).count()) === 0);
+  await noSidewaysScroll(b.page, "Forms, the inbox after deleting (en, light, phone)");
+  await b.context.close();
+
+  // ---- The form itself, in two languages ----
+  const inputs = (name, topic, choices) => [
+    { key: "name", type: "formShortTextInput", fields: { label: name, required: true, name: "name" } },
+    { key: "topic", type: "formChoiceInput", fields: { label: topic, required: true, name: "topic", options: choices.map((label, i) => ({ key: `o${i + 1}`, type: "formOption", fields: { label } })) } },
+  ];
+  const signUp = await asDev("POST", "entries", {
+    type: "form",
+    site,
+    locale: "en",
+    fields: { title: "Sign up", submitText: "Send", successMessage: "Thank you. We have your place.", inputs: inputs("Your name", "Which evening?", ["Tuesday", "Thursday"]) },
+  });
+  const twoLanguages = signUp.entry.id;
+  await asDev("POST", `entries/${twoLanguages}/locales`, {
+    locale: "nb",
+    from: "en",
+    fields: { title: "Meld deg på", submitText: "Send inn", successMessage: "Takk. Du har fått plass.", inputs: inputs("Navnet ditt", "Hvilken kveld?", ["Tirsdag", "Torsdag"]) },
+  });
+  await asDev("POST", `entries/${twoLanguages}/publish`, {});
+  const inputsOf = async (locale) => (await asDev("GET", `entries/${twoLanguages}?locale=${locale}`)).fields.inputs;
+  const c = await openAsOla({ device: "desktop" });
+  await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=en&mode=edit`);
+  const inputList = c.page.locator('[data-path="inputs"]');
+  await inputList.waitFor({ timeout: 15_000 });
+  await inputList.getByRole("button", { name: "Add a component" }).last().click();
+  await c.page.getByRole("menuitem", { name: "Phone" }).click();
+  // The last card: an input's options are cards of their own, inside its card.
+  const added = inputList.locator(".item-card").last();
+  await added.locator('[data-path^="inputs"][data-path$=".label"] input').waitFor({ timeout: 10_000 });
+  await added.locator('[data-path$=".label"] input').fill("Phone number");
+  await added.locator('[data-path$=".label"] input').press("Tab");
+  await until("the new input isn't in both languages, with its label only in English", async () => {
+    const [en, nb] = [await inputsOf("en"), await inputsOf("nb")];
+    return en.length === 3 && nb.length === 3 && nb[2].key === en[2].key && en[2].fields.label === "Phone number" && !nb[2].fields.label && nb[0].fields.label === "Navnet ditt";
+  });
+  await check(c.page, c.errors, "A form in the editor (en, light, desktop)", { strict: true });
+  await shoot(c.page, "form-editor-en-light-desktop");
+  await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=nb&mode=edit`);
+  const hint = c.page.getByTestId("matched-hint").filter({ hasText: "Phone number" }).first();
+  await hint.waitFor({ timeout: 15_000 });
+  await hint.scrollIntoViewIfNeeded();
+  await check(c.page, c.errors, "A form's Norwegian texts in the editor (en, light, desktop)", { strict: true });
+  await shoot(c.page, "form-editor-in-norwegian-en-light-desktop");
+  const norwegian = c.page.locator('[data-path="inputs"] .item-card').last().locator('[data-path$=".label"] input');
+  await norwegian.fill("Telefonnummer");
+  await norwegian.press("Tab");
+  await until("the Norwegian label wasn't saved, or changed the English one", async () => (await inputsOf("nb"))[2].fields.label === "Telefonnummer" && (await inputsOf("en"))[2].fields.label === "Phone number");
+  await asDev("POST", `entries/${twoLanguages}/publish`, {});
+  await c.context.close();
+  ok("an input added in English came to the Norwegian form with the English label as a hint, and both were published");
+
+  ok(`Forms works on a desktop and a phone; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
  * The Redirects view (13, Redirects) on the real host: a renamed page's old address, a redirect that leads to it (a chain)
  * and one to another site in the list; an address looked up step by step; one that leads nowhere given a redirect to a page
  * from the picker, published from there and followed on the site; the filters; one deleted; Norwegian and dark, phone and 320 px.
@@ -9639,6 +10217,21 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await none.getByTestId("rt-picture-field").click();
   await until("the way to the picture field doesn't lead there", async () => i.evaluate(() => document.activeElement?.closest('[data-path="hero"]') !== null));
   ok("a picture pasted into a text is answered, with the way to the picture field");
+
+  // A new picture without a description goes along with the article: she is told, though she may not publish either.
+  await i.locator('[data-path="hero"] input[type=file]').first().setInputFiles({ name: "knot.png", mimeType: "image/png", buffer: orchard(640, 420, 1.6) });
+  await seen(i.getByTestId("picture-text"), "the picture she uploaded has no field for its description");
+  await saved(i);
+  await i.getByTestId("editor-publish").click();
+  const reminder = i.getByTestId("publish-entry").getByTestId("without-text");
+  await seen(reminder.filter({ hasText: heading }), "asking for approval says nothing of a new picture without a description");
+  await check(i, ingrid.errors, "asking for approval with a new picture without a description", { strict: true });
+  await shoot(i, "ask-picture-without-text-en-light-desktop");
+  await i.getByTestId("publish-entry").getByRole("button", { name: /^(Cancel|Close)$/ }).first().click();
+  ok("somebody who may not publish is told of a new picture without a description");
+  await asDev("PATCH", `entries/${article}`, { target: "shared", locale: "en", set: { hero: null } });
+  await i.reload();
+  await seen(i.getByTestId("editor-publish"), "the article didn't come back");
 
   // 4. She asks for approval with a message; Anna sends it back with one.
   const say = "Is the last knot too hard for beginners?";
@@ -10226,7 +10819,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
 }
 
 /**
- * Writing with real mouse and keys (`stage`, docs/plans/admin-redesign.md, "How we know it works", checks 1 to 7 and 9; `m15aFlow` has 8):
+ * Writing with real mouse and keys (`stage`):
  * words chosen with the mouse are what the link picker links, and what is typed in the picker stays out of the text;
  * Bold on chosen words and with nothing chosen; a link that stays on its words through edits and undo; a paragraph split
  * in a draft and undone; four paragraphs pasted as plain text and as HTML; where a link leads, changed and removed, and
@@ -11204,7 +11797,7 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
       if (device === "phone") await press(page.getByTestId("review-open-panel"));
       await press(page.getByTestId("compare-entry-pick").filter({ hasText: title }).first());
       if (device === "phone" && !(await page.getByTestId("review-take-out").first().isVisible())) await press(page.getByTestId("review-open-panel"));
-      await press(page.getByRole("button", { name: `Take ${title} out of the schedule` }));
+      await press(page.getByRole("button", { name: `Take out of the schedule: ${title}` }));
       await takeOut.getByTestId("take-out-confirm").and(page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out (${device}): ${await takeOut.innerText()}`));
       if (!(await takeOut.getByTestId("edits-keep").locator("input").isChecked())) fail(`keeping the edits isn't what is chosen (${device})`);
       if (entry === kept.id) {

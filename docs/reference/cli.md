@@ -308,6 +308,7 @@ Run the project locally without Aspire: Postgres in a container (persistent volu
 | `--dry-run` | With --reset: show what will be lost and get a confirm token without changing or starting anything. |
 | `--confirm` `<token>` | The confirm token from a --dry-run (or a first --reset call) of the same command; a reset needs one when not asked on a terminal. |
 | `--pg-port` `<port>` | The port Postgres listens on, on 127.0.0.1 (default: dev.pgPort in aronia.json, else 55432). Unused with SQLite storage. |
+| `--stop-on-stdin-end` | Stop as after Ctrl+C when standard input ends, for a program that starts dev and holds the other end: dev then stops when that program closes it or dies. What arrives on the input is ignored, and dev asks no questions. |
 
 ## `aronia discard <ref>`
 
@@ -667,11 +668,11 @@ Where an entry is used (entries.whereUsed): the entries that reference it, as th
 
 ## `aronia reset`
 
-Delete all content in a development or test environment (system.reset) and apply the seed plan again. The seed plan is checked against an empty database first, so an invalid one deletes nothing. Users and tokens stay. Refused in staging and production. Confirmed first.
+Delete all content in a development or test environment (system.reset) and apply the seed plan again. The seed plan is read and checked against an empty database first (plans.check with empty: true), so a missing or invalid seed deletes nothing; --no-seed skips it. Users and tokens stay. Refused in staging and production. Confirmed first.
 
 | Option | Description |
 |---|---|
-| `--no-seed` | Leave the database empty instead of applying the seed plan again. |
+| `--no-seed` | Leave the database empty instead of reading, checking and applying the seed plan again. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |

@@ -40,5 +40,8 @@ export const ManyEntries: Story = { parameters: { fakeHost: changesetHost(change
 /** Something it refers to won't be on the site: named before the button. */
 export const RefersToWhatIsntLive: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { state: "approved", approved: true, notLive: true }) } };
 
+/** A picture in it has no description: a reminder that stops nobody. */
+export const PictureWithoutADescription: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { state: "approved", approved: true, withoutText: true }) } };
+
 /** Refused: the problems publishing hit, by entry and field. */
 export const Refused: Story = { parameters: { fakeHost: changesetHost(changesets.newsletter, { invalid: true }) } };

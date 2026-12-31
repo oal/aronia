@@ -23,6 +23,7 @@ import { PublishProblems, useFormModel } from "./PublishProblems.js";
 import { LapseNotice } from "./ScheduleFields.js";
 import { holds, isOffSchedule, TakeOut, type Checked, type Named, type Outcome, type TakeOutStep } from "./takeOut.js";
 import { browserZone, formatInZone } from "./zones.js";
+import { WhoEdits } from "../../editor/WhoEdits.js";
 
 type View = AuthoringResult<"changesets.get">;
 type Ready = Extract<Checked, { kind: "ready" }>;
@@ -219,11 +220,13 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
       actions = <WaysOn at={stage.at} entry={entry.id} loose={loose} dueAt={ready.at} mayRequestReview={mayRequestReview} onClose={close} onNext={next} onRun={(options) => void run(ready, options)} />;
     } else {
       const running = stage.kind === "running" ? stage : null;
+      const asksAgain = needsApproval(access.data, ready);
       body = (
         <>
           {running === null ? (
             <EditsGoChoice
               entry={ready.entry}
+              label={t("editsGo.labelNamed", { changes })}
               value={edits}
               onChange={setEdits}
               keepStopped={ready.needs.length > 0 ? t("takeOut.blocked.needs", { names: names(ready.needs) }) : ready.undecided.length > 0 ? t("takeOut.blocked.marker", { fields: i18n.list(labels(ready, ready.undecided)) }) : null}
@@ -231,22 +234,25 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
             />
           ) : null}
           {running === null && edits === "keep" ? <NotAsItIsNotice leftOut={ready.notAsItIs.leftOut} fields={labels(ready, ready.notAsItIs.fields)} /> : null}
-          <ol className="take-out-steps" data-testid="take-out-steps">
-            {STEPS.filter((step) => running?.removing !== false || step !== "remove").map((step) => (
-              <li key={step} {...(running?.step === step ? { "aria-current": "step" as const } : {})}>
-                {words[step]}
-              </li>
-            ))}
-          </ol>
           {running === null ? (
             <>
+              {asksAgain ? null : <p className="take-out-rest" data-testid="take-out-rest">{t("takeOut.rest", { when: inZone(ready.at) })}</p>}
               <Notice tone="warning" testId="take-out-approval">
-                <p>{t(needsApproval(access.data, ready) ? "takeOut.approvalNeeded" : ready.view.review.approved ? "takeOut.approvalGoes" : "takeOut.approval")}</p>
+                <p>{t(asksAgain ? "takeOut.approvalNeeded" : ready.view.review.approved ? "takeOut.approvalGoes" : "takeOut.approval")}</p>
               </Notice>
               {ready.usedBy.length > 0 ? <p data-testid="take-out-used">{t("takeOut.usedBy", { names: names(ready.usedBy), title: name })}</p> : null}
             </>
           ) : (
-            <Loading label={t(running.step === null ? "content.action.checking" : `takeOut.running.${running.step}`)} />
+            <>
+              <ol className="take-out-steps" data-testid="take-out-steps">
+                {STEPS.filter((step) => running?.removing !== false || step !== "remove").map((step) => (
+                  <li key={step} {...(running?.step === step ? { "aria-current": "step" as const } : {})}>
+                    {words[step]}
+                  </li>
+                ))}
+              </ol>
+              <Loading label={t(running.step === null ? "content.action.checking" : `takeOut.running.${running.step}`)} />
+            </>
           )}
         </>
       );
@@ -310,12 +316,8 @@ function WhereItStopped({ model, at, entry, kept, name, changeset, inZone }: { m
       {at.why === "changed" ? <p>{t(isOffSchedule(at.view) ? "takeOut.changed" : "takeOut.changedScheduled")}</p> : null}
       {at.why === "leased" ? (
         <>
-          <p>{t(kept ? "takeOut.leasedKept" : "takeOut.leased", { title: name })}</p>
-          <ul>
-            {at.messages.map((message) => (
-              <li key={message}>{message}</li>
-            ))}
-          </ul>
+          <WhoEdits entries={[{ id: entry, title: name }]} layers={kept ? [null, changeset] : [changeset]} />
+          <p>{t(kept ? "takeOut.leasedKept" : "takeOut.leased")}</p>
         </>
       ) : null}
       {at.why === "widens" ? <WiderReadersText readers={at.readers} model={model} /> : null}

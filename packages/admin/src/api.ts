@@ -3,6 +3,7 @@ import { isAroniaError, AroniaError, QUERY_API_PATH, toProblem } from "@aronia-c
 import type { FieldName } from "./model/problems.js";
 import type { I18n } from "./i18n/i18n.js";
 import type { PlainKey } from "./i18n/types.js";
+import { formatHere } from "./pages/changeset/zones.js";
 import type { Session } from "./session.js";
 
 /** The Authoring API as this page calls it: the session's bearer token, refreshed once when a call answers 401. */
@@ -51,7 +52,7 @@ function sendWithProgress(form: FormData, token: string | null, options: UploadO
       if (event.lengthComputable) options.onProgress?.(event.loaded, event.total);
     };
     xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText });
-    xhr.onerror = () => reject(new Error("The upload didn't reach the host."));
+    xhr.onerror = () => reject(new UnansweredUpload("The upload didn't reach the host."));
     xhr.onabort = () => reject(new DOMException("The upload was stopped.", "AbortError"));
     // Stopped before it started (the person cancelled while the file was queued): nothing is sent.
     if (options.signal?.aborted) {
@@ -189,6 +190,8 @@ export interface ProblemView {
   stepUp: string | null;
   /** The pages of a loop the tree would have (`treeCycle`), each under the next and the last under the first; else none. */
   pages: readonly CyclePage[];
+  /** The scheduled changeset a change would break (`breaksScheduled`), where the person may see it. */
+  request?: { id: string; title: string | null } | null;
 }
 
 /** A page a `treeCycle` refusal names: its title is null when it has none, or none the person may read. */
@@ -242,21 +245,33 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   schemaPending: { message: "reason.schemaPending.text", hint: "reason.schemaPending.hint" },
 };
 
+/** An upload that got no answer, which XMLHttpRequest says nothing more about. */
+class UnansweredUpload extends Error {}
+
+/** What browsers call a request that got no answer: Chrome, Firefox, then Safari's three. A module that couldn't be loaded isn't one. */
+const UNANSWERED = /^(failed to fetch|network ?error( when attempting to fetch resource\.?)?|load failed|the network connection was lost\.?|the internet connection appears to be offline\.?)$/i;
+
+/** Whether no answer came: the connection is gone, or the host is. */
+export function isUnanswered(error: unknown): boolean {
+  return error instanceof UnansweredUpload || (error instanceof TypeError && UNANSWERED.test(error.message));
+}
+
 /**
  * Turns a failure into what the page says about it, from the problem's reason and hint (never a guess). The title is
  * the page's, in the UI language; the detail and hint are the host's, except for the reasons the page explains itself
  * (REASON_TEXTS).
  */
-export function describeProblem(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
+export function describeProblem(error: unknown, i18n: Pick<I18n, "t" | "lang">): ProblemView {
   if (isAroniaError(error)) return fromProblem(error, i18n);
-  return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null, pages: [] };
+  if (isUnanswered(error)) return { title: i18n.t("editor.save.offline"), message: i18n.t("problem.offline.text"), hint: null, reason: null, code: "internal", stepUp: null, pages: [], request: null };
+  return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null, pages: [], request: null };
 }
 
 /**
  * A failure to make a new entry or a copy: where the person's role doesn't reach that place, or a field it needs, in the page's words
  * alone (the core's name the permission, and speak to an agent).
  */
-export function describeAdding(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
+export function describeAdding(error: unknown, i18n: Pick<I18n, "t" | "lang">): ProblemView {
   const view = describeProblem(error, i18n);
   if (view.reason !== "missingPermission") return view;
   // Only a refusal of the place names what is refused there: one of a field says so in its sentence alone.
@@ -306,8 +321,43 @@ export function explainCycle(reason: string | null | undefined, facts: { readonl
 }
 
 /** A refusal the page explains from the facts it carries, or null: the host's own words stand. */
-export function explainProblem(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
-  return explainReserved(reason, facts, i18n) ?? explainCycle(reason, facts, i18n) ?? explainProvider(reason, facts, i18n);
+export function explainProblem(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t" | "lang">): { title: string; message: string; hint: string } | null {
+  return explainReserved(reason, facts, i18n) ?? explainCycle(reason, facts, i18n) ?? explainBroken(reason, facts, i18n) ?? explainProvider(reason, facts, i18n);
+}
+
+/** The scheduled changeset a change would break (`breaksScheduled`): none for one the person doesn't see, or any other reason. */
+export function brokenRequest(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined): { id: string; title: string | null; publishAt: string | null } | null {
+  const changeset = facts?.["changeset"];
+  if (reason !== "breaksScheduled" || typeof changeset !== "object" || changeset === null) return null;
+  const { id, title, publishAt } = changeset as { id?: unknown; title?: unknown; publishAt?: unknown };
+  return typeof id === "string" ? { id, title: typeof title === "string" && title.trim() !== "" ? title : null, publishAt: typeof publishAt === "string" ? publishAt : null } : null;
+}
+
+/** Whether an error says that a scheduled changeset would fail, in a sentence with its id, field keys and UTC times. */
+const isAboutScheduled = (pointer: string) => pointer === "/scheduled" || pointer.startsWith("/scheduled/");
+
+/** What is wrong in the broken changeset, field by field: the first of the core's errors only repeats its sentence, with ids and UTC times. */
+export function errorsToShow<E extends { readonly pointer: string }>(reason: string | null | undefined, errors: readonly E[]): readonly E[] {
+  return reason === "breaksScheduled" ? errors.filter((e) => !isAboutScheduled(e.pointer)) : errors;
+}
+
+/** A change that would keep a scheduled changeset from publishing, in the page's words, with its time as the person's clock has it. */
+function explainBroken(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t" | "lang">): { title: string; message: string; hint: string } | null {
+  if (reason !== "breaksScheduled") return null;
+  const { t, lang } = i18n;
+  const title = t("reason.breaksScheduled");
+  const broken = brokenRequest(reason, facts);
+  // Nothing is wrong in it: it only goes live after an end time its approval didn't know of. Its one error is the core's sentence.
+  const cause = facts?.["cause"] as { reason?: unknown } | null | undefined;
+  const stale = cause?.reason === "approvalStale";
+  const why = stale ? ` ${t("reason.breaksScheduled.stale")}` : "";
+  if (broken === null) return { title, message: t("reason.breaksScheduled.unseen") + why, hint: t("reason.breaksScheduled.unseen.hint") };
+  const request = broken.title ?? t("end.refused.someRequest");
+  return {
+    title,
+    message: (broken.publishAt === null ? t("reason.breaksScheduled.text", { request }) : t("reason.breaksScheduled.at", { request, when: formatHere(broken.publishAt, lang) })) + why,
+    hint: t(stale ? "reason.breaksScheduled.stale.hint" : "reason.breaksScheduled.hint"),
+  };
 }
 
 /** The identity provider a refusal says a permission comes from (the problem's `provider`), or none. */
@@ -328,20 +378,30 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
  * English message.
  */
 export function errorText(
-  error: { readonly code: string; readonly reason?: string | null; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
+  error: { readonly pointer?: string; readonly code: string; readonly reason?: string | null; readonly message: string; readonly locale?: string | null; readonly title?: { readonly en?: string; readonly nb?: string } | null },
   i18n: Pick<I18n, "t" | "lang">,
   field: FieldName | null = null,
 ): string {
+  if (error.pointer !== undefined && isAboutScheduled(error.pointer)) return i18n.t("reason.breaksScheduled.error");
+  if (error.code === "fieldConflict") return i18n.t("problem.field.both");
+  if (error.code === "routeTaken") {
+    const path = /^'(.+)' is /.exec(error.message)?.[1];
+    if (path !== undefined) return i18n.t("reason.routeTaken.error", { path });
+  }
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
   if (error.reason === "draftLeased") return i18n.t("refused.leased");
   if (error.code === "badUpload") return i18n.t("reason.badUpload.text");
   const title = error.title?.[i18n.lang];
   if (title) return title;
-  if (field === null) return error.message;
+  // The language is shown beside the error by its name: the core's own words end with its code.
+  const said = error.message.replace(/\.$/, "");
+  const where = error.locale ? ` in '${error.locale}'` : "";
+  const message = where !== "" && said.endsWith(where) ? said.slice(0, -where.length) : error.message;
+  if (field === null) return message;
   // The core begins with the field's key in quotes. What says no more than that it is required is said in the page's words.
   const key = `'${field.key}'`;
-  if (error.code === "requiredMissing" && error.message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
-  return error.message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + error.message.slice(key.length) : error.message;
+  if (error.code === "requiredMissing" && message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
+  return message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + message.slice(key.length) : message;
 }
 
 /** A field error's hint for beside its text, when the hint is one or two lines; longer hints stay out of the list. */
@@ -351,7 +411,7 @@ export function errorHint(error: { readonly hint?: string | null }): string | nu
   return hint.split(/\r?\n/).length <= 2 ? hint : null;
 }
 
-function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
+function fromProblem(error: AroniaError, i18n: Pick<I18n, "t" | "lang">): ProblemView {
   const stepUp = typeof error.extensions["stepUp"] === "string" ? error.extensions["stepUp"] : null;
   const key = error.reason !== null ? REASON_TITLES[error.reason] : undefined;
   const text = error.reason !== null ? REASON_TEXTS[error.reason] : undefined;
@@ -366,5 +426,6 @@ function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
     code: error.code,
     stepUp,
     pages: cyclePages(error.reason, error.extensions),
+    request: brokenRequest(error.reason, error.extensions),
   };
 }

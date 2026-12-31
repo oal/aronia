@@ -112,7 +112,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     }
 
     /// <summary>
-    /// Parses a stored document, dropping unselected fields before they become nodes (docs/spec/06-api.md#select): a
+    /// Parses a stored document, dropping unselected fields before they become nodes (docs/spec/06-api.md#paging-selection-filtering): a
     /// selection that names fields keeps only their stored keys (<see cref="FieldSchema.ReadKeys"/>) and computed values.
     /// The document's other keys (<c>sys</c>, <c>id</c>, <c>type</c>, <c>locale</c>) stay whole. Null keys means every field.
     /// </summary>
@@ -638,7 +638,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
     }
 
     /// <summary>
-    /// Leaves out the fields whose visibility doesn't admit the reader (M20-B, docs/spec/09-security.md#visibility):
+    /// Leaves out the fields whose visibility doesn't admit the reader (M20-B, docs/spec/09-security.md#visibility-m20):
     /// omitted, never null, under every other key they are read from too. A field with a visibility that the response
     /// includes makes it personal (<see cref="Restricted"/>). Of a type this model doesn't know (the applied one is newer)
     /// every field is left out.

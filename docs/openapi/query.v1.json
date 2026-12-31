@@ -3165,6 +3165,7 @@
               "singletonExists",
               "site",
               "stepUpRequired",
+              "submission",
               "syncChangesetWaiting",
               "syncPushNotAccepted",
               "syncSource",
@@ -3741,6 +3742,12 @@
           },
           {
             "code": "not_found",
+            "reason": "submission",
+            "description": "There is no form submission with the id, or it is past its time, or the actor's grant for forms.readSubmissions doesn't reach its site or form.",
+            "hint": "List a form's submissions with forms.listSubmissions; a submission outside the grant answers as one that doesn't exist."
+          },
+          {
+            "code": "not_found",
             "reason": "delivery",
             "description": "There is no webhook delivery with the id (deliveries are kept 30 days).",
             "hint": "List a webhook's deliveries with webhooks.deliveries."
@@ -4006,7 +4013,7 @@
           {
             "code": "validation",
             "reason": "draftedChildren",
-            "description": "Pages created in the changeset are drafted under the page being removed from it.",
+            "description": "Pages created in the changeset or moved there by environment sync are drafted under the page being removed from it.",
             "hint": "Remove those pages from the changeset first, or move them elsewhere."
           },
           {

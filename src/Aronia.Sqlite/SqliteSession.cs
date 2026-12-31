@@ -69,6 +69,7 @@ internal sealed class SqliteSession : IStorageSession
         _platform = new(() => new SqlitePlatformStore(this));
         _identity = new(() => new SqliteIdentityStore(this));
         _statistics = new(() => new SqliteStatisticsStore(this));
+        _forms = new(() => new SqliteFormsStore(this));
     }
 
     private readonly Lazy<SqliteContentStore> _content;
@@ -78,6 +79,7 @@ internal sealed class SqliteSession : IStorageSession
     private readonly Lazy<SqlitePlatformStore> _platform;
     private readonly Lazy<SqliteIdentityStore> _identity;
     private readonly Lazy<SqliteStatisticsStore> _statistics;
+    private readonly Lazy<SqliteFormsStore> _forms;
 
     public IContentStore Content => _content.Value;
 
@@ -92,6 +94,8 @@ internal sealed class SqliteSession : IStorageSession
     public IIdentityStore Identity => _identity.Value;
 
     IStatisticsStore IStorageSession.Statistics => _statistics.Value;
+
+    IFormsStore IStorageSession.Forms => _forms.Value;
 
     private readonly IStackReads? _stackReads;
 

@@ -538,6 +538,8 @@ const looseField: FieldDef = {
   required: false,
   nullable: true,
   localized: false,
+  matched: false,
+  matchedInvariant: false,
   default: null,
   constraints: {},
   builtIn: false,

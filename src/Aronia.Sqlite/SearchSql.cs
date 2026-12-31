@@ -13,7 +13,7 @@ namespace Aronia.Sqlite;
 /// </summary>
 internal static class SearchSql
 {
-    /// <summary>The most matches a search ranks (docs/spec/06-api.md#search), the newest: a word most documents have costs no more to rank.</summary>
+    /// <summary>The most matches a search ranks (docs/spec/06-api.md#preview-stacks-batch-and-search), the newest: a word most documents have costs no more to rank.</summary>
     public const int MaxCandidates = SearchQuery.MaxRanked;
 
     private static string Config(SqliteDb db, string locale) =>
@@ -259,14 +259,15 @@ internal static class SearchSql
     /// matches are met walking a locale's documents from the newest, since sorting them would read every one; a few are looked up.
     /// With <paramref name="titles"/>, those whose title matches.
     /// </summary>
-    private static string Newest(SqliteDb db, SearchTerms terms, Parameters p, string condition, bool drafts = false, bool titles = false)
+    private static string Newest(SqliteDb db, SearchTerms terms, Parameters p, string condition, bool drafts = false, bool titles = false, bool titleOnly = false)
     {
         var (table, index) = drafts ? ("draft_search_documents", "draft_search_index") : ("search_documents", "search_index");
-        // A title can match and its text not: "rain -hood" with a hood in the text.
+        // A title can match and its text not: "rain -hood" with a hood in the text. With titles alone, an exclusion
+        // applies to the title too, never the text.
         string Match(Parameters to) => string.Join(" AND ", new[]
         {
             titles ? terms.Where("s.id", drafts ? "draft_search_title_index" : "search_title_index", text => to.Add(Sql.Text(text)), "title") : null,
-            titles && !terms.Excludes ? null : terms.Where("s.id", index, text => to.Add(Sql.Text(text))),
+            titles && (titleOnly || !terms.Excludes) ? null : terms.Where("s.id", index, text => to.Add(Sql.Text(text))),
         }.OfType<string>());
         var counted = new Parameters();
         var many = !drafts && db.List($"SELECT count(*) FROM (SELECT 1 FROM {table} s WHERE {Match(counted)} LIMIT {MaxCandidates + 1})", r => r.GetInt32(0), counted.ToArray())[0] > MaxCandidates;
@@ -361,9 +362,18 @@ internal static class SearchSql
         {
             var config = Config(db, locale);
             var asked = terms[locale] = new SearchTerms(config, query.Text);
+            var written = false;
             if (asked.IsEmpty)
             {
-                continue;
+                // A query of only stop words in this locale is looked up as written in the title alone. One that asks
+                // only for words not to have finds nothing.
+                var stop = new SearchTerms(config, query.Text, stopWords: true);
+                if (stop.IsEmpty || !stop.HasWords)
+                {
+                    continue;
+                }
+                asked = stop;
+                written = true;
             }
             List<Hit> Read(bool titles, bool drafted, string from, string where, string? of)
             {
@@ -376,21 +386,31 @@ internal static class SearchSql
                     + (query.Types is { Count: > 0 } types ? $" AND s.type IN (SELECT value FROM json_each({p.Add(Sql.TextArray(types))}))" : "");
                 return db.List(
                     $"""
-                    SELECT s.entry_id, s.site_id, s.locale, s.tsv, s.title FROM {Newest(db, asked, p, condition, drafted, titles)} m CROSS JOIN {table} s ON s.id = m.id{from}
+                    SELECT s.entry_id, s.site_id, s.locale, s.tsv, s.title FROM {Newest(db, asked, p, condition, drafted, titles, written)} m CROSS JOIN {table} s ON s.id = m.id{from}
                     WHERE {where.Replace("$layer", p.Add(Sql.Text(layer)), StringComparison.Ordinal)} LIMIT {MaxCandidates}
                     """,
                     r =>
                     {
                         var (entry, site, locale) = (r.GetGuid(0), r.GetText(1), r.GetString(2));
-                        var rank = asked.Rank(r.GetUtf8(3)) ?? 0;
+                        if (written)
+                        {
+                            var rank = r.IsDBNull(4) ? 0 : asked.TitleRank(r.GetUtf8(4)) ?? 0;
+                            return new Hit(entry, site, locale, drafted, rank) { InTitle = true };
+                        }
+                        var normal = asked.Rank(r.GetUtf8(3)) ?? 0;
                         var inTitle = !r.IsDBNull(4) && asked.Rank(r.GetUtf8(4)) is not null;
-                        return new Hit(entry, site, locale, drafted, rank) { InTitle = inTitle };
+                        return new Hit(entry, site, locale, drafted, normal) { InTitle = inTitle };
                     }, p.ToArray());
             }
             // The newest matches, and the newest titles that match, whatever their age. The titles are only looked up when the
-            // matches were cut and not all of them were titles: otherwise they are among them.
+            // matches were cut and not all of them were titles: otherwise they are among them. A written-only search reads
+            // titles alone.
             IEnumerable<Hit> Side(bool drafted, string from, string where, string? of = null)
             {
+                if (written)
+                {
+                    return Read(true, drafted, from, where, of);
+                }
                 var found = Read(false, drafted, from, where, of);
                 return found.Count < MaxCandidates || found.TrueForAll(h => h.InTitle) ? found : found.Concat(Read(true, drafted, from, where, of));
             }

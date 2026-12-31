@@ -37,6 +37,12 @@ internal static class DraftCompletion
         /// <summary>The part as it stood before any fork into a changeset; a checkpoint is kept only if it had a draft.</summary>
         public PartState? CheckpointPart { get; init; }
 
+        /// <summary>True when the draft exists only because a matched-list carry wrote it (publishing its language needs it live).</summary>
+        public bool CarriedOnly { get; init; }
+
+        /// <summary>True for a write that publishing makes to another language's draft, which asks no grant or lease of its own.</summary>
+        public bool SkipAccessChecks { get; init; }
+
         public VariantCreatedPayload? VariantCreated { get; init; }
 
         /// <summary>
@@ -71,25 +77,25 @@ internal static class DraftCompletion
     internal sealed record Result(LoadedEntry Loaded, long Revision, DraftInfo? Draft, IReadOnlyList<OtherLocale> OtherLocales);
 
     public static async ValueTask<Result> CompleteAsync(OperationContext ctx, ResolvedTarget target, Guid entryId,
-        Func<long, ValueTask<Plan>> planFor, CancellationToken ct)
+        Func<long, ValueTask<Plan>> planFor, CancellationToken ct, long? revision = null)
     {
-        var revision = await ctx.Content.NextRevisionAsync(entryId, ct).ConfigureAwait(false);
-        var plan = await planFor(revision).ConfigureAwait(false);
+        var rev = revision ?? await ctx.Content.NextRevisionAsync(entryId, ct).ConfigureAwait(false);
+        var plan = await planFor(rev).ConfigureAwait(false);
         var after = plan.After;
         PartState? lastSaved = null;
         foreach (var write in plan.Parts)
         {
-            var saved = await SavePartAsync(ctx, target, plan.ParentId, revision, write, ct).ConfigureAwait(false);
+            var saved = await SavePartAsync(ctx, target, plan.ParentId, rev, write, ct).ConfigureAwait(false);
             after = after.WithPart(saved);
             lastSaved = saved;
         }
 
         IReadOnlyList<OtherLocale> otherLocales = [];
-        if (plan.Carry is { Locales.Count: > 0 } carry)
+        if (plan.Carry is { HasWork: true } carry)
         {
-            var carried = await carry.SaveAsync(ctx, after, target, revision, plan.ParentId, ct).ConfigureAwait(false);
+            var carried = await carry.SaveAsync(ctx, after, target, rev, plan.ParentId, ct).ConfigureAwait(false);
             after = carried.Loaded;
-            otherLocales = carried.OtherLocales;
+            otherLocales = [.. otherLocales, .. carried.OtherLocales];
         }
 
         var changes = plan.ReadPlanChanges && ctx.PlanEntries is { } rows
@@ -100,14 +106,14 @@ internal static class DraftCompletion
         DraftInfo? draft;
         if (plan.SummaryFromLastSavedPart)
         {
-            draft = lastSaved?.Draft is { } saved ? new DraftInfo(revision, saved.ChangedFields, []) : null;
+            draft = lastSaved?.Draft is { } saved ? new DraftInfo(rev, saved.ChangedFields, []) : null;
         }
         else
         {
             var remaining = after.PartsFor(plan.DraftLocale).Where(p => p.Draft is not null).ToList();
-            draft = remaining.Count == 0 ? null : DraftInfo(remaining, revision);
+            draft = remaining.Count == 0 ? null : DraftInfo(remaining, rev);
         }
-        return new Result(after, revision, draft, otherLocales);
+        return new Result(after, rev, draft, otherLocales);
     }
 
     /// <summary>Saves one part's row and draft as the completion sequence does for each part, and returns the part with its draft.</summary>
@@ -140,7 +146,8 @@ internal static class DraftCompletion
         }
         var draft = await EntryWrites.SaveDraftAsync(ctx, part, write.View, parentId, revision, ct, write.ViewChanged,
             autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
-            unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart).ConfigureAwait(false);
+            unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart,
+            carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

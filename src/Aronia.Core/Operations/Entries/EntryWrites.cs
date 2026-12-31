@@ -34,7 +34,7 @@ internal static class EntryWrites
         // And one the actor may not change. In a fork the write is judged as what it gives against what the changeset shows,
         // and what it leaves out is then the shared draft's.
         var carried = rights.Carry(held?.Before ?? current, prepared, normalizer.LeftOut);
-        await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, ctx.Schema, heads, ct, layer, siteId, ctx.Actor.ReadsSite).ConfigureAwait(false);
+        await ReferenceResolver.ResolveAsync(ctx.Content, normalizer.References, ctx.Schema, heads, ct, layer, siteId, ctx.Actor.ReadsSite, ctx.KeepsDeletedReferences).ConfigureAwait(false);
         await ResolveBlobsAsync(ctx, type, normalizer.Blobs, ct).ConfigureAwait(false);
         // A patch that changes nothing has current itself as its snapshot: every caller builds current for the write alone.
         var outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };
@@ -457,14 +457,17 @@ internal static class EntryWrites
     /// <returns>The saved draft, or null when none remains.</returns>
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
         IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null,
-        IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null)
+        IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null, bool carriedOnly = false, bool checkAccess = true)
     {
         if (autosave)
         {
-            // Grant limits: the entry where this layer has it, and where a changed route anchor takes it (ADR 0033).
-            await CheckLimitsAsync(ctx, part, view, ct).ConfigureAwait(false);
-            // An edit: someone else's edit lease on the part warns it (or refuses it, with blocking leases).
-            await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
+            if (checkAccess)
+            {
+                // Grant limits: the entry where this layer has it, and where a changed route anchor takes it (ADR 0033).
+                await CheckLimitsAsync(ctx, part, view, ct).ConfigureAwait(false);
+                // An edit: someone else's edit lease on the part warns it (or refuses it, with blocking leases).
+                await EditLeases.CheckWriteAsync(ctx, part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
+            }
             if (checkpointBeforeRemoval)
             {
                 // Whether there is a draft to keep is decided on the part as it stood before any fork into a changeset.
@@ -538,6 +541,9 @@ internal static class EntryWrites
         var draft = new DraftRow(entryId, part.Locale, layer, revision, snapshot, part.IsInvariant ? parentId : null, changed, bases, conflicts, merged?.UpdatedBy ?? ctx.Actor.ToRef(), ctx.Now)
         {
             FieldRevisions = fieldRevisions,
+            // A shared draft with no changed fields has nothing of a carry left in it. A changeset's draft keeps
+            // the flag: an empty changeset draft of an unpublished language is still only the carry's.
+            CarriedOnly = carriedOnly && (layer is not null || changed.Count > 0),
         };
         await ctx.Content.SaveDraftAsync(draft, ct).ConfigureAwait(false);
         await ctx.Content.RecordBesideAsync(entryId, layer, revision, ct).ConfigureAwait(false);

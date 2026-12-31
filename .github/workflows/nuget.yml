@@ -72,6 +72,8 @@ jobs:
           global-json-file: global.json
 
       # Packing Aronia.Admin and Aronia.Razor builds packages/admin and packages/razor and embeds them.
+      # The pack loop takes every project with IsPackable true: Aronia.Forms and Aronia.Forms.Razor
+      # are published with the others, with no row of their own to add.
       - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0; the pnpm version comes from packageManager in package.json
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
@@ -97,6 +99,7 @@ jobs:
           for project in $(grep -l -E '<IsPackable>true|<PackAsTool>true' src/*/*.csproj templates/*/*.csproj); do
             dotnet pack "$project" -c Release --no-restore -warnaserror "-p:Version=$VERSION" -p:AdminDemoShots=true -o nupkgs
           done
+          ls nupkgs/Aronia.Forms.Razor.*.nupkg >/dev/null || { echo "Aronia.Forms.Razor was not packed"; exit 1; }
 
       - name: List the packages
         run: ls -l nupkgs npm

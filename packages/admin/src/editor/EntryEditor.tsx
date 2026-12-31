@@ -23,6 +23,7 @@ import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { fieldLabel, readForm, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { EMPTY_OTHER_VALUES, hasMatchedList, missingLocalesOf } from "../model/matched.js";
 import { describeProblem, errorText, releaseLeaseOnExit, type PreviewPlace } from "../api.js";
 import { getAt, isWithin, pathOf, same } from "../model/patch.js";
 import { titleOf } from "../model/title.js";
@@ -55,8 +56,9 @@ import { fieldPathAt, LeaseNotice, useLastWords, useLeased } from "./TakenOver.j
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
+import { announceLanguagesChanged, onLanguagesChanged } from "./matchedChanges.js";
 import { previewOrigin, type EditOffer, type FocusRequest, type RegionUpdate } from "./preview/link.js";
-import { usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
+import { ADDRESS_WAIT_MS, usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
 import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
@@ -442,6 +444,7 @@ interface ShownEntry {
 }
 
 const NO_FIELDS: readonly string[] = [];
+const EMPTY_MISSING_LOCALES: ReadonlyMap<string, number> = new Map();
 
 /** How long a field to decide waits for the page to say whether it can show it. */
 const DECIDE_WAIT_MS = 4000;
@@ -527,7 +530,24 @@ function Editor({
   const readChangeset = useReadChangeset();
   const frame = useEditorFrame();
   const { channel, announce, setChrome, drawer, away } = frame;
-  const [session] = useState(() => new EditorSession(api, target, initial, { ...sessionOptions(model, type), opened: true, takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null), me: auth.info?.user.id ?? null, lostNote: t("conflict.lostNote"), takenNote: t("lease.words.note") }));
+  const sessionRef = useRef<EditorSession | null>(null);
+  const [session] = useState(
+    () =>
+      new EditorSession(api, target, initial, {
+        ...sessionOptions(model, type),
+        opened: true,
+        takes: async (changeset, id) => takesEntry(await readChangeset(changeset), id, id === target.entry ? working.chosen.current : null),
+        me: auth.info?.user.id ?? null,
+        lostNote: t("conflict.lostNote"),
+        takenNote: t("lease.words.note"),
+        onWritten: (locales) => {
+          const at = sessionRef.current?.target ?? target;
+          void queries.invalidateQueries({ queryKey: ["editor-locale", at.entry] });
+          if (locales.length > 0) announceLanguagesChanged({ entry: at.entry, changeset: at.changeset, locales });
+        },
+      }),
+  );
+  sessionRef.current = session;
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
@@ -704,8 +724,70 @@ function Editor({
 
   // Locales: the site's, each variant's status in this layer; the one the person came from (translation mode's default).
   const { locales: siteLocales, defaultLocale } = useSiteLocales(sys);
-  const statuses = useLocaleStatuses(target, sys, type.localized ? siteLocales : []);
+  const { statuses, values: otherValues, others: otherLocaleCodes } = useLocaleStatuses(target, sys, type.localized ? siteLocales : []);
   const existing = type.localized ? (sys.locales ?? []) : [];
+  const matched = hasMatchedList(type);
+  const readOtherValues = useCallback(async (): Promise<ReadonlyMap<string, JsonObject>> => {
+    if (otherLocaleCodes.length === 0) return EMPTY_OTHER_VALUES;
+    const answers = await Promise.all(
+      otherLocaleCodes.map(async (locale) => {
+        const queryKey = ["editor-locale", target.entry, locale, target.changeset];
+        try {
+          const data = await queries.fetchQuery({ queryKey, staleTime: 0, networkMode: "always", retry: false, queryFn: () => api.call("entries.get", { entry: target.entry, locale, changeset: target.changeset }) });
+          return [locale, isObject(data.fields) ? data.fields : {}] as const;
+        } catch {
+          const cached = queries.getQueryData<Entry>(queryKey);
+          return cached !== undefined && isObject(cached.fields) ? ([locale, cached.fields] as const) : null;
+        }
+      }),
+    );
+    return new Map(answers.filter((a): a is readonly [string, JsonObject] => a !== null));
+  }, [api, queries, target.entry, target.changeset, otherLocaleCodes.join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+  const validates = matched && type.localized && existing.length > 1;
+  const [validationRevision, setValidationRevision] = useState<number | null>(null);
+  // Wait until typing has paused and the save settled before asking the core to validate the entry.
+  useEffect(() => {
+    if (!validates || session.state !== "saved" || session.dirty) return;
+    const timer = setTimeout(() => setValidationRevision(sys.revision), 800);
+    return () => clearTimeout(timer);
+  }, [validates, session, session.state, session.dirty, sys.revision]);
+  const missingQuery = useQuery({
+    queryKey: ["editor-missing", target.entry, target.changeset, validationRevision],
+    enabled: validates && validationRevision !== null,
+    queryFn: async (): Promise<ReadonlyMap<string, number>> => {
+      const errorsOf = (
+        items: readonly { entry: string | null; problem: { errors?: readonly { code: string; locale?: string | null; entry?: string | null }[] | null } }[],
+        fallback: { entry: string | null; problem: { errors?: readonly { code: string; locale?: string | null; entry?: string | null }[] | null } } | null,
+      ) =>
+        (items.length > 0 ? items : fallback !== null ? [fallback] : [])
+          .flatMap((item) => (item.problem.errors ?? []).map((error) => ({ ...error, entry: error.entry ?? item.entry })))
+          .filter((error) => error.entry === target.entry);
+      if (target.changeset) {
+        const result = await api.call("changesets.validate", { changeset: target.changeset });
+        const fallback = result.problem ? { entry: target.entry, problem: result.problem } : null;
+        return missingLocalesOf(errorsOf(result.problems ?? [], fallback));
+      }
+      const result = await api.call("entries.validate", { entry: target.entry });
+      const fallback = result.problem ? { entry: target.entry, problem: result.problem } : null;
+      return missingLocalesOf(errorsOf(result.problems ?? [], fallback));
+    },
+  });
+  const missing = missingQuery.data ?? EMPTY_MISSING_LOCALES;
+  const [previewReload, setPreviewReload] = useState(0);
+  const [reloadsPending, setReloadsPending] = useState(0);
+  useEffect(
+    () =>
+      onLanguagesChanged((change) => {
+        if (change.entry !== target.entry || (change.changeset ?? null) !== (target.changeset ?? null)) return;
+        void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry] });
+        if (target.locale !== null && change.locales.includes(target.locale)) {
+          setReloadsPending((n) => n + 1);
+        } else {
+          void queries.invalidateQueries({ queryKey: ["editor-missing", target.entry] });
+        }
+      }),
+    [queries, session, target.entry, target.locale, target.changeset],
+  );
   const previousKey = `aronia:locale:${target.entry}`;
   const [previous] = useState(() => readStored(previousKey));
   useEffect(() => writeStored(previousKey, target.locale), [previousKey, target.locale]);
@@ -757,6 +839,9 @@ function Editor({
     takenBy: (lease.status === "takenOver" || lease.status === "other") && lease.holder ? holderName(lease.holder, t, adminClient) : null,
     announce,
     translation,
+    otherLanguages: otherLocaleCodes,
+    otherValues,
+    readOtherValues,
     checked,
     sharedHint: target.locale !== null && defaultLocale !== null && target.locale !== defaultLocale,
     // The page in the pane follows a plain text field as the editor types (M17-B): only to an overlay that takes
@@ -1211,7 +1296,7 @@ function Editor({
   };
   const workingState = useWorkingState();
   // On a phone the menu has the language and the page's view too, each as a list of its own.
-  const localeProps = { target, statuses, canAdd: mayRun(access.data, "entries.addLocale") && canWrite && !readOnly, onAdd: setAdding };
+  const localeProps = { target, statuses, missing, canAdd: mayRun(access.data, "entries.addLocale") && canWrite && !readOnly, onAdd: setAdding };
   const localized = target.locale !== null && type.localized;
   const morePages: BarMenuPage[] = [
     ...(localized ? [{ id: "language", label: t("locales.switcher", { language: i18n.languageName(target.locale ?? "") }), icon: "globe" as const, testId: "locale-switcher", items: () => <LocaleItems {...localeProps} /> }] : []),
@@ -1247,7 +1332,19 @@ function Editor({
   );
   // Its fields open over the page: on a phone at a tap, and nothing is typed in place there.
   const offered = useMemo(() => ({ ...pageFields, open: fieldDrawer ? ("tap" as const) : ("double" as const) }), [pageFields, fieldDrawer]);
-  const address = useSettledAddress(sys.address ?? null, !editingOnPage && atNeed !== "field" && field === null && session.state === "saved" && !session.unsaved);
+  const addressSettled = !editingOnPage && atNeed !== "field" && field === null && session.state === "saved" && !session.unsaved;
+  const address = useSettledAddress(sys.address ?? null, addressSettled);
+  // A message from another tab reads the entry and reloads the preview only after the person has stopped:
+  // reloading while they type in a field on the page would lose what they typed there.
+  useEffect(() => {
+    if (reloadsPending === 0 || !addressSettled) return;
+    const timer = setTimeout(() => {
+      void session.reread();
+      setPreviewReload((n) => n + 1);
+      setReloadsPending(0);
+    }, ADDRESS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [reloadsPending, addressSettled, session]);
   // The fields the address still needs, by the core's own account of the draft. One filled in stays till the page shows, as the
   // person may not be done with it.
   const needed = useRef<readonly string[]>([]);
@@ -1282,9 +1379,10 @@ function Editor({
             needs,
             onNeeds: setNeedsPlace,
             needsRead: readOnly,
+            reloadKey: previewReload,
           }
         : null,
-    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onOffer, onShown, pointValues, needs, readOnly],
+    [pages?.site, pages?.template, pages?.usesLocale, target.entry, target.locale, target.changeset, mode, model, type.hasRoute, address, title, focusFromPreview, follow, offered, editFromPage, endPageEdit, onRegion, onOffer, onShown, pointValues, needs, readOnly, previewReload],
   );
   const covered = earlier.version !== null;
   const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && (!readOnly || session.goesOn !== null) && !covered;
@@ -1600,6 +1698,7 @@ function Editor({
         changeset={target.changeset}
         page={type.hasRoute}
         shared={sys.site === null}
+        type={type.key}
         onClose={() => setEntryAction(null)}
         onDone={(action, result, into) => {
           announce(t("content.action.done", { title }));
@@ -1622,12 +1721,15 @@ function Editor({
           type={type}
           title={title}
           site={sys.site}
+          locales={existing}
           end={mayEnd ? endScope : null}
           ends={ends}
           onReleased={(released) => {
             // At once: the dialog is gone before this form is drawn again.
             const pictures = saving.usedPictures.some((p) => released.entries.includes(p));
             if (pictures || released.entries.includes(target.entry)) saving.handOver();
+            void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry] });
+            if (matched) announceLanguagesChanged({ entry: target.entry, changeset: target.changeset, locales: existing });
             return onReleased(released, pictures);
           }}
           onFollow={onFollow}

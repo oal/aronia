@@ -228,7 +228,8 @@ public sealed class LeaseTests
 
         // A dry run warns as the real call does; the local developer (another actor) is warned too.
         var dry = (await ola.PatchJson($"entries/{article}?dryRun=true", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Dry" }, ["locale"] = "en" })).Expect(HttpStatusCode.OK).Json;
-        Assert.Single(Warnings(dry));
+        Assert.Contains("the change would be written", Assert.Single(Warnings(dry)), StringComparison.Ordinal);
+        Assert.Contains("the change was written", warning, StringComparison.Ordinal);
         Assert.Single(Warnings((await Cs.PatchAsync(host, article, null, new JsonObject { ["heading"] = "Dev" }, "en")).Expect(HttpStatusCode.OK).Json));
 
         // An agent acting for Kari is a holder of its own: Kari's open form warns it.

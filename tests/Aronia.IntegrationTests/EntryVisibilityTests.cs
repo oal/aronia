@@ -7,7 +7,7 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Entry visibility (M20-A, docs/spec/09-security.md#visibility, ADR 0032): drafted and published like a placement,
+/// Entry visibility (M20-A, docs/spec/09-security.md#visibility-m20, ADR 0032): drafted and published like a placement,
 /// narrowing down the tree, read through the engine's filter on every path, and said as <c>restricted</c> on a direct read.
 /// </summary>
 public sealed class EntryVisibilityTests

@@ -11,7 +11,7 @@ using Aronia.Storage;
 namespace Aronia.Operations.Changesets;
 
 /// <summary>
-/// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets): an entry's drafts go from the changeset into the
+/// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes): an entry's drafts go from the changeset into the
 /// shared draft, merged field by field with what is there (<see cref="DraftMerge"/>), and so do the structural changes that are drafts in the
 /// shared draft too, when the whole entry moves. What would be on the site at once is left out, with a warning, but never a restriction on who
 /// may read the entry: then the move is refused.
@@ -413,10 +413,15 @@ internal static class MoveOut
         {
             data[field] = merged.Fields[field]?.DeepClone();
         }
-        var draft = new DraftRow(into.Part.EntryId, into.Locale, null, revision, data, into.IsInvariant ? parent : null, merged.ChangedFields, merged.Bases, merged.Conflicts, from.Draft!.UpdatedBy, ctx.Now);
+        // The merge stays carried only when both the changeset's draft and the shared draft were.
+        var carriedOnly = from.Draft!.CarriedOnly && (into.Draft is null || into.Draft.CarriedOnly);
+        var draft = new DraftRow(into.Part.EntryId, into.Locale, null, revision, data, into.IsInvariant ? parent : null, merged.ChangedFields, merged.Bases, merged.Conflicts, from.Draft.UpdatedBy, ctx.Now)
+        {
+            CarriedOnly = carriedOnly,
+        };
         var part = into with { Part = ViewRevisions.Bump(into.Part, written, revision, ctx.Now) };
         await ctx.Content.UpdatePartAsync(part.Part, ct).ConfigureAwait(false);
-        var saved = await EntryWrites.SaveDraftAsync(ctx, part, (part with { Draft = draft }).RawCurrent, parent, revision, ct, written, merged: draft).ConfigureAwait(false);
+        var saved = await EntryWrites.SaveDraftAsync(ctx, part, (part with { Draft = draft }).RawCurrent, parent, revision, ct, written, merged: draft, carriedOnly: carriedOnly).ConfigureAwait(false);
         EntryWrites.EmitDraftSaved(ctx, into.Part.EntryId, part with { Draft = saved }, revision, saved?.ChangedFields ?? [], merged.Taken.Concat(merged.Conflicted));
     }
 

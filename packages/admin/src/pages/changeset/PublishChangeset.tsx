@@ -10,14 +10,14 @@ import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { approversText } from "../../components/Approvers.js";
-import { NotLiveNotice } from "../../components/NotLiveList.js";
+import { NotLiveNotice, WithoutTextNotice } from "../../components/NotLiveList.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel } from "../../model/form.js";
-import { notLiveIn } from "../../model/notLive.js";
+import { notLiveIn, withoutTextIn } from "../../model/notLive.js";
 import { changesetTitle } from "../../model/review.js";
 import { PublishProblems, useEntryTitles, useFormModel } from "./PublishProblems.js";
 
@@ -121,7 +121,9 @@ export function PublishChangesetDialog({
   const view = step.kind === "checking" ? null : step.view;
   const titles = new Map((view?.entries ?? []).map((e) => [e.id, e]));
   const notLive = notLiveIn(step.kind === "ready" || step.kind === "publishing" ? step.dry.warnings : null);
-  const named = useEntryTitles(notLive.items.flatMap((item) => [item.entry, item.target]), changeset);
+  const withoutText = withoutTextIn(step.kind === "ready" || step.kind === "publishing" ? step.dry.warnings : null);
+  const named = useEntryTitles([...notLive.items, ...withoutText.items].flatMap((item) => [item.entry, item.target]), changeset);
+  const nameOf = (entry: string) => ({ title: named.get(entry)?.title ?? t("entry.untitled"), type: named.get(entry)?.type ?? null });
   const approval = step.kind === "refused" && isAroniaError(step.error) && (step.error.reason === "approvalRequired" || step.error.reason === "approvalStale");
   const nothing = (step.kind === "ready" || step.kind === "publishing") && step.dry.warnings.some((w) => w.code === "nothingToPublish");
   return (
@@ -183,14 +185,19 @@ export function PublishChangesetDialog({
                     {view?.review?.approvers ? <p data-testid="approvers">{approversText(view.review.approvers, i18n)}</p> : null}
                   </Notice>
                 ) : null}
-                {step.kind === "refused" && !approval ? <PublishProblems error={step.error} changeset={changeset} /> : null}
+                {step.kind === "refused" && !approval ? <PublishProblems error={step.error} changeset={changeset} onFixDone={() => check(() => true)} /> : null}
                 {error ? <ProblemNotice error={error} /> : null}
               </div>
               {notLive.items.length > 0 ? (
                 <div className="publish-missing" role="status">
-                  <NotLiveNotice items={notLive.items} more={notLive.more} named={(entry) => ({ title: named.get(entry)?.title ?? t("entry.untitled"), type: named.get(entry)?.type ?? null })} model={model} changeset={changeset}>
+                  <NotLiveNotice items={notLive.items} more={notLive.more} named={nameOf} model={model} changeset={changeset}>
                     <p className="notice-hint">{t("notLive.addToChangeset")}</p>
                   </NotLiveNotice>
+                </div>
+              ) : null}
+              {withoutText.items.length > 0 ? (
+                <div className="publish-missing">
+                  <WithoutTextNotice items={withoutText.items} more={withoutText.more} named={nameOf} model={model} changeset={changeset} />
                 </div>
               ) : null}
               <div className="dialog-actions">

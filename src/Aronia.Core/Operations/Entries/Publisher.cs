@@ -57,6 +57,9 @@ internal sealed record EntryPlan(LoadedEntry Before)
     /// <summary>Parts taken down by an end time coming due in this same publish: Aronia's own act, which its events and history say so.</summary>
     public IReadOnlyList<PartState> Takedown { get; init; } = [];
 
+    /// <summary>Carried-only drafts whose language isn't live at the publish's moment: kept, and left out of the publish.</summary>
+    public IReadOnlyList<PartState> SkippedCarried { get; init; } = [];
+
     public bool IsEmpty => Publish.Count == 0 && Unpublish.Count == 0 && Takedown.Count == 0 && Lifecycle is null && !Create && Move is null && !Reroute && Visibility is null && PublishUntilChanges.Count == 0;
 }
 
@@ -372,6 +375,18 @@ internal static class Publisher
         if (issues.Count > 0)
         {
             var reason = issues.Any(i => i.Issue.Code == "requiredMissing") ? ValidationReason.RequiredMissing : ValidationReason.FieldInvalid;
+            ProblemFix? incompleteFix = null;
+            if (changesetId is { } incompleteChangeset && issues.FirstOrDefault(i => i.Issue.Code == "requiredMissing").Part is { } incompletePart)
+            {
+                incompleteFix = new ProblemFix("changesets.removeEntry", new JsonObject
+                {
+                    ["changeset"] = incompleteChangeset.ToString(),
+                    ["entry"] = entry.Id.ToString(),
+                    ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
+                    // Without it the draft is thrown away for good. An entry created in the changeset refuses it and says why.
+                    ["move"] = true,
+                });
+            }
             throw Fail.Validation(reason, "The entry can't be published",
                 string.Join(" ", issues.Select(i => i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'") + ".")) +
                     (count > 1 ? $" (entry '{entry.Id}')" : ""),
@@ -382,7 +397,8 @@ internal static class Publisher
                 {
                     Entry = entry.Id,
                     Locale = i.Part.IsInvariant ? null : i.Part.Locale,
-                })]);
+                })],
+                fix: incompleteFix);
         }
 
         await Publishing.CheckUniqueAsync(ctx, state, after, ct).ConfigureAwait(false);
@@ -460,8 +476,9 @@ internal static class Publisher
     /// a parent under the page only by its drafted place is in its subtree too. With <paramref name="layerParents"/> (a move
     /// recorded in a changeset: where the changeset's own moves and creates put pages), those come first, so a move under a
     /// page the changeset has already put below this one is a cycle too. <paramref name="layer"/> is the changeset the move is
-    /// recorded in or published from. A parent created in that changeset takes no page from elsewhere; with
-    /// <paramref name="toAnotherParent"/> false the page is under it already and only its order changes.
+    /// recorded in or published from. A parent created in that changeset takes no page from elsewhere, unless the move is
+    /// a step of environment sync (<c>ctx.MovesUnderCreatedParents</c>); with <paramref name="toAnotherParent"/> false the
+    /// page is under it already and only its order changes.
     /// </summary>
     public static async ValueTask CheckMoveAsync(OperationContext ctx, FutureState state, LoadedEntry after, CancellationToken ct, bool drafted = false,
         IReadOnlyDictionary<Guid, Guid?>? layerParents = null, Guid? layer = null, bool toAnotherParent = true)
@@ -512,7 +529,7 @@ internal static class Publisher
             }
             ancestors.Add(id);
         }
-        if (createdHere && toAnotherParent)
+        if (createdHere && toAnotherParent && !ctx.MovesUnderCreatedParents)
         {
             throw Fail.Validation(ValidationReason.NotAllowedChild, "The parent can't hold this page",
                 $"The new parent '{parentId}' was created in this changeset and isn't published yet, so pages can't be moved under it.",
@@ -712,6 +729,7 @@ internal static class Publisher
             await ValidateAsync(ctx, state, outcomes, null, ct).ConfigureAwait(false);
             await CheckWideningAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
             await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+            await Publishing.WarnPicturesWithoutTextAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         }
         else if (!await CheckTogetherAsync(ctx, state, outcomes, problems, ct).ConfigureAwait(false))
         {
@@ -763,6 +781,7 @@ internal static class Publisher
         await ValidateAsync(ctx, state, outcomes, null, ct, found).ConfigureAwait(false);
         // Noted before anything is refused: where an approval is needed, the refusal is the only answer that can carry them.
         await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+        await Publishing.WarnPicturesWithoutTextAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         var denied = refused.Select(r => (Guid?)r.Entry).ToHashSet();
         foreach (var problem in found.Where(p => !denied.Contains(p.Entry)))
         {
@@ -984,6 +1003,8 @@ internal static class Publisher
     {
         // The confirmation policy asks about operations that change published state.
         ctx.ChangedPublishedState = true;
+        // Only a publish itself, not a simulation of another changeset, warns that a carried-only language is left out.
+        MatchedWrites.WarnSkipped(ctx, outcomes);
         // Every publish writes shared publishing state (versions, lifecycle, visibility, placement, routes): approved
         // changesets holding these entries or their tree descendants are checked for stale approvals when it ends.
         ctx.RecordSharedStateChange(outcomes.Select(o => o.After.Entry.Id));
@@ -1457,6 +1478,20 @@ internal static class Publisher
             var part = after.AllParts.First(p => p.Locale == locale);
             await ctx.Content.UpdatePartAsync(part.Part, ct).ConfigureAwait(false);
         }
+
+        // Rule 13: the difference between the old and new published versions of the languages this publish wrote is
+        // applied to the shared drafts of the languages it left out. The carry takes a revision of its own after the
+        // publish's, since a publish's revision has no draftSaved event of its own.
+        long? carryRevision = null;
+        async ValueTask<long> CarryRevision()
+        {
+            if (carryRevision is not { } value)
+            {
+                carryRevision = value = await writes.NextRevisionAsync(ctx, entry.Id, ct).ConfigureAwait(false);
+            }
+            return value;
+        }
+        after = await MatchedWrites.CarryAfterPublishAsync(ctx, outcome, after, CarryRevision, after.CurrentParent, ct).ConfigureAwait(false);
 
         var live = entry.Lifecycle == "active" && entry.CreatedIn is null ? Publishing.LiveKeys(ctx.Schema, after) : [];
         var placementTags = new List<string>();

@@ -8,7 +8,7 @@ using Aronia.Storage;
 namespace Aronia.Statistics;
 
 /// <summary>
-/// Counts on a host with the CMS (docs/plans/statistics.md, item 7): each event is cleaned and matched as it arrives and
+/// Counts on a host with the CMS (docs/spec/10-platform.md#statistics): each event is cleaned and matched as it arrives and
 /// added to counters in memory, which <see cref="FlushAsync"/> adds to the tables. Nothing of an event is kept but the numbers.
 /// </summary>
 public sealed class StatisticsBuffer : IStatisticsCollector
