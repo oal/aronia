@@ -168,6 +168,11 @@ public sealed class MatchedListEnteringTests
 
     private static async Task<AroniaTestHost> StartLocalesAsync(IReadOnlyDictionary<string, string?>? configuration, string[] locales, string defaultLocale)
     {
+        UseLocales(locales, defaultLocale);
+        return await EditedModel.StartAsync(configuration);
+    }
+
+    private static void UseLocales(string[] locales, string defaultLocale) =>
         EditedModel.Use(m =>
         {
             var site = m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!;
@@ -175,8 +180,6 @@ public sealed class MatchedListEnteringTests
             site["locales"] = new JsonArray([.. locales.Select(l => (JsonNode)l)]);
             site["defaultLocale"] = defaultLocale;
         });
-        return await EditedModel.StartAsync(configuration);
-    }
 
     /// <summary>en live as [a, b], nb only in the shared drafts as [a, b].</summary>
     private static async Task<string> LiveEnWithSharedNbAsync(AroniaTestHost host)
@@ -1046,6 +1049,7 @@ public sealed class MatchedListEnteringTests
         (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "Gamma" })).Expect(HttpStatusCode.OK);
         (await RemoveEntryAsync(host, changeset, id, "nb")).Expect(HttpStatusCode.OK);
         await ScheduleAsync(host, changeset);
+        UseLocales(["en", "nb", "de"], "en");
         await using var restarted = approvalRequired
             ? await setup.RestartAsync(new Dictionary<string, string?> { ["Aronia:Approvals:Required"] = "true" })
             : null;

@@ -722,8 +722,7 @@ relations.
   (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; nothing is kept to restore, so it is
   confirmed with a dry run's token, [06](06-api.md)). Unscheduling a
   `scheduled` or `failed` changeset reopens it. A scheduled changeset takes no writes and can't be published directly.
-  Its title and description are held to the same (`changesets.update`): they say what was scheduled, published or
-  abandoned.
+  Nor do its title and description change (`changesets.update`).
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Updating what is scheduled.** `changesets.updateScheduled` takes shared drafts' changes into a scheduled
@@ -979,28 +978,25 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     until it publishes. A language that enters a changeset, by `changesets.addEntry` (`move`, `discardShared`),
     `changesets.updateScheduled` or a write, is reconciled with the languages already there. One entering from the
     shared draft brings every language with a shared draft, whatever parts or locales named; one from the published
-    version brings nobody and only receives. If a write neither changes nor gives it anything, it stays out. Rights and leases are checked first; a
-    refusal and the warning name them. A language's difference is from its draft's base to its list; a never-published
-    one uses a live language's published list as its base, or empty when none is live. An untouched list (never
-    published, field not in its changed fields) carries nothing, only receives, since nobody emptied it. Every
+    version brings nobody and only receives. If a write neither changes nor gives it anything, it stays out. Rights and leases are checked first, named in a refusal or warning. A language's difference is from its draft's base to its list; a never-published
+    one uses a live language's published list, or empty when none is live. An untouched list (never
+    published, field unchanged) carries nothing, only receives. Every
     difference is carried, in the site's language order: first each existing draft's into the entering ones, then
     each entering one's into the rest. Afterwards every language in the changeset has the same items, order and
     invariant values, except differences only between published versions (one published alone), which stay until
-    shared drafts publish; those already hold the pending item. An item that is live only goes away when someone
-    removed it. In a changeset entered by `changesets.addEntry` or a write, the changeset's value wins a conflict,
-    with the shared value checkpointed and a `textsLost` warning naming the item; `changesets.updateScheduled` lets the
-    shared value win instead, checkpointing the changeset's old draft. A write then applies and carries as any other there. Live languages
-    outside get a difference as from any write there. A carry is one edit: one revision, one approval
-    drop; shared carries drop none.
+    shared drafts publish; those already hold the pending item. A live-only item goes away only when someone
+    removes it. In `changesets.addEntry` or a write the changeset's value wins a conflict,
+    with the shared value checkpointed and a `textsLost` warning naming the item; in `changesets.updateScheduled` the
+    shared value wins, with the changeset's old draft checkpointed. A write then applies and carries as any other there. Live languages
+    outside get a difference as from a write. A carry is one edit: one revision, one approval drop; shared ones drop none.
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named
     in `otherLocales` with revision and changed fields. A carry leaves conflict markers; a stale edit gets
-    `conflict`/`fieldConflict` naming the field.
-  - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
+    `conflict`/`fieldConflict`.
+  - **Removal wins, with a checkpoint.** Removing or replacing an item discards another language's texts
     in it unless an added or moved item takes them by key and type. Replacing a component, plain object or shared reference
     loses texts; removing the whole item does not. Checkpoints keep each losing language's texts first, with reason
     `autosave`, author and time, unless the latest holds them; no draft before a
-    changeset fork means none, the published version holding them. `textsLost` at the field's pointer names each losing
-    language and where its texts are.
+    changeset fork means none, the published version holding them. `textsLost` names each losing language and where its texts are.
   - **Leases and grants.** A lease on another language warns `leasedBy`, or refuses with `draftLeased` under blocking
     leases. In a changeset, changing items or an `[Invariant]` value needs the right to change every language of the
     entry, also shared-draft-only ones; else `refused`/`missingPermission` names it and nothing is written. A
