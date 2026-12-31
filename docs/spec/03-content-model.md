@@ -1070,7 +1070,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
 - **A reference marked `[RequiresTargetLanguage]` requires each target to have a variant in every language the entry is
   published in.** It may be a draft, unpublished or ended by its time; fallback doesn't count. It is judged in the published
   layer: published state and shared drafts, plus a changeset's own variants, never another changeset's alone.
-  It holds inside components, lists and shared components, and never inside a retired field (or a
+  It holds inside components, lists (nested and matched) and shared components, and never inside a retired field (or a
   component in one). A target whose type has no localized fields or an empty reference passes (the mark is separate
   from `required`); a deleted target reads as deleted. Unpublishing a target is never refused by it. A refusal is
   `validation`/`targetLanguageMissing`, names each field, target and language with a pointer each, and offers
@@ -1078,30 +1078,30 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   to point the reference to another entry. Adding or removing the mark stores nothing and refuses nothing until the
   next publish checks every live language.
 - **A required reference's target is readable by everyone who can read the referrer.** Publishing refuses one with a
-  narrower effective visibility (`validation`/`referenceRestricted`), so a reader never gets `null` where the type
+  narrower effective visibility (`validation`/`referenceRestricted`), so no reader gets `null` where the type
   promises a value ([09](09-security.md#visibility-m20)). Checked when publishing the referrer and when narrowing a
-  target live referrers require (the problem names them). A schema plan's new minimum narrows at once;
+  target live referrers require (the problem names them). A schema plan's new minimum visibility narrows at once;
   referrers meet the rule at their next publish ([04](04-schema.md)). A plan that makes a reference required, or a
-  retired field holding one writable again, lists published entries whose publishing would then refuse, under the
+  retired field holding one writable again, lists published entries publishing would then refuse, under the
   plan's visibilities.
 - **A reference is *required* when its field is required** (each item of a required `Refs<T>`, a required `Link`'s
   internal target), never inside a retired field, and always in a shared component, even in a retired field. A field
-  retired, made writable again or made required counts for content published before, without republishing: a plan lists
-  entries whose required reference would then refuse (its target isn't live, or has fewer readers,
+  retired, made writable again or made required counts for content published before: a plan lists
+  entries whose required reference publishing would then refuse (its target isn't live, or has fewer readers,
   [04](04-schema.md#schema-migrations)); the index's `required` is as of when its row was written
   ([05](05-storage.md#tables-sketch)). A value stored under a key that is one field's own and another's earlier one
-  counts for both when ambiguous. Beside a host on another model, the older host keeps live what
+  counts for both. Beside a host on another model, the older host keeps live what
   either requires; the applied host goes by its own. A required reference in locale L is satisfied when its target is
   live in L's ordinary fallback chain (not its wider reading chain); a manual redirect's `to` is checked in the locale
   its from-path is among and that locale's fallback chain while the redirect isn't 410 (gone). Rich-text links and
   optional references are never required; a non-live target gives `null` (dropped from lists), and a
   rich-text link keeps its text with a `null` URL. References are checked when written: the target
-  must exist, not be deleted, and have an allowed type; sync keeps a reference to an entry deleted here as the source
-  has it ([11](11-dx-testing.md#environment-sync)). **Sites:** a site-scoped entry may point to its own site's
+  must exist, not be deleted, and have an allowed type. Sync is the exception: it keeps a reference to an entry deleted here
+  ([11](11-dx-testing.md#environment-sync)). **Sites:** a site-scoped entry may point to its own site's
   entries and shared entries; a shared entry serves every site and points to a site-scoped entry only with an optional
   reference or link (resolved only there), never a required one (a field's or a shared component).
   Anything else is refused on write (`validation`/`crossSite`); the hint names the target's site, says to set `site`,
-  and suggests a shared target only if its type allows it. A tree page with live children can't stop being
+  and suggests a shared target only if its type may be shared. A tree page with live children can't stop being
   live in their locale (`liveChildren`).
 
 ## Terms

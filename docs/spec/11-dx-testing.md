@@ -953,11 +953,11 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     or break a publishing field rule (a required value, pattern or length) is left out of the page and reported
     (`invalid`, with its reason); entries that refer to one left out, or to one the target lacks, are reported
     `missingReference`. A reference to an entry deleted here is kept as the source has it: an optional one reads as
-    `null`, a required one sets the entry aside (`invalid`). Before the changeset publishes or goes to review, it is
-    validated as publishing would; an entry the validation names (its route taken, a duplicate value, a
-    computed value this code can't compute, a publish check that throws, a page too deep) is removed from the
+    `null` (left out of lists), a required one sets the entry aside (`invalid`). Before the changeset publishes or goes to
+    review, it is validated as publishing would; an entry the validation names (its route taken, a duplicate, a
+    computed value the code can't compute, a throwing check, a page too deep) is removed from the
     changeset and reported (`invalid`), with drafts referring to an entry it created, and the next step publishes the
-    rest. The cursor moves on: an entry set aside returns when it changes or with `--reset` (not a
+    rest. The cursor moves on: an entry set aside returns when it changes or on `--reset` (not a
     conflict, so `--theirs` doesn't reread it).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded

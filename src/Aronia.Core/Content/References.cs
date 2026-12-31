@@ -6,9 +6,9 @@ using Aronia.Storage;
 namespace Aronia.Content;
 
 /// <summary>
-/// Checks the references a write contains against storage, in one batch: every target exists, isn't deleted and has a
-/// type the field allows. It fills in each stored reference's <c>type</c>, so a value sent back with or without one
-/// stores the same.
+/// Checks the references a write contains against storage, in one batch: every target exists, isn't deleted (unless
+/// <c>keepsDeleted</c>, which sync uses for a target deleted here) and has a type the field allows. It fills in each
+/// stored reference's <c>type</c>, so a value sent back with or without one stores the same.
 /// </summary>
 public static class ReferenceResolver
 {
@@ -34,6 +34,9 @@ public static class ReferenceResolver
     /// <param name="reads">
     /// Whether the actor reads a site (a site limit narrows reading, docs/spec/09-security.md#grant-limits-m21); null for every one. A reference refused
     /// for what its target in another site is, is refused as one to an entry that doesn't exist when they don't.
+    /// </param>
+    /// <param name="keepsDeleted">
+    /// Whether sync keeps a reference to an entry deleted here as the source has it; publishing judges required references.
     /// </param>
     internal static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, ContentSchema schema, IReadOnlyDictionary<Guid, EntryHead>? known, CancellationToken ct,
         Guid? layer = null, string? siteId = null, Func<string?, bool>? reads = null, bool keepsDeleted = false)
@@ -71,6 +74,7 @@ public static class ReferenceResolver
     /// Checks one pending reference against <paramref name="heads"/> and fills in the target's type; the rule
     /// <see cref="ResolveAsync"/> applies to each, on its own so a check can collect every problem.
     /// </summary>
+    /// <param name="keepsDeleted">Whether a target deleted here is accepted, as sync keeps a reference to it.</param>
     internal static void Check(PendingReference reference, IReadOnlyDictionary<Guid, EntryHead> heads, ContentSchema schema, Guid? layer, string? siteId, Func<string?, bool>? reads = null,
         bool keepsDeleted = false)
     {
