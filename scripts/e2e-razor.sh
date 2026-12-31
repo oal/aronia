@@ -270,7 +270,8 @@ if runs production; then
   USER_TOKEN="$( (cd "$WORK/site" && env ASPNETCORE_ENVIRONMENT=Production "ConnectionStrings__aronia=$CONNECTION" "Blobs__Root=$WORK/blobs" "Aronia__Identity__Issuer=$SITE" "Aronia__Sites__main__Origin=$SITE" "${GRANT[@]}" \
     timeout 60 dotnet Example.Razor.dll bootstrap-token kari@example.com "The end-to-end test" admin content:read content:write) 2>"$WORK/bootstrap.log" | tail -1)"
   [[ "$USER_TOKEN" == aru_* ]] || { cat "$WORK/bootstrap.log" >&2; fail "bootstrap-token didn't print a token"; }
-  start_host production Production "Aronia__Identity__Issuer=$SITE" "${GRANT[@]}"
+  # Without the page cache, which would still answer with a kept page when the database is gone.
+  start_host production Production "Aronia__Identity__Issuer=$SITE" Aronia__PageCache__Megabytes=0 "${GRANT[@]}"
   E2E_TOKEN="$USER_TOKEN" check production
 fi
 

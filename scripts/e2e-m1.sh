@@ -695,6 +695,7 @@ step "A change to the C# type flows through to the TS types"
 TRACKED_BEFORE="$(git status --porcelain -- samples)"
 mkdir -p "$WORK/Example.Model"
 (cd samples/Example.Model && tar --exclude=bin --exclude=obj -cf - .) | (cd "$WORK/Example.Model" && tar -xf -)
+sed -i "s#\.\./\.\./src/#$ROOT/src/#" "$WORK/Example.Model/Example.Model.csproj"
 # Add a field after PublishedOn in the copy of the Article type.
 sed -i 's#^\(    public required DateOnly PublishedOn { get; init; }\)$#\1\n\n    [Range(1, 120)]\n    public int ReadingMinutes { get; init; } = 5;#' "$WORK/Example.Model/Article.cs"
 grep -q "ReadingMinutes" "$WORK/Example.Model/Article.cs" || fail "couldn't add the field to the copy of Article.cs"
