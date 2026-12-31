@@ -315,6 +315,25 @@ describe("a picture's description is saved as the form's own text is", () => {
     await waitFor(() => expect(bar()).toBe("saved"));
   });
 
+  it("isn't an edit in a language it has no description in", async () => {
+    const live = (locale: string, texts: { [locale: string]: string }) => {
+      const { fake } = host(texts, (call, state) => {
+        const path = pathOf(call);
+        const at = new URL(call.path, "https://cms.example.com").searchParams.get("locale") ?? "en";
+        if (call.method !== "GET" || (path !== `${BASE}/entries/${image}` && path !== `${BASE}/entries/${ids.gardenTalk}`)) return undefined;
+        if (path === `${BASE}/entries/${image}`) return { status: 200, body: { id: image, type: "image", locale: at, sys: { site: null, version: null, revision: state.revision, status: texts[at] === undefined ? "unpublished" : "published", title: "Apple trees", url: null, locales: Object.keys(texts), createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T08:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { alt: texts[at] ?? null } } };
+        const body = bodyOf(editorHost(), call.path);
+        return { status: 200, body: { ...body, sys: { ...(body["sys"] as Obj), status: "published", hasDraftChanges: false }, fields: { ...(body["fields"] as Obj), image: { id: image, type: "image", sys: { title: "Apple trees" } } } } };
+      });
+      renderAt(`/admin/entries/${ids.gardenTalk}?locale=${locale}&mode=edit`, fake);
+    };
+    live("nb", { en: "Apple trees" });
+    const text = await box();
+    expect(screen.queryByTestId("editor-publish")).toBeNull();
+    fireEvent.change(text, { target: { value: "Epletrær" } });
+    expect(await screen.findByTestId("editor-publish")).toBeTruthy();
+  });
+
   it.each([true, false])("goes out with the page that uses the picture, unless the edit is someone else's (own: %s)", async (own) => {
     const { fake, state } = host(undefined, (call, state) => {
       const path = pathOf(call);

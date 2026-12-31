@@ -1143,18 +1143,18 @@ An optional reference to an entry that isn't live is `null` on the site, so a pu
 - **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning. One whose end time
   has passed when the changeset publishes, or is scheduled to, does, with that time in the message.
 - **Only what this publish puts live is asked**, never what was live before.
+- **`pictureWithoutText`** has the same fields: a part that goes live shows an image without `alt`, and no text of its own
+  beside it. Only dry runs and validations say it.
 - When the caller withholds personal data and the field of the entry the warning is about holds it, the warning stays without its `target`.
 
 ### Publishing entries together
 
-`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path. It
-is for work that only holds as a whole: a new page under a new section, or settings that require a page which isn't live.
+`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path.
 
 - **One transaction, judged together.** Each entry goes through the checks it would alone (rights, approvals, grant limits,
   fields, routes, scheduled changesets), against a site where all of them are published. A parent or a required reference in
   the list counts as live if publishing it puts it there. Either all of it goes live or none of it.
-- **One dry run, one confirm token.** The token binds to every entry named, so an edit to any of them after the dry run makes it
-  stale.
+- **One dry run, one confirm token.** An edit to any of the entries after the dry run makes the token stale.
 - **The result** describes the first entry as before. Its `with` has one item for each other entry, in the order given: `entry`,
   `type`, `changes`, `published` and `unchanged`. An entry that is the same as on the site has `published: null` and
   `unchanged: true`, and doesn't stop the others. An entry named twice counts once.

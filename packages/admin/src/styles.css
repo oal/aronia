@@ -2417,7 +2417,8 @@ a.row-title:hover {
   color: var(--text);
   font-weight: var(--weight-bold);
 }
-.dialog-body > .radio-group ~ .take-out-steps,
+.dialog-body > .radio-group ~ :is(.take-out-steps, .take-out-rest),
+.take-out-rest ~ :is(p, .notice),
 .take-out-steps ~ :is(p, .notice) {
   margin-top: var(--space-3);
 }
@@ -10230,18 +10231,21 @@ select.input.native-select {
   overflow-wrap: anywhere;
 }
 /* The entry's publish dialog: one column inside the dialog, which takes its keys. */
-.publish-dialog {
+.publish-dialog,
+.dialog-form {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-3);
 }
-.publish-dialog .dialog-body {
+.publish-dialog .dialog-body,
+.dialog-form .dialog-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
   outline: none;
 }
-.publish-dialog .dialog-body > * {
+.publish-dialog .dialog-body > *,
+.dialog-form .dialog-body > * {
   margin: 0;
 }
 /* When it is taken off the site: under its tick, and beside when it goes live. */

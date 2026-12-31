@@ -75,7 +75,8 @@ export class FormSaving {
   get picturesChanged(): boolean {
     return this.usedPictures.some((id) => {
       const { session } = this.pictures.get(id)!;
-      return session.dirty || session.sys.status !== "published";
+      // A language it doesn't have isn't an edit, though its status is that of something never published.
+      return session.dirty || (!session.missing && session.sys.status !== "published");
     });
   }
 

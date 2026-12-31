@@ -29,6 +29,16 @@ const manifest = {
   labels: { nb: { article: "Artikkel", "article.heading": "Overskrift", "group:Details": "Detaljer", "ArticleKind.guide": "Veiledning", "SeoMeta.title": "Tittel" } },
 };
 
+describe("a type without a label of its own", () => {
+  const model = (language: string, extra: object = {}) => readForm({ types: [{ key: "menuItem", kind: "component", name: "MenuItem", fields: [], ...extra }, { key: "factBox", name: "FactBox", fields: [] }] }, language);
+  it("is called by its name in words, and a menu's item in the reader's language", () => {
+    expect(typeLabel(model("en"), "factBox")).toBe("Fact box");
+    expect(typeLabel(model("en"), "menuItem")).toBe("Menu item");
+    expect(typeLabel(model("nb"), "menuItem")).toBe("Menypunkt");
+    expect(typeLabel(model("nb", { label: "Lenke" }), "menuItem")).toBe("Lenke");
+  });
+});
+
 describe("the form model", () => {
   it("labels fields, types, groups and enum members in the UI language, falling back to the model's names", () => {
     const nb = readForm(manifest, "nb");

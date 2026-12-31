@@ -9,7 +9,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { AroniaError, isAroniaError, type ProblemError } from "@aronia-cms/client";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, type Access } from "../../app.js";
-import { notLiveIn, type NotLive } from "../../model/notLive.js";
+import { notLiveIn, withoutTextIn, type NotLive } from "../../model/notLive.js";
 import { refusesEnd } from "../../model/endTime.js";
 import { endTimes, type EndTimed } from "../../model/publishUntil.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
@@ -93,6 +93,8 @@ export type Answer =
       parts: ReadonlyMap<string, Part>;
       /** The media that went along with what was asked about, each after an entry that needs it. */
       brought: readonly Brought[];
+      /** The pictures shown without a description, which stop nothing. */
+      withoutText: readonly NotLive[];
       /** The confirm token, when all of it can go. */
       token: string | null;
       /** A refusal that isn't about one of the entries (a scheduled changeset they would break, say). */
@@ -214,22 +216,25 @@ class Asker {
       this.#probe = null;
       const { result, token, error } = known ?? (await this.#try(input));
       const refs = notLiveIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
+      const bare = withoutTextIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
       const edited = await this.#editedPictures(entries, refs);
       if (result !== null) {
         const { lacks } = await this.#missing(entries, [], refs, edited, until);
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
-        return { kind: "answered", input, parts, brought: [], token, refused: null, revisions };
+        return { kind: "answered", input, parts, brought: [], withoutText: bare, token, refused: null, revisions };
       }
       // Its end time, or another entry's, is in the way: nothing is wrong with the writing. That somebody has to approve it is known all the same.
       if (refusesEnd(error, until !== null)) {
         const asks = entries.filter((entry) => error.fieldErrors.some((e) => e.code === "approvalRequired" && (e.entry ?? entry) === entry));
         const parts = new Map(asks.map((entry): [string, Part] => [entry, { publishes: null, nothing: false, approval: true, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false }]));
-        return { kind: "answered", input, parts, brought: [], token: null, refused: error, revisions };
+        return { kind: "answered", input, parts, brought: [], withoutText: bare, token: null, refused: error, revisions };
       }
+      // A scheduled changeset is in the way, and what is wrong in it is no fault of these.
+      if (error.reason === "breaksScheduled") return { kind: "answered", input, parts: new Map(), brought: [], withoutText: bare, token: null, refused: error, revisions };
       const only = entries.length === 1 ? { entry: entries[0]! } : {};
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
       const whole = errors.length === 0;
-      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], token: null, refused: error, revisions };
+      if (whole && !isRight({ pointer: "", code: error.reason ?? "", message: "" })) return { kind: "answered", input, parts: new Map(), brought: [], withoutText: bare, token: null, refused: error, revisions };
       // Refused for the right to publish, before the core looked at the writing: that is asked about by itself, or it would only
       // stop the request once the entries have moved into its changeset.
       const isRefused = (entry: string) => (whole || errors.some((e) => e.entry === entry && isRight(e))) && !errors.some((e) => e.entry === entry && !isRight(e));
@@ -265,7 +270,7 @@ class Asker {
           ];
         }),
       );
-      return { kind: "answered", input, parts, brought: [], token: null, refused: null, revisions };
+      return { kind: "answered", input, parts, brought: [], withoutText: [...bare, ...looked.flatMap((l) => l.withoutText).filter((r) => !entries.includes(r.target) && !bare.some((known) => known.entry === r.entry && known.target === r.target))], token: null, refused: null, revisions };
     } catch (error) {
       return { kind: "failed", error };
     }
@@ -281,14 +286,14 @@ class Asker {
   }
 
   /** What would stop an entry whoever publishes it, and what it refers to that isn't live (entries.validate). */
-  async #validate(entry: string): Promise<{ errors: ProblemError[]; notLive: NotLive[] }> {
-    if (!mayRun(this.#access, "entries.validate")) return { errors: [], notLive: [] };
+  async #validate(entry: string): Promise<{ errors: ProblemError[]; notLive: NotLive[]; withoutText: NotLive[] }> {
+    if (!mayRun(this.#access, "entries.validate")) return { errors: [], notLive: [], withoutText: [] };
     try {
       const answer = await this.#api.call("entries.validate", { entry });
-      return { errors: problemsFound(answer, entry).map((e) => ({ ...e, entry })), notLive: notLiveIn(answer.warnings).items.filter((r) => r.entry === entry) };
+      return { errors: problemsFound(answer, entry).map((e) => ({ ...e, entry })), notLive: notLiveIn(answer.warnings).items.filter((r) => r.entry === entry), withoutText: withoutTextIn(answer.warnings).items.filter((r) => r.entry === entry) };
     } catch (error) {
       if (mayPass(error)) throw error;
-      return { errors: [], notLive: [] };
+      return { errors: [], notLive: [], withoutText: [] };
     }
   }
 

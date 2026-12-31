@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
 using Aronia.Storage;
@@ -186,6 +187,99 @@ internal static class Publishing
             }
             return site;
         }
+    }
+
+    /// <summary>The field of a picture's type that its description is in, as pages get it (an asset stub's <c>alt</c>).</summary>
+    private const string PictureText = "alt";
+
+    /// <summary>
+    /// The pictures the published parts show that have no description for people who can't see them (<c>pictureWithoutText</c>), as they
+    /// will be read where the part will be live. A reminder: nothing is refused for it. It is for whoever decides, so only a dry run and
+    /// a validation say it. A use with a text of its own beside the picture (<see cref="HasOwnText"/>) needs none, and one whose picture
+    /// won't be live is <c>refNotLive</c>'s to say.
+    /// </summary>
+    public static async ValueTask WarnPicturesWithoutTextAsync(OperationContext ctx, FutureState state, IReadOnlyList<EntryOutcome> outcomes, CancellationToken ct)
+    {
+        if (!ctx.DryRun && ctx.Operation.Metadata.Effect != Effect.Read)
+        {
+            return;
+        }
+        var shown = new List<(Guid Entry, DocumentKey Key, ReferenceOccurrence Ref)>();
+        foreach (var outcome in outcomes.Where(o => o.Plan.Publish.Count > 0 && ctx.Actor.ReadsSite(o.After.Entry.SiteId)))
+        {
+            var after = outcome.After;
+            var published = outcome.Plan.Publish.Select(p => p.IsInvariant ? null : p.Locale).ToHashSet();
+            foreach (var key in state.LiveKeys(after).Where(k => published.Contains(null) || published.Contains(k.Locale)))
+            {
+                shown.AddRange(ValueWalker.Fields(ctx.Schema, after.Type, after.Type.Upgrade(PublishedValues(after, key.Locale)))
+                    .Where(site => !site.Retired && site.Field.Kind is FieldKind.Asset or FieldKind.Refs && !HasOwnText(site))
+                    .SelectMany(ValueWalker.References)
+                    .Where(r => r.TargetType is { } type && HasPictureText(ctx.Schema.FindTypeOrAlias(type)))
+                    .Select(r => (after.Entry.Id, key, r)));
+            }
+        }
+        if (shown.Count == 0)
+        {
+            return;
+        }
+        var without = new HashSet<(DocumentKey Key, Guid Picture)>();
+        foreach (var group in shown.GroupBy(s => s.Key))
+        {
+            var chain = EntryLoader.FallbackChain(ctx.Schema, group.Key.SiteId, group.Key.Locale);
+            var pictures = group.Select(s => s.Ref.Target).Distinct().ToList();
+            foreach (var picture in pictures.Select(state.Get).OfType<LoadedEntry>())
+            {
+                var live = state.LiveKeys(picture);
+                if (chain.FirstOrDefault(l => IsLiveIn(live, group.Key.SiteId, [l])) is { } locale && IsBlank(picture.Type.Upgrade(PublishedValues(picture, locale))[PictureText]))
+                {
+                    without.Add((group.Key, picture.Entry.Id));
+                }
+            }
+            var stored = pictures.Where(id => !state.Contains(id)).ToList();
+            if (stored.Count > 0)
+            {
+                foreach (var row in await ctx.Content.GetReferencedAsync(group.Key.SiteId, chain, stored, [], ct).ConfigureAwait(false))
+                {
+                    if (row.DocumentJson is { } json && IsBlank(StoredJson.Parse(json)?["fields"]?[PictureText]))
+                    {
+                        without.Add((group.Key, row.Id));
+                    }
+                }
+            }
+        }
+        var warnings = shown.Where(s => without.Contains((s.Key, s.Ref.Target)))
+            .GroupBy(s => (s.Entry, s.Ref.Pointer, s.Ref.Target))
+            .Select(g =>
+            {
+                IReadOnlyList<string> locales = [.. g.Select(s => s.Key.Locale).Distinct()];
+                return new WriteWarning("pictureWithoutText", g.Key.Pointer,
+                    $"The picture '{g.Key.Target}' in '{g.First().Ref.Path}' of '{g.Key.Entry}' has no '{PictureText}' in {string.Join(", ", locales.Select(l => $"'{l}'"))}: people who can't see it aren't told what it shows. Describe it, unless it is only decoration.")
+                {
+                    Entry = g.Key.Entry,
+                    Target = g.Key.Target,
+                    Locales = locales,
+                };
+            });
+        foreach (var warning in Plans.PlanExecutor.CapWarnings([.. warnings]))
+        {
+            ctx.Warn(warning);
+        }
+
+        static bool IsBlank(JsonNode? value) => value is not JsonValue text || !text.TryGetValue<string>(out var words) || string.IsNullOrWhiteSpace(words);
+    }
+
+    private static bool HasPictureText(ContentTypeSchema? type) =>
+        type?.Manifest.AssetKind == "image" && type.Fields.Any(f => f.Key == PictureText && f.Kind == FieldKind.Text && !f.Retired);
+
+    /// <summary>
+    /// Whether the place a picture is used in has a text of its own for it: beside the field <c>hero</c>, a text in <c>heroAlt</c>,
+    /// <c>heroAltText</c>, <c>alt</c> or <c>altText</c>.
+    /// </summary>
+    private static bool HasOwnText(FieldSite picture)
+    {
+        string[] names = [picture.Field.Key + "Alt", picture.Field.Key + "AltText", "alt", "altText"];
+        return picture.Parent.Any(p => names.Contains(p.Key, StringComparer.OrdinalIgnoreCase) && p.Value is JsonValue value &&
+            value.TryGetValue<string>(out var text) && !string.IsNullOrWhiteSpace(text));
     }
 
     /// <summary>

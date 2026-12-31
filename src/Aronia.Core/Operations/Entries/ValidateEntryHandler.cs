@@ -29,6 +29,7 @@ internal sealed class ValidateEntryHandler : IOperationHandler<ValidateEntry, En
             var state = baseline.Clone();
             await Publisher.ValidateAsync(ctx, state, outcomes, null, ct, found).ConfigureAwait(false);
             await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
+            await Publishing.WarnPicturesWithoutTextAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
             if (found.Count == 0)
             {
                 await ChangesetPublishing.GuardScheduledAsync(ctx, await ctx.Content.GetScheduledChangesetsAsync(ct).ConfigureAwait(false), state, baseline, ct).ConfigureAwait(false);

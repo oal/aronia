@@ -16,6 +16,7 @@ import { MarkersNotice } from "./markers.js";
 import type { FocusRequest } from "./preview/link.js";
 import type { FormSaving } from "./saving.js";
 import type { EditorSession } from "./session.js";
+import { WhoEdits } from "./WhoEdits.js";
 
 export function StripNotices({
   lease,
@@ -63,9 +64,8 @@ export function StripNotices({
       <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={onTakeOver} quiet={covered} />
       {leasedBy.length > 0 && lease.status === "mine" ? (
         <Notice tone="warning" testId="leased-by">
-          {leasedBy.map((w, i) => (
-            <p key={i}>{w.message}</p>
-          ))}
+          <WhoEdits entries={[{ id: session.target.entry, title: session.sys.title ?? t("entry.untitled") }]} layers={[session.target.changeset]} />
+          <p>{t("lease.alongside")}</p>
         </Notice>
       ) : null}
       {saving.offline ? (

@@ -4972,7 +4972,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await moving.getByTestId("schedule-date").fill("2030-12-02");
   await moving.getByTestId("schedule-time").fill("09:00");
   await moving.getByTestId("publish-schedule-confirm").click();
-  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade has moved since you ticked it. Its address will be ${address}.` });
+  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade gets another address than when you ticked it: ${address}. It was moved` });
   await movedNotice("/pond/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved before it was scheduled didn't stop that: ${await moving.innerText().catch(() => "")}`));
   await asDev("POST", `entries/${bench}/move`, { parent: homeId, target: "shared" });
   await moving.getByTestId("publish-confirm").click();

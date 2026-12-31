@@ -915,6 +915,8 @@ export interface ChangesetOptions {
   invalid?: boolean;
   /** Garden talk in April refers to a page that isn't on the site, or in the changeset. */
   notLive?: boolean;
+  /** A picture in it has no description. */
+  withoutText?: boolean;
   /** Validation finds a loop of pages: the changeset's moves and the published tree put each under the next. */
   loop?: boolean;
   /** The diff is still loading (it never answers). */
@@ -1070,9 +1072,11 @@ const loopProblem: Json = {
   },
 };
 
-/** What the core says of a reference that will lead nowhere. */
-const notLiveWarnings = (options: ChangesetOptions): Json[] =>
-  options.notLive ? [{ code: "refNotLive", path: "/fields/image", message: "It won't be live.", count: null, entries: null, entry: ids.gardenTalk, target: ids.volunteer, locales: ["en"] }] : [];
+/** What the core says of a reference that will lead nowhere, and of a picture without a description. */
+const notLiveWarnings = (options: ChangesetOptions): Json[] => [
+  ...(options.notLive ? [{ code: "refNotLive", path: "/fields/image", message: "It won't be live.", count: null, entries: null, entry: ids.gardenTalk, target: ids.volunteer, locales: ["en"] }] : []),
+  ...(options.withoutText ? [{ code: "pictureWithoutText", path: "/fields/image", message: "It has no alt.", count: null, entries: null, entry: ids.gardenTalk, target: ids.volunteer, locales: ["en"] }] : []),
+];
 
 /** changesets.validate: valid, or every problem publishing would hit, grouped by entry. */
 function validationOf(options: ChangesetOptions): Json {
