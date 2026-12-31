@@ -62,6 +62,7 @@ public sealed class SearchIndexer
             var layers = new HashSet<Guid>();
             var referrers = new HashSet<Guid>();
             var targets = new HashSet<Guid>();
+            var visibilityTargets = new HashSet<Guid>();
             var withReferences = fields.HasAnyReferences;
             foreach (var logged in batch.Events)
             {
@@ -96,6 +97,10 @@ public sealed class SearchIndexer
                     if (logged.Event.EntryId is { } target)
                     {
                         targets.Add(target);
+                        if (type == "entry.visibilityChanged")
+                        {
+                            visibilityTargets.Add(target);
+                        }
                     }
                     foreach (var tag in logged.Event.CacheTags)
                     {
@@ -122,6 +127,10 @@ public sealed class SearchIndexer
                 if (targets.Count > 0)
                 {
                     referrers.UnionWith(await _storage.Query.FindDraftReferrersAsync(targets, cancellationToken).ConfigureAwait(false));
+                }
+                if (visibilityTargets.Count > 0)
+                {
+                    referrers.UnionWith(await _storage.Query.FindDraftChildrenAsync(visibilityTargets, cancellationToken).ConfigureAwait(false));
                 }
                 referrers.ExceptWith(ids);
                 if (referrers.Count > 0)

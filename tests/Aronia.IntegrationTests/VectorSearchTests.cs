@@ -520,7 +520,10 @@ public sealed class VectorSearchTests
         await IndexUntilAsync(host, async () =>
             await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", article) > 0
             && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1::uuid", article) == 1);
-        var textsBefore = provider.Texts;
+        // Referenced titles are not in the article's paragraphs sent to the provider.
+        var articleTexts = provider.Sent.Where(t => t.Contains("A garden story.", StringComparison.Ordinal) || t.Contains("Plants in the soil.", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(articleTexts);
+        Assert.DoesNotContain(articleTexts, t => t.Contains("Oldword", StringComparison.Ordinal));
         var sentBefore = provider.Sent.Count;
         var hashBefore = await Database.ScalarTextAsync(host, "SELECT referenced_titles FROM aronia.search_documents WHERE entry_id = $1::uuid AND locale = 'en'", article);
         Assert.False(string.IsNullOrEmpty(hashBefore));
@@ -533,13 +536,72 @@ public sealed class VectorSearchTests
             await Database.ScalarTextAsync(host, "SELECT referenced_titles FROM aronia.search_documents WHERE entry_id = $1::uuid AND locale = 'en'", article) != hashBefore);
         // The author's own title is embedded (it is its document), but the referring article isn't embedded again.
         var added = provider.Sent.Skip(sentBefore).ToList();
-        Assert.DoesNotContain(added, t => t.Contains("garden", StringComparison.OrdinalIgnoreCase) || t.Contains("Plants", StringComparison.Ordinal) || t == "One");
-        Assert.True(provider.Texts >= textsBefore);
+        Assert.Equal(["Newword"], added);
 
         Assert.Equal([article], Ids((await host.Query.GetJson("search?site=docs&type=article&q=Newword")).Expect(HttpStatusCode.OK).Json));
         var hybrid = Ids((await host.Query.GetJson("search?site=docs&type=article&q=Newword&mode=hybrid")).Expect(HttpStatusCode.OK).Json);
         Assert.Contains(article, hybrid);
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", article) >= 1);
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task A_reference_only_in_a_plain_object_is_indexed_after_vector_startup_and_a_rename_reaches_it()
+    {
+        // Only SeoMeta.editor is searchable: no own searchable text at all, so WithoutReferences must not clear the
+        // cached full-text rules when vector search builds its field list.
+        var seoEditor = JsonNode.Parse("""
+            {"key":"editor","kind":"ref","format":null,"required":false,"nullable":true,"localized":false,"default":null,"constraints":{},"builtIn":false,"targets":["author"],"searchable":"C"}
+            """)!.AsObject();
+        EditedModel.Use(m =>
+        {
+            EditedModel.Field(m, "article", "summary").Remove("searchable");
+            EditedModel.Field(m, "article", "body").Remove("searchable");
+            m["objects"]!.AsArray().Single(o => (string?)o!["name"] == "SeoMeta")!["fields"]!.AsArray().Add(seoEditor);
+        });
+        var provider = new ConceptEmbeddings(32);
+        await using var host = await EditedModel.StartAsync(configure: cms =>
+        {
+            cms.AddVectorSearch(o =>
+            {
+                o.Model = "concepts-v1";
+                o.Dimensions = 32;
+                o.ChunkCharacters = 1500;
+                o.ChunkOverlap = 20;
+                o.MaxRequestsPerMinute = 0;
+                o.Candidates = 200;
+            });
+            cms.Services.AddSingleton<IEmbeddingGenerator<string, Embedding<float>>>(provider);
+        }, server: await AroniaPostgres.GetVectorAsync());
+        var owner = await Entries.CreateAndPublishAsync(host, Entries.Author("Owner"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Welcome", owner));
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Oldword"));
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("plain", "Plain object article", author, parent: root,
+            extra: new JsonObject { ["summary"] = "Unsearchable own text", ["social"] = new JsonObject { ["editor"] = author } }));
+        await IndexUntilAsync(host, async () =>
+            await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.vector_chunks WHERE entry_id = $1::uuid", article) > 0
+            && await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.search_documents WHERE entry_id = $1::uuid", article) == 1);
+        var articleTexts = provider.Sent.Where(t => t.Contains("Plain object article", StringComparison.Ordinal)).ToList();
+        Assert.NotEmpty(articleTexts);
+        Assert.DoesNotContain(articleTexts, t => t.Contains("Oldword", StringComparison.Ordinal));
+        Assert.Equal([article], Ids((await host.Query.GetJson("search?site=docs&type=article&q=Oldword")).Expect(HttpStatusCode.OK).Json));
+
+        (await host.Authoring.PatchJson($"entries/{author}", new JsonObject { ["set"] = new JsonObject { ["name"] = "Newword" } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
+        await IndexUntilAsync(host, async () =>
+        {
+            try
+            {
+                return Ids((await host.Query.GetJson("search?site=docs&type=article&q=Newword")).Expect(HttpStatusCode.OK).Json).Contains(article);
+            }
+            catch (HttpRequestException)
+            {
+                return false;
+            }
+        });
+        Assert.Equal([article], Ids((await host.Query.GetJson("search?site=docs&type=article&q=Newword")).Expect(HttpStatusCode.OK).Json));
+        Assert.Empty(Ids((await host.Query.GetJson("search?site=docs&type=article&q=Oldword")).Expect(HttpStatusCode.OK).Json));
+        Assert.DoesNotContain(provider.Sent, t => t.Contains("Unsearchable own text", StringComparison.Ordinal));
         EditedModel.Use(_ => { });
     }
 

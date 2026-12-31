@@ -1967,21 +1967,27 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await transaction.CommitAsync(ct).ConfigureAwait(false);
     }
 
-    public async ValueTask<IReadOnlyList<Query.PublishedTitleRow>> GetPublishedTitlesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<Guid>> FindDraftChildrenAsync(IReadOnlyCollection<Guid> parents, CancellationToken ct)
     {
-        if (ids.Count == 0)
+        if (parents.Count == 0)
         {
             return [];
         }
-        var rows = new List<Query.PublishedTitleRow>();
+        var rows = new List<Guid>();
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         await using var command = new NpgsqlCommand(
-            "SELECT entry_id, site_id, locale, type, visibility, head -> 'sys' ->> 'title' FROM published_documents WHERE entry_id = ANY($1)", connection);
-        command.Parameters.Add(Sql.UuidArray(ids));
+            """
+            SELECT entry_id FROM draft_places WHERE parent_id = ANY($1)
+            UNION
+            SELECT entry_id FROM draft_documents WHERE head -> 'sys' ->> 'parent' = ANY($2) AND NOT tombstone
+            ORDER BY entry_id
+            """, connection);
+        command.Parameters.Add(Sql.UuidArray(parents));
+        command.Parameters.Add(Sql.TextArray(parents.Select(id => id.ToString())));
         await using var reader = await command.ExecuteReaderAsync(ct).ConfigureAwait(false);
         while (await reader.ReadAsync(ct).ConfigureAwait(false))
         {
-            rows.Add(new Query.PublishedTitleRow(reader.GetGuid(0), reader.GetText(1), reader.GetString(2), reader.GetString(3), reader.GetString(4), reader.GetText(5)));
+            rows.Add(reader.GetGuid(0));
         }
         return rows;
     }
@@ -2017,6 +2023,16 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         var cut = new DocumentFieldCut(fields.EntryTypes.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)fields.ReferenceRootKeys(f.Key), StringComparer.Ordinal));
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
+        var outdated = new HashSet<Guid>();
+        foreach (var chunk in ids.Distinct().Chunk(IndexBatch))
+        {
+            outdated.UnionWith(await OutdatedReferencedTitlesAsync(connection, chunk, fields, cut, ct).ConfigureAwait(false));
+        }
+        return [.. outdated.Order()];
+    }
+
+    private static async Task<List<Guid>> OutdatedReferencedTitlesAsync(NpgsqlConnection connection, IReadOnlyList<Guid> ids, SearchRules fields, DocumentFieldCut cut, CancellationToken ct)
+    {
         var read = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, string? Stored, byte[] Document)>();
         var parameters = new List<NpgsqlParameter>();
         string Param(NpgsqlParameter parameter)

@@ -99,9 +99,12 @@ public sealed class SearchRules
     public SearchRules(IReadOnlyDictionary<string, SearchRuleSet> entryTypes, IReadOnlyDictionary<string, SearchRuleSet>? components = null,
         IReadOnlyDictionary<string, SearchRuleSet>? objects = null, ContentSchema? schema = null)
     {
-        EntryTypes = entryTypes;
-        _components = components ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal);
-        _objects = objects ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal);
+        // Each set is copied: the flags below are worked out here, and a caller's set (or a cached one) must not change.
+        EntryTypes = entryTypes.ToDictionary(p => p.Key, p => Copy(p.Value), StringComparer.Ordinal);
+        _components = (components ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal))
+            .ToDictionary(p => p.Key, p => Copy(p.Value), StringComparer.Ordinal);
+        _objects = (objects ?? new Dictionary<string, SearchRuleSet>(StringComparer.Ordinal))
+            .ToDictionary(p => p.Key, p => Copy(p.Value), StringComparer.Ordinal);
         Schema = schema;
         foreach (var set in AllSets())
         {
@@ -111,6 +114,8 @@ public sealed class SearchRules
             set.HasRichText = Searches(set, new HashSet<SearchRuleSet>(), richText: true, references: false);
         }
     }
+
+    private static SearchRuleSet Copy(SearchRuleSet set) => new(set.Key, set.Rules);
 
     /// <summary>The content schema the rules were built from, when they were; null for rules made from fields alone.</summary>
     public ContentSchema? Schema { get; }
@@ -141,9 +146,7 @@ public sealed class SearchRules
     private SearchRules? _withoutReferences;
 
     private static SearchRuleSet Without(SearchRuleSet set) =>
-        set.Rules.Any(r => r.Field is { Reference: true })
-            ? new SearchRuleSet(set.Key, [.. set.Rules.Where(r => r.Field is not { Reference: true })])
-            : set;
+        new(set.Key, [.. set.Rules.Where(r => r.Field is not { Reference: true })]);
 
     /// <summary>Whether an entry type has a searchable reference field, its own or one inside its components or objects.</summary>
     public bool HasReferences(string type) => EntryType(type)?.HasReferences == true;

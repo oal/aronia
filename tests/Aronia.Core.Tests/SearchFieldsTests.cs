@@ -427,6 +427,55 @@ public sealed class SearchFieldsTests
         Assert.Equal(text.References, withTitles.References);
     }
 
+    private static ContentSchema NestedReferenceSchema(bool ownText)
+    {
+        var manifest = new JsonObject
+        {
+            ["formatVersion"] = 1,
+            ["hash"] = "sha256:test",
+            ["sites"] = new JsonArray(new JsonObject { ["id"] = "main", ["locales"] = new JsonArray("en"), ["defaultLocale"] = "en", ["urlStrategy"] = "singleLocale" }),
+            ["types"] = new JsonArray(
+                Type("article", "page",
+                    Field("slug", "slug", "\"required\": true, \"builtIn\": true"),
+                    Field("heading", "text", "\"required\": true"),
+                    ownText ? Field("summary", "text", "\"searchable\": \"B\"") : Field("summary", "text"),
+                    Field("thing", "object", "\"object\": \"Thing\"")),
+                Type("author", "entry", Field("name", "text", "\"required\": true"))),
+            ["objects"] = new JsonArray(new JsonObject
+            {
+                ["name"] = "Thing",
+                ["fields"] = new JsonArray(RefField("editor", "author", "C")),
+            }),
+        };
+        return ContentSchema.Parse(manifest.ToJsonString());
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void WithoutReferences_does_not_change_the_rules_it_is_made_from(bool personal, bool ownText)
+    {
+        var schema = NestedReferenceSchema(ownText);
+        var rules = QueryEngine.SearchFields(schema, personal);
+        string Snapshot() => $"{rules.HasAnyReferences}|{rules.EntryType("article")!.HasSearchable}|{rules.Components.Count}|{rules.Objects["Thing"].HasSearchable}|"
+            + SearchSections.Stamp(rules) + "|" + string.Join(",", rules.IndexRootKeys("article")) + "|" + rules.Objects["Thing"].Rules.Count;
+        var before = Snapshot();
+        Assert.True(rules.HasAnyReferences);
+        Assert.True(rules.EntryType("article")!.HasSearchable);
+        Assert.True(rules.Objects["Thing"].HasSearchable);
+        var without = rules.WithoutReferences;
+        Assert.Equal(before, Snapshot());
+        Assert.False(without.HasAnyReferences);
+        Assert.False(without.Objects["Thing"].HasSearchable);
+        Assert.Equal(ownText, without.EntryType("article")!.HasSearchable);
+        Assert.Equal(ownText ? ["summary"] : [], without.IndexRootKeys("article"));
+        // Building a second time still agrees, and WithoutReferences of the copy is stable.
+        Assert.Equal(before, Snapshot());
+        Assert.False(without.WithoutReferences.HasAnyReferences);
+    }
+
     [Fact]
     public void The_stamp_marks_reference_rules_without_changing_text_only_models()
     {

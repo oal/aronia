@@ -472,7 +472,7 @@ public sealed class SearchReferenceTests
     }
 
     [Fact]
-    public async Task Adding_changing_and_removing_a_reference_attribute_rebuilds_the_index()
+    public async Task Adding_and_changing_a_reference_attribute_rebuilds_the_index()
     {
         EditedModel.Use(m => EditedModel.Field(m, "article", "author")["searchable"] = "B");
         await using var first = await EditedModel.StartAsync();
@@ -507,18 +507,126 @@ public sealed class SearchReferenceTests
         Assert.Equal([article], await IdsAsync(third, "search?site=docs&type=article&q=Rebuild%20Target"));
         Assert.NotEqual(hashD, await Database.ScalarTextAsync(third, "SELECT referenced_titles FROM aronia.search_documents WHERE entry_id = $1", Guid.Parse(article)));
         await AssertCurrentAsync(third);
+        EditedModel.Use(_ => { });
+    }
 
-        // Removing it takes the title out again, with another rule changed so the manifest is new.
+    [Fact]
+    public async Task Removing_a_reference_attribute_alone_rebuilds_the_index()
+    {
+        // Different baseline from the adding test: the reference is searchable from the start, so its removal is the
+        // only change the new model makes.
         EditedModel.Use(m =>
         {
-            EditedModel.Field(m, "article", "author")["searchable"] = "C";
+            EditedModel.Field(m, "article", "author")["searchable"] = "B";
+            EditedModel.Field(m, "article", "related")["searchable"] = "D";
+        });
+        await using var first = await EditedModel.StartAsync();
+        var owner = await Entries.CreateAndPublishAsync(first, Entries.Author("Owner"));
+        var root = await Entries.CreateAndPublishAsync(first, Entries.LandingPage("home", "Home", site: "docs"));
+        var target = await Entries.CreateAndPublishAsync(first, Entries.LandingPage("target", "Rebuild Target", site: "docs", parent: root));
+        var article = await Entries.CreateAndPublishAsync(first, Entries.Article("one", "One", owner, parent: root, extra: new JsonObject { ["related"] = target }));
+        await IndexAsync(first);
+        Assert.Equal([article], await IdsAsync(first, "search?site=docs&type=article&q=Rebuild%20Target"));
+
+        EditedModel.Use(m =>
+        {
+            EditedModel.Field(m, "article", "author")["searchable"] = "B";
             EditedModel.Field(m, "article", "related").Remove("searchable");
         });
-        await using var fourth = await third.RestartAsync();
-        await IndexAsync(fourth);
-        Assert.Equal([article], await IdsAsync(fourth, "search?site=docs&type=article&q=Owner"));
-        Assert.Empty(await IdsAsync(fourth, "search?site=docs&type=article&q=Rebuild%20Target"));
-        await AssertCurrentAsync(fourth);
+        await using var second = await first.RestartAsync();
+        await IndexAsync(second);
+        Assert.Equal([article], await IdsAsync(second, "search?site=docs&type=article&q=Owner"));
+        Assert.Empty(await IdsAsync(second, "search?site=docs&type=article&q=Rebuild%20Target"));
+        await AssertCurrentAsync(second);
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task A_reference_field_with_a_visibility_is_never_indexed_for_any_reader()
+    {
+        EditedModel.Use(m =>
+        {
+            ReferenceRules(m);
+            EditedModel.Field(m, "article", "related")["visibility"] = new JsonArray("members");
+        });
+        await using var host = await EditedModel.StartAsync();
+        var owner = await Entries.CreateAndPublishAsync(host, Entries.Author("Owner"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "docs"));
+        var target = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("target", "Hidden Target", site: "docs", parent: root));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("one", "One", owner, parent: root, extra: new JsonObject { ["related"] = target }));
+        await IndexAsync(host);
+        var member = await MemberAsync(host);
+        Assert.Empty(await IdsAsync(host, "search?site=docs&type=article&q=Hidden%20Target"));
+        Assert.Empty(await IdsAsync(host, "search?site=docs&type=article&q=Hidden%20Target", member));
+        await AssertCurrentAsync(host);
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task A_nested_reference_branch_that_requires_a_permission_is_never_indexed()
+    {
+        EditedModel.Use(m =>
+        {
+            ReferenceRules(m);
+            EditedModel.Field(m, "article", "social")["requiresPermission"] = "SeoPermission";
+        });
+        await using var host = await EditedModel.StartAsync();
+        var owner = await Entries.CreateAndPublishAsync(host, Entries.Author("Owner"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "docs"));
+        var gated = await Entries.CreateAndPublishAsync(host, Entries.Author("Gated Author"));
+        await Entries.CreateAndPublishAsync(host, Entries.Article("one", "One", owner, parent: root, extra: new JsonObject
+        {
+            ["social"] = new JsonObject { ["editor"] = gated },
+        }));
+        await IndexAsync(host);
+        var member = await MemberAsync(host);
+        Assert.Empty(await IdsAsync(host, "search?site=docs&type=article&q=Gated%20Author"));
+        Assert.Empty(await IdsAsync(host, "search?site=docs&type=article&q=Gated%20Author", member));
+        await AssertCurrentAsync(host);
+        EditedModel.Use(_ => { });
+    }
+
+    [Fact]
+    public async Task A_drafted_page_under_a_page_whose_visibility_changes_follows_it()
+    {
+        EditedModel.Use(ReferenceRules);
+        await using var host = await EditedModel.StartAsync();
+        var owner = await Entries.CreateAndPublishAsync(host, Entries.Author("Owner"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "docs"));
+        var section = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("section", "Section", site: "docs", parent: root));
+        var target = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("target", "Members Target", site: "docs", parent: root));
+        await SetVisibilityAsync(host, target, "members");
+        // A shared-draft page under the section, unplaced, referring to a members-only page.
+        var drafted = await Entries.CreateAsync(host, Entries.Article("drafted", "Drafted page", owner, parent: section, extra: new JsonObject
+        {
+            ["summary"] = "Draft own text", ["related"] = target,
+        }));
+        // A second drafted page that exists only inside a changeset.
+        var changeset = await Cs.CreateAsync(host);
+        var inChangeset = await Entries.CreateAsync(host, Entries.Article("in-changeset", "Changeset page", owner, parent: section, extra: new JsonObject
+        {
+            ["summary"] = "Changeset own text", ["related"] = target,
+        }).With("changeset", changeset));
+        await IndexAsync(host);
+        // The section and its drafted pages are public: nobody's visibility implies the members-only target's.
+        Assert.Empty(await AuthoringIdsAsync(host, "entries/search?site=docs&type=article&q=Members%20Target"));
+        Assert.Empty(await AuthoringIdsAsync(host, $"entries/search?site=docs&type=article&changeset={changeset}&q=Members%20Target"));
+        await AssertCurrentAsync(host);
+
+        // Making the section members-only re-projects its drafted pages; their new visibility now implies the target's.
+        await SetVisibilityAsync(host, section, "members");
+        await IndexAsync(host);
+        Assert.Equal("members", await Database.ScalarTextAsync(host, "SELECT visibility FROM aronia.draft_documents WHERE entry_id = $1 LIMIT 1", Guid.Parse(drafted)));
+        Assert.Equal([drafted], await AuthoringIdsAsync(host, "entries/search?site=docs&type=article&q=Members%20Target"));
+        Assert.Contains(inChangeset, await AuthoringIdsAsync(host, $"entries/search?site=docs&type=article&changeset={changeset}&q=Members%20Target"));
+        await AssertCurrentAsync(host);
+
+        // Making the section public again drops the title for both drafted pages.
+        await SetVisibilityAsync(host, section, "public");
+        await IndexAsync(host);
+        Assert.Empty(await AuthoringIdsAsync(host, "entries/search?site=docs&type=article&q=Members%20Target"));
+        Assert.Empty(await AuthoringIdsAsync(host, $"entries/search?site=docs&type=article&changeset={changeset}&q=Members%20Target"));
+        await AssertCurrentAsync(host);
         EditedModel.Use(_ => { });
     }
 

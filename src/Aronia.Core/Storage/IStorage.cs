@@ -1746,17 +1746,18 @@ public interface IQueryStore : IStackReads
         CancellationToken cancellationToken);
 
     /// <summary>
-    /// The published documents of these entries as referenced titles read them: entry, site, locale, type, visibility
-    /// and the title from the document's head. Empty for no ids.
-    /// </summary>
-    ValueTask<IReadOnlyList<Query.PublishedTitleRow>> GetPublishedTitlesAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken);
-
-    /// <summary>
     /// The entries whose draft documents or latest unpublished versions reference any of <paramref name="targets"/>
     /// (<c>reference_index</c> rows that are <c>draft</c>, or <c>latest</c> and not <c>published</c>), distinct and in
     /// id order. The cache tags of a target's event name only its published referrers; this finds the rest.
     /// </summary>
     ValueTask<IReadOnlyList<Guid>> FindDraftReferrersAsync(IReadOnlyCollection<Guid> targets, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The entries drafted under any of <paramref name="parents"/> in any layer: a tree page's parent in its draft
+    /// document, and an unplaced shared-draft page's place. A visibility change re-projects those drafts without an
+    /// event naming them.
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> FindDraftChildrenAsync(IReadOnlyCollection<Guid> parents, CancellationToken cancellationToken);
 
     /// <summary>
     /// Among these entries, the ones whose published or draft search documents' <c>referenced_titles</c> hash is

@@ -574,13 +574,14 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
         }
     }
 
-    public ValueTask<IReadOnlyList<PublishedTitleRow>> GetPublishedTitlesAsync(IReadOnlyCollection<Guid> ids, CancellationToken ct) =>
-        ids.Count == 0 ? ValueTask.FromResult<IReadOnlyList<PublishedTitleRow>>([]) : ReadUnlimitedAsync<IReadOnlyList<PublishedTitleRow>>(db => db.List(
+    public ValueTask<IReadOnlyList<Guid>> FindDraftChildrenAsync(IReadOnlyCollection<Guid> parents, CancellationToken ct) =>
+        parents.Count == 0 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(
             """
-            SELECT entry_id, site_id, locale, type, visibility, head -> 'sys' ->> 'title'
-            FROM published_documents WHERE entry_id IN (SELECT value FROM json_each($1))
-            """,
-            r => new PublishedTitleRow(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetText(5)), Sql.UuidArray(ids)), ct);
+            SELECT entry_id FROM draft_places WHERE parent_id IN (SELECT value FROM json_each($1))
+            UNION
+            SELECT entry_id FROM draft_documents WHERE head -> 'sys' ->> 'parent' IN (SELECT value FROM json_each($1)) AND NOT tombstone
+            ORDER BY entry_id
+            """, r => r.GetGuid(0), Sql.UuidArray(parents)), ct);
 
     public ValueTask<IReadOnlyList<Guid>> FindDraftReferrersAsync(IReadOnlyCollection<Guid> targets, CancellationToken ct) =>
         targets.Count == 0 ? ValueTask.FromResult<IReadOnlyList<Guid>>([]) : ReadUnlimitedAsync<IReadOnlyList<Guid>>(db => db.List(

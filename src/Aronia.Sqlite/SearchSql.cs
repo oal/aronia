@@ -192,31 +192,32 @@ internal static class SearchSql
         var where = query.Where is null ? "" : " AND " + QuerySql.CompileWhere(db, query.Where, query.Source, query.SiteId, p.All);
         var read = db.List(
             $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.doc FROM stack_own_documents d
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.head -> 'sys' ->> 'title', d.doc FROM stack_own_documents d
             WHERE d.locale = {p.Add(Sql.Text(query.Locale))} AND (d.site_id = {p.Add(Sql.Text(query.SiteId))} OR d.site_id IS NULL) AND {Readable(query, p)}{where}
-            """, r => (Entry: r.GetGuid(0), Site: r.GetText(1), Locale: r.GetString(2), Type: r.GetString(3), Visibility: r.GetString(4), Document: r.GetBytes(5)), p.ToArray());
+            """, r => (Entry: r.GetGuid(0), Site: r.GetText(1), Locale: r.GetString(2), Type: r.GetString(3), Visibility: r.GetString(4), Title: r.GetText(5), Document: r.GetBytes(6)), p.ToArray());
         var parsed = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, SearchWeightedText Weighted, IReadOnlyList<SearchReference> References)>();
         var targets = new HashSet<Guid>();
         foreach (var row in read)
         {
+            var weighted = SearchTexts.Title(row.Title);
+            IReadOnlyList<SearchReference> references = [];
             try
             {
                 using var document = JsonDocument.Parse(row.Document, SearchSections.Stored);
-                if (document.RootElement.ValueKind != JsonValueKind.Object)
+                if (document.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    continue;
+                    (weighted, references) = SearchTexts.CollectWeightedWithReferences(document.RootElement, query.Fields, row.Type);
                 }
-                var (weighted, references) = SearchTexts.CollectWeightedWithReferences(document.RootElement, query.Fields, row.Type);
-                foreach (var reference in references)
-                {
-                    targets.Add(reference.Target);
-                }
-                parsed.Add((row.Entry, row.Site, row.Locale, row.Type, row.Visibility, weighted, references));
             }
             catch (JsonException)
             {
                 // Too deep for the reader: still found by its title (from the head), as the indexer does.
             }
+            foreach (var reference in references)
+            {
+                targets.Add(reference.Target);
+            }
+            parsed.Add((row.Entry, row.Site, row.Locale, row.Type, row.Visibility, weighted, references));
         }
         var titles = PublishedTitles(db, targets);
         var hits = new List<Hit>();
@@ -516,12 +517,23 @@ internal static class SearchSql
     /// </summary>
     public static List<Guid> OutdatedReferencedTitles(SqliteDb db, IReadOnlyCollection<Guid> ids, SearchRules fields)
     {
-        var outdated = new HashSet<Guid>();
         if (ids.Count == 0 || !fields.HasAnyReferences)
         {
             return [];
         }
         var cut = new DocumentFieldCut(fields.EntryTypes.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)fields.ReferenceRootKeys(f.Key), StringComparer.Ordinal));
+        var outdated = new HashSet<Guid>();
+        foreach (var chunk in ids.Distinct().Chunk(OutdatedBatch))
+        {
+            outdated.UnionWith(OutdatedReferencedTitles(db, chunk, fields, cut));
+        }
+        return [.. outdated.Order()];
+    }
+
+    private const int OutdatedBatch = 100;
+
+    private static List<Guid> OutdatedReferencedTitles(SqliteDb db, IReadOnlyList<Guid> ids, SearchRules fields, DocumentFieldCut cut)
+    {
         var read = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, string? Stored, byte[] Document)>();
         var parameters = new List<SqliteParameter> { Sql.UuidArray(ids) };
         string Next(SqliteParameter parameter)
@@ -570,6 +582,7 @@ internal static class SearchSql
             parsed.Add((row.Entry, row.Site, row.Locale, row.Visibility, row.Stored, references));
         }
         var titles = PublishedTitles(db, targets);
+        var outdated = new HashSet<Guid>();
         foreach (var row in parsed)
         {
             var resolved = ReferencedTitles.Resolve(row.Entry, row.References, row.Site, row.Locale, row.Visibility, fields, titles);

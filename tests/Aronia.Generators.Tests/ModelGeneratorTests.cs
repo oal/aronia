@@ -614,26 +614,31 @@ public sealed class ModelGeneratorTests
         Assert.Equal("B", manifest.Objects.Single(o => o.Name == "Meta").FindField("editor")!.Manifest.Searchable);
     }
 
-    [Fact]
-    public void An_asset_title_cannot_be_searched_as_a_reference()
+    [Theory]
+    [InlineData("public Asset<Photo>? Target { get; init; }")]
+    [InlineData("public Ref<IAsset>? Target { get; init; }")]
+    [InlineData("public Ref<Photo>? Target { get; init; }")]
+    [InlineData("public Ref<IImage>? Target { get; init; }")]
+    [InlineData("public Refs<Photo> Target { get; init; } = [];")]
+    [InlineData("public Refs<IImage> Target { get; init; } = [];")]
+    [InlineData("public Refs<IAsset> Target { get; init; } = [];")]
+    public void An_asset_title_cannot_be_searched_as_a_reference(string field)
     {
-        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), $$"""
             using Aronia;
             namespace Sample.Model;
             public sealed partial class SampleModel : IContentModel;
-            [Asset("photo")] public sealed partial record Photo : IImage;
+            [Asset("photo")] public sealed partial record Photo : IImage
+            {
+                [Invariant] public AssetBlob? Blob { get; init; }
+            }
             [Entry("page")] public sealed partial record Page : IEntry
             {
-                [Searchable] public Asset<Photo>? Photo { get; init; }
-            }
-            [Entry("other")] public sealed partial record Other : IEntry
-            {
-                [Searchable] public Ref<Photo>? Picture { get; init; }
+                [Searchable] {{field}}
             }
             """);
-        var diagnostics = run.GeneratorDiagnostics.Where(d => d.Id == "ARN0007").ToList();
-        Assert.Equal(2, diagnostics.Count);
-        Assert.All(diagnostics, d => Assert.Contains("an asset's title is often its file name", d.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal));
+        var diagnostic = Assert.Single(run.GeneratorDiagnostics, d => d.Id == "ARN0007");
+        Assert.Contains("an asset's title is often its file name", diagnostic.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]
