@@ -11524,9 +11524,11 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
   for (const touch of [false, true]) {
     const where = touch ? "phone, touch" : "desktop";
     const { context, page, errors } = await open(long, touch ? { device: "phone" } : { viewport: { width: 1440, height: 900 } });
+    // The fields above the text can fill a phone's screen; a tap on a paragraph out of view scrolls to it, which is no move.
+    const first = page.locator('.rt[data-path="body"] .ProseMirror > *').first();
+    await first.evaluate((el) => el.scrollIntoView({ block: "center" }));
     const before = await measured(page);
     want(touch ? before.tools === null : before.tools?.bottom === before.bar, `${where}: the strip of tools is at ${JSON.stringify(before)} before the caret is in a text`);
-    const first = page.locator('.rt[data-path="body"] .ProseMirror > *').first();
     await (touch ? first.tap() : first.click());
     await tool(page, "Bold").waitFor();
     const during = await measured(page);
