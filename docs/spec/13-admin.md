@@ -692,13 +692,13 @@ left. What an address does, what may be made and what may be published are the c
 
 The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
+- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the address, as every [list](#lists). Unpublished files have thumbnails (`uploads.file`).
 - **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving meanwhile asks first.
+  `assetKind` matches the file. A refusal shows on its file with its reason; the rest go on. A cancelled upload makes no
+  asset. Leaving meanwhile asks first.
 - **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
-- **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
+  In a field, a waiting file is dropped if the field changes meanwhile, so an answer never replaces what wasn't seen.
+- **An asset opens** with its file large on the stage: an image with its **focal point picker**; video or audio with the browser's own player, nothing starting by itself, and **Download** if it can't play. Its fields are beside it; on a phone the file comes first.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
 - **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
   used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,

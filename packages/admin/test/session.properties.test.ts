@@ -1798,6 +1798,40 @@ describe("saving under concurrent edits (property)", () => {
     ]);
   });
 
+  it("keeps a text typed after Undo when Undo is pressed again in a field with nothing of the person's to take back (#1089)", async () => {
+    await run([
+      { c: "fieldClose" },
+      { c: "fieldOpen", pick: 3, widen: false },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "remove", list: 0, pick: 1 },
+      { c: "send" },
+      { c: "kari", what: 0, pick: 31, value: "K1", here: true },
+      { c: "move", list: 0, pick: 0, to: 0 },
+      { c: "fieldUndo" },
+      { c: "type", pick: 3, value: "A" },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "fieldUndo" },
+      { c: "fieldUndo" },
+    ]);
+  });
+
+  it("keeps a text typed after Undo when another field's Undo is offered while the first is still on its way (#1089)", async () => {
+    await run([
+      { c: "fieldClose" },
+      { c: "fieldOpen", pick: 3, widen: false },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "remove", list: 0, pick: 1 },
+      { c: "send" },
+      { c: "kari", what: 0, pick: 31, value: "K1", here: true },
+      { c: "move", list: 0, pick: 0, to: 0 },
+      { c: "fieldUndo" },
+      { c: "type", pick: 3, value: "A" },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "type", pick: 0, value: "B" },
+      { c: "fieldUndo" },
+    ]);
+  });
+
   it("keeps a list's order when an item is moved in a component Undo put back, and its removal meets someone else's change (#937)", async () => {
     const ok: Command = { c: "answer", how: "ok" };
     const move: Command = { c: "move", list: 0, pick: 3, to: 0 };

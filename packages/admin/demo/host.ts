@@ -561,6 +561,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "connections.revoke",
     "uploads.create",
     "uploads.file",
+    "uploads.link",
     "webhooks.list",
     "webhooks.get",
     "webhooks.create",

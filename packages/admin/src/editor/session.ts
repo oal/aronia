@@ -603,7 +603,9 @@ export class EditorSession {
     if (this.undoing === null || this.readOnly) return false;
     if (this.undoable?.version !== this.version) {
       const at = (path: string) => this.undoing!.paths.some((p) => isWithin(path, p));
-      const waits = this.buffer.held.some((h) => at(pathOf(h.change))) || [...this.buffer.conflicts.keys()].some(at);
+      const waiting = this.buffer.held.some((h) => at(pathOf(h.change))) || [...this.buffer.conflicts.keys()].some(at);
+      const was = Object.fromEntries([...this.undoing.fields].map(([top, f]) => [top, f.was ?? null]));
+      const waits = waiting || this.buffer.takesBack(this.undoing.paths, was, this.undoing.unsaved);
       this.undoable = { version: this.version, can: waits || this.undoWrites().length > 0 };
     }
     return this.undoable.can;
@@ -735,10 +737,11 @@ export class EditorSession {
 
   /**
    * Takes back what the person changed since the field opened, and nothing else: what isn't saved goes, and what is
-   * saved is written back. Returns what changed in the form.
+   * saved is written back. Nothing is taken back when there is nothing of the person's to undo. Returns what changed in
+   * the form.
    */
   undo(): Write[] {
-    if (this.undoing === null || this.readOnly) return [];
+    if (this.undoing === null || this.readOnly || !this.canUndo) return [];
     const { paths, fields } = this.undoing;
     if (this.place?.closed) this.place = null;
     this.undoLostIn = [];

@@ -326,9 +326,9 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
   On the site, Edited by) in one hairline panel.
 - **The entry on the stage** (`editor/EditorStage.tsx`, `EditorDrawer.tsx`, `EditorBar.tsx`): the page fills the window down to the
   bar, with no border, header or toolbar. `data-stage` says what is there:
-  - **page**: the site's own page on `--canvas`.
-  - **file**: an asset's file on `--canvas`, its focal point's controls under it.
-  - **document**: write mode on `--surface`, centred, with lines of at most 640 px and text of 1.125rem.
+  - **page**: the site's page on `--canvas`.
+  - **file**: an asset's file on `--canvas`: a video/audio player, or image focal point controls.
+  - **document**: write mode on `--surface`, centred, lines up to 640 px, text 1.125rem.
   - **form**: a centred column of 780 px (1080 px beside another language) under the page's `h1`.
 - **The drawer** (`.editor-drawer`) is `clamp(380px, 36%, 460px)` on `--surface` with a hairline, beside the stage from 821 px and over it
   below. It scrolls on its own; its head (name, type, close, tabs) stays.

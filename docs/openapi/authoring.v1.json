@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:dc29db69ab776c8db4fc3460bf5d328fca293dfe4ed01316bde0835358d3dc27"
+    "x-aronia-catalog-hash": "sha256:83e905049808f1cdd447f8663df2e5d2a0e0036beffd683a56ba3b306dd489f5"
   },
   "servers": [
     {
@@ -13283,6 +13283,69 @@
               "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
               "w": 320,
               "fmt": "webp"
+            }
+          }
+        ]
+      }
+    },
+    "/uploads/{sha256}/link": {
+      "get": {
+        "operationId": "uploads.link",
+        "summary": "A signed, short-lived URL for an uploaded blob's file, by its SHA-256 (lowercase hex): works without a bearer token until the end of the hour after the one it was made in, for that blob only, and the content endpoint takes range requests, so a media element can play and seek it. Use it instead of uploads.file wherever a video or audio element loads the file.",
+        "tags": [
+          "uploads"
+        ],
+        "parameters": [
+          {
+            "name": "sha256",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadsLinkResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/blob",
+          "usage/notSupported"
+        ],
+        "x-aronia-examples": [
+          {
+            "summary": "A signed link to play a file",
+            "value": {
+              "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
             }
           }
         ]
@@ -58624,6 +58687,34 @@
           "duration",
           "name",
           "createdAt"
+        ]
+      },
+      "UploadsLinkInput": {
+        "type": "object",
+        "properties": {
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sha256"
+        ],
+        "additionalProperties": false
+      },
+      "UploadsLinkResult": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "expiresAt"
         ]
       },
       "UsersDeleteInput": {

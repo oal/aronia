@@ -13,6 +13,7 @@ import {
   approvers,
   assetHost,
   assetIds,
+  assetManifest,
   assetRows,
   changesetHost,
   changesetRecords,
@@ -20,9 +21,14 @@ import {
   changesets,
   connectionList,
   editorHost,
+  fixtureAvi,
+  fixtureMediaDataUrl,
+  fixturePlayableType,
+  fixtureWav,
+  fixtureWebm,
   ids,
   libraryHost,
-  manifest,
+  mediaAnswer,
   notInTree,
   passkeyList,
   people,
@@ -455,7 +461,7 @@ type ListedRow = {
 const redirects = (withRedirects({ types: [] }) as { types: Json[] }).types;
 
 const manifestTypes = (): Map<string, { localized: boolean; kind: string; assetKind: string | null; hasRoute: boolean }> => {
-  const types = [...((manifest as { types?: Json[] }).types ?? []), ...redirects, formTypeDef] as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
+  const types = [...((assetManifest as { types?: Json[] }).types ?? []), ...redirects, formTypeDef] as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
   return new Map(
     types.map((t) => [t.key, { localized: t.localized === true, kind: t.kind, assetKind: typeof t.assetKind === "string" ? t.assetKind : null, hasRoute: typeof t.route === "object" && t.route !== null }]),
   );
@@ -1046,7 +1052,7 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
     if (path === "/uploads" && call.method === "POST") {
       const name = call.file ?? "upload.jpg";
       const lower = name.toLowerCase();
-      const mediaType = lower.endsWith(".pdf") ? "application/pdf" : lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : lower.endsWith(".svg") ? "image/svg+xml" : "image/jpeg";
+      const mediaType = lower.endsWith(".pdf") ? "application/pdf" : lower.endsWith(".png") ? "image/png" : lower.endsWith(".webp") ? "image/webp" : lower.endsWith(".svg") ? "image/svg+xml" : lower.endsWith(".webm") ? "video/webm" : lower.endsWith(".wav") ? "audio/wav" : lower.endsWith(".mp4") ? "video/mp4" : lower.endsWith(".mp3") ? "audio/mpeg" : lower.endsWith(".avi") ? "video/x-msvideo" : "image/jpeg";
       const sha = hashOf(`${name}|${++uploadsSeq}|${Date.now()}`);
       const blob: Row = { sha256: sha, name, mediaType, size: 184_320, width: mediaType.startsWith("image/") ? 1400 : null, height: mediaType.startsWith("image/") ? 934 : null, duration: null, createdAt: new Date().toISOString() };
       uploads.set(sha, blob);
@@ -1061,6 +1067,24 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
       if (info === undefined) return assets(call);
       if (info["mediaType"] === "application/pdf") return { status: 200, body: "<html><body>Demonstration file</body></html>" as Json, headers: { "content-type": "text/html" } };
       return { status: 200, file: photos.lake };
+    }
+    const uploadLink = /^\/uploads\/([^/]+)\/link$/.exec(path);
+    if (uploadLink && call.method === "GET") {
+      const sha = decodeURIComponent(uploadLink[1] ?? "");
+      const mediaType = sha === "a6".repeat(32) ? "video/webm" : sha === "a7".repeat(32) ? "audio/wav" : sha === "a8".repeat(32) ? "video/x-msvideo" : (uploads.get(sha)?.["mediaType"] as string | undefined) ?? null;
+      const playable = mediaType === null ? null : fixturePlayableType(mediaType);
+      const media = playable === null ? null : fixtureMediaDataUrl(playable);
+      return { status: 200, body: { url: media ?? `${BASE}/uploads/${sha}/content?access=4102444800~demo`, expiresAt: "2100-01-01T00:00:00Z" } };
+    }
+    const uploadContent = /^\/uploads\/([^/]+)\/content$/.exec(path);
+    if (uploadContent && call.method === "GET") {
+      const sha = decodeURIComponent(uploadContent[1] ?? "");
+      const info = uploads.get(sha);
+      const mediaType = info?.["mediaType"] as string | undefined;
+      if (sha === "a8".repeat(32) || mediaType === "video/x-msvideo") return mediaAnswer(fixtureAvi(), "video/x-msvideo", call.range, (info?.["name"] as string | undefined) ?? "archive-clip.avi");
+      if (sha === "a6".repeat(32) || mediaType?.startsWith("video/") === true) return mediaAnswer(fixtureWebm(), "video/webm", call.range, (info?.["name"] as string | undefined) ?? "reading-room-tour.webm");
+      if (sha === "a7".repeat(32) || mediaType?.startsWith("audio/") === true) return mediaAnswer(fixtureWav(), "audio/wav", call.range, (info?.["name"] as string | undefined) ?? "interview.wav");
+      return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "blob" } };
     }
     const uploadGet = /^\/uploads\/([^/]+)$/.exec(path);
     if (uploadGet && call.method === "GET") {
@@ -1100,15 +1124,22 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
     if (path.startsWith("/entries/") && assetIdSet.has(id)) return editableEntry(id)(call);
     if (path.startsWith("/entries/") && id === ids.gardenTalk) return gardenTalk(call);
     if (path.startsWith("/entries/") && directory.has(id)) return editableEntry(id)(call);
-    if (path === "/entries" && call.method === "GET" && url.searchParams.getAll("type").some((t) => t === "image" || t === "document")) {
+    if (path === "/entries" && call.method === "GET" && url.searchParams.getAll("type").some((t) => {
+      const kind = manifestTypes().get(t)?.assetKind;
+      return kind !== null && kind !== undefined;
+    })) {
       if (url.searchParams.get("deleted") === "true") return assets(call);
       const types = url.searchParams.getAll("type");
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       const status = url.searchParams.get("status");
       const mediaType = url.searchParams.get("mediaType");
       const prefix = mediaType !== null && mediaType.endsWith("/*") ? mediaType.slice(0, -1) : mediaType;
+      const assetType = (row: ListedRow) => {
+        const kind = manifestTypes().get(row.type)?.assetKind;
+        return kind !== null && kind !== undefined;
+      };
       const items = [...directory.values()]
-        .filter((row) => (row.type === "image" || row.type === "document") && (types.length === 0 || types.includes(row.type)))
+        .filter((row) => assetType(row) && (types.length === 0 || types.includes(row.type)))
         .filter((row) => hasWords(row.title, q))
         .filter((row) => {
           if (status === null) return true;
@@ -1143,7 +1174,11 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
       const created = [...createdIds]
         .map((cid) => directory.get(cid))
-        .filter((row): row is ListedRow => row !== undefined && !(row.type === "image" || row.type === "document"))
+        .filter((row): row is ListedRow => {
+          if (row === undefined) return false;
+          const kind = manifestTypes().get(row.type)?.assetKind;
+          return kind === null || kind === undefined;
+        })
         .filter((row) => types.length === 0 || types.includes(row.type))
         .filter((row) => hasWords(row.title, q))
         .map((row) => ({

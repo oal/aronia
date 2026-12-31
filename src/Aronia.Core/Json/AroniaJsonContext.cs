@@ -137,6 +137,8 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(Aronia.Media.GetUpload))]
 [JsonSerializable(typeof(Aronia.Media.UploadResult))]
 [JsonSerializable(typeof(Aronia.Media.BlobView))]
+[JsonSerializable(typeof(Aronia.Media.GetUploadLink))]
+[JsonSerializable(typeof(Aronia.Media.UploadLink))]
 [JsonSerializable(typeof(Aronia.Media.GetUploadFile))]
 [JsonSerializable(typeof(Aronia.Media.UploadFile))]
 [JsonSerializable(typeof(Aronia.Webhooks.CreateWebhook))]

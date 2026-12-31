@@ -8,6 +8,7 @@ import { useContext, useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { describeProblem } from "../api.js";
 import { AssetThumb, createAssetEntry, describeUpload, useThumbnail } from "../components/assets.js";
+import { MediaPlayer } from "../components/MediaPlayer.js";
 import { uploadTarget } from "../model/create.js";
 import { SiteQuestion } from "../pages/assets/uploads.js";
 import { acceptOf, fileFormat, kindOf, sizeText, type FocalPoint } from "../model/assets.js";
@@ -683,7 +684,9 @@ export function BlobEditor(p: FieldEditorProps) {
   if (read && read.mediaType !== null) facts.current = read;
   const known = facts.current;
   const blob = read && read.mediaType === null && known && known.sha256 === read.sha256 ? { ...known, name: read.name ?? known.name, focalPoint: read.focalPoint } : read;
-  const image = blob !== null && kindOf(blob.mediaType) === "image" && blob.mediaType !== "image/svg+xml";
+  const kind = blob === null ? null : kindOf(blob.mediaType);
+  const image = blob !== null && kind === "image" && blob.mediaType !== "image/svg+xml";
+  const playable = blob !== null && (kind === "video" || kind === "audio");
   const large = useThumbnail(image ? blob.sha256 : null, blob?.mediaType ?? null, 1080);
   const titleField = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
   const titleValue = useFormValueAt(titleField);
@@ -708,7 +711,9 @@ export function BlobEditor(p: FieldEditorProps) {
   };
   const stage = useContext(FileStageContext);
   const onStage = stage !== null && stage.path === p.path && stage.entry === ctx.session.target.entry ? stage.place : null;
-  const shown = !blob ? null : image && large.data ? (
+  const shown = !blob ? null : playable ? (
+    <MediaPlayer file={{ sha256: blob.sha256, mediaType: blob.mediaType, name: blob.name }} label={alt} />
+  ) : image && large.data ? (
     <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
   ) : (
     <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
