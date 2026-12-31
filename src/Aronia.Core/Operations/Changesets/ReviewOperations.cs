@@ -281,12 +281,23 @@ public static class ChangesetReviews
         var sites = (await ctx.Content.GetChangesetSitesAsync([.. rows.Select(r => r.Id)], ct).ConfigureAwait(false)).ToLookup(s => s.Changeset, s => s.Site);
         not.UnionWith(rows.Where(r => !ChangesetAccess.ReadsAllSites(ctx.Actor, sites[r.Id])).Select(r => r.Id));
         var read = rows.Where(r => !not.Contains(r.Id)).ToList();
-        var places = new ApprovalPlaces(ctx, read);
+        if (read.Count == 0)
+        {
+            return not;
+        }
+        var ids = read.Select(r => r.Id).ToList();
+        var drafts = (await ctx.Content.GetChangesetDraftsAsync(ids, ct).ConfigureAwait(false)).ToLookup(d => d.ChangesetId, d => d.EntryId);
+        var changes = (await ctx.Content.GetChangesAsync(ids, ct).ConfigureAwait(false)).ToLookup(c => c.ChangesetId);
+        var entries = ids.ToDictionary(id => id, id => (IReadOnlyList<Guid>)[.. drafts[id].Concat(changes[id].Select(c => c.EntryId)).Distinct().Order()]);
+        var inputs = ApprovalCoverage.NeedsNoPlaces(ctx.Actor)
+            ? null
+            : await EntryLoader.SummaryInputsAsync(ctx, [.. entries.Values.SelectMany(e => e).Distinct()], ct).ConfigureAwait(false);
+        var places = new ApprovalPlaces(ctx, read, id => entries[id], inputs);
         foreach (var row in read)
         {
             try
             {
-                if (!await new ApprovalCoverage(ctx, row, places: places, sites: [.. sites[row.Id]]).CoversAsync(ctx.Actor, ct).ConfigureAwait(false))
+                if (!await new ApprovalCoverage(ctx, row, [.. changes[row.Id]], places, [.. sites[row.Id]]).CoversAsync(ctx.Actor, ct).ConfigureAwait(false))
                 {
                     not.Add(row.Id);
                 }
@@ -706,6 +717,10 @@ internal sealed class ApprovalCoverage(OperationContext ctx, ChangesetRow? chang
     IReadOnlyList<string>? sites = null)
 {
     private static readonly IReadOnlyList<string> Permissions = OperationContext.LimitPermissionsOf(typeof(ApproveChangeset));
+
+    /// <summary>Whether <paramref name="approver"/> holds every permission approving asks for everywhere, so no entry has to be placed to answer.</summary>
+    internal static bool NeedsNoPlaces(Actor approver) =>
+        Permissions.All(approver.HasPermissionEverywhere) && approver.HasPermissionEverywhere(Access.Permissions.ContentDelete);
 
     private IReadOnlyList<ChangeRow>? _changes = changes;
     private PublishPlaces? _places;

@@ -312,7 +312,7 @@ assets never use the document, and a region of the page can't be edited in place
 | `text` | An input; a textarea with `[MultiLine]`, or when the value already holds a line break (an input would drop it); `[Format]` (`email`, `url`, `color`, …) picks the input type |
 | `number`, `decimal` | A number input (`decimal` keeps its string) |
 | `boolean` | A toggle |
-| `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC |
+| `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC. An unreadable value is said at the field |
 | `slug` | Generated from the title until it is edited by hand or the entry is published; an invalid slug stays unsaved, with the reason |
 | `richText` | The rich-text editor ([Rich text](#rich-text)) |
 | `link` | Internal (the entry picker) or external (a URL, checked for a safe scheme) |
@@ -474,8 +474,8 @@ problems show on their fields as they come back.
 - **Another tab showing a changed language** reads it again, and reloads its page once nothing is open or unsaved.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered when a second dry run says it solves this, else the row says why.
-- **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
-  So does a published picture described anew in the open form. Any other entry it refers to is named, with what to do.
+- **A picture or file a ticked entry needs is ticked with it when not live.** It follows when unticked.
+  So does a published picture described anew there. Any other entry it refers to is named, with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
   publish dialog and Check for problems do too, and name pictures without a description.
 - **Right before anything goes out**, what is typed is saved, or it stops. If something ticked changed since the
@@ -489,11 +489,11 @@ problems show on their fields as they come back.
 - **In a changeset**, [the changeset](#changesets) publishes.
 - **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen beside when it goes live, off by default, for the whole entry or
   chosen languages. Before the first publish, one scheduled changeset has both times.
-  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset, and they say so.
+  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset, and they say so. An approved changeset needs approval again.
   - A review has it as a change of its own, which can be taken out. A list has it in the row.
   - A refusal names what is in the way, with links, and what to do.
   - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
-- **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
+- **Unpublish, Delete, Restore and Duplicate** run their dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
 - **A missing target language** has a button per target and language. It adds the language in that layer, or in the shared draft when the target is only there, and offers to open it. Without the right (`sys.rights`), or the language on its site, it says why instead.
 
