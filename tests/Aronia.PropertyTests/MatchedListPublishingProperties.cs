@@ -360,6 +360,17 @@ internal sealed class MatchedListPublishingModel
     {
         var locale = write.Locale;
         var before = Copy(_shared[locale]);
+        if (_published[locale] is null && _lastPublished[locale] is null && (!_sharedDraft[locale] || _sharedShell[locale]))
+        {
+            // A never-published language with no draft changes starts its list from another language's items,
+            // with empty texts and the same invariant values.
+            var source = Enumerable.Range(0, 3).Where(l => l != locale && (_published[l] is not null || _sharedDraft[l]))
+                .Order().Select(l => _shared[l]).FirstOrDefault();
+            if (source is not null)
+            {
+                before = [.. source.Select(i => new PubItem(i.Key, null, i.Name))];
+            }
+        }
         var (after, reason) = Apply(Copy(before), write);
         if (reason is not null)
         {

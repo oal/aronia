@@ -51,13 +51,14 @@ internal static class MatchedWrites
         private ContentTypeSchema Type => Loaded.Type;
 
         /// <summary>
-        /// A new variant starts each matched list from the entry's default language (or the first language it has) with
-        /// every per-language field empty, keeping keys, types, shared references and invariant item fields. Fields the
-        /// write gives in <paramref name="skipFields"/> stay as it gives them.
+        /// A new variant, or a never-published one starting again after its only draft went away, starts each matched
+        /// list from the entry's default language (or the first language it has) with every per-language field empty,
+        /// keeping keys, types, shared references and invariant item fields. Fields the write gives in
+        /// <paramref name="skipFields"/> stay as it gives them.
         /// </summary>
         public void SeedNewVariant(string locale, JsonObject fields, JsonObject? skipFields = null)
         {
-            if (!Type.HasMatchedList || !Type.HasVariants)
+            if (!Type.HasMatchedList || !Type.HasVariants || !StartsFresh(Loaded.Variant(locale)))
             {
                 return;
             }
@@ -263,6 +264,26 @@ internal static class MatchedWrites
     /// enter a changeset on its own.
     /// </summary>
     internal static bool HasSharedDraft(PartState part) => part.SharedDraft is { ChangedFields.Count: > 0 };
+
+    /// <summary>
+    /// Whether a language has no published version and no draft changes of its own: it is new, has no draft at all, or
+    /// is a never-published language whose only draft went away and left an empty shared draft. Its matched lists
+    /// start from another language's items with empty texts, as when it is added. A never-published language with a
+    /// draft change of its own, including a list the person emptied on purpose, is not fresh.
+    /// </summary>
+    public static bool StartsFresh(PartState? part)
+    {
+        if (part is null)
+        {
+            return true;
+        }
+        if (part.Published is not null || part.LastPublished is not null)
+        {
+            return false;
+        }
+        var draft = part.Draft ?? part.SharedDraft;
+        return draft is null || (draft.ChangedFields.Count == 0 && draft.Conflicts.Count == 0);
+    }
 
     /// <summary>Whether the changeset takes the language down (unpublishes it, or deletes the entry).</summary>
     private static bool TakenDown(IReadOnlyList<ChangeRow> changes, Guid entryId, string locale) =>

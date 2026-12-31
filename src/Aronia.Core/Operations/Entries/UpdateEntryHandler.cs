@@ -32,9 +32,9 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
             throw Fail.Usage(UsageReason.BadInput, $"'{type.Key}' has no localized fields, so its only part is 'invariant'.", "Use parts/invariant.");
         }
         var part = type.Part(invariant);
-        var newVariant = !invariant && loaded.Variant(op.Locale) is null;
+        var startsVariant = !invariant && MatchedWrites.StartsFresh(loaded.Variant(op.Locale));
         IReadOnlyList<ChangeRow>? entryChanges = null;
-        if (newVariant && type.HasMatchedList && target.Changeset is not null)
+        if (startsVariant && type.HasMatchedList && target.Changeset is not null)
         {
             entryChanges = ctx.PlanEntries is { } planned
                 ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
@@ -59,7 +59,7 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
                 ? value?.DeepClone()
                 : field.CreateDefault();
         }
-        if (newVariant && type.HasMatchedList)
+        if (startsVariant && type.HasMatchedList)
         {
             new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx).SeedNewVariant(op.Locale, set, op.Fields);
         }
@@ -199,9 +199,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         // What the write is compared with: what its layer shows.
         MatchedWrites.Context? matched = null;
         var current = loaded.CurrentFields(locale);
-        // A variant the write creates starts its matched lists with the items another language has and empty texts
-        // (rule 10, as entries.addLocale without from does).
-        if (type.HasMatchedList && type.HasVariants && locale is not null && loaded.Variant(locale) is null)
+        // A variant the write creates, or a never-published one starting again, starts its matched lists with the items
+        // another language has and empty texts (rule 10, as entries.addLocale without from does).
+        if (type.HasMatchedList && type.HasVariants && locale is not null)
         {
             matched = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx);
             matched.SeedNewVariant(locale, current);
@@ -592,6 +592,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 Forking.EnsureNotTakenDown(part, targetChanges);
             }
             var current = loaded.WriterFields(locale);
+            if (type.HasMatchedList && type.HasVariants)
+            {
+                new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx).SeedNewVariant(locale, current);
+            }
             var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
             var outcome = await EntryWrites.PatchAsync(ctx, loaded, current, sets[locale], null, rights, ct, storedByLocale?.GetValueOrDefault(locale), ctx.PlanEntries?.Heads)
                 .ConfigureAwait(false);

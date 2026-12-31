@@ -963,9 +963,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   Every write path carries:
   `entries.update`, `entries.replacePart` (also creating a variant), `entries.addLocale` when its values change items,
   restore, conflict resolution, discarding one language, `components.extract`, `components.inline`, plans and copies. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` change no other
-  language. A new language without `from` starts lists from the default language or the first, keeping
-  keys, types, shared references and invariant values, defaulting other fields and skipping languages the changeset
-  takes down. An entry with one language asks for no other. A write compares the list its patch
+  language. A new language without `from`, or a never-published one with no draft changes of its own, starts lists from
+  the default language or the first, keeping keys, types, shared references and invariant values, defaulting other
+  fields and skipping languages the changeset takes down. An entry with one language asks for no other. A write compares the list its patch
   applied to, not the defaults shown. A key used twice in another language's part refuses with
   `validation`/`fieldInvalid`, naming language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when lengths
