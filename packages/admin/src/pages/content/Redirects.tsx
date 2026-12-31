@@ -21,7 +21,7 @@ import type { PlainKey } from "../../i18n/types.js";
 import { type FormModel, type TypeDef } from "../../model/form.js";
 import { checkAddress, readsAsAddress, type RedirectItem } from "../../model/redirects.js";
 import { actorName } from "../../model/review.js";
-import { mayChangeSomewhere, rightsFor } from "../../model/rights.js";
+import { mayCreate as mayCreateType, rightsFor } from "../../model/rights.js";
 import { writtenPath } from "../statistics/RedirectDialog.js";
 import { AddressTrace, useVerdict } from "./AddressTrace.js";
 import { EntryActionDialog, type EntryAction } from "./EntryActions.js";
@@ -108,7 +108,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const [publishing, setPublishing] = useState<{ id: string; from: string } | null>(null);
   const toast = useReleasedToast();
   const newButton = useRef<HTMLButtonElement>(null);
-  const mayCreate = mayRun(access.data, "entries.create") && mayChangeSomewhere(access.data, site, type.key);
+  const mayCreate = mayRun(access.data, "entries.create") && mayCreateType(access.data, site, type);
   const publishes = (rights: RedirectItem["rights"]) => {
     const action = publishActionFor(access.data, { changeset, site, type: type.key, rights: rightsFor(access.data, site, type.key, rights) });
     // A changeset is published whole, from its own page.

@@ -660,6 +660,47 @@ public sealed class ChangesetSiteTests
     }
 
     [Fact]
+    public async Task A_changeset_with_an_entry_the_editor_cannot_read_marks_it_and_does_not_wait_for_them()
+    {
+        await using var host = await StartAsync();
+        var (content, sets) = await SeedAsync(host);
+        const string Everywhere = "everywhere@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = Everywhere, ["roles"] = new JsonArray("editor") })).Expect(HttpStatusCode.Created);
+        const string Half = "half@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject
+        {
+            ["email"] = Half,
+            ["grants"] = new JsonArray(new JsonObject { ["role"] = "editor", ["site"] = "main" }),
+        })).Expect(HttpStatusCode.Created);
+        var lead = await ActorAsync(host, Lead);
+        await AsAsync(host, lead, new RequestChangesetReview { Changeset = sets.InBoth });
+        await AsAsync(host, lead, new RequestChangesetReview { Changeset = sets.InMain });
+        var main = await ReviewerActorAsync(host, Half);
+
+        // Named by its type alone, as before, and now said to be left out rather than empty.
+        var view = await AsAsync(host, main, new GetChangeset { Changeset = sets.InBoth });
+        Assert.Equal([content.DocsPage], view.Entries.Where(e => e.Unreadable).Select(e => e.Id));
+        var hidden = view.Entries.Single(e => e.Unreadable);
+        Assert.Equal(("landingPage", null, 0, 0), (hidden.Type, hidden.Title, hidden.Parts.Count, hidden.Changes.Count));
+        var diff = await AsAsync(host, main, new DiffChangeset { Changeset = sets.InBoth });
+        Assert.Equal([content.DocsPage], diff.Entries.Where(e => e.Unreadable).Select(e => e.Entry));
+        var compared = await AsAsync(host, main, new CompareChangeset { Changeset = sets.InBoth });
+        Assert.Equal([content.DocsPage], compared.Entries.Where(e => e.Unreadable).Select(e => e.Entry));
+        Assert.DoesNotContain((await AsAsync(host, lead, new DiffChangeset { Changeset = sets.InBoth })).Entries, e => e.Unreadable);
+
+        // Who can approve leaves them out, and only what they can approve waits for them. It is still in the list of all.
+        Assert.False(view.Review.Approvers!.You);
+        Assert.True((await AsAsync(host, main, new GetChangeset { Changeset = sets.InMain })).Review.Approvers!.You);
+        Assert.Equal([sets.InMain], (await AsAsync(host, main, new ListChangesets { AwaitingMyReview = true })).Items.Select(i => i.Id));
+        Assert.Contains(sets.InBoth, (await AsAsync(host, main, new ListChangesets { State = "in_review" })).Items.Select(i => i.Id));
+        var everywhere = await AsAsync(host, await ReviewerActorAsync(host, Everywhere), new ListChangesets { AwaitingMyReview = true });
+        Assert.Equal(new[] { sets.InBoth, sets.InMain }.Order(), everywhere.Items.Select(i => i.Id).Order());
+
+        // One left out makes no hole in a page.
+        Assert.Equal([sets.InMain], (await AsAsync(host, main, new ListChangesets { AwaitingMyReview = true, Limit = 1 })).Items.Select(i => i.Id));
+    }
+
+    [Fact]
     public async Task An_ended_changeset_keeps_the_sites_it_had_in_its_answer_and_the_site_filter()
     {
         await using var host = await StartAsync();

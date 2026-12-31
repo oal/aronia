@@ -33,7 +33,7 @@ import { TOP, treeStoreFor, type TreeNode, type TreeScope } from "./treeStore.js
 import { RestrictedMark } from "../../editor/VisibilityPanel.js";
 import { restricted } from "../../model/visibility.js";
 import { sitePath } from "../../editor/preview/link.js";
-import { rightsFor, writes, writesShared, type Rights } from "../../model/rights.js";
+import { mayCreateUnder, mayDuplicate, rightsFor, writes, writesShared, type Rights } from "../../model/rights.js";
 
 /** The most pages of a level the panel shows from its start; the rest are on the stage. */
 export const PANEL_LEVEL = 40;
@@ -565,8 +565,8 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
       unread: !whole,
     };
   };
-  /** What can be made under a page: the types listed there (articles) first. */
-  const underPage = (node: TreeNode) => [...mounted(node.id), ...childTypesFor(model, node.type, scope.site)];
+  /** What the person can make under a page: the types listed there (articles) first. */
+  const underPage = (node: TreeNode) => [...mounted(node.id), ...childTypesFor(model, node.type, scope.site)].filter((ty) => mayCreateUnder(access.data, scope.site, ty, [node.id, ...store.above(node.id)]));
   const renderLevel = (parent: string): ReactNode[] => {
     const level = store.level(parent);
     const { items, all, unread } = cutOff(parent);
@@ -574,7 +574,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
       const rights = rightsOf(node);
       const readOnly = !writes(rights);
       const canMove = mayMove && writesShared(rights);
-      const canChild = mayCreate && underPage(node).some((ty) => writesShared(rights) || writesShared(rightsFor(access.data, scope.site, ty.key, null)));
+      const canChild = mayCreate && underPage(node).length > 0;
       const title = titleOf(node);
       const marks = marksOf(node, scope.changeset);
       const isOpen = node.id === openId;
@@ -1133,7 +1133,7 @@ function RowMenu({
             </>
           ) : null}
           <Separator className="menu-separator" />
-          {mayRun(access.data, "entries.duplicate") ? (
+          {mayRun(access.data, "entries.duplicate") && mayDuplicate(rights) ? (
             <MenuItem id="duplicate" className="menu-item" textValue={t("content.action.duplicate")}>
               <Icon name="copy" />
               {t("content.action.duplicate")}

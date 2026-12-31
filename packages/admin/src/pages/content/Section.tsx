@@ -10,7 +10,7 @@ import { ListFiltersButton } from "../../components/ListPanel.js";
 import { PageHeader } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import type { FormModel } from "../../model/form.js";
-import { rightsFor, writesShared } from "../../model/rights.js";
+import { mayCreateUnder } from "../../model/rights.js";
 import { activeFilters, EntryList, listFilters, type ListSearch } from "./EntryList.js";
 import { useMounts } from "./mounts.js";
 import { NewEntryDialog } from "./NewEntry.js";
@@ -40,7 +40,7 @@ export function Section({ model, site, locale, under, search }: { model: FormMod
   const [creating, setCreating] = useState(false);
   const children = page ? childTypesFor(model, page.type, site) : [];
   const makes = page
-    ? [...mounted(page.id), ...children].filter((type) => writesShared(rightsFor(access.data, site, page.type, page.rights)) || writesShared(rightsFor(access.data, site, type.key, null)))
+    ? [...mounted(page.id), ...children].filter((type) => mayCreateUnder(access.data, site, type, [page.id, ...treeStoreFor(api, scope).above(page.id)]))
     : [];
   return (
     <div className="type-list">

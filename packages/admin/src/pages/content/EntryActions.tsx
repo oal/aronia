@@ -2,6 +2,7 @@
 // in the tab's layer (the shared draft, or recorded in the working changeset). A dry run first says what the call would
 // do (its changes, side effects and warnings, as the core reports them); the real call carries the confirm token when
 // the dry run gave one. Nothing here decides whether the action is allowed: the core's refusal shows as it comes.
+import { describeAdding } from "../../api.js";
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { AuthoringCallOptions, AuthoringResult } from "@aronia-cms/client/authoring";
@@ -59,6 +60,7 @@ export function EntryActionDialog({
   title,
   changeset,
   page = false,
+  shared = false,
   onClose,
   onDone,
 }: {
@@ -70,6 +72,8 @@ export function EntryActionDialog({
   changeset: string | null;
   /** Whether the entry is a page (the title says "this page" rather than "this entry"). */
   page?: boolean;
+  /** It belongs to no site. */
+  shared?: boolean;
   onClose: () => void;
   /** After the real call: the result (a duplicate's new entry is `result.entry`), and the changeset it went into. */
   onDone: (action: EntryAction, result: Result, changeset: string | null) => void;
@@ -163,7 +167,7 @@ export function EntryActionDialog({
                 ) : (
                   <p className="muted">{(dry ? dry.into.changeset : changeset) ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
                 )}
-                {action === "unpublish" || action === "delete" ? <RecentUse entry={entry} /> : null}
+                {action === "unpublish" || action === "delete" ? <RecentUse entry={entry} shared={shared} /> : null}
                 {dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {effects.length > 0 ? (
                   <p data-testid="entry-action-effects">{t("content.action.effects", { count: effects.length })}</p>
@@ -180,7 +184,7 @@ export function EntryActionDialog({
                     ))}
                   </ul>
                 ) : null}
-                {error ? <ProblemNotice error={error} /> : null}
+                {error ? <ProblemNotice {...(action === "duplicate" ? { problem: describeAdding(error, i18n) } : { error })} /> : null}
               </div>
               <div className="dialog-actions">
                 <Button onPress={onClose}>{t("common.cancel")}</Button>

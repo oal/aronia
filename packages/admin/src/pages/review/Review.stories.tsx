@@ -34,6 +34,12 @@ export const RefersToWhatIsntLive: Story = { parameters: { fakeHost: compareHost
 /** Sent back before by the person looking: only what changed since shows, from what they read. */
 export const OnlyWhatChangedSince: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { since: "mine" }) } };
 
+/** With a page on a site the person can't read: who can approve it is said where Approve would be. */
+export const WithAPageTheyCantSee: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { unreadable: true }) } };
+
+/** That page picked. */
+export const APageTheyCantSee: Story = { args: { search: { entry: ids.board } }, parameters: { fakeHost: compareHost(changesets.newsletter, { unreadable: true }) } };
+
 /** The same on a phone: what is left out is said first. */
 export const OnlyWhatChangedSinceOnPhone: Story = { ...OnlyWhatChangedSince, globals: { viewport: { value: "mobile2", isRotated: false } } };
 

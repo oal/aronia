@@ -349,8 +349,8 @@ export interface LibraryOptions {
   nothingInReview?: boolean;
   /** With two sites, a third: City Museum (two words, so two letters in its mark), with its root page. */
   museum?: boolean;
-  /** Ola's grant is limited to this page's subtree (M21-B): the tree says, per page, what he may change there. */
-  limitedTo?: string;
+  /** Ola's grant is limited (M21-B): to a page's subtree, to a type or to a site. The tree says, per page, what he may change there. */
+  limitedTo?: LimitedTo;
   /** Ola may make preview tokens (Today's Compare, with a preview site). */
   previews?: boolean;
 }
@@ -364,26 +364,36 @@ const everyRight = ["content.write", "content.publish", "content.delete"];
 export const unsitedTypes = ["article", "author", "tag", "image"];
 const unsited: Json = unsitedTypes.map((type) => ({ type, permissions: ["content.read", ...everyRight], publishDirectly: true, publishApproval: null, readOnlyFields: [] }));
 
-/** access.mine for an author limited to a page's subtree: content.read everywhere, the rest only under the page. */
-function limitedAccess(subtree: string): { [key: string]: Json } {
-  const pageTypes = (manifest as { types: { key: string; kind: string }[] }).types.filter((t) => t.kind === "page").map((t) => t.key);
+/** What a grant is limited to: a page and what is under it, one type, or one site. */
+export type LimitedTo = string | { type: string } | { site: string };
+
+/**
+ * access.mine for a person whose one grant is limited, as the core answers it: what they may do with every entry of a type, and where
+ * they may make a new one (`create`). Reading is narrowed by a site alone.
+ */
+function limitedAccess(to: LimitedTo, served: readonly string[]): { [key: string]: Json } {
+  const types = (manifest as { types: { key: string; kind: string; route?: { tree?: boolean } | null }[] }).types.filter((t) => t.kind !== "component");
+  const everything = ["content.read", ...everyRight];
+  const row = (type: (typeof types)[number], site: string | null): Json => {
+    const whole = typeof to !== "string" && ("type" in to ? to.type === type.key : to.site === site);
+    const under = typeof to === "string" && site === "main" && type.kind === "page" ? [to] : [];
+    return {
+      type: type.key,
+      permissions: whole ? everything : [],
+      publishDirectly: true,
+      publishApproval: null,
+      readOnlyFields: [],
+      limited: typeof to === "string" ? [{ permissions: everything, subtree: to, locales: null, ownOnly: false }] : [],
+      create: { anywhere: whole, under },
+    };
+  };
+  const reads = typeof to !== "string" && "site" in to ? [to.site] : served;
   return accessOf({
     operations,
     approve: false,
-    permissions: ["content.read", ...everyRight],
-    sites: [
-      {
-        site: "main",
-        types: pageTypes.map((type) => ({
-          type,
-          permissions: ["content.read"],
-          publishDirectly: true,
-          publishApproval: null,
-          readOnlyFields: [],
-          limited: [{ permissions: everyRight, subtree, locales: null, ownOnly: false }],
-        })),
-      },
-    ],
+    permissions: everything,
+    sites: reads.map((site) => ({ site, types: types.map((type) => row(type, site)) })),
+    unsited: types.filter((t) => unsitedTypes.includes(t.key)).map((type) => row(type, null)),
   });
 }
 
@@ -439,7 +449,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     if (path === `${BASE}/access`)
       return ok(
         options.limitedTo
-          ? limitedAccess(options.limitedTo)
+          ? limitedAccess(options.limitedTo, options.twoSites ? ["main", "events"] : ["main"])
           : accessOf({
               operations: options.previews ? [...operations, "preview.createToken"] : operations,
               approve: options.approve ?? true,
@@ -504,8 +514,13 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       const limitedTo = options.limitedTo;
       if (limitedTo === undefined) return ok({ site: "main", changeset: layer, items, next: null });
       // The core's per-page rights: everything at and under the grant's page, nothing elsewhere.
-      const under = (n: Json) => { const o = n as { id: string; parent: string | null }; return o.id === limitedTo || o.parent === limitedTo; };
-      const rights = (n: Json) => (under(n) ? { variant: everyRight, invariant: everyRight } : { variant: [], invariant: [] });
+      // A copy goes beside its original, so not of the grant's own page.
+      const rights = (n: Json) => {
+        const { id: page, type, parent } = n as { id: string; type: string; parent: string | null };
+        const below = typeof limitedTo === "string" ? parent === limitedTo : "type" in limitedTo ? limitedTo.type === type : limitedTo.site === "main";
+        const all = below || page === limitedTo;
+        return { variant: all ? everyRight : [], invariant: all ? everyRight : [], duplicate: below };
+      };
       return ok({ site: "main", changeset: layer, items: items.map((n) => ({ ...(n as { [key: string]: Json }), rights: rights(n) })), next: null });
     }
     if (path.startsWith(`${BASE}/changesets/`) && call.method === "GET") {
@@ -534,6 +549,16 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
         return ok({ items: recent(layer).filter((e) => status === null || (e as { status: string }).status === status), next: null });
       }
       const types = q.getAll("type");
+      // The pages under others, themselves too.
+      const within = (q.get("within") ?? "").split(",").filter((id) => id !== "");
+      if (within.length > 0)
+        return ok({
+          items: within.flatMap((id) => [...[treePage(id, layer)].filter((n) => n !== null), ...treeLevel(id, layer)]).filter((n) => {
+            const page = n as { type: string; title: string | null };
+            return q.getAll("type").flatMap((t) => t.split(",")).includes(page.type) && hasWords(page.title, q.get("q") ?? "");
+          }),
+          next: null,
+        });
       if (types.includes("menu"))
         return ok({
           items: [
@@ -814,7 +839,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
 const by = (who: { kind: string; id: string; client: string | null; name: string }): Json => ({ kind: who.kind, id: who.id, client: who.client, name: who.name });
 
 /** A changeset's review state; `requested` by Nora (or the owner) with a comment. */
-function reviewOf(id: string, state: string, owner: Json, options: { approved?: boolean; stale?: boolean; rejected?: boolean; approve?: boolean } = {}): { [key: string]: Json } {
+function reviewOf(id: string, state: string, owner: Json, options: { approved?: boolean; stale?: boolean; rejected?: boolean; approve?: boolean; unreadable?: boolean } = {}): { [key: string]: Json } {
   const requested = state === "in_review" || state === "approved" || state === "scheduled" || options.rejected;
   const requester = owner as { kind: string; id: string; client: string | null; name: string };
   const history: Json[] = [];
@@ -829,7 +854,7 @@ function reviewOf(id: string, state: string, owner: Json, options: { approved?: 
     approvalStale: options.stale ?? false,
     approvalPath: `/admin/changesets/${id}`,
     history,
-    ...(state === "open" || state === "in_review" ? { approvers: { ...approvers, you: options.approve ?? true } } : {}),
+    ...(state === "open" || state === "in_review" ? { approvers: { ...approvers, you: (options.approve ?? true) && !options.unreadable } } : {}),
     authors: [{ ...(owner as { [key: string]: Json }), agent: requester.client !== null, firstAt: ago(60 * 24) }, ...(id === changesets.newsletter ? [{ ...people.kari, agent: false, firstAt: ago(60 * 5) }] : [])],
   };
 }
@@ -885,6 +910,8 @@ export interface ChangesetOptions {
   needsApproval?: boolean;
   /** Whether the person may approve (default: they may). */
   approve?: boolean;
+  /** Board members is on a site the person doesn't read: the core says that it is changed, and nothing of it. */
+  unreadable?: boolean;
   /** Its text changes hold lines of code far wider than a phone, and publishing lists this many entries. */
   long?: number;
 }
@@ -893,7 +920,7 @@ export interface ChangesetOptions {
 export function changesetView(id: string, options: ChangesetOptions = {}): { [key: string]: Json } {
   const record = changesetRecords[id] ?? withEditor[id] ?? changesetRecords[changesets.newsletter]!;
   const state = options.state ?? (record["state"] as string);
-  const entries = changesetEntries(id);
+  const entries = changesetEntries(id).map((e) => ((e as { id: string }).id === ids.board && options.unreadable ? { ...withheld, id: ids.board, type: "landingPage" } : e));
   return {
     ...record,
     state,
@@ -915,6 +942,9 @@ const longCode = {
   before: doc(para(txt("Add the talk to your own calendar:")), codeBlock(longLine(2026)), para(txt("Or ask at the desk.")), codeBlock(longLine(2025))),
   after: doc(para(txt("Add the talk to your own calendar:")), codeBlock(longLine(2027)), para(txt("Or ask at the desk.")), codeBlock(longLine(2025))),
 };
+
+/** An entry of a site the person doesn't read, but for its id and type. */
+const withheld = { title: null, created: false, parts: [], changes: [], unreadable: true };
 
 /** What publishing a changeset changes, by entry and locale (changesets.diff). */
 export function changesetDiff(id: string, options: ChangesetOptions = {}): Json {
@@ -965,6 +995,7 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
             visibility: { before: ["members"], after: ["public"], widens: true, pages: [{ entry: ids.board, before: [["members"]], after: [], widens: true }], count: 3 },
           },
         ];
+  if (options.unreadable) items = items.map((e) => ((e as { entry: string }).entry === ids.board ? { ...withheld, entry: ids.board, type: "landingPage" } : e));
   if (options.endTimes) {
     items = items.map((e) =>
       (e as { entry: string }).entry === ids.gardenTalk

@@ -266,6 +266,38 @@ public static class ChangesetReviews
         return shown;
     }
 
+    /// <summary>
+    /// Those of <paramref name="rows"/> an approval by the actor wouldn't count for, by the gate's own rule (<see cref="ApprovalCoverage"/>): they
+    /// don't wait for the actor. The sites are read at once, and the entries of those left are placed at once, only for an actor with
+    /// limits. One whose entries can't be placed isn't among them: what stops it is for a reviewer to see.
+    /// </summary>
+    internal static async ValueTask<IReadOnlySet<Guid>> NotCoveredAsync(OperationContext ctx, IReadOnlyList<ChangesetRow> rows, CancellationToken ct)
+    {
+        var not = new HashSet<Guid>();
+        if (rows.Count == 0 || !ctx.Actor.Limited)
+        {
+            return not;
+        }
+        var sites = (await ctx.Content.GetChangesetSitesAsync([.. rows.Select(r => r.Id)], ct).ConfigureAwait(false)).ToLookup(s => s.Changeset, s => s.Site);
+        not.UnionWith(rows.Where(r => !ChangesetAccess.ReadsAllSites(ctx.Actor, sites[r.Id])).Select(r => r.Id));
+        var read = rows.Where(r => !not.Contains(r.Id)).ToList();
+        var places = new ApprovalPlaces(ctx, read);
+        foreach (var row in read)
+        {
+            try
+            {
+                if (!await new ApprovalCoverage(ctx, row, places: places, sites: [.. sites[row.Id]]).CoversAsync(ctx.Actor, ct).ConfigureAwait(false))
+                {
+                    not.Add(row.Id);
+                }
+            }
+            catch (ProblemException ex) when (!Fail.IsBusy(ex))
+            {
+            }
+        }
+        return not;
+    }
+
     /// <summary>Whether any approval after the last rejection or drop was not voided (one that can count for some hash).</summary>
     private static bool HasUnvoidedApproval(IReadOnlyList<ChangesetReviewRow> reviews) =>
         reviews.Skip(Since(reviews)).Any(r => r.Kind == Approved && r.VoidedAt is null);

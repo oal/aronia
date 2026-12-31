@@ -84,7 +84,7 @@ describe("the site switcher and what follows it", () => {
   it("starts on the one site a person reads, with labels in Norwegian", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true, oneSiteAccess: true }));
     renderAt("/admin/changesets", fake, { browserLanguages: ["nb-NO"] });
-    await screen.findByText("Forespørsler som berører Biblioteket, sortert etter sist oppdatert. Bytt til Alle nettsteder for å se alle.");
+    await screen.findByText("Forespørsler som berører Biblioteket, sortert etter sist oppdatert.");
     expect(((await screen.findAllByTestId("site-switcher"))[0])?.textContent).toContain("Biblioteket");
     await waitFor(() => expect(listCalls(fake.calls).some((c) => url(c).searchParams.get("site") === "main")).toBe(true));
   });

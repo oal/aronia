@@ -420,7 +420,7 @@ internal sealed partial class PostgresContentStore
         }
         if (query.Under is { } under)
         {
-            parameters.Add(Sql.Uuid(under.Parent));
+            parameters.Add(Sql.UuidArray(under.Pages));
             parameters.Add(Sql.Text(under.Site));
         }
         if (query.Words is { } words)
@@ -432,7 +432,7 @@ internal sealed partial class PostgresContentStore
     }
 
     /// <summary>
-    /// The pages right under <see cref="EntryFindQuery.Under"/> in the layer, each once: GetTreeChildrenAsync's ranges, with a changeset's
+    /// The pages <see cref="EntryFindQuery.Under"/> asks for in the layer, each once: GetTreeChildrenAsync's ranges, with a changeset's
     /// creates and moves where they put them (a move over a create), as sites.tree reads both. Empty without a parent asked for.
     /// </summary>
     private static string UnderCte(EntryFindQuery query)
@@ -443,9 +443,16 @@ internal sealed partial class PostgresContentStore
         }
         // After FindParameters' own (the title sort has one more).
         var first = query.Sort == EntrySorts.Title ? 27 : 26;
-        var (parent, site) = ($"${first}::uuid", $"${first + 1}");
+        var (pages, site) = ($"${first}::uuid[]", $"${first + 1}");
         var here = query.Changeset is not null;
         string Elsewhere(string id) => here ? $" AND {id} NOT IN (SELECT m.entry_id FROM placed m)" : "";
+        string Children(string parent) => $"""
+            SELECT p.entry_id FROM placements p WHERE p.site_id = {site} AND p.parent_id = {parent}{Elsewhere("p.entry_id")}
+            UNION ALL
+            SELECT k.entry_id FROM entry_find_keys k
+            WHERE k.site_id = {site} AND k.tree_parent = {parent} AND k.lifecycle = 'active'{Elsewhere("k.entry_id")}
+            {(here ? $"UNION ALL SELECT m.entry_id FROM placed m WHERE m.parent = {parent}::text" : "")}
+            """;
         return (here
             ? """
               placed AS MATERIALIZED (
@@ -455,11 +462,14 @@ internal sealed partial class PostgresContentStore
               """
             : "") + $"""
             under AS MATERIALIZED (
-                SELECT p.entry_id FROM placements p WHERE p.site_id = {site} AND p.parent_id = {parent}{Elsewhere("p.entry_id")}
-                UNION ALL
-                SELECT k.entry_id FROM entry_find_keys k
-                WHERE k.site_id = {site} AND k.tree_parent = {parent} AND k.lifecycle = 'active'{Elsewhere("k.entry_id")}
-                {(here ? $"UNION ALL SELECT m.entry_id FROM placed m WHERE m.parent = {parent}::text" : "")}
+                {(query.Under.Value.Deep ? $"""
+                WITH RECURSIVE down(entry_id) AS (
+                    SELECT unnest({pages})
+                    UNION
+                    SELECT child.entry_id FROM down CROSS JOIN LATERAL ({Children("down.entry_id")}) child
+                )
+                SELECT d.entry_id FROM down d
+                """ : $"SELECT child.entry_id FROM unnest({pages}) AS up(entry_id) CROSS JOIN LATERAL ({Children("up.entry_id")}) child")}
             ),
             """;
     }

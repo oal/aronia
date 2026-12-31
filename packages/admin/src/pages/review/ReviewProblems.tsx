@@ -60,9 +60,13 @@ export function ReviewProblems({ changeset, rows, conflicts, result, error, pend
           <ul className="problem-list">
             {inConflict.map(({ row, count, search }) => (
               <li key={row.id}>
-                <Link to="/entries/$id" params={{ id: row.id }} search={search} className="text-link" data-testid="problem-conflict">
-                  {row.name}
-                </Link>
+                {row.unreadable ? (
+                  row.name
+                ) : (
+                  <Link to="/entries/$id" params={{ id: row.id }} search={search} className="text-link" data-testid="problem-conflict">
+                    {row.name}
+                  </Link>
+                )}
                 {count > 1 ? ` (${count})` : null}
               </li>
             ))}

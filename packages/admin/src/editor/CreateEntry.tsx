@@ -9,6 +9,7 @@ import { useContext, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Label, Radio, RadioGroup } from "react-aria-components";
 import type { JsonValue } from "@aronia-cms/client";
 import { mayRun, useAccess, useApp, useSite } from "../app.js";
+import { describeAdding } from "../api.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, Notice, SelectField, TextInputField } from "../components/ui.js";
 import { useNewLayer, type NewLayer } from "../components/WorkingIn.js";
@@ -16,6 +17,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { creationTarget, type CreationPlace, type CreationSite, type ReferenceScope } from "../model/create.js";
 import { fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
 import { changesetTitle } from "../model/review.js";
+import { createPlace, mayCreate as mayCreateIn } from "../model/rights.js";
 import { siteLabelOf } from "../model/site.js";
 import { isValidSlug, slugify } from "../model/slug.js";
 import { noteCreated } from "./created.js";
@@ -55,6 +57,8 @@ export interface SuggestedParent {
   id: string;
   type: string;
   label: string;
+  /** The pages above it. */
+  above: readonly string[];
 }
 
 /**
@@ -77,7 +81,7 @@ export function creatableTypes(
   return keys.flatMap((key) => {
     const type = model.types.get(key);
     if (!type) return [];
-    return creationTarget({ type, place, sites, sitesLoaded }).offered ? [type] : [];
+    return creationTarget({ type, place, sites, sitesLoaded, may: (of, at) => mayCreateIn(access, at, of) }).offered ? [type] : [];
   });
 }
 
@@ -89,6 +93,9 @@ interface ParentChoice {
 
 /** How long typing pauses before the parent search asks. */
 const SEARCH_DELAY_MS = 250;
+/** How many pages `entries.find` looks under, and how many of a person's own sections come first in the list. */
+const WITHIN_LIMIT = 50;
+const OWN_FIRST = 5;
 
 function useDebounced(value: string, ms: number): string {
   const [debounced, setDebounced] = useState(value);
@@ -102,11 +109,13 @@ function useDebounced(value: string, ms: number): string {
 /**
  * The parent of a new tree page: a search over the pages of the types the manifest's tree rules allow, in the form's
  * site and layer (`entries.search` with a query, else the latest edited through `entries.find`), and "No parent" when
- * the type may sit at the site's root. The core checks the rules again when the entry is made.
+ * the type may sit at the site's root. A person who may make pages only `under` some is shown those first, then what is under
+ * them, and no root. The core checks the rules again when the entry is made.
  */
 function ParentPicker({
   parentTypes,
   rootAllowed,
+  under,
   value,
   onChange,
   disabled,
@@ -114,6 +123,8 @@ function ParentPicker({
 }: {
   parentTypes: readonly string[];
   rootAllowed: boolean;
+  /** The pages this person may make new ones under, at any depth; null: anywhere. */
+  under: readonly string[] | null;
   value: ParentChoice | null;
   onChange: (choice: ParentChoice) => void;
   disabled: boolean;
@@ -129,12 +140,22 @@ function ParentPicker({
   const searchId = useId();
   const layer = form.changeset ? { changeset: form.changeset } : {};
   const results = useQuery({
-    queryKey: ["create-parents", parentTypes, site, form.changeset, q],
+    queryKey: ["create-parents", parentTypes, site, form.changeset, q, under],
     enabled: parentTypes.length > 0,
     queryFn: async (): Promise<ParentChoice[]> => {
+      const choice = (id: string, type: string, title: string | null): ParentChoice => ({ id, label: `${title ?? t("entry.untitled")} · ${typeLabel(model, type)}` });
+      if (under !== null) {
+        const [own, below] = await Promise.all([
+          // One that is gone in this layer isn't offered.
+          q.length > 0 ? [] : Promise.all(under.slice(0, OWN_FIRST).map((id) => api.call("entries.get", { entry: id, ...layer }).catch(() => null))),
+          api.call("entries.find", { type: [...parentTypes], within: under.slice(0, WITHIN_LIMIT), ...layer, limit: 20, ...(q.length > 0 ? { q } : { sort: "-updatedAt" }) }),
+        ]);
+        const first = own.flatMap((e) => (e !== null && parentTypes.includes(e.type) ? [choice(e.id, e.type, e.sys.title ?? null)] : []));
+        return [...first, ...below.items.filter((p) => !first.some((f) => f.id === p.id)).map((p) => choice(p.id, p.type, p.title))];
+      }
       const scope = { type: [...parentTypes], ...(site ? { site } : {}), ...layer, limit: 20 };
       const found = q.length > 0 ? (await api.call("entries.search", { q, ...scope })).items.map((i) => i.entry) : (await api.call("entries.find", { ...scope, sort: "-updatedAt" })).items;
-      return found.map((p) => ({ id: p.id, label: `${p.title ?? t("entry.untitled")} · ${typeLabel(model, p.type)}` }));
+      return found.map((p) => choice(p.id, p.type, p.title));
     },
   });
   // The first page of the plain list is chosen until the person picks: searching doesn't change the choice.
@@ -233,6 +254,7 @@ export function CreateStep({
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
+  const access = useAccess();
   const form = useCreateScope(scope);
   const { sites, ready } = useSite();
   const model = form.model;
@@ -271,7 +293,7 @@ export function CreateStep({
       : { from: "reference", site: form.site, locale: form.locale, required: reference?.required ?? false };
   // Where the entry goes and in which locale: creationTarget decides for every way in (a type list, the palette, or a
   // reference field on an entry); the core is still the judge.
-  const target = type ? creationTarget({ type, place, sites, sitesLoaded: ready, pickedSite }) : null;
+  const target = type ? creationTarget({ type, place, sites, sitesLoaded: ready, pickedSite, may: (of, at) => mayCreateIn(access.data, at, of) }) : null;
   const entrySite = target?.offered ? target.site : null;
   const locale = target?.offered ? target.locale : null;
   const titleDef = type?.titleField ? type.fields.find((f) => f.key === type.titleField && f.kind === "text") : undefined;
@@ -279,7 +301,9 @@ export function CreateStep({
   const slugValue = slug ?? slugify(title);
   const slugInvalid = slugValue.length > 0 && !isValidSlug(slugValue);
   const parentTypes = useMemo(() => (type ? parentTypesFor(model, type) : []), [model, type]);
-  const rootAllowed = type ? type.tree && type.parentTypes === null : false;
+  const where = type ? createPlace(access.data, entrySite, type) : null;
+  const only = where === null || where.anywhere ? null : where.under;
+  const rootAllowed = type ? type.tree && type.parentTypes === null && only === null : false;
   useEffect(() => {
     setPickedSite(null);
     setError(null);
@@ -287,7 +311,7 @@ export function CreateStep({
   useEffect(() => {
     if (pickedSite !== null && target && !target.possibleSites.includes(pickedSite)) setPickedSite(null);
   }, [pickedSite, target]);
-  const begin = suggested && parentTypes.includes(suggested.type) && (scope === undefined || entrySite === scope.site) ? { id: suggested.id, label: `${suggested.label} · ${typeLabel(model, suggested.type)}` } : null;
+  const begin = suggested && parentTypes.includes(suggested.type) && (only === null || [suggested.id, ...suggested.above].some((id) => only.includes(id))) && (scope === undefined || entrySite === scope.site) ? { id: suggested.id, label: `${suggested.label} · ${typeLabel(model, suggested.type)}` } : null;
   const beginWith = useRef(begin);
   beginWith.current = begin;
   useEffect(() => {
@@ -372,7 +396,7 @@ export function CreateStep({
             {t("picker.create.under", { parent: fixed.label })}
           </p>
         ) : type.tree ? (
-          <ParentPicker parentTypes={parentTypes} rootAllowed={rootAllowed} value={parent} onChange={setParent} disabled={locked} scope={{ ...form, site: entrySite }} />
+          <ParentPicker parentTypes={parentTypes} rootAllowed={rootAllowed} under={only} value={parent} onChange={setParent} disabled={locked} scope={{ ...form, site: entrySite }} />
         ) : null}
       </fieldset>
       {joins !== null ? (
@@ -383,7 +407,7 @@ export function CreateStep({
         <p className="muted">{(into === null ? form.changeset : into.changeset) ? t("picker.create.whereChangeset") : t("picker.create.whereShared")}</p>
       )}
       {locked ? <p className="muted">{t("picker.create.made")}</p> : null}
-      {error ? <ProblemNotice error={error} /> : null}
+      {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}
       <div className="dialog-actions">
         {locked ? null : <Button onPress={onBack}>{t("picker.create.back")}</Button>}
         <Button type="submit" variant="primary" isDisabled={busy || (!locked && (needsParent || slugInvalid))}>

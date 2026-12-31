@@ -32,7 +32,10 @@ export interface ReviewPanelProps {
   /** What changed since the last review, over the entries. */
   since: ReactNode;
   history: ReactNode;
+  /** The entries to tick: all but those this person can't read. */
   count: number;
+  /** It has no entries at all. */
+  empty: boolean;
   ticked: number;
   wording: TickWording;
   onNext: () => void;
@@ -42,7 +45,7 @@ export interface ReviewPanelProps {
   onShowWording: (shows: boolean) => void;
 }
 
-export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, since, history, count, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
+export function ReviewPanel({ ref, view, published, contentHash, notes, progress, problems, entries, since, history, count, empty, ticked, wording, onNext, onAdd, showsWording, onShowWording }: ReviewPanelProps) {
   const i18n = useI18n();
   const adminClient = useAdminClient();
   const { t } = i18n;
@@ -116,7 +119,7 @@ export function ReviewPanel({ ref, view, published, contentHash, notes, progress
             {t("review.progress", progress)}
           </p>
         ) : null}
-        {count === 0 ? <p className="review-note">{t(view.state === "published" ? "compare.published.listEmpty" : "csEntries.empty")}</p> : entries}
+        {empty ? <p className="review-note">{t(view.state === "published" ? "compare.published.listEmpty" : "csEntries.empty")}</p> : entries}
         {onAdd ? (
           <Button size="sm" variant="quiet" icon="plus" className="review-add" onPress={onAdd} data-testid="review-add-entry">
             {t("csEntries.add")}

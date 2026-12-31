@@ -10,9 +10,9 @@ using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
-[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, the page they are right under (parent), words (q: all of them in the title, in any order and as parts of words, or in the searchable text as the search tool finds them; drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); with select, each summary also carries its fields as get_entry returns them. Page with cursor = next.")]
+[McpTool("find_entries", Assistant = true, Title = "Find entries", Description = "Find entries by type, site, the page they are right under (parent) or anywhere under (within), words (q: all of them in the title, in any order and as parts of words, or in the searchable text as the search tool finds them; drafts included), status (draft, published, changed, scheduled, deleted), locale, who last edited them (editedBy: me) or an asset's media type; newest first, or sorted by title or last edit. Returns summaries (id, title, status per locale, URL, last edit); with select, each summary also carries its fields as get_entry returns them. Page with cursor = next.")]
 [Operation("entries.find", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.")]
+    Summary = "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, the pages they are anywhere under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.")]
 [HttpEndpoint("GET", "entries")]
 [OperationExample("Articles with spring in their title or searchable text", """{ "type": ["article"], "q": "spring" }""")]
 [OperationExample("Everything in a site, 50 at a time", """{ "site": "main", "limit": 50 }""")]
@@ -20,6 +20,7 @@ namespace Aronia.Operations.Entries;
 [OperationExample("What I edited, most recent first", """{ "editedBy": "me", "sort": "-updatedAt" }""")]
 [OperationExample("Published pages with unpublished changes in Norwegian, by title", """{ "status": "changed", "locale": "nb", "sort": "title" }""")]
 [OperationExample("Pages under a page, by title", """{ "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "sort": "title" }""")]
+[OperationExample("A page and everything under it", """{ "within": ["0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"] }""")]
 [OperationExample("Images", """{ "mediaType": "image/*" }""")]
 [OperationExample("Articles with their heading and summary", """{ "type": ["article"], "select": "heading,summary" }""")]
 [OperationReasons(UsageReason.UnknownType, NotFoundReason.Site, NotFoundReason.Entry, NotFoundReason.Changeset, UsageReason.BadInput, UsageReason.BadSelect)]
@@ -40,6 +41,16 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
     /// them: published or not. Deleted pages have no place, so it can't be asked for with them.
     /// </summary>
     public Guid? Parent { get; init; }
+
+    /// <summary>
+    /// Only these pages of one site's tree (their ids) and every page under them, however deep, where the layer has them. Not with
+    /// <see cref="Parent"/> or deleted entries. <c>access.mine</c> names the pages an actor may make new ones under.
+    /// </summary>
+    [MaxItems(MaxWithin)]
+    public IReadOnlyList<Guid>? Within { get; init; }
+
+    /// <summary>The most pages <see cref="Within"/> takes.</summary>
+    internal const int MaxWithin = 50;
 
     /// <summary>
     /// Words to find: an entry matches when one of its titles (in any locale, published or drafted) has them all, in any order, in any
@@ -124,6 +135,14 @@ public sealed record FindEntries : IOperation<EntryList>, IValidatableOperation
         if (Parent is not null && (Deleted || Status == EntryFindStatuses.Deleted))
         {
             yield return new ProblemError("/parent", "badInput", "deleted pages have no place in the tree; leave out 'parent' or 'deleted'");
+        }
+        if (Within is not null && (Parent is not null || Deleted || Status == EntryFindStatuses.Deleted))
+        {
+            yield return new ProblemError("/within", "badInput", "pass 'within' without 'parent', and not for deleted entries, which have no place in the tree");
+        }
+        if (Within is { Count: 0 })
+        {
+            yield return new ProblemError("/within", "badInput", "name at least one page, or leave out 'within'");
         }
         if (Sort is not null && !EntrySorts.All.Contains(Sort.TrimStart('-')))
         {
@@ -287,15 +306,22 @@ internal sealed class FindEntriesHandler : IOperationHandler<FindEntries, EntryL
         {
             await ChangesetRules.GetAsync(ctx, changeset, ct).ConfigureAwait(false);
         }
-        (string Site, Guid Parent)? under = null;
-        if (op.Parent is { } parentId)
+        (string Site, IReadOnlyList<Guid> Pages, bool Deep)? under = null;
+        if ((op.Parent is { } parentId ? [parentId] : op.Within) is { } pages)
         {
-            var parent = await EntryLoader.LoadAsync(ctx, new EntryRef(parentId), lockEntry: false, ct, layer: op.Changeset).ConfigureAwait(false);
-            if (parent.Entry.SiteId is not { } parentSite || !parent.Type.IsTreePage)
+            var sites = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var id in pages.Distinct())
             {
-                throw Fail.NotFound(NotFoundReason.Entry, $"The entry '{parentId}' isn't a page in a site's tree.");
+                var above = await EntryLoader.LoadAsync(ctx, new EntryRef(id), lockEntry: false, ct, layer: op.Changeset).ConfigureAwait(false);
+                sites.Add(above.Type.IsTreePage && above.Entry.SiteId is { } of ? of
+                    : throw Fail.NotFound(NotFoundReason.Entry, $"The entry '{id}' isn't a page in a site's tree."));
             }
-            under = (parentSite, parentId);
+            if (sites.Count > 1)
+            {
+                throw Fail.Usage(UsageReason.BadInput, "The pages in 'within' are in more than one site.", "Find under the pages of one site at a time.",
+                    [new ProblemError("/within", "badInput", "pages of more than one site")]);
+            }
+            under = (sites.First(), pages, op.Parent is null);
         }
         var sort = op.Sort?.TrimStart('-') ?? EntrySorts.CreatedAt;
         var descending = op.Sort is null || op.Sort.StartsWith('-');

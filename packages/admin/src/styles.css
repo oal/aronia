@@ -7514,6 +7514,14 @@ img.ProseMirror-separator {
   min-height: 36px;
   align-items: center;
 }
+/* In the tick's place, for an entry the person can't read. */
+.review-entry-hidden {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  min-height: 36px;
+  color: var(--text-3);
+}
 .review-entry-pick {
   display: grid;
   gap: 2px;

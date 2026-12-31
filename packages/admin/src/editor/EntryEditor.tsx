@@ -81,7 +81,7 @@ import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released 
 import { useReleasedToast } from "./publish/released.js";
 import { refreshAfterChange } from "../components/refresh.js";
 import { Toast } from "../components/Toast.js";
-import { rightsFor, writes } from "../model/rights.js";
+import { mayDuplicate, rightsFor, writes } from "../model/rights.js";
 import { RequestReviewDialog } from "../pages/changeset/ChangesetActions.js";
 import { isTransient, neverPublished, noEntry, whereIs, type Layer } from "../model/onlyIn.js";
 import { changesEntry, changesetTitle, takesEntry } from "../model/review.js";
@@ -1170,7 +1170,7 @@ function Editor({
     ...(mayHistory ? [{ id: "history", label: t("history.open"), icon: "history" as const }] : []),
     { id: "check", label: t("problems.check"), icon: "alert", disabled: check.state === "running" },
     ...(mayRun(access.data, "drafts.checkpoint") ? [{ id: "checkpoint", label: t("editor.saveVersion"), icon: "history" as const, disabled: readOnly }] : []),
-    ...(mayRun(access.data, "entries.duplicate") ? [{ id: "duplicate", label: t("content.action.duplicate"), icon: "copy" as const }] : []),
+    ...(mayRun(access.data, "entries.duplicate") && !type.singleton && mayDuplicate(rights) ? [{ id: "duplicate", label: t("content.action.duplicate"), icon: "copy" as const }] : []),
     ...(mayRun(access.data, "entries.unpublish") && mayPublishHere && sys.publishedAt ? [{ id: "unpublish", label: t("content.action.unpublish"), icon: "close" as const, apart: true }] : []),
     ...(canDiscard ? [{ id: "discard", label: t("discard.open"), icon: "trash" as const, danger: true, apart: true }] : []),
     ...(mayRun(access.data, "entries.delete") && rights.invariant.includes("content.delete") ? [{ id: "delete", label: t("content.action.delete"), icon: "trash" as const, danger: true, apart: true }] : []),
@@ -1574,6 +1574,7 @@ function Editor({
         title={title}
         changeset={target.changeset}
         page={type.hasRoute}
+        shared={sys.site === null}
         onClose={() => setEntryAction(null)}
         onDone={(action, result, into) => {
           announce(t("content.action.done", { title }));

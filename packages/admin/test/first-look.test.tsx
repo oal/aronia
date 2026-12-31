@@ -3,8 +3,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { readLastSite } from "../src/model/site.js";
-import { changesets, compareHost, editorHost, ids, libraryHost } from "../testing/fixtures.js";
-import { axeViolations, fakeHost, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
+import { changesets, compareHost, editorHost, ids, libraryHost, type LimitedTo } from "../testing/fixtures.js";
+import { axeViolations, fakeHost, problem, renderAt, sizeWindow, type Call, type Handler, type Json } from "./harness.js";
 
 beforeEach(() => sizeWindow());
 afterEach(() => {
@@ -67,6 +67,55 @@ describe("New content", () => {
     await switcher();
     await screen.findByText("April programme");
     expect(screen.queryByTestId("new-page")).toBeNull();
+  });
+
+  it("lists and suggests only pages in the person's own section, their section first", async () => {
+    const fake = fakeHost(libraryHost({ limitedTo: ids.news }));
+    // On a page outside it.
+    renderAt("/admin/content", fake);
+    fireEvent.click(await screen.findByTestId("new-page"));
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    // An article, an author or a file has no place in a section.
+    expect(within(dialog).queryByRole("radio", { name: "Article" })).toBeNull();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "News story" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
+    const under = await within(dialog).findByRole("radiogroup", { name: "Place under" });
+    await waitFor(() => expect(within(under).getAllByRole("radio").map((r) => [r.closest("label")?.textContent, (r as HTMLInputElement).checked])).toEqual([["News · News list", true]]));
+    expect(within(dialog).queryByRole("radio", { name: "No parent" })).toBeNull();
+    const asked = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries`).map((c) => new URL(c.path, "https://cms.example.com").searchParams).filter((q) => q.has("within"));
+    expect(asked.map((q) => q.get("within"))).toEqual([ids.news]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("offers what a person's one type or one site lets them make, and nothing else", async () => {
+    const offers = async (path: string, limitedTo: LimitedTo) => {
+      cleanup();
+      sessionStorage.clear();
+      localStorage.clear();
+      renderAt(path, fakeHost(libraryHost({ limitedTo })));
+      await screen.findByTestId("type-list");
+      await screen.findByTestId("new-page");
+      return within(screen.getByTestId("bar")).queryByRole("button", { name: /^New / })?.textContent ?? null;
+    };
+    expect(await offers("/admin/content/types/article", { type: "article" })).toContain("New article");
+    expect(await offers("/admin/content/types/author", { type: "article" })).toBeNull();
+    // A type all sites share isn't one site's to make.
+    expect(await offers("/admin/content/types/author", { site: "main" })).toBeNull();
+    expect(await offers("/admin/content/types/newsStory", { site: "main" })).toContain("New news story");
+    // Under the section, for the author of one.
+    expect(await offers("/admin/content/types/newsStory", ids.news)).toContain("New news story");
+    expect(await offers("/admin/content/types/article", ids.news)).toBeNull();
+  });
+
+  it("says in plain words that the person's role doesn't reach there, when it is refused all the same", async () => {
+    const library = libraryHost();
+    const refused: Handler = (call) => (pathOf(call) === `${BASE}/entries` && call.method === "POST" ? problem(403, "refused", "missingPermission", "Ola doesn't hold content.write for author there.", "Don't try to reach the same result through another operation.") : library(call));
+    renderAt("/admin/content/types/author", fakeHost(refused));
+    fireEvent.click(await within(await screen.findByTestId("bar")).findByRole("button", { name: "New author" }));
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    const alert = await within(dialog).findByRole("alert");
+    expect(alert.textContent).toBe("Nothing was addedYour role doesn't let you add this here.Choose another place, or ask an administrator.");
   });
 
   it("goes to the opened page's site, and a new tab begins there", async () => {

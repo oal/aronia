@@ -250,6 +250,15 @@ export function describeProblem(error: unknown, i18n: Pick<I18n, "t">): ProblemV
   return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null, pages: [] };
 }
 
+/**
+ * A failure to make a new entry or a copy: where the person's role doesn't reach that place, in the page's words alone (the
+ * core's name the permission, and speak to an agent).
+ */
+export function describeAdding(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
+  const view = describeProblem(error, i18n);
+  return view.reason !== "missingPermission" ? view : { ...view, title: i18n.t("refused.add.title"), message: i18n.t("refused.add.text"), hint: i18n.t("refused.add.hint") };
+}
+
 /** An address of the CMS's, or the site's own (the core's `addressReserved`), in the page's words: what is there, and what to do. */
 export function explainReserved(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
   const path = facts?.["path"];

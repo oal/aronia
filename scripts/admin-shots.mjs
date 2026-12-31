@@ -6193,10 +6193,10 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
     await rowOf(other.id).waitFor({ timeout: 15_000 });
     if ((await rowOf(other.id).getByTestId("tree-readonly").count()) !== 1) fail(`${other.title}, outside Liv's section, isn't marked read-only`);
   }
-  // A read-only page's menu offers no move, new child page, unpublish or delete.
+  // A read-only page's menu offers no move, new child page, copy, unpublish or delete.
   await rowOf(home.id).getByRole("button", { name: /^Actions for / }).click();
   const homeMenu = (await l.page.getByRole("menuitem").allInnerTexts()).map((s) => s.trim());
-  if (homeMenu.some((m) => /^(Move|New child page|Unpublish|Delete|Cut)/.test(m))) fail(`the front page's menu offers changes outside Liv's section: ${homeMenu.join(", ")}`);
+  if (homeMenu.some((m) => /^(Move|New child page|Duplicate|Unpublish|Delete|Cut)/.test(m))) fail(`the front page's menu offers changes outside Liv's section: ${homeMenu.join(", ")}`);
   await l.page.keyboard.press("Escape");
   await rowOf(section.id).getByRole("button", { name: /^Actions for / }).click();
   const sectionMenu = (await l.page.getByRole("menuitem").allInnerTexts()).map((s) => s.trim());
@@ -6205,6 +6205,28 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await check(l.page, l.errors, "The tree for a limited author", { strict: true });
   await shoot(l.page, "tree-limited-en-light-desktop", { fullPage: true });
   ok("the tree: the reason once, the pages outside Liv's section read-only (no handle, no changes in their menus), her section hers");
+
+  // New puts a page under her own section, and nowhere else.
+  await l.page.goto(`${host}/admin/entries/${home.id}`);
+  await formReady(l.page);
+  await l.page.getByTestId("new-page").click();
+  const making = l.page.getByTestId("new-entry-dialog");
+  await making.getByRole("radio").first().waitFor({ timeout: 15_000 });
+  const under = making.getByRole("radiogroup", { name: "Place under" });
+  await making.getByRole("button", { name: "Next" }).click();
+  await under.getByRole("radio").first().waitFor({ timeout: 15_000 });
+  const places = (await under.locator(".radio-label").allInnerTexts()).map((s) => s.trim());
+  if (!places[0].startsWith(section.title)) fail(`the first page to place a new one under isn't Liv's section: ${places.join(", ")}`);
+  for (const outside of [home, ...others]) if (places.some((p) => p.startsWith(`${outside.title} ·`))) fail(`${outside.title}, outside Liv's section, is offered as a place: ${places.join(", ")}`);
+  await check(l.page, l.errors, "New content for a limited author", { strict: true });
+  await shoot(l.page, "new-in-section-en-light-desktop");
+  await l.page.keyboard.press("Escape");
+  await l.page.goto(`${host}/admin/content/types/author`);
+  await l.page.getByTestId("type-list").waitFor({ timeout: 15_000 });
+  await l.page.waitForTimeout(1000);
+  if ((await l.page.getByRole("button", { name: "New author" }).count()) !== 0) fail("New author is offered to Liv, who can't make one");
+  await shoot(l.page, "authors-without-new-en-light-desktop");
+  ok(`New: Liv's own section first and nothing outside it to place a page under (${places.join(", ")}), and no New for authors`);
 
   // 3. The editor: a page outside her section read-only with the reason and no lease; her section's page editable.
   const leases = [];
@@ -6242,6 +6264,31 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await shoot(nb.page, "editor-outside-limits-en-dark-desktop");
   await nb.context.close();
   ok("the same in dark, axe and CSP clean");
+
+  // 5. As an editor of this site, she opens a request that also changes a page of the docs site, which she can't read.
+  await asDev("PUT", `users/${encodeURIComponent(email)}/roles`, { roles: [], grants: [{ role: "editor", site }] });
+  const away = (await asDev("POST", "entries", { type: "landingPage", site: "docs", locale: "en", target: "shared", fields: { slug: `shared-notice-${Date.now()}`, heading: "Notice for the docs" } })).entry.id;
+  const both = (await asDev("POST", "changesets", { title: "New opening hours on both sites" })).id;
+  for (const entry of [section.id, away]) await asDev("PATCH", `entries/${entry}`, { changeset: both, locale: "en", fields: { summary: "Open every day from ten to six." } });
+  await asDev("POST", `changesets/${both}/request-review`, {});
+  const e = await open({ storageState: livState });
+  await e.page.goto(`${host}/admin/changesets/${both}`);
+  await e.page.getByTestId("compare-entry").nth(1).waitFor({ timeout: 15_000 });
+  const hidden = e.page.locator(`[data-testid="compare-entry"][data-entry="${away}"]`);
+  await until(async () => `the page Liv can't read is said to be: ${await hidden.innerText()}`, async () => (await hidden.innerText()).includes("A page you can't see"));
+  if ((await hidden.getByRole("checkbox").count()) !== 0) fail("the page Liv can't read has a tick");
+  if ((await e.page.getByTestId("compare-approve").count()) !== 0) fail("Approve is offered to someone who can't read all of the request");
+  await until("the bar doesn't say who can approve", async () => /can approve this|Nobody can approve/.test(await e.page.getByTestId("review-says").innerText()));
+  await check(e.page, e.errors, "A request with a page she can't read", { strict: true });
+  await shoot(e.page, "request-with-hidden-page-en-light-desktop");
+  await e.page.getByRole("tab", { name: /^Today/ }).click();
+  await e.page.getByTestId("today").waitFor({ timeout: 15_000 });
+  await e.page.waitForTimeout(1500);
+  if ((await e.page.getByRole("region", { name: /^Waiting for you/ }).getByText("New opening hours on both sites").count()) !== 0) fail("the request is listed as waiting for Liv");
+  await shoot(e.page, "today-without-it-en-light-desktop");
+  await e.context.close();
+  await asDev("POST", `changesets/${both}/abandon`, {}).catch(() => undefined);
+  ok("a request with a page on a site she can't read: said so, without a tick or Approve, with who can approve it in the bar");
   return written;
 }
 

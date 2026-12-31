@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { mayRun, useAccess, useAdminClient, useApp, useIsMe, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { approversText, type Approvers } from "../components/Approvers.js";
 import { Icon } from "../components/icons.js";
+import { useMovedOn } from "../components/refresh.js";
 import { Button, RelativeTime } from "../components/ui.js";
 import { useWorkingChangeset } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -160,6 +161,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
       retry: false,
     })),
   });
+  useMovedOn(!enabled || drafts.isPending || records.some((r) => r.isPending) ? null : [...layers].map(([id, { state }], i) => ({ id, state: records[i]?.data?.state ?? state })), target.entry);
   return [...layers].flatMap(([id, { locales, changes, ...layer }], i): SentWork[] => {
     const changeset = records[i]?.data ?? null;
     const state = changeset?.state ?? layer.state;

@@ -721,7 +721,7 @@ a schema plan, a [document](#documents) under System with *Approve* in the bar.
 | Is empty | Add an entry… | |
 | Waits for a review this person can give | Approve… | Send back… |
 | Has something that stops it | See what stops it | |
-| Waits for someone else's review | none: it says so | Publish…, where the person may |
+| Waits for someone else's review | none: it says who can approve it | Publish…, where the person may |
 | Can be published | Publish… | Schedule… when it is approved, else Ask for approval… |
 | Can be published, by someone else | Ask for approval…, where the person may | |
 | Is scheduled | none: it says when | Unschedule |
@@ -976,22 +976,23 @@ The filters, period and sorting are in the panel, and with the opened page in th
 ## Permissions in the admin
 
 `access.mine` returns the actor's effective permissions, asked of the same policy that decides each call, per site and content type. The admin uses it to hide or disable what would be
-refused. Field permissions come from the manifest's `requiresPermission`. It is a convenience: the core checks every call, and publish
-and approval decisions still come from dry runs. The CLI and agents can use it to explain what they can't do.
+refused. The core checks every call, and publish
+and approval decisions still come from dry runs.
 
 - **`operations`** lists the operations the policy allows without looking at an input. An input can need more, such as a field's permission. **`permissions`** is concrete, never `*`.
 - **Each site's types** have their content permissions, whether the actor may publish directly and, when not, the approval policy's reason, and the fields the actor can't change. Sites a
   limit leaves out aren't listed. `unsited` has the same for the types whose entries can stand outside any site. The top level leaves out what only a limited grant gives.
 - **`limited`** lists a type's narrower grants: permissions, subtree, locales and own entries only ([09](09-security.md#grant-limits-m21)).
+- **`create`** says where an actor with a limited grant may make an entry of the type: anywhere, only under some pages, or nowhere.
 - **`approve`** is true for a person, never an agent, whom the policy lets approve. Approving also takes a recent step-up and, with four-eyes, somebody other than the author.
 
-**The admin holds no rule about limits.** The core reports what the actor may change, per entry (`entries.get`'s `sys.rights` and the `rights` of each `sites.tree` item).
+**The admin holds no rule about limits.** The core reports what the actor may change, per entry (`entries.get`'s `sys.rights` and the `rights` of each `sites.tree` item, with whether it may be copied).
 
-- **The tree** says once why part of it is read-only. A page outside the actor's limits is marked *Read-only*, can't be dragged or moved, and its menu offers only Open and Duplicate. New
-  page at the top level is offered only for types the actor changes everywhere.
+- **The tree** says once why part of it is read-only. A page outside the actor's limits is marked *Read-only*, can't be dragged or moved, and its menu offers only Open.
+- **New and Duplicate** show only where the entry can be made, and *Place under* lists only pages it may go under, their own section first.
 - **The editor** opens such an entry read-only with the reason, takes no lease, and offers no publish, unpublish, request for approval or delete. With a locale limit, the shared fields are read-only, and
   the page can't be moved.
-- **Type lists** don't carry rights per entry, so an entry opened from one is judged in the editor.
+- **Type lists** carry no rights per entry: the editor judges one opened from there.
 
 ## Languages
 

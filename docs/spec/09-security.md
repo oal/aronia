@@ -907,13 +907,13 @@ actor with any limited grant, not only a site limit, while the changeset takes w
 null for an actor without limited grants, whose `access.mine` already names the operations they may run.
 
 An approver whose grant is limited to sites outside a changeset's entries doesn't see it: `changesets.list` leaves it
-out, including `awaitingMyReview`, and `changesets.get` and `changesets.approve` answer as for an unknown id. They
-therefore can't approve it. `changesets.approve` refuses with `refused`/`missingPermission` before recording an
+out, and `changesets.get` and `changesets.approve` answer as for an unknown id. They therefore can't approve it. `changesets.approve` refuses with `refused`/`missingPermission` before recording an
 approval when the approver doesn't read every site the changeset's entries are in, with no site or entry named; the
 approval count uses the same rule. Counting an approval also checks that the approver holds what approving asks at each
 entry, so losing a site's reading stops the approval counting.
-Someone whose grant reaches a site with one of its entries sees it and may review and approve it; four-eyes stays as
-it is (an author can't approve).
+Someone who sees a changeset but whose approval wouldn't count by that rule reads it without being asked: `awaitingMyReview`
+leaves it out, so nothing counts it as waiting for them. Its entries in sites they don't read carry `unreadable: true` in
+`changesets.get`, `changesets.diff` and `changesets.compare`, so an entry without a title or changes isn't taken for one that has none.
 
 A stored problem that concerns a changeset the actor doesn't see keeps its code, reason, title and the cause's code
 and reason, with no changeset id, title, owner, time, site or entry, generic detail and hint, no fix and no errors. A
