@@ -19,6 +19,78 @@ internal sealed partial class PostgresContentStore
         return (bool)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!;
     }
 
+    public async ValueTask<IReadOnlyList<EventListRow>> ListEventsAsync(EventListFilter filter, long? before, int limit, CancellationToken ct)
+    {
+        var (sql, parameters) = ListEventsSql(filter, before, limit);
+        return await ListAsync(sql,
+            r => new EventListRow(r.GetInt64(0), r.GetGuid(1), r.GetString(2), r.GetString(3) == "audit" ? Aronia.Events.EventRetention.Audit : Aronia.Events.EventRetention.Draft,
+                r.GetUuid(4), r.GetUuid(5), r.GetActor(6), r.GetObject(7), r.GetTime(8)), ct, parameters).ConfigureAwait(false);
+    }
+
+    /// <summary>events.list's statement and its parameters.</summary>
+    internal static (string Sql, NpgsqlParameter[] Parameters) ListEventsSql(EventListFilter filter, long? before, int limit)
+    {
+        var parameters = new List<NpgsqlParameter>();
+        string Param(NpgsqlParameter p)
+        {
+            parameters.Add(p);
+            return Sql.ParameterName(parameters.Count);
+        }
+        var where = new List<string>();
+        if (before is { } position)
+        {
+            where.Add($"ev.position < {Param(Sql.Long(position))}");
+        }
+        if (filter.Type is { } type)
+        {
+            where.Add($"ev.type = {Param(Sql.Text(type))}");
+        }
+        if (filter.TypePrefix is { } typePrefix)
+        {
+            where.Add($"ev.type LIKE {Param(Sql.Text(typePrefix + "%"))}");
+        }
+        if (filter.ActorId is { } actor)
+        {
+            where.Add($"ev.actor ->> 'id' = {Param(Sql.Text(actor))}");
+        }
+        if (filter.Client is { } client)
+        {
+            var p = Param(Sql.Text(client));
+            where.Add($"substr(ev.actor ->> 'client', 1, 200) = substr({p}, 1, 200) AND ev.actor ->> 'client' = {p}");
+        }
+        if (filter.Entry is { } entry)
+        {
+            where.Add($"ev.entry_id = {Param(Sql.Uuid(entry))}");
+        }
+        string? changeset = filter.Changeset is { } cs ? Param(Sql.Uuid(cs)) : null;
+        if (changeset is not null)
+        {
+            where.Add($"ev.changeset_id = {changeset}");
+        }
+        if (filter.Since is { } since)
+        {
+            where.Add($"ev.at >= {Param(Sql.Time(since))}");
+        }
+        var prefix = "";
+        if (filter.Audience is { } audience)
+        {
+            var sites = Param(Sql.TextArray(audience.Sites));
+            var kind = Param(Sql.Text(audience.Kind.ToString().ToLowerInvariant()));
+            var id = Param(Sql.Text(audience.Id));
+            prefix = $"WITH seen(id) AS MATERIALIZED (SELECT c.id FROM changesets c WHERE {SeenBy(sites, kind, id)}" +
+                (changeset is null ? "" : $" AND c.id = {changeset}") + ") ";
+            where.Add("(ev.changeset_id IS NULL OR ev.changeset_id IN (SELECT id FROM seen))");
+            // An entry of no site is shared: every reader sees it.
+            where.Add($"(ev.entry_id IS NULL OR EXISTS (SELECT 1 FROM entries e WHERE e.id = ev.entry_id AND coalesce(e.site_id, '') = ANY({sites})))");
+        }
+        var limitParameter = Param(Sql.Int(limit));
+        var condition = where.Count == 0 ? "" : " WHERE " + string.Join(" AND ", where);
+        return ($"""
+            {prefix}SELECT ev.position, ev.id, ev.type, ev.retention, ev.entry_id, ev.changeset_id, ev.actor::text, ev.payload::text, ev.at FROM events ev{condition}
+            ORDER BY ev.position DESC LIMIT {limitParameter}
+            """, [.. parameters]);
+    }
+
     public async ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken ct,
         ChangesetAudience? audience = null)
     {

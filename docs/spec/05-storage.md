@@ -449,7 +449,7 @@ every language mixes in one list.
 - `search_documents USING gin (tsv)`, the same on `title`, and `(type, locale, entry_id)` for a search of some types; HNSW on `embedding` when vector search is enabled.
 - `draft_documents ((head->'sys'->>'parent'))`: the drafted children of a page.
 - Field indexes on scalars are built on `NULLIF(doc->'fields'->'key', 'null'::jsonb)` (M4-B), so a `null` field sorts like a missing one and the listing expressions match the indexes.
-- `events (position)`, `(tx_id, position)` for consumers, plus `(entry_id, position)` for an entry's history.
+- `events (position)`, `(tx_id, position)` for consumers, `(entry_id, position)` for an entry's history, `(changeset_id, position)` where `changeset_id IS NOT NULL` for `events.list`'s changeset filter and `(substr(actor ->> 'client', 1, 200), position)` for its client filter (the first 200 characters, since a client name has no length limit of its own; the query compares the prefix and the full value). A migration that builds one on `events` holds writes to it while it reads it.
 
 ## Migrations of the system schema
 

@@ -110,7 +110,7 @@ export function showsStatistics(access: Access | undefined): boolean {
 }
 
 /** The System section's tabs, each for whoever holds its permission (docs/spec/13-admin.md#system). */
-export const SYSTEM_PERMISSIONS = { webhooks: "webhooks.manage", jobs: "jobs.run", handlers: "handlers.manage" } as const;
+export const SYSTEM_PERMISSIONS = { webhooks: "webhooks.manage", jobs: "jobs.run", handlers: "handlers.manage", events: "audit.read" } as const;
 
 export type SystemTab = keyof typeof SYSTEM_PERMISSIONS;
 
@@ -120,7 +120,7 @@ export function systemTabs(access: Access | undefined): SystemTab[] {
   return (Object.keys(SYSTEM_PERMISSIONS) as SystemTab[]).filter((tab) => access.permissions.includes(SYSTEM_PERMISSIONS[tab]));
 }
 
-/** Whether the System section is for the actor: whoever holds webhooks.manage, jobs.run or handlers.manage. */
+/** Whether the System section is for the actor: whoever holds webhooks.manage, jobs.run, handlers.manage or audit.read. */
 export function showsSystem(access: Access | undefined): boolean {
   return systemTabs(access).length > 0;
 }

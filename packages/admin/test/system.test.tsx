@@ -4,8 +4,10 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AroniaError } from "@aronia-cms/client";
-import { systemHost, webhooks } from "../testing/fixtures.js";
+import { changesets, ids, systemHost, webhooks } from "../testing/fixtures.js";
 import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
+import { shortId } from "../src/pages/system/Events.js";
+import { readEventFilters } from "../src/pages/system/eventFilters.js";
 import { errorsByField, groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow } from "./harness.js";
 
@@ -278,6 +280,126 @@ describe("an event handler that waits for another operation", () => {
     fireEvent.click(within(ledger).getByTestId("handler-skip"));
     const dialog = await screen.findByTestId("handler-dialog");
     expect(await within(dialog).findByText("Handling this changeset.published event waits for another operation.")).toBeTruthy();
+  });
+});
+
+describe("the event log", () => {
+  it("shows the Events tab only with audit.read, and no access without it", async () => {
+    renderAt("/system/events", fakeHost(systemHost({ permissions: ["audit.read"] })));
+    const tabs = await screen.findByRole("navigation", { name: /System sections/ });
+    await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Events"]));
+    expect(await screen.findByTestId("event-list")).toBeTruthy();
+    cleanup();
+
+    renderAt("/system/events", fakeHost(systemHost({ permissions: ["webhooks.manage"] })));
+    expect(await screen.findByText("You don't have access to this part of System.")).toBeTruthy();
+    expect(screen.queryByTestId("event-list")).toBeNull();
+  });
+
+  it("lists a person, an agent, a service, a refusal and an unknown type, with a payload on demand and axe clean", async () => {
+    renderAt("/system/events", fakeHost(systemHost()));
+    const list = await screen.findByTestId("event-list");
+    expect(within(list).getAllByTestId("event-item")).toHaveLength(20);
+    expect(within(list).getAllByText("Entry published").length).toBeGreaterThan(0);
+    expect(within(list).getAllByText(/Ola Nordmann/).length).toBeGreaterThan(0);
+    expect(within(list).getAllByText(/Kari Nilsen \(Claude\)/).length).toBeGreaterThan(0);
+    expect(within(list).getAllByText(/Search index/).length).toBeGreaterThan(0);
+    expect(within(list).getAllByText("operation.refused").length).toBeGreaterThan(0);
+    expect(within(list).getAllByText("gone.submitted").length).toBeGreaterThan(0);
+
+    const summary = within(list).getAllByText("Payload")[0]!;
+    const details = summary.closest("details")!;
+    expect(details.open).toBe(false);
+    fireEvent.click(summary);
+    expect(details.open).toBe(true);
+    expect(details.textContent).toContain("landingPage");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("links by the distinct last 8 characters, with the kind and full id in the accessible name", async () => {
+    expect(shortId("0195f3b0-0000-7000-8000-000000000003")).toBe("00000003");
+    renderAt("/system/events", fakeHost(systemHost()));
+    const list = await screen.findByTestId("event-list");
+    const entry = within(list).getAllByRole("link", { name: `Entry ${ids.hours.slice(-8)} (${ids.hours})` })[0]!;
+    expect(entry.textContent).toBe(ids.hours.slice(-8));
+    const changeset = within(list).getAllByRole("link", { name: `Changeset ${changesets.april.slice(-8)} (${changesets.april})` })[0]!;
+    expect(changeset.textContent).toBe(changesets.april.slice(-8));
+    expect(entry.textContent).not.toBe(changeset.textContent);
+    // One link text per distinct target, and two entries never share a short id.
+    const byHref = new Map(within(list).getAllByRole("link").map((link) => [link.getAttribute("href"), link.textContent]));
+    expect(byHref.size).toBe(4);
+    expect(new Set(byHref.values()).size).toBe(byHref.size);
+    expect([...byHref.values()].sort()).toEqual([ids.hours, ids.about, changesets.april, changesets.claude].map((id) => id.slice(-8)).sort());
+  });
+
+  it("keeps filters in the address and asks events.list with them", async () => {
+    const host = fakeHost(systemHost());
+    const { router } = renderAt("/system/events?type=entry.published", host);
+    const list = await screen.findByTestId("event-list");
+    expect(within(list).getAllByTestId("event-item")).toHaveLength(1);
+    expect(within(list).getByText("Entry published")).toBeTruthy();
+    expect(host.calls.some((c) => c.method === "GET" && c.path.startsWith(`${BASE}/events?`) && c.path.includes("type=entry.published"))).toBe(true);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "ola@example.com" } });
+    fireEvent.click(screen.getByTestId("events-apply"));
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ type: "entry.published", actor: "ola@example.com" }));
+    await waitFor(() => expect(host.calls.some((c) => c.method === "GET" && c.path.includes("actor=ola%40example.com"))).toBe(true));
+  });
+
+  it("keeps a typed actor when the type changes, and offers each prefix and each type", async () => {
+    const host = fakeHost(systemHost());
+    const { router } = renderAt("/system/events", host);
+    await screen.findByTestId("event-list");
+    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "ola@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Type/ }));
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: "Entries: entry.*" })).toBeTruthy();
+    expect(within(listbox).getByRole("option", { name: "Entry published" })).toBeTruthy();
+    fireEvent.click(within(listbox).getByRole("option", { name: "Entry published" }));
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ actor: "ola@example.com", type: "entry.published" }));
+    await waitFor(() => expect(host.calls.some((c) => c.method === "GET" && c.path.includes("actor=ola%40example.com") && c.path.includes("type=entry.published"))).toBe(true));
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("names an unknown type from the address in the type picker", async () => {
+    renderAt("/system/events?type=gone.submitted", fakeHost(systemHost()));
+    await screen.findByTestId("event-list");
+    fireEvent.click(screen.getByRole("button", { name: /Type/ }));
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: "gone.submitted" })).toBeTruthy();
+  });
+
+  it("shows the filtered empty text only when there are filters", async () => {
+    renderAt("/system/events", fakeHost(systemHost({ empty: true })));
+    expect(await screen.findByText("No events")).toBeTruthy();
+    expect(screen.queryByText("Nothing matches these filters.")).toBeNull();
+    cleanup();
+
+    renderAt("/system/events?type=entry.published", fakeHost(systemHost({ empty: true })));
+    expect(await screen.findByText("No events match these filters")).toBeTruthy();
+    expect(screen.getByText("Nothing matches these filters.")).toBeTruthy();
+  });
+
+  it("loads the next page of events", async () => {
+    renderAt("/system/events", fakeHost(systemHost()));
+    const list = await screen.findByTestId("event-list");
+    expect(within(list).getAllByTestId("event-item")).toHaveLength(20);
+    fireEvent.click(await screen.findByTestId("events-more"));
+    await waitFor(() => expect(within(screen.getByTestId("event-list")).getAllByTestId("event-item")).toHaveLength(22));
+    expect(screen.queryByTestId("events-more")).toBeNull();
+  });
+
+  it("shows the event labels and tabs in Norwegian", async () => {
+    renderAt("/system/events?type=entry.published", fakeHost(systemHost()), { browserLanguages: ["nb-NO"] });
+    const list = await screen.findByTestId("event-list");
+    expect(within(list).getAllByText("Oppføring publisert").length).toBeGreaterThan(0);
+    expect(screen.getByTestId("event-list").textContent).toContain("Revisjon");
+    expect(screen.getByRole("heading", { level: 2, name: "Hendelser" })).toBeTruthy();
+  });
+
+  it("reads only text filters from the address", () => {
+    expect(readEventFilters({ type: "gone.submitted", actor: " me ", limit: "10", entry: 5, client: "", since: "2026-01-01T00:00:00Z" }))
+      .toEqual({ type: "gone.submitted", actor: "me", since: "2026-01-01T00:00:00Z" });
   });
 });
 

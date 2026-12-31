@@ -652,6 +652,13 @@ public interface IContentStore
     ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken cancellationToken,
         ChangesetAudience? audience = null);
 
+    /// <summary>
+    /// The event log, newest first (<c>position</c> descending), before <paramref name="before"/> (a position), at most
+    /// <paramref name="limit"/> rows, matching <paramref name="filter"/>; for a reader limited to some sites, only events
+    /// of changesets they see and of entries of sites they read (filtered before the limit).
+    /// </summary>
+    ValueTask<IReadOnlyList<EventListRow>> ListEventsAsync(EventListFilter filter, long? before, int limit, CancellationToken cancellationToken);
+
     /// <summary>Whether a path in a site and locale is a canonical route, published or drafted in the shared drafts or the layer.</summary>
     ValueTask<bool> IsRouteTakenAsync(string siteId, string locale, string path, Guid? layer, CancellationToken cancellationToken);
 
