@@ -976,7 +976,6 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
           {nobody ? (
             <Notice tone="info" testId="forms-recipients-empty">
               <p>{t("forms.recipients.nobody")}</p>
-              <p data-testid="forms-recipients-empty-note">{t("forms.recipients.emptyNote")}</p>
             </Notice>
           ) : null}
           <TextAreaField

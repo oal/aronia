@@ -368,7 +368,7 @@ describe("the inbox", () => {
     await openInbox();
     expect(screen.getByRole("heading", { level: 1, name: "Old contact form" })).toBeTruthy();
     expect(screen.getByTestId("form-deleted-note").textContent).toContain("This form was deleted.");
-    expect(screen.getByTestId("form-deleted-note").textContent).toContain("removed with the last one");
+    expect(screen.getByTestId("form-deleted-note").textContent).toContain("removed after the last one");
     expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.old]);
     expect(within(rowOf(submissionIds.old)).getByTestId("row-first").textContent).toBe("Old visitor");
     expect(screen.queryByTestId("forms-tab-recipients")).toBeNull();
@@ -913,7 +913,6 @@ describe("recipients", () => {
   it("says an empty list has nobody getting an email on open", async () => {
     openPage(`/forms/${formIds.volunteer}/recipients`);
     expect((await screen.findByTestId("forms-recipients-empty")).textContent).toContain("No recipients configured.");
-    expect(screen.getByTestId("forms-recipients-empty-note").textContent).toContain("removed with its last submission");
   });
 });
 

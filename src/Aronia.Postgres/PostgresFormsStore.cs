@@ -95,10 +95,6 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
 
     public async ValueTask<FormSubmissionStoreResult> StoreOnceAsync(FormSubmissionRow submission, CancellationToken ct)
     {
-        // Share the form's entry row while this submission is stored: forms.prune locks a deleted form's row before
-        // removing its recipients, so a submission in flight keeps them until it commits (or is rolled back).
-        await ListAsync("SELECT id FROM entries WHERE id = $1 FOR SHARE", r => r.GetGuid(0), ct, Sql.Uuid(submission.FormId))
-            .ConfigureAwait(false);
         // A repeat of an id still within its time leaves the row alone; one past its time is replaced. The returned row
         // is always the one stored (or the one there first), so two posts at once get the same result, and only the
         // call that stored it gets IsNew.
@@ -406,29 +402,50 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         return true;
     }
 
-    public async ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken ct)
+    public async ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken ct) =>
+        await ExecuteAsync(
+            "DELETE FROM forms_recipients WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = form_id)",
+            ct).ConfigureAwait(false);
+
+    // The newest deletion of an entry, found by entry_id and position in events_entry; no such event left counts as
+    // deleted long ago.
+    private const string DeletedAt =
+        "COALESCE((SELECT ev.at FROM events ev WHERE ev.entry_id = e.id AND ev.type = 'entry.deleted' ORDER BY ev.position DESC LIMIT 1), '-infinity'::timestamptz)";
+
+    public async ValueTask<IReadOnlyList<Guid>> ListPrunableRecipientFormsAsync(DateTimeOffset deletedBefore, int limit, CancellationToken ct)
     {
-        // Lock the deleted forms that still have recipients, skipping ones another transaction is changing: a restore
-        // holds the entry's row and a submission takes a share of it. The delete then reads on a new snapshot, so a
-        // form restored or given a submission in between keeps its recipients (as versions.prune does).
-        var deletedForms = await ListAsync(
-            """
+        if (limit <= 0)
+        {
+            return [];
+        }
+        return await ListAsync(
+            $"""
             SELECT e.id FROM entries e
             WHERE e.lifecycle = 'deleted'
               AND EXISTS (SELECT 1 FROM forms_recipients r WHERE r.form_id = e.id)
+              AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = e.id)
+              AND {DeletedAt} < $1
             ORDER BY e.id
-            FOR UPDATE OF e SKIP LOCKED
+            LIMIT $2
             """,
-            r => r.GetGuid(0), ct).ConfigureAwait(false);
-        return await ExecuteAsync(
-            """
-            DELETE FROM forms_recipients
-            WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = forms_recipients.form_id)
-               OR (form_id = ANY($1::uuid[])
-                   AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = forms_recipients.form_id))
-            """,
-            ct, Sql.UuidArray(deletedForms)).ConfigureAwait(false);
+            r => r.GetGuid(0), ct, Sql.Time(deletedBefore), Sql.Int(limit)).ConfigureAwait(false);
     }
+
+    public async ValueTask<int> DeletePrunableRecipientsAsync(IReadOnlyList<Guid> formIds, DateTimeOffset deletedBefore, CancellationToken ct) =>
+        formIds.Count == 0
+            ? 0
+            : await ExecuteAsync(
+                $"""
+                DELETE FROM forms_recipients
+                WHERE form_id = ANY($1::uuid[])
+                  AND EXISTS (
+                      SELECT 1 FROM entries e
+                      WHERE e.id = forms_recipients.form_id
+                        AND e.lifecycle = 'deleted'
+                        AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = e.id)
+                        AND {DeletedAt} < $2)
+                """,
+                ct, Sql.UuidArray(formIds), Sql.Time(deletedBefore)).ConfigureAwait(false);
 
     public async ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken ct)
     {

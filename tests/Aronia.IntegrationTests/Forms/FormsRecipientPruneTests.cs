@@ -1,16 +1,22 @@
+using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Email;
+using Aronia.Forms;
 using Aronia.Jobs;
+using Aronia.Postgres;
 using Aronia.Storage;
 using Aronia.TestStorage;
 using Aronia.Testing;
+using Npgsql;
 
 namespace Aronia.IntegrationTests.Forms;
 
 /// <summary>
-/// Issue 1064: forms.prune removes the recipients of a deleted form that has no submissions left. A form that was
-/// never deleted, and a deleted form that still has submissions, keep theirs.
+/// Issue 1064: forms.prune removes the recipients of a deleted form that has no submissions left, a day after the
+/// form was deleted. A form that was never deleted, a form deleted less than a day ago, and a deleted form that still
+/// has submissions keep theirs.
 /// </summary>
 public sealed class FormsRecipientPruneTests
 {
@@ -39,6 +45,12 @@ public sealed class FormsRecipientPruneTests
     private static Task<long> RecipientsAsync(AroniaTestHost host, string form) =>
         Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_recipients WHERE form_id = $1", Guid.Parse(form));
 
+    private static async Task RunPruneAsync(AroniaTestHost host)
+    {
+        (await host.Authoring.PostJson("jobs/forms.prune/run", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.Accepted);
+        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+    }
+
     [Fact]
     public async Task Prune_removes_recipients_of_deleted_forms_without_submissions_and_keeps_the_rest()
     {
@@ -60,8 +72,7 @@ public sealed class FormsRecipientPruneTests
         }
         host.Clock.Advance(TimeSpan.FromDays(2));
 
-        (await host.Authoring.PostJson("jobs/forms.prune/run", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.Accepted);
-        await host.Services.GetRequiredService<JobScheduler>().RunPendingAsync(Ct);
+        await RunPruneAsync(host);
 
         // The two expired submissions are gone; the deleted form's unexpired one stays.
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE form_id IN ($1, $2)",
@@ -87,50 +98,181 @@ public sealed class FormsRecipientPruneTests
     }
 
     [Fact]
-    public async Task Prune_keeps_recipients_while_a_restore_holds_the_form()
+    public async Task Prune_keeps_recipients_for_a_day_after_deletion_then_removes_them()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        var keep = await FormsSubmissions.CreateFormAsync(host);
+        var lose = await FormsSubmissions.CreateFormAsync(host);
+        await SetRecipientsAsync(host, keep, "keep@example.com");
+        await SetRecipientsAsync(host, lose, "lose@example.com");
+        await DeleteFormAsync(host, lose);
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await DeleteFormAsync(host, keep);
+        host.Clock.Advance(TimeSpan.FromHours(23));
+
+        // lose was deleted 25 hours ago and keep 23 hours ago.
+        await RunPruneAsync(host);
+        Assert.Equal(1, await RecipientsAsync(host, keep));
+        Assert.Equal(0, await RecipientsAsync(host, lose));
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await RunPruneAsync(host);
+        Assert.Equal(0, await RecipientsAsync(host, keep));
+    }
+
+    [Fact]
+    public async Task Prune_counts_from_the_latest_deletion_after_a_restore()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        var form = await FormsSubmissions.CreateFormAsync(host);
+        await SetRecipientsAsync(host, form, "again@example.com");
+        await DeleteFormAsync(host, form);
+        host.Clock.Advance(TimeSpan.FromHours(20));
+        (await host.Authoring.PostJson($"entries/{form}/restore")).Expect(HttpStatusCode.OK);
+        await DeleteFormAsync(host, form);
+        host.Clock.Advance(TimeSpan.FromHours(21));
+
+        // 41 hours since the first deletion, but only 21 for the latest one.
+        await RunPruneAsync(host);
+        Assert.Equal(1, await RecipientsAsync(host, form));
+
+        host.Clock.Advance(TimeSpan.FromHours(4));
+        await RunPruneAsync(host);
+        Assert.Equal(0, await RecipientsAsync(host, form));
+    }
+
+    [Fact]
+    public async Task Prune_keeps_recipients_while_a_submission_is_in_its_spam_check()
+    {
+        var check = new BlockingSpamCheck();
+        var sender = new ScriptedEmailSender();
+        try
+        {
+            await using var host = await FormsSubmissions.StartAsync(
+                new Dictionary<string, string?> { ["Aronia:Admin:Origin"] = "https://cms.example.com/" },
+                configure: cms =>
+                {
+                    cms.Services.AddSingleton<IFormSpamCheck>(check);
+                    cms.Services.AddSingleton<IEmailSender>(sender);
+                });
+            using var root = FormsSubmissions.Root(host);
+            var token = await FormsSubmissions.TokenAsync(host);
+            var form = await FormsSubmissions.CreateFormAsync(host);
+            await SetRecipientsAsync(host, form, "recipient@example.com");
+            var id = Guid.CreateVersion7();
+            var sending = FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, FormsSubmissions.GoodAnswers()));
+            await check.Entered.Task.WaitAsync(TimeSpan.FromSeconds(20), Ct);
+
+            // The submission has read the form and is in its spam check: deleting and pruning now must not take the
+            // form's recipients, since the deletion is not yet a day old.
+            await DeleteFormAsync(host, form);
+            await RunPruneAsync(host);
+            Assert.Equal(1, await RecipientsAsync(host, form));
+
+            check.Gate.Set();
+            FormsSubmissions.ExpectSent(await sending.WaitAsync(TimeSpan.FromSeconds(10), Ct));
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE id = $1", id));
+
+            // Once the submission is stored, the deleted form keeps its recipients while it has one, and the email goes out.
+            host.Clock.Advance(TimeSpan.FromHours(25));
+            await RunPruneAsync(host);
+            Assert.Equal(1, await RecipientsAsync(host, form));
+            Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE id = $1", id));
+            Assert.Equal(["recipient@example.com"], sender.Sent.Select(m => m.To));
+        }
+        finally
+        {
+            check.Gate.Set();
+        }
+    }
+
+    [Fact]
+    public async Task Prune_waits_for_a_restore_that_holds_the_form_and_keeps_its_recipients()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected,
-            "SQLite has one writer, so a restore and prune cannot interleave; on Postgres prune skips a locked entry.");
+            "About Postgres' advisory entry locks; SQLite has one writer at a time.");
         await using var host = await FormsSubmissions.StartAsync();
         var form = await FormsSubmissions.CreateFormAsync(host);
         await SetRecipientsAsync(host, form, "restored@example.com");
         await DeleteFormAsync(host, form);
-        var storage = host.Services.GetRequiredService<IStorage>();
-        await using var restore = await TestDb.OpenAsync(host);
-        var transaction = await restore.BeginAsync();
-        await restore.ExecuteAsync("UPDATE aronia.entries SET lifecycle = 'active' WHERE id = $1", Guid.Parse(form));
-        await using (var prune = await storage.BeginAsync(Ct))
-        {
-            Assert.Equal(0, await prune.Forms.DeleteRecipientsWithoutFormAsync(Ct));
-            await prune.CommitAsync(Ct);
-        }
+        host.Clock.Advance(TimeSpan.FromHours(25));
+
+        await using var hold = await TestDb.OpenAsync(host);
+        var transaction = await hold.BeginAsync();
+        // Hold the entry's row so the restore stops after it has taken the entry's lock and before it changes lifecycle.
+        await hold.ExecuteAsync("SELECT 1 FROM aronia.entries WHERE id = $1 FOR UPDATE", Guid.Parse(form));
+        var restoring = host.Authoring.PostJson($"entries/{form}/restore");
+        await WaitForAsync(async () => await EntryLocksAsync(host, form, granted: true) > 0, "the restore took the entry's lock");
+
+        var pruning = RunPruneAsync(host);
+        await WaitForAsync(async () => await EntryLocksAsync(host, form, granted: false) > 0, "forms.prune waited for the restore's entry lock");
+
+        // The restore changes the row and commits; prune then sees it active and keeps its recipients.
+        await transaction.RollbackAsync(Ct);
+        (await restoring.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK);
+        await pruning.WaitAsync(TimeSpan.FromSeconds(30), Ct);
         Assert.Equal(1, await RecipientsAsync(host, form));
-        await transaction.CommitAsync(Ct);
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1 AND lifecycle = 'active'", Guid.Parse(form)));
     }
 
     [Fact]
-    public async Task Prune_keeps_recipients_while_a_submission_is_being_stored()
+    public async Task Prune_holds_the_form_while_a_restore_waits()
     {
         Assert.SkipWhen(SqliteTestStorage.Selected,
-            "SQLite has one writer, so a submission and prune cannot interleave; on Postgres prune skips the entry a submission shares.");
+            "About Postgres' advisory entry locks; SQLite has one writer at a time.");
         await using var host = await FormsSubmissions.StartAsync();
         var form = await FormsSubmissions.CreateFormAsync(host);
-        await SetRecipientsAsync(host, form, "submitted@example.com");
+        await SetRecipientsAsync(host, form, "waiting@example.com");
         await DeleteFormAsync(host, form);
-        var storage = host.Services.GetRequiredService<IStorage>();
-        var at = host.Clock.GetUtcNow();
-        await using (var storing = await storage.BeginAsync(Ct))
+        host.Clock.Advance(TimeSpan.FromHours(25));
+
+        await using var hold = await TestDb.OpenAsync(host);
+        var transaction = await hold.BeginAsync();
+        // Pause the prune at its delete of the form's recipients, after it has taken the entry's lock.
+        await hold.ExecuteAsync("SELECT 1 FROM aronia.forms_recipients WHERE form_id = $1 FOR UPDATE", Guid.Parse(form));
+        var pruning = RunPruneAsync(host);
+        await WaitForAsync(async () => await EntryLocksAsync(host, form, granted: true) > 0, "forms.prune took the entry's lock");
+        var restoring = host.Authoring.PostJson($"entries/{form}/restore");
+        await WaitForAsync(async () => await EntryLocksAsync(host, form, granted: false) > 0, "the restore waited for forms.prune's entry lock");
+
+        // Prune removes the recipients, then the restore makes the form active with none.
+        await transaction.RollbackAsync(Ct);
+        await pruning.WaitAsync(TimeSpan.FromSeconds(30), Ct);
+        (await restoring.WaitAsync(TimeSpan.FromSeconds(30), Ct)).Expect(HttpStatusCode.OK);
+        Assert.Equal(0, await RecipientsAsync(host, form));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.entries WHERE id = $1 AND lifecycle = 'active'", Guid.Parse(form)));
+    }
+
+    private static long EntryLockKey(AroniaTestHost host, string form) =>
+        PostgresContentStore.EntryLockKey($"aronia:{new NpgsqlConnectionStringBuilder(host.ConnectionString).SearchPath?.Split(',')[0] ?? "aronia"}:", Guid.Parse(form));
+
+    private static Task<long> EntryLocksAsync(AroniaTestHost host, string form, bool granted) =>
+        Database.ScalarAsync(host,
+            $"SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted = {(granted ? "true" : "false")} "
+            + "AND database = (SELECT oid FROM pg_database WHERE datname = current_database()) AND ((classid::bigint << 32) | objid::bigint) = $1",
+            EntryLockKey(host, form));
+
+    private static async Task WaitForAsync(Func<Task<bool>> condition, string what)
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (!await condition())
         {
-            await storing.Forms.StoreAsync(new FormSubmissionRow(Guid.CreateVersion7(at), "main", "en", Guid.Parse(form), "Contact us",
-                [new FormSubmissionAnswer("name", "Name", "name", ["Ada"], [], null)],
-                at, at.AddDays(30), at.AddDays(30), false, null, null, "Thank you.", null), Ct);
-            await using (var prune = await storage.BeginAsync(Ct))
-            {
-                Assert.Equal(0, await prune.Forms.DeleteRecipientsWithoutFormAsync(Ct));
-                await prune.CommitAsync(Ct);
-            }
-            await storing.CommitAsync(Ct);
+            Assert.True(Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(20), what);
+            await Task.Delay(25, Ct);
         }
-        Assert.Equal(1, await RecipientsAsync(host, form));
+    }
+
+    private sealed class BlockingSpamCheck : IFormSpamCheck
+    {
+        public TaskCompletionSource Entered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public ManualResetEventSlim Gate { get; } = new(false);
+
+        public ValueTask<bool> IsSpamAsync(FormSpamCheckContext context, CancellationToken cancellationToken)
+        {
+            Entered.TrySetResult();
+            Gate.Wait(cancellationToken);
+            return ValueTask.FromResult(false);
+        }
     }
 }
