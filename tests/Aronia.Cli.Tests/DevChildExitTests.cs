@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -27,9 +28,11 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             await File.WriteAllTextAsync(Path.Combine(cli.Directory, "Model", "aronia.schema.json"), Manifest("shop"), TestContext.Current.CancellationToken);
             await WaitForReadyAsync(fake, 2, dev, log, stop.Token);
             // The new host dies on its own: aronia dev reports it, not waits forever.
+            AssertShellAlive(fake, 2);
             KillHost(fake, 2);
             var finished = await Task.WhenAny(dev, Task.Delay(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken));
             if (finished != dev)
@@ -62,6 +65,7 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             await stop.CancelAsync();
             Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
             Assert.DoesNotContain("processFailed", log(), StringComparison.Ordinal);
@@ -87,10 +91,12 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             await File.WriteAllTextAsync(Path.Combine(cli.Directory, "Model", "aronia.schema.json"), Manifest("shop"), TestContext.Current.CancellationToken);
             await WaitForReadyAsync(fake, 2, dev, log, stop.Token);
             await Task.Delay(300, TestContext.Current.CancellationToken);
             Assert.False(dev.IsCompleted, $"aronia dev stopped at a deliberate restart:\n{log()}");
+            AssertShellAlive(fake, 2);
             await stop.CancelAsync();
             Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
             Assert.DoesNotContain("processFailed", log(), StringComparison.Ordinal);
@@ -116,6 +122,7 @@ public sealed class DevChildExitTests
         try
         {
             await WaitForReadyAsync(fake, 1, dev, log, stop.Token);
+            AssertShellAlive(fake, 1);
             var manifest = Path.Combine(cli.Directory, "Model", "aronia.schema.json");
             await File.WriteAllTextAsync(manifest, Manifest("shop"), TestContext.Current.CancellationToken);
             await WaitForStartedAsync(fake, 2, dev, log, stop.Token);
@@ -124,6 +131,7 @@ public sealed class DevChildExitTests
             await WaitForReadyAsync(fake, 3, dev, log, stop.Token);
             await Task.Delay(300, TestContext.Current.CancellationToken);
             Assert.False(dev.IsCompleted, $"aronia dev stopped at two quick restarts:\n{log()}");
+            AssertShellAlive(fake, 3);
             await stop.CancelAsync();
             Assert.Equal(0, await dev.WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
             Assert.DoesNotContain("processFailed", log(), StringComparison.Ordinal);
@@ -237,6 +245,14 @@ public sealed class DevChildExitTests
         process.Kill();
     }
 
+    private static void AssertShellAlive(FakeProject fake, int generation)
+    {
+        var file = Path.Combine(fake.Dir, $"shell-{generation}.pid");
+        Assert.True(File.Exists(file), $"Host {generation} didn't write its shell's pid to {file}.");
+        var pid = int.Parse(File.ReadAllText(file).Trim());
+        Assert.True(IsAlive(pid), $"The shell {pid} started by host {generation} is not running before the stop.");
+    }
+
     private static void AssertShellsEnded(FakeProject fake)
     {
         var files = Directory.GetFiles(fake.Dir, "shell-*.pid");
@@ -269,7 +285,7 @@ public sealed class DevChildExitTests
                     process.WaitForExit(5000);
                 }
             }
-            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+            catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or Win32Exception)
             {
                 // It ended on its own.
             }
