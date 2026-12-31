@@ -1010,9 +1010,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     other changesets' drafts stay untouched. It asks no grant of a language it carries to: the change was allowed when
     made. An edit lease on a carried-to language never refuses it; it warns
     `leasedBy` naming it, and its holder saving an older base gets `conflict`/`fieldConflict`.
-    A language taken down by the same publish gets the carry as carried-only, so it stays down; a skipped one
-    applies only its base-to-draft difference to an existing shared draft, checkpoints and warns
-    `textsLost`, and writes no empty draft.
+    A language taken down by the same publish gets the carry as carried-only, so it stays down; a skipped
+    carried-only draft gives nothing to shared drafts by itself, and the published languages' difference reaches every
+    language left out.
     `changesets.updateScheduled` keeps a merged draft carried only when both drafts are. Sync writes every language as
     the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`; the
     fix is `changesets.removeEntry` with `parts` naming it. A carried-only draft publishes its

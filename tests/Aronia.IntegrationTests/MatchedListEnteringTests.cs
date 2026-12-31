@@ -775,6 +775,54 @@ public sealed class MatchedListEnteringTests
     }
 
     [Fact]
+    public async Task AddLocale_in_a_changeset_for_a_shared_only_language_seeds_its_matched_list()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, id, "de", new JsonObject { ["title"] = "Formular" })).Expect(HttpStatusCode.Created);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "de")));
+
+        var changeset = await CreateChangesetAsync(host, "German in changeset");
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "de", ["changeset"] = changeset, ["fields"] = new JsonObject { ["title"] = "Formular" },
+        })).Expect(HttpStatusCode.Created);
+        var de = await EntryAsync(host, id, "de", changeset);
+        Assert.Equal(["a"], Keys(de));
+        Assert.Null((string?)FieldsOf(InputAt(de, "a"))["label"]);
+        Assert.Equal("inv-a", (string?)FieldsOf(InputAt(de, "a"))["name"]);
+    }
+
+    [Fact]
+    public async Task Texts_lost_when_a_shared_only_language_enters_a_changeset_names_the_shared_draft()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        var input = Input("a", "A de");
+        input["fields"]!["extra"] = new JsonObject
+        {
+            ["key"] = "x", ["type"] = "formExtra", ["fields"] = new JsonObject { ["note"] = "Note de" },
+        };
+        (await AddLocaleAsync(host, id, "de", Fields("Formular", input))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Edit German component");
+        var written = (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["inputs[k:a].extra"] = new JsonObject
+            {
+                ["key"] = "y", ["type"] = "formExtra", ["fields"] = new JsonObject { ["note"] = "Note de edited" },
+            },
+        }, changeset)).Expect(HttpStatusCode.OK).Json;
+        var warning = written["warnings"]!.AsArray().OfType<JsonObject>().SingleOrDefault(w =>
+            (string?)w["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains("'de'", StringComparison.Ordinal));
+        Assert.True(warning is not null, written.ToJsonString());
+        var message = (string?)warning!["message"] ?? "";
+        Assert.Contains("kept in the shared draft", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("checkpoint", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "de", changeset)));
+    }
+
+    [Fact]
     public async Task A_live_language_entering_a_changeset_by_carry_receives_the_existing_difference_first()
     {
         await using var host = await StartThreeLocalesAsync();

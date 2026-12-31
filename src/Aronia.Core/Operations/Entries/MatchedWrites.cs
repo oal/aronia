@@ -51,14 +51,14 @@ internal static class MatchedWrites
         private ContentTypeSchema Type => Loaded.Type;
 
         /// <summary>
-        /// A new variant, or a never-published one starting again after its only draft went away, starts each matched
-        /// list from the entry's default language (or the first language it has) with every per-language field empty,
-        /// keeping keys, types, shared references and invariant item fields. Fields the write gives in
-        /// <paramref name="skipFields"/> stay as it gives them.
+        /// A new variant starts each matched list from the entry's default language (or the first language it has) with
+        /// every per-language field empty, keeping keys, types, shared references and invariant item fields. Fields the
+        /// write gives in <paramref name="skipFields"/> stay as it gives them. Callers that continue an existing language
+        /// check <see cref="StartsFresh"/> first.
         /// </summary>
         public void SeedNewVariant(string locale, JsonObject fields, JsonObject? skipFields = null)
         {
-            if (!Type.HasMatchedList || !Type.HasVariants || !StartsFresh(Loaded.Variant(locale)))
+            if (!Type.HasMatchedList || !Type.HasVariants)
             {
                 return;
             }
@@ -959,10 +959,10 @@ internal static class MatchedWrites
     /// Rule 13: after a publish of some languages, applies the item difference between each published language's old
     /// and new published version to the shared drafts of the languages left out, by key through
     /// <see cref="MatchedLists.Carry"/>. A language taken down by the same publish is included, as a carried-only draft.
-    /// A skipped carried-only draft applies only its own base-to-draft difference. Drafts in other changesets are not
-    /// read or written. Texts that go are checkpointed and warned; an edit lease on a language carried to warns
-    /// <c>leasedBy</c> and never refuses the publish. Returns the entry with the shared drafts written for a
-    /// shared-layer publish.
+    /// A skipped carried-only draft gives nothing to the shared drafts by itself; the published languages' difference
+    /// reaches every language left out. Drafts in other changesets are not read or written. Texts that go are
+    /// checkpointed and warned; an edit lease on a language carried to warns <c>leasedBy</c> and never refuses the
+    /// publish. Returns the entry with the shared drafts written for a shared-layer publish.
     /// </summary>
     public static async ValueTask<LoadedEntry> CarryAfterPublishAsync(OperationContext ctx, EntryOutcome outcome, LoadedEntry after,
         Func<ValueTask<long>> revision, Guid? parentId, CancellationToken ct)
@@ -985,9 +985,6 @@ internal static class MatchedWrites
             .Where(locale => !publishedLocales.Contains(locale))
             .Order(StringComparer.Ordinal)
             .ToList();
-        var skippedByLocale = outcome.Plan.SkippedCarried
-            .GroupBy(p => p.Locale, StringComparer.Ordinal)
-            .ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         foreach (var locale in candidates)
         {
             // Use the after-state part: a language this publish took down has its part row unpublished there,
@@ -1008,38 +1005,6 @@ internal static class MatchedWrites
             var afterFields = (JsonObject)beforeFields.DeepClone();
             var changed = new List<string>();
             var lostFields = new List<string>();
-
-            // A skipped carried-only draft stays in the shared drafts. Apply only its own base-to-draft difference,
-            // so items that only the shared draft has stay there.
-            if (outcome.Before.Layer is not null && skippedByLocale.TryGetValue(locale, out var skipped))
-            {
-                var skippedBase = skipped.BaseFields;
-                var skippedFields = skipped.CurrentFields;
-                foreach (var field in fields)
-                {
-                    var oldList = skippedBase[field.Key] as JsonArray;
-                    var newList = skippedFields[field.Key] as JsonArray;
-                    if (JsonNode.DeepEquals(oldList, newList) ||
-                        !MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, oldList).Changed)
-                    {
-                        continue;
-                    }
-                    var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, afterFields[field.Key] as JsonArray);
-                    if (!carried.Changed)
-                    {
-                        continue;
-                    }
-                    afterFields[field.Key] = carried.List;
-                    if (!changed.Contains(field.Key, StringComparer.Ordinal))
-                    {
-                        changed.Add(field.Key);
-                    }
-                    if (carried.OtherLostTexts && !lostFields.Contains(field.Key, StringComparer.Ordinal))
-                    {
-                        lostFields.Add(field.Key);
-                    }
-                }
-            }
 
             foreach (var field in fields)
             {

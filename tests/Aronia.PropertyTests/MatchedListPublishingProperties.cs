@@ -999,7 +999,6 @@ internal sealed class MatchedListPublishingModel
             .Where(l => _changeset[l] is not null && !_unpublishedInChangeset.Contains(l))
             .ToList();
         var toPublish = included.Where(l => !(_changesetCarried[l] && !LiveForPublish(l))).ToList();
-        var skipped = included.Where(l => !toPublish.Contains(l)).ToList();
         if (toPublish.Any(l => _changesetConflict[l]))
         {
             outcome.Reason = "fieldConflict";
@@ -1052,35 +1051,6 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[l] = true;
                 _sharedCarried[l] = false;
                 _sharedShell[l] = true;
-            }
-        }
-        foreach (var l in skipped)
-        {
-            var baseItems = _lastPublished[l] ?? [];
-            var newItems = Copy(_changeset[l]!);
-            if (!StructureChanged(baseItems, newItems))
-            {
-                continue;
-            }
-            var before = Copy(_shared[l]);
-            var after = Carry(baseItems, newItems, before, out var lost);
-            if (SameItems(before, after))
-            {
-                continue;
-            }
-            var hadOwn = _sharedDraft[l] && !_sharedShell[l] && !_sharedCarried[l];
-            _shared[l] = after;
-            _sharedDraft[l] = true;
-            _sharedShell[l] = false;
-            _sharedCarried[l] = !hadOwn;
-            NormalizeSharedDraft(l);
-            foreach (var text in lost)
-            {
-                outcome.Lost.Add((l, false, text));
-                if (inResponse)
-                {
-                    outcome.ResponseLost.Add((l, text));
-                }
             }
         }
         foreach (var l in toPublish)

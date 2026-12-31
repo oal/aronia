@@ -203,8 +203,15 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         // another language has and empty texts (rule 10, as entries.addLocale without from does).
         if (type.HasMatchedList && type.HasVariants && locale is not null)
         {
-            matched = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx);
-            matched.SeedNewVariant(locale, current);
+            matched = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx)
+            {
+                WriterHistory = originalLoaded.Variant(locale),
+                PublishedLanguages = enteredFromPublished,
+            };
+            if (MatchedWrites.StartsFresh(loaded.Variant(locale)))
+            {
+                matched.SeedNewVariant(locale, current);
+            }
         }
 
         // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
@@ -594,7 +601,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 Forking.EnsureNotTakenDown(part, targetChanges);
             }
             var current = loaded.WriterFields(locale);
-            if (type.HasMatchedList && type.HasVariants)
+            if (type.HasMatchedList && type.HasVariants && MatchedWrites.StartsFresh(part))
             {
                 new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx).SeedNewVariant(locale, current);
             }
