@@ -204,12 +204,16 @@ internal sealed class CliHarness : IDisposable
 
     public async Task<Result> RunAsync(params string[] args) => await RunAsync(terminal: false, args);
 
-    public async Task<Result> RunAsync(bool terminal, params string[] args)
+    public async Task<Result> RunAsync(CancellationToken cancellationToken, params string[] args) => await RunAsync(terminal: false, cancellationToken, args);
+
+    public async Task<Result> RunAsync(bool terminal, params string[] args) => await RunAsync(terminal, TestContext.Current.CancellationToken, args);
+
+    private async Task<Result> RunAsync(bool terminal, CancellationToken cancellationToken, params string[] args)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
         using var raw = new MemoryStream();
-        var exit = await AroniaCli.RunAsync(args, Context(output, error, terminal, openOutput: () => raw), TestContext.Current.CancellationToken);
+        var exit = await AroniaCli.RunAsync(args, Context(output, error, terminal, openOutput: () => raw), cancellationToken);
         return new Result(exit, output.ToString(), error.ToString(), raw.ToArray());
     }
 

@@ -65,7 +65,9 @@ internal static class OpCommands
             {
                 requestedPath = null;
             }
-            var fileAnswer = operation.File && !exec.DryRun;
+            // A read ignores --dry-run (Exec calls it as a read), so its file answer still streams.
+            var dryRun = exec.DryRun && !operation.IsRead;
+            var fileAnswer = operation.File && !dryRun;
             if (!fileAnswer)
             {
                 if (requestedPath is not null)
@@ -127,9 +129,9 @@ internal static class OpCommands
                         };
                     }
                     // Standard output is the file from its first byte: warnings and problems go to stderr after that.
-                    outWriter.RawOutput = true;
                     await using var standardOutput = context.OpenOutput();
-                    await FileTransfer.CopyAsync(context, connection.BaseUrl, response, standardOutput, $"the file of '{operation.Name}'", token).ConfigureAwait(false);
+                    await FileTransfer.CopyAsync(context, connection.BaseUrl, response, standardOutput, $"the file of '{operation.Name}'", token,
+                        onFirstWrite: () => outWriter.RawOutput = true).ConfigureAwait(false);
                     await standardOutput.FlushAsync(token).ConfigureAwait(false);
                     if (fallback is not null)
                     {

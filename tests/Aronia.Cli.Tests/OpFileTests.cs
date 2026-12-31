@@ -237,6 +237,72 @@ public sealed class OpFileTests : IDisposable
     }
 
     [Fact]
+    public async Task A_cut_body_stream_is_unreachable_in_both_modes()
+    {
+        _cli.Write("hero.jpg", "old");
+        _operation = _ => File(new CutStream([1, 2, 3]), "image/jpeg");
+
+        var saved = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl, "--output", "hero.jpg", "--json");
+        Assert.Equal(4, saved.ExitCode);
+        Assert.Equal(("unavailable", "unreachable"), ((string?)saved.Json["error"]!["code"], (string?)saved.Json["error"]!["reason"]));
+        Assert.Equal("old", System.IO.File.ReadAllText(Path.Combine(_cli.Directory, "hero.jpg")));
+        Assert.Empty(System.IO.Directory.GetFiles(_cli.Directory, "*.part", SearchOption.AllDirectories));
+
+        var raw = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl);
+        Assert.Equal(4, raw.ExitCode);
+        Assert.Equal(new byte[] { 1, 2, 3 }, raw.Raw);
+        Assert.Equal("", raw.Out);
+        Assert.Contains("(unavailable/unreachable)", raw.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_body_stream_failure_before_the_first_byte_follows_the_pre_byte_envelope_contract()
+    {
+        _operation = _ => File(new CutStream([]), "image/jpeg");
+
+        var raw = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl);
+        Assert.Equal(4, raw.ExitCode);
+        Assert.Empty(raw.Raw);
+        Assert.Equal(("unavailable", "unreachable"), ((string?)raw.Json["error"]!["code"], (string?)raw.Json["error"]!["reason"]));
+        Assert.Equal("", raw.Error);
+
+        _cli.Write("hero.jpg", "old");
+        var saved = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl, "--output", "hero.jpg", "--json");
+        Assert.Equal(4, saved.ExitCode);
+        Assert.Equal(("unavailable", "unreachable"), ((string?)saved.Json["error"]!["code"], (string?)saved.Json["error"]!["reason"]));
+        Assert.Equal("old", System.IO.File.ReadAllText(Path.Combine(_cli.Directory, "hero.jpg")));
+        Assert.Empty(System.IO.Directory.GetFiles(_cli.Directory, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task Cancelling_a_save_exits_130_and_leaves_no_partial_target()
+    {
+        using var cancel = new CancellationTokenSource();
+        _operation = _ => File(new CancellingStream(cancel), "image/jpeg");
+
+        var result = await _cli.RunAsync(cancel.Token, "op", "files.get", "id=hero", "--env", HostUrl, "--output", "hero.jpg", "--json");
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Equal(("cancelled", "cancelled"), ((string?)result.Json["error"]!["code"], (string?)result.Json["error"]!["reason"]));
+        Assert.False(_cli.Exists("hero.jpg"));
+        Assert.Empty(System.IO.Directory.GetFiles(_cli.Directory, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
+    public async Task A_local_write_failure_is_an_internal_file_system_problem()
+    {
+        _operation = _ => File([1, 2, 3], "image/jpeg");
+        _cli.Write("blocked", "not a folder");
+
+        var result = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl, "--output", "blocked/hero.jpg", "--json");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal(("internal", "fileSystem"), ((string?)result.Json["error"]!["code"], (string?)result.Json["error"]!["reason"]));
+        Assert.Equal("not a folder", _cli.Read("blocked"));
+        Assert.Empty(System.IO.Directory.GetFiles(_cli.Directory, "*.part", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public async Task Invalid_token_on_a_file_request_signs_in_once_and_retries()
     {
         var bearers = new List<string?>();
@@ -290,6 +356,9 @@ public sealed class OpFileTests : IDisposable
             var link = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl, "--output", "link-to-null", "--json");
             Assert.Equal(1, link.ExitCode);
             Assert.Equal(("usage", "badInput"), ((string?)link.Json["error"]!["code"], (string?)link.Json["error"]!["reason"]));
+            var proc = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl, "--output", "/proc/version", "--json");
+            Assert.Equal(1, proc.ExitCode);
+            Assert.Equal(("usage", "badInput"), ((string?)proc.Json["error"]!["code"], (string?)proc.Json["error"]!["reason"]));
             Assert.False(Called("/files/hero"));
         }
     }
@@ -324,6 +393,28 @@ public sealed class OpFileTests : IDisposable
         Assert.True(saved.ExitCode == 0, saved.Out + saved.Error);
         Assert.Equal(bytes, System.IO.File.ReadAllBytes(Path.Combine(_cli.Directory, "hero.jpg")));
         Assert.Equal("hero.jpg", (string?)saved.Json["data"]!["path"]);
+        Assert.Equal(bytes.Length, (long?)saved.Json["data"]!["size"]);
+    }
+
+    [Fact]
+    public async Task A_read_file_operation_with_dry_run_behaves_as_a_normal_read()
+    {
+        byte[] bytes = [7, 8, 9];
+        _operation = request =>
+        {
+            Assert.False(request.Headers.TryGetValues("Aronia-Dry-Run", out var dry) && dry.Contains("true"));
+            return File(bytes, "image/jpeg");
+        };
+
+        var raw = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl, "--dry-run");
+        Assert.True(raw.ExitCode == 0, raw.Out + raw.Error);
+        Assert.Equal(bytes, raw.Raw);
+        Assert.Equal("", raw.Out);
+        Assert.False(_cli.Exists("hero.jpg"));
+
+        var saved = await _cli.RunAsync("op", "files.get", "id=hero", "--env", HostUrl, "--dry-run", "--output", "hero.jpg", "--json");
+        Assert.True(saved.ExitCode == 0, saved.Out + saved.Error);
+        Assert.Equal(bytes, System.IO.File.ReadAllBytes(Path.Combine(_cli.Directory, "hero.jpg")));
         Assert.Equal(bytes.Length, (long?)saved.Json["data"]!["size"]);
     }
 
@@ -377,6 +468,86 @@ public sealed class OpFileTests : IDisposable
         Assert.True((bool)json.Json["data"]!["file"]!);
         var jsonOperation = await _cli.RunAsync("ops", "entries.get", "--env", HostUrl, "--json");
         Assert.False((bool)jsonOperation.Json["data"]!["file"]!);
+    }
+
+    /// <summary>A body that sends some bytes, then fails as a connection cut would.</summary>
+    private sealed class CutStream(byte[] first) : Stream
+    {
+        private int _position;
+
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (_position < first.Length)
+            {
+                var take = Math.Min(buffer.Length, first.Length - _position);
+                first.AsMemory(_position, take).CopyTo(buffer);
+                _position += take;
+                return ValueTask.FromResult(take);
+            }
+            throw new IOException("The response ended prematurely.");
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    /// <summary>A body whose first read cancels the command.</summary>
+    private sealed class CancellingStream(CancellationTokenSource cancel) : Stream
+    {
+        public override bool CanRead => true;
+
+        public override bool CanSeek => false;
+
+        public override bool CanWrite => false;
+
+        public override long Length => throw new NotSupportedException();
+
+        public override long Position
+        {
+            get => throw new NotSupportedException();
+            set => throw new NotSupportedException();
+        }
+
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            cancel.Cancel();
+            throw new OperationCanceledException(cancel.Token);
+        }
+
+        public override void Flush()
+        {
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+
+        public override void SetLength(long value) => throw new NotSupportedException();
+
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 
     /// <summary>A body that starts with some bytes, then goes silent until cancelled.</summary>

@@ -9,14 +9,17 @@ internal static class FileTransfer
     /// <summary>
     /// Copies the response's body to <paramref name="destination"/>, returning the bytes copied. A body that stops
     /// coming (nothing for <see cref="CliContext.DownloadIdleTimeout"/>, or a connection that ends) is an
-    /// <c>unavailable</c>/<c>unreachable</c> problem that names <paramref name="what"/>.
+    /// <c>unavailable</c>/<c>unreachable</c> problem that names <paramref name="what"/>. <paramref name="onFirstWrite"/>
+    /// runs once, after the first bytes reach the destination.
     /// </summary>
-    public static async Task<long> CopyAsync(CliContext context, Uri baseUrl, HttpResponseMessage response, Stream destination, string what, CancellationToken cancellationToken)
+    public static async Task<long> CopyAsync(CliContext context, Uri baseUrl, HttpResponseMessage response, Stream destination, string what, CancellationToken cancellationToken,
+        Action? onFirstWrite = null)
     {
         await using var body = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
         using var idle = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         var buffer = new byte[81920];
         long total = 0;
+        var wrote = false;
         while (true)
         {
             idle.CancelAfter(context.DownloadIdleTimeout);
@@ -35,6 +38,11 @@ internal static class FileTransfer
             }
             await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
             total += read;
+            if (!wrote)
+            {
+                wrote = true;
+                onFirstWrite?.Invoke();
+            }
         }
     }
 
