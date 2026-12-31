@@ -258,14 +258,9 @@ public static class MatchedLists
             else if (hasShared)
             {
                 // Added by the shared draft (no base), or changed there while the changeset removed it.
-                if (!hasBase)
+                if (!hasBase || !SameNode(sharedItem, baseItem))
                 {
                     merged[key] = (JsonObject)sharedItem!.DeepClone();
-                }
-                else if (!SameNode(sharedItem, baseItem))
-                {
-                    merged[key] = (JsonObject)sharedItem!.DeepClone();
-                    state.Replaced = true;
                 }
             }
             else if (hasChangeset)
@@ -274,10 +269,6 @@ public static class MatchedLists
                 if (!hasBase)
                 {
                     merged[key] = (JsonObject)changesetItem!.DeepClone();
-                }
-                else if (!SameNode(changesetItem, baseItem))
-                {
-                    state.Replaced = true;
                 }
             }
         }
@@ -288,7 +279,15 @@ public static class MatchedLists
         var kept = merged.Keys.ToHashSet(StringComparer.Ordinal);
         var baseSet = baseOrder.ToHashSet(StringComparer.Ordinal);
         var sharedSet = sharedOrder.ToHashSet(StringComparer.Ordinal);
-        var sharedReordered = !sharedOrder.Where(baseSet.Contains).SequenceEqual(baseOrder.Where(sharedSet.Contains), StringComparer.Ordinal);
+        var changesetSet = changesetOrder.ToHashSet(StringComparer.Ordinal);
+        var sharedCommon = sharedOrder.Where(baseSet.Contains).ToList();
+        var changesetCommon = changesetOrder.Where(baseSet.Contains).ToList();
+        var sharedReordered = !sharedCommon.SequenceEqual(baseOrder.Where(sharedSet.Contains), StringComparer.Ordinal);
+        var changesetReordered = !changesetCommon.SequenceEqual(baseOrder.Where(changesetSet.Contains), StringComparer.Ordinal);
+        if (sharedReordered && changesetReordered && !sharedCommon.SequenceEqual(changesetCommon, StringComparer.Ordinal))
+        {
+            state.Replaced = true;
+        }
         var preferred = sharedReordered ? sharedOrder : changesetOrder;
         var other = sharedReordered ? changesetOrder : sharedOrder;
         var order = new List<string>();

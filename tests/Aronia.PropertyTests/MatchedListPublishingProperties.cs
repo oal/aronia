@@ -98,6 +98,8 @@ internal sealed class PubOutcome
     public List<(int Locale, bool Changeset, string Text)> Lost { get; } = [];
 
     public List<(int Locale, string Text)> ResponseLost { get; } = [];
+
+    public List<(int Locale, List<string> Fields, List<string> Replaced)> UpdateTaken { get; } = [];
 }
 
 /// <summary>
@@ -1043,12 +1045,14 @@ internal sealed class MatchedListPublishingModel
     /// <c>changesets.updateScheduled</c> does: a change only in the shared draft or only in the changeset draft is
     /// kept, and where both changed the same value the shared draft wins.
     /// </summary>
-    private static List<PubItem> MergeShared(List<PubItem> before, List<PubItem> shared, List<PubItem> changeset)
+    private static (List<PubItem> Items, bool Replaced) MergeShared(
+        List<PubItem> before, List<PubItem> shared, List<PubItem> changeset)
     {
         var baseIndex = before.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var sharedIndex = shared.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var changesetIndex = changeset.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         static bool Same(PubItem a, PubItem b) => a.Label == b.Label && a.Name == b.Name;
+        var replaced = false;
         var merged = new Dictionary<string, PubItem>(StringComparer.Ordinal);
         foreach (var key in sharedIndex.Keys.Concat(changesetIndex.Keys).Distinct(StringComparer.Ordinal))
         {
@@ -1057,8 +1061,19 @@ internal sealed class MatchedListPublishingModel
             var hasChangeset = changesetIndex.TryGetValue(key, out var changesetItem);
             if (hasShared && hasChangeset)
             {
-                string? MergeText(string? baseText, string? sharedText, string? changesetText) =>
-                    hasBase ? (sharedText != baseText ? sharedText : changesetText) : (sharedText is null ? changesetText : sharedText);
+                string? MergeText(string? baseText, string? sharedText, string? changesetText)
+                {
+                    var sharedChanged = sharedText != baseText;
+                    if (!sharedChanged)
+                    {
+                        return changesetText;
+                    }
+                    if (changesetText != baseText && sharedText != changesetText)
+                    {
+                        replaced = true;
+                    }
+                    return sharedText;
+                }
                 merged[key] = new PubItem(key,
                     MergeText(baseItem?.Label, sharedItem!.Label, changesetItem!.Label),
                     MergeText(baseItem?.Name, sharedItem.Name, changesetItem.Name));
@@ -1081,10 +1096,18 @@ internal sealed class MatchedListPublishingModel
         var baseOrder = before.Select(i => i.Key).ToList();
         var sharedOrder = shared.Select(i => i.Key).ToList();
         var changesetOrder = changeset.Select(i => i.Key).ToList();
-        var kept = merged.Keys.ToHashSet(StringComparer.Ordinal);
         var baseSet = baseOrder.ToHashSet(StringComparer.Ordinal);
         var sharedSet = sharedOrder.ToHashSet(StringComparer.Ordinal);
-        var sharedReordered = !sharedOrder.Where(baseSet.Contains).SequenceEqual(baseOrder.Where(sharedSet.Contains), StringComparer.Ordinal);
+        var changesetSet = changesetOrder.ToHashSet(StringComparer.Ordinal);
+        var sharedCommon = sharedOrder.Where(baseSet.Contains).ToList();
+        var changesetCommon = changesetOrder.Where(baseSet.Contains).ToList();
+        var sharedReordered = !sharedCommon.SequenceEqual(baseOrder.Where(sharedSet.Contains), StringComparer.Ordinal);
+        var changesetReordered = !changesetCommon.SequenceEqual(baseOrder.Where(changesetSet.Contains), StringComparer.Ordinal);
+        if (sharedReordered && changesetReordered && !sharedCommon.SequenceEqual(changesetCommon, StringComparer.Ordinal))
+        {
+            replaced = true;
+        }
+        var kept = merged.Keys.ToHashSet(StringComparer.Ordinal);
         var preferred = sharedReordered ? sharedOrder : changesetOrder;
         var other = sharedReordered ? changesetOrder : sharedOrder;
         var order = new List<string>();
@@ -1127,7 +1150,7 @@ internal sealed class MatchedListPublishingModel
                 order.Add(key);
             }
         }
-        return [.. order.Select(key => merged[key].Copy())];
+        return ([.. order.Select(key => merged[key].Copy())], replaced);
     }
 
     private void RunUpdateScheduled(PubOutcome outcome)
@@ -1160,6 +1183,7 @@ internal sealed class MatchedListPublishingModel
         // Candidate drafts after taking shared in (not written yet).
         var candidate = new List<PubItem>?[3];
         var candidateCarried = new bool[3];
+        var candidateReplaced = new bool[3];
         var candidateTitle = Enumerable.Range(0, 3)
             .Select(l => (_changeset[l] is not null && _changesetTitle[l]) || (taken.Contains(l) && _sharedTitle[l])).ToArray();
         for (var l = 0; l < 3; l++)
@@ -1167,9 +1191,16 @@ internal sealed class MatchedListPublishingModel
             if (taken.Contains(l))
             {
                 var sharedItems = Copy(_shared[l]);
-                candidate[l] = _changeset[l] is { } changesetDraft
-                    ? MergeShared(_published[l] ?? _lastPublished[l] ?? [], sharedItems, changesetDraft)
-                    : sharedItems;
+                if (_changeset[l] is { } changesetDraft)
+                {
+                    var (mergedItems, mergedReplaced) = MergeShared(_published[l] ?? _lastPublished[l] ?? [], sharedItems, changesetDraft);
+                    candidate[l] = mergedItems;
+                    candidateReplaced[l] = mergedReplaced;
+                }
+                else
+                {
+                    candidate[l] = sharedItems;
+                }
                 candidateCarried[l] = _sharedCarried[l];
             }
             else if (_changeset[l] is not null)
@@ -1191,6 +1222,19 @@ internal sealed class MatchedListPublishingModel
             outcome.Unchanged = true;
             RunPublishChangeset(outcome, inResponse: false);
             return;
+        }
+        foreach (var l in taken.Order())
+        {
+            var oldView = ChangesetViewOf(l);
+            var newItems = candidate[l] ?? [];
+            if (SameItems(oldView, newItems))
+            {
+                continue;
+            }
+            var replacedFields = _changeset[l] is not null && candidateReplaced[l]
+                ? new List<string> { "inputs" }
+                : [];
+            outcome.UpdateTaken.Add((l, ["inputs"], replacedFields));
         }
         var existing = drafted.Where(l => !taken.Contains(l)).Order().ToList();
         foreach (var l in taken)
@@ -1272,6 +1316,27 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Label, "a", "A en changeset"),
             new PubWrite(MatchedListPublishingModel.Nb, true, PubWriteKind.Label, "a", "A nb changeset"),
             new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Label, "a", "A nb shared"),
+            new PubUpdateScheduled(),
+        ],
+        // Both sides reorder the list differently: the shared order wins and the field is reported replaced.
+        [
+            new PubUnpublishInChangeset(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "b", "B en"),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "c", "C en"),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Label, "b", "B nb"),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Label, "c", "C nb"),
+            new PubPublish(MatchedListPublishingModel.En),
+            new PubPublish(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Move, "a", null),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Move, "b", null),
+            new PubUpdateScheduled(),
+        ],
+        // A never-published language: the shared item text wins, is reported replaced and gets a checkpoint.
+        [
+            new PubUnpublishInChangeset(MatchedListPublishingModel.De),
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Label, "a", "A de changeset"),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "a", "A de shared"),
             new PubUpdateScheduled(),
         ],
     ];
@@ -1598,9 +1663,40 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             throw new PropertyFailure($"updateScheduled answered {(int)updated.Status}; expected 200: {updated.Text}");
         }
         CheckWarnings(new PubUpdateScheduled(), outcome, updated.Json);
+        await CheckUpdateReportsAsync(outcome, updated.Json);
         host.Clock.Advance(TimeSpan.FromHours(2));
         await host.Services.GetRequiredService<DueWorkPublisher>().RunDueAsync(CancellationToken.None);
         await NewChangesetAsync();
+    }
+
+    private async Task CheckUpdateReportsAsync(PubOutcome outcome, JsonNode? json)
+    {
+        var actual = (json?["taken"] as JsonArray ?? []).OfType<JsonObject>().ToList();
+        if (actual.Count != outcome.UpdateTaken.Count)
+        {
+            throw new PropertyFailure($"updateScheduled reported {actual.Count} taken parts; the model says {outcome.UpdateTaken.Count}: {json?.ToJsonString()}");
+        }
+        foreach (var (locale, fields, replaced) in outcome.UpdateTaken)
+        {
+            var code = Locale(locale);
+            var entry = actual.FirstOrDefault(t => (string?)t["locale"] == code)
+                ?? throw new PropertyFailure($"updateScheduled reported no taken part for '{code}': {json?.ToJsonString()}");
+            var actualFields = entry["fields"]!.AsArray().Select(f => (string?)f).ToList();
+            var actualReplaced = entry["replaced"]!.AsArray().Select(f => (string?)f).ToList();
+            if (!actualFields.SequenceEqual(fields, StringComparer.Ordinal) || !actualReplaced.SequenceEqual(replaced, StringComparer.Ordinal))
+            {
+                throw new PropertyFailure($"updateScheduled reported fields [{string.Join(", ", actualFields)}] and replaced [{string.Join(", ", actualReplaced)}] for '{code}'; the model says fields [{string.Join(", ", fields)}] and replaced [{string.Join(", ", replaced)}]: {json?.ToJsonString()}");
+            }
+            if (replaced.Count > 0)
+            {
+                var (status, versions, body) = await SendAsync(host.Authoring, HttpMethod.Get,
+                    $"entries/{_entry}/versions?locale={code}&kind=checkpoint&limit=100&changeset={_changeset}", null);
+                if (status != HttpStatusCode.OK || (versions?["items"]?.AsArray().Count ?? 0) == 0)
+                {
+                    throw new PropertyFailure($"updateScheduled reported replaced fields for '{code}' but wrote no checkpoint: {body}");
+                }
+            }
+        }
     }
 
     private static void CheckWarnings(PubCommand command, PubOutcome outcome, JsonNode? json)
