@@ -925,6 +925,122 @@ public sealed class MatchedListPartTests
             (string?)w!["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains("'de'", StringComparison.Ordinal));
     }
 
+    /// <summary>An entry live in en and nb with a nested tree: o1 (holding o1x) and c1 in a, and b.</summary>
+    private static async Task<string> WithNestedItemsAsync(AroniaTestHost host)
+    {
+        static JsonObject A(string locale) => Input("a", $"A {locale}", "inv-a",
+            options: new JsonArray(Option("o1", "v1", $"O1 {locale}", options: new JsonArray(Option("o1x", "v1x", $"O1x {locale}")))),
+            choices: new JsonArray(Choice("c1", "cv1", $"C1 {locale}")));
+        var id = await CreateAsync(host, "en", A("en"), Input("b", "B en", "inv-b"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", A("nb"), Input("b", "B nb", "inv-b")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        return id;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_first_list_that_moves_a_nested_item_keeps_it_once_with_what_it_holds(bool namesItsOldItem)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        var b = Input("b", "B de", "inv-b", options: new JsonArray(Option("o1", "v1", "O1 de")));
+        var written = (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["title"] = "Formular",
+            ["inputs"] = namesItsOldItem ? new JsonArray(Input("a", "A de", "inv-a"), b) : new JsonArray(b),
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        Assert.Equal("[a:A en:inv-a]choice(c1:cv1:C1 en)[b:B en:inv-b]opt(o1:v1:O1 en<o1x:v1x:O1x en>)", NestedSignature(await EntryAsync(host, id, "en")));
+        Assert.Equal("[a:A nb:inv-a]choice(c1:cv1:C1 nb)[b:B nb:inv-b]opt(o1:v1:O1 nb<o1x:v1x:O1x nb>)", NestedSignature(await EntryAsync(host, id, "nb")));
+        Assert.Equal($"[a:{(namesItsOldItem ? "A de" : "")}:inv-a]choice(c1:cv1:)[b:B de:inv-b]opt(o1:v1:O1 de<o1x:v1x:>)",
+            NestedSignature(await EntryAsync(host, id, "de")));
+    }
+
+    [Fact]
+    public async Task A_first_list_whose_item_leaves_out_its_nested_lists_keeps_them()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        var before = NestedSignature(await EntryAsync(host, id, "en"));
+        var written = (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["title"] = "Formular",
+            ["inputs"] = new JsonArray(new JsonObject
+            {
+                ["key"] = "a", ["type"] = "formInput", ["fields"] = new JsonObject { ["label"] = "A de", ["name"] = "inv-a" },
+            }, Input("b", "B de", "inv-b")),
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        Assert.Equal(before, NestedSignature(await EntryAsync(host, id, "en")));
+        Assert.Equal("[a:A de:inv-a]opt(o1:v1:<o1x:v1x:>)choice(c1:cv1:)[b:B de:inv-b]", NestedSignature(await EntryAsync(host, id, "de")));
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("addLocale")]
+    [InlineData("addLocaleFrom")]
+    public async Task A_first_list_sent_without_keys_takes_the_keys_it_starts_with_and_adds_no_item(string how)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        var before = NestedSignature(await EntryAsync(host, id, "en"));
+        var a = Input("a", "A de", "inv-a",
+            options: KeylessOptions(new JsonArray(Option("o1", "v1", "O1 de", options: new JsonArray(Option("o1x", "v1x", "O1x de"))))),
+            choices: KeylessOptions(new JsonArray(Choice("c1", "cv1", "C1 de"))));
+        var b = Input("b", "B de", "inv-b");
+        a.Remove("key");
+        b.Remove("key");
+        var fields = FieldsJson("Formular", a, b);
+        var written = (how == "update"
+            ? await PatchAsync(host, id, "de", fields)
+            : await AddLocaleAsync(host, id, "de", fields, how == "addLocale" ? null : "en")).Expect(how == "update" ? HttpStatusCode.OK : HttpStatusCode.Created).Json;
+        Assert.Contains(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "matchedListKeys");
+        Assert.Equal(before, NestedSignature(await EntryAsync(host, id, "en")));
+        Assert.Equal(before.Replace(" en", " de", StringComparison.Ordinal), NestedSignature(await EntryAsync(host, id, "de")));
+    }
+
+    [Fact]
+    public async Task A_carry_into_a_published_languages_shared_draft_keeps_the_conflict_markers_of_its_other_fields()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        await PublishAsync(host, id);
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular", Input("a", "A de", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "German without items");
+        (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Changeset" }, changeset, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Shared" })).Expect(HttpStatusCode.OK);
+
+        // The publish changes the title under the shared draft, and en's removal of a is carried into that draft.
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Empty(Keys(await EntryAsync(host, id, "de")));
+        (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("de") }))
+            .Problem(HttpStatusCode.Conflict, "conflict", "fieldConflict");
+    }
+
+    [Fact]
+    public async Task A_language_published_with_only_new_texts_has_no_draft_after_another_languages_items_change()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"), Input("b", "B en", "inv-b"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a"), Input("b", "B nb", "inv-b")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        // nb goes live without b by itself, so en still has b live and only a draft without it.
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs"] = new JsonArray(Input("a", "A nb", "inv-a")) })).Expect(HttpStatusCode.OK);
+        await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("nb") });
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs"] = new JsonArray(Input("a", "A nb 2", "inv-a")) })).Expect(HttpStatusCode.OK);
+
+        await PublishAsync(host, id);
+        Assert.Empty((await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+        Assert.Equal("A nb 2", (string?)ItemFields(await EntryAsync(host, id, "nb"), "a")["label"]);
+    }
+
     [Fact]
     public async Task A_list_based_on_a_read_from_before_a_language_started_again_conflicts()
     {

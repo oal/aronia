@@ -2159,7 +2159,8 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         return sharedViews.All(v => !_everPublished.Contains(v.Locale)
                 ? v.Items.All(i => i.Label != "")
                 : !string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label))) &&
-            changesetViews.All(v => !string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label))) &&
+            changesetViews.All(v => !_everPublished.Contains(v.Locale) ||
+                (!string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label)))) &&
             Enumerable.Range(0, 3).All(l => views.Any(v => v.Locale == l && !string.IsNullOrEmpty((string?)v.View["fields"]?["title"])) &&
                 keys.IsSubsetOf(views.Where(v => v.Locale == l).SelectMany(v => v.Items).Where(i => !string.IsNullOrEmpty(i.Label)).Select(i => i.Key)));
     }

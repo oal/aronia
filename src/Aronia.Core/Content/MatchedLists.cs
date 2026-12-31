@@ -85,94 +85,96 @@ public static class MatchedLists
         var otherLost = FindLostTexts(schema, field, context, otherList, result.List);
         return new MatchedListCarry(result.List, result.Changed, writerLost, otherLost);
     }
+
     /// <summary>
-    /// The list a language starting fresh keeps when it gives a matched list whole: items of <paramref name="start"/>
-    /// whose key <paramref name="given"/> doesn't name stay before the given ones, and each given item paired by key
-    /// keeps the unseen items of every nested matched list and plain-object list, at every level. Invariant values
-    /// follow the given list.
+    /// The list a language starting fresh keeps when it gives a matched list whole: what <paramref name="start"/> holds and
+    /// <paramref name="given"/> names nowhere stays, at every level, before the given items of its list. A given node pairs with
+    /// the one of the same key wherever it stood, and a list sent without keys pairs by position as <see cref="KeySettlement"/>
+    /// does. A nested value left out stays as it starts. Invariant values follow the given list.
     /// </summary>
     internal static JsonArray KeepUnseen(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? start, JsonArray? given)
     {
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(field);
-        return KeepUnseenList(schema, field, context, start ?? [], given ?? []);
+        var state = new UnseenState(schema, IndexItems(schema, field, context, start), IndexItems(schema, field, context, given).ContainsKey);
+        return KeepUnseenList(state, field, context, start ?? [], given ?? []);
     }
 
-    private static JsonArray KeepUnseenList(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray start, JsonArray given)
+    /// <summary>What the fresh language starts with, by key, and whether the given list names a key anywhere.</summary>
+    private sealed record UnseenState(ContentSchema Schema, Dictionary<string, JsonObject> Start, Func<string, bool> Named);
+
+    private static JsonArray KeepUnseenList(UnseenState state, FieldSchema field, MatchedContext context, JsonArray start, JsonArray given)
     {
-        var givenKeys = given.OfType<JsonObject>().Select(i => Text(i["key"])).OfType<string>().ToHashSet(StringComparer.Ordinal);
-        var startItems = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var node in start)
+        var positional = PairsByPosition(state, field, start, given);
+        var result = positional ? [] : (JsonArray)PruneField(state.Schema, field, context, start, state.Named)!;
+        for (var i = 0; i < given.Count; i++)
         {
-            if (node is JsonObject item && Text(item["key"]) is { } key)
-            {
-                startItems.TryAdd(key, item);
-            }
-        }
-        var result = new JsonArray();
-        foreach (var node in start)
-        {
-            if (node is JsonObject item && Text(item["key"]) is { } key && !givenKeys.Contains(key))
-            {
-                result.Add((JsonNode?)node.DeepClone());
-            }
-        }
-        foreach (var node in given)
-        {
-            if (node is JsonObject item && Text(item["key"]) is { } key && startItems.TryGetValue(key, out var old) && SameItemShape(field, item, old))
-            {
-                result.Add((JsonNode?)KeepUnseenItem(schema, field, context, old, item));
-            }
-            else
-            {
-                result.Add(node?.DeepClone());
-            }
+            var old = positional ? start[i] as JsonObject
+                : given[i] is JsonObject named && Text(named["key"]) is { } key ? state.Start.GetValueOrDefault(key) : null;
+            result.Add(given[i] is JsonObject item && old is not null && SameItemShape(field, item, old)
+                ? (JsonNode?)KeepUnseenNode(state, field, context, old, item)
+                : given[i]?.DeepClone());
         }
         return result;
     }
 
-    private static JsonObject KeepUnseenItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject start, JsonObject given)
+    /// <summary>Whether a list with items without keys takes the stored keys by position (<see cref="PrepareKeys"/>), so it leaves no item unnamed.</summary>
+    private static bool PairsByPosition(UnseenState state, FieldSchema field, JsonArray start, JsonArray given) =>
+        given.Count == start.Count && given.Any(node => node is JsonObject item && Text(item["key"]) is null) &&
+        given.Zip(start).All(pair => pair is { First: JsonObject item, Second: JsonObject old } && Text(old["key"]) is { } oldKey &&
+            (Text(item["key"]) is { } key ? key == oldKey : !state.Named(oldKey)) && SameItemType(field, old, item));
+
+    private static JsonObject KeepUnseenNode(UnseenState state, FieldSchema field, MatchedContext context, JsonObject start, JsonObject given)
     {
         var result = (JsonObject)given.DeepClone();
-        if (Shared(given) || given["fields"] is not JsonObject givenFields || start["fields"] is not JsonObject startFields ||
-            ItemSet(schema, field, given) is not { } set)
+        if (!Shared(given) && given["fields"] is JsonObject givenFields && start["fields"] is JsonObject startFields &&
+            ItemSet(state.Schema, field, given) is { } set)
         {
-            return result;
+            result["fields"] = KeepUnseenFields(state, set, field.ChildContext(context), startFields, givenFields);
         }
-        result["fields"] = KeepUnseenFields(schema, set, field.ChildContext(context), startFields, givenFields);
         return result;
     }
 
-    private static JsonObject KeepUnseenFields(ContentSchema schema, IFieldSet set, MatchedContext context, JsonObject startFields, JsonObject givenFields)
+    private static JsonObject KeepUnseenFields(UnseenState state, IFieldSet set, MatchedContext context, JsonObject startFields, JsonObject givenFields)
     {
         var result = (JsonObject)givenFields.DeepClone();
         foreach (var inner in set.Fields)
         {
-            if (!givenFields.TryGetPropertyValue(inner.Key, out var givenValue) || inner.IsItemInvariant(context))
+            if (inner.IsItemInvariant(context) || inner.Retired)
             {
                 continue;
             }
-            startFields.TryGetPropertyValue(inner.Key, out var startValue);
+            var startValue = Field(startFields, inner);
+            var isGiven = givenFields.TryGetPropertyValue(inner.Key, out var givenValue);
             if (inner.IsMatchedList(context))
             {
                 if (givenValue is null or JsonArray)
                 {
-                    result[inner.Key] = KeepUnseenList(schema, inner, context, startValue as JsonArray ?? [], givenValue as JsonArray ?? []);
+                    result[inner.Key] = KeepUnseenList(state, inner, context, startValue as JsonArray ?? [], givenValue as JsonArray ?? []);
                 }
+            }
+            else if (inner.Kind is not (FieldKind.Component or FieldKind.Object))
+            {
                 continue;
             }
-            if (inner.Kind == FieldKind.Component && givenValue is JsonObject component && startValue is JsonObject startComponent &&
-                !Shared(component) && SameSingleShape(component, startComponent) &&
-                component["fields"] is JsonObject componentFields && startComponent["fields"] is JsonObject startComponentFields &&
-                ItemSet(schema, inner, component) is { } componentSet)
+            else if (!isGiven)
             {
-                var copy = (JsonObject)component.DeepClone();
-                copy["fields"] = KeepUnseenFields(schema, componentSet, inner.ChildContext(context), startComponentFields, componentFields);
-                result[inner.Key] = copy;
+                if (startValue is not null)
+                {
+                    result[inner.Key] = PruneField(state.Schema, inner, context, startValue, state.Named);
+                }
             }
-            else if (inner.Kind == FieldKind.Object && inner.Object is { } objectSchema && givenValue is JsonObject plain && startValue is JsonObject startPlain)
+            else if (inner.Kind == FieldKind.Component && givenValue is JsonObject component)
             {
-                result[inner.Key] = KeepUnseenFields(schema, objectSchema, inner.ChildContext(context), startPlain, plain);
+                var old = Text(component["key"]) is { } key ? state.Start.GetValueOrDefault(key) : startValue as JsonObject;
+                if (old is not null && SameSingleShape(component, old))
+                {
+                    result[inner.Key] = KeepUnseenNode(state, inner, context, old, component);
+                }
+            }
+            else if (inner.Object is { } objectSchema && givenValue is JsonObject plain && startValue is JsonObject startPlain)
+            {
+                result[inner.Key] = KeepUnseenFields(state, objectSchema, inner.ChildContext(context), startPlain, plain);
             }
         }
         return result;
