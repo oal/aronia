@@ -248,9 +248,11 @@ Then the loop is:
   starts skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it.
   `aronia reset` drops and reseeds the database, and is refused unless the environment is `development` or `test`.
   `aronia seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and
-  publishes nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users
-  and tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
-  operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
+  publishes nothing); `aronia reset` reads the seed and checks it with `plans.check` before it calls `system.reset`
+  (a plan too large to check is a warning, and `--no-seed` skips the seed), so a missing or invalid seed deletes
+  nothing, and its dry run reports the check's answer as `seed`; `aronia reset` then runs `system.reset` (it deletes
+  all content and keeps the schema, sites, users and tokens; the domain core refuses it outside `development` and
+  `test`, and it is confirmed like any destructive operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
   from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. In both environments the dry
   run counts with a plain read (the entry count and the event log's last position and size, which a confirm token
   binds to) and locks nothing, and nothing is deleted before the call is real and confirmed: the real call locks the
