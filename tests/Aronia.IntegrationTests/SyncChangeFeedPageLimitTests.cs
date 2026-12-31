@@ -1,7 +1,10 @@
+using System.Net;
 using Microsoft.Extensions.DependencyInjection;
+using Aronia.Operations.Tokens;
 using Aronia.Storage;
 using Aronia.Sync;
 using Aronia.Testing;
+using Aronia.TestModel;
 using Aronia.TestStorage;
 
 namespace Aronia.IntegrationTests;
@@ -76,6 +79,99 @@ public sealed class SyncChangeFeedPageLimitTests
         Assert.False(second.More);
         Assert.Equal(matched, Assert.Single(second.Items).Entry.ToString());
         Assert.NotEqual(first.Next, second.Next);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pull_and_push_persist_the_cursor_of_a_zero_item_capped_page_and_continue(bool push)
+    {
+        await using var source = await AroniaTestHost.StartAsync<TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:EnvironmentName"] = "prod" }, listen: true);
+        await Entries.CreateAndPublishAsync(source, Entries.Author("Baseline"));
+        await source.WaitForEventsAsync(Ct);
+        var token = (await source.ExecuteAsync(new CreateToken { Name = "Sync", Scopes = ["content:read"] })).Secret;
+        await using var target = await AroniaTestHost.StartAsync<TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?>
+            {
+                ["Aronia:Sync:Sources:prod:Url"] = source.Address!.ToString(),
+                ["Aronia:Sync:Sources:prod:Token"] = token,
+                ["Aronia:Sync:PushFrom:0"] = "prod",
+            });
+
+        if (push)
+        {
+            var baseline = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+            Assert.False(baseline.More);
+            var pushed = await target.ExecuteAsync(new SyncPush { Changes = baseline });
+            while (pushed.More)
+            {
+                pushed = await target.ExecuteAsync(new SyncPush { Changes = baseline with { Items = [], Since = baseline.Next }, Finish = true });
+            }
+            Assert.Equal("published", pushed.Step);
+        }
+        else
+        {
+            var pulled = await target.ExecuteAsync(new SyncPull { Source = "prod" });
+            while (pulled.More)
+            {
+                pulled = await target.ExecuteAsync(new SyncPull { Source = "prod" });
+            }
+            Assert.Equal("published", pulled.Step);
+        }
+        var before = (await target.ExecuteAsync(new ListSyncSources())).Items.Single().Cursor;
+        Assert.NotNull(before);
+
+        await InsertNoiseAsync(source, 11_000);
+        var later = await Entries.CreateAndPublishAsync(source, Entries.Author("Later"));
+        await source.WaitForEventsAsync(Ct);
+
+        if (push)
+        {
+            var firstPage = await source.ExecuteAsync(new GetSyncChanges { Limit = 100, Since = before });
+            Assert.True(firstPage.More);
+            Assert.Empty(firstPage.Items);
+            Assert.True(SyncCursor.Parse(firstPage.Next).IsAfter(SyncCursor.Parse(before)));
+            var pushed = await target.ExecuteAsync(new SyncPush { Changes = firstPage });
+            Assert.Equal("pushed", pushed.Step);
+            Assert.True(pushed.More);
+            Assert.Equal(firstPage.Next, pushed.Cursor);
+            Assert.Null(pushed.Changeset);
+            Assert.Empty(pushed.Applied);
+            Assert.Equal(firstPage.Next, (await target.ExecuteAsync(new ListSyncSources())).Items.Single().Cursor);
+
+            var secondPage = await source.ExecuteAsync(new GetSyncChanges { Limit = 100, Since = firstPage.Next });
+            Assert.False(secondPage.More);
+            Assert.Contains(secondPage.Items, i => i.Entry == Guid.Parse(later));
+            var applied = await target.ExecuteAsync(new SyncPush { Changes = secondPage });
+            Assert.Contains(applied.Applied, a => a.Entry == Guid.Parse(later));
+            while (applied.More)
+            {
+                applied = await target.ExecuteAsync(new SyncPush { Changes = secondPage with { Items = [], Since = secondPage.Next }, Finish = true });
+            }
+            Assert.Equal("published", applied.Step);
+        }
+        else
+        {
+            var firstPage = await target.ExecuteAsync(new SyncPull { Source = "prod" });
+            Assert.Equal("pulled", firstPage.Step);
+            Assert.True(firstPage.More);
+            Assert.Null(firstPage.Changeset);
+            Assert.Empty(firstPage.Applied);
+            Assert.Empty(firstPage.Conflicts);
+            Assert.True(SyncCursor.Parse(firstPage.Cursor!).IsAfter(SyncCursor.Parse(before)));
+            Assert.Equal(firstPage.Cursor, (await target.ExecuteAsync(new ListSyncSources())).Items.Single().Cursor);
+
+            var applied = firstPage;
+            while (applied.More)
+            {
+                applied = await target.ExecuteAsync(new SyncPull { Source = "prod" });
+            }
+            Assert.Equal("published", applied.Step);
+        }
+        (await target.Query.GetJson($"entries/{later}?site=docs&locale=en")).Expect(HttpStatusCode.OK);
     }
 
     /// <summary>Appends non-published events, which the change feed reads over without naming an entry.</summary>

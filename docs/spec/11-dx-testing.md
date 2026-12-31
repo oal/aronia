@@ -874,8 +874,9 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     placeholder, with `{hash}` as 8 hex characters stable per entry and field; else a required text field's with
     `scrubbed-{8 hex}`; else an empty list, the field's default when it can't be null, or null: values that publish,
     which the build checks, ARN0029 in [04](04-schema.md)); `entries` reads given entries again. Pages hold up to
-    `limit` entries (100, at most 500). One call reads at most 10 event pages (10,000 events); when more events follow, it stops with
-    `more: true` and the cursor it reached in `next`, even when it collected no items, and the caller continues from there. It is every site's feed, so a reader whose `content.read` has a site limit is refused it
+    `limit` entries (100, at most 500). One call reads at most 10 event pages (10,000 events) and stops there with
+    `more: true` and the cursor it reached in `next`, even when it collected no items and even when the log ends exactly there,
+    so the next call may return no items. It is every site's feed, so a reader whose `content.read` has a site limit is refused it
     ([09](09-security.md#grant-limits-m21)). A page that names a file by anything but its SHA-256, a size and a media type is refused whole:
     `usage`/`badInput` for a push, `unavailable`/`syncSourceUnavailable` for a pull.
   - **Personal data on the source (M10-B2).** A source scrubs whatever the reader asks where `Aronia:Sync:RequireScrub`
