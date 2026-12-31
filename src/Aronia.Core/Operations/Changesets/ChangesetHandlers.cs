@@ -268,8 +268,11 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         CheckBaseRevision(op, requested);
 
         // The rights and edit leases of every language that enters are checked before anything is written.
-        var forkedLocales = parts.Where(p => p.Draft is null && !p.IsInvariant).Select(p => p.Locale).ToList();
-        await MatchedWrites.RequireEnteringAsync(ctx, loaded, changeset.Id, forkedLocales, sharedLayer: discard, ct).ConfigureAwait(false);
+        if (loaded.Type.HasMatchedList && loaded.Type.HasVariants)
+        {
+            var forkedLocales = parts.Where(p => p.Draft is null && !p.IsInvariant).Select(p => p.Locale).ToList();
+            await MatchedWrites.RequireEnteringAsync(ctx, loaded, changeset.Id, forkedLocales, sharedLayer: discard, ct).ConfigureAwait(false);
+        }
         if (companions.Count > 0)
         {
             MatchedWrites.WarnEntering(ctx, companions, asked);

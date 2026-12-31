@@ -91,7 +91,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             .ToList();
 
         // The rights and edit leases of every language taken in are checked before anything is written.
-        foreach (var group in plan.Entries)
+        foreach (var group in plan.Entries.Where(g => g.Loaded.Type.HasMatchedList && g.Loaded.Type.HasVariants))
         {
             var locales = group.Parts.Where(p => !p.Part.IsInvariant).Select(p => p.Part.Locale).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
             await MatchedWrites.RequireEnteringAsync(ctx, group.Loaded, changeset.Id, locales, sharedLayer: true, ct).ConfigureAwait(false);

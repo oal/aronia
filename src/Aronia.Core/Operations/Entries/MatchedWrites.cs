@@ -432,12 +432,11 @@ internal static class MatchedWrites
         var existingSet = existing.Where(l => l != PartRow.Invariant && !enteringSet.Contains(l) && loaded.Variant(l) is { Draft: not null })
             .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         var changes = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-        var sourceEntering = sourceLocale is not null && enteringSet.Contains(sourceLocale) ? sourceLocale : enteringSet[0];
         // The languages the entering drafts' difference goes to: the other entering drafts, the changeset's
         // existing drafts, and the live languages without a draft (which get a carried-only draft only when
         // there is a real difference). A language entering from the published version is none of these, so
         // nothing is carried or aligned with it (rule 2).
-        var targets = enteringSet.Where(l => l != sourceEntering)
+        var targets = enteringSet
             .Concat(existingSet)
             .Concat(AvailableLocales(loaded, target, changes, excluding: null)
                 .Where(l => loaded.Variant(l) is { Draft: null }))
@@ -453,6 +452,14 @@ internal static class MatchedWrites
             baseFields[locale] = part.BaseFields;
             current[locale] = part.CurrentFields;
         }
+        bool HasAnyDifference(string locale) =>
+            fields.Any(f => HasDifference(ctx, f, baseFields[locale][f.Key] as JsonArray, current[locale][f.Key] as JsonArray));
+        // One entering language is the source; prefer one with a real difference in the matched lists.
+        var sourceEntering = sourceLocale is not null && enteringSet.Contains(sourceLocale) && HasAnyDifference(sourceLocale)
+            ? sourceLocale
+            : enteringSet.FirstOrDefault(HasAnyDifference)
+                ?? (sourceLocale is not null && enteringSet.Contains(sourceLocale) ? sourceLocale : enteringSet[0]);
+        targets.Remove(sourceEntering);
         var pending = new Dictionary<string, ReconcileWrite>(StringComparer.Ordinal);
         void Note(string locale, List<string> changed, List<string> lost)
         {

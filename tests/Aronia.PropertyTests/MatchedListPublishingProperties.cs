@@ -117,6 +117,7 @@ internal sealed class MatchedListPublishingModel
     private readonly bool[] _sharedDraft = [false, false, true];
     private readonly bool[] _sharedCarried = [false, false, false];
     private readonly bool[] _sharedShell = [false, false, false];
+    private readonly bool[] _sharedDefault = [false, false, false];
     private readonly List<PubItem>?[] _changeset = [null, null, null];
     private readonly bool[] _changesetCarried = [false, false, false];
     private readonly List<PubItem>?[] _lastPublished = [null, null, null];
@@ -355,22 +356,37 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         _shared[locale] = after;
-        if (_live[locale] && _published[locale] is { } published && SameItems(published, after))
+        _sharedDraft[locale] = true;
+        _sharedCarried[locale] = false;
+        _sharedShell[locale] = false;
+        NormalizeSharedDraft(locale);
+        if (StructureChanged(before, after))
+        {
+            CarryToOthers(before, after, layer: 0, writer: locale, outcome, inResponse: true);
+        }
+    }
+
+    private void NormalizeSharedDraft(int locale)
+    {
+        if (!_sharedDraft[locale])
+        {
+            return;
+        }
+        if (_live[locale] && _published[locale] is { } published && SameItems(published, _shared[locale]))
         {
             // A shared draft that changes nothing against the published version is deleted.
+            _shared[locale] = Copy(published);
             _sharedDraft[locale] = false;
             _sharedCarried[locale] = false;
             _sharedShell[locale] = false;
         }
-        else
+        else if (!_live[locale] && SameItems(_lastPublished[locale] ?? [], _shared[locale])
+            && (_lastPublished[locale] is not null || _sharedDefault[locale]))
         {
+            // An unpublished language keeps an empty shell, which has no shared changes of its own.
             _sharedDraft[locale] = true;
             _sharedCarried[locale] = false;
-            _sharedShell[locale] = false;
-        }
-        if (StructureChanged(before, after))
-        {
-            CarryToOthers(before, after, layer: 0, writer: locale, outcome, inResponse: true);
+            _sharedShell[locale] = true;
         }
     }
 
@@ -424,10 +440,6 @@ internal sealed class MatchedListPublishingModel
                 _changeset[l] = Copy(_shared[l]);
                 _changesetCarried[l] = l == locale ? false : _sharedCarried[l];
             }
-            foreach (var l in entering.Where(l => l != locale))
-            {
-                outcome.Entered.Add(l);
-            }
         }
         var layerBefore = Copy(_changeset[locale]!);
         var (layerAfter, layerReason) = Apply(Copy(layerBefore), write);
@@ -445,6 +457,10 @@ internal sealed class MatchedListPublishingModel
         }
         _changeset[locale] = layerAfter;
         _changesetCarried[locale] = false;
+        foreach (var l in entering.Where(l => l != locale))
+        {
+            outcome.Entered.Add(l);
+        }
         if (enteringFromShared)
         {
             ReconcileChangeset(outcome, entering, existing, inResponse: true, sourceLocale: locale);
@@ -498,6 +514,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[other] = true;
                 _sharedCarried[other] = !hadOwnDraft;
                 _sharedShell[other] = false;
+                NormalizeSharedDraft(other);
             }
             else
             {
@@ -592,6 +609,7 @@ internal sealed class MatchedListPublishingModel
         {
             _sharedDraft[locale] = true;
             _sharedShell[locale] = true;
+            _sharedDefault[locale] = true;
             _shared[locale] = Copy(_lastPublished[locale] ?? []);
         }
         _sharedCarried[locale] = false;
@@ -663,12 +681,14 @@ internal sealed class MatchedListPublishingModel
 
     private void ReconcileChangeset(PubOutcome outcome, IReadOnlyList<int> enteringIn, IReadOnlyList<int> existingIn, bool inResponse, int? sourceLocale = null)
     {
-        var entering = enteringIn.Where(l => _changeset[l] is not null).Distinct().Order().ToList();
+        var entering = enteringIn.Where(l => _changeset[l] is not null)
+            .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
         if (entering.Count == 0)
         {
             return;
         }
-        var existing = existingIn.Where(l => _changeset[l] is not null && !entering.Contains(l)).Distinct().Order().ToList();
+        var existing = existingIn.Where(l => _changeset[l] is not null && !entering.Contains(l))
+            .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
         // First: the changeset's other drafts' own difference from their base into every entering draft.
         if (existing.Count > 0)
         {
@@ -698,13 +718,29 @@ internal sealed class MatchedListPublishingModel
             }
         }
         // Then: the entering drafts' difference from their base into the other entering drafts, the other drafts and live languages without one.
-        var enteringSource = sourceLocale is int chosen && entering.Contains(chosen) ? chosen : entering[0];
-        var baseItems = BaseItems(enteringSource);
-        var enteringCurrent = Copy(_changeset[enteringSource]!);
-        if (!StructureChanged(baseItems, enteringCurrent))
+        bool HasDifference(int l) => StructureChanged(BaseItems(l), _changeset[l]!);
+        int? enteringSource = null;
+        if (sourceLocale is int chosen && entering.Contains(chosen) && HasDifference(chosen))
+        {
+            enteringSource = chosen;
+        }
+        else
+        {
+            foreach (var l in entering)
+            {
+                if (HasDifference(l))
+                {
+                    enteringSource = l;
+                    break;
+                }
+            }
+        }
+        if (enteringSource is not { } sourceIndex)
         {
             return;
         }
+        var baseItems = BaseItems(sourceIndex);
+        var enteringCurrent = Copy(_changeset[sourceIndex]!);
         var targets = entering.Where(l => l != enteringSource)
             .Concat(existing)
             .Concat(Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l)))
@@ -790,6 +826,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[other] = true;
                 _sharedCarried[other] = !hadOwn;
                 _sharedShell[other] = false;
+                NormalizeSharedDraft(other);
                 foreach (var text in lost)
                 {
                     outcome.Lost.Add((other, false, text));
@@ -859,6 +896,7 @@ internal sealed class MatchedListPublishingModel
             _sharedDraft[l] = true;
             _sharedShell[l] = false;
             _sharedCarried[l] = !hadOwn;
+            NormalizeSharedDraft(l);
             foreach (var text in lost)
             {
                 outcome.Lost.Add((l, false, text));
@@ -890,6 +928,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[other] = true;
                 _sharedShell[other] = false;
                 _sharedCarried[other] = !hadOwn;
+                NormalizeSharedDraft(other);
                 foreach (var text in lost)
                 {
                     outcome.Lost.Add((other, false, text));
@@ -1357,7 +1396,7 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         {
             var read = await ReadAsync(locale, changeset: false);
             CheckItems(read, model.SharedView(locale), $"{where} shared {Locale(locale)}");
-            if (model.HasSharedDraft(locale) && model.HasSharedChanges(locale))
+            if (model.HasSharedDraft(locale) && model.HasSharedChanges(locale) && !model.HasChangesetDraft(locale))
             {
                 sharedKeys.Add((Locale(locale), [.. read["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));
             }

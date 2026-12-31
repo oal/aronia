@@ -1481,4 +1481,40 @@ public sealed class MatchedListPublishingTests
         Assert.Contains(validation["warnings"]!.AsArray(), w =>
             (string?)w!["code"] == "languageNotLive" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public async Task Rule_3_carrying_a_removal_into_an_entering_draft_checkpoints_and_warns()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb"), Input("b", "B nb"))))
+            .Expect(HttpStatusCode.Created);
+        await DeleteSharedDraftAsync(host, id, "en");
+        var changeset = await CreateChangesetAsync(host, "Remove b then enter nb");
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK);
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "nb")));
+
+        var added = (await AddEntryAsync(host, changeset, id, ["nb"])).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(added["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb", changeset)));
+
+        var checkpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=nb&kind=checkpoint&changeset={changeset}"))
+            .Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var found = false;
+        foreach (var checkpoint in checkpoints.OfType<JsonObject>())
+        {
+            var read = (await host.Authoring.GetJson($"entries/{id}/versions/{checkpoint["id"]}"))
+                .Expect(HttpStatusCode.OK).Json.ToJsonString();
+            if (read.Contains("B nb", StringComparison.Ordinal))
+            {
+                found = true;
+                break;
+            }
+        }
+        Assert.True(found, "a changeset checkpoint of nb holds its removed text");
+    }
 }

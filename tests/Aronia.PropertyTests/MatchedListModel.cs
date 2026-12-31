@@ -337,6 +337,7 @@ internal sealed class MatchedModel
     private readonly Dictionary<(bool Changeset, int Locale), Dictionary<string, int>> _stamps = [];
     private readonly Dictionary<(bool Changeset, int Locale), int> _leases = [];
     private readonly HashSet<(bool Changeset, int Locale)> _drafts = [(false, De)];
+    private readonly bool[] _sharedShell = new bool[4];
     private readonly bool[] _published = [true, true, false, false];
     private readonly List<Dictionary<string, (FieldsModel Fields, Dictionary<string, int> Stamps)>> _history = [];
     private int _tick;
@@ -387,6 +388,8 @@ internal sealed class MatchedModel
     }
 
     public bool SharedExists(int locale) => Shared[locale] is not null || Published[locale].Inputs.Count > 0;
+
+    private bool HasSharedChanges(int locale) => _drafts.Contains((false, locale)) && !_sharedShell[locale];
 
     public FieldsModel SharedView(int locale) => (Shared[locale] ?? Published[locale]).Clone();
 
@@ -476,10 +479,18 @@ internal sealed class MatchedModel
         if (changeset || !_published[locale] || !SameView(after, Published[locale]))
         {
             _drafts.Add((changeset, locale));
+            if (!changeset)
+            {
+                _sharedShell[locale] = !_published[locale] && SameView(after, Published[locale]);
+            }
         }
         else
         {
             _drafts.Remove((changeset, locale));
+            if (!changeset)
+            {
+                _sharedShell[locale] = false;
+            }
         }
     }
 
@@ -522,6 +533,7 @@ internal sealed class MatchedModel
             source = SharedView(En);
             Shared[Fr] = new FieldsModel { Title = null, Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
             _drafts.Add((false, Fr));
+            _sharedShell[Fr] = SameView(Shared[Fr]!, Published[Fr]);
             outcome.Unchanged = false;
             return outcome;
         }
@@ -530,6 +542,7 @@ internal sealed class MatchedModel
             source = SharedView(En);
             Shared[Fr] = new FieldsModel { Title = "Formular", Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
             _drafts.Add((false, Fr));
+            _sharedShell[Fr] = SameView(Shared[Fr]!, Published[Fr]);
             outcome.Unchanged = false;
             return outcome;
         }
@@ -613,7 +626,7 @@ internal sealed class MatchedModel
         {
             entering.Add(command.Locale);
             companions = [.. Enumerable.Range(0, LocaleCodes.Length)
-                .Where(l => l != command.Locale && l != TakenDownChangesetLocale && Changeset[l] is null && _drafts.Contains((false, l)))
+                .Where(l => l != command.Locale && l != TakenDownChangesetLocale && Changeset[l] is null && HasSharedChanges(l))
                 .Order()];
             entering.AddRange(companions);
         }
@@ -765,6 +778,7 @@ internal sealed class MatchedModel
             var view = enteredViews.TryGetValue(locale, out var entered) ? entered : SharedView(locale);
             Store(true, locale, view);
             UpdateDraft(true, locale, view);
+            Stamps(true, locale)["inputs"] = stamp;
             outcome.OtherLocales.Add(LocaleCodes[locale]);
         }
         outcome.OtherLocales.Sort(StringComparer.Ordinal);
