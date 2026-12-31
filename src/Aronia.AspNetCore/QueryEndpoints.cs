@@ -850,7 +850,7 @@ internal static class QueryApi
     private static readonly Parameter LocaleQuery = new("locale", "query", "string", "The locale (the site's default when left out). Entries live only in a fallback locale are served in it.");
     private static readonly Parameter SelectQuery = new("select", "query", "string", "The fields to return and references to expand: heading,author{name},sections{...hero{headline}},hero:card. Default: every field, references as stubs. At most 3 levels of expansion.");
     private static readonly Parameter LimitQuery = new("limit", "query", "integer", "Page size, 1 to 500 (default 50).");
-    private static readonly Parameter OffsetQuery = new("offset", "query", "integer", "Entries to skip before the page, 0 to 10 000 (default 0). Not with cursor.");
+    private static readonly Parameter OffsetQuery = new("offset", "query", "integer", "Entries or search hits to skip before the page, 0 to 10 000 (default 0). Not with cursor.");
     private static readonly Parameter CursorQuery = new("cursor", "query", "string", "The next value of the previous page, unchanged.");
 
     private static readonly Parameter WhereQuery = new("where", "query", "object", "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith, containsText, match.");
