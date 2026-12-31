@@ -92,7 +92,7 @@ describe("after scheduling", () => {
     fireEvent.click(within(dialog).getByTestId("schedule-confirm"));
     const note = await screen.findByTestId("working-left");
     expect(note.dataset["state"]).toBe("scheduled");
-    expect(note.textContent).toContain("What you write next goes to the shared draft.");
+    expect(note.textContent).toContain("What you write next goes to the draft.");
     expect(within(note).getByRole("link").getAttribute("href")).toContain(changesets.newsletter);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     expect(await axeViolations()).toEqual([]);
@@ -422,7 +422,7 @@ describe("a picture's description is saved as the form's own text is", () => {
   });
 });
 
-describe("a changeset published from the editor", () => {
+describe("a request published from the editor", () => {
   it("says where the page is on the site", async () => {
     sessionStorage.setItem("aronia:working-in", changesets.april);
     const inside = editorHost({ changeset: changesets.april });

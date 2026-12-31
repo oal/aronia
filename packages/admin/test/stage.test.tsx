@@ -669,6 +669,16 @@ describe("the bar", () => {
   it("lays itself out by its width in the text's size", () => {
     expect([1440, 1408, 1407, 1120, 1119, 830, 820, 608, 607, 390, 368, 367, 320, 288, 287].map((px) => barSize(px / 16))).toEqual(["wide", "wide", "medium", "medium", "rows", "rows", "small", "small", "phone", "phone", "phone", "narrow", "narrow", "narrow", "tight"]);
     expect(barSize(932 / 16, true), "a phone on its side has one row").toBe("small");
+    // A long word for the main action takes the second row earlier.
+    expect([412, 400, 390, 375, 368, 360, 320].map((px) => barSize(px / 16, false, 25))).toEqual(["phone", "phone", "narrow", "narrow", "narrow", "narrow", "narrow"]);
+  });
+
+  it.each([
+    [undefined, null],
+    ["nb-NO", "24"],
+  ])("asks for the second row earlier when the main action's word is long (%s)", async (language, below) => {
+    renderAt(`/admin/entries/${ID}?locale=en`, host(), { previewUrl: PREVIEW, ...(language ? { browserLanguages: [language] } : {}) });
+    expect((await screen.findByTestId("editor-publish")).querySelector(".bar-short")!.getAttribute("data-bar-row")).toBe(below);
   });
 
   it("offers Publish for changes, says there is nothing to publish without, and goes to what stops it", async () => {

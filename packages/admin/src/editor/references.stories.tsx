@@ -1,12 +1,13 @@
-// Covers: references.tsx (the reference editors builtins.ts registers, through the scratch form)
+// Covers: AssetPicker.tsx, references.tsx (the reference editors builtins.ts registers, through the scratch form)
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
-import type { Json } from "../../testing/fakeHost.js";
+import { problem, type Json } from "../../testing/fakeHost.js";
 import { FieldStates, SAMPLE_ID, ScratchForm, formHost, statesHost, type FieldStatesProps, type Scratch } from "../../testing/editorStory.js";
 import { ids } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { CreatedForm } from "./CreatedForm.js";
 import { CreateStep } from "./CreateEntry.js";
+import { AssetPicker } from "./AssetPicker.js";
 import { EntryPicker } from "./Picker.js";
 import { PictureText } from "./PictureText.js";
 import type { Entry } from "./session.js";
@@ -60,6 +61,29 @@ export const InternalLink = story({ label: "Read more", field: { kind: "link", n
 
 export const Asset = story({ label: "Image", field: { kind: "asset", targets: ["image"], nullable: true }, value: blossom, problem: "Image needs alt text.", types: targets });
 
+/** The host of a field whose chosen entry was deleted: it isn't found, and its events say why. */
+function goneHost(props: FieldStatesProps, deleted = true) {
+  return statesHost(props, (call) => {
+    const path = new URL(call.path, "https://cms.example.com").pathname;
+    const at = `/api/authoring/v1/entries/${(props.value as { id: string }).id}`;
+    if (path === at) return problem(404, "not_found", "entry", "There is no entry.", "Check the id.");
+    if (path !== `${at}/events`) return undefined;
+    return deleted
+      ? { status: 200, body: { items: [{ id: "0195f3b0-0000-7000-8000-00000000e001", type: "entry.deleted", changeset: null, actor: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, at: "2026-11-29T09:00:00Z", payload: {} }], next: null } }
+      : problem(404, "not_found", "entry", "There is no entry.", "Check the id.");
+  });
+}
+
+const untitled = (value: Json): Json => ({ ...(value as { [key: string]: Json }), sys: { title: null } });
+const gonePicture: FieldStatesProps = { ...Asset.args!, value: untitled(blossom) } as FieldStatesProps;
+const goneSpeaker: FieldStatesProps = { ...Reference.args!, value: untitled(ingrid) } as FieldStatesProps;
+
+/** The chosen picture was deleted: the field says so, and choosing another is the way on. */
+export const DeletedPicture: Story = { args: gonePicture, parameters: { fakeHost: goneHost(gonePicture) } };
+export const DeletedReference: Story = { args: goneSpeaker, parameters: { fakeHost: goneHost(goneSpeaker) } };
+/** The core doesn't say it is there: deleted long ago, or not the person's to read. */
+export const PictureOutOfSight: Story = { args: gonePicture, parameters: { fakeHost: goneHost(gonePicture, false) } };
+
 /** A picture whose use has a text of its own: that one comes first, and a line says so. */
 export const PictureWithItsOwnText: Story = {
   render: () => (
@@ -91,22 +115,17 @@ const scratch: Scratch = { fields: [{ key: "speaker", kind: "ref", targets: ["au
 
 function PickerOpen({ assets }: { assets?: boolean }) {
   const [open, setOpen] = useState(true);
+  const shared = { isOpen: open, onOpenChange: setOpen, changeset: null, onPick: () => setOpen(false) };
   return (
     <StoryRouter path="/entries/sample">
       <ScratchForm scratch={scratch}>
-        {({ model }) => (
-          <EntryPicker
-            isOpen={open}
-            onOpenChange={setOpen}
-            targets={assets ? ["image"] : ["author", "article"]}
-            model={model}
-            changeset={null}
-            title={assets ? "Choose an image" : "Choose a speaker"}
-            onPick={() => setOpen(false)}
-            exclude={[]}
-            assets={assets ? { site: "main", locale: "en" } : undefined}
-          />
-        )}
+        {({ model }) =>
+          assets ? (
+            <AssetPicker {...shared} model={model} types={["image"]} title="Choose a picture for Image" place={{ from: "reference", site: "main", locale: "en", required: false }} />
+          ) : (
+            <EntryPicker {...shared} model={model} targets={["author", "article"]} title="Choose a speaker" />
+          )
+        }
       </ScratchForm>
     </StoryRouter>
   );
@@ -119,12 +138,15 @@ export const EntryPickerDialog: Story = {
   parameters: { fakeHost: formHost(scratch) },
 };
 
-/** The asset picker: thumbnails, and Upload, which makes the asset where the form writes. */
+/** The asset picker: the media library, with Use picture in the bar, and Upload, which makes the asset where the form writes. */
 export const AssetPickerDialog: Story = {
   args: Asset.args!,
   render: () => <PickerOpen assets />,
   parameters: { fakeHost: formHost(scratch) },
 };
+
+/** The same on a phone: the pictures first, the filters a press away. */
+export const AssetPickerPhone: Story = { ...AssetPickerDialog, globals: { viewport: { value: "mobile1", isRotated: false } } };
 
 /** Create new, from the picker: the type, title, slug and parent. */
 export const CreateNew: Story = {

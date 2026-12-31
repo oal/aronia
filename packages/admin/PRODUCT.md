@@ -39,7 +39,8 @@ step-up and four-eyes are the mechanism: nothing goes live by accident, and nobo
 - Strict CSP: no inline script or style; one stylesheet; the editor's TipTap renders no `style` attribute.
 - English and Norwegian Bokmål for every string (Norwegian runs longer).
 - Light and dark mode. Fonts must be served from the bundle (no hosted font stylesheets).
-- Domain words follow GLOSSARY.md: entry, variant, version, changeset, shared draft, component, reference, asset.
+- Domain words follow GLOSSARY.md: entry, variant, version, component, reference, asset. The texts say request for a
+  changeset and draft for the shared draft.
 
 ## Brand Commitments
 

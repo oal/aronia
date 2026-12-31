@@ -5,11 +5,12 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useApp } from "../../app.js";
+import { DocumentPage, DocumentPart, EmptyDocument, Read } from "../../components/DocumentPage.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { confirmed, dryRun } from "../../confirmation.js";
-import { Badge, Button, EmptyState, Notice, RelativeTime } from "../../components/ui.js";
-import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
-import { NoTabAccess } from "./System.js";
+import { Badge, Button, Notice, RelativeTime } from "../../components/ui.js";
+import { useI18n } from "../../i18n/i18n.js";
+import { NoTabAccess, useSystemTrail } from "./System.js";
 import { SystemDialog } from "./Webhooks.js";
 
 export type Handler = AuthoringResult<"handlers.list">["items"][number];
@@ -23,14 +24,14 @@ export function HandlersPage() {
   const { api } = useApp();
   const access = useAccess();
   const client = useQueryClient();
-  useDocumentTitle(t("system.tab.handlers"));
+  const trail = useSystemTrail("handlers");
   const list = useQuery({ queryKey: ["handlers"], queryFn: () => api.call("handlers.list"), retry: false, refetchInterval: 10_000 });
   const parked = useQuery({ queryKey: ["handlers", "parked"], queryFn: () => api.call("handlers.failures", { state: "parked", limit: 200 }), retry: false, refetchInterval: 10_000 });
   const [action, setAction] = useState<Action | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  if (access.data !== undefined && !access.data.permissions.includes("handlers.manage")) return <NoTabAccess />;
+  if (access.data !== undefined && !access.data.permissions.includes("handlers.manage")) return <NoTabAccess page="handlers" />;
   const refresh = () => client.invalidateQueries({ queryKey: ["handlers"] });
   const replay = (handler: string, event?: string) => {
     setBusy(event ?? handler);
@@ -46,66 +47,49 @@ export function HandlersPage() {
       .finally(() => setBusy(null));
   };
   return (
-    <section className="system-tab" aria-labelledby="handlers-heading">
-      <h2 id="handlers-heading" className="section-title">
-        {t("system.tab.handlers")}
-      </h2>
-      <p className="section-text">{t("handlers.lede")}</p>
-      <div className="visually-hidden" role="status" aria-live="polite">
-        {done ?? ""}
-      </div>
-      {done ? (
-        <Notice tone="success" testId="handlers-done">
-          <p>{done}</p>
-        </Notice>
-      ) : null}
-      {problem ? <ProblemNotice error={problem} /> : null}
-      {list.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : list.isError ? (
-        <ProblemNotice error={list.error} />
-      ) : (
-        <>
-          {list.data.restored ? (
-            <Notice tone="warning" title={t("handlers.restoredTitle")} testId="handlers-restored">
-              <p>{t("handlers.restoredText")}</p>
-            </Notice>
-          ) : null}
-          {!list.data.runnerOn ? (
-            <Notice tone="info" title={t("handlers.runnerOffTitle")} testId="handlers-runner-off">
-              <p>{t("handlers.runnerOffText")}</p>
-            </Notice>
-          ) : null}
-          {list.data.items.length === 0 ? (
-            <div className="card">
-              <EmptyState icon="bolt" title={t("handlers.empty")}>
+    <DocumentPage title={t("system.tab.handlers")} trail={trail} lede={t("handlers.lede")} said={done} problem={problem}>
+      <Read query={list}>
+        {(data) => (
+          <>
+            {data.restored ? (
+              <Notice tone="warning" title={t("handlers.restoredTitle")} testId="handlers-restored">
+                <p>{t("handlers.restoredText")}</p>
+              </Notice>
+            ) : null}
+            {!data.runnerOn ? (
+              <Notice tone="info" title={t("handlers.runnerOffTitle")} testId="handlers-runner-off">
+                <p>{t("handlers.runnerOffText")}</p>
+              </Notice>
+            ) : null}
+            {data.items.length === 0 ? (
+              <EmptyDocument icon="bolt" title={t("handlers.empty")}>
                 {t("handlers.emptyText")}
-              </EmptyState>
-            </div>
-          ) : (
-            <ul className="handler-list" data-testid="handler-list">
-              {list.data.items.map((h) => (
-                <li key={h.name} className="card handler-card" data-handler={h.name}>
-                  <HandlerCard
-                    handler={h}
-                    parked={(parked.data?.items ?? []).filter((f) => f.handler === h.name)}
-                    busy={busy}
-                    onReplay={replay}
-                    onSkip={() => {
-                      setDone(null);
-                      setAction({ kind: "skip", handler: h });
-                    }}
-                    onForget={() => {
-                      setDone(null);
-                      setAction({ kind: "forget", handler: h });
-                    }}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-        </>
-      )}
+              </EmptyDocument>
+            ) : (
+              <ul className="handler-list" data-testid="handler-list">
+                {data.items.map((h) => (
+                  <li key={h.name} data-handler={h.name}>
+                    <HandlerCard
+                      handler={h}
+                      parked={(parked.data?.items ?? []).filter((f) => f.handler === h.name)}
+                      busy={busy}
+                      onReplay={replay}
+                      onSkip={() => {
+                        setDone(null);
+                        setAction({ kind: "skip", handler: h });
+                      }}
+                      onForget={() => {
+                        setDone(null);
+                        setAction({ kind: "forget", handler: h });
+                      }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+          </>
+        )}
+      </Read>
       <HandlerActionDialog
         action={action}
         onClose={() => setAction(null)}
@@ -115,7 +99,7 @@ export function HandlersPage() {
           void refresh();
         }}
       />
-    </section>
+    </DocumentPage>
   );
 }
 
@@ -151,39 +135,43 @@ export function HandlerCard({
   const { t } = i18n;
   const headingId = `handler-${h.name.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
   return (
-    <article aria-labelledby={headingId}>
-      <div className="section-head-row">
-        <h3 className="handler-name" id={headingId}>
-          <code>{h.name}</code>{" "}
-          {!h.declared ? (
-            <Badge tone="neutral">{t("handlers.undeclared")}</Badge>
-          ) : h.waitingOn ? (
-            <Badge tone="danger">{h.waitingOn.reason ? t("handlers.waitingOperation") : t("handlers.waiting")}</Badge>
-          ) : h.pending > 0 ? (
-            <Badge tone="accent">{t("handlers.behind")}</Badge>
-          ) : (
-            <Badge tone="success">{t("handlers.upToDate")}</Badge>
-          )}
-        </h3>
-        <div className="section-actions">
-          {h.waitingOn ? (
-            <Button size="sm" variant="danger" onPress={onSkip} aria-label={t("handlers.skipFor", { handler: h.name })} data-testid="handler-skip">
-              {t("handlers.skip")}
-            </Button>
-          ) : null}
-          {h.parked > 0 && h.declared ? (
-            <Button size="sm" icon="reload" onPress={() => onReplay(h.name)} isDisabled={busy !== null} aria-label={t("handlers.replayAllFor", { handler: h.name })} data-testid="handler-replay-all">
-              {t("handlers.replayAll")}
-            </Button>
-          ) : null}
-          {!h.declared ? (
-            <Button size="sm" variant="danger" icon="trash" onPress={onForget} aria-label={t("handlers.forgetFor", { handler: h.name })} data-testid="handler-forget">
-              {t("handlers.forget")}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-      {h.description ? <p className="section-text">{h.description}</p> : null}
+    <DocumentPart
+      id={headingId}
+      title={<code>{h.name}</code>}
+      text={h.description}
+      mark={
+        !h.declared ? (
+          <Badge tone="neutral">{t("handlers.undeclared")}</Badge>
+        ) : h.waitingOn ? (
+          <Badge tone="danger">{h.waitingOn.reason ? t("handlers.waitingOperation") : t("handlers.waiting")}</Badge>
+        ) : h.pending > 0 ? (
+          <Badge tone="accent">{t("handlers.behind")}</Badge>
+        ) : (
+          <Badge tone="success">{t("handlers.upToDate")}</Badge>
+        )
+      }
+      tools={
+        h.waitingOn || (h.parked > 0 && h.declared) || !h.declared ? (
+          <>
+            {h.waitingOn ? (
+              <Button size="sm" variant="danger" onPress={onSkip} aria-label={t("handlers.skipFor", { handler: h.name })} data-testid="handler-skip">
+                {t("handlers.skip")}
+              </Button>
+            ) : null}
+            {h.parked > 0 && h.declared ? (
+              <Button size="sm" icon="reload" onPress={() => onReplay(h.name)} isDisabled={busy !== null} aria-label={t("handlers.replayAllFor", { handler: h.name })} data-testid="handler-replay-all">
+                {t("handlers.replayAll")}
+              </Button>
+            ) : null}
+            {!h.declared ? (
+              <Button size="sm" variant="danger" icon="trash" onPress={onForget} aria-label={t("handlers.forgetFor", { handler: h.name })} data-testid="handler-forget">
+                {t("handlers.forget")}
+              </Button>
+            ) : null}
+          </>
+        ) : null
+      }
+    >
       <dl className="facts">
         <div>
           <dt>{t("webhooks.col.events")}</dt>
@@ -240,7 +228,7 @@ export function HandlerCard({
         </Notice>
       ) : null}
       {parked.length > 0 ? (
-        <div className="table-card handler-parked">
+        <div className="handler-parked">
           <table className="list system-table" data-testid="parked-list">
             <caption className="table-caption">{t("handlers.parkedCaption", { count: h.parked })}</caption>
             <thead>
@@ -277,7 +265,7 @@ export function HandlerCard({
           </table>
         </div>
       ) : null}
-    </article>
+    </DocumentPart>
   );
 }
 

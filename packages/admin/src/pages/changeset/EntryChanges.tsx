@@ -7,6 +7,7 @@ import { changeKey, groupChanges } from "../../model/diff.js";
 import type { FormModel } from "../../model/form.js";
 import { namesLabel, whoLabel } from "../../model/visibility.js";
 import type { EntryDiff } from "./decision.js";
+import { PublishUntilChange } from "./PublishUntilChange.js";
 
 /** A variant's heading in an entry's changes, a level below whatever names the entry. */
 function PartHead({ level, children }: { level: 3 | 4; children: string }) {
@@ -68,7 +69,7 @@ export function EntryChanges({
       ) : null}
       {entry.publishUntil ? (
         <div data-change-key="until" data-change-current={currentChange === "until" ? "true" : undefined}>
-          <PublishUntilChange change={entry.publishUntil} />
+          <PublishUntilChange change={entry.publishUntil} entry={entry.entry} changeset={changeset} />
         </div>
       ) : null}
       {parts.length === 0 && kinds.length === 0 && !entry.visibility && !entry.publishUntil ? <p className="muted">{t("review.noFieldChanges")}</p> : null}
@@ -130,24 +131,6 @@ function VisibilityChange({ change, model }: { change: NonNullable<EntryDiff["vi
           <p className="muted">{t("visibility.review.narrows", { count: change.count, who })}</p>
         )
       ) : null}
-    </div>
-  );
-}
-
-
-/** When a changeset takes the entry, or a language of it, off the site, against when that happens now. */
-function PublishUntilChange({ change }: { change: NonNullable<EntryDiff["publishUntil"]> }) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const at = (time: string | null) => (time === null ? t("publishUntil.none") : i18n.dateTime(time));
-  return (
-    <div className="review-visibility" data-testid="review-publish-until">
-      {change.parts.map((part) => (
-        <p key={part.locale ?? ""}>
-          <span className="badge badge-publishUntil">{t("change.publishUntil")}</span>
-          {part.locale ? <span className="muted"> ({i18n.languageName(part.locale)})</span> : null} {t("publishUntil.change", { before: at(part.before), after: at(part.after) })}
-        </p>
-      ))}
     </div>
   );
 }

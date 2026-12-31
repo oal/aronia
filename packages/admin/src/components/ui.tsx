@@ -151,7 +151,7 @@ export function PageHeader({ title, lede, actions, children }: { title: ReactNod
 }
 
 /** What a panel or list says when it has nothing to show. */
-export function EmptyState({ icon, title, children }: { icon?: IconName; title: string; children?: ReactNode }) {
+export function EmptyState({ icon, title, actions, children }: { icon?: IconName; title: string; actions?: ReactNode; children?: ReactNode }) {
   return (
     <div className="empty">
       {icon ? (
@@ -161,6 +161,7 @@ export function EmptyState({ icon, title, children }: { icon?: IconName; title: 
       ) : null}
       <p className="empty-title">{title}</p>
       {children ? <p className="empty-text">{children}</p> : null}
+      {actions ? <div className="empty-actions">{actions}</div> : null}
     </div>
   );
 }

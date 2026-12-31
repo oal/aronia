@@ -1,42 +1,32 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { Link, Outlet } from "@tanstack/react-router";
+import { Outlet } from "@tanstack/react-router";
 import { useState } from "react";
 import { Label, Radio, RadioGroup, Text } from "react-aria-components";
 import { describeProblem, type ProblemView } from "../api.js";
 import { useAccess, useApp, useSessionInfo, type Access } from "../app.js";
-import { Icon, type IconName } from "../components/icons.js";
+import { DocumentPage, DocumentPart, DocumentSection } from "../components/DocumentPage.js";
+import type { PagePath } from "../components/frame.js";
+import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
-import { Button, Notice, PageHeader } from "../components/ui.js";
-import { useDocumentTitle, useI18n, type UiLanguage } from "../i18n/i18n.js";
+import { Button, Notice } from "../components/ui.js";
+import { useI18n, type UiLanguage } from "../i18n/i18n.js";
 import { pickLanguage } from "../i18n/language.js";
 import type { PlainKey } from "../i18n/types.js";
 import { methodLabel } from "../model/review.js";
 
-const TABS: readonly { to: "/settings" | "/settings/passkeys" | "/settings/connections" | "/settings/sites"; label: PlainKey; icon: IconName; exact: boolean }[] = [
-  { to: "/settings", label: "settings.tab.general", icon: "globe", exact: true },
-  { to: "/settings/passkeys", label: "settings.tab.passkeys", icon: "key", exact: false },
-  { to: "/settings/connections", label: "settings.tab.connections", icon: "link", exact: false },
-  { to: "/settings/sites", label: "settings.tab.sites", icon: "site", exact: false },
+const TABS: readonly { to: PagePath; label: PlainKey }[] = [
+  { to: "/settings", label: "settings.tab.general" },
+  { to: "/settings/passkeys", label: "settings.tab.passkeys" },
+  { to: "/settings/connections", label: "settings.tab.connections" },
 ];
 
-/** Settings: the person's own language, passkeys and connections, and the sites as configured, each its own page under one heading. */
-export function SettingsLayout() {
+/** The person's own settings, reached from their picture at the panel's foot: a page each for the language and who is signed in, passkeys and connections. */
+export function SettingsSection() {
   const { t } = useI18n();
   return (
-    <div className="settings">
-      <PageHeader title={t("nav.settings")} lede={t("settings.lede")} />
-      <nav className="tabs" aria-label={t("settings.sections")}>
-        {TABS.map((tab) => (
-          <Link key={tab.to} to={tab.to} className="tab" activeOptions={{ exact: tab.exact }} activeProps={{ "aria-current": "page" }}>
-            <Icon name={tab.icon} />
-            {t(tab.label)}
-          </Link>
-        ))}
-      </nav>
-      <div className="settings-page">
-        <Outlet />
-      </div>
-    </div>
+    <DocumentSection label={t("settings.sections")} tabs={TABS.map((tab) => ({ ...tab, label: t(tab.label) }))}>
+      <Outlet />
+    </DocumentSection>
   );
 }
 
@@ -52,7 +42,6 @@ export function GeneralSettings() {
   const { api, config, browserLanguages } = useApp();
   const client = useQueryClient();
   const access = useAccess();
-  useDocumentTitle(t("settings.tab.general"));
   const [problem, setProblem] = useState<ProblemView | null>(null);
   const [saved, setSaved] = useState(false);
   const preference = access.data?.preferences?.language ?? null;
@@ -74,12 +63,8 @@ export function GeneralSettings() {
   });
 
   return (
-    <>
-      <section className="card settings-section" aria-labelledby="language-heading">
-        <h2 id="language-heading" className="section-title">
-          {t("settings.language.title")}
-        </h2>
-        <p className="section-text">{t("settings.language.text")}</p>
+    <DocumentPage title={t("settings.tab.general")} trail={[{ label: t("nav.settings") }]} lede={t("settings.general.lede")}>
+      <DocumentPart id="language-heading" title={t("settings.language.title")} text={t("settings.language.text")}>
         {access.data !== undefined && !hasUser ? (
           <Notice tone="info">
             <p>{t("settings.language.noUser")}</p>
@@ -123,9 +108,9 @@ export function GeneralSettings() {
           ) : null}
         </div>
         {problem ? <ProblemNotice problem={problem} /> : null}
-      </section>
+      </DocumentPart>
       <SignedIn />
-    </>
+    </DocumentPage>
   );
 }
 
@@ -139,10 +124,7 @@ function SignedIn() {
   if (info === null) return null;
   const method = methodLabel(info.session.method, i18n);
   return (
-    <section className="card settings-section" aria-labelledby="account-heading">
-      <h2 id="account-heading" className="section-title">
-        {t("settings.account.title")}
-      </h2>
+    <DocumentPart id="account-heading" title={t("settings.account.title")}>
       <dl className="facts">
         <div>
           <dt>{t("settings.account.name")}</dt>
@@ -175,6 +157,6 @@ function SignedIn() {
         </Button>
       </div>
       {problem ? <ProblemNotice problem={problem} /> : null}
-    </section>
+    </DocumentPart>
   );
 }

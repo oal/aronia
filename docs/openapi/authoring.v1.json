@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:546eb99f14e5eeda96e923dbf3b74a8f0cfb2bbeacc866f2562421bd0c83c962"
+    "x-aronia-catalog-hash": "sha256:5d3d7316029ff7b249b283d28ced887f102dbcdc457e5ef8720ac70ed948f6e3"
   },
   "servers": [
     {
@@ -20,11 +20,25 @@
     "/access": {
       "get": {
         "operationId": "access.mine",
-        "summary": "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.",
+        "summary": "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one, as the shared drafts or a changeset have the pages), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.",
         "tags": [
           "access"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "changeset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "The result",
@@ -57,7 +71,9 @@
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
         "x-aronia-no-agents": false,
-        "x-aronia-reasons": [],
+        "x-aronia-reasons": [
+          "not_found/changeset"
+        ],
         "x-aronia-examples": [
           {
             "summary": "What I may do",
@@ -2849,7 +2865,7 @@
       },
       "get": {
         "operationId": "entries.find",
-        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
+        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, the pages they are anywhere under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
         "tags": [
           "entries"
         ],
@@ -2882,6 +2898,36 @@
             "explode": false
           },
           {
+            "name": "parent",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          },
+          {
+            "name": "within",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 50
+            },
+            "explode": false
+          },
+          {
             "name": "q",
             "in": "query",
             "required": false,
@@ -2889,7 +2935,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "maxLength": 500
             },
             "explode": false
           },
@@ -3062,13 +3109,14 @@
         "x-aronia-reasons": [
           "usage/unknownType",
           "not_found/site",
+          "not_found/entry",
           "not_found/changeset",
           "usage/badInput",
           "usage/badSelect"
         ],
         "x-aronia-examples": [
           {
-            "summary": "Articles whose title mentions spring",
+            "summary": "Articles with spring in their title or searchable text",
             "value": {
               "type": [
                 "article"
@@ -3108,6 +3156,21 @@
             }
           },
           {
+            "summary": "Pages under a page, by title",
+            "value": {
+              "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
+              "sort": "title"
+            }
+          },
+          {
+            "summary": "A page and everything under it",
+            "value": {
+              "within": [
+                "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+              ]
+            }
+          },
+          {
             "summary": "Images",
             "value": {
               "mediaType": "image/*"
@@ -3122,6 +3185,73 @@
               "select": "heading,summary"
             }
           }
+        ]
+      }
+    },
+    "/entries/approvers": {
+      "post": {
+        "operationId": "entries.approvers",
+        "summary": "Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. Null when none of them has an unpublished edit: there is nothing to approve. For entries you may change. For a changeset, changesets.get says it (review.approvers).",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesApproversInput"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Who could approve an entry",
+                  "value": {
+                    "entries": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesApproversResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "not_found/entry",
+          "refused/missingPermission",
+          "usage/badInput"
         ]
       }
     },
@@ -14061,6 +14191,15 @@
     "schemas": {
       "AccessMineInput": {
         "type": "object",
+        "properties": {
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
         "additionalProperties": false
       },
       "AccessMineResult": {
@@ -14202,6 +14341,28 @@
                             "ownOnly"
                           ]
                         }
+                      },
+                      "create": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "anywhere": {
+                            "type": "boolean"
+                          },
+                          "under": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          }
+                        },
+                        "required": [
+                          "anywhere",
+                          "under"
+                        ]
                       }
                     },
                     "required": [
@@ -14518,6 +14679,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -14813,6 +14977,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -15214,6 +15403,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -15509,6 +15701,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -15917,6 +16134,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -16212,6 +16432,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -16530,6 +16775,9 @@
                       "previousPath"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 },
                 "changedAgain": {
                   "type": [
@@ -16899,6 +17147,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -17194,6 +17445,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -17480,6 +17756,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 },
                 "visibility": {
                   "type": [
@@ -17950,6 +18229,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -18237,6 +18541,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -18532,6 +18839,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -19129,6 +19461,9 @@
                           "locale"
                         ]
                       }
+                    },
+                    "unreadable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -19424,6 +19759,31 @@
                         "firstAt"
                       ]
                     }
+                  },
+                  "approvers": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "you": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "names",
+                      "count",
+                      "you"
+                    ]
                   }
                 },
                 "required": [
@@ -19894,6 +20254,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -20189,6 +20552,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -20585,6 +20973,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -20880,6 +21271,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -21264,6 +21680,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -21559,6 +21978,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -21942,6 +22386,9 @@
                           "locale"
                         ]
                       }
+                    },
+                    "unreadable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -22237,6 +22684,31 @@
                         "firstAt"
                       ]
                     }
+                  },
+                  "approvers": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "you": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "names",
+                      "count",
+                      "you"
+                    ]
                   }
                 },
                 "required": [
@@ -22624,6 +23096,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -22919,6 +23394,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -23295,6 +23795,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -23590,6 +24093,31 @@
                     "firstAt"
                   ]
                 }
+              },
+              "approvers": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "names": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "count": {
+                    "type": "integer"
+                  },
+                  "you": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "names",
+                  "count",
+                  "you"
+                ]
               }
             },
             "required": [
@@ -23982,6 +24510,9 @@
                           "locale"
                         ]
                       }
+                    },
+                    "unreadable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -24277,6 +24808,31 @@
                         "firstAt"
                       ]
                     }
+                  },
+                  "approvers": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "names": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "count": {
+                        "type": "integer"
+                      },
+                      "you": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "names",
+                      "count",
+                      "you"
+                    ]
                   }
                 },
                 "required": [
@@ -25633,6 +26189,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "duplicate": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -26620,6 +27179,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "duplicate": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -29114,6 +29676,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -30116,6 +30681,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -30790,6 +31358,56 @@
           "locale"
         ]
       },
+      "EntriesApproversInput": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 101
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "additionalProperties": false
+      },
+      "EntriesApproversResult": {
+        "type": "object",
+        "properties": {
+          "approvers": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "count": {
+                "type": "integer"
+              },
+              "you": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "names",
+              "count",
+              "you"
+            ]
+          }
+        },
+        "required": [
+          "approvers"
+        ]
+      },
       "EntriesCreateInput": {
         "type": "object",
         "properties": {
@@ -31166,6 +31784,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -32101,6 +32722,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -33188,6 +33812,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -33988,11 +34615,30 @@
               "null"
             ]
           },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "within": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 50
+          },
           "q": {
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 500
           },
           "locale": {
             "type": [
@@ -34759,6 +35405,9 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "duplicate": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -35365,6 +36014,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -36394,6 +37046,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -37388,6 +38043,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -38353,6 +39011,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -39335,6 +39996,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -40837,6 +41501,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -41815,6 +42482,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -42780,6 +43450,9 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "duplicate": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -43130,6 +43803,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -44183,6 +44859,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -50014,6 +50693,9 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "duplicate": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -50616,6 +51298,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "duplicate": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -52273,6 +52958,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "duplicate": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

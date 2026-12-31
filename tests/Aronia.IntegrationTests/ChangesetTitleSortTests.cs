@@ -51,10 +51,10 @@ public sealed class ChangesetTitleSortTests
             (await host.Authoring.PostJson($"entries/{both}/locales", new JsonObject { ["locale"] = "nb", ["from"] = "en" })).Expect(HttpStatusCode.Created);
             foreach (var locale in new[] { first, second })
             {
-                (await Cs.PatchAsync(host, both, changeset, new JsonObject { ["heading"] = $"Title {locale} {first}" }, locale)).Expect(HttpStatusCode.OK);
+                (await Cs.PatchAsync(host, both, changeset, new JsonObject { ["heading"] = $"Quince{locale}{first}" }, locale)).Expect(HttpStatusCode.OK);
             }
-            Assert.Equal([both], await IdsAsync($"type=article&q=title en {first}"));
-            Assert.Equal([both], await IdsAsync($"type=article&sort=title&q=title nb {first}"));
+            Assert.Equal([both], await IdsAsync($"type=article&q=quinceen{first}"));
+            Assert.Equal([both], await IdsAsync($"type=article&sort=title&q=quincenb{first}"));
         }
 
         // The changeset drafts the slug only; the heading is published anew after that, then the entry is unpublished.

@@ -229,7 +229,8 @@ export function EntryActions({
       ) : (
         <Button variant="primary" icon={main.icon} onPress={onMain} isDisabled={busy || (main.disabled ?? false)} data-testid="editor-publish">
           <span className="bar-long">{main.label}</span>
-          <span className="bar-short" aria-hidden="true">
+          {/* A long one takes a second row earlier (../components/Bar.tsx). */}
+          <span className="bar-short" aria-hidden="true" data-bar-row={rowsBelow(main.short)}>
             {main.short}
           </span>
         </Button>
@@ -239,3 +240,5 @@ export function EntryActions({
 }
 
 const DRAWER = "drawer";
+/** The width (in rem) under which a phone's main action with these words leaves no room beside it for where edits go; undefined for a short one ("Publish…"). */
+const rowsBelow = (short: string): number | undefined => (short.length > 10 ? 25 : short.length > 8 ? 24 : undefined);

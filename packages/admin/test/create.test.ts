@@ -339,3 +339,19 @@ describe("uploadTarget", () => {
     expect(of(modelOf(), list(null))).toBeNull();
   });
 });
+
+describe("creationTarget for a person whose grant is limited", () => {
+  const onlyIn = (...allowed: (string | null)[]) => (_: TypeDef, site: string | null) => allowed.includes(site);
+
+  it("offers a type that may be shared only to someone who may make one of no site", () => {
+    expect(creationTarget({ type: shared(), place: list("main"), sites, may: onlyIn("main") })).toEqual(notOffered);
+    expect(creationTarget({ type: shared(), place: list("main"), sites, may: onlyIn(null) }).offered).toBe(true);
+  });
+
+  it("counts a site they can't make it in as one it isn't allowed in", () => {
+    expect(creationTarget({ type: page(), place: list(null), sites, may: onlyIn("docs") })).toMatchObject({ offered: true, possibleSites: ["docs"], site: "docs", ask: false });
+    expect(creationTarget({ type: page(), place: list(null), sites, may: onlyIn() })).toEqual(notOffered);
+    expect(creationTarget({ type: page(), place: palette("main"), sites, may: onlyIn("docs") })).toEqual(notOffered);
+    expect(creationTarget({ type: page(), place: reference("main"), sites, may: onlyIn("docs") })).toEqual(notOffered);
+  });
+});

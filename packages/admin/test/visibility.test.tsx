@@ -128,7 +128,7 @@ describe("the editor's visibility panel", () => {
 
   it("marks a change its changeset records", async () => {
     renderPanel({ changeset: changesets.april });
-    expect((await screen.findByTestId("visibility-changed")).textContent).toBe("Changed in this changeset");
+    expect((await screen.findByTestId("visibility-changed")).textContent).toBe("Changed in this request");
     expect(screen.getByTestId("visibility-own").textContent).toBe("Members or Staff");
   });
 

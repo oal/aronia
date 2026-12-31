@@ -2,6 +2,7 @@
 // none is listed twice, and how several lists read a page at a time become one, newest first. It holds no rule: what a
 // person may review is the core's answer (`awaitingMyReview`).
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
+import type { Approvers } from "../components/Approvers.js";
 import type { ActorLike } from "./review.js";
 
 export type Changeset = AuthoringResult<"changesets.list">["items"][number];
@@ -14,6 +15,8 @@ export interface Detail {
   /** The entry its work goes on in. */
   first: { id: string; locale: string | null } | null;
   entries: number;
+  /** Who can approve it, where the core says. */
+  approvers: Approvers | null;
 }
 
 /** `undefined` while it is being read, "unknown" when it couldn't be. */

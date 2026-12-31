@@ -40,7 +40,7 @@ function Rows() {
 const meta = {
   title: "Building blocks/Panel",
   component: Panel,
-  args: { id: "panel-mine", title: "Your changesets", icon: "changesets", count: "2", children: <Rows /> },
+  args: { id: "panel-mine", title: "Your requests", icon: "changesets", count: "2", children: <Rows /> },
 } satisfies Meta<typeof Panel>;
 
 export default meta;

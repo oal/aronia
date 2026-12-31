@@ -3,7 +3,9 @@
 /* eslint-disable */
 import type { JsonValue } from "./errors.js";
 
-export type AccessMineInput = { [key: string]: never };
+export interface AccessMineInput {
+  changeset?: string | null;
+}
 
 export interface AccessMineResult {
   actor: {
@@ -32,6 +34,10 @@ export interface AccessMineResult {
         locales: string[] | null;
         ownOnly: boolean;
       })[];
+      create?: {
+        anywhere: boolean;
+        under: string[];
+      } | null;
     })[];
   })[];
   operations: string[];
@@ -50,6 +56,10 @@ export interface AccessMineResult {
       locales: string[] | null;
       ownOnly: boolean;
     })[];
+    create?: {
+      anywhere: boolean;
+      under: string[];
+    } | null;
   })[];
   providerRoles?: ({
     provider: string;
@@ -106,6 +116,7 @@ export interface ChangesetsAbandonResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -167,6 +178,11 @@ export interface ChangesetsAbandonResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -237,6 +253,7 @@ export interface ChangesetsAddEntryResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -298,6 +315,11 @@ export interface ChangesetsAddEntryResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -363,6 +385,7 @@ export interface ChangesetsApproveResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -424,6 +447,11 @@ export interface ChangesetsApproveResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -475,6 +503,7 @@ export interface ChangesetsCompareResult {
       key: string | null;
       previousPath: string | null;
     })[];
+    unreadable?: boolean;
     changedAgain?: {
       by: {
         kind: "user" | "service" | "system";
@@ -548,6 +577,7 @@ export interface ChangesetsCreateResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -609,6 +639,11 @@ export interface ChangesetsCreateResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -661,6 +696,7 @@ export interface ChangesetsDiffResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
     visibility?: {
       before: string[];
       after: string[];
@@ -758,6 +794,11 @@ export interface ChangesetsDiffResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   } | null;
   since?: {
     kind: string;
@@ -816,6 +857,7 @@ export interface ChangesetsGetResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -877,6 +919,11 @@ export interface ChangesetsGetResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -988,6 +1035,7 @@ export interface ChangesetsPublishResult {
         kind: string;
         locale: string | null;
       })[];
+      unreadable?: boolean;
     })[];
     conflicts: number;
     review: {
@@ -1049,6 +1097,11 @@ export interface ChangesetsPublishResult {
         firstAt: string;
         name?: string | null;
       })[];
+      approvers?: {
+        names: string[];
+        count: number;
+        you: boolean;
+      } | null;
     };
     sites?: string[];
     warnings?: ({
@@ -1151,6 +1204,7 @@ export interface ChangesetsRejectResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -1212,6 +1266,11 @@ export interface ChangesetsRejectResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1280,6 +1339,7 @@ export interface ChangesetsRemoveEntryResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -1341,6 +1401,11 @@ export interface ChangesetsRemoveEntryResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1406,6 +1471,7 @@ export interface ChangesetsRequestReviewResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -1467,6 +1533,11 @@ export interface ChangesetsRequestReviewResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1534,6 +1605,7 @@ export interface ChangesetsScheduleResult {
         kind: string;
         locale: string | null;
       })[];
+      unreadable?: boolean;
     })[];
     conflicts: number;
     review: {
@@ -1595,6 +1667,11 @@ export interface ChangesetsScheduleResult {
         firstAt: string;
         name?: string | null;
       })[];
+      approvers?: {
+        names: string[];
+        count: number;
+        you: boolean;
+      } | null;
     };
     sites?: string[];
     warnings?: ({
@@ -1679,6 +1756,7 @@ export interface ChangesetsUnscheduleResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -1740,6 +1818,11 @@ export interface ChangesetsUnscheduleResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1806,6 +1889,7 @@ export interface ChangesetsUpdateResult {
       kind: string;
       locale: string | null;
     })[];
+    unreadable?: boolean;
   })[];
   conflicts: number;
   review: {
@@ -1867,6 +1951,11 @@ export interface ChangesetsUpdateResult {
       firstAt: string;
       name?: string | null;
     })[];
+    approvers?: {
+      names: string[];
+      count: number;
+      you: boolean;
+    } | null;
   };
   sites?: string[];
   warnings?: ({
@@ -1933,6 +2022,7 @@ export interface ChangesetsUpdateScheduledResult {
         kind: string;
         locale: string | null;
       })[];
+      unreadable?: boolean;
     })[];
     conflicts: number;
     review: {
@@ -1994,6 +2084,11 @@ export interface ChangesetsUpdateScheduledResult {
         firstAt: string;
         name?: string | null;
       })[];
+      approvers?: {
+        names: string[];
+        count: number;
+        you: boolean;
+      } | null;
     };
     sites?: string[];
     warnings?: ({
@@ -2275,6 +2370,7 @@ export interface ComponentsExtractResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          duplicate?: boolean;
         } | null;
       };
       fields: { [key: string]: JsonValue };
@@ -2474,6 +2570,7 @@ export interface ComponentsInlineResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          duplicate?: boolean;
         } | null;
       };
       fields: { [key: string]: JsonValue };
@@ -2950,6 +3047,7 @@ export interface DraftsResolveConflictsResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3146,6 +3244,7 @@ export interface EntriesAddLocaleResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3286,6 +3385,18 @@ export interface EntriesAddLocaleResult {
   dryRun: boolean;
 }
 
+export interface EntriesApproversInput {
+  entries: string[];
+}
+
+export interface EntriesApproversResult {
+  approvers: {
+    names: string[];
+    count: number;
+    you: boolean;
+  } | null;
+}
+
 export interface EntriesCreateInput {
   type: string;
   id?: string | null;
@@ -3353,6 +3464,7 @@ export interface EntriesCreateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3546,6 +3658,7 @@ export interface EntriesDeleteResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3768,6 +3881,7 @@ export interface EntriesDuplicateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3935,6 +4049,8 @@ export interface EntriesEventsResult {
 export interface EntriesFindInput {
   type?: string[] | null;
   site?: string | null;
+  parent?: string | null;
+  within?: string[] | null;
   q?: string | null;
   locale?: string | null;
   changeset?: string | null;
@@ -4070,6 +4186,7 @@ export interface EntriesGetResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      duplicate?: boolean;
     } | null;
   };
   fields: { [key: string]: JsonValue };
@@ -4178,6 +4295,7 @@ export interface EntriesMoveResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4373,6 +4491,7 @@ export interface EntriesPublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4570,6 +4689,7 @@ export interface EntriesReplacePartResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4763,6 +4883,7 @@ export interface EntriesRestoreResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4961,6 +5082,7 @@ export interface EntriesRestoreVersionResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5248,6 +5370,7 @@ export interface EntriesSetPublishUntilResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5443,6 +5566,7 @@ export interface EntriesSetVisibilityResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5636,6 +5760,7 @@ export interface EntriesSingletonResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      duplicate?: boolean;
     } | null;
   };
   fields: { [key: string]: JsonValue };
@@ -5696,6 +5821,7 @@ export interface EntriesUnpublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5910,6 +6036,7 @@ export interface EntriesUpdateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -7134,6 +7261,7 @@ export interface RedirectsCheckResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        duplicate?: boolean;
       } | null;
       movedAt?: string | null;
       expiresAt?: string | null;
@@ -7235,6 +7363,7 @@ export interface RedirectsListResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      duplicate?: boolean;
     } | null;
     movedAt?: string | null;
     expiresAt?: string | null;
@@ -7574,6 +7703,7 @@ export interface SitesTreeResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      duplicate?: boolean;
     } | null;
   })[];
   next: string | null;
@@ -8939,7 +9069,7 @@ export type Run = {
 
 /** Every Authoring API operation by name: its input and its result. */
 export interface AuthoringOperations {
-  /** What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked. */
+  /** What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one, as the shared drafts or a changeset have the pages), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked. */
   "access.mine": { input: AccessMineInput; result: AccessMineResult };
   /** Abandon a changeset: its drafts are discarded and entries created in it removed, which can't be undone. Nothing published changes. A scheduled changeset must be unscheduled first. Confirmed with the token from a dry run. */
   "changesets.abandon": { input: ChangesetsAbandonInput; result: ChangesetsAbandonResult };
@@ -9005,6 +9135,8 @@ export interface AuthoringOperations {
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };
+  /** Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. Null when none of them has an unpublished edit: there is nothing to approve. For entries you may change. For a changeset, changesets.get says it (review.approvers). */
+  "entries.approvers": { input: EntriesApproversInput; result: EntriesApproversResult };
   /** Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
   "entries.create": { input: EntriesCreateInput; result: EntriesCreateResult };
   /** Delete an entry: unpublish every part and mark it deleted. Refused while published content requires it. Deleting moves nothing, so entries.restore reverses it. */
@@ -9015,7 +9147,7 @@ export interface AuthoringOperations {
   "entries.duplicate": { input: EntriesDuplicateInput; result: EntriesDuplicateResult };
   /** An entry's events, newest first, a page at a time: what happened to it (created, drafts saved, published, moved, discarded, …) and to the changesets that changed it, with who did it (and their display name) and when. Other events naming it need audit.read, unless they are your own. */
   "entries.events": { input: EntriesEventsInput; result: EntriesEventsResult };
-  /** Find entries as the Authoring API sees them (drafts included): by type and site, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get. */
+  /** Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, the pages they are anywhere under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get. */
   "entries.find": { input: EntriesFindInput; result: EntriesFindResult };
   /** Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs. */
   "entries.get": { input: EntriesGetInput; result: EntriesGetResult };
@@ -9239,6 +9371,7 @@ export const AUTHORING_ROUTES = {
   "drafts.releaseLease": { method: "POST", path: "entries/{entry}/leases/release", params: ["entry"], status: 200, dryRun: true, file: false },
   "drafts.resolveConflicts": { method: "POST", path: "entries/{entry}/conflicts", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.addLocale": { method: "POST", path: "entries/{entry}/locales", params: ["entry"], status: 201, dryRun: true, file: false },
+  "entries.approvers": { method: "POST", path: "entries/approvers", params: [], status: 200, dryRun: false, file: false },
   "entries.create": { method: "POST", path: "entries", params: [], status: 201, dryRun: true, file: false },
   "entries.delete": { method: "POST", path: "entries/{entry}/delete", params: ["entry"], status: 200, dryRun: true, file: false },
   "entries.diff": { method: "GET", path: "entries/{entry}/diff", params: ["entry"], status: 200, dryRun: false, file: false },

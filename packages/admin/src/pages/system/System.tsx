@@ -1,70 +1,62 @@
-// The System section (docs/spec/13-admin.md#system): webhooks, jobs, event handlers and the event log, for whoever
-// holds their permissions, a tab for each one held. Every rule is the core's: forms are checked by dry runs, refusals
+// The System section (docs/spec/13-admin.md#system): webhooks, jobs, event handlers and the event log, a page for each permission held,
+// and the sites as the host's configuration has them. Every rule is the core's: forms are checked by dry runs, refusals
 // show as they come, and a destructive job's step-up is asked for by the core.
-import { Link, Navigate, Outlet } from "@tanstack/react-router";
+import { Navigate, Outlet } from "@tanstack/react-router";
+import type { ReactNode } from "react";
 import { systemTabs, useAccess, type SystemTab } from "../../app.js";
-import { Icon, type IconName } from "../../components/icons.js";
+import { DocumentSection, NoAccess } from "../../components/DocumentPage.js";
+import type { Crumb, PagePath } from "../../components/frame.js";
 import { Loading } from "../../components/Problem.js";
-import { EmptyState, PageHeader } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 
-const TABS: { readonly [tab in SystemTab]: { to: "/system/webhooks" | "/system/jobs" | "/system/handlers" | "/system/events"; label: PlainKey; icon: IconName } } = {
-  webhooks: { to: "/system/webhooks", label: "system.tab.webhooks", icon: "link" },
-  jobs: { to: "/system/jobs", label: "system.tab.jobs", icon: "clock" },
-  handlers: { to: "/system/handlers", label: "system.tab.handlers", icon: "bolt" },
-  events: { to: "/system/events", label: "system.tab.events", icon: "history" },
+type SystemPage = SystemTab | "sites";
+
+const PAGES: { readonly [page in SystemPage]: { to: PagePath; label: PlainKey } } = {
+  webhooks: { to: "/system/webhooks", label: "system.tab.webhooks" },
+  jobs: { to: "/system/jobs", label: "system.tab.jobs" },
+  handlers: { to: "/system/handlers", label: "system.tab.handlers" },
+  events: { to: "/system/events", label: "system.tab.events" },
+  sites: { to: "/system/sites", label: "system.tab.sites" },
 };
 
-/** The section's frame: its heading and a tab for each permission the actor holds; the tab's page below. */
-export function SystemLayout() {
+/** The section: a tab for each permission the actor holds, and Sites, which asks for none. */
+export function SystemSection({ children = <Outlet /> }: { children?: ReactNode }) {
   const { t } = useI18n();
   const access = useAccess();
-  const tabs = systemTabs(access.data);
+  const pages: SystemPage[] = [...systemTabs(access.data), "sites"];
   return (
-    <div className="system">
-      <PageHeader title={t("nav.system")} lede={t("system.lede")} />
-      {access.data !== undefined && tabs.length === 0 ? (
-        <div className="card">
-          <EmptyState icon="system" title={t("system.noAccess")} />
-        </div>
-      ) : (
-        <>
-          <nav className="tabs" aria-label={t("system.sections")}>
-            {tabs.map((tab) => (
-              <Link key={tab} to={TABS[tab].to} className="tab" activeOptions={{ exact: false }} activeProps={{ "aria-current": "page" }}>
-                <Icon name={TABS[tab].icon} />
-                {t(TABS[tab].label)}
-              </Link>
-            ))}
-          </nav>
-          <div className="system-page">
-            <Outlet />
-          </div>
-        </>
-      )}
-    </div>
+    <DocumentSection label={t("system.sections")} tabs={pages.map((page) => ({ to: PAGES[page].to, label: t(PAGES[page].label) }))}>
+      {children}
+    </DocumentSection>
   );
 }
 
-/** /system: the first tab the actor holds. */
+/**
+ * The steps before a System page in the bar: the section, which leads to its first page (so it is no link on that one),
+ * and for a page `below` a list, the list.
+ */
+export function useSystemTrail(page: SystemPage, below = false): Crumb[] {
+  const { t } = useI18n();
+  const first = systemTabs(useAccess().data)[0] ?? "sites";
+  const section: Crumb = { label: t("nav.system"), to: page === first ? undefined : "/system" };
+  return below ? [section, { label: t(PAGES[page].label), to: PAGES[page].to }] : [section];
+}
+
+/** /system: the first page the actor holds. */
 export function SystemIndex() {
   const { t } = useI18n();
   const access = useAccess();
   const first = systemTabs(access.data)[0];
   if (access.data === undefined) return <Loading label={t("common.loading")} />;
-  if (first === undefined) return null;
-  return <Navigate to={TABS[first].to} replace />;
+  if (first === undefined) return <NoAccess title={t("nav.system")} text={t("system.noAccess")} />;
+  return <Navigate to={PAGES[first].to} replace />;
 }
 
-/** A tab's notice when the actor lacks its permission (an address typed by hand). */
-export function NoTabAccess() {
+/** A page whose permission the actor lacks (an address typed by hand). */
+export function NoTabAccess({ page }: { page: SystemTab }) {
   const { t } = useI18n();
-  return (
-    <div className="card">
-      <EmptyState icon="system" title={t("system.noTabAccess")} />
-    </div>
-  );
+  return <NoAccess title={t(PAGES[page].label)} trail={useSystemTrail(page)} text={t("system.noTabAccess")} />;
 }
 
 /** A JSON value shown as code, kept short (a run's input or result, a delivery's payload). */

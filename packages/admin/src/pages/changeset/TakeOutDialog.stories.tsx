@@ -75,7 +75,7 @@ function TakingOut({ start, discard }: { start: boolean; discard: boolean }) {
     <StoryRouter path={`/changesets/${changesets.summer}`}>
       <TakeOutDialog
         view={record("scheduled") as unknown as View}
-        entry={open ? { id: ids.gardenTalk, title: "Garden talk in April" } : null}
+        entry={open ? { id: ids.gardenTalk, title: "Garden talk in April", type: "event" } : null}
         onClose={() => setOpen(false)}
         onDone={nothing}
         onLeft={nothing}
