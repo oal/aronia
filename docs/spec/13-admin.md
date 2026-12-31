@@ -270,26 +270,26 @@ site has no preview.
 
 ### Write mode
 
-A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens in Edit as **one document** instead of its page.
-The layout comes from the model
+A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens in Edit as **one document** instead of its page. It is for
+articles, guides and other entries that are mostly writing. The layout comes from the model alone
 ([ADR 0038](../adr/0038-write-mode-is-laid-out-from-the-model-alone.md)), and a new entry has its type's
 [starting content](03-content-model.md#starting-content) already in place.
 
-- **Every field without a `Group` is a place in the flow**, in the form's order. The first place, when it is a text field, is the **title**, and a
-  text field right after it is the **subtitle**. Rich text is written in place, a list of components is built in place as blocks, an asset is
-  the picture, and any other kind is the field's own editor with its label.
+- **Every field without a `Group` is a place in the flow**, in form order. The first place, if a text field, is the **title**, and the
+  text field right after it the **subtitle**. Rich text is written in place, a component list built in place as blocks, an asset is
+  the picture, and any other kind its own editor with its label.
 - **Every field with a `Group` is a chip** under the title, by group. The slug, computed and retired fields of no group come before them. A
-  chip shows the label and a short value, and opens the field's own editor in a popover.
-- **Enter** in the title or subtitle goes to the next place, and **ArrowUp** at the start of a place to the one before. Both step over pictures.
-- **The `/` menu reaches the entry's other places** ([The / menu](#the--menu)). After going there, Escape or **Back to where you were** puts the caret back.
+  chip shows the label and a short value, and opens its editor in a popover.
+- **Enter** in title or subtitle goes to the next place, **ArrowUp** at a place's start to the one before; both step over pictures.
+- **The `/` menu reaches the entry's other places** ([The / menu](#the--menu)). Escape or **Back to where you were** returns the caret.
 - **A list of components ends in a line.** `/` there, or a tap on a phone, opens the list's types. Text typed there becomes an item when exactly one
   allowed type is a text-only component.
 
-**The caret goes where the writing goes on.** An entry opened from **Carry on writing** has it at the end of its long text, else of the last text with something in it. A page just made has it in its
-first empty place. Entering a text at its start puts it in the first paragraph under leading headings, never in a heading's text. It is asked for once. **The first thing the person does ends it**, and so does a wait of some
+**The caret goes where writing goes on.** An entry from **Carry on writing** has it at the end of its long text, else of the last text with something in it. A new page has it in its
+first empty place. Entering a text at its start puts the caret in the first paragraph under leading headings, never in heading text. It is asked for once. **The first thing the person does ends it**, and so does a wait of some
 seconds, so nothing that loads late takes the focus or moves the page.
 
-The document is the form laid out another way, with rows, writes, conflicts, leases. Browse shows the entry's page. Translate and
+The document is the form laid out another way, with the same rows, writes, conflicts, leases. Browse shows the entry's page. Translate and
 assets never use it, and a region of the page can't be edited in place for these types.
 
 ### The form
@@ -342,31 +342,31 @@ A `[RequiresTargetLanguage]` reference gives the new entry the open entry's lang
 
 ### Rich text
 
-The editor is **TipTap** on ProseMirror, open-source extensions only. Aronia's document format is the contract
+The editor is **TipTap** on ProseMirror, with open-source extensions only. Aronia's document format is the contract
 ([ADR 0007](../adr/0007-portable-rich-text-ast.md)): the node and mark names match, so no converter is needed.
-An attribute a node lacked is left out while it holds its default, so loading and saving changes nothing.
+An attribute a node lacked is left out at its default, so loading and saving changes nothing.
 
 - **The field's `allow` decides** what the toolbar, shortcuts, menus and paste make. A stored document older than the
   field's restriction is reduced on load.
-- **Headings without text between them** (or at the end) have an empty paragraph to write in. It is the editor's only and never stored; an empty paragraph's hint is the field's placeholder, never content.
-- **Lists pasted from Word or Google Docs** become nested lists.
-- **Components** stand at the top level, each with its type's own form. A shared one shows its entry and opens it. A key stays
+- **A heading has an empty paragraph to write in** before a non-paragraph block or the end. Never stored; its hint is the field's placeholder, never content.
+- **Lists pasted from Word or Google Docs** become nested lists by level.
+- **Components** stand at the top level, each with its type's form. A shared one shows and opens its entry. A key stays
   with its component when it moves, and a copy gets a new one.
-- **The limits on nodes and nesting are the core's**; a refusal shows on the field, text kept.
+- **The limits on nodes and nesting are the core's**, and a refusal shows on the field with text kept.
 - **Pasted Markdown** becomes formatted text, directives as components. Pasted HTML is reduced to what the field allows, with a word processor's bold,
   italic, underline and strike.
-- **A picture pasted or dropped** isn't taken. The field leads to the entry's picture field, as **Insert** does, or inserts a component that has one.
+- **A picture pasted or dropped** isn't taken. The field leads to the entry's picture field, as **Insert** does, or inserts a component with one.
 - **A change from outside** (a colleague's save, a restore, Take theirs) changes only what differs, so the caret keeps its place. It isn't an
   undo step, and what was typed before it can't be undone after it.
 - **Nothing it draws has a `style` attribute**, which the CSP blocks.
-- **Keyboard and screen reader**: the text is a named text box and the toolbar is one tab stop: Alt+F10 goes to it and Escape back.
+- **For a keyboard and a screen reader** the text is a named text box and the toolbar one tab stop: Alt+F10 goes to it and Escape back.
   A component's moves and removal are announced.
 
 **The tools** of the text with the caret stand in one strip right over the bar, wherever on the stage the text is.
 
-- **The strip's room is always there** in Edit and Translate for a writable type with rich text, so nothing moves as the caret comes and goes. Without a caret it says how to
-  begin. On a phone it is there only with the tools.
-- **A field in a popover beside its region** has its tools in the strip. **The drawer, a dialog and a phone's field drawer keep them in the field.**
+- **The strip's room is always there** in Edit and Translate, for a type with rich text one may write, so nothing moves as the caret comes and goes. Without a caret it says how to
+  begin; on a phone only with the tools.
+- **A field in a popover beside its region** has its tools in the strip too. **The drawer, a dialog and a phone's field drawer keep them in the field**, since they cover the strip or stand apart from it.
 - **Undo** is always in sight, at the end.
 - **Same as on the site**, or **Changed**, is said beside the tools, compared with the published version as the person types. Nothing is said where it isn't known or there is no room: an entry never published, a
   field all languages share in a type with languages, a field over the page, a narrow window.

@@ -1,7 +1,7 @@
 // The stored document in and out of the editor (docs/spec/13-admin.md#rich-text). The editor's schema is the format
 // (schema.ts), so this is no converter: on the way in, a node with attributes remembers which ones it had
-// (`storedAttrs`), the empty document becomes one empty paragraph (an editor needs a text block), and a heading with
-// no text or another heading after it gets an empty paragraph to write in; on the way out, an attribute the stored node didn't have is
+// (`storedAttrs`), the empty document becomes one empty paragraph (an editor needs a text block), and a heading without
+// a paragraph after it gets an empty paragraph to write in; on the way out, an attribute the stored node didn't have is
 // left out while it holds its default, and empty paragraphs (the editor's writing space) are never stored: a document
 // with no other content is the empty document. ProseMirror itself puts a text node's marks in the schema's order and
 // joins neighbouring text nodes with the same marks; the round-trip test over tests/fixtures/richtext names both.
@@ -37,7 +37,10 @@ function intoEditor(node: JsonValue): JsonValue {
   return out;
 }
 
-/** Empty paragraphs after a heading (or at the end), so a heading always has a paragraph to type under it; never stored. */
+/**
+ * Empty paragraphs after a heading when what follows isn't a paragraph (another heading, a list, a quote, a code block,
+ * a rule, a table, a component, or the end), so a heading always has a paragraph to type under it; never stored.
+ */
 function withWritingSlots(content: JsonValue[]): JsonValue[] {
   const out: JsonValue[] = [];
   for (let index = 0; index < content.length; index++) {
@@ -46,7 +49,7 @@ function withWritingSlots(content: JsonValue[]): JsonValue[] {
     out.push(node);
     if (!isObject(node) || node["type"] !== "heading") continue;
     const next = content[index + 1];
-    if (next === undefined || (isObject(next) && next["type"] === "heading")) out.push({ type: "paragraph" });
+    if (!isObject(next) || next["type"] !== "paragraph") out.push({ type: "paragraph" });
   }
   return out;
 }

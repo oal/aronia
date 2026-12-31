@@ -11,14 +11,15 @@ export function writable(root: Element): HTMLElement | null {
 }
 
 /**
- * Where typing starts in a text that opens with headings: inside the first paragraph under them (the editor's
- * writing slot), not at the start of the heading's own text. Null when the text doesn't open with a heading, or
- * what follows the headings isn't a paragraph.
+ * Where typing starts in a text that opens with headings: inside the first paragraph after the leading headings (or
+ * in the first writing slot when there is no paragraph of the stored text after them), never at the start of a heading's
+ * own text. Null when the text doesn't open with a heading.
  */
 function underHeadings(editor: Editor): number | null {
   const doc = editor.state.doc;
   let offset = 0;
   let heading = false;
+  let slot: number | null = null;
   for (let index = 0; index < doc.childCount; index++) {
     const node = doc.child(index);
     if (node.type.name === "heading") {
@@ -26,10 +27,16 @@ function underHeadings(editor: Editor): number | null {
       offset += node.nodeSize;
       continue;
     }
-    if (!heading || node.type.name !== "paragraph") return null;
-    return offset + 1;
+    if (!heading) return null;
+    if (node.type.name === "paragraph" && node.childCount === 0) {
+      slot ??= offset + 1;
+      offset += node.nodeSize;
+      continue;
+    }
+    if (node.type.name === "paragraph") return offset + 1;
+    return slot;
   }
-  return null;
+  return slot;
 }
 
 /** Focuses what a place writes in, at its start or end (rich text through its editor, which TipTap puts on its element). */
