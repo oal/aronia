@@ -80,7 +80,7 @@ export class FakeCms {
       { type: "paragraph", content: [{ type: "text", text: `About ${page.heading}.` }] },
       { type: "codeBlock", attrs: { language: "ts" }, content: [{ type: "text", text: "let x = 1 < 2;" }] },
     ] };
-    const hero = { id: "0195-image", type: "image", sys: { title: "A lake", url: null }, url: "https://cms.example.com/api/query/v1/assets/0195-image/lake.jpg?v=0123456789ab", mediaType: "image/jpeg", width: 800, height: 600, alt: "A lake", focalPoint: null };
+    const hero = { id: "0195-image", type: "image", sys: { title: "A lake", url: null }, url: "https://cms.example.com/api/query/v1/assets/0195-image/lake.jpg?v=0123456789ab", mediaType: "image/jpeg", width: 800, height: 600, alt: "A lake", decorative: false, focalPoint: null };
     return { id: page.id, type: "landingPage", locale: "en", sys, fields: { heading: page.heading, author, body, hero } };
   }
 

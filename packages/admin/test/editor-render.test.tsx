@@ -301,7 +301,10 @@ const patches = (h: Host) => h.fake.calls.filter((c) => c.method === "PATCH" && 
 
 async function open(h: Host, path = `/admin/entries/${ID}?locale=en`, options: RenderOptions = {}) {
   renderAt(path, h.fake, options);
-  return screen.findByRole("textbox", { name: /^(Heading|Overskrift)/ });
+  const heading = await screen.findByRole("textbox", { name: /^(Heading|Overskrift)/ });
+  // What is read beside the entry (its other languages) is in: a render counted after this is the key press's.
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  return heading;
 }
 
 /** The interval timers the editor started to read the draft again, run by hand. */
@@ -545,7 +548,7 @@ describe("folding keeps what is in an item", () => {
     await waitFor(() => expect(patched()).toEqual(["Refused"]));
     await screen.findByTestId("field-refused");
     fold(/^Collapse Link section: Refused/);
-    fireEvent.click(screen.getByRole("button", { name: "Discard these changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(patched()).toEqual(["Refused", "Section 0"]));
   });
 });
@@ -592,29 +595,36 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     expect(within(box).getByText("Kari's heading")).toBeTruthy();
     expect(within(box).getByText("My heading")).toBeTruthy();
     expect(renders.get("heading")).toBeGreaterThanOrEqual(1);
-    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Use theirs" }));
     await waitFor(() => expect(screen.queryByTestId("field-conflict")).toBeNull());
     expect(heading).toHaveProperty("value", "Kari's heading");
   });
 
   it("updates every row when a lease makes the form read-only, and again when it is taken back", async () => {
     const h = host({ lease: "other" });
+    h.state.sys = { leases: [leaseOf(kari, "Kari Nordmann", "en")] };
     await open(h);
     const heading = screen.getByRole("textbox", { name: "Heading" });
     const label = screen.getAllByRole("textbox", { name: "Label" })[0]!;
     expect(heading).toHaveProperty("readOnly", true);
     expect(label).toHaveProperty("readOnly", true);
-    fireEvent.click(within(await screen.findByTestId("lease-other")).getByRole("button", { name: "Take over" }));
+    const notice = await screen.findByTestId("lease-other");
+    h.state.sys = {};
+    fireEvent.click(within(notice).getByRole("button", { name: "Take over" }));
     await waitFor(() => expect(heading).toHaveProperty("readOnly", false));
     expect(label).toHaveProperty("readOnly", false);
-    // Someone else takes it over: the form reads the lease again and turns read-only.
+    // Someone else takes it over while the person writes: the form asks about its field again and turns read-only.
+    act(() => heading.focus());
+    fireEvent.change(heading, { target: { value: "Mine" } });
+    await waitFor(() => expect(patches(h)).toHaveLength(1), { timeout: 3000 });
     h.state.lease = "takenOver";
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await waitFor(() => expect(screen.getByTestId("lease-taken")).toBeTruthy());
+    await waitFor(() => expect(label).toHaveProperty("readOnly", true));
+    act(() => heading.blur());
     await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
-    expect(label).toHaveProperty("readOnly", true);
   });
 
   it("marks rows read-only when a field's permission goes and when the entry is outside the actor's limits", async () => {
@@ -703,7 +713,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     h.state.sys = { firstPublishedAt: null };
     await open(h);
     const heading = screen.getByRole("textbox", { name: "Heading" });
-    const slug = screen.getByRole("textbox", { name: "Address name" }) as HTMLInputElement;
+    const slug = screen.getByRole("textbox", { name: "Slug" }) as HTMLInputElement;
     // The slug follows the title while it is generated, without rendering the slug's own row for nothing.
     fireEvent.change(heading, { target: { value: "New Directory" } });
     expect(slug).toHaveProperty("value", "new-directory");
@@ -711,8 +721,8 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     fireEvent.change(slug, { target: { value: "hand-picked" } });
     fireEvent.change(heading, { target: { value: "Another Name" } });
     expect(slug).toHaveProperty("value", "hand-picked");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Make from the title" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Make from the title" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate from title" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Generate from title" }));
     expect(slug).toHaveProperty("value", "another-name");
   });
 
@@ -730,7 +740,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     await waitFor(() => expect(labels()).toHaveLength(3));
     expect(labels().map((i) => i.value)).toEqual(["First!", "Link 0", "Link 1"]);
     // Add an item to the first section: it goes at the end of that list.
-    fireEvent.click(within(firstSection).getByRole("button", { name: "Add an item" }));
+    fireEvent.click(within(firstSection).getByRole("button", { name: "Add item" }));
     await waitFor(() => expect(labels()).toHaveLength(4));
     // Move the first item down: the order and the items' controls follow it.
     fireEvent.click(screen.getByRole("button", { name: "Move Item 1: First! down" }));

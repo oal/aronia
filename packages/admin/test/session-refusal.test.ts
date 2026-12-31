@@ -172,6 +172,53 @@ describe("Undo in a field open over the page, once theirs is shown in a conflict
     session.dispose();
   });
 
+  it("documents the guard: does nothing when there is nothing of the person's in the field to take back", () => {
+    const session = open([]);
+    session.trackUndo(["box"]);
+    session.set("heading", "A");
+    expect(session.canUndo).toBe(false);
+    expect(session.undo()).toEqual([]);
+    expect(session.valueAt("heading")).toBe("A");
+    session.dispose();
+  });
+
+  it("does not offer Undo for a move made before the field opened", () => {
+    const draft = {
+      ...entry(3),
+      fields: {
+        heading: "H",
+        sections: [
+          { key: "s1", type: "hero", sys: { ref: null }, fields: { headline: "One" } },
+          { key: "s2", type: "hero", sys: { ref: null }, fields: { headline: "Two" } },
+        ],
+      },
+    } as unknown as Entry;
+    const shape: Shape = {
+      root: { type: "article" },
+      field: (_, key) => (key === "sections" ? { kind: "components", object: null } : key === "headline" ? { kind: "text", object: null } : undefined),
+    };
+    const session = new EditorSession({ call: () => Promise.reject(new Error("nothing to send")) } as unknown as AuthoringClient,
+      { entry: "e1", locale: null, changeset: null }, draft, { delay: 1e9, shape });
+    session.op({ op: "move", path: "sections", key: "s2", before: "s1" });
+    const pending = session.buffer.pending;
+    session.trackUndo(["sections"]);
+    expect(session.canUndo).toBe(false);
+    expect(session.undo()).toEqual([]);
+    expect(session.buffer.pending).toEqual(pending);
+    session.dispose();
+  });
+
+  it("offers Undo for an unsent change typed back to the value the field opened with, and drops it", () => {
+    const session = open([]);
+    session.trackUndo(["box"]);
+    session.set("box.headline", "Box");
+    expect(session.canUndo).toBe(true);
+    expect(session.undo()).toEqual([]);
+    expect(session.buffer.pending).toEqual([]);
+    expect(session.canUndo).toBe(false);
+    session.dispose();
+  });
+
   it("doesn't write a value typed before the field was opened and refused after", async () => {
     const refused = () => Promise.reject(new AroniaError({ title: "Invalid", status: 400, code: "validation", reason: "fieldInvalid", detail: "Invalid", hint: null, fix: null, errors: [] }));
     const session = open([refused, () => Promise.resolve(withBox(3, { headline: "Box", note: "N" }))]);

@@ -324,26 +324,34 @@ internal sealed partial class SqliteContentStore
 
     private static SqliteParameter[] LeaseParameters(LeaseRow lease) =>
     [
-        Sql.Uuid(lease.EntryId), Sql.Text(lease.Locale), Sql.Uuid(lease.ChangesetId), Sql.Actor(lease.Actor), Sql.Bool(lease.Agent), Sql.Uuid(lease.Session),
-        WriteHolder(lease.TakenOverFrom), Sql.Time(lease.AcquiredAt), Sql.Time(lease.RenewedAt), Sql.Time(lease.ExpiresAt),
+        Sql.Uuid(lease.EntryId), Sql.Text(lease.Locale), Sql.Uuid(lease.ChangesetId), Sql.Text(lease.Field), Sql.Actor(lease.Actor), Sql.Bool(lease.Agent),
+        Sql.Uuid(lease.Session), WriteHolders(lease.TakenOverFrom), Sql.Time(lease.AcquiredAt), Sql.Time(lease.RenewedAt), Sql.Time(lease.ExpiresAt),
     ];
 
-    private static SqliteParameter WriteHolder(LeaseHolder? holder)
+    private static SqliteParameter WriteHolders(IReadOnlyList<LeaseHolder>? holders)
     {
-        if (holder is null)
+        if (holders is null || holders.Count == 0)
         {
             return Sql.NullableJsonb(null);
         }
-        var node = JsonSerializer.SerializeToNode(holder.Actor, AroniaJson.Context.ActorRef)!.AsObject();
-        node["agent"] = holder.Agent;
-        return Sql.NullableJsonb(node);
+        var array = new JsonArray();
+        foreach (var holder in holders)
+        {
+            var node = JsonSerializer.SerializeToNode(holder.Actor, AroniaJson.Context.ActorRef)!.AsObject();
+            node["agent"] = holder.Agent;
+            node["locale"] = holder.Locale;
+            node["field"] = holder.Field;
+            array.Add((JsonNode)node);
+        }
+        return Sql.NullableJsonb(array);
     }
 
-    public async ValueTask<LeaseRow?> LockLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct)
+    public async ValueTask<IReadOnlyList<LeaseRow>> LockLeasesAsync(Guid entryId, Guid? changesetId, CancellationToken ct)
     {
+        // One writer at a time on SQLite, so becoming the writer serializes takes on every entry and layer.
         await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
-        return await SingleAsync($"SELECT {LeaseColumns} FROM draft_leases WHERE entry_id = $1 AND locale = $2 AND changeset_id IS $3",
-            MapLease, ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId)).ConfigureAwait(false);
+        return await ListAsync($"SELECT {LeaseColumns} FROM draft_leases WHERE entry_id = $1 AND changeset_id IS $2 ORDER BY field",
+            MapLease, ct, Sql.Uuid(entryId), Sql.Uuid(changesetId)).ConfigureAwait(false);
     }
 
     public async ValueTask<bool> InsertLeaseAsync(LeaseRow lease, CancellationToken ct)
@@ -359,20 +367,20 @@ internal sealed partial class SqliteContentStore
             throw Fail.NotFound(NotFoundReason.Changeset, $"There is no changeset '{lease.ChangesetId}'.", "List changesets with changesets.list.");
         }
         return await ExecuteAsync(
-            $"INSERT INTO draft_leases ({LeaseColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (entry_id, locale, coalesce(changeset_id, '')) DO NOTHING",
+            $"INSERT INTO draft_leases ({LeaseColumns}) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) ON CONFLICT (entry_id, locale, coalesce(changeset_id, ''), field) DO NOTHING",
             ct, LeaseParameters(lease)).ConfigureAwait(false) == 1;
     }
 
     public async ValueTask UpdateLeaseAsync(LeaseRow lease, CancellationToken ct) =>
         await WriteAsync(
             """
-            UPDATE draft_leases SET actor = $4, agent = $5, session = $6, taken_over_from = $7, acquired_at = $8, renewed_at = $9, expires_at = $10
-            WHERE entry_id = $1 AND locale = $2 AND changeset_id IS $3
+            UPDATE draft_leases SET actor = $5, agent = $6, session = $7, taken_over_from = $8, acquired_at = $9, renewed_at = $10, expires_at = $11
+            WHERE entry_id = $1 AND locale = $2 AND changeset_id IS $3 AND field = $4
             """, ct, LeaseParameters(lease)).ConfigureAwait(false);
 
-    public async ValueTask DeleteLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken ct) =>
-        await WriteAsync("DELETE FROM draft_leases WHERE entry_id = $1 AND locale = $2 AND changeset_id IS $3", ct,
-            Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId)).ConfigureAwait(false);
+    public async ValueTask DeleteLeaseAsync(Guid entryId, string locale, Guid? changesetId, string field, CancellationToken ct) =>
+        await WriteAsync("DELETE FROM draft_leases WHERE entry_id = $1 AND locale = $2 AND changeset_id IS $3 AND field = $4", ct,
+            Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId), Sql.Text(field)).ConfigureAwait(false);
 
     public async ValueTask<int> CountAgentChangesetsAsync(string ownerKey, CancellationToken ct) =>
         (await ListAsync("SELECT count(*) FROM changesets WHERE kind = 'agent' AND owner_key = $1", r => r.GetInt32(0), ct, Sql.Text(ownerKey)).ConfigureAwait(false))[0];
@@ -425,7 +433,7 @@ internal sealed partial class SqliteContentStore
 
     private static readonly string[] ContentTables =
     [
-        "draft_leases", "reference_index", "search_documents", "draft_search_documents", "draft_routes", "draft_documents", "overlay_documents", "overlay_routes", "version_overlays",
+        "draft_leases", "presence", "reference_index", "search_documents", "draft_search_documents", "draft_routes", "draft_documents", "overlay_documents", "overlay_routes", "version_overlays",
         "changeset_reviews", "changeset_authors", "changes",
         "published_documents", "routes", "placements", "draft_places", "drafts", "versions", "parts", "entry_find_keys", "entries", "changesets", "events", "runs",
         "content_migrations", "idempotency_keys", "consumers", "handler_failures", "deferred_checks",

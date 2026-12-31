@@ -32,7 +32,7 @@ internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry
         {
             Enabled = cache.Enabled,
             Interval = () => Interval,
-            Wake = (signals, WakeChannels.Events),
+            Wakes = [(signals, WakeChannels.Events)],
         }.RunAsync(ct => registry.View.IsWaiting ? Task.CompletedTask : FollowAsync(ct), stoppingToken);
 
     /// <summary>Drops the pages that everything committed until now changed.</summary>

@@ -10,6 +10,7 @@ import { useMovedOn } from "../components/refresh.js";
 import { Button, RelativeTime } from "../components/ui.js";
 import { useWorkingChangeset } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
+import { useLivePoll } from "../live/poll.js";
 import { actorWithClient, changesetTitle, returnedOf, type ActorLike } from "../model/review.js";
 import { formatHere } from "../pages/changeset/zones.js";
 import { endsText } from "./endTime/words.js";
@@ -135,6 +136,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
   const access = useAccess();
   const inShared = target.changeset === null && !access.isPending;
   const enabled = inShared && mayRun(access.data, "drafts.list");
+  const poll = useLivePoll(REFRESH_MS);
   const drafts = useQuery({
     // With the changesets, so that whatever refreshes those refreshes this.
     queryKey: ["changesets", "of-entry", target.entry],
@@ -144,7 +146,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
     refetchInterval: (query) => (
       query.state.data?.items.some((d) => d.changeset !== null && d.changeset.state in SENT_WORDS)
       || query.state.data?.changes.some((c) => c.changeset.state in SENT_WORDS)
-        ? REFRESH_MS
+        ? poll
         : false),
   });
   const layers = new Map<string, SentWork["layer"] & { state: string; drafted: SentWork["drafts"][number][]; changes: { kind: string; locale: string | null }[] }>();
@@ -167,7 +169,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
       queryKey: ["changeset", id, "get"],
       queryFn: () => api.call("changesets.get", { changeset: id }),
       staleTime: REFRESH_MS,
-      refetchInterval: REFRESH_MS,
+      refetchInterval: poll,
       retry: false,
     })),
   });
@@ -188,7 +190,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
           }),
         ),
       staleTime: REFRESH_MS,
-      refetchInterval: REFRESH_MS,
+      refetchInterval: poll,
       retry: false,
     })),
   });

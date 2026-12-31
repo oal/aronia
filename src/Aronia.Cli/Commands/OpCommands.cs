@@ -38,6 +38,12 @@ internal static class OpCommands
             await connection.SignInAsync(ct).ConfigureAwait(false);
             var catalog = await connection.CatalogAsync(ct).ConfigureAwait(false);
             var operation = catalog.Get(parse.GetValue(name)!);
+            if (operation.Stream)
+            {
+                throw new CliProblemException(new CliProblem("usage", "notSupported",
+                    $"'{operation.Name}' answers with a live event stream (server-sent events), which the CLI doesn't read.",
+                    Hint: "Use the admin, or call the Authoring API endpoint directly."));
+            }
             var body = parse.GetValue(input) is { } json ? Exec.ParseObject(Exec.ReadValue(context, json), "--input") : [];
             foreach (var assignment in parse.GetValue(values) ?? [])
             {

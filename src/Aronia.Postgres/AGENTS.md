@@ -19,7 +19,7 @@ These notes cover `Aronia.Postgres` and `Aronia.Sqlite`.
     (`tests/fixtures/entries-find`, written on Postgres with `ARONIA_UPDATE_SNAPSHOTS=1`).
   - What is written once per provider, and changes in both: what a content store makes at commit (`refresh_entry_find_keys`; `SqliteContentStore`'s
     `FindKeyEntries` and `InsertFindKeys`), who a visibility admits (`visibility_admits`; `SqliteDb.Admits`), a document's head
-    (`document_head`; `DocumentHead.Sql`: read `sys` and an asset's `blob` and `alt` from `head`, never from `doc`, [05](../../docs/spec/05-storage.md#document-heads)), a field's value and comparisons in SQL
+    (`document_head`; `DocumentHead.Sql`: read `sys` and an asset's `blob`, `alt` and `decorative` from `head`, never from `doc`, [05](../../docs/spec/05-storage.md#document-heads)), a field's value and comparisons in SQL
     (`DocumentSql` and `QuerySql`), published and preview relations and routes (`QuerySql`, `RouteSql`), counts by a field's values (`QuerySql.CompileCounts`), the tree's walk (`TreeSql`; `TreeWalk`),
     which approved changesets a change can stale (`GetApprovedChangesetIdsAffectedByEntriesAsync`; a new kind of edge goes in both and in `AffectedChangesetTests`), and full-text search: Postgres' own
     functions against `SearchText`, `SearchTerms` and `WordForms`, and the EF Core bridge's SQL (`PostgresBridge` and `SqliteBridge`'s

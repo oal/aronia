@@ -101,7 +101,7 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
     id: ID,
     type: "article",
     locale: "en",
-    sys: { site: options.shared ? null : "main", version: null, revision, status: "published", title: String(fields["heading"]), url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: options.leases ?? [] },
+    sys: { site: options.shared ? null : "main", version: null, revision, status: "published", title: String(fields["heading"]), url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: options.leases ?? (host.heldBy === null ? [] : [host.heldBy]) },
     fields: fields as Json,
   });
   const patches: { set?: { [path: string]: Json }; unset?: string[]; ops?: ListOp[]; baseRevision?: number }[] = [];
@@ -158,14 +158,14 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
     if (path === `${BASE}/entries/${AUTHOR}`)
       return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Ingrid", url: null, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { name: "Ingrid" } } };
-    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: host.heldBy === null, lease: host.heldBy, takenOver: false, renewAfter: 0.05 } };
+    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: host.heldBy === null, lease: host.heldBy, others: host.heldBy === null ? [] : [host.heldBy], takenOver: false, renewAfter: 0.05 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
     if (path.endsWith("/events") || path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     if (path === `${BASE}/preview-tokens`)
       return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:15:00Z", lastUsedAt: null, revokedAt: null }, secret: "arp_abcdefghijklmnop" } };
     return undefined;
   });
-  return { fake, patches, host, write, fields: () => fields, leased: () => fake.calls.some((c) => pathOf(c).endsWith("/leases")) };
+  return { fake, patches, host, write, fields: () => fields };
 }
 
 function viewport(width: number, height = 900) {
@@ -231,7 +231,6 @@ describe("a field open over the page (M23)", () => {
     expect(sent("aronia:highlight").at(-1)).toMatchObject({ entry: ID, path: "featured" });
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     expect(await axeViolations()).toEqual([]);
-    await waitFor(() => expect(site.leased()).toBe(true));
     fireEvent.click(within(dialog).getByRole("switch"));
     fireEvent.click(screen.getByTestId("field-surface-done"));
     none();
@@ -269,7 +268,7 @@ describe("a field open over the page (M23)", () => {
     ask("sections[k:a]");
     const item = screen.getByRole("dialog", { name: "Banner: Spring" });
     expect(within(item).getByRole("switch", { name: "Wide" })).toBeTruthy();
-    fireEvent.click(within(item).getByRole("button", { name: "All of Sections" }));
+    fireEvent.click(within(item).getByRole("button", { name: "All Sections" }));
     const list = screen.getByRole("dialog", { name: "Sections" });
     expect(within(list).getByRole("list", { name: "Sections" }).children).toHaveLength(3);
     fireEvent.click(within(list).getByRole("button", { name: "Remove Banner: Autumn" }));
@@ -306,7 +305,7 @@ describe("a field open over the page (M23)", () => {
     const group = within(item).getByRole("group", { name: /^Banner: Spring/ });
     expect(document.getElementById(group.getAttribute("aria-describedby")!)?.textContent).toContain(says);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(item).getByRole("button", { name: "All of Sections" }));
+    fireEvent.click(within(item).getByRole("button", { name: "All Sections" }));
     const card = document.querySelector('[data-item-path="sections[k:a]"]') as HTMLElement;
     expect(within(card).getByText(says)).toBeTruthy();
     expect(within(document.querySelector('[data-item-path="sections[k:b]"]') as HTMLElement).queryByText(says)).toBeNull();
@@ -466,7 +465,7 @@ describe("a field open over the page (M23)", () => {
     tap("seo.title");
     // Text the page edits in place waits out a double-click first.
     expect(await screen.findByRole("dialog", { name: "Search title" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "All of Search" }));
+    fireEvent.click(screen.getByRole("button", { name: "All Search" }));
     expect(screen.getByRole("dialog", { name: "Search" })).toBeTruthy();
   });
 
@@ -476,7 +475,7 @@ describe("a field open over the page (M23)", () => {
     ask("name", { entry: AUTHOR, locale: "en" });
     none();
     const note = await screen.findByTestId("editor-other-entry");
-    expect(note.textContent).toContain("This belongs to Ingrid");
+    expect(note.textContent).toContain("Belongs to Ingrid");
     expect(await axeViolations()).toEqual([]);
     expect(router.state.location.pathname).toBe(`/entries/${ID}`);
     fireEvent.click(screen.getByTestId("editor-edit-other"));
@@ -526,7 +525,7 @@ describe("a field open over the page (M23)", () => {
     const src = iframe.src;
     ask("sections[k:a].headline");
     ask("seo.title");
-    fireEvent.click(screen.getByRole("button", { name: "All of Search" }));
+    fireEvent.click(screen.getByRole("button", { name: "All Search" }));
     fireEvent.click(screen.getByTestId("field-surface-done"));
     none();
     expect(screen.getByTestId("preview-frame")).toBe(iframe);
@@ -561,8 +560,8 @@ describe("a field open over the page (M23)", () => {
   });
 
   it.each([
-    ["a retired field", { manifest: articleWith({ sections: { retired: true }, seo: { retired: true } }) }, "No longer used"],
-    ["a field the person may not change", { readOnlyFields: ["sections", "seo"] }, "You can't change this field"],
+    ["a retired field", { manifest: articleWith({ sections: { retired: true }, seo: { retired: true } }) }, "Retired"],
+    ["a field the person may not change", { readOnlyFields: ["sections", "seo"] }, "You don't have permission to edit this field"],
   ])("shows what is inside %s read-only, with what the form says beside that field, and required no more", async (_, options, why) => {
     const site = cms(options);
     const { ask } = await open(site);
@@ -636,7 +635,7 @@ describe("Undo changes beside another writer (M23)", () => {
     site.write("sections[k:a].headline", "Theirs");
     fireEvent.change(headline(), { target: { value: "Mine" } });
     fireEvent.blur(headline());
-    fireEvent.click(await screen.findByRole("button", { name: "Take theirs" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Use theirs" }));
     undo();
     await waitFor(() => expect(getAt(site.fields(), "sections[k:a]")).toMatchObject({ fields: { headline: "Theirs", wide: false } }));
     calm();
@@ -649,14 +648,14 @@ describe("Undo changes beside another writer (M23)", () => {
     site.write("sections[k:a].headline", "Theirs");
     fireEvent.change(headline(), { target: { value: "Mine" } });
     fireEvent.blur(headline());
-    await screen.findByRole("button", { name: "Take theirs" });
+    await screen.findByRole("button", { name: "Use theirs" });
     expect(trouble()).toBe("true");
     expect(screen.getByTestId("editor-decide")).toBeTruthy();
     fireEvent.change(headline(), { target: { value: "A third" } });
     fireEvent.blur(headline());
     await act(() => new Promise((r) => setTimeout(r, 100)));
     expect(trouble()).toBe("true");
-    fireEvent.click(screen.getByRole("button", { name: "Take theirs" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use theirs" }));
     await waitFor(() => expect(trouble()).toBeUndefined());
   });
 
@@ -706,6 +705,7 @@ describe("Undo changes beside another writer (M23)", () => {
   it("isn't offered while someone else has the entry, in the foot or by Escape, and is again once they are done", async () => {
     const { ask, site } = await open();
     ask("sections[k:a].headline");
+    act(() => headline().focus());
     fireEvent.change(headline(), { target: { value: "Mine" } });
     await saved(site, "sections[k:a].headline", "Mine");
     site.host.heldBy = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
@@ -715,6 +715,7 @@ describe("Undo changes beside another writer (M23)", () => {
     await waitFor(() => expect(screen.queryByTestId("field-surface-lease")).toBeNull());
     undo();
     await waitFor(() => expect(getAt(site.fields(), "sections[k:a].headline")).toBe("Spring"));
+    act(() => headline().focus());
     fireEvent.change(headline(), { target: { value: "Mine again" } });
     await saved(site, "sections[k:a].headline", "Mine again");
     site.host.heldBy = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
@@ -728,7 +729,7 @@ describe("Undo changes beside another writer (M23)", () => {
     ask("sections[k:a]");
     fireEvent.change(headline(), { target: { value: "Mine" } });
     await saved(site, "sections[k:a].headline", "Mine");
-    fireEvent.click(screen.getByRole("button", { name: "All of Sections" }));
+    fireEvent.click(screen.getByRole("button", { name: "All Sections" }));
     expect(screen.getByRole("dialog", { name: "Sections" })).toBeTruthy();
     fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.getByRole("group", { name: "Keep your changes?" })).toBeTruthy();
@@ -929,20 +930,20 @@ describe("what an editor shows after Undo changes (M23)", () => {
     const { ask } = await open();
     ask("more");
     const kind = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
-    const address = () => screen.getByRole("textbox", { name: /Address/ }) as HTMLInputElement;
-    fireEvent.click(kind("A web address"));
+    const address = () => screen.getByRole("textbox", { name: /URL/ }) as HTMLInputElement;
+    fireEvent.click(kind("External URL"));
     fireEvent.change(address(), { target: { value: "https://example.com/a" } });
     undo();
-    expect(kind("Nothing").checked).toBe(true);
-    fireEvent.click(kind("A web address"));
+    expect(kind("None").checked).toBe(true);
+    fireEvent.click(kind("External URL"));
     expect(address().value).toBe("");
   });
 
   it("saves an address typed without https:// with it, and shows it so once the box is left", async () => {
     const { ask, site } = await open();
     ask("more");
-    fireEvent.click(screen.getByRole("radio", { name: "A web address" }));
-    const address = () => screen.getByRole("textbox", { name: /Address/ }) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("radio", { name: "External URL" }));
+    const address = () => screen.getByRole("textbox", { name: /URL/ }) as HTMLInputElement;
     // It isn't written over as it is typed: "ola.no" is an address too.
     for (const typed of ["ola.no", "ola.nordmann@example.com"]) {
       fireEvent.change(address(), { target: { value: typed } });
@@ -963,8 +964,8 @@ describe("what an editor shows after Undo changes (M23)", () => {
   it.each(["index.html", "contact.html#form", "report.pdf", "index.php?page=2", "files/report.pdf", "/about", "../about", "#form", "mailto:ola@example.com", "tel:+4712345678"])("saves %s as it is typed", async (typed) => {
     const { ask, site } = await open();
     ask("more");
-    fireEvent.click(screen.getByRole("radio", { name: "A web address" }));
-    const address = () => screen.getByRole("textbox", { name: /Address/ }) as HTMLInputElement;
+    fireEvent.click(screen.getByRole("radio", { name: "External URL" }));
+    const address = () => screen.getByRole("textbox", { name: /URL/ }) as HTMLInputElement;
     fireEvent.change(address(), { target: { value: typed } });
     fireEvent.blur(address());
     expect(address().value).toBe(typed);
@@ -976,13 +977,13 @@ describe("what an editor shows after Undo changes (M23)", () => {
   it("asks before closing over a link with no address: it isn't saved", async () => {
     const { ask } = await open();
     ask("more");
-    fireEvent.click(screen.getByRole("radio", { name: "A web address" }));
-    fireEvent.change(screen.getByRole("textbox", { name: /Address/ }), { target: { value: "https://example.com/a" } });
-    fireEvent.change(screen.getByRole("textbox", { name: /Address/ }), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("radio", { name: "External URL" }));
+    fireEvent.change(screen.getByRole("textbox", { name: /URL/ }), { target: { value: "https://example.com/a" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /URL/ }), { target: { value: "" } });
     done();
     expect(screen.getByRole("group", { name: "Your input is incomplete and hasn't been saved yet." })).toBeTruthy();
     fireEvent.click(screen.getByTestId("field-surface-go-on"));
-    fireEvent.click(screen.getByRole("radio", { name: "Nothing" }));
+    fireEvent.click(screen.getByRole("radio", { name: "None" }));
     done();
     none();
   });
@@ -1014,7 +1015,7 @@ describe("a value set over the page, in the form's own editor of it", () => {
   const pick = (name: string) => (row: Row) => void fireEvent.click(within(row).getByRole("radio", { name, hidden: true }));
   const picked = (row: Row) => within(row).getAllByRole<HTMLInputElement>("radio", { hidden: true }).find((r) => r.checked)?.closest("label")?.textContent;
   const web = (row: Row, value: string) => {
-    pick("A web address")(row);
+    pick("External URL")(row);
     type()(row, value);
   };
   const add = (row: Row, value: string) => {
@@ -1075,14 +1076,13 @@ describe("a value set over the page, in the form's own editor of it", () => {
       },
     ],
     ["link", { path: "more", first: (r) => web(r, "https://old.example.com"), over: (r) => type()(r, "https://new.example.com"), look: shows(), shown: "https://new.example.com", then: (r) => type()(r, "https://new.example.com/x"), saved: { kind: "external", href: "https://new.example.com/x" } }],
-    ["link, taken away", { path: "more", first: (r) => web(r, "https://old.example.com"), over: pick("Nothing"), look: picked, shown: "Nothing", then: (r) => web(r, "https://x.example.com"), saved: { kind: "external", href: "https://x.example.com" } }],
-    ["link, its kind chosen only", { path: "more", first: pick("A page or entry"), over: (r) => web(r, "https://new.example.com"), look: (r) => [picked(r), box(r)?.value], shown: ["A web address", "https://new.example.com"], then: (r) => type()(r, "https://new.example.com/x"), saved: { kind: "external", href: "https://new.example.com/x" } }],
+    ["link, taken away", { path: "more", first: (r) => web(r, "https://old.example.com"), over: pick("None"), look: picked, shown: "None", then: (r) => web(r, "https://x.example.com"), saved: { kind: "external", href: "https://x.example.com" } }],
+    ["link, its kind chosen only", { path: "more", first: pick("Page or entry"), over: (r) => web(r, "https://new.example.com"), look: (r) => [picked(r), box(r)?.value], shown: ["External URL", "https://new.example.com"], then: (r) => type()(r, "https://new.example.com/x"), saved: { kind: "external", href: "https://new.example.com/x" } }],
     ["object", { path: "seo", first: (r) => type(0)(r, "One"), over: (r) => type(0)(r, "Two"), look: shows(0), shown: "Two", then: (r) => type(0)(r, "Two more"), saved: { title: "Two more", description: "Yours" } }],
   ];
   it.each(cases)("%s", async (_, c) => {
     const { ask, site } = await open(cms({ manifest: every }));
     const row = () => document.querySelector<HTMLElement>(`form.editor-form [data-path="${c.path}"]`)!;
-    await waitFor(() => expect(site.leased()).toBe(true));
     act(() => c.first(row()));
     ask(c.path);
     act(() => c.over(surface()));
@@ -1211,7 +1211,7 @@ describe("where the region is, said late (M23)", () => {
     expect(screen.getByRole("dialog", { name: "Tags" })).toBeTruthy();
     ask("seo.title");
     // Widened, the place of the region it came from doesn't narrow it again.
-    fireEvent.click(screen.getByRole("button", { name: "All of Search" }));
+    fireEvent.click(screen.getByRole("button", { name: "All Search" }));
     sayAll({ type: "aronia:region", path: "seo.title", rect: { ...rect, y: 9 } });
     expect(screen.getByRole("dialog", { name: "Search" })).toBeTruthy();
   });
@@ -1258,8 +1258,8 @@ describe("on a phone (M23)", () => {
     fireEvent.click(handle());
     expect(handle().getAttribute("aria-expanded")).toBe("true");
     expect(surface().style.getPropertyValue("height")).toBe("832px");
-    fireEvent.click(screen.getByRole("button", { name: "Make the drawer smaller" }));
-    expect(handle().getAttribute("aria-label")).toBe("Make the drawer taller");
+    fireEvent.click(screen.getByRole("button", { name: "Shrink drawer" }));
+    expect(handle().getAttribute("aria-label")).toBe("Expand drawer");
     const drag = (by: number) => {
       fireEvent.pointerDown(handle(), { button: 0, clientY: 400, pointerId: 1 });
       fireEvent.pointerMove(handle(), { clientY: 400 + by, pointerId: 1 });

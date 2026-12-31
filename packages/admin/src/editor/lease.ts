@@ -18,11 +18,21 @@ export function holderName(lease: Pick<Lease, "name" | "actor">, t: I18n["t"], a
   return throughAgent(lease.actor, adminClient) ? t("people.throughAgent", { who }) : who;
 }
 
+/** The people these leases are held by, each once, as a list. */
+export function namesOf(leases: readonly Pick<Lease, "name" | "actor">[], i18n: Pick<I18n, "t" | "list">, adminClient: string | null): string {
+  return i18n.list([...new Set(leases.map((l) => holderName(l, i18n.t, adminClient)))]);
+}
+
 /** The leases others hold on the part a form writes, as the entry was read (the person's own in this admin aside). */
 export function othersLeases(leases: Sys["leases"], target: EditorTarget, user: string | null, adminClient: string | null): NonNullable<Sys["leases"]> {
   return (leases ?? []).filter(
     (l) => !isPerson(l.actor, user, adminClient) && (l.locale === null || l.locale === target.locale) && (l.layer ?? null) === target.changeset,
   );
+}
+
+/** Whether a lease is on the whole part, not a claim on one field. */
+export function isWhole(lease: Pick<Lease, "field">): boolean {
+  return (lease.field ?? null) === null;
 }
 
 export interface LeaseState {
@@ -35,7 +45,7 @@ export interface LeaseState {
 const DEFAULT_RENEW_S = 30;
 
 /** Releases a lease as the page goes away: a request that outlives the page (`keepalive`), with the session's token. */
-export type Releaser = (target: EditorTarget) => void;
+export type Releaser = (target: EditorTarget & { /** The claim on this field, or the lease on the whole part. */ field?: string }) => void;
 
 type PresenceMessage = { kind: "open" | "here" | "close"; key: string; tab: string };
 
@@ -51,10 +61,10 @@ export class TabPresence {
   private readonly others = new Map<string, Set<string>>();
   private readonly channel: BroadcastChannel | null;
 
-  constructor() {
+  constructor(name = "aronia-admin-leases") {
     let channel: BroadcastChannel | null = null;
     try {
-      channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("aronia-admin-leases") : null;
+      channel = typeof BroadcastChannel === "function" ? new BroadcastChannel(name) : null;
       if (channel) channel.onmessage = (event: MessageEvent<PresenceMessage>) => this.receive(event.data);
     } catch {
       channel = null;
@@ -105,7 +115,8 @@ export class TabPresence {
 }
 
 let presence: TabPresence | null = null;
-function tabs(): TabPresence {
+/** The leases and claims this browser's tabs share. */
+export function tabs(): TabPresence {
   presence ??= new TabPresence();
   return presence;
 }

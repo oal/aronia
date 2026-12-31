@@ -570,6 +570,9 @@ public static class WakeChannels
 
     /// <summary>A job run was queued.</summary>
     public const string Jobs = "aronia_jobs";
+
+    /// <summary>Presence or a lease changed (a form reported or left, or a claim was taken, released or taken over).</summary>
+    public const string Presence = "aronia_presence";
 }
 
 /// <summary>No listener: loops wake on their interval only.</summary>

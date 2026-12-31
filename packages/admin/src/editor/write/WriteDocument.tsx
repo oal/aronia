@@ -142,7 +142,7 @@ export function WriteDocument({ type }: { type: TypeDef }) {
         (body) => whenDrawn(() => writable(body), () => focusInto(body, "start")),
       );
     // A place the form shows read-only (the entry's, the field's own, a permission the actor lacks) takes nothing from here.
-    const editable = (now: FormContextValue, field: FieldDef) => !(now.readOnly || field.readOnly || field.retired || field.computed || now.readOnlyFields.has(field.key));
+    const editable = (now: FormContextValue, field: FieldDef) => !(now.readOnly || field.readOnly || field.retired || field.computed || now.readOnlyFields.has(field.key) || now.claims.has(field.key));
     const list = (path: string): ElsewhereItem[] => {
       const now = ctxRef.current;
       const out: { item: ElsewhereItem; at: string; run: () => boolean }[] = [];

@@ -19,6 +19,7 @@ const allowed: { [file: string]: string } = {
   "i18n/i18n.tsx": "the language provider every story sits in",
   "docs/TokenDocs.tsx": "the MDX token pages' own pieces (src/docs/Tokens.mdx)",
   "editor/useFormValue.tsx": "a hook",
+  "live/LiveProvider.tsx": "the live stream every page sits in: nothing of its own to see",
   "editor/richtext/lazy.tsx": "the lazy wrapper around RichTextEditor (RichText.stories.tsx)",
   "editor/richtext/RichTextEditor.tsx": "loaded through richtext/lazy.tsx; RichText.stories.tsx shows it",
   "editor/richtext/icons.tsx": "the toolbar's glyphs, shown by the Toolbar in RichText.stories.tsx",

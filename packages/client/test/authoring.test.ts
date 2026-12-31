@@ -12,7 +12,7 @@ describe("the generated Authoring API module", () => {
   });
 
   it("has a route for every operation, with no any or unknown", () => {
-    expect(AUTHORING_ROUTES["changesets.approve"]).toEqual({ method: "POST", path: "changesets/{changeset}/approve", params: ["changeset"], status: 200, dryRun: true, file: false });
+    expect(AUTHORING_ROUTES["changesets.approve"]).toEqual({ method: "POST", path: "changesets/{changeset}/approve", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false });
     expect(readFileSync(paths.output, "utf8")).not.toMatch(/\b(any|unknown)\b(?![\w-])/);
   });
 });
@@ -92,6 +92,23 @@ describe("createAuthoringClient", () => {
       expect(failure.reason).toBe("stepUpRequired");
       expect(failure.extensions["stepUp"]).toBe("/auth/step-up?return=%2Fadmin");
     }
+  });
+
+  it("opens a live stream with the stream method, sending Accept and Last-Event-ID", async () => {
+    const seen: { url: string; accept: string | null; lastEventId: string | null }[] = [];
+    const client = createAuthoringClient({
+      token: () => "t",
+      fetch: async (url, init) => {
+        const headers = new Headers(init?.headers);
+        seen.push({ url: String(url), accept: headers.get("accept"), lastEventId: headers.get("last-event-id") });
+        return new Response("event: ready\ndata: {}\n\n", { status: 200, headers: { "content-type": "text/event-stream" } });
+      },
+    });
+    const response = await client.stream("live.stream", { since: "0.1" }, { lastEventId: "0.1" });
+    expect(response.ok).toBe(true);
+    expect(await response.text()).toContain("event: ready");
+    expect(seen[0]).toEqual({ url: "/api/authoring/v1/live?since=0.1", accept: "text/event-stream", lastEventId: "0.1" });
+    expect(AUTHORING_ROUTES["live.stream"].stream).toBe(true);
   });
 
   it("returns uploads.file's file as a Blob, and its problems as problems", async () => {

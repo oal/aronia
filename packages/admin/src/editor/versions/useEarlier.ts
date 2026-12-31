@@ -9,7 +9,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
-import { useApp } from "../../app.js";
+import { useAdminClient, useApp } from "../../app.js";
 import { useLayerFor } from "../../components/WorkingIn.js";
 import { fieldNameOf } from "../../components/FieldDiff.js";
 import type { ToastMessage } from "../../components/Toast.js";
@@ -19,6 +19,8 @@ import { isObject, topField, type Change, type JsonObject } from "../../model/di
 import type { FormModel, TypeDef } from "../../model/form.js";
 import type { EntryDiff } from "../../pages/changeset/decision.js";
 import { useSteps, type Steps } from "../../pages/review/steps.js";
+import type { FormClaims } from "../claims.js";
+import { namesOf } from "../lease.js";
 import type { EditorSession, EditorTarget } from "../session.js";
 import { partsOf, type VersionPart } from "./parts.js";
 import type { Version } from "./versionPage.js";
@@ -78,6 +80,8 @@ export interface Earlier {
   /** Why bringing it back didn't work; `moved`: the draft changed since its differences were shown. */
   problem: unknown;
   moved: boolean;
+  /** Who has fields of the draft, which keeps the version from being brought back, and taking over from them, which does it. */
+  held: { names: string; takeOver: () => void } | null;
   message: ToastMessage | null;
   closeMessage: () => void;
 }
@@ -96,7 +100,7 @@ function versionsOf(parts: readonly VersionPart[]): { version: string; with?: st
 /** The draft changed since the person saw what bringing the version back does. */
 class DraftMoved extends Error {}
 
-export function useEarlier({ session, target, type, model, title, mayBringBack }: { session: EditorSession; target: EditorTarget; type: TypeDef; model: FormModel; title: string; mayBringBack: boolean }): Earlier {
+export function useEarlier({ session, target, type, model, title, mayBringBack, withWhole }: { session: EditorSession; target: EditorTarget; type: TypeDef; model: FormModel; title: string; mayBringBack: boolean; withWhole: FormClaims["withWhole"] }): Earlier {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -105,6 +109,8 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<unknown>(null);
   const [moved, setMoved] = useState(false);
+  const [held, setHeld] = useState<Earlier["held"]>(null);
+  const adminClient = useAdminClient();
   const [message, setMessage] = useState<ToastMessage | null>(null);
   const messages = useRef(0);
   const say = (text: string, action?: ToastMessage["action"]) => setMessage({ id: ++messages.current, text, action });
@@ -162,11 +168,13 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
 
   const close = () => {
     setChosen(null);
+    setHeld(null);
     setProblem(null);
     setMoved(false);
   };
   const choose = (next: Version, versions: readonly Version[]) => {
     setChosen({ version: next, versions });
+    setHeld(null);
     setProblem(null);
     setMoved(false);
     setMessage(null);
@@ -180,7 +188,7 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     void session.flush();
     say(t(wrote ? "version.undone" : "version.undoNothing"));
   };
-  const restore = (parts: readonly DifferingPart[], field: string | null) => {
+  const restore = (parts: readonly DifferingPart[], field: string | null, takeOver = false) => {
     if (version === null || differences === null || busy || parts.length === 0) return;
     const tops = field === null ? [...new Set(parts.flatMap((p) => p.changes.map((c) => topField(c.path))))] : [field];
     // Said of the part alone where the other was left as it is in the draft.
@@ -190,10 +198,11 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     let after: JsonObject = {};
     let restored = differences.revision;
     setBusy(true);
+    setHeld(null);
     setProblem(null);
     setMoved(false);
-    session
-      .serverWrite(async (baseRevision) => {
+    const write = () =>
+      session.serverWrite(async (baseRevision) => {
         if (baseRevision !== differences.revision) throw new DraftMoved();
         before = session.buffer.server;
         const into = await layerFor(target.changeset, target.entry);
@@ -205,8 +214,11 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
         after = isObject(entry.fields) ? entry.fields : {};
         restored = entry.sys.revision;
         return answer;
-      })
-      .then(async () => {
+      });
+    // It writes where others may be writing: all of the draft's part is taken for it.
+    withWhole(write, takeOver)
+      .then(async (result) => {
+        if (!result.done) return setHeld({ names: namesOf(result.others, i18n, adminClient), takeOver: () => restore(parts, field, true) });
         if (session.buffer.revision < restored) await session.reread();
         const held = new Map(tops.map((top) => [top, { before: before[top], after: after[top] }]));
         if (field === null) close();
@@ -243,6 +255,7 @@ export function useEarlier({ session, target, type, model, title, mayBringBack }
     busy: busy || read.isPlaceholderData,
     problem,
     moved,
+    held,
     message,
     closeMessage: () => setMessage(null),
   };

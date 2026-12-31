@@ -231,7 +231,7 @@ describe("pointing on the stage", () => {
     fireEvent.click(pointButton);
     // Pointing is on: the overlay was asked, and the panel says what to do.
     expect(siteOf(iframe).postMessage).toHaveBeenCalledWith({ type: "aronia:point", version: PREVIEW_PROTOCOL_VERSION, on: true }, SITE_ORIGIN);
-    expect((await within(panel).findByTestId("assistant-pointing")).textContent).toContain("Click something on the page");
+    expect((await within(panel).findByTestId("assistant-pointing")).textContent).toContain("Click an element on the page");
     expect(panel.getAttribute("data-pointing")).toBe("true");
     // Stop pointing takes the focus from the Point button it replaced.
     expect(document.activeElement).toBe(within(panel).getByTestId("assistant-point-stop"));
@@ -306,7 +306,7 @@ describe("pointing on the stage", () => {
     const { panel } = await openPanel(null, ["stega", "patch", "edit"]);
     const button = within(panel).getByTestId("assistant-point");
     expect(button.hasAttribute("disabled") || button.getAttribute("aria-disabled") === "true" || button.hasAttribute("data-disabled")).toBe(true);
-    expect(within(panel).getByTestId("assistant-point-cant").textContent).toBe("This page can't be pointed at.");
+    expect(within(panel).getByTestId("assistant-point-cant").textContent).toBe("Can't point on this page.");
   });
 
   it("removes the chip, and then sends nothing pointed at", async () => {
@@ -336,7 +336,7 @@ describe("pointing on the stage", () => {
     const script = scriptTurn([], { person: "Hi", changeset: { id: MINE, title: "Spring campaign" }, parts: [{ say: "Hello." }] });
     const { fake, panel } = await openPanel(null, undefined, { turn: () => turnAnswer(script) });
     const choice = await within(panel).findByTestId("assistant-work-in");
-    expect(choice.textContent).toContain("A new request");
+    expect(choice.textContent).toContain("New request");
     fireEvent.click(within(choice).getByRole("button"));
     fireEvent.click(await screen.findByRole("option", { name: "Spring campaign" }));
     await waitFor(() => expect(within(panel).getByTestId("assistant-work-in").textContent).toContain("added as a contributor to this request"));
@@ -456,7 +456,7 @@ describe("pointing beside the editor's pane", () => {
     await point(iframe);
     fireEvent.change(screen.getByTestId("assistant-box"), { target: { value: "Shorter" } });
     fireEvent.click(screen.getByTestId("assistant-send"));
-    expect((await within(panel).findByTestId("assistant-unsaved")).textContent).toContain("aren't all saved");
+    expect((await within(panel).findByTestId("assistant-unsaved")).textContent).toContain("unsaved changes");
     expect(turns(fake)).toHaveLength(0);
     expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).value).toBe("Shorter");
     expect(within(panel).getByTestId("assistant-pointed")).toBeTruthy();

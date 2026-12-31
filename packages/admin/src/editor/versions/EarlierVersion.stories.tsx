@@ -11,6 +11,7 @@ import type { EditorSession, EditorTarget } from "../session.js";
 import { EarlierVersion } from "./EarlierVersion.js";
 import { useEarlier } from "./useEarlier.js";
 import type { Version } from "./versionPage.js";
+import { atOnce } from "../../../testing/editorStory.js";
 
 const scratch: Scratch = {
   fields: [
@@ -32,7 +33,7 @@ const host = (changes: Json[]): Handler => (call) =>
 
 function Shown({ target, session, model, type, may }: { target: EditorTarget; session: EditorSession; model: FormModel; type: TypeDef; may: boolean }) {
   const title = "Garden talk in April";
-  const earlier = useEarlier({ session, target, type, model, title, mayBringBack: may });
+  const earlier = useEarlier({ session, target, type, model, title, mayBringBack: may, withWhole: atOnce });
   const [stage, setStage] = useState<HTMLElement | null>(null);
   const [strip, setStrip] = useState<HTMLElement | null>(null);
   const compact = useCompactBar() !== null;

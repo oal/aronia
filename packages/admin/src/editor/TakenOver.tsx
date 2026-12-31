@@ -8,9 +8,10 @@ import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { holderName, othersLeases, type Lease, type LeaseState, type useLease } from "./lease.js";
+import { holderName, isWhole, othersLeases, type Lease, type LeaseState, type useLease } from "./lease.js";
 import { looseConflict, pathLabel, useCopyUnsaved, type OpenForm } from "./leave.js";
 import type { FormSaving } from "./saving.js";
+import { pathOf } from "../model/patch.js";
 import { isPerson, sameId } from "../model/review.js";
 import { AUTOSAVE_DELAY_MS, EVENT_PAGES, FIRST_WAIT, LEASED, LONGEST_WAIT, type EditorSession } from "./session.js";
 
@@ -49,7 +50,7 @@ async function tookLast({ api, target, me }: Pick<EditorSession, "api" | "target
   let cursor: string | null = null;
   for (let page = 0; page < EVENT_PAGES; page++) {
     const events: AuthoringResult<"entries.events"> = await api.call("entries.events", { entry: target.entry, limit: 100, ...(cursor === null ? {} : { cursor }) });
-    const taken = events.items.find((e) => e.type === "draft.leaseTakenOver" && sameId(e.changeset ?? null, layer) && (e.payload["locale"] ?? null) === target.locale);
+    const taken = events.items.find((e) => e.type === "draft.leaseTakenOver" && sameId(e.changeset ?? null, layer) && (e.payload["locale"] ?? null) === target.locale && (e.payload["field"] ?? null) === null);
     if (taken) return taken.actor !== null && isPerson(taken.actor, me, adminClient);
     cursor = events.next;
     if (cursor === null) break;
@@ -65,6 +66,38 @@ async function tookLast({ api, target, me }: Pick<EditorSession, "api" | "target
 function mayStillCome(savedAt: string | null, takenAt: string, own: boolean): number {
   const next = savedAt === null || own ? 0 : LONGEST_WAIT * AUTOSAVE_DELAY_MS - Math.max(0, Date.parse(takenAt) - Date.parse(savedAt));
   return next > 0 ? next + TYPING_WAY_MS : FIRST_WAIT * AUTOSAVE_DELAY_MS + ON_ITS_WAY_MS;
+}
+
+/**
+ * Waits until the last words of whoever was taken over from are read, eight seconds at most. `from`: when it was taken over, by the
+ * host's clock. `claim`: it was one field, so their first write after that has all they typed there, whatever they go on writing elsewhere.
+ */
+export async function lastWordsOf(session: EditorSession, from: string, isOver: () => boolean, claim = false): Promise<void> {
+  const start = Date.now();
+  const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
+  /** An answer, or undefined where none comes in time: that holds nobody up. */
+  const soon = <T,>(answer: Promise<T>) => Promise.race([answer.catch(() => undefined), pause(start + LONGEST_ARRIVING_MS - Date.now()).then(() => undefined)]);
+  let seen: string | null = null;
+  let seenAt = 0;
+  while (Date.now() - start < LONGEST_ARRIVING_MS) {
+    const write = await soon(lastWrite(session));
+    if (isOver()) return;
+    if (write && write.by !== session.me && Date.parse(write.at) > Date.parse(from)) {
+      if (seen === null || (!claim && write.at !== seen)) {
+        [seen, seenAt] = [write.at, Date.now()];
+        // Shown as they come: at the limit there may be no time for the read after this.
+        void session.reread();
+      }
+      if ((await soon(wasLast(session, { ...write, at: seen }))) || Date.now() - seenAt > QUIET_MS) break;
+    } else {
+      const { updatedAt } = session.sys;
+      const wait = write === undefined ? mayStillCome(updatedAt, from, session.savedAt === updatedAt) : mayStillCome(write?.at ?? null, from, write?.by === session.me);
+      if (Date.now() - start > wait) break;
+    }
+    await pause(ARRIVING_READ_MS);
+    if (isOver()) return;
+  }
+  await soon(session.reread());
 }
 
 /** Whether someone else has the lease, or had it and words of the person's wait for their choice. */
@@ -138,34 +171,9 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
     began.current = true;
     const from = (tookAt.current ??= since);
     let over = false;
-    const start = Date.now();
-    const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.max(0, ms)));
-    /** An answer, or undefined where none comes in time: that holds nobody up. */
-    const soon = <T,>(answer: Promise<T>) => Promise.race([answer.catch(() => undefined), pause(start + LONGEST_ARRIVING_MS - Date.now()).then(() => undefined)]);
-    void (async () => {
-      let seen: string | null = null;
-      let seenAt = 0;
-      while (Date.now() - start < LONGEST_ARRIVING_MS) {
-        const write = await soon(lastWrite(session));
-        if (over) return;
-        if (write && write.by !== session.me && Date.parse(write.at) > Date.parse(from)) {
-          if (write.at !== seen) {
-            [seen, seenAt] = [write.at, Date.now()];
-            // Shown as they come: at the limit there may be no time for the read after this.
-            void session.reread();
-          }
-          if ((await soon(wasLast(session, write))) || Date.now() - seenAt > QUIET_MS) break;
-        } else {
-          const { updatedAt } = session.sys;
-          const wait = write === undefined ? mayStillCome(updatedAt, from, session.savedAt === updatedAt) : mayStillCome(write?.at ?? null, from, write?.by === session.me);
-          if (Date.now() - start > wait) break;
-        }
-        await pause(ARRIVING_READ_MS);
-        if (over) return;
-      }
-      await soon(session.reread());
+    void lastWordsOf(session, from, () => over).then(() => {
       if (!over) setArriving(null);
-    })();
+    });
     return () => {
       over = true;
     };
@@ -187,7 +195,7 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   where.current = fieldAt;
   // Before anything is drawn read-only: a text that turns read-only gives up the focus, which says where the person was.
   useLayoutEffect(() => {
-    session.othersHold = (sys) => othersLeases(sys.leases, session.target, session.me, adminClient).some((l) => l.locale === session.target.locale);
+    session.othersHold = (sys) => othersLeases(sys.leases, session.target, session.me, adminClient).some((l) => isWhole(l) && l.locale === session.target.locale);
     // Someone else's words that meet the person's in the field they are in never take its place under their hands.
     session.buffer.writingAt = (path) => {
       const at = document.activeElement;
@@ -242,7 +250,7 @@ export function useLeased(session: EditorSession, own: LeaseState & Pick<ReturnT
   const refused = session.buffer.held;
   useEffect(() => {
     if (status !== "mine") return;
-    const theirs = warnings.some((w) => w.code === "leasedBy") || refused.some((h) => h.refusal.reason === LEASED) || othersLeases(sys.leases, target, session.me, adminClient).some((l) => l.locale === target.locale);
+    const theirs = warnings.some((w) => w.code === "leasedBy") || refused.some((h) => h.refusal.reason === LEASED) || othersLeases(sys.leases, target, session.me, adminClient).some((l) => isWhole(l) && l.locale === target.locale);
     if (theirs) void check();
   }, [sys, warnings, refused]);
   // What was held because someone else had the lease goes again once the person has taken it back.
@@ -314,7 +322,10 @@ export function useLastWords(saving: FormSaving): void {
 
 /** Whether the notice about the lease says all there is to say about what isn't saved. */
 export function saysWhatWaits(lease: LeaseState, session: EditorSession): boolean {
-  return isElsewhere(lease) && session.heldAt().every((h) => h.refusal.reason === LEASED) && !session.conflictList().some(looseConflict);
+  const held = session.heldAt();
+  // (Words in a field someone else has claimed are said on the field.)
+  const said = isElsewhere(lease) || (held.length > 0 && held.every((h) => session.isClaimed(pathOf(h.change))));
+  return said && held.every((h) => h.refusal.reason === LEASED) && !session.conflictList().some(looseConflict);
 }
 
 /** Who has the lease, what happened to the person's words, and what they can do. Nothing while it is theirs. */

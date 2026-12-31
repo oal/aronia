@@ -108,7 +108,7 @@ describe("the shell", () => {
     renderAt("/admin/changesets", fakeHost((call) => (pathOf(call) === `${BASE}/access` ? { status: 200, body: writer } : undefined)));
     await screen.findByRole("heading", { level: 1, name: "Requests" });
     expect(screen.getByRole("complementary", { name: "Panel" })).toBeTruthy();
-    expect(within(screen.getByRole("region", { name: "Place and actions" })).getByTestId("panel-toggle")).toBeTruthy();
+    expect(within(screen.getByRole("region", { name: "Toolbar" })).getByTestId("panel-toggle")).toBeTruthy();
     const crumbs = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(within(crumbs).getByText("Requests").getAttribute("aria-current")).toBe("page");
     // The shared draft is neutral; the switch says where edits go, and its description says what that means.
@@ -207,7 +207,7 @@ describe("the changeset list", () => {
       return { status: 200, body: { items: [], next: "more" } };
     });
     renderAt("/admin/changesets", fake);
-    expect(await screen.findByText("None among the latest requests.")).toBeTruthy();
+    expect(await screen.findByText("No matches among recent requests.")).toBeTruthy();
     expect(reads(fake).filter((q) => q["limit"] === "50")).toHaveLength(4);
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await waitFor(() => expect(reads(fake).filter((q) => q["limit"] === "50")).toHaveLength(5));

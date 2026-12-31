@@ -7,6 +7,8 @@ export interface AdminConfig {
   languages: readonly UiLanguage[];
   /** The admin assistant (M22) when the host has it on: its models and whether a budget applies; else null. */
   assistant: AssistantConfig | null;
+  /** Presence and the live stream are on (Aronia:Live:Enabled); field claims still work when false. */
+  live: boolean;
 }
 
 /** The languages both the host and this bundle have; every bundled one when the host names none (the Vite dev server). */
@@ -24,8 +26,9 @@ export function readConfig(doc: Document = document): AdminConfig {
     return {
       languages: shippedLanguages(o["languages"]),
       assistant: readAssistantConfig(o["assistant"]),
+      live: o["live"] !== false,
     };
   } catch {
-    return { languages: BUNDLED_LANGUAGES, assistant: null };
+    return { languages: BUNDLED_LANGUAGES, assistant: null, live: true };
   }
 }

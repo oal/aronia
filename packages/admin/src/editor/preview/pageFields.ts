@@ -5,7 +5,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { isObject, type JsonObject } from "../../model/diff.js";
 import { ordered, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../../model/form.js";
-import { childPath, itemPath } from "../../model/patch.js";
+import { childPath, itemPath, topOf } from "../../model/patch.js";
 import type { EditorRegistry } from "../registry.js";
 
 /** A field the page may edit, with what the form needs to set it. */
@@ -23,6 +23,8 @@ export interface OnPageOptions {
   goesOn?: string | null;
   /** Top fields whose permission the person lacks. */
   readOnlyFields: ReadonlySet<string>;
+  /** Top fields someone else has claimed: only the one that goes on. */
+  claims?: { has: (field: string) => boolean };
   /** A field's label in the admin's language. */
   label: (owner: FieldOwner, field: FieldDef) => string;
 }
@@ -76,5 +78,5 @@ export function onPageFields(model: FormModel, type: TypeDef, values: JsonObject
     }
   };
   walk(type.fields, { type: type.key }, values, "", 0);
-  return options.readOnly ? out.filter((f) => f.path === goesOn) : out;
+  return out.filter((f) => f.path === goesOn || !(options.readOnly || options.claims?.has(topOf(f.path))));
 }

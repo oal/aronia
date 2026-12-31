@@ -328,7 +328,7 @@ describe("the layout", () => {
     const hNb = host({ manifest: model as unknown as Json, fields: { readingTime: 3, plainCount: 4 } });
     renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, hNb, { previewUrl: PREVIEW, browserLanguages: ["nb-NO"] });
     await screen.findByTestId("write-document");
-    const nbChips = screen.getByRole("group", { name: "Om denne: artikkel" });
+    const nbChips = screen.getByRole("group", { name: "Om denne (artikkel)" });
     expect(within(nbChips).getByRole("button", { name: /Lesetid/ })).toBeTruthy();
   });
 });
@@ -571,7 +571,7 @@ describe("write mode", () => {
       editor.commands.insertContent(" /ban");
     });
     const listbox = await screen.findByRole("listbox", { name: "Insert into Text" });
-    const elsewhere = within(listbox).getByRole("group", { name: "Elsewhere in this article" });
+    const elsewhere = within(listbox).getByRole("group", { name: "Other fields in this article" });
     const banner = within(elsewhere).getByRole("option", { name: /Banner/ });
     expect(banner.textContent).toContain("→ Sections");
     fireEvent.click(banner);
@@ -698,8 +698,8 @@ describe("write mode", () => {
     const fake = host();
     await open(fake, ["nb-NO"]);
     expect(screen.getByRole("textbox", { name: "Heading" }).getAttribute("placeholder")).toBe("Gi den en overskrift");
-    expect(screen.getByRole("group", { name: "Om denne: artikkel" })).toBeTruthy();
-    expect(screen.getByRole("radiogroup", { name: "Hva du gjør med siden" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Om denne (artikkel)" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "Sidemodus" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });

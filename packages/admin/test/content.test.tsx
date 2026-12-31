@@ -173,7 +173,7 @@ async function openTree(h: ReturnType<typeof fakeHost>, path = "/admin/content")
 }
 
 async function expand(name: string) {
-  fireEvent.click(within(row(name)).getByRole("button", { name: new RegExp(`^Show the pages under ${name}`) }));
+  fireEvent.click(within(row(name)).getByRole("button", { name: new RegExp(`^Expand child pages ${name}`) }));
 }
 
 async function menuOf(name: string): Promise<HTMLElement> {
@@ -253,7 +253,7 @@ describe("the page tree on the stage", () => {
     expect(within(home).getByText("Section")).toBeTruthy();
     expect(within(home).getByText("English: Published")).toBeTruthy();
     expect(within(home).getByText("Norwegian Bokmål: Changed")).toBeTruthy();
-    expect(within(home).getByText("Currently being edited by Kari Nordmann")).toBeTruthy();
+    expect(within(home).getByText("Being edited by Kari Nordmann")).toBeTruthy();
     expect(home.getAttribute("aria-expanded")).toBe("false");
     // The top level is a walk of depth 0 in the shared drafts, titles in the site's default locale.
     const first = url(treeCalls(h)[0]!).searchParams;
@@ -261,7 +261,7 @@ describe("the page tree on the stage", () => {
     expect(first.get("locale")).toBe("en");
     expect(first.has("changeset")).toBe(false);
     // The tree's own types have their lists a link away.
-    expect(within(screen.getByRole("navigation", { name: "Lists by type" })).getAllByRole("link").map((l) => l.textContent)).toEqual(["Section", "News page", "Story"]);
+    expect(within(screen.getByRole("navigation", { name: "By type" })).getAllByRole("link").map((l) => l.textContent)).toEqual(["Section", "News page", "Story"]);
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -295,7 +295,7 @@ describe("the page tree on the stage", () => {
     });
     await openTree(h);
     // Why some pages are read-only, once.
-    expect((await screen.findByTestId("tree-limited")).textContent).toContain("Your grants let you change only part of this site.");
+    expect((await screen.findByTestId("tree-limited")).textContent).toContain("Your permissions only cover part of this site.");
     expect(within(row("Home")).getByTestId("tree-readonly").textContent).toBe("Read-only");
     expect(within(row("Home")).queryByRole("button", { name: /Drag/ })).toBeNull();
     expect(within(row("News")).queryByTestId("tree-readonly")).toBeNull();
@@ -368,15 +368,15 @@ describe("the page tree on the stage", () => {
     const story = await screen.findByRole("row", { name: /^A story/ });
     act(() => story.focus());
     fireEvent.keyDown(story, { key: "x", ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toMatch(/^A story is cut/));
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toMatch(/^Cut A story/));
     expect(row("A story").getAttribute("aria-label")).toMatch(/, Cut$/);
     // What to do next shows only now, and goes with the cut.
-    expect(screen.getByTestId("tree-help").textContent).toContain("A story is cut.");
+    expect(screen.getByTestId("tree-help").textContent).toContain("Cut A story.");
     // A story goes under a news page only: not under Home, nor beside it at the top.
     const home = row("Home");
     act(() => home.focus());
     fireEvent.keyDown(home, { key: "v", ctrlKey: true });
-    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("A story can't go there"));
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("A story can't be placed here"));
     expect(h.calls.some((c) => pathOf(c).endsWith("/move"))).toBe(false);
     // Home itself may sit after News at the top (not under it: News takes stories only).
     fireEvent.keyDown(home, { key: "Escape" });
@@ -399,7 +399,7 @@ describe("the page tree on the stage", () => {
     act(() => contact.focus());
     fireEvent.keyDown(contact, { key: "ArrowUp", altKey: true });
     expect(await screen.findByText("A section can't go there.")).toBeTruthy();
-    expect(screen.getByTestId("tree-announcer").textContent).toBe("Contact wasn't moved. A section can't go there. Pick another parent.");
+    expect(screen.getByTestId("tree-announcer").textContent).toBe("Couldn't move Contact. A section can't go there. Pick another parent.");
     expect(screen.getByTestId("tree-notice").closest(".tree-foot")).toBeTruthy();
   });
 
@@ -417,8 +417,8 @@ describe("the page tree on the stage", () => {
   });
 
   it.each([
-    { language: "en-US", treeLabel: "Page tree", actions: "Actions for News", moveTo: "Move to…", top: "The site's top level", confirm: "Move", cancel: "Cancel" },
-    { language: "nb-NO", treeLabel: "Sidetre", actions: "Handlinger for News", moveTo: "Flytt til …", top: "Øverste nivå på nettstedet", confirm: "Flytt", cancel: "Avbryt" },
+    { language: "en-US", treeLabel: "Page tree", actions: "Actions for News", moveTo: "Move to…", top: "Site root", confirm: "Move", cancel: "Cancel" },
+    { language: "nb-NO", treeLabel: "Sidetre", actions: "Handlinger for News", moveTo: "Flytt til …", top: "Nettstedets rot", confirm: "Flytt", cancel: "Avbryt" },
   ])("shows a move refusal's reason and hint in the tree and Move to… ($language)", async ({ language, treeLabel, actions, moveTo, top, confirm, cancel }) => {
     const detail = "The new parent '0195f3b0-0000-7000-8000-00000000c501' was created in this changeset and isn't published yet, so pages can't be moved under it.";
     const hint = "Publish it first, or create the page under it in this changeset.";
@@ -472,9 +472,9 @@ describe("the page tree on the stage", () => {
     act(() => about.focus());
     fireEvent.keyDown(about, { key: "ArrowDown", altKey: true });
     const dialog = await screen.findByTestId("move-confirm-dialog");
-    expect(within(dialog).getByRole("heading", { name: "Move About on the site?" })).toBeTruthy();
-    expect(within(dialog).getByRole("listitem", { name: "/about becomes /about-us" })).toBeTruthy();
-    expect(within(dialog).getByText("And 2 more addresses.")).toBeTruthy();
+    expect(within(dialog).getByRole("heading", { name: "Move About on the live site?" })).toBeTruthy();
+    expect(within(dialog).getByRole("listitem", { name: "/about → /about-us" })).toBeTruthy();
+    expect(within(dialog).getByText("And 2 more URLs.")).toBeTruthy();
     expect(moves()).toHaveLength(1);
     expect(await axeViolations()).toEqual([]);
     // Cancel moves nothing and focus goes back to the page.
@@ -524,7 +524,7 @@ describe("the page tree on the stage", () => {
     act(() => about.focus());
     fireEvent.keyDown(about, { key: "ArrowDown", altKey: true });
     const dialog = await screen.findByTestId("move-confirm-dialog");
-    expect(within(dialog).getByRole("heading", { name: "This needs an approval" })).toBeTruthy();
+    expect(within(dialog).getByRole("heading", { name: "Approval required" })).toBeTruthy();
     expect(within(dialog).getByText(/needs a person's approval: the site needs one/)).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("move-in-changeset"));
@@ -532,7 +532,7 @@ describe("the page tree on the stage", () => {
     await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.about}/move`).at(-1)?.body).toEqual({ parent: ids.home, after: ids.contact, changeset: created }));
     const notice = await screen.findByTestId("move-recorded");
     expect(notice.textContent).toContain("“Move About”");
-    expect(within(notice).getByRole("link", { name: "Open the request" }).getAttribute("href")).toBe(`/admin/changesets/${created}`);
+    expect(within(notice).getByRole("link", { name: "Open request" }).getAttribute("href")).toBe(`/admin/changesets/${created}`);
   });
 
   it("focuses the new parent and says so when the moved page lands beyond the pages shown (M14-A2)", async () => {
@@ -556,7 +556,7 @@ describe("the page tree on the stage", () => {
     fireEvent.click(await within(dialog).findByRole("radio", { name: "Home · Section" }));
     await waitFor(() => expect(within(dialog).getByRole("button", { name: /At the end/ })).toBeTruthy());
     fireEvent.click(within(dialog).getByTestId("move-confirm"));
-    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("News moved under Home, further down than the pages shown. Show more pages to see it."));
+    await waitFor(() => expect(screen.getByTestId("tree-announcer").textContent).toBe("Moved News under Home (below the loaded pages). Click Show more pages to see it."));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("row", { name: /^Home/ })));
   });
 
@@ -614,14 +614,14 @@ describe("the page tree on the stage", () => {
     fireEvent.click(within(await menuOf("Home")).getByRole("menuitem", { name: "New child page…" }));
     const choice = await screen.findByTestId("new-entry-types");
     expect(within(choice).getAllByRole("radio").map((r) => r.closest("label")?.textContent)).toEqual(["SectionA page with pages under it", "News page"]);
-    expect(choice.textContent).toContain("It starts as a draft. Nothing is published yet.");
+    expect(choice.textContent).toContain("Created as an unpublished draft.");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(screen.getByTestId("new-entry-dialog")).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByTestId("new-entry-dialog")).toBeNull());
     // Under News: stories only, so straight to the create step, the parent fixed.
     fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "New child page…" }));
     const step = await screen.findByTestId("create-step");
-    expect(within(step).getByTestId("create-fixed-parent").textContent).toBe("It goes under News.");
+    expect(within(step).getByTestId("create-fixed-parent").textContent).toBe("Will be placed under News.");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Big news" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await waitFor(() => expect(h.calls.find((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")?.body).toEqual({ type: "story", site: "main", parent: ids.news, locale: "en", target: "shared", fields: { title: "Big news", slug: "big-news" } }));
@@ -696,7 +696,7 @@ describe("the page tree on the stage", () => {
     fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByTestId("entry-action-dialog");
     expect(within(dialog).getByText("Delete this page?")).toBeTruthy();
-    await within(dialog).findByText("This also affects 1 other item.");
+    await within(dialog).findByText("Also affects 1 other item.");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("entry-action-confirm"));
     await waitFor(() => expect(h.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ids.news}/delete`)).toHaveLength(2));
@@ -721,7 +721,7 @@ describe("the page tree on the stage", () => {
     fireEvent.click(within(await menuOf("News")).getByRole("menuitem", { name: "Delete" }));
     const dialog = await screen.findByTestId("entry-action-dialog");
     const notice = await within(dialog).findByTestId("unplaced-children");
-    expect(notice.textContent).toContain("2 pages under it aren't published");
+    expect(notice.textContent).toContain("2 unpublished child pages");
     // The warning is the UI language's, not the host's English message, and isn't listed twice.
     expect(within(dialog).queryByTestId("entry-action-warnings")).toBeNull();
     expect(await axeViolations()).toEqual([]);
@@ -743,7 +743,7 @@ describe("the page tree on the stage", () => {
     renderAt("/admin/content", h, { browserLanguages: ["nb-NO"] });
     await screen.findByRole("row", { name: /^Home/ });
     fireEvent.click(screen.getByRole("checkbox", { name: /slettede/i }));
-    expect((await screen.findByTestId("deleted-children")).textContent).toBe("3 sider under den");
+    expect((await screen.findByTestId("deleted-children")).textContent).toBe("3 undersider");
   });
 
   it("lists deleted pages under the filter, each with Restore", async () => {
@@ -820,7 +820,7 @@ describe("a type's list", () => {
     expect(lastFind().get("sort")).toBe("-updatedAt");
     // Not a site's type: no site.
     expect(lastFind().has("site")).toBe(false);
-    expect(within(table).getByText("Currently being edited by Kari Nordmann")).toBeTruthy();
+    expect(within(table).getByText("Being edited by Kari Nordmann")).toBeTruthy();
     expect(within(table).getAllByText("Kari Nordmann").length).toBeGreaterThan(0);
     expect(screen.getByRole("columnheader", { name: /Last edited/ }).getAttribute("aria-sort")).toBe("descending");
     expect(await axeViolations()).toEqual([]);
@@ -841,14 +841,14 @@ describe("a type's list", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Deleted" }));
     await waitFor(() => expect(lastFind().get("deleted")).toBe("true"));
     expect(lastFind().has("status")).toBe(false);
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search this list" }), { target: { value: "kari" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search list" }), { target: { value: "kari" } });
     await waitFor(() => expect(lastFind().get("q")).toBe("kari"));
     expect(lastFind().get("sort")).toBe("title");
     expect(router.state.location.search).toEqual({ sort: "title", mine: true, deleted: true, q: "kari" });
     // Cleared, the sort stays and the box is empty.
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ sort: "title" }));
-    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search this list" }).value).toBe(""));
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search list" }).value).toBe(""));
   });
 
   it("has its filters in the panel, with the site's pages one press away and back", async () => {
@@ -859,14 +859,14 @@ describe("a type's list", () => {
     // The panel shows them, so the page has no button for them.
     expect(screen.queryByTestId("list-filters")).toBeNull();
     expect(document.querySelector<HTMLElement>(".site-tab")?.hidden).toBe(true);
-    fireEvent.click(within(filters).getByRole("button", { name: "The site's pages" }));
+    fireEvent.click(within(filters).getByRole("button", { name: "Site pages" }));
     await waitFor(() => expect(document.querySelector<HTMLElement>(".site-tab")?.hidden).toBe(false));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Filters for Author/ }));
     // The page's own button counts what is set and brings them back.
     const button = screen.getByTestId("list-filters");
     expect(button.textContent).toContain("2 active");
     fireEvent.click(button);
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search this list" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search list" })));
     expect(screen.queryByTestId("list-filters")).toBeNull();
   });
 
@@ -874,15 +874,15 @@ describe("a type's list", () => {
     const { router } = renderAt("/admin/content/types/author?mine=1&q=kari+n", host((call) => (pathOf(call) === `${BASE}/entries` && url(call).searchParams.has("q") ? { status: 200, body: { items: [], next: null } } : undefined)));
     const filters = await screen.findByTestId("list-panel");
     // Right under the list's name, before every filter.
-    const set = within(filters).getByText("2 filters set");
+    const set = within(filters).getByText("2 active filters");
     expect(set.compareDocumentPosition(within(filters).getByRole("searchbox")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(within(filters).getByRole("button", { name: "Clear filters" })).toBeTruthy();
     const main = screen.getByRole("main");
-    await within(main).findByText("Nothing matches these filters.");
+    await within(main).findByText("No matches for these filters.");
     expect(await axeViolations()).toEqual([]);
 
     // The same words, everywhere.
-    fireEvent.click(within(main).getByRole("button", { name: "Find “kari n” everywhere" }));
+    fireEvent.click(within(main).getByRole("button", { name: "Search “kari n” everywhere" }));
     const find = screen.getByTestId<HTMLInputElement>("palette-input");
     await waitFor(() => expect(document.activeElement).toBe(find));
     expect(find.value).toBe("kari n");
@@ -891,8 +891,8 @@ describe("a type's list", () => {
     fireEvent.click(within(main).getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(router.state.location.search).toEqual({}));
     expect(document.activeElement?.textContent).toBe("Author");
-    await waitFor(() => expect(within(main).queryByText("Nothing matches these filters.")).toBeNull());
-    expect(within(filters).queryByText(/filters? set/)).toBeNull();
+    await waitFor(() => expect(within(main).queryByText("No matches for these filters.")).toBeNull());
+    expect(within(filters).queryByText(/active filters?/)).toBeNull();
   });
 
   it("begins with the search in a panel over the page", async () => {
@@ -902,7 +902,7 @@ describe("a type's list", () => {
     const filters = await screen.findByTestId("list-panel");
     await waitFor(() => expect(document.activeElement).toBe(within(filters).getByRole("searchbox")));
     expect(filters.querySelector("button, input")).toBe(document.activeElement);
-    expect(within(filters).getByRole("button", { name: "The site's pages" })).toBeTruthy();
+    expect(within(filters).getByRole("button", { name: "Site pages" })).toBeTruthy();
   });
 
   it("creates a new one with New and opens it", async () => {
@@ -1076,7 +1076,7 @@ describe("singletons and menus", () => {
     });
     const view = renderAt("/admin/content", h);
     await within(await screen.findByTestId("panel-tree")).findByRole("row", { name: /^Home/ });
-    const index = screen.getByRole("navigation", { name: "Also on the site" });
+    const index = screen.getByRole("navigation", { name: "Also on this site" });
     // The menus are read once they are asked for.
     expect(h.calls.some((c) => url(c).searchParams.get("type") === "menu")).toBe(false);
     fireEvent.click(within(index).getByRole("button", { name: "Menu" }));
@@ -1105,7 +1105,7 @@ describe("singletons and menus", () => {
     });
     const view = renderAt("/admin/content", h);
     await within(await screen.findByTestId("panel-tree")).findByRole("row", { name: /^Home/ });
-    fireEvent.click(within(screen.getByRole("navigation", { name: "Also on the site" })).getByRole("button", { name: "Site settings" }));
+    fireEvent.click(within(screen.getByRole("navigation", { name: "Also on this site" })).getByRole("button", { name: "Site settings" }));
     await waitFor(() => expect(asked).toBe(2));
     expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries` && c.method === "POST")).toBe(true);
     await waitFor(() => expect(view.container.querySelector(".content-tree-page")).toBeNull());

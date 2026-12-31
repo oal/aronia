@@ -162,6 +162,17 @@ public static class AroniaHostingExtensions
         });
         services.TryAddSingleton(_ =>
         {
+            var live = new Aronia.Live.LiveOptions();
+            builder.Configuration.GetSection(Aronia.Live.LiveOptions.Section).Bind(live);
+            if (live.StreamsPerToken < 1 || live.Streams < 1 || live.PresenceInterval <= TimeSpan.Zero || live.PresenceLifetime < live.PresenceInterval || live.AgentPresence <= TimeSpan.Zero)
+            {
+                throw new InvalidOperationException(
+                    $"Aronia:Live: StreamsPerToken ({live.StreamsPerToken}) and Streams ({live.Streams}) must be at least 1, PresenceInterval ({live.PresenceInterval}) and AgentPresence ({live.AgentPresence}) positive, and PresenceLifetime ({live.PresenceLifetime}) at least PresenceInterval.");
+            }
+            return live;
+        });
+        services.TryAddSingleton(_ =>
+        {
             var richText = new Aronia.Content.RichTextOptions();
             builder.Configuration.GetSection("Aronia:RichText").Bind(richText);
             if (richText.MaxNodes < 1)
@@ -257,6 +268,10 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<StartupReadWarmup>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, StartupReadWarmup>(sp => sp.GetRequiredService<StartupReadWarmup>()));
         services.TryAddSingleton<PreviewStreamLimits>();
+        services.TryAddSingleton<Aronia.Live.LiveFeed>();
+        services.TryAddSingleton<Aronia.Live.LiveFeedFollower>();
+        services.TryAddSingleton<LiveStreamLimits>();
+        services.AddHostedService<LiveFollowerService>();
         services.AddHostedService<AroniaStartupService>();
         services.AddHostedService<SchemaFollowService>();
         services.AddHostedService<ScheduledPublishingService>();
@@ -490,7 +505,7 @@ internal sealed partial class SearchIndexService(
         {
             Enabled = options.Value.RunsWorker,
             Interval = () => options.Value.Worker.SearchIndexInterval,
-            Wake = (signals, Aronia.Storage.WakeChannels.Events),
+            Wakes = [(signals, Aronia.Storage.WakeChannels.Events)],
         }.RunAsync(indexer.RunAsync, stoppingToken);
 }
 
@@ -515,7 +530,7 @@ internal sealed partial class JobService(
         {
             Enabled = options.Value.RunsWorker && scheduler.Options.Enabled,
             Interval = () => scheduler.Options.Interval,
-            Wake = (signals, Aronia.Storage.WakeChannels.Jobs),
+            Wakes = [(signals, Aronia.Storage.WakeChannels.Jobs)],
             LocalWakes = () => [woken, .. running],
         };
         try
@@ -586,7 +601,7 @@ internal sealed partial class EventHandlerService(
         {
             Enabled = options.Value.RunsWorker && handlers.Options.Enabled && handlers.Handlers.Count > 0,
             Interval = () => handlers.Options.Interval,
-            Wake = (signals, Aronia.Storage.WakeChannels.Events),
+            Wakes = [(signals, Aronia.Storage.WakeChannels.Events)],
         }.RunAsync(handlers.RunAsync, stoppingToken);
 }
 
@@ -606,7 +621,7 @@ internal sealed partial class WebhookService(
         {
             Enabled = options.Value.RunsWorker,
             Interval = () => webhooks.Interval,
-            Wake = (signals, Aronia.Storage.WakeChannels.Events),
+            Wakes = [(signals, Aronia.Storage.WakeChannels.Events)],
         }.RunAsync(async ct =>
         {
             await dispatcher.RunAsync(ct).ConfigureAwait(false);

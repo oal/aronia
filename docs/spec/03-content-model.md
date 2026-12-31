@@ -352,13 +352,9 @@ established CMSs (Sanity, Contentful, Storyblok, Payload, Strapi, WordPress, Umb
     if the draft moved on, as long as none of the top-level fields it touches changed since that revision. Otherwise
     it is a `conflict` naming the fields and both values. Full replacement (`PUT`) needs the exact current
     revision.
-  - **Edit leases.** An interactive editor (the admin, v2: [13](13-admin.md#edit-leases)) holds a short, heartbeat-renewed lease on the parts
-    they have open. Others see who is editing. A write by someone else returns a `leasedBy` warning, or a `refused`
-    when the site's policy makes leases blocking. Taking over a lease is possible and is recorded. Payload locks
-    documents by default, and WordPress has post locking.
-  - **Real-time co-editing** is a later admin feature, layered on top of patches (a CRDT per rich-text field
-    while a session is open). The storage model doesn't rule it out. WordPress pulled real-time collaboration from
-    7.0 as not robust enough, which is a sign to build it carefully rather than early.
+  - **Edit leases** ([13](13-admin.md#field-claims)) say who is editing a field or a part. Another's write returns a `leasedBy`
+    warning, or is `refused` where leases are blocking. Taking over is recorded. In the admin, two people never write in one
+    field at once.
 
 ### Changesets: planned and reviewable changes
 
@@ -1134,12 +1130,13 @@ value doesn't declare the same.
 
 - An asset is an entry whose content type derives from a built-in asset type (`Image`, `Video`, `Audio`, `File`).
   Projects can derive their own (`ProductImage : Image` with extra fields).
-- An asset version references one **blob**, which is content-addressed (SHA-256) and immutable. Replacing the file
-  creates a new version with a new blob. The old blob stays while any version references it.
-- Typical split: the blob, focal point and dimensions are invariant; alt text and caption are localized.
+- An asset version references one **blob**, content-addressed (SHA-256) and immutable: replacing the file makes a new
+  version and blob, and the old blob stays while any version references it.
+- Typical split: the blob, focal point, dimensions and decorative mark are invariant; alt text and caption are
+  localized. A decorative picture has no text alternative: the publish reminder skips it and front ends render
+  `alt=""`.
 - Assets are drafted and published like everything else. An uploaded image isn't public until it is published.
-- Asset types (built-in `Image`, `Video`, `Audio`, `File`, or a project's `[Asset("…")]` type) are
-  entries with editorial fields and an invariant `blob` field that names an uploaded blob by its SHA-256, with
+- An asset type's editorial fields surround an invariant `blob` field naming an uploaded blob by its SHA-256, with
   the file name its URL uses and a focal point; dimensions and media type come from the blob. A project's asset type
   declares the same `[Invariant] public AssetBlob? Blob { get; init; }` (ARN0011 otherwise). An unpublished asset's file
   isn't served.

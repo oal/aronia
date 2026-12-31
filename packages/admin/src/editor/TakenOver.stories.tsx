@@ -10,7 +10,7 @@ const scratch: Scratch = { fields: [{ key: "summary", kind: "text", label: "Summ
 
 const leaseOf = (status: "other" | "takenOver" | "arriving", client: string | null): LeaseState => ({
   status,
-  holder: { actor: { kind: "user", id: "kari@example.com", client }, name: "Kari Nilsen", locale: null, layer: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
+  holder: { actor: { kind: "user", id: "kari@example.com", client }, name: "Kari Nilsen", locale: null, layer: null, field: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
 });
 
 /** The form as someone else took over, with words typed after that where there are any. */

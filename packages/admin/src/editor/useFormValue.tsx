@@ -2,11 +2,11 @@
 // (the picker's Create new): the values as the session shows them, setting a value (the slug following the title while
 // it is generated), the core's problems on their fields, conflicts, held changes, conflict markers and their
 // resolution, translation mode's other locale, and the editor registry. Holds no rule.
-import { useCallback, useMemo, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
-import { useAccess, useApp } from "../app.js";
+import { useAccess, useAdminClient, useApp } from "../app.js";
 import { shapeOf, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
-import { getAt, isWithin, reachable, topOf } from "../model/patch.js";
+import { getAt, isWithin, reachable, topOf, type ListOp } from "../model/patch.js";
 import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -16,8 +16,10 @@ import { slugify } from "../model/slug.js";
 import type { JsonObject } from "../model/diff.js";
 import { EMPTY_OTHER_VALUES } from "../model/matched.js";
 import { builtInEditors } from "./builtins.js";
-import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
+import { NO_CLAIMS, type FormClaims } from "./claims.js";
+import type { ChangedFields, EntryTitle, FormContextValue, OrderHeld, TranslationView, UploadedBlob } from "./context.js";
 import { FieldRow } from "./Form.js";
+import { namesOf } from "./lease.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
 import type { FormSaving } from "./saving.js";
 import type { EditorSession, EditorTarget, PlacedProblem, Warning } from "./session.js";
@@ -45,6 +47,7 @@ export function useFormValue({
   type,
   target,
   readOnly,
+  hold = null,
   takenBy = null,
   announce,
   translation = null,
@@ -65,6 +68,8 @@ export function useFormValue({
   type: TypeDef;
   target: EditorTarget;
   readOnly: boolean;
+  /** Who has which of its fields; without it (a story) none is claimed. */
+  hold?: Pick<FormClaims, "claims" | "takeOver" | "withWhole"> | null;
   takenBy?: string | null;
   announce: (message: string) => void;
   translation?: TranslationView | null;
@@ -121,6 +126,40 @@ export function useFormValue({
     },
     [session, titleField, slugField],
   );
+
+  // Its fields are claimed one by one, so moving an item asks for the whole part first.
+  const adminClient = useAdminClient();
+  const claims = hold?.claims ?? NO_CLAIMS;
+  const [orderHeld, setOrderHeld] = useState<OrderHeld | null>(null);
+  const latest = useRef({ hold, i18n, adminClient });
+  latest.current = { hold, i18n, adminClient };
+  const takeOverField = useCallback((field: string) => void latest.current.hold?.takeOver(field), []);
+  const reorder = useCallback(
+    (op: ListOp, done: () => void) => {
+      const move = (takeOver: boolean) => {
+        const act = () => {
+          setOrderHeld(null);
+          session.op(op);
+          done();
+        };
+        const { hold: now } = latest.current;
+        if (now === null) return act();
+        void now.withWhole(act, takeOver).then((result) => {
+          if (result.done) return;
+          const words = latest.current;
+          setOrderHeld({ path: op.path, names: namesOf(result.others, words.i18n, words.adminClient), takeOver: () => move(true) });
+          // Their fields show whose they are.
+          void session.reread();
+        });
+      };
+      move(false);
+    },
+    [session],
+  );
+  // They are done: the item can be moved.
+  useEffect(() => {
+    if (claims.size === 0) setOrderHeld(null);
+  }, [claims]);
 
   const valueAt = useCallback((path: string): JsonValue | undefined => getAt(session.values, path, session.buffer.shape), [session]);
 
@@ -239,10 +278,14 @@ export function useFormValue({
     readOtherValues: readOthers,
     takenBy,
     goesOn: session.goesOn,
+    claims,
+    takeOverField,
     readOnlyFields,
     valueAt,
     set,
     op: (op) => session.op(op),
+    reorder,
+    orderHeld,
     flush: () => void session.flush(),
     slugAuto,
     services,
@@ -280,6 +323,10 @@ export function useFormValue({
     readOthers,
     takenBy,
     session.goesOn,
+    claims,
+    takeOverField,
+    reorder,
+    orderHeld,
     readOnlyFields,
     valueAt,
     set,

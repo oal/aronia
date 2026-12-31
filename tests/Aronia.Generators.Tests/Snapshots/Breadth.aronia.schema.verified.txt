@@ -6,13 +6,13 @@ namespace Sample.Model;
 partial class SampleModel
 {
     /// <summary>The schema manifest hash.</summary>
-    public const string ManifestHash = "sha256:1fd898fac8db1bc83d61e702fcae025760c74c0f49b5e6b9f5439c76df02be87";
+    public const string ManifestHash = "sha256:95970ba3bad11702c925793bee316e765d41d26a1b6a9425ef85873ef7d68a8d";
 
     /// <summary>The schema manifest, exactly as the build writes it to aronia.schema.json.</summary>
     public const string ManifestJson = """"
 {
   "formatVersion": 1,
-  "hash": "sha256:1fd898fac8db1bc83d61e702fcae025760c74c0f49b5e6b9f5439c76df02be87",
+  "hash": "sha256:95970ba3bad11702c925793bee316e765d41d26a1b6a9425ef85873ef7d68a8d",
   "sites": [
     {
       "id": "main",
@@ -391,6 +391,19 @@ partial class SampleModel
           "label": "Alt text"
         },
         {
+          "key": "decorative",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Decorative",
+          "description": "The picture is only decoration, so it needs no alt text."
+        },
+        {
           "key": "caption",
           "kind": "text",
           "format": null,
@@ -677,7 +690,7 @@ partial class SampleModel
       "name": "IImage",
       "kind": "entry",
       "types": ["image"],
-      "fields": ["blob", "alt", "caption"]
+      "fields": ["blob", "alt", "decorative", "caption"]
     },
     {
       "name": "IPage",
