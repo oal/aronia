@@ -246,14 +246,13 @@ Then the loop is:
   `{ "seeded": false, "reason": "hasEntries" }` in JSON and exit code 0; `aronia seed` without it applies the plan
   again and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later
   starts skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it.
-  `aronia reset` drops and reseeds the database, and is refused unless the environment is `development` or `test`.
   `aronia seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and
-  publishes nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users
-  and tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
-  operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
-  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. In both environments the dry
+  publishes nothing). `aronia reset` reads the seed and checks it with `plans.check` first, so a missing or invalid
+  seed deletes nothing (one too large to check is a warning; `--no-seed` skips the seed). It then runs `system.reset`,
+  which deletes all content and keeps the schema, sites, users and tokens, and applies the seed again. The domain core
+  refuses it outside `development` and `test`. `test` is allowed so a deployed demo or QA host can start over. The dry
   run counts with a plain read (the entry count and the event log's last position and size, which a confirm token
-  binds to) and locks nothing, and nothing is deleted before the call is real and confirmed: the real call locks the
+  binds to) and locks nothing: the real call locks the
   content and the event log before it reads that state, so nothing is written between the check and the reset. In
   `test` the domain core always asks for the confirm token (whoever calls, people included) and refuses a database
   another environment stamped (restored mode: a connection string pointing elsewhere, or a copy not yet adopted); in
@@ -322,11 +321,12 @@ As built (M6-B):
   what an interrupted build (such a restart, or Ctrl+C, in the middle of one) left unfinished in the host project's own `obj`
   and `bin`: an empty or not yet executable apphost, or an empty `.json` file of the build's (in `bin` only those named after the
   host's assembly), which later builds would take as up to date so that the host could never start. It follows no links there. Child output is prefixed (`[host]`,
-  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume, and so does SIGTERM. `aronia dev` exits only when
-  that is done, however long it takes, and holds the project's lock until then, so a new `aronia dev` meanwhile is refused.
-  After two seconds it says it is still stopping. A second Ctrl+C (or SIGTERM) ends it at once, and the container may then
-  keep running; one within half a second of the first is taken for the same signal, which `npm run` and the `dotnet` host
-  pass on twice. The container stop runs in a process group of its own, so the terminal's Ctrl+C doesn't reach it, and it
+  `[web]`) on stderr; Ctrl+C stops the processes and the container and keeps the volume, and so does SIGTERM. With `--stop-on-stdin-end` so does the
+  end of standard input, whatever arrives before it, so dev never outlives a program that starts it and holds the other end; dev then asks no questions. It exits only when
+  all has stopped, and holds the project's lock until then, so a new `aronia dev` is refused.
+  After two seconds it says it is still stopping. A Ctrl+C or SIGTERM after the first request ends it at once, and the container may then
+  keep running; one within half a second is taken for the same request, since `npm run` and the `dotnet` host
+  pass signals on twice. The container stop runs in a process group of its own, so the terminal's Ctrl+C doesn't reach it, and it
   ends with `aronia dev`. A stop that leaves the container running is run once more; if it still runs, `aronia dev` says
   how to stop it and ends with `internal`/`processFailed`. A container command that fails as Ctrl+C arrives is a stop,
   not a failed start. Only a dev that passed the

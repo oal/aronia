@@ -9,6 +9,7 @@ namespace Aronia.Cli.Commands;
 /// Process termination for <c>aronia dev</c>: Ctrl+C or SIGTERM starts its cleanup and waits for it to end, however long
 /// it takes. A second Ctrl+C (or SIGTERM) ends the process at once, and what was still being stopped may keep running; a
 /// note after two seconds says it is still stopping and what a second Ctrl+C does. Other commands keep System.CommandLine's termination handling.
+/// With <c>--stop-on-stdin-end</c> the end of standard input is a first Ctrl+C too.
 /// </summary>
 internal static class DevTermination
 {
@@ -24,11 +25,23 @@ internal static class DevTermination
     /// </summary>
     internal static readonly TimeSpan SameSignalWithin = TimeSpan.FromMilliseconds(500);
 
+    /// <summary>
+    /// Whether this run reads standard input for its end (<c>--stop-on-stdin-end</c>). Then nothing else may read it: dev asks
+    /// no question, and each process it starts gets an input of its own.
+    /// </summary>
+    internal static readonly AsyncLocal<bool> WatchesInput = new();
+
     public static async Task<int> RunAsync(ParseResult parse, InvocationConfiguration configuration, CliContext context, CancellationToken cancellationToken)
     {
         using var stopping = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         using var finished = new CancellationTokenSource();
         long first = 0;
+
+        void Stop()
+        {
+            _ = stopping.CancelAsync();
+            _ = NoticeWhenStillStoppingAsync(context, finished.Token);
+        }
 
         void OnSignal(PosixSignalContext signal)
         {
@@ -44,12 +57,25 @@ internal static class DevTermination
                 }
                 return;
             }
-            _ = stopping.CancelAsync();
-            _ = NoticeWhenStillStoppingAsync(context, finished.Token);
+            Stop();
         }
 
         using var sigInt = PosixSignalRegistration.Create(PosixSignal.SIGINT, OnSignal);
         using var sigTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, OnSignal);
+        if (parse.GetValue<bool>(DevCommand.StopOnStdinEndOption))
+        {
+            WatchesInput.Value = true;
+            // Not awaited: the read can't be interrupted, and may still wait when dev has ended for another reason.
+            _ = Task.Run(() =>
+            {
+                ReadToEnd();
+                // After a signal the end of the input asks for nothing new, so it never ends dev at once.
+                if (Interlocked.CompareExchange(ref first, Stopwatch.GetTimestamp(), 0) == 0)
+                {
+                    Stop();
+                }
+            }, CancellationToken.None);
+        }
         try
         {
             // Invoked after the registrations: the command runs synchronously up to its first wait, and may start processes there.
@@ -58,6 +84,23 @@ internal static class DevTermination
         finally
         {
             finished.Cancel();
+        }
+    }
+
+    /// <summary>Reads standard input until it ends and drops what it reads. An input that can't be read has ended.</summary>
+    private static void ReadToEnd()
+    {
+        try
+        {
+            using var input = Console.OpenStandardInput();
+            var buffer = new byte[256];
+            while (input.Read(buffer, 0, buffer.Length) > 0)
+            {
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            // It counts as the end.
         }
     }
 
