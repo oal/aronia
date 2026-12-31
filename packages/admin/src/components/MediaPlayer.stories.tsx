@@ -15,7 +15,7 @@ function State({ file, label, state }: { file: MediaFile; label?: string | undef
     if (state !== "unsupported" && state !== "failed") return;
     const original = globalThis.fetch;
     globalThis.fetch = async (input, init) => {
-      if (String(input).includes("/uploads/") && String(input).includes("/content")) {
+      if (String(input).startsWith("data:") || (String(input).includes("/uploads/") && String(input).includes("/content"))) {
         if (state === "unsupported") return new Response(null, { status: 206 });
         return new Response(
           JSON.stringify({ type: "about:blank", title: "Something went wrong", status: 500, code: "internal", reason: null, detail: "The file couldn't be read.", hint: "Try again later.", fix: null, errors: [] }),

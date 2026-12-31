@@ -236,6 +236,10 @@ describe("the media fixtures", () => {
     ["libraryWorld", libraryWorld()],
   ])("%s serves ranged WebM video and WAV audio at the signed content address", async (_, handler) => {
     const host = fakeHost(handler);
+    const videoLink = (await (await host.fetch(`${BASE}/uploads/${WEBM_SHA}/link`)).json()) as { url: string };
+    expect(videoLink.url.startsWith("data:video/webm;base64,")).toBe(true);
+    const audioLink = (await (await host.fetch(`${BASE}/uploads/${WAV_SHA}/link`)).json()) as { url: string };
+    expect(audioLink.url.startsWith("data:audio/wav;base64,")).toBe(true);
     const video = await host.fetch(`${BASE}/uploads/${WEBM_SHA}/content?access=4102444800~fixture`, { headers: { Range: "bytes=0-3" } });
     expect(video.status).toBe(206);
     expect(video.headers.get("content-type")).toBe("video/webm");
@@ -274,7 +278,10 @@ describe("the media fixtures", () => {
     const linked = await host.fetch(`${BASE}/uploads/${sha}/link`);
     expect(linked.status).toBe(200);
     const { url } = (await linked.json()) as { url: string };
-    const content = await host.fetch(url, { headers: { Range: "bytes=0-3" } });
+    expect(url.startsWith("data:audio/wav;base64,")).toBe(true);
+    const data = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+    expect(String.fromCharCode(...data.slice(0, 4))).toBe("RIFF");
+    const content = await host.fetch(`${BASE}/uploads/${sha}/content`, { headers: { Range: "bytes=0-3" } });
     expect(content.status).toBe(206);
     expect(content.headers.get("content-type")).toBe("audio/wav");
     expect(content.headers.get("content-range")).toMatch(new RegExp(`^bytes 0-3/\\d+$`));

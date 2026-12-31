@@ -1430,6 +1430,28 @@ export function fixtureAvi(length = 256): Uint8Array {
   return bytes;
 }
 
+/** Bytes as a data: URL, for the fixture media a browser plays without a network request. */
+export function mediaDataUrl(bytes: Uint8Array, contentType: string): string {
+  let binary = "";
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) binary += String.fromCharCode(...bytes.subarray(i, i + step));
+  return `data:${contentType};base64,${btoa(binary)}`;
+}
+
+/** A fixture's media as a data: URL for its media type, or null for a kind with no fixture bytes. */
+export function fixtureMediaDataUrl(mediaType: string): string | null {
+  switch (mediaType) {
+    case "video/webm":
+      return mediaDataUrl(fixtureWebm(), "video/webm");
+    case "audio/wav":
+      return mediaDataUrl(fixtureWav(), "audio/wav");
+    case "video/x-msvideo":
+      return mediaDataUrl(fixtureAvi(), "video/x-msvideo");
+    default:
+      return null;
+  }
+}
+
 /** The bytes ranged as a media element asks: full 200, 206 with Content-Range, or 416 past the end. */
 export function mediaAnswer(bytes: Uint8Array, contentType: string, range: string | null | undefined, filename?: string | null): Answer {
   const length = bytes.length;
@@ -1572,7 +1594,9 @@ export function assetHost(options: AssetOptions = {}): Handler {
     }
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/link")) {
       const sha = path.split("/")[5] ?? "";
-      return ok({ url: `${BASE}/uploads/${sha}/content?access=4102444800~fixture`, expiresAt: "2100-01-01T00:00:00Z" });
+      const fixture = sha === "a6".repeat(32) ? "video/webm" : sha === "a7".repeat(32) ? "audio/wav" : sha === "a8".repeat(32) ? "video/x-msvideo" : null;
+      const media = fixture === null ? null : fixtureMediaDataUrl(fixture);
+      return ok({ url: media ?? `${BASE}/uploads/${sha}/content?access=4102444800~fixture`, expiresAt: "2100-01-01T00:00:00Z" });
     }
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/content")) {
       const sha = path.split("/")[5] ?? "";

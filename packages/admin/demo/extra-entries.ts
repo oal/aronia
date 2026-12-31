@@ -4,7 +4,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
-import { fixtureWav, fixtureWebm, mediaAnswer } from "../testing/fixtures.js";
+import { fixtureMediaDataUrl, fixtureWav, fixtureWebm, mediaAnswer } from "../testing/fixtures.js";
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
 import type { Actor, Fields } from "./content.js";
 import { photos } from "./photos.js";
@@ -356,7 +356,8 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       const sha = decodeURIComponent(uploadLink[1] ?? "");
       const info = blobs.get(sha) ?? uploads.get(sha);
       if (!info) return refused(404, "not_found", "blob", "No file has that fingerprint.");
-      return ok({ url: `${BASE}/uploads/${sha}/content?access=4102444800~demo`, expiresAt: "2100-01-01T00:00:00Z" });
+      const media = fixtureMediaDataUrl(info.mediaType);
+      return ok({ url: media ?? `${BASE}/uploads/${sha}/content?access=4102444800~demo`, expiresAt: "2100-01-01T00:00:00Z" });
     }
     const uploadContent = new RegExp(`^${BASE}/uploads/([^/]+)/content$`).exec(path);
     if (uploadContent && call.method === "GET") {
