@@ -172,7 +172,7 @@ describe("a request that was sent for approval", () => {
       const { router } = renderAt(`/admin/entries/${OUTSIDE}?mode=edit`, fake);
       const left = await screen.findByTestId("working-left");
       expect(within(left).getByRole("link").getAttribute("href")).toContain(`/changesets/${SENT}`);
-      expect(left.textContent).toContain("What you write next goes to the draft");
+      expect(left.textContent).toContain("Further edits go to the draft");
       await waitFor(() => expect(layerOf(router)).toBeUndefined());
       expect((router.state.location.search as { mode?: string }).mode).toBe("edit");
       expect(sessionStorage.getItem(KEY)).toBeNull();
@@ -210,7 +210,7 @@ describe("a request that was sent for approval", () => {
 
 describe("asking for approval of the changeset one works in", () => {
   const ask = async () => {
-    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Request approval/ }));
     fireEvent.click(await screen.findByTestId("request-review-confirm"));
   };
 
@@ -220,8 +220,8 @@ describe("asking for approval of the changeset one works in", () => {
     await heading();
     await ask();
     const note = await screen.findByTestId("approval-note");
-    expect(note.textContent).toContain("An editor decides whether it goes on the site.");
-    expect(within(note).getByRole("link", { name: "See what was sent" }).getAttribute("href")).toContain(`/changesets/${SENT}`);
+    expect(note.textContent).toContain("An editor must approve before this goes live.");
+    expect(within(note).getByRole("link", { name: "View submitted changes" }).getAttribute("href")).toContain(`/changesets/${SENT}`);
     expect(router.state.location.pathname).toContain(INSIDE);
     expect(layerOf(router)).toBe(SENT);
     expect(await axeViolations()).toEqual([]);
@@ -231,24 +231,24 @@ describe("asking for approval of the changeset one works in", () => {
     const { fake } = host({ state: "open", approvers: { names: ["Kari Nord", "Ola Berg"], count: 3, you: false } });
     renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
-    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Request approval/ }));
     expect((await screen.findByTestId("approvers")).textContent).toBe("Kari Nord, Ola Berg, or 1 other can approve this.");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(await screen.findByTestId("request-review-confirm"));
     const note = await screen.findByTestId("approval-note");
-    expect(note.textContent).toContain("Kari Nord, Ola Berg, or 1 other can approve this. You can go on editing meanwhile.");
-    expect(note.textContent).not.toContain("An editor decides");
+    expect(note.textContent).toContain("Kari Nord, Ola Berg, or 1 other can approve this. You can continue editing in the meantime.");
+    expect(note.textContent).not.toContain("An editor must approve");
   });
 
   it.each([true, false])("asks for a review only of who can approve this one (%s)", async (you) => {
     const { fake } = host({ someoneElse: true, reviews: true, approvers: { names: ["Kari Nord"], count: 1, you } });
     renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=browse`, fake);
-    await waitFor(() => expect(screen.getByTestId("approval-review").textContent).toBe(you ? "Review it" : "See the review"));
+    await waitFor(() => expect(screen.getByTestId("approval-review").textContent).toBe(you ? "Review" : "Open review"));
     cleanup();
     sessionStorage.clear();
     renderAt(`/admin/entries/${INSIDE}?mode=browse`, fake);
     const sent = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(within(sent).queryByRole("link", { name: "Review it" }) !== null).toBe(you));
+    await waitFor(() => expect(within(sent).queryByRole("link", { name: "Review" }) !== null).toBe(you));
   });
 
   it("says in the shared draft too who can approve what was sent", async () => {
@@ -267,8 +267,8 @@ describe("asking for approval of the changeset one works in", () => {
     const { fake } = host({ state: "open", may: [...operations, "changesets.validate"], bare: true });
     renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
-    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
-    expect((await screen.findByTestId("without-text")).textContent).toContain("Pictures without a description");
+    fireEvent.click(await screen.findByRole("button", { name: /^Request approval/ }));
+    expect((await screen.findByTestId("without-text")).textContent).toContain("Images missing alt text");
     expect(await axeViolations()).toEqual([]);
     await waitFor(() => expect((screen.getByTestId("request-review-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByTestId("request-review-confirm"));
@@ -279,15 +279,15 @@ describe("asking for approval of the changeset one works in", () => {
     const { fake } = host({ state: "open", approvers: { names: [], count: 1, you: false } });
     renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
-    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
-    expect((await screen.findByTestId("approvers")).textContent).toBe("1 person can approve this.No name is known yet. It shows here once they have signed in and given one.");
+    fireEvent.click(await screen.findByRole("button", { name: /^Request approval/ }));
+    expect((await screen.findByTestId("approvers")).textContent).toBe("1 person can approve this.Name not yet available. It will appear once they sign in.");
   });
 
   it("shows what stops it before anybody is asked, with a link to the field", async () => {
     const { fake } = host({ state: "open", may: [...operations, "changesets.validate"], problems: true });
     renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
-    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Request approval/ }));
     const stopped = await screen.findByTestId("request-review-stopped");
     expect((screen.getByTestId("request-review-confirm") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(within(stopped).getAllByRole("link")[0]!);
@@ -309,7 +309,7 @@ describe("taking back what was asked", () => {
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(confirm);
     await waitFor(() => expect(layerOf(router)).toBeUndefined());
-    expect((await screen.findByTestId("toast")).textContent).toContain("Opening hours is back in the draft.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Opening hours moved back to the draft.");
     expect((await heading()).value).toBe("Opening hours");
     const done = fake.calls.filter((c) => c.method === "POST" && !c.path.includes("dryRun") && c.path.includes(SENT));
     expect(done.map((c) => [c.path.split(SENT)[1], c.confirmToken])).toEqual([[`/entries/${INSIDE}/remove`, "remove"], ["/abandon", "abandon"]]);
@@ -361,7 +361,7 @@ describe("a page whose changes are in a request", () => {
     const { fake } = host({ state: "scheduled" });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toMatch(/Changes to Opening hours go live .*2030/));
+    await waitFor(() => expect(note.textContent).toMatch(/Changes to Opening hours publish .*2030/));
     expect(within(note).getByTestId("sent-see").getAttribute("href")).toContain(`/changesets/${SENT}`);
     expect(within(note).queryByTestId("sent-go-on")).toBeNull();
     expect(await axeViolations()).toEqual([]);
@@ -393,7 +393,7 @@ describe("a request sent while a page that isn't in it is open there", () => {
     field.focus();
     fireEvent.change(field, { target: { value: "Careers with us" } });
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 5000 });
-    expect(note.textContent).toContain("“Summer news” was sent for approval before your last words were saved");
+    expect(note.textContent).toContain("“Summer news” was sent for approval before your latest edits were saved");
     await waitFor(() => expect(saved).toEqual([{ entry: OUTSIDE, layer: null }]), { timeout: 5000 });
     expect(note.textContent).toContain("in a new draft here");
     expect(now.entries).toEqual([INSIDE]);
@@ -514,14 +514,14 @@ describe("a new page made while the tab works in a request that was sent", () =>
 
   it("goes to the shared draft under a live page of the request", async () => {
     const { made, step, create } = await newUnder(INSIDE);
-    await waitFor(() => expect(step.textContent).toContain("It starts as a draft."));
+    await waitFor(() => expect(step.textContent).toContain("Created as an unpublished draft."));
     create();
     await waitFor(() => expect(made.map((m) => m.changeset)).toEqual([null]));
   });
 
   it.each([{ created: true }, { moved: true, live: false }])("goes into the request under a page that is only there, which the person is told first (%o)", async (options) => {
     const { made, create } = await newUnder(INSIDE, options);
-    expect((await screen.findByTestId("joins-sent")).textContent).toContain("“Summer news” has been sent for approval. What you create here will be part of it.");
+    expect((await screen.findByTestId("joins-sent")).textContent).toContain("“Summer news” is waiting for approval. This new entry will be added to it.");
     expect(await axeViolations()).toEqual([]);
     create();
     await waitFor(() => expect(made.map((m) => m.changeset)).toEqual([SENT]));
@@ -529,7 +529,7 @@ describe("a new page made while the tab works in a request that was sent", () =>
 
   it("isn't made before the person knows, when the request was sent with the dialog open", async () => {
     const { made, now, step, create } = await newUnder(INSIDE, { created: true, state: "open" });
-    await waitFor(() => expect(step.textContent).toContain("in the request you work in"));
+    await waitFor(() => expect(step.textContent).toContain("Created in the active request."));
     Object.assign(now, { state: "in_review", asked: true });
     create();
     await screen.findByTestId("joins-sent");
@@ -581,9 +581,9 @@ describe("a page that only the request has", () => {
     const { fake } = host({ moved: true, live: false, state: "open" });
     const { router } = renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=edit`, fake);
     await heading();
-    fireEvent.click(await screen.findByRole("button", { name: /^Ask for approval/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Request approval/ }));
     fireEvent.click(await screen.findByTestId("request-review-confirm"));
-    fireEvent.click(within(await screen.findByTestId("approval-note")).getByRole("link", { name: "See what was sent" }));
+    fireEvent.click(within(await screen.findByTestId("approval-note")).getByRole("link", { name: "View submitted changes" }));
     await waitFor(() => expect(router.state.location.pathname).toContain(`/changesets/${SENT}`));
     router.history.back();
     await screen.findByTestId("approval-note");
@@ -598,8 +598,8 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ state: "scheduled", change: "unpublish" });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toMatch(/Opening hours will be taken down .*2030/));
-    expect(note.textContent).toContain("It stays on the site until then.");
+    await waitFor(() => expect(note.textContent).toMatch(/Opening hours will be unpublished .*2030/));
+    expect(note.textContent).toContain("Remains live until then.");
     expect(note.textContent).not.toContain("without them");
     expect(within(note).queryByTestId("sent-go-on")).toBeNull();
   });
@@ -608,8 +608,8 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ state: "in_review", change: "unpublish" });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toContain("Your request to take down Opening hours is waiting for approval."));
-    expect(note.textContent).toContain("You asked for approval");
+    await waitFor(() => expect(note.textContent).toContain("Your request to unpublish Opening hours is waiting for approval."));
+    expect(note.textContent).toContain("You requested approval");
     expect(within(note).queryByTestId("sent-go-on")).toBeNull();
     expect(within(note).getByTestId("sent-see").getAttribute("href")).toContain(`/changesets/${SENT}`);
     expect(fake.calls.some((c) => c.method === "GET" && c.path.includes("/changesets?") && c.path.includes("state=scheduled"))).toBe(false);
@@ -620,8 +620,8 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ state: "in_review", change: "delete", someoneElse: true });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toContain("A request to take down Opening hours is waiting for approval."));
-    expect(note.textContent).toContain("Kari Nordmann asked for approval");
+    await waitFor(() => expect(note.textContent).toContain("A request to unpublish Opening hours is waiting for approval."));
+    expect(note.textContent).toContain("Kari Nordmann requested approval");
     expect(within(note).queryByTestId("sent-go-on")).toBeNull();
     expect(within(note).getByTestId("sent-see").getAttribute("href")).toContain(`/changesets/${SENT}`);
   });
@@ -630,8 +630,8 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ state: "approved", change: "unpublish" });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toContain("Taking down Opening hours is approved. It is still on the site."));
-    expect(note.textContent).toContain("That is in Summer news.");
+    await waitFor(() => expect(note.textContent).toContain("Unpublishing Opening hours is approved (still live)."));
+    expect(note.textContent).toContain("In Summer news.");
     expect(within(note).queryByTestId("sent-go-on")).toBeNull();
     expect(within(note).getByTestId("sent-see").getAttribute("href")).toContain(`/changesets/${SENT}`);
   });
@@ -640,7 +640,7 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ state: "in_review", change: "unpublish", changeLocale: "nb" });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toMatch(/Your request to take down Opening hours in Norwegian.* is waiting for approval\./));
+    await waitFor(() => expect(note.textContent).toMatch(/Your request to unpublish Opening hours \(Norwegian.*\) is waiting for approval\./));
     expect(within(note).queryByTestId("sent-go-on")).toBeNull();
   });
 
@@ -648,7 +648,7 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ drafts: ["nb"] });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toMatch(/Your changes to Opening hours in Norwegian.* are waiting for approval\. You asked for approval/));
+    await waitFor(() => expect(note.textContent).toMatch(/Your changes to Opening hours \(Norwegian.*\) are waiting for approval\. You requested approval/));
     expect(within(note).getByTestId("sent-go-on")).not.toBeNull();
   });
 
@@ -663,9 +663,9 @@ describe("what a page says of a request's other changes", () => {
     const { fake } = host({ state: "in_review", change: "unpublish", changeLocale: "nb", drafts: ["en"] });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("sent-note");
-    await waitFor(() => expect(note.textContent).toMatch(/Your changes to Opening hours in .* are waiting for approval\./));
-    expect(note.textContent).not.toContain("take down");
-    expect(note.textContent).not.toContain("taken down");
+    await waitFor(() => expect(note.textContent).toMatch(/Your changes to Opening hours \(.*\) are waiting for approval\./));
+    expect(note.textContent).not.toContain("unpublish");
+    expect(note.textContent).not.toContain("unpublished");
   });
 });
 
@@ -690,7 +690,7 @@ describe("a page whose text moves into a request while it is open in the draft",
     for (const [read, ms] of every.mock.calls) if (ms === REFRESH_MS && typeof read === "function") read();
     every.mockRestore();
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 5000 });
-    expect(note.textContent).toContain("This page was moved to “Summer news”");
+    expect(note.textContent).toContain("Moved to “Summer news” while you had it open");
     await waitFor(() => expect(layerOf(router)).toBe(SENT));
     expect(sessionStorage.getItem(KEY)).toBe(SENT);
     expect(saved).toEqual([]);
@@ -705,7 +705,7 @@ describe("a page whose text moves into a request while it is open in the draft",
     field.focus();
     fireEvent.change(field, { target: { value: "Opening hours in May" } });
     await waitFor(() => expect(saved).toEqual([{ entry: INSIDE, layer: SENT }]), { timeout: 5000 });
-    expect(screen.getByTestId("editor-carried").textContent).toContain("This page was moved to “Summer news”");
+    expect(screen.getByTestId("editor-carried").textContent).toContain("Moved to “Summer news” while you had it open");
     expect(field.isConnected).toBe(true);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe("Opening hours in May");
@@ -732,7 +732,7 @@ describe("a page whose text moves into a request while it is open in the draft",
     all.moveIn();
     fireEvent.change(field, { target: { value: "Opening hours in May" } });
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 5000 });
-    expect(note.textContent).toContain("This page isn't available here any more");
+    expect(note.textContent).toContain("No longer available here");
     expect(note.textContent).not.toContain("Summer news");
     expect(field.value).toBe("Opening hours in May");
     expect(all.saved).toEqual([]);
@@ -745,7 +745,7 @@ describe("a page that only another changeset has, opened while the tab works in 
     const { fake, saved } = host({ ...how, live: false });
     const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
     const note = await screen.findByTestId("editor-carried", {}, { timeout: 5000 });
-    expect(note.textContent).toContain("This page is only in “Summer news”");
+    expect(note.textContent).toContain("Only exists in “Summer news”");
     expect(layerOf(router)).toBe(SENT);
     expect(sessionStorage.getItem(KEY)).toBe(SENT);
     expect(screen.getByTestId("working-in").textContent).toContain("Summer news");
@@ -760,7 +760,7 @@ describe("a page that only another changeset has, opened while the tab works in 
     sessionStorage.setItem(KEY, OTHER);
     const { fake, saved } = host({ onlyShared: true, live: false });
     const { router } = renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
-    expect((await screen.findByTestId("editor-carried", {}, { timeout: 5000 })).textContent).toContain("This page is only in the draft");
+    expect((await screen.findByTestId("editor-carried", {}, { timeout: 5000 })).textContent).toContain("Only exists in the draft");
     expect(layerOf(router)).toBeUndefined();
     expect(sessionStorage.getItem(KEY)).toBeNull();
     fireEvent.change(await heading(), { target: { value: "Opening hours in May" } });
@@ -771,7 +771,7 @@ describe("a page that only another changeset has, opened while the tab works in 
     sessionStorage.setItem(KEY, OTHER);
     const { fake } = host({ ...how, live: false, closed: true });
     renderAt(`/admin/entries/${INSIDE}?mode=edit`, fake);
-    expect((await screen.findByTestId("entry-unavailable", {}, { timeout: 5000 })).textContent).toContain("This page isn't available here");
+    expect((await screen.findByTestId("entry-unavailable", {}, { timeout: 5000 })).textContent).toContain("Page unavailable");
     expect(screen.queryByRole("textbox", { name: /Heading/ })).toBeNull();
     expect(document.body.textContent).not.toContain("Summer news");
     expect(sessionStorage.getItem(KEY)).toBe(OTHER);
@@ -794,7 +794,7 @@ it("says once, with its name, that a request that couldn't be read was sent mean
   const { fake, saved } = host();
   renderAt(`/admin/entries/${OUTSIDE}?changeset=${SENT}&mode=edit`, fake);
   await waitFor(() => expect(saved).toEqual([{ entry: OUTSIDE, layer: null }]), { timeout: 5000 });
-  await waitFor(() => expect(screen.getByTestId("editor-carried").textContent).toContain("“Summer news” was sent for approval before your last words were saved"));
+  await waitFor(() => expect(screen.getByTestId("editor-carried").textContent).toContain("“Summer news” was sent for approval before your latest edits were saved"));
   expect(screen.queryByTestId("working-left")).toBeNull();
 });
 

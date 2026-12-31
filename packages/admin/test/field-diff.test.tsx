@@ -155,10 +155,10 @@ describe("the diff's labels", () => {
     const fileChange: Change[] = [{ path: "file", before: blob("a".repeat(64), "old.jpg", 1_234_567), after: blob("b".repeat(64), "garden.jpg", 2_400_000) }];
     const { container } = show("nb", fileChange);
     const text = container.textContent ?? "";
-    for (const label of ["Filnavn", "Størrelse", "Bredde", "Høyde", "Type", "Det som alltid skal vises", "Fingeravtrykk"]) expect(text).toContain(label);
+    for (const label of ["Filnavn", "Størrelse", "Bredde", "Høyde", "Type", "Fokuspunkt", "Fingeravtrykk"]) expect(text).toContain(label);
     expect(text).toContain("garden.jpg");
     expect(text).toContain("1600 piksler".replace("1600", (1600).toLocaleString("nb")));
-    expect(text).toContain("25 % fra venstre, 50 % ned");
+    expect(text).toContain("25 % × 50 %");
     expect(text).toMatch(/2[,.]4 MB|2[,.]3 MB/);
     expect(text).not.toContain("b".repeat(64));
     expect(container.querySelector(`code[title="${"b".repeat(64)}"]`)?.textContent).toBe("bbbbbbbb");
@@ -383,9 +383,9 @@ describe("the diff's labels", () => {
     const known = (title: string | null, one: string | null, two: string | null): Titles => new Map([[guide, { title, type: "landing", url: one }], [other, { title, type: "landing", url: two }]]);
     expect(read(known("Guide", "/guide", "/en/guide"))).toBe("Link changed from Guide, /guide to Guide, /en/guide");
     expect(read(known("Guide", null, null))).toBe(`Link changed from Guide, ${guide} to Guide, ${other}`);
-    expect(read(known(null, null, null), "nb")).toBe(`Lenken er endret fra Uten tittel, ${guide} til Uten tittel, ${other}`);
+    expect(read(known(null, null, null), "nb")).toBe(`Lenke endret fra Uten tittel, ${guide} til Uten tittel, ${other}`);
     expect(read(new Map([[guide, null], [other, null]]), "nb")).toBe(
-      `Lenken er endret fra en oppføring du ikke har tilgang til, ${guide} til en oppføring du ikke har tilgang til, ${other}`,
+      `Lenke endret fra en oppføring du ikke har tilgang til, ${guide} til en oppføring du ikke har tilgang til, ${other}`,
     );
   });
 
@@ -517,7 +517,7 @@ describe("the diff's labels", () => {
       [two, { title: "Opening hours", type: "hero", url: "/branches/harbour/hours" }],
     ]);
     const { container } = show("en", [change], titles);
-    expect(container.querySelector(".side-before .component-head")?.textContent).toContain("shared, from Opening hours");
+    expect(container.querySelector(".side-before .component-head")?.textContent).toContain("shared from Opening hours");
     expect(container.querySelector(".side-before .reference-address")?.textContent).toBe(" (/hours)");
     expect(container.querySelector(".side-after .reference-address")?.textContent).toBe(" (/branches/harbour/hours)");
     cleanup();
@@ -561,7 +561,7 @@ describe("the diff's labels", () => {
     // Without a title, or one the reviewer can't read.
     const { container } = show("en", [{ path: "more", before: to(guide), after: to(other) }], new Map([[guide, { title: null, type: "landing", url: null }], [other, null]]));
     expect(container.querySelector(".side-before")?.textContent).toContain(`Untitled Landing page (${guide})`);
-    expect(container.querySelector(".side-after")?.textContent).toContain(`(an entry you can't read) Landing page (${other})`);
+    expect(container.querySelector(".side-after")?.textContent).toContain(`(an entry you don't have access to) Landing page (${other})`);
     cleanup();
     // One that couldn't be loaded, and a title with a direction of its own, isolated from what follows it.
     const failed = show("nb", [{ path: "more", before: to(guide), after: to(other) }], new Map([[guide, { title: null, type: null, url: null, failed: true }], [other, { title: "Guide \u202eediug", type: "landing", url: "/guide" }]])).container;
@@ -707,7 +707,7 @@ describe("rich-text tables in a diff", () => {
     expect(within(removed.container).getByText("Formatting changed: Bold removed")).toBeTruthy();
     cleanup();
     const nb = show("nb", [{ path: "body", before: doc("Begge", [bold]), after: doc("Begge", [italic]) }]);
-    expect(nb.container.textContent).toContain("Formateringen er endret: Kursiv lagt til og Fet fjernet");
+    expect(nb.container.textContent).toContain("Formatering endret: Kursiv lagt til og Fet fjernet");
     expect(nb.container.querySelector(".diff-mark-change")?.getAttribute("data-change")).toBe("formatting");
   });
 

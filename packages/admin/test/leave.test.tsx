@@ -53,13 +53,13 @@ describe("copying what isn't saved", () => {
   it("says when copied Markdown drops a link's newTab", async () => {
     show(true);
     await screen.findByTestId("leave-dialog");
-    await waitFor(() => expect(screen.getByTestId("leave-markdown-warning").textContent).toContain("Markdown can't keep that setting."));
+    await waitFor(() => expect(screen.getByTestId("leave-markdown-warning").textContent).toContain("Markdown doesn't support that option"));
   });
 
   it("has no warning when nothing lost newTab", async () => {
     show(false);
     await screen.findByTestId("leave-dialog");
-    await waitFor(() => expect(screen.getByTestId("leave-unsaved").textContent).toContain("Not saved"));
+    await waitFor(() => expect(screen.getByTestId("leave-unsaved").textContent).toContain("Unsaved"));
     expect(screen.queryByTestId("leave-markdown-warning")).toBeNull();
   });
 });

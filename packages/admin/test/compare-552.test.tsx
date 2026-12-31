@@ -468,16 +468,16 @@ describe("the toolbar, keys and display menu", () => {
     expect(next.getAttribute("title")).toBe("Next change (J)");
     expect(next.getAttribute("aria-keyshortcuts")).toBe("J");
     const beforeSide = await screen.findByTestId("compare-side-before");
-    expect(beforeSide.querySelector("[title]")?.getAttribute("title")).toBe("Show Live now (F flips)");
+    expect(beforeSide.querySelector("[title]")?.getAttribute("title")).toBe("Show Live now (F to toggle)");
     // One Display menu holds the device width and the two overlay choices.
     fireEvent.click(screen.getByTestId("compare-display"));
     const menu = await screen.findByRole("menu");
     expect(menu.getAttribute("aria-label")).toBe("Display options");
     expect(within(menu).getByText("Desktop")).toBeTruthy();
     expect(within(menu).getByText("Phone")).toBeTruthy();
-    expect(within(menu).getByText("Outline changes")).toBeTruthy();
+    expect(within(menu).getByText("Highlight changes")).toBeTruthy();
     // One page shows: there is nothing to scroll together.
-    expect(within(menu).queryByText("Scroll together")).toBeNull();
+    expect(within(menu).queryByText("Sync scroll")).toBeNull();
     fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
   });
 
@@ -550,7 +550,7 @@ describe("the toolbar, keys and display menu", () => {
     expect(next.getAttribute("aria-disabled")).toBe("true");
     const reason = next.getAttribute("aria-describedby");
     expect(reason).toBeTruthy();
-    expect(document.getElementById(reason!)?.textContent).toBe("Every entry is reviewed");
+    expect(document.getElementById(reason!)?.textContent).toBe("All entries reviewed");
     fireEvent.click(next);
     await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toBe("Reviewed 3 of 3"));
   });
@@ -577,6 +577,6 @@ describe("the panel", () => {
   it("notes an entry that was published again since", async () => {
     open(`/admin/changesets/${changesets.published}`, { handler: publishedCompareHost() });
     const rail = await screen.findByTestId("compare-rail");
-    expect(within(rail).getByText(/Published again since/)).toBeTruthy();
+    expect(within(rail).getByText(/Republished by/)).toBeTruthy();
   });
 });

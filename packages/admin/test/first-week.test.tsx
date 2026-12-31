@@ -92,7 +92,7 @@ describe("after scheduling", () => {
     fireEvent.click(within(dialog).getByTestId("schedule-confirm"));
     const note = await screen.findByTestId("working-left");
     expect(note.dataset["state"]).toBe("scheduled");
-    expect(note.textContent).toContain("What you write next goes to the draft.");
+    expect(note.textContent).toContain("Further edits go to the draft.");
     expect(within(note).getByRole("link").getAttribute("href")).toContain(changesets.newsletter);
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     expect(await axeViolations()).toEqual([]);
@@ -158,7 +158,7 @@ describe("work that was sent back", () => {
     const note = await screen.findByTestId("approval-note");
     expect(note.dataset["state"]).toBe("returned");
     expect(within(note).getByTestId("approval-comment").textContent).toBe("The opening hours for Easter are missing.");
-    const main = await screen.findByRole("button", { name: /^Ask for approval again/ });
+    const main = await screen.findByRole("button", { name: /^Request approval again/ });
     await act(async () => fireEvent.click(main));
     const dialog = await screen.findByRole("dialog");
     await waitFor(() => expect(document.activeElement?.tagName).toBe("TEXTAREA"));
@@ -180,7 +180,7 @@ describe("published work", () => {
   it("is a press away in the entry's menu while it is live, in a tab of its own", async () => {
     renderAt(`/admin/entries/${ids.gardenTalk}?locale=en&mode=edit`, fakeHost(editorHost()));
     fireEvent.click(await screen.findByTestId("editor-more"));
-    const item = await screen.findByRole("menuitem", { name: "See it on the site" });
+    const item = await screen.findByRole("menuitem", { name: "View live" });
     expect(item.getAttribute("href")).toMatch(/^https:\/\/library\.example\.com\//);
     expect(item.getAttribute("target")).toBe("_blank");
   });
@@ -228,9 +228,9 @@ describe("a picture's description", () => {
     });
     renderAt(`/admin/entries/${ids.gardenTalk}?locale=en&mode=edit`, fake);
     const box = await screen.findByTestId("picture-text");
-    const text = within(box).getByRole("textbox", { name: "Describe the picture for people who can't see it" }) as HTMLTextAreaElement;
+    const text = within(box).getByRole("textbox", { name: "Describe the image for screen readers" }) as HTMLTextAreaElement;
     expect(text.value).toBe("Apple trees");
-    await waitFor(() => expect(box.textContent).toContain("used in 2 places"));
+    await waitFor(() => expect(box.textContent).toContain("Used in 2 places"));
     fireEvent.change(text, { target: { value: "Apple trees in bloom" } });
     fireEvent.blur(text);
     await waitFor(() => expect(writes.map((w) => w.body)).toEqual([{ locale: null, set: { alt: "Apple trees in bloom" }, target: "shared", baseRevision: 2 }]));
@@ -385,7 +385,7 @@ describe("a picture's description is saved as the form's own text is", () => {
     const published = () => fake.calls.filter((c) => c.path === `${BASE}/entries/${ids.gardenTalk}/publish`).map((c) => (c.body as { with: string[] }).with);
     if (own) {
       await waitFor(() => expect(row()?.querySelector("input")?.checked).toBe(true));
-      expect(row()!.textContent).toContain("Picture in");
+      expect(row()!.textContent).toContain("Image in");
     }
     await waitFor(() => expect(confirm().disabled).toBe(false));
     if (!own) expect(row()).toBeUndefined();
@@ -430,10 +430,10 @@ describe("a picture's description is saved as the form's own text is", () => {
     state.down = true;
     await write("Apple trees in bloom");
     await waitFor(() => expect(bar()).toBe("unsaved"));
-    expect((await screen.findByTestId("editor-offline")).textContent).toContain("sent again by itself");
+    expect((await screen.findByTestId("editor-offline")).textContent).toContain("will sync automatically when you're back online");
     fireEvent.click(screen.getAllByRole("link").find((l) => l.getAttribute("href")?.endsWith("/admin/content"))!);
     const leave = await screen.findByTestId("leave-dialog");
-    expect(within(leave).getByTestId("leave-unsaved").textContent).toContain("Not saved");
+    expect(within(leave).getByTestId("leave-unsaved").textContent).toContain("Unsaved");
     fireEvent.click(within(leave).getByRole("button", { name: "Keep editing" }));
     await waitFor(() => expect(screen.queryByTestId("leave-dialog")).toBeNull());
     state.down = false;
@@ -492,7 +492,7 @@ describe("a request published from the editor", () => {
     const dialog = await screen.findByTestId("publish-changeset");
     fireEvent.click(await within(dialog).findByTestId("publish-confirm"));
     const toast = await screen.findByTestId("toast");
-    expect(within(toast).getByRole("link", { name: "See it on the site" }).getAttribute("href")).toBe("https://library.example.com/garden-talk");
+    expect(within(toast).getByRole("link", { name: "View live" }).getAttribute("href")).toBe("https://library.example.com/garden-talk");
   });
 });
 
@@ -521,7 +521,7 @@ describe("a review on a phone", () => {
     sizeWindow(390, 844);
     renderAt(`/admin/changesets/${changesets.newsletter}`, fakeHost(compareHost(changesets.newsletter)));
     const send = await screen.findByTestId("review-send-back");
-    expect(send.closest('[data-testid="review-message"]')!.textContent).toMatch(/asked for approval/);
+    expect(send.closest('[data-testid="review-message"]')!.textContent).toMatch(/requested approval/);
     fireEvent.click(send);
     await screen.findByRole("dialog");
     await waitFor(() => expect(document.activeElement?.tagName).toBe("TEXTAREA"));
@@ -545,8 +545,8 @@ describe("no connection", () => {
     };
     await type("Garden talk in May");
     const note = await screen.findByTestId("editor-offline");
-    expect(note.textContent).toContain("No connection");
-    expect(note.textContent).toContain("sent again by itself");
+    expect(note.textContent).toContain("Offline");
+    expect(note.textContent).toContain("will sync automatically when you're back online");
     down = "host";
     await type("Garden talk in June");
     await waitFor(() => expect(screen.queryByTestId("editor-offline")).toBeNull());

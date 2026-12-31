@@ -445,14 +445,14 @@ describe("someone takes over while a field is open over the page", () => {
     expect(field.readOnly).toBe(false);
     fireEvent.change(field, { target: { value: "One. Two. Three." } });
     expect(field.value).toBe("One. Two. Three.");
-    expect(within(notice).getByText(/Your last words aren't saved/)).toBeTruthy();
+    expect(within(notice).getByText(/Your latest edits weren't saved/)).toBeTruthy();
     const copied = vi.fn((_text: string) => Promise.resolve());
     vi.spyOn(navigator.clipboard, "writeText").mockImplementation(copied);
-    const copy = within(notice).getByRole("button", { name: "Copy what isn't saved" });
+    const copy = within(notice).getByRole("button", { name: "Copy unsaved changes" });
     act(() => copy.focus());
     fireEvent.click(copy);
     expect(copied).toHaveBeenCalledWith("Summary: One. Two. Three.");
-    await within(notice).findByText(/They are in History/);
+    await within(notice).findByText(/backed up in History/);
     expect([field.readOnly, field.value]).toEqual([true, "One. Two. Three."]);
     expect(site.history).toMatchObject([{ by: "Ingrid Berg", set: { summary: "One. Two. Three." } }]);
     expect(site.entries[PAGE]!.fields["summary"]).toBe("One. Two.");
@@ -472,7 +472,7 @@ describe("someone takes over while a field is open over the page", () => {
     await site.takeOver();
     const notice = await screen.findByTestId("field-surface-lease");
     fireEvent.change(field, { target: { value: "Not wanted." } });
-    const discard = within(notice).getByRole("button", { name: "Discard these changes" });
+    const discard = within(notice).getByRole("button", { name: "Discard changes" });
     // A press this soon after the dialog opened may be a double press's second, which reaches nothing (secondPress.ts).
     await act(() => new Promise((r) => setTimeout(r, SECOND_PRESS_MS)));
     fireEvent.pointerDown(discard);
@@ -482,7 +482,7 @@ describe("someone takes over while a field is open over the page", () => {
     fireEvent.pointerUp(discard);
     fireEvent.click(discard);
     await waitFor(() => expect([field.readOnly, field.value]).toEqual([true, site.entries[PAGE]!.fields["summary"]]));
-    expect(within(notice).queryByRole("button", { name: "Discard these changes" })).toBeNull();
+    expect(within(notice).queryByRole("button", { name: "Discard changes" })).toBeNull();
     expect(site.writes).toEqual([]);
   });
 
@@ -548,7 +548,7 @@ describe("someone takes over while a field is open over the page", () => {
       act(() => void window.dispatchEvent(new Event("online")));
       const notice = await screen.findByTestId("field-surface-lease");
       if (discards) {
-        fireEvent.click(within(notice).getByRole("button", { name: "Discard these changes" }));
+        fireEvent.click(within(notice).getByRole("button", { name: "Discard changes" }));
         await waitFor(() => expect(field.value).toBe("One."));
         act(() => void window.dispatchEvent(new Event("online")));
       } else {
@@ -576,7 +576,7 @@ describe("someone takes over while a field is open over the page", () => {
     await screen.findByTestId("editor-offline", {}, { timeout: 4000 });
     await site.takeOver();
     const notice = await screen.findByTestId("field-surface-lease");
-    fireEvent.click(within(notice).getByRole("button", { name: "Discard these changes" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(field.value).toBe("One."));
     failing = false;
     act(() => void window.dispatchEvent(new Event("online")));
@@ -625,13 +625,13 @@ describe("someone takes over while a field is open over the page", () => {
     expect(aloud).toContain("Anna Dahl took over editing");
     fireEvent.change(field, { target: { value: "Mine." } });
     leave(notice);
-    await within(notice).findByText(/They are in History/);
+    await within(notice).findByText(/backed up in History/);
     expect(within(notice).getByRole("alert").textContent).toBe(aloud);
     await site.leaves();
-    await within(notice).findByText("Anna Dahl is no longer editing");
+    await within(notice).findByText("Anna Dahl finished editing");
     await act(() => new Promise((r) => setTimeout(r, 400)));
     expect([site.writes, field.value, field.readOnly]).toEqual([[], "Mine.", true]);
-    for (const name of ["Copy what isn't saved", "Discard these changes"]) expect(within(notice).getByRole("button", { name })).toBeTruthy();
+    for (const name of ["Copy unsaved changes", "Discard changes"]) expect(within(notice).getByRole("button", { name })).toBeTruthy();
     fireEvent.click(within(notice).getByRole("button", { name: "Take back" }));
     await waitFor(() => expect(site.entries[PAGE]!.fields["summary"]).toBe("Mine."));
     await waitFor(() => expect(field.readOnly).toBe(false));
@@ -658,14 +658,14 @@ describe("someone takes over while a field is open over the page", () => {
     fireEvent.change(summary, { target: { value: "Kept." } });
     await site.takeOver();
     leave(await screen.findByTestId("lease-taken"));
-    await screen.findByText(/not what is in Heading/);
+    await screen.findByText(/except Heading/);
   });
 
   it("keeps a picture's text, with the notice beside it", async () => {
     const site = new Shared();
     site.renewAfter = 0.1;
     const { surface } = await open(site, "hero");
-    const alt = await within(surface).findByRole<HTMLTextAreaElement>("textbox", { name: /picture|see/i });
+    const alt = await within(surface).findByRole<HTMLTextAreaElement>("textbox", { name: /image|screen readers/i });
     act(() => alt.focus());
     await waitFor(() => expect(site.leases[PICTURE]?.by).toBe(ingrid));
     await site.takeOver(PICTURE);
@@ -673,7 +673,7 @@ describe("someone takes over while a field is open over the page", () => {
     expect(alt.readOnly).toBe(false);
     fireEvent.change(alt, { target: { value: "A lake at dawn" } });
     leave(notice);
-    await within(notice).findByText(/They are in History/);
+    await within(notice).findByText(/backed up in History/);
     expect([alt.readOnly, alt.value]).toEqual([true, "A lake at dawn"]);
     expect(site.history).toMatchObject([{ entry: PICTURE, set: { alt: "A lake at dawn" } }]);
     expect(site.entries[PICTURE]!.fields["alt"]).toBe("A lake");
