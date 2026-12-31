@@ -1143,8 +1143,8 @@ An optional reference to an entry that isn't live is `null` on the site, so a pu
 - **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning. One whose end time
   has passed when the changeset publishes, or is scheduled to, does, with that time in the message.
 - **Only what this publish puts live is asked**, never what was live before.
-- **`pictureWithoutText`** has the same fields: a part that goes live shows an image without `alt`, and no text of its own
-  beside it. Only dry runs and validations say it.
+- **`pictureWithoutText`** has the same fields: a part going live shows an image without `alt` or a text of its own.
+  Only dry runs and validations give it.
 - When the caller withholds personal data and the field of the entry the warning is about holds it, the warning stays without its `target`.
 
 ### Publishing entries together
