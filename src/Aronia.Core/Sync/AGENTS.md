@@ -3,7 +3,11 @@
 - Environment sync (M10-B, `src/Aronia.Core/Sync`): `SyncApplier` applies pages as plans through `PlanExecutor`, after
   locking every entry the steps touch and before anything is written (blob rows for fall-through included; read blobs
   with `GetBlobAsync`, not the key-share-locking `GetBlobsAsync`, before those locks). Publishing a sync changeset is a
-  separate step at the start of a call (`FinishAsync`), so the publishing pipeline takes its locks first. Tests run two
+  separate step at the start of a call (`FinishAsync`), so the publishing pipeline takes its locks first.
+  `ApplyPageAsync` sets `ctx.MovesUnderCreatedParents` for its plan steps only: a sync page may move a page under a
+  parent the same changeset creates, which its own reviewer's move is still refused. `Steps` puts moves last so every
+  create and visibility change is recorded before a move runs; `Visibilities.AffectedAsync` reads a created parent's
+  visibility as the layer has it, or sync sees a false widening and asks to confirm. Tests run two
   hosts (`SyncTests`: the source with `listen: true`, the target configured with its URL and a `content:read` token);
   the source's feed trails its commits, so wait on `sync.changes` after the target's cursor before pulling.
   For an item whose entry is in the open changeset, the reviewer check (`pending_bases` against the changeset's

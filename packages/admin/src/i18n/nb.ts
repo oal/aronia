@@ -133,7 +133,7 @@ export const nb: Catalog = {
   "reason.visibilityLeftOut.text": "Færre kan lese innholdet i denne forespørselen enn utenfor den. Som utkast kunne endringene nådd de andre.",
   "reason.visibilityLeftOut.hint": "Endre synligheten utenfor forespørselen først, eller sett den tilbake i forespørselen.",
   "reason.draftedChildren": "Denne siden har undersider",
-  "reason.draftedChildren.text": "Sider opprettet i denne forespørselen ligger under denne siden. Fjerner du den, blir de stående uten foreldreside.",
+  "reason.draftedChildren.text": "Sider i denne forespørselen ligger under denne siden. Fjerner du den, blir de stående uten foreldreside.",
   "reason.draftedChildren.hint": "Fjern de sidene fra forespørselen først, eller flytt dem under en annen side.",
   "reason.treeCycle": "Siden kan ikke flyttes dit",
   "reason.breaksScheduled": "En planlagt forespørsel står i veien",

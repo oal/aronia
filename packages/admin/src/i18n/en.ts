@@ -137,7 +137,7 @@ export const en = {
   "reason.visibilityLeftOut.text": "Fewer people may read it in this request than outside it. Kept as a draft, its changes could reach the others.",
   "reason.visibilityLeftOut.hint": "Set its visibility outside the request first, or set it back in the request.",
   "reason.draftedChildren": "This page has child pages",
-  "reason.draftedChildren.text": "Pages created in this request are nested under this page. Removing it would leave them without a parent.",
+  "reason.draftedChildren.text": "Pages in this request are nested under this page. Removing it would leave them without a parent.",
   "reason.draftedChildren.hint": "Remove those pages from the request first, or move them under another page.",
   "reason.treeCycle": "The page can't move there",
   "reason.breaksScheduled": "A scheduled request stands in the way",

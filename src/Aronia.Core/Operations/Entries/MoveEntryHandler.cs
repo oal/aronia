@@ -536,10 +536,14 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
     }
 
     /// <summary>Where a changeset's moves and creates put pages (a move over a create), as its tree has them (<c>sites.tree</c>).</summary>
-    internal static async ValueTask<Dictionary<Guid, Guid?>> LayerParentsAsync(OperationContext ctx, Guid changeset, CancellationToken ct)
+    internal static async ValueTask<Dictionary<Guid, Guid?>> LayerParentsAsync(OperationContext ctx, Guid changeset, CancellationToken ct) =>
+        LayerParents(await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false));
+
+    /// <summary><see cref="LayerParentsAsync"/> from a changeset's changes already read.</summary>
+    internal static Dictionary<Guid, Guid?> LayerParents(IReadOnlyList<ChangeRow> changes)
     {
         var parents = new Dictionary<Guid, Guid?>();
-        foreach (var change in (await ctx.Content.GetChangesAsync(changeset, ct).ConfigureAwait(false))
+        foreach (var change in changes
             .Where(c => c.Kind is ChangeKinds.Move or ChangeKinds.Create && c.Payload.ContainsKey("parent"))
             .OrderBy(c => c.Kind == ChangeKinds.Move))
         {

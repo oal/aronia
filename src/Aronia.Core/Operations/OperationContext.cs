@@ -144,6 +144,13 @@ public sealed class OperationContext
     /// </summary>
     internal bool DepthCheckedByPublish { get; set; }
 
+    /// <summary>
+    /// Environment sync records its own moves: a page may move under a parent the same sync changeset created, which
+    /// publishing validates with everything else. Only sync's page steps set it, and it ends with them: a reviewer's
+    /// move into the same changeset is still refused. No input sets it.
+    /// </summary>
+    internal bool MovesUnderCreatedParents { get; set; }
+
     /// <summary>Whether a publish may carry a time already past (sync's carried time, which the worker takes down next).</summary>
     internal bool AllowsPastPublishUntil { get; set; }
 
