@@ -6,8 +6,8 @@ using Aronia.Cli.Output;
 namespace Aronia.Cli.Commands;
 
 /// <summary>
-/// <c>jobs</c>, <c>handlers</c>, <c>webhooks</c> and <c>env</c>: the platform's declared jobs, event handlers and webhooks (docs/spec/10-platform.md) and the
-/// database's environment identity (docs/spec/11-dx-testing.md#environment-sync), thin verbs over their operations.
+/// <c>jobs</c>, <c>handlers</c>, <c>webhooks</c>, <c>events</c> and <c>env</c>: the platform's declared jobs, event handlers, webhooks and event log
+/// (docs/spec/10-platform.md) and the database's environment identity (docs/spec/11-dx-testing.md#environment-sync), thin verbs over their operations.
 /// </summary>
 internal static class PlatformCommands
 {
@@ -16,7 +16,58 @@ internal static class PlatformCommands
         yield return Jobs(context, output);
         yield return Handlers(context, output);
         yield return Webhooks(context, output);
+        yield return Events(context, output);
         yield return Environment(context, output);
+    }
+
+    private static Command Events(CliContext context, Func<CliOutput> output)
+    {
+        var type = new Option<string?>("--type") { Description = "An event type, prefix.* or * (for example entry.published, entry.* or *).", HelpName = "type" };
+        var actor = new Option<string?>("--actor") { Description = "An actor's id, or me for the signed-in actor.", HelpName = "id" };
+        var client = new Option<string?>("--client") { Description = "The client the event came through, such as aronia-assistant.", HelpName = "name" };
+        var entry = new Option<string?>("--entry") { Description = "Only events naming this entry.", HelpName = "id" };
+        var changeset = new Option<string?>("--changeset", "-c") { Description = "Only events naming this changeset.", HelpName = "id" };
+        var since = new Option<string?>("--since") { Description = "Only events at this time or later (ISO 8601, such as 2026-01-01T00:00:00Z).", HelpName = "time" };
+        var limit = new Option<int?>("--limit") { Description = "How many per page (1 to 100, default 20).", HelpName = "n" };
+        var cursor = new Option<string?>("--cursor") { Description = "The next page: the next of the page before.", HelpName = "cursor" };
+        var command = new Command("events", "The event log, newest first, a page at a time (events.list): what happened on the host, who did it, when and its payload. Filter by type, actor, client, entry, changeset or since a time.")
+        {
+            type, actor, client, entry, changeset, since, limit, cursor,
+        };
+        Verb.Connected(command, context, output, async (parse, connection, ct) =>
+        {
+            var input = new JsonObject();
+            ContentCommands.Put(input, "type", parse.GetValue(type));
+            ContentCommands.Put(input, "actor", parse.GetValue(actor));
+            ContentCommands.Put(input, "client", parse.GetValue(client));
+            ContentCommands.Put(input, "entry", parse.GetValue(entry));
+            ContentCommands.Put(input, "changeset", parse.GetValue(changeset));
+            ContentCommands.Put(input, "since", parse.GetValue(since));
+            if (parse.GetValue(limit) is { } n)
+            {
+                input["limit"] = n;
+            }
+            ContentCommands.Put(input, "cursor", parse.GetValue(cursor));
+            var data = (await Exec.RunAsync(connection, "events.list", input, new ExecOptions(), ct).ConfigureAwait(false)).Data;
+            var text = new StringBuilder();
+            foreach (var item in data?["items"]?.AsArray() ?? [])
+            {
+                text.Append($"{item!["at"]}  {item["type"]}  {ActorLabel(item["actor"])}  entry={item["entry"] ?? "-"}  changeset={item["changeset"] ?? "-"}\n");
+            }
+            if (data?["next"] is JsonValue next)
+            {
+                text.Append($"(more: --cursor {next})\n");
+            }
+            return Exec.Print(output(), data, text: text.Length == 0 ? "No events." : text.ToString().TrimEnd());
+        });
+        return command;
+    }
+
+    /// <summary>An event's actor for text output: its display name (or id), and the client in brackets when there is one.</summary>
+    private static string ActorLabel(JsonNode? actor)
+    {
+        var name = (string?)actor?["name"] ?? (string?)actor?["id"] ?? "";
+        return (string?)actor?["client"] is { Length: > 0 } client ? $"{name} ({client})" : name;
     }
 
     private static Command Environment(CliContext context, Func<CliOutput> output)
@@ -259,7 +310,7 @@ internal static class PlatformCommands
         });
         var (create, update) = WebhookWrites(context, output);
 
-        var events = new Command("events", "The event types a webhook can get: each one's label, retention and the document its deliveries carry with --include document (events.types).");
+        var events = new Command("events", $"The event types a webhook can get: each one's label, retention and the document its deliveries carry with --include document (events.types). The event log is `{Invocation.Prefix} events`.");
         Verb.Connected(events, context, output, async (parse, connection, ct) =>
         {
             var data = (await Exec.RunAsync(connection, "events.types", [], new ExecOptions(), ct).ConfigureAwait(false)).Data;
@@ -290,7 +341,7 @@ internal static class PlatformCommands
             var target = new Argument<string>(creating ? "name" : "id") { Description = creating ? "The webhook's name." : "The webhook's id (aronia webhooks ls)." };
             var url = new Option<string>("--url") { Description = "Where deliveries are posted (https outside development).", HelpName = "url", Required = creating };
             var kind = new Option<string>("--kind") { Description = "events (the default) or revalidate (the cache tags of each publish).", HelpName = "kind" };
-            var eventTypes = Many("--event", "An event type it gets: entry.published, entry.* or *; aronia webhooks events lists them", "type");
+            var eventTypes = Many("--event", $"An event type it gets: entry.published, entry.* or *; `{Invocation.Prefix} webhooks events` lists them", "type");
             var sites = Many("--site", "Only events about this site", "site");
             var types = Many("--type", "Only events about entries of this content type", "type");
             var locales = Many("--locale", "Only events in this locale", "locale");

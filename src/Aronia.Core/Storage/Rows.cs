@@ -760,6 +760,38 @@ public sealed record EntrySearchRow(Guid EntryId, string? SiteId, string Locale,
 /// <summary>An event in the log, with its position.</summary>
 public sealed record EntryEventRow(long Position, Guid Id, string Type, Guid? ChangesetId, ActorRef Actor, System.Text.Json.Nodes.JsonObject Payload, DateTimeOffset At);
 
+/// <summary>What <c>events.list</c> asks the event log for: each filter is left out when null.</summary>
+public sealed record EventListFilter
+{
+    /// <summary>One exact event type.</summary>
+    public string? Type { get; init; }
+
+    /// <summary>The prefix of a <c>prefix.*</c> type filter, up to and including its dot (<c>entry.</c>).</summary>
+    public string? TypePrefix { get; init; }
+
+    /// <summary>One actor's id, already resolved from <c>me</c>.</summary>
+    public string? ActorId { get; init; }
+
+    public string? Client { get; init; }
+
+    public Guid? Entry { get; init; }
+
+    public Guid? Changeset { get; init; }
+
+    /// <summary>Only events at this time or later.</summary>
+    public DateTimeOffset? Since { get; init; }
+
+    /// <summary>
+    /// What a reader limited to some sites may see (docs/spec/09-security.md#audit): events of changesets they see and of
+    /// entries of sites they read (or of no site). Null for a reader who sees every site.
+    /// </summary>
+    public ChangesetAudience? Audience { get; init; }
+}
+
+/// <summary>An event in the log for <c>events.list</c>, with its position, retention and the entry it names.</summary>
+public sealed record EventListRow(long Position, Guid Id, string Type, Aronia.Events.EventRetention Retention, Guid? EntryId, Guid? ChangesetId, ActorRef Actor,
+    System.Text.Json.Nodes.JsonObject Payload, DateTimeOffset At);
+
 /// <summary>A structural change in a changeset: create, move, unpublish, delete or restore. <see cref="Locale"/> is null for the whole entry.</summary>
 public sealed record ChangeRow(Guid ChangesetId, Guid EntryId, string? Locale, string Kind, JsonObject Payload, DateTimeOffset CreatedAt, ActorRef CreatedBy);
 

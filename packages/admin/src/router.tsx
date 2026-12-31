@@ -10,6 +10,7 @@ import { useI18n } from "./i18n/i18n.js";
 import { lazyPage } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
+import { readEventFilters, type EventFilters } from "./pages/system/eventFilters.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, focusHeadingIn, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
 import { readListSearch, type ListSearch } from "./pages/content/EntryList.js";
@@ -342,6 +343,7 @@ const JobsPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ 
 const JobPage = lazyPage(() => import("./pages/system/Jobs.js").then((m) => ({ default: m.JobPage })));
 const HandlersPage = lazyPage(() => import("./pages/system/Handlers.js").then((m) => ({ default: m.HandlersPage })));
 const SiteSettings = lazyPage(() => import("./pages/SiteSettings.js").then((m) => ({ default: m.SiteSettings })));
+const EventsLogPage = lazyPage(() => import("./pages/system/Events.js").then((m) => ({ default: m.EventsPage })));
 
 const system = createRoute({
   getParentRoute: () => root,
@@ -402,6 +404,20 @@ const job = createRoute({
 
 const handlers = createRoute({ getParentRoute: () => system, path: "/handlers", component: () => <Suspense fallback={<EditorLoading />}><HandlersPage /></Suspense> });
 
+const events = createRoute({
+  getParentRoute: () => system,
+  path: "/events",
+  validateSearch: (search: Record<string, unknown>): EventFilters => readEventFilters(search),
+  component: function EventsRoute() {
+    const filters = events.useSearch();
+    return (
+      <Suspense fallback={<EditorLoading />}>
+        <EventsLogPage filters={filters} />
+      </Suspense>
+    );
+  },
+});
+
 /** The sites as the host has them, for everybody: it asks for no permission. */
 const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: () => <Suspense fallback={<EditorLoading />}><SiteSettings /></Suspense> });
 
@@ -430,7 +446,7 @@ const siteSettings = createRoute({
   },
 });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, systemSites]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

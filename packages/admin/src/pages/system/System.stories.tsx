@@ -1,20 +1,24 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { systemHost } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
+import { EventsPage } from "./Events.js";
 import { HandlersPage } from "./Handlers.js";
 import { JsonText, NoTabAccess, SystemSection } from "./System.js";
 import { WebhooksPage } from "./Webhooks.js";
 
-function Page({ tab = "webhooks" }: { tab?: "webhooks" | "handlers" }) {
+function Page({ tab = "webhooks" }: { tab?: "webhooks" | "handlers" | "events" }) {
   return (
-    <StoryRouter path={`/system/${tab}`} outlet={tab === "webhooks" ? <WebhooksPage /> : <HandlersPage />}>
+    <StoryRouter
+      path={`/system/${tab}`}
+      outlet={tab === "webhooks" ? <WebhooksPage /> : tab === "handlers" ? <HandlersPage /> : <EventsPage filters={{}} />}
+    >
       <SystemSection />
     </StoryRouter>
   );
 }
 
 /**
- * System (for whoever holds webhooks.manage, jobs.run or handlers.manage): a tab for each one held, and Sites. Every rule is the core's; the pages show what it answers.
+ * System (for whoever holds webhooks.manage, jobs.run, handlers.manage or audit.read): a tab for each one held, and Sites. Every rule is the core's; the pages show what it answers.
  */
 const meta = {
   title: "System/System",
@@ -25,13 +29,16 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** An administrator: Webhooks, Jobs and Event handlers. */
+/** An administrator: Webhooks, Jobs, Event handlers and Events. */
 export const Default: Story = {};
 
 /** Someone who may only manage event handlers: that tab alone. */
 export const HandlersOnly: Story = { args: { tab: "handlers" }, parameters: { fakeHost: systemHost({ permissions: ["handlers.manage"] }) } };
 
-/** Someone with none of the three (an address typed by hand). */
+/** Someone who may only read the event log: that tab alone. */
+export const EventsOnly: Story = { args: { tab: "events" }, parameters: { fakeHost: systemHost({ permissions: ["audit.read"] }) } };
+
+/** Someone with none of them (an address typed by hand). */
 export const NoAccess: Story = { parameters: { fakeHost: systemHost({ permissions: [] }) } };
 
 /** On a phone. */

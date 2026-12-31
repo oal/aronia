@@ -153,8 +153,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   request's actor, or `Actor.ForCode` for code it runs as. Passing `Actor.System` makes a handler that listens to what
   it emits feed itself.
 - **Read surfaces built on the log:**
-  - entry history (`GET /entries/{id}/events`);
-  - audit (`GET /events`);
+  - entry history (`GET /entries/{id}/events`, `entries.events`);
+  - audit (`GET /events`, `events.list`: newest first, a page at a time, filtered by type, actor, client, entry, changeset or since a time; site-limited visibility in [09](09-security.md#audit)); `GET /events/types` (`events.types`) describes the types;
   - the change feed (`GET /feed`, published changes only, filtered per site);
   - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
     transaction order from a cursor the target keeps).
@@ -304,8 +304,13 @@ Decided in M18's design, built in M18-B (as-built notes and deviations after the
   `form.submitted` and `*` includes it. A stored webhook can name a type whose module is no longer installed: it stays
   as it is and the admin shows the type's name. A host without the module still dispatches events of that type from the
   log to matching webhooks, so a rolling deploy loses none.
-- **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
-  (en and nb), for the admin's webhook form and the CLI, including module types.
+- **`events.types`** (a read operation, the `admin` scope) lists every event type with its document source, retention
+  class and a label (en and nb), for the admin's webhook form and the CLI, including module types. Its names, labels
+  and retention classes are documentation, so no further permission is asked.
+- **`events.list`** (a read operation, `audit.read` and the `admin` scope) reads the event log newest first: filters
+  (`type` an exact name, `prefix.*` or `*`; `actor` an id or `me`; `client`; `entry`; `changeset`; `since`), `limit`
+  1 to 100 (default 20) and a `cursor`; each item carries id, type, retention, entry and changeset ids, the actor with
+  its display name, time and payload.
 
 As built (M18-B):
 
@@ -315,8 +320,8 @@ As built (M18-B):
   without one, and `WebhookDocumentTests` checks it). Module types have no document and are not entry events yet; saving
   a webhook with `include: document` on a pattern matching one is refused `badInput` for the same reason as any event
   that isn't an entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
-  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them all,
-  and `aronia webhooks events` prints them.
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, the `admin` scope) returns them all,
+  and `aronia webhooks events` prints them; `aronia events` reads the log.
 - **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
   drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
   it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an

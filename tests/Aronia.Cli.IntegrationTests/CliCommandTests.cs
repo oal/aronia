@@ -976,6 +976,56 @@ public sealed class CliCommandTests
         Assert.DoesNotContain("secret-value", malformed.Out + malformed.Error, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Events_lists_the_log_with_filters_and_pages_with_its_cursor()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var created = (await cli.RunAsync("create", "landingPage", "slug=events-cmd", "heading=Events command", "--site", "main", "--shared")).Ok();
+        var entry = (string)created.Data!["entry"]!["id"]!;
+        (await cli.RunAsync("publish", entry, "--confirm", await ConfirmTokenAsync(cli, "publish", entry))).Ok();
+
+        var listed = (await cli.RunAsync("events", "--type", "entry.*", "--limit", "100")).Ok();
+        var items = listed.Data!["items"]!.AsArray();
+        Assert.Contains(items, e => (string?)e!["type"] == "entry.created" && (string?)e!["entry"] == entry && (string?)e!["retention"] == "audit");
+        Assert.All(items, e => Assert.StartsWith("entry.", (string)e!["type"]!, StringComparison.Ordinal));
+        var createdEvent = items.Single(e => (string?)e!["type"] == "entry.created" && (string?)e!["entry"] == entry)!;
+        Assert.Equal(("Local developer", "aronia-cli"), ((string?)createdEvent["actor"]!["name"], (string?)createdEvent["actor"]!["client"]));
+
+        // Filters combine; 'me' is the signed-in actor.
+        var byEntry = (await cli.RunAsync("events", "--entry", entry, "--limit", "100")).Ok();
+        Assert.All(byEntry.Data!["items"]!.AsArray(), e => Assert.Equal(entry, (string?)e!["entry"]));
+        var mine = (await cli.RunAsync("events", "--actor", "me", "--type", "entry.published", "--limit", "100")).Ok();
+        Assert.Contains(mine.Data!["items"]!.AsArray(), e => (string?)e!["entry"] == entry);
+        var byClient = (await cli.RunAsync("events", "--client", "aronia-cli", "--type", "entry.created", "--limit", "100")).Ok();
+        Assert.Contains(byClient.Data!["items"]!.AsArray(), e => (string?)e!["entry"] == entry);
+
+        // A page at a time, and the text output names the actor with its client and prints the cursor.
+        var first = (await cli.RunAsync("events", "--entry", entry, "--limit", "1")).Ok();
+        Assert.Single(first.Data!["items"]!.AsArray());
+        var next = (string?)first.Data!["next"];
+        Assert.NotNull(next);
+        var second = (await cli.RunAsync("events", "--entry", entry, "--limit", "1", "--cursor", next!)).Ok();
+        Assert.Single(second.Data!["items"]!.AsArray());
+        Assert.NotEqual((string?)first.Data!["items"]![0]!["id"], (string?)second.Data!["items"]![0]!["id"]);
+        var text = (await cli.RunAsync("events", "--entry", entry, "--type", "entry.*", "--limit", "1", "--text")).Ok().Out;
+        Assert.Contains("Local developer (aronia-cli)", text, StringComparison.Ordinal);
+        Assert.Contains($"entry={entry}", text, StringComparison.Ordinal);
+        Assert.Contains("changeset=-", text, StringComparison.Ordinal);
+        Assert.Contains("(more: --cursor ", text, StringComparison.Ordinal);
+
+        // A changeset's own event names the changeset instead of an entry.
+        var changeset = (string)(await cli.RunAsync("cs", "new", "Event log")).Ok().Data!["id"]!;
+        var changesetText = (await cli.RunAsync("events", "--type", "changeset.created", "--changeset", changeset, "--text")).Ok().Out;
+        Assert.Contains("entry=-", changesetText, StringComparison.Ordinal);
+        Assert.Contains($"changeset={changeset}", changesetText, StringComparison.Ordinal);
+
+        var badCursor = await cli.RunAsync("events", "--cursor", "x");
+        Assert.Equal(1, badCursor.Exit);
+        Assert.Equal("badCursor", (string?)badCursor.Problem["reason"]);
+    }
+
     private static async Task<string?> StoredHeaderAsync(AroniaTestHost host, string id, string name)
     {
         await using var database = await TestDb.OpenAsync(host);

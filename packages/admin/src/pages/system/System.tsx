@@ -1,4 +1,4 @@
-// The System section (docs/spec/13-admin.md#system): webhooks, jobs and event handlers, a page for each permission held,
+// The System section (docs/spec/13-admin.md#system): webhooks, jobs, event handlers and the event log, a page for each permission held,
 // and the sites as the host's configuration has them. Every rule is the core's: forms are checked by dry runs, refusals
 // show as they come, and a destructive job's step-up is asked for by the core.
 import { Navigate, Outlet } from "@tanstack/react-router";
@@ -16,6 +16,7 @@ const PAGES: { readonly [page in SystemPage]: { to: PagePath; label: PlainKey } 
   webhooks: { to: "/system/webhooks", label: "system.tab.webhooks" },
   jobs: { to: "/system/jobs", label: "system.tab.jobs" },
   handlers: { to: "/system/handlers", label: "system.tab.handlers" },
+  events: { to: "/system/events", label: "system.tab.events" },
   sites: { to: "/system/sites", label: "system.tab.sites" },
 };
 

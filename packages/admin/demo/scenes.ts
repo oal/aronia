@@ -634,7 +634,7 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
 
 /**
  * One host over every fixture: each call goes to the host that owns its path; access is all of theirs. The scenes'
- * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, deciding a changeset) and
+ * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, events, deciding a changeset) and
  * are gone on the next load: every section answers from memory, as a real admin would.
  */
 export function libraryWorld(): Handler {
@@ -1027,7 +1027,7 @@ export function libraryWorld(): Handler {
     if (path.startsWith("/users") || path.startsWith("/roles")) return peopleState(call);
     if (path.startsWith("/passkeys") || path.startsWith("/connections")) return settingsStateHost(call);
     if (path.startsWith("/statistics/")) return statistics(call);
-    if (/^\/(webhooks|jobs|handlers|events\/types)/.test(path)) return system(call);
+    if (/^\/(webhooks|jobs|handlers|events)(\/|$)/.test(path)) return system(call);
     if (path.startsWith("/redirects")) return redirectStore.handler(call);
     if (path === "/entries" && call.method === "POST") {
       const made = createEntry(call);

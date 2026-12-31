@@ -22,6 +22,7 @@ export type PagePath =
   | "/system/webhooks"
   | "/system/jobs"
   | "/system/handlers"
+  | "/system/events"
   | "/system/sites";
 
 /** A step of the bar's address: a page to go back to, or (the last) the page itself. */

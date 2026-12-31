@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Postgres;
 using Aronia.Content;
+using Aronia.Events;
 using Aronia.Identity;
 using Aronia.Operations;
 using Aronia.Operations.Access;
@@ -751,5 +752,100 @@ public sealed class ChangesetSiteTests
         var refused = await Assert.ThrowsAsync<ProblemException>(() => AsAsync(host, main, new ApplyPlan { Plan = Plan() }));
         Assert.Equal("not_found", refused.Problem.Code.WireName());
         Assert.Equal("changeset", refused.Problem.Reason);
+    }
+
+    [Fact]
+    public async Task An_audit_reader_limited_to_a_site_sees_no_event_of_an_entry_or_changeset_of_another_site()
+    {
+        const string SiteAuditor = "site-auditor@example.com";
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            // A platform permission (audit.read) needs a grant without limits; the content grant is limited to main.
+            ["Aronia:Access:Roles:auditReader:0"] = "audit.read",
+            ["Aronia:Access:Grants:siteAuditorAudit:User"] = SiteAuditor,
+            ["Aronia:Access:Grants:siteAuditorAudit:Roles:0"] = "auditReader",
+            ["Aronia:Access:Grants:siteAuditorContent:User"] = SiteAuditor,
+            ["Aronia:Access:Grants:siteAuditorContent:Roles:0"] = "viewer",
+            ["Aronia:Access:Grants:siteAuditorContent:Site"] = "main",
+        });
+        var (content, sets) = await SeedAsync(host);
+        var auditor = await ActorAsync(host, SiteAuditor);
+
+        // Pages are full until the last, and no event names an entry or changeset the reader can't see.
+        var all = new List<EventView>();
+        string? cursor = null;
+        do
+        {
+            var page = await AsAsync(host, auditor, new ListEvents { Limit = 2, Cursor = cursor });
+            Assert.True(page.Next is null || page.Items.Count == 2);
+            all.AddRange(page.Items);
+            cursor = page.Next;
+        }
+        while (cursor is not null);
+        Assert.NotEmpty(all);
+        Assert.DoesNotContain(all, e => e.Entry == content.DocsPage);
+        Assert.DoesNotContain(all, e => e.Changeset == sets.InDocs || e.Changeset == sets.AbandonedDocs || e.Changeset == sets.PublishedDocs);
+        Assert.Contains(all, e => e.Entry == content.MainPage);
+        Assert.Contains(all, e => e.Entry == content.Author);
+        Assert.Contains(all, e => e.Changeset == sets.InMain);
+        Assert.Contains(all, e => e.Changeset == sets.InBoth);
+        Assert.Contains(all, e => e.Changeset == sets.OfShared);
+        Assert.Contains(all, e => e.Changeset == sets.Empty);
+
+        // A hidden id gives an empty page, never a 404; a visible one has events.
+        var hidden = await AsAsync(host, auditor, new ListEvents { Entry = content.DocsPage });
+        Assert.Empty(hidden.Items);
+        Assert.Null(hidden.Next);
+        var hiddenChangeset = await AsAsync(host, auditor, new ListEvents { Changeset = sets.InDocs });
+        Assert.Empty(hiddenChangeset.Items);
+        Assert.Null(hiddenChangeset.Next);
+        Assert.NotEmpty((await AsAsync(host, auditor, new ListEvents { Entry = content.MainPage, Limit = 100 })).Items);
+
+        // Publishing a changeset that holds entries of both sites: its event is visible, but the docs entry is
+        // reduced to its id and type in the payload (docs/spec/09-security.md#audit).
+        var mixed = (await host.ExecuteAsync(new CreateChangeset { Title = "Mixed publish" })).Id;
+        await EditAsync(host, mixed, content.MainPage, "Mixed main");
+        await EditAsync(host, mixed, content.DocsPage, "Mixed docs");
+        await host.ExecuteAsync(new PublishChangeset { Changeset = mixed });
+        var published = Assert.Single((await AsAsync(host, auditor, new ListEvents { Changeset = mixed, Type = "changeset.published", Limit = 100 })).Items);
+        var entries = published.Payload["entries"]!.AsArray();
+        var mainEntry = entries.Single(item => (string?)item!["entry"] == content.MainPage.ToString())!.AsObject();
+        var docsEntry = entries.Single(item => (string?)item!["entry"] == content.DocsPage.ToString())!.AsObject();
+        Assert.NotNull(mainEntry["published"]);
+        Assert.NotNull(mainEntry["lifecycle"]);
+        Assert.Equal(["entry", "type"], docsEntry.Select(p => p.Key).Order(StringComparer.Ordinal));
+        Assert.Equal("landingPage", (string?)docsEntry["type"]);
+        Assert.Null(docsEntry["published"]);
+        Assert.Null(docsEntry["locales"]);
+
+        // An older changeset.failed event: its detail goes for everyone, and a limited reader loses the places of
+        // entries they can't read (and of entries no longer there).
+        var missing = Guid.CreateVersion7();
+        var failedPayload = new JsonObject
+        {
+            ["title"] = "Mixed failed",
+            ["code"] = "validation",
+            ["reason"] = "fieldInvalid",
+            ["detail"] = "The value kari@example.com is already taken",
+            ["places"] = new JsonArray(
+                new JsonObject { ["pointer"] = "/fields/email", ["code"] = "notUnique", ["entry"] = content.MainPage.ToString(), ["locale"] = "en" },
+                new JsonObject { ["pointer"] = "/fields/email", ["code"] = "notUnique", ["entry"] = content.DocsPage.ToString(), ["locale"] = "en" },
+                new JsonObject { ["pointer"] = "/fields/email", ["code"] = "notUnique", ["entry"] = missing.ToString(), ["locale"] = "en" },
+                new JsonObject { ["pointer"] = "/", ["code"] = "invalid", ["entry"] = null, ["locale"] = null }),
+        };
+        await Database.ExecuteAsync(host, """
+            INSERT INTO aronia.events (id, type, retention, entry_id, changeset_id, actor, payload, at)
+            VALUES ($1, 'changeset.failed', 'audit', NULL, $2, '{"kind":"user","id":"someone","client":null}', $3::jsonb, $4)
+            """, Guid.CreateVersion7(), mixed, failedPayload.ToJsonString(), host.Clock.GetUtcNow());
+        var limitedFailed = Assert.Single((await AsAsync(host, auditor, new ListEvents { Changeset = mixed, Type = "changeset.failed", Limit = 100 })).Items);
+        Assert.False(limitedFailed.Payload.ContainsKey("detail"));
+        var limitedPlaces = limitedFailed.Payload["places"]!.AsArray();
+        Assert.Equal(2, limitedPlaces.Count);
+        Assert.Contains(limitedPlaces, p => (string?)p!["entry"] == content.MainPage.ToString());
+        Assert.Contains(limitedPlaces, p => p!["entry"] is null);
+        Assert.DoesNotContain(limitedPlaces, p => (string?)p!["entry"] == content.DocsPage.ToString() || (string?)p!["entry"] == missing.ToString());
+        var wholeFailed = Assert.Single((await host.ExecuteAsync(new ListEvents { Changeset = mixed, Type = "changeset.failed", Limit = 100 })).Items);
+        Assert.False(wholeFailed.Payload.ContainsKey("detail"));
+        Assert.Equal(4, wholeFailed.Payload["places"]!.AsArray().Count);
     }
 }

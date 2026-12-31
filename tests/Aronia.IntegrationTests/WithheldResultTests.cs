@@ -314,6 +314,7 @@ public sealed class WithheldResultTests
     {
         ["SyncChanges"] = "scrubbed where it is read",
         ["EntryEventList"] = "events carry keys and ids, never field values",
+        ["EventList"] = "events carry keys and ids, never field values",
         ["EnvironmentView"] = "the host's own state",
         ["SystemStatus"] = "the host's own state",
         ["PasskeyCreationOptions"] = "the browser's passkey options",

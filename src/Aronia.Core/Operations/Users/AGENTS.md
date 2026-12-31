@@ -10,7 +10,7 @@
   login or a trusted email, never by a bare subject; keep it that way (M8-A2). Built-in users are on by default, so an
   authorization goes to `/oauth/signin` first: a scripted
   browser follows the provider's `data-provider` link there (the test browsers and `scripts/mcp-claude.mjs` do). Read
-  events in tests from `aronia.events` (there is no `GET /events` yet). Tokens made
+  events in tests from `aronia.events`, or through `events.list`. Tokens made
   with them carry their connection (`details.authorization`) and are revoked with it. Whether a connection is the
   CLI's (first-party) is decided at authorize time and stored on it; never derive it from a token request. Outside
   development `Aronia:Identity:Issuer` is required.

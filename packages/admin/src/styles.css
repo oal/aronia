@@ -631,6 +631,14 @@ html:has(.bar) {
   font-size: var(--text-lg);
   overflow-wrap: anywhere;
 }
+.panel-filters {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+.panel-filters > .field {
+  width: 100%;
+}
 .list-panel .field {
   margin-block: 0;
 }
@@ -2438,6 +2446,18 @@ a.row-title:hover {
   align-items: flex-end;
   gap: var(--space-3) var(--space-4);
   margin-bottom: var(--space-5);
+}
+.event-id-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+}
+@media (max-width: 760px) {
+  .event-id-link {
+    min-height: 44px;
+  }
 }
 .filters-clear {
   margin-bottom: 4px;
@@ -10650,7 +10670,7 @@ table.list tbody tr:hover th {
   overflow-wrap: anywhere;
 }
 
-/* ---------- System (webhooks, jobs, event handlers) ---------- */
+/* ---------- System (webhooks, jobs, event handlers, event log) ---------- */
 .system-table .cell-url,
 .facts .cell-url {
   overflow-wrap: anywhere;

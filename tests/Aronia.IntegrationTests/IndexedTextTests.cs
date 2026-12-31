@@ -2,7 +2,10 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Events;
 using Aronia.Hosting;
+using Aronia.Operations;
+using Aronia.Operations.Entries;
 using Aronia.Testing;
 using Aronia.TestModel;
 using Aronia.TestStorage;
@@ -441,6 +444,35 @@ public sealed class IndexedTextTests
         Refused(await PublishAsync(host, author), "handle", 4000);
         (await Cs.PatchAsync(host, author, null, new JsonObject { ["handle"] = Text(2048) })).Expect(HttpStatusCode.OK);
         (await PublishAsync(host, author)).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_very_long_client_name_can_still_write_and_its_event_is_listed()
+    {
+        EditedModel.Use(_ => { });
+        await using var host = await EditedModel.StartAsync();
+        var longClient = "client-" + Text(4000);
+        var created = await host.Executor.ExecuteAsync(new CreateEntry
+        {
+            Type = "landingPage",
+            Site = "main",
+            Fields = new JsonObject { ["slug"] = "long-client", ["heading"] = "Long client", ["publishedOn"] = "2027-03-01" },
+        }, new ExecutionOptions(host.Actor with { Client = longClient }), TestContext.Current.CancellationToken);
+        Assert.NotEqual(Guid.Empty, created.Entry.Id);
+        var events = await host.Executor.ExecuteAsync(new ListEvents { Limit = 100 }, new ExecutionOptions(host.Actor), TestContext.Current.CancellationToken);
+        Assert.Contains(events.Items, e => e.Type == "entry.created" && e.Actor.Client == longClient);
+
+        // A client filter longer than the index's 200-character prefix still matches exactly.
+        var shortClient = "client-" + Text(900);
+        await host.Executor.ExecuteAsync(new CreateEntry
+        {
+            Type = "landingPage",
+            Site = "main",
+            Fields = new JsonObject { ["slug"] = "longer-client", ["heading"] = "Longer client", ["publishedOn"] = "2027-03-01" },
+        }, new ExecutionOptions(host.Actor with { Client = shortClient }), TestContext.Current.CancellationToken);
+        var filtered = await host.Executor.ExecuteAsync(new ListEvents { Client = shortClient }, new ExecutionOptions(host.Actor), TestContext.Current.CancellationToken);
+        Assert.All(filtered.Items, e => Assert.Equal(shortClient, e.Actor.Client));
+        Assert.Contains(filtered.Items, e => e.Type == "entry.created");
     }
 
     private static Task<long> CountIndexAsync(AroniaTestHost host) => Database.ScalarAsync(host, TestDb.Either(
