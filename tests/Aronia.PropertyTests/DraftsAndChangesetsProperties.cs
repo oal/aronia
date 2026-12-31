@@ -197,7 +197,7 @@ public sealed class AssistantWriterProperties
     }
 
     /// <summary>
-    /// The program CsCheck found for seed 2FDNCPcvDrHb: an end time set on a language that isn't live is still kept
+    /// A reduced version of the program CsCheck found for seed 2FDNCPcvDrHb: an end time set on a language that isn't live is still kept
     /// for the entry's next publish of it, so publishing the changeset validates the entry's other live language too.
     /// </summary>
     [Fact]
