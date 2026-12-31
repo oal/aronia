@@ -692,4 +692,204 @@ public sealed class PlanCheckParityTests
             }
         }
     }
+
+    private static string? EmptyStricterCase(JsonObject plan, JsonObject problem)
+    {
+        if ((string?)problem["code"] != "not_found" || (string?)problem["reason"] != "entry")
+        {
+            return null;
+        }
+        if (problem["step"] is not JsonValue stepValue || !stepValue.TryGetValue<int>(out var index))
+        {
+            return null;
+        }
+        if (plan["steps"] is not JsonArray steps || index < 0 || index >= steps.Count || steps[index] is not JsonObject step)
+        {
+            return null;
+        }
+        var path = (string?)problem["path"] ?? "";
+        if (path == $"/steps/{index}/set" && step["set"] is not null
+            && (step["fields"] is null || step["fields"] is JsonObject { Count: 0 }))
+        {
+            return "set without fields on an unknown target";
+        }
+        if (path == $"/steps/{index}/parent" && step["create"] is not null && EntryIdOfStep(plan, index) is { } id)
+        {
+            for (var i = 0; i < index; i++)
+            {
+                if (steps[i] is JsonObject earlier && earlier["create"] is not null && EntryIdOfStep(plan, i) == id)
+                {
+                    return "parent of a repeated create";
+                }
+            }
+        }
+        return null;
+    }
+
+    private static async Task<(bool Ok, string? Why)> CompareEmptyAsync(AroniaTestHost host, JsonObject plan)
+    {
+        var check = await host.Authoring.PostJson("plans/check", new JsonObject { ["plan"] = plan.DeepClone(), ["empty"] = true });
+        var apply = await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan.DeepClone() });
+        if (check.Status != HttpStatusCode.OK)
+        {
+            return (false, $"check HTTP {(int)check.Status}: {check.Body?.ToJsonString()}");
+        }
+        if ((int)apply.Status >= 500)
+        {
+            return (false, $"apply 500: {apply.Body?.ToJsonString()}");
+        }
+        var valid = (bool)check.Json["valid"]!;
+        var applyOk = apply.Status is HttpStatusCode.OK or HttpStatusCode.Created;
+        var problems = check.Json["problems"]!.AsArray();
+        if (valid == applyOk)
+        {
+            return (true, null);
+        }
+        if (!valid && applyOk)
+        {
+            var allowed = problems.OfType<JsonObject>().Select(p => EmptyStricterCase(plan, p)).ToList();
+            return allowed.All(a => a is not null)
+                ? (true, $"allowed by {string.Join(", ", allowed.Distinct())}")
+                : (false, $"check refused what apply accepted, beyond the two stricter cases: {problems.ToJsonString()}");
+        }
+        return (false, $"check valid, apply {apply.Status}: {apply.Body?.ToJsonString()}");
+    }
+
+    [Fact]
+    public async Task Empty_checks_agree_with_apply_on_a_fresh_host_except_the_two_stricter_cases()
+    {
+        var seed = Seed;
+        var count = Plans;
+        await using var host = await Hosts.StartAsync();
+
+        var fixedPlans = new[]
+        {
+            Plan([new JsonObject { ["set"] = new JsonObject { ["$key"] = "a" } }], false),
+            Plan([Create("author", "a"), new JsonObject
+            {
+                ["create"] = "author", ["key"] = "a", ["parent"] = new JsonObject { ["$key"] = "missing" },
+                ["fields"] = new JsonObject { ["name"] = "Again" },
+            }], false),
+        };
+        foreach (var plan in fixedPlans)
+        {
+            var fixedResult = await CompareEmptyAsync(host, plan);
+            if (!fixedResult.Ok)
+            {
+                Assert.Fail($"seed {seed}, fixed coverage: {fixedResult.Why}\n{plan.ToJsonString()}");
+            }
+        }
+
+        var random = new Random(seed + 1039);
+        T Pick<T>(params T[] values) => values[random.Next(values.Length)];
+        bool Chance(double p) => random.NextDouble() < p;
+        string[] createdKeys = ["a", "b", "c"];
+        string[] targetKeys = ["root", "author-pub", "a", "b", "c", "missing"];
+        JsonObject CreateStep(string type, string key)
+        {
+            var step = Create(type, key);
+            if (step.ContainsKey("parent"))
+            {
+                if (Chance(.15))
+                {
+                    step["parent"] = new JsonObject { ["$key"] = "missing" };
+                }
+                else if (Chance(.1))
+                {
+                    step["parent"] = new JsonObject { ["path"] = "/nowhere" };
+                }
+            }
+            if (Chance(.15))
+            {
+                step["fields"]!["nope"] = 1;
+            }
+            else if (Chance(.1))
+            {
+                step["fields"]!["name"] = 3;
+            }
+            if (Chance(.3))
+            {
+                step["mode"] = Pick("create", "update", "upsert", "zap");
+            }
+            return step;
+        }
+        JsonNode TargetFor(string key) => random.Next(5) switch
+        {
+            0 => JsonValue.Create(Id(key)),
+            1 => new JsonObject { ["id"] = Id(key) },
+            _ => new JsonObject { ["$key"] = key },
+        };
+
+        for (var n = 0; n < count; n++)
+        {
+            var steps = new List<JsonObject> { Create("landingPage", "root"), Create("author", "author-pub") };
+            for (var k = 1 + random.Next(5); k > 0; k--)
+            {
+                var key = Pick(createdKeys);
+                var type = Pick(Types);
+                JsonObject step;
+                switch (random.Next(10))
+                {
+                    case < 4:
+                        step = CreateStep(type, key);
+                        if (Chance(.12))
+                        {
+                            step["parent"] = new JsonObject { ["path"] = "/nowhere" };
+                        }
+                        break;
+                    case < 6:
+                        step = new JsonObject { ["set"] = TargetFor(Pick(targetKeys)) };
+                        if (Chance(.75))
+                        {
+                            step["fields"] = random.Next(3) switch
+                            {
+                                0 => new JsonObject { ["bio"] = "x" },
+                                1 => new JsonObject { ["heading"] = "H" },
+                                _ => new JsonObject { ["heading"] = 3 },
+                            };
+                        }
+                        break;
+                    case < 7:
+                        step = new JsonObject { [Pick("delete", "unpublish")] = TargetFor(Pick(targetKeys)) };
+                        break;
+                    case < 9:
+                        step = new JsonObject { ["move"] = TargetFor(Pick("root", "missing")) };
+                        if (Chance(.5))
+                        {
+                            step["parent"] = Pick(
+                                new JsonObject { ["$key"] = "missing" },
+                                new JsonObject { ["path"] = "/nowhere" });
+                        }
+                        break;
+                    default:
+                        step = new JsonObject
+                        {
+                            ["create"] = "author", ["key"] = key,
+                            ["fields"] = new JsonObject { ["name"] = key, ["bio"] = Chance(.3) ? 3 : "Bio" },
+                        };
+                        if (Chance(.5))
+                        {
+                            step["parent"] = new JsonObject { ["$key"] = "missing" };
+                        }
+                        break;
+                }
+                steps.Add(step);
+            }
+            // A repeated create with a parent that doesn't exist: check refuses it, applying ignores the parent of an existing entry.
+            if (Chance(.25))
+            {
+                steps.Add(new JsonObject
+                {
+                    ["create"] = "author", ["key"] = Pick(createdKeys), ["parent"] = new JsonObject { ["$key"] = "missing" },
+                    ["fields"] = new JsonObject { ["name"] = "Repeated" },
+                });
+            }
+            var plan = Plan(steps, false);
+            var result = await CompareEmptyAsync(host, plan);
+            if (!result.Ok)
+            {
+                Assert.Fail($"seed {seed}, plan {n}: {result.Why}\n{plan.ToJsonString()}");
+            }
+        }
+    }
 }

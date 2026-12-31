@@ -29,14 +29,19 @@ internal static class PlanCommands
         var title = Title();
         var description = Description();
         var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems." };
+        var empty = new Option<bool>("--empty") { Description = "Check the plan as if the database had no entries (plans.check with empty: true), as a seed is applied after aronia reset: stored entries, changesets, changes and drafts are ignored, and every key and id must come from the plan itself. Needs --check." };
         var command = new Command("apply",
-            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads).")
+            "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads); with --empty it checks it against an empty database.")
         {
-            plan, files, skipRefused, noWait, noPublish, title, description, check,
+            plan, files, skipRefused, noWait, noPublish, title, description, check, empty,
         };
         var write = Common.WriteOptions.Add(command);
         command.Validators.Add(result =>
         {
+            if (result.GetValue(empty) && !result.GetValue(check))
+            {
+                result.AddError("--empty needs --check: it checks a plan against an empty database without applying it.");
+            }
             if (result.GetValue(check) && result.GetValue(write.DryRun))
             {
                 result.AddError("--check can't be combined with --dry-run: --check checks the plan without applying it, and needs no dry run.");
@@ -64,7 +69,7 @@ internal static class PlanCommands
                 parse.GetValue(title), parse.GetValue(description));
             if (parse.GetValue(check))
             {
-                return await CheckAsync(connection, document, ct).ConfigureAwait(false);
+                return await CheckAsync(connection, document, parse.GetValue(empty), ct).ConfigureAwait(false);
             }
             return await ApplyAsync(connection, document, write.From(parse) with { Wait = !parse.GetValue(noWait) }, parse.GetValue(skipRefused), ct).ConfigureAwait(false);
         });
@@ -124,14 +129,33 @@ internal static class PlanCommands
     }
 
     /// <summary><c>aronia apply --check</c>: checks the plan (plans.check) and exits 5 when it has problems.</summary>
-    private static async Task<int> CheckAsync(Connection connection, JsonObject document, CancellationToken ct)
+    private static async Task<int> CheckAsync(Connection connection, JsonObject document, bool empty, CancellationToken ct)
     {
-        // Files are not uploaded: their SHA-256 goes into the plan so plans.check can check everything else.
-        await PlanAssets.FillHashesAsync(document, ct).ConfigureAwait(false);
-        var result = await Exec.RunAsync(connection, "plans.check", new JsonObject { ["plan"] = document }, new ExecOptions(), ct).ConfigureAwait(false);
+        var result = await CheckPlanAsync(connection, document, empty, ct).ConfigureAwait(false);
         var text = PlanCheckText(result.Data);
         Exec.Print(connection.Output, result.Data, text: text);
         return (bool?)result.Data?["valid"] == true ? ExitCodes.Ok : ExitCodes.Conflict;
+    }
+
+    /// <summary>The check <c>apply --check</c> and reset make: hashes the plan's local files and calls <c>plans.check</c>.</summary>
+    private static async Task<CallResult> CheckPlanAsync(Connection connection, JsonObject document, bool empty, CancellationToken ct)
+    {
+        // Files are not uploaded: their SHA-256 goes into the plan so plans.check can check everything else.
+        await PlanAssets.FillHashesAsync(document, ct).ConfigureAwait(false);
+        var input = new JsonObject { ["plan"] = document };
+        if (empty)
+        {
+            input["empty"] = true;
+        }
+        try
+        {
+            return await Exec.RunAsync(connection, "plans.check", input, new ExecOptions(), ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            // A reset checks and then applies the same document: leave it free to go into the next call.
+            input.Remove("plan");
+        }
     }
 
     private static string PlanCheckText(JsonNode? data)
@@ -393,25 +417,112 @@ internal static class PlanCommands
 
     private static Command Reset(CliContext context, Func<CliOutput> output)
     {
-        var noSeed = new Option<bool>("--no-seed") { Description = "Leave the database empty instead of applying the seed plan again." };
-        var command = new Command("reset", "Delete all content in a development or test environment (system.reset) and apply the seed plan again. Users and tokens stay. Refused in staging and production. Confirmed first.") { noSeed };
+        var noSeed = new Option<bool>("--no-seed") { Description = "Leave the database empty instead of reading, checking and applying the seed plan again." };
+        var command = new Command("reset", "Delete all content in a development or test environment (system.reset) and apply the seed plan again. The seed plan is read and checked against an empty database first (plans.check with empty: true), so a missing or invalid seed deletes nothing; --no-seed skips it. Users and tokens stay. Refused in staging and production. Confirmed first.") { noSeed };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
             var options = write.From(parse);
+            var noSeedGiven = parse.GetValue(noSeed);
+            JsonObject? seed = null;
+            JsonNode? checkedSeed = null;
+            if (!noSeedGiven)
+            {
+                try
+                {
+                    var seedPath = SeedPath(connection);
+                    var document = PlanFile.Read(context, seedPath);
+                    seed = document;
+                    checkedSeed = await CheckSeedAsync(connection, document, context.Display(seedPath), ct).ConfigureAwait(false);
+                }
+                catch (CliProblemException e)
+                {
+                    throw new CliProblemException(NothingDeleted(e.Problem));
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    throw new CliProblemException(NothingDeleted(new CliProblem("internal", "fileSystem", e.Message, Hint: "Check the path and its permissions.")));
+                }
+            }
             var reset = await Exec.RunAsync(connection, "system.reset", [], options, ct).ConfigureAwait(false);
-            if (options.DryRun || parse.GetValue(noSeed))
+            if (noSeedGiven)
             {
                 return Exec.Print(output(), reset.Data, text: $"{reset.Data?["entries"]} entries {(options.DryRun ? "would be" : "were")} deleted.");
             }
-            var seed = PlanFile.Read(context, SeedPath(connection));
-            await PlanAssets.UploadAsync(connection, seed, ct).ConfigureAwait(false);
-            var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = seed }, new ExecOptions(IdempotencyKey: null), ct).ConfigureAwait(false);
-            return Exec.Print(output(), new JsonObject { ["reset"] = reset.Data?.DeepClone(), ["seed"] = applied.Data?.DeepClone() },
-                text: $"{reset.Data?["entries"]} entries deleted; seed: {PlanText(applied.Data)}");
+            if (options.DryRun)
+            {
+                var data = reset.Data is JsonObject resetData ? resetData : new JsonObject();
+                data["seed"] = checkedSeed?.DeepClone();
+                var seedText = checkedSeed is null ? "not checked (too large)" : PlanCheckText(checkedSeed);
+                return Exec.Print(output(), data, text: $"{reset.Data?["entries"]} entries would be deleted; seed: {seedText}");
+            }
+            try
+            {
+                await PlanAssets.UploadAsync(connection, seed!, ct).ConfigureAwait(false);
+                var applied = await Exec.RunAsync(connection, "plans.apply", new JsonObject { ["plan"] = seed }, new ExecOptions(IdempotencyKey: null), ct).ConfigureAwait(false);
+                return Exec.Print(output(), new JsonObject { ["reset"] = reset.Data?.DeepClone(), ["seed"] = applied.Data?.DeepClone() },
+                    text: $"{reset.Data?["entries"]} entries deleted; seed: {PlanText(applied.Data)}");
+            }
+            catch (CliProblemException e)
+            {
+                throw new CliProblemException(AfterReset(e.Problem));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                throw new CliProblemException(AfterReset(new CliProblem("internal", "fileSystem", e.Message)));
+            }
         });
         return command;
     }
+
+    /// <summary>
+    /// The empty check a reset makes before it deletes anything. Returns the check's answer, or null when the plan is
+    /// too large to check: that is a warning, and the reset goes on. A plan with problems stops the reset with exit 5.
+    /// </summary>
+    private static async Task<JsonNode?> CheckSeedAsync(Connection connection, JsonObject seed, string seedDisplay, CancellationToken ct)
+    {
+        CallResult result;
+        try
+        {
+            result = await CheckPlanAsync(connection, seed, empty: true, ct).ConfigureAwait(false);
+        }
+        catch (CliProblemException e) when (e.Problem.Code == "usage" && e.Problem.Reason == "tooComplex")
+        {
+            connection.Output.Warnings.Add(
+                $"The seed plan is too large to check (tooComplex), so the reset goes on without checking it: {e.Problem.Message}");
+            return null;
+        }
+        var data = result.Data;
+        var valid = (bool?)data?["valid"] == true;
+        var problems = data?["problems"]?.AsArray() ?? [];
+        var otherProblems = problems.Where(p => (string?)p?["reason"] != "tooComplex").ToArray();
+        if (!valid && otherProblems.Length > 0)
+        {
+            throw new CliProblemException(new CliProblem("validation", "planInvalid",
+                $"The seed plan can't be applied to an empty database.\n{PlanCheckText(data)}",
+                Hint: $"Fix the plan and check it with {Invocation.Prefix} apply {seedDisplay} --check --empty.",
+                Details: new JsonObject { ["check"] = data?.DeepClone() }));
+        }
+        if (!valid)
+        {
+            var message = (string?)problems.FirstOrDefault()?["message"] ?? "plans.check stopped at its limit.";
+            connection.Output.Warnings.Add($"The seed plan is too large to check (tooComplex), so the reset goes on without checking it: {message}");
+        }
+        return data;
+    }
+
+    private static CliProblem NothingDeleted(CliProblem problem) => problem with
+    {
+        Message = $"{problem.Message} Nothing was deleted. To delete the content without the seed, run {Invocation.Prefix} reset --no-seed.",
+    };
+
+    private static CliProblem AfterReset(CliProblem problem) => problem with
+    {
+        Message = $"The content was deleted, but the seed wasn't applied: {problem.Message}",
+        // Not the hint of plans.apply: it would confirm this command, which deletes again.
+        Hint = $"Run {Invocation.Prefix} seed to apply it, once what stopped it is fixed.",
+        Fix = Invocation.Fix("seed"),
+    };
 
     private static Command Export(CliContext context, Func<CliOutput> output)
     {

@@ -987,4 +987,93 @@ public sealed class PlanAssetKeyTests : IDisposable
         Assert.Contains("/steps/0/fields/attachment", (string)warning["message"]!, StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_set_to_an_asset_made_by_its_own_step_checks_and_applies(bool typed)
+    {
+        await using var host = await StartAsync(inChunks: false);
+        var sha = await UploadAsync(host);
+        var assetKey = "asset:" + sha;
+        JsonArray Steps() =>
+        [
+            Kari(sha, "alt", JsonValue.Create("One"), typed),
+            new JsonObject { ["set"] = new JsonObject { ["$key"] = assetKey }, ["fields"] = new JsonObject { ["alt"] = "Updated" } },
+        ];
+        var check = (await host.Authoring.PostJson("plans/check", Request(Steps()))).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)check["valid"]!, check.ToJsonString());
+        var request = Request(Steps());
+        var empty = (await host.Authoring.PostJson("plans/check", new JsonObject
+        {
+            ["plan"] = request["plan"]!.DeepClone(),
+            ["empty"] = true,
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)empty["valid"]!, empty.ToJsonString());
+        Assert.Empty(empty["unresolvedKeys"]!.AsArray());
+        var applied = await ApplyAsync(host, request, dryRun: true);
+        Assert.Equal("updated", (string?)applied["steps"]![1]!["outcome"]);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_reference_to_an_asset_made_by_a_later_step_is_missing_only_with_empty(bool typed)
+    {
+        await using var host = await StartAsync(inChunks: false);
+        var sha = await UploadAsync(host);
+        var assetKey = "asset:" + sha;
+        JsonArray Steps() =>
+        [
+            new JsonObject
+            {
+                ["create"] = "author", ["key"] = "one",
+                ["fields"] = new JsonObject { ["name"] = "One", ["portrait"] = new JsonObject { ["$key"] = assetKey } },
+            },
+            Kari(sha, "alt", JsonValue.Create("Two"), typed),
+        ];
+        var normal = (await host.Authoring.PostJson("plans/check", Request(Steps()))).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)normal["valid"]!, normal.ToJsonString());
+        var request = Request(Steps());
+        var empty = (await host.Authoring.PostJson("plans/check", new JsonObject
+        {
+            ["plan"] = request["plan"]!.DeepClone(),
+            ["empty"] = true,
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)empty["valid"]!, empty.ToJsonString());
+        Assert.Contains(empty["problems"]!.AsArray(), p =>
+            (int?)p!["step"] == 0 && ((string?)p["path"] ?? "").StartsWith("/steps/0/fields/portrait", StringComparison.Ordinal)
+            && (string?)p["code"] == "validation" && (string?)p["reason"] == "fieldInvalid");
+        Assert.Empty(empty["unresolvedKeys"]!.AsArray());
+        var apply = await host.Authoring.PostJson("plans/apply?dryRun=true", Request(Steps()));
+        apply.Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+    }
+
+    [Theory]
+    [InlineData("delete")]
+    [InlineData("unpublish")]
+    public async Task Empty_check_refuses_taking_down_an_asset_made_by_the_plan_as_bad_input(string action)
+    {
+        await using var host = await StartAsync(inChunks: false);
+        var sha = await UploadAsync(host);
+        var assetKey = "asset:" + sha;
+        JsonArray Steps() =>
+        [
+            Kari(sha, "alt", JsonValue.Create("One"), typed: false),
+            new JsonObject { [action] = new JsonObject { ["$key"] = assetKey } },
+        ];
+        var request = Request(Steps());
+        var empty = (await host.Authoring.PostJson("plans/check", new JsonObject
+        {
+            ["plan"] = request["plan"]!.DeepClone(),
+            ["empty"] = true,
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)empty["valid"]!, empty.ToJsonString());
+        Assert.Contains(empty["problems"]!.AsArray(), p =>
+            (int?)p!["step"] == 1 && (string?)p["path"] == $"/steps/1/{action}"
+            && (string?)p["code"] == "usage" && (string?)p["reason"] == "badInput");
+        Assert.DoesNotContain(empty["problems"]!.AsArray(), p => (string?)p!["reason"] == "entry");
+        var apply = await host.Authoring.PostJson("plans/apply?dryRun=true", Request(Steps()));
+        apply.Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+    }
+
 }
