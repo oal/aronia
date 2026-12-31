@@ -14,7 +14,7 @@ namespace Aronia.IntegrationTests.Forms;
 
 /// <summary>
 /// A site whose model has no page types includes the forms package (issue #1011): the package's optional page
-/// reference has no targets, so it stays in the manifest, is omitted from the admin, and refuses writes, while the
+/// reference has no targets, so it stays in the manifest and refuses writes, while the
 /// form works with its message after sending.
 /// </summary>
 public sealed class NoPageFormsTests
@@ -42,6 +42,46 @@ public sealed class NoPageFormsTests
             return new ContentModel(manifest.ToJsonString(), "sha256:nopageforms00001",
                 [.. source.Types.Where(t => t.Key != "formPage")], source.Sites);
         }
+    }
+
+    /// <summary>A site that has a page type until <see cref="HasPages"/> says a deploy removed it. Only one test uses it.</summary>
+    private sealed class LosesItsPages : IContentModel
+    {
+        public static bool HasPages { get; set; } = true;
+
+        public static ContentModel Model => HasPages ? FormsTestModel.Model : NoPageFormsModel.Model;
+    }
+
+    [Fact]
+    public async Task A_form_whose_site_removed_its_last_page_type_is_published_again_once_its_page_is_removed()
+    {
+        LosesItsPages.HasPages = true;
+        await using var before = await AroniaTestHost.StartAsync<LosesItsPages>(cms => cms.AddSite<MainSite>().AddForms());
+        var page = await FormsSubmissions.CreatePageAsync(before, "thanks");
+        var form = await FormsSubmissions.CreateFormAsync(before, successMessage: "Thanks.", successPage: page);
+        (await before.Authoring.PostConfirmed($"entries/{page}/delete", new JsonObject())).Expect(HttpStatusCode.OK);
+        LosesItsPages.HasPages = false;
+        await using var host = await before.RestartAsync();
+        (await host.Authoring.PostJson("schema/apply", new JsonObject { ["allowDestructive"] = true })).Expect(HttpStatusCode.OK);
+
+        // The live form goes on, with its message.
+        using var root = FormsSubmissions.Root(host);
+        var reply = await FormsSubmissions.SubmitAsync(root, await FormsSubmissions.TokenAsync(host), FormsSubmissions.Submission(Guid.CreateVersion7(), form, FormsSubmissions.GoodAnswers()));
+        FormsSubmissions.ExpectSent(reply, "Thanks.", null);
+
+        async Task<Reply> SetAsync(string field, JsonNode? value) => (await host.Authoring.PatchJson($"entries/{form}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["set"] = new JsonObject { [field] = value },
+        })).Expect(HttpStatusCode.OK);
+        var edited = await SetAsync("title", "Write to us");
+        Assert.Equal("/fields/successPage", (string?)Assert.Single(edited.Json["warnings"]!.AsArray())!["path"]);
+        var refused = await host.Authoring.PostJson($"entries/{form}/publish", new JsonObject { ["locales"] = new JsonArray("en") });
+        Assert.Equal("/fields/successPage", (string?)refused.Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid")["errors"]![0]!["pointer"]);
+
+        await SetAsync("successPage", null);
+        await FormsSubmissions.PublishFormAsync(host, form);
     }
 
     private static Task<AroniaTestHost> StartAsync() =>
@@ -120,7 +160,7 @@ public sealed class NoPageFormsTests
         });
 
         var problem = refused.Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
-        Assert.Contains("must point to an allowed type, and the field allows none", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains("can't have a value, since the model has no type it can point to", (string?)problem["detail"], StringComparison.Ordinal);
     }
 
     [Fact]

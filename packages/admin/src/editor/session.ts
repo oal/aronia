@@ -526,9 +526,12 @@ export class EditorSession {
    */
   trackUndo(paths: readonly string[] | null): void {
     if (paths === null) {
+      const tracked = this.undoing !== null;
       this.undoing = null;
       this.endRemoval();
       this.undoLostIn = [];
+      // A row that was there only for Undo to bring its value back goes now.
+      if (tracked) this.changed(null);
       return;
     }
     if (this.undoing === null) {

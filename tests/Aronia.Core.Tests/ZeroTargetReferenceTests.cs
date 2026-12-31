@@ -78,7 +78,7 @@ public sealed class ZeroTargetReferenceTests
         var error = Assert.Throws<ProblemException>(() => ReferenceResolver.Check(pending, heads, Schema, null, null));
         Assert.Equal("fieldInvalid", error.Problem.Reason);
         Assert.Equal("/fields/related", error.Problem.Errors[0].Pointer);
-        Assert.Equal($"'related' must point to an allowed type, and the field allows none; '{id}' is a 'article'", error.Problem.Errors[0].Message);
+        Assert.Equal($"'related' can't have a value, since the model has no type it can point to: remove '{id}', a 'article'", error.Problem.Errors[0].Message);
     }
 
     [Fact]
@@ -102,7 +102,7 @@ public sealed class ZeroTargetReferenceTests
 
         var issue = Assert.Single(FieldValues.Check(article, values, Schema), i => i.Path == "/fields/related");
         Assert.Equal("fieldInvalid", issue.Code);
-        Assert.Equal($"'related' must point to an allowed type, and the field allows none; '{id}' is a 'article'", issue.Message);
+        Assert.Equal($"'related' can't have a value, since the model has no type it can point to: remove '{id}', a 'article'", issue.Message);
     }
 
     [Fact]

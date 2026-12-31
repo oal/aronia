@@ -630,7 +630,7 @@ internal static class ModelResolver
                         $"no {(field.Kind == "asset" ? "asset" : "content")} type in the model is or implements '{Short(symbol)}'"));
                 }
                 // Declared with an interface (not a type, and not IEntry, which is any entry): the manifest names it.
-                var isInterface = field.TargetIsInterface && symbol is not null && symbol != EntryInterface;
+                var isInterface = symbol is not null && symbol != EntryInterface && candidates.All(c => c.FullName != symbol);
                 return field with { TargetKeys = keys.ToEquatableArray(), Interface = isInterface ? ShortName(symbol!) : null };
             }
             case "component" or "components" or "richText":

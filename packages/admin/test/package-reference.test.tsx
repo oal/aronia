@@ -6,8 +6,23 @@ import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { accessOf, fakeHost, invalidEntry, openDrawer, renderAt, type Answer, type Call, type Json } from "./harness.js";
-import { applyAsPatch, type Change } from "../src/model/patch.js";
+import { applyAsPatch, getAt, type Change } from "../src/model/patch.js";
 import type { JsonObject } from "../src/model/diff.js";
+import type { Elsewhere } from "../src/editor/elsewhere.js";
+
+/** What write mode gave its texts for the `/` menu, at each render of one. */
+const given = vi.hoisted(() => [] as unknown[]);
+vi.mock("../src/editor/elsewhere.js", async (original) => {
+  const real = await original<typeof import("../src/editor/elsewhere.js")>();
+  return {
+    ...real,
+    useElsewhere: () => {
+      const value = real.useElsewhere();
+      given.push(value);
+      return value;
+    },
+  };
+});
 
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
@@ -77,6 +92,7 @@ const manifest: Json = {
         { key: "successPage", kind: "ref", label: "Page after sending", nullable: true, targets: [] },
         { key: "attachments", kind: "refs", label: "Attachments", group: "Details", default: [], targets: [] },
         { key: "hero", kind: "asset", label: "Hero", nullable: true, targets: [] },
+        { key: "body", kind: "richText", label: "Body", nullable: true },
       ],
     },
     {
@@ -90,6 +106,7 @@ const manifest: Json = {
       fields: [
         { key: "title", kind: "text", label: "Title", required: true },
         { key: "successPage", kind: "ref", label: "Page after sending", nullable: true, targets: [] },
+        { key: "blocks", kind: "components", label: "Blocks", components: ["panel"], default: [] },
       ],
     },
   ],
@@ -140,6 +157,7 @@ function host({
   hold,
   model = manifest,
   validate,
+  deleted = false,
 }: {
   type?: string;
   fields?: JsonObject;
@@ -147,6 +165,8 @@ function host({
   hold?: Promise<void>;
   model?: Json;
   validate?: () => Answer;
+  /** The stored asset is deleted, as its entries are before a site can remove the type. */
+  deleted?: boolean;
 } = {}) {
   let fields: JsonObject = { title: "Survey", ...initial };
   let revision = 2;
@@ -155,6 +175,8 @@ function host({
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: model } };
     if (path === `${BASE}/entries/${ID}` && call.method === "GET") return { status: 200, body: entryOf(type, fields, revision) };
+    if (deleted && path === `${BASE}/entries/${ASSET_ID}/events`) return { status: 200, body: { items: [{ type: "entry.deleted" }], next: null } };
+    if (deleted && path === `${BASE}/entries/${ASSET_ID}`) return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "entry", errors: [] } };
     if (path === `${BASE}/entries/${ASSET_ID}` && call.method === "GET") {
       return {
         status: 200,
@@ -196,6 +218,23 @@ function host({
   return { fake, fields: () => fields };
 }
 
+/** Opens a field over the page, as a press on it there does. */
+async function openOverPage(path: string) {
+  const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+  const siteWin = { postMessage: vi.fn() };
+  Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => siteWin });
+  await screen.findByTestId("editor-drawer-toggle");
+  const say = (data: { type: string; [key: string]: unknown }) =>
+    act(() => {
+      if (data.type === "aronia:focus") iframe.focus();
+      window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: siteWin as unknown as Window }));
+    });
+  say({ type: "aronia:ready", path: "/thanks", features: ["stega", "patch", "edit", "point", "open"] });
+  await waitFor(() => expect(siteWin.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === "aronia:fields")).toBe(true));
+  say({ type: "aronia:focus", path, rect: { x: 100, y: 100, width: 200, height: 40 }, open: true });
+  return screen.findByTestId("field-surface");
+}
+
 async function open(fake: ReturnType<typeof fakeHost>, type = "form", path?: string, preview = false) {
   renderAt(path ?? `/admin/entries/${ID}?locale=en&mode=edit`, fake, preview ? { previewUrl: PREVIEW } : {});
   await screen.findByTestId("entry-editor");
@@ -212,7 +251,7 @@ const rowOf = (path: string) => document.querySelector<HTMLElement>(`form.editor
 
 describe("a reference whose target type isn't in the site's model", () => {
   it("is hidden in the form while empty, and shown with its stored value, warning and Remove (no Choose) when it has one", async () => {
-    const warning = { code: "fieldInvalid", path: "/fields/successPage", message: "'successPage' must point to an allowed type, and the field allows none" };
+    const warning = { code: "fieldInvalid", path: "/fields/successPage", message: "'successPage' can't have a value, since the model has no type it can point to: remove it" };
     const fake = host({ fields: fullValues(), warnings: [warning] });
     await open(fake.fake);
     const page = rowOf("successPage");
@@ -235,7 +274,7 @@ describe("a reference whose target type isn't in the site's model", () => {
     title.focus();
     fireEvent.change(title, { target: { value: "Survey 2" } });
     fireEvent.blur(title);
-    await waitFor(() => expect(screen.getByText(/must point to an allowed type/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/has no type it can point to/)).toBeTruthy());
     expect(rowOf("successPage")).not.toBeNull();
   });
 
@@ -318,19 +357,7 @@ describe("a reference whose target type isn't in the site's model", () => {
     const hold = new Promise<void>((resolve) => (release = resolve));
     const site = host({ type: "drawerPage", fields: { title: "Thanks page", successPage: storedPage }, hold });
     await open(site.fake, "drawerPage", `/admin/entries/${ID}?locale=en&mode=edit`, true);
-    const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
-    const siteWin = { postMessage: vi.fn() };
-    Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => siteWin });
-    await screen.findByTestId("editor-drawer-toggle");
-    const say = (data: { type: string; [key: string]: unknown }) =>
-      act(() => {
-        if (data.type === "aronia:focus") iframe.focus();
-        window.dispatchEvent(new MessageEvent("message", { data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", ...data }, origin: ORIGIN, source: siteWin as unknown as Window }));
-      });
-    say({ type: "aronia:ready", path: "/thanks", features: ["stega", "patch", "edit", "point", "open"] });
-    await waitFor(() => expect(siteWin.postMessage.mock.calls.some(([m]) => (m as { type?: string }).type === "aronia:fields")).toBe(true));
-    say({ type: "aronia:focus", path: "successPage", rect: { x: 100, y: 100, width: 200, height: 40 }, open: true });
-    const surface = await screen.findByTestId("field-surface");
+    const surface = await openOverPage("successPage");
     await waitFor(() => expect(surface.textContent).toContain("Thank you"));
     const remove = within(surface).getByRole("button", { name: "Remove" });
     fireEvent.click(remove);
@@ -346,6 +373,48 @@ describe("a reference whose target type isn't in the site's model", () => {
     await waitFor(() => expect(within(screen.getByTestId("field-surface")).getByText("Thank you")).toBeTruthy());
   });
 
+  it("goes from a list item once the field over the page is closed", async () => {
+    const blocks = [{ key: "b1", type: "panel", fields: { heading: "With a page", page: storedPage } }];
+    const site = host({ type: "drawerPage", fields: { title: "Thanks page", successPage: null, blocks } });
+    await open(site.fake, "drawerPage", `/admin/entries/${ID}?locale=en&mode=edit`, true);
+    const surface = await openOverPage("blocks[k:b1].page");
+    fireEvent.click(await within(surface).findByRole("button", { name: "Remove" }));
+    await waitFor(() => expect((getAt(site.fields(), "blocks[k:b1].page") ?? null)).toBeNull());
+    expect(rowOf("blocks[k:b1].page")).not.toBeNull();
+    fireEvent.click(within(surface).getByRole("button", { name: "Done" }));
+    await waitFor(() => expect(screen.queryByTestId("field-surface")).toBeNull());
+    await waitFor(() => expect(rowOf("blocks[k:b1].page")).toBeNull());
+  });
+
+  it("keeps write mode's layout while typing, and isn't offered in the / menu", async () => {
+    const site = host({ type: "document", fields: { title: "Survey", successPage: storedPage, attachments: [storedFile], hero: storedAsset, body: null } });
+    await open(site.fake, "document");
+    await screen.findByTestId("write-document");
+    await waitFor(() => expect(given.at(-1)).toBeTruthy());
+    const first = given.at(-1);
+    given.length = 0;
+    const title = screen.getByRole<HTMLInputElement>("textbox", { name: "Title" });
+    title.focus();
+    fireEvent.change(title, { target: { value: "Survey 2" } });
+    fireEvent.blur(title);
+    await waitFor(() => expect(site.fields()["title"]).toBe("Survey 2"));
+    // A key press in the title and its save leave the texts what they had, so none is drawn again for them.
+    expect(given.every((value) => value === first)).toBe(true);
+    // Removing the last reference of the group changes the layout; what is left is offered to nobody.
+    fireEvent.click(within(rowOf("successPage")!).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(rowOf("successPage")).toBeNull());
+    const last = given.at(-1) as Elsewhere;
+    expect(last.items("body")).toEqual([]);
+  });
+
+  it("says a deleted asset can only be removed", async () => {
+    const site = host({ fields: fullValues(), deleted: true });
+    await open(site.fake);
+    const gone = await within(rowOf("hero")!).findByTestId("asset-gone");
+    expect(gone.textContent).toBe("File deleted");
+    expect(within(rowOf("hero")!).getAllByRole("button").map((b) => b.textContent)).toEqual(["Remove"]);
+  });
+
   it("lets Problems go to the targetless field that has a value", async () => {
     const validate = () => {
       const problem = {
@@ -354,7 +423,7 @@ describe("a reference whose target type isn't in the site's model", () => {
         status: 422,
         code: "validation",
         reason: "invalidContent",
-        errors: [{ pointer: "/fields/successPage", code: "fieldInvalid", message: "'successPage' must point to an allowed type, and the field allows none", entry: ID, locale: "en" }],
+        errors: [{ pointer: "/fields/successPage", code: "fieldInvalid", message: "'successPage' can't have a value, since the model has no type it can point to: remove it", entry: ID, locale: "en" }],
       };
       return { ...invalidEntry(ID, problem), body: { ...(invalidEntry(ID, problem).body as JsonObject), warnings: [] } };
     };
@@ -363,7 +432,7 @@ describe("a reference whose target type isn't in the site's model", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
-    await within(panel).findByText(/must point to an allowed type/);
+    await within(panel).findByText(/has no type it can point to/);
     fireEvent.click(within(panel).getByRole("button", { name: "Go to field" }));
     await waitFor(() => expect(document.querySelector('[data-path="successPage"]')?.hasAttribute("data-target")).toBe(true));
   });

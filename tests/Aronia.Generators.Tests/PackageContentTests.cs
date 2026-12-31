@@ -537,6 +537,36 @@ public sealed class PackageContentTests
     }
 
     [Fact]
+    public void A_reference_to_an_abstract_base_still_names_it_in_the_manifest()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            public abstract record Person : IEntry
+            {
+                [Title] public required string Name { get; init; }
+            }
+            [Entry("author")] public sealed partial record Author : Person;
+            [Entry("editor")] public sealed partial record Editor : Person;
+            [Entry("article")]
+            public sealed partial record Article : IEntry
+            {
+                [Title] public required string Heading { get; init; }
+                public Ref<Person>? By { get; init; }
+            }
+            """);
+
+        Assert.Empty(run.GeneratorDiagnostics);
+        var manifest = JsonNode.Parse(ManifestJson(run))!;
+        var by = manifest["types"]!.AsArray().OfType<JsonObject>().Single(t => (string?)t["key"] == "article")["fields"]!.AsArray()
+            .OfType<JsonObject>().Single(f => (string?)f["key"] == "by");
+        Assert.Equal(["author", "editor"], by["targets"]!.AsArray().Select(t => (string?)t));
+        Assert.Equal("Person", (string?)by["interface"]);
+    }
+
+    [Fact]
     public void A_sites_own_default_attribute_must_match_its_initializer()
     {
         var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """

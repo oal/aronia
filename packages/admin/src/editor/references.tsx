@@ -133,6 +133,8 @@ export function RefEditor(p: FieldEditorProps) {
                 setMissingLanguages([]);
                 p.onChange(null);
                 p.onBlur();
+                // Its row goes too, once that is saved.
+                ctx.announce(t("editor.list.removed", { name: p.label }));
               }}
             >
               {t("editor.remove")}
@@ -529,7 +531,7 @@ export function AssetEditor(p: FieldEditorProps) {
   const assetTypes = targetless ? [] : (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
-  const onlyImages = assetTypes.every((key) => ctx.model.types.get(key)?.assetKind === "image");
+  const onlyImages = assetTypes.length > 0 && assetTypes.every((key) => ctx.model.types.get(key)?.assetKind === "image");
   const { sites, ready } = useSite();
   // An uploaded file that waits for the person to say which site its asset belongs to. It waits for the value the field
   // had when the question was asked (`was`): any other value, whoever set it, drops it, so an answer never replaces
@@ -605,7 +607,7 @@ export function AssetEditor(p: FieldEditorProps) {
           </span>
           <div className="asset-meta">
             <span className="ref-title">{t(gone === "unseen" ? "editor.ref.unseen" : onlyImages ? "editor.asset.deletedPicture" : "editor.asset.deletedFile")}</span>
-            {p.readOnly ? null : <span className="muted">{t("editor.asset.chooseAnother")}</span>}
+            {p.readOnly || targetless ? null : <span className="muted">{t("editor.asset.chooseAnother")}</span>}
           </div>
         </div>
       ) : id ? (
@@ -658,6 +660,7 @@ export function AssetEditor(p: FieldEditorProps) {
                 setAsking(null);
                 p.onChange(null);
                 p.onBlur();
+                if (targetless) ctx.announce(t("editor.list.removed", { name: p.label }));
               }}
             >
               {t("editor.remove")}

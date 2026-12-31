@@ -15,7 +15,7 @@ import { emptyValue, fieldShown, ordered, typeLabel, type FieldDef, type FieldOw
 import { languagesToAskAbout } from "../model/matched.js";
 import { childPath, getAt, itemPath, topOf } from "../model/patch.js";
 import { WholeHeld } from "./ClaimNote.js";
-import { FormContext, sameFieldOwner, sameFormShared, useForm, type FormContextValue } from "./context.js";
+import { FormContext, sameFieldOwner, sameFormShared, useForm, useShownTargetless, type FormContextValue } from "./context.js";
 import type { Appearance, FieldEditorProps } from "./registry.js";
 import { ListLine } from "./write/ListLine.js";
 import { focusInto, whenDrawn, writable } from "./write/focus.js";
@@ -97,6 +97,7 @@ function refocusAfterRemove(root: HTMLElement | null, itemId: string | null) {
  */
 function ItemFields({ fields, owner, path, depth, appearance }: { fields: readonly FieldDef[]; owner: FieldOwner; path: string; depth: number; appearance?: Appearance }) {
   const ctx = useForm();
+  useShownTargetless(fields, path);
   const shown = visible(fields, path, ctx);
   const quiet = appearance === "block" && shown.length === 1;
   return <div className="form-fields">{shown.map((f) => <div key={f.key}>{ctx.renderField(f, owner, childPath(path, f.key), { depth, ...(appearance ? { appearance } : {}), quiet })}</div>)}</div>;
