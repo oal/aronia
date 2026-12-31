@@ -182,8 +182,7 @@ below). The principles below hold for all of these.
     but no user yet gets a link too, which creates the user: that is how an installation's first administrator sets up
     their passkey. With jobs off (`Aronia:Jobs:Enabled: false`) no queued account email goes out, and `users.invite`/`users.recover` by email answer `unavailable`/`emailUnavailable` (handed links still work).
   - **Language** (M11-D, [13](13-admin.md#choosing-the-language)): the host's pages (sign-in, consent, the device
-    sign-in, invitation, recovery, step-up, the done and error pages) and its emails are in English or Norwegian
-    Bokmål, from .NET resources (`HostText`). A page is in the person's preference when it knows the person (a
+    sign-in, invitation, recovery, step-up, the done and error pages) and its emails are in the UI languages, from .NET resources (`HostText`). A page is in the person's preference when it knows the person (a
     session's user, an invitation's or recovery link's user), else the browser's `Accept-Language` among the shipped
     languages (`no` and `nn` choose `nb`), else English, and says so in `<html lang>`. An invitation email is in the
     invitation's language (`users.invite`'s `language`, which became the person's preference), a recovery email and the
