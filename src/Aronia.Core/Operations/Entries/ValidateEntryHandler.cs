@@ -15,7 +15,11 @@ internal sealed class ValidateEntryHandler : IOperationHandler<ValidateEntry, En
     {
         EntryLoader.RefuseVersion(op.Entry);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct).ConfigureAwait(false);
-        var (parts, _) = MatchedWrites.SplitForPublish(loaded, loaded.AllParts.Where(p => p.HasPending), ctx.Now);
+        var (parts, skipped) = MatchedWrites.SplitForPublish(loaded, loaded.AllParts.Where(p => p.HasPending), ctx.Now);
+        foreach (var part in skipped)
+        {
+            ctx.Warn(MatchedWrites.SkippedLanguageWarning(part));
+        }
         if (parts.Count == 0)
         {
             return new EntryValidation(true, null);
@@ -24,7 +28,7 @@ internal sealed class ValidateEntryHandler : IOperationHandler<ValidateEntry, En
         var found = new List<ChangesetProblem>();
         try
         {
-            var outcomes = Publisher.Prepare(ctx, [new EntryPlan(loaded) { Publish = parts }], null);
+            var outcomes = Publisher.Prepare(ctx, [new EntryPlan(loaded) { Publish = parts, SkippedCarried = skipped }], null);
             var baseline = new FutureState(ctx);
             var state = baseline.Clone();
             await Publisher.ValidateAsync(ctx, state, outcomes, null, ct, found).ConfigureAwait(false);

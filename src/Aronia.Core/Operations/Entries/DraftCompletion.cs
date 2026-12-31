@@ -72,6 +72,15 @@ internal static class DraftCompletion
         /// plan reads them; false reads the stored entry changes.
         /// </summary>
         public bool ReadPlanChanges { get; init; }
+
+        /// <summary>Languages that entered the changeset from the shared drafts in this write (rule 1), to reconcile after the parts are saved.</summary>
+        public IReadOnlyList<string>? Entering { get; init; }
+
+        /// <summary>The changeset's other drafted languages, which stood there before this write.</summary>
+        public IReadOnlyList<string>? Existing { get; init; }
+
+        /// <summary>The entering language whose draft leads the reconciliation, when it isn't the first by name.</summary>
+        public string? EnteringSource { get; init; }
     }
 
     internal sealed record Result(LoadedEntry Loaded, long Revision, DraftInfo? Draft, IReadOnlyList<OtherLocale> OtherLocales);
@@ -91,11 +100,18 @@ internal static class DraftCompletion
         }
 
         IReadOnlyList<OtherLocale> otherLocales = [];
+        if (plan.Entering is { Count: > 0 } entering)
+        {
+            var reconciled = await MatchedWrites.ReconcileEnteringAsync(ctx, target, after, entering, plan.Existing ?? [], revision,
+                plan.ParentId, ct, plan.EnteringSource).ConfigureAwait(false);
+            after = reconciled.Loaded;
+            otherLocales = reconciled.OtherLocales;
+        }
         if (plan.Carry is { HasWork: true } carry)
         {
             var carried = await carry.SaveAsync(ctx, after, target, revision, plan.ParentId, ct).ConfigureAwait(false);
             after = carried.Loaded;
-            otherLocales = carried.OtherLocales;
+            otherLocales = [.. otherLocales, .. carried.OtherLocales];
         }
 
         var changes = plan.ReadPlanChanges && ctx.PlanEntries is { } rows

@@ -215,7 +215,7 @@ public sealed record UpdateChangeset : IOperation<ChangesetView>, IValidatableOp
 }
 
 [Operation("changesets.addEntry", Effect = Effect.Write, Scope = Scopes.ContentWrite,
-    Summary = "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction.")]
+    Summary = "Fork an entry's parts into a changeset, from the published version (the default) or from the shared draft. With discardShared, the shared draft is moved into the changeset; move does that and keeps a checkpoint of the shared draft first, in one transaction. For an entry with a matched list and languages, a language's shared draft entering brings every language with a shared draft, whatever parts named; the result's warnings name the languages that came along.")]
 [HttpEndpoint("POST", "changesets/{changeset}/entries")]
 [OperationExample("Fork an entry from published into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "from": "published" }""")]
 [OperationExample("Move the shared draft into a changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "move": true }""")]
@@ -229,7 +229,8 @@ public sealed record AddChangesetEntry : IOperation<ChangesetView>, IValidatable
 
     /// <summary>
     /// The parts to fork: <c>invariant</c> and locale codes. Null forks the invariant part and every variant the entry
-    /// has.
+    /// has. For an entry with a matched list and languages, every language with a shared draft comes along when one
+    /// language's shared draft enters, whatever this names.
     /// </summary>
     public IReadOnlyList<string>? Parts { get; init; }
 
@@ -386,7 +387,7 @@ public sealed record ScheduleChangeset : IOperation<ChangesetScheduleResult>
 [McpTool("update_scheduled_changeset", Title = "Update what is scheduled",
     Description = "Take the shared drafts of a scheduled changeset's entries in again (all entries, or the named ones) where they differ from the changeset's, and schedule it for the same time in one transaction, validated as scheduling would. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones. Shared changed fields win. Where approval is required, the changeset goes to in_review with the same time as its wish instead of being scheduled. Confirmed first when scheduling is.")]
 [Operation("changesets.updateScheduled", Effect = Effect.Publish, Scope = Scopes.ContentPublish, Permissions = [Access.Permissions.ContentWrite],
-    Summary = "Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.")]
+    Summary = "Take the shared drafts of a scheduled changeset's entries in again where they differ (no write time is compared) and schedule it for the same time, in one transaction. Shared changed fields win over the changeset's, also fields the running model doesn't have; other fields of the changeset stay. By default only the parts the changeset already has are taken in; locales names the parts to take, including new ones and invariant. For an entry with a matched list and languages, taking in one language's shared draft takes in every language's shared draft together, whatever locales named; the result's warnings name the languages that came along. Existing conflict markers still refuse. Validated as scheduling would be, with the new content in the timeline for later scheduled changesets. The result names, per entry and part, the fields taken in and those that replaced a changed value of the changeset's. Where approval is required, the content is taken in, a review is requested and the changeset moves to in_review with its time kept as wantedPublishAt.")]
 [HttpEndpoint("POST", "changesets/{changeset}/update-scheduled")]
 [OperationExample("Update what is scheduled from the shared drafts", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
 [OperationExample("Update one entry of the changeset", """{ "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01", "entries": ["0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90"] }""")]
@@ -405,7 +406,7 @@ public sealed record UpdateScheduledChangeset : IOperation<ChangesetUpdateSchedu
     /// <summary>The entries whose shared drafts to take in. Null takes in the shared drafts of every entry the changeset has.</summary>
     public IReadOnlyList<Guid>? Entries { get; init; }
 
-    /// <summary>The parts to take in: a locale, or <c>invariant</c> for the language-independent part. Null takes in only the parts the changeset already has a draft for.</summary>
+    /// <summary>The parts to take in: a locale, or <c>invariant</c> for the language-independent part. Null takes in only the parts the changeset already has a draft for. For an entry with a matched list and languages, taking in one language's shared draft takes in every language with a shared draft, whatever this names.</summary>
     public IReadOnlyList<string>? Locales { get; init; }
 }
 

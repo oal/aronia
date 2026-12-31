@@ -82,7 +82,7 @@ public sealed record CreateEntry : IOperation<EntryWriteResult>, IValidatableOpe
 
 [McpTool("update_entry", Assistant = true, Title = "Update an entry", Description = "Change an entry's fields: set (by path), unset, and list ops on components by key. Rich-text fields take { \"$markdown\": \"…\" } or { \"$html\": \"…\" }. The change goes to your per-client changeset unless you name a changeset or target shared; the result's target says which. A baseRevision is the sys.revision of a get_entry where the change goes: with that changeset, or without one for shared.")]
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
-    Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since.")]
+    Summary = "Change fields of an entry's draft (the shared draft, or a changeset's, forked on first write) with a field patch. With baseRevision, the patch still applies when the draft moved on, unless a field it touches changed since. For an entry with a matched list and languages, a changeset write starting from the shared draft brings every language with a shared draft as well; the result's warnings name them.")]
 [HttpEndpoint("PATCH", "entries/{entry}")]
 [OperationExample("Set a field and a component's field by key", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "set": { "heading": "Hello, world", "sections[k:7Hq2].headline": "Welcome!" }, "baseRevision": 7 }""")]
 [OperationExample("Insert and remove components", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "ops": [ { "op": "insert", "path": "sections", "value": { "type": "hero", "fields": { "headline": "New" } } }, { "op": "remove", "path": "sections", "key": "Zr4k" } ] }""")]
@@ -157,7 +157,7 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
 }
 
 [Operation("entries.replacePart", Effect = Effect.Write, Scope = Scopes.ContentWrite, MaxInputBytes = InputSizes.Content,
-    Summary = "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing.")]
+    Summary = "Replace one part of an entry's draft whole: the invariant part ('invariant') or a locale's variant. Fields left out go back to their defaults. Needs the exact current revision; sending back what entries.get returned changes nothing. For an entry with a matched list and languages, a changeset replace starting from the shared draft brings every language with a shared draft as well; the result's warnings name them.")]
 [HttpEndpoint("PUT", "entries/{entry}/parts/{locale}")]
 [OperationExample("Replace the en variant's fields", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "locale": "en", "baseRevision": 7, "fields": { "heading": "Hello", "summary": null } }""")]
 [OperationReasons(UsageReason.UnknownField, ValidationReason.FieldInvalid, ConflictReason.RevisionMismatch, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, RefusedReason.MissingPermission, RefusedReason.DraftLeased)]

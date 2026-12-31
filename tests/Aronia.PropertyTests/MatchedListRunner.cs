@@ -546,7 +546,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             throw new PropertyFailure($"shared languages differ in item keys: {string.Join(", ", sharedKeys.Select(k => $"{MatchedModel.LocaleCode(k.Locale)} [{string.Join(", ", k.Keys)}]"))}.");
         }
         var changesetKeys = new List<(int Locale, List<string?> Keys)>();
-        foreach (var locale in new[] { MatchedModel.En, MatchedModel.De })
+        foreach (var locale in new[] { MatchedModel.En, MatchedModel.De, MatchedModel.Fr })
         {
             var expected = model.View(true, locale);
             if (expected is null)
@@ -561,7 +561,7 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
             }
             revisions["changeset:" + MatchedModel.LocaleCode(locale)] = (long)json!["sys"]!["revision"]!;
             CheckFields(json!, expected, $"changeset {MatchedModel.LocaleCode(locale)}");
-            if (locale != MatchedModel.De)
+            if (locale == MatchedModel.En)
             {
                 changesetKeys.Add((locale, [.. json!["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));
             }

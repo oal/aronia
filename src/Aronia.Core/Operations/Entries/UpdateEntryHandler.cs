@@ -234,21 +234,35 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             };
         }
 
+        // Rule 1: a write that starts from the shared draft brings every language with a shared draft along.
+        List<string> entering = [];
+        List<string> companions = [];
+        List<string> existing = [];
+        if (target.Changeset is { } enteringChangeset && type.HasMatchedList && type.HasVariants && locale is not null
+            && !ctx.MatchedCarryDisabled
+            && loaded.Variant(locale) is { Draft: null, Published: null, SharedDraft: not null }
+            && touched.Any(p => !p.IsInvariant && p.Locale == locale))
+        {
+            entering = [locale, .. MatchedWrites.ComingAlong(loaded, entryChanges ?? [], [locale])];
+            companions = [.. entering.Where(l => l != locale)];
+            existing = [.. loaded.Variants.Values.Where(p => p.Draft is not null && !entering.Contains(p.Locale, StringComparer.Ordinal))
+                .Select(p => p.Locale).Order(StringComparer.Ordinal)];
+            await MatchedWrites.RequireEnteringAsync(ctx, loaded, enteringChangeset.Id, entering, sharedLayer: false, ct).ConfigureAwait(false);
+            if (companions.Count > 0)
+            {
+                MatchedWrites.WarnEntering(ctx, companions, [locale]);
+            }
+        }
+
         // What this write carries to the entry's other languages (the fields the patch touched; a changeset's fork may
         // bring other shared-draft fields into its view without this write changing them).
         var carryPlan = MatchedWrites.CarryPlan.None;
+        IReadOnlySet<string>? touchedFieldKeys = null;
         if (type.HasMatchedList)
         {
+            touchedFieldKeys = TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
             var carryContext = matched ?? new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx);
-            carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal));
-            // Keep a changeset's drafted matched lists alike: an entering draft is an edit and carries its own
-            // difference, and each draft aligns only with what the other drafted languages changed.
-            var entering = loaded.Variant(locale);
-            if (target.Changeset is not null && type.HasVariants && locale is not null && !ctx.MatchedCarryDisabled
-                && (entering is null || entering is { Draft: null, Published: null, SharedDraft: not null }))
-            {
-                carryPlan = carryPlan with { Entered = [locale] };
-            }
+            carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, touchedFieldKeys);
         }
 
         var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, revision =>
@@ -297,20 +311,45 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                     CheckpointPart = beforeFork,
                 }, schema, writerBefore));
             }
-            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(working, working.CurrentParent, writes, carryPlan, DraftLocale: locale)
+            foreach (var companion in companions)
+            {
+                var companionPart = loaded.Variant(companion)!;
+                var forkedPart = Forking.Fork(ctx, companionPart, Forking.FromShared, revision, out _);
+                var changed = forkedPart.Draft!.ChangedFields;
+                writes.Add(new DraftCompletion.PartWrite(forkedPart, forkedPart.CurrentFields, changed, changed)
+                {
+                    RowFields = changed,
+                    CarriedOnly = forkedPart.Draft.CarriedOnly,
+                });
+            }
+            var enteringPlan = entering.Count > 0;
+            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(working, working.CurrentParent, writes,
+                enteringPlan ? null : carryPlan, DraftLocale: locale)
             {
                 ReadPlanChanges = true,
+                Entering = enteringPlan ? entering : null,
+                Existing = existing,
+                EnteringSource = enteringPlan ? locale : null,
             });
         }, ct).ConfigureAwait(false);
         var after = completed.Loaded;
         var savedDraft = completed.Draft;
+        var otherLocales = completed.OtherLocales.Where(o => o.Locale != locale).ToList();
+        foreach (var companion in companions)
+        {
+            if (otherLocales.All(o => o.Locale != companion))
+            {
+                otherLocales.Add(new OtherLocale(companion, completed.Revision, after.Variant(companion)?.Draft?.ChangedFields ?? []));
+            }
+        }
+        otherLocales = [.. otherLocales.DistinctBy(o => o.Locale).OrderBy(o => o.Locale, StringComparer.Ordinal)];
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct, savedDraft?.Conflicts).ConfigureAwait(false),
             Target = target.ToResult(),
             Draft = savedDraft,
             Changes = outcome.Changes,
-            OtherLocales = [.. completed.OtherLocales.Where(o => o.Locale != locale)],
+            OtherLocales = otherLocales,
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
             Links = new WriteLinks(null, null, null),
             Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights),
