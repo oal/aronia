@@ -162,6 +162,13 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
                 "Review the plan again (schema.plan), then apply it with the new hash.");
         }
 
+        // Every start applies the schema, and nearly always there is nothing to do: that is seen without the lock (on SQLite, the right to
+        // write), which this start would else wait for. Whatever is missing is looked at again under it.
+        if (await UpToDateAsync(ctx, code, ct).ConfigureAwait(false) is { } current)
+        {
+            return current;
+        }
+
         ITimer? stillWaiting = null;
         try
         {
@@ -239,6 +246,43 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
         nextRevisions.TryAdd(code.Hash, number);
         return await ApplyPlanAsync(ctx, op, code, applied, plan, new SchemaHistory(folded, nextRevisions), number, ct).ConfigureAwait(false);
     }
+
+    /// <summary>The answer when the code's manifest is the applied one, with its indexes, sites, locales and tree types in place; null when there is something to do.</summary>
+    private static async ValueTask<SchemaApplyResult?> UpToDateAsync(OperationContext ctx, ContentSchema code, CancellationToken ct)
+    {
+        var latest = await ctx.Session.Schema.GetLatestRevisionAsync(ct).ConfigureAwait(false);
+        if (latest?.Hash != code.Hash || !SitesMatch(await ctx.Session.Schema.GetStoredSitesAsync(ct).ConfigureAwait(false), code))
+        {
+            return null;
+        }
+        var nothing = SchemaPlanner.Plan(code, code) with { Steps = [] };
+        if (!(await SchemaAnalysis.RepairIndexesAsync(ctx, nothing, code, ct).ConfigureAwait(false)).IsEmpty)
+        {
+            return null;
+        }
+        var (history, revisions) = await SchemaHistories.LoadAsync(ctx.Session.Schema, latest, ct).ConfigureAwait(false);
+        code.AttachHistory(new SchemaHistory(history, revisions));
+        ctx.OnCommitted(() => ctx.Registry.Set(new SchemaView(code) { IsApplied = true, Latest = code.Hash }));
+        return new SchemaApplyResult(false, latest.Number, code.Hash, nothing, ctx.DryRun);
+    }
+
+    /// <summary>Whether <see cref="SyncSitesAsync"/> would change nothing.</summary>
+    private static bool SitesMatch(StoredSites stored, ContentSchema code)
+    {
+        var sites = stored.Sites.Where(s => s.Ordinal is not null).ToList();
+        var trees = TreeTypesOf(code);
+        return sites.Count == code.Sites.Count
+            && SiteRows(code, default).All(row => sites.Exists(s => (s with { UpdatedAt = default }) == row))
+            && LocalesOf(code).All(stored.Locales.Contains)
+            && stored.TreeTypes.Count == trees.Count && trees.All(stored.TreeTypes.Contains);
+    }
+
+    private static IReadOnlyList<SiteRow> SiteRows(ContentSchema code, DateTimeOffset now) =>
+        [.. code.Sites.Select((s, i) => new SiteRow(s.Id, string.Join(",", s.Locales) + "|" + s.UrlStrategy, now) { DefaultLocale = s.DefaultLocale, Ordinal = i })];
+
+    private static IReadOnlyList<string> LocalesOf(ContentSchema code) => [.. code.Sites.SelectMany(s => s.Locales).Distinct(StringComparer.Ordinal)];
+
+    private static IReadOnlyList<string> TreeTypesOf(ContentSchema code) => [.. code.Types.Where(t => t.IsTreePage).Select(t => t.Key)];
 
     private static void CheckSupported(SchemaPlan plan)
     {
@@ -326,11 +370,9 @@ internal sealed partial class ApplySchemaHandler(ISchemaPolicy policy, Tokens.To
 
     private static async ValueTask SyncSitesAsync(OperationContext ctx, ContentSchema code, CancellationToken ct)
     {
-        await ctx.Session.Schema.UpsertSitesAsync(
-            [.. code.Sites.Select((s, i) => new SiteRow(s.Id, string.Join(",", s.Locales) + "|" + s.UrlStrategy, ctx.Now) { DefaultLocale = s.DefaultLocale, Ordinal = i })],
-            ct).ConfigureAwait(false);
-        await ctx.Session.Schema.UpsertLocalesAsync([.. code.Sites.SelectMany(s => s.Locales).Distinct(StringComparer.Ordinal)], ct).ConfigureAwait(false);
-        await ctx.Session.Schema.SyncTreeTypesAsync([.. code.Types.Where(t => t.IsTreePage).Select(t => t.Key)], ct).ConfigureAwait(false);
+        await ctx.Session.Schema.UpsertSitesAsync(SiteRows(code, ctx.Now), ct).ConfigureAwait(false);
+        await ctx.Session.Schema.UpsertLocalesAsync(LocalesOf(code), ct).ConfigureAwait(false);
+        await ctx.Session.Schema.SyncTreeTypesAsync(TreeTypesOf(code), ct).ConfigureAwait(false);
     }
 }
 
