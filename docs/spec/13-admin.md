@@ -395,14 +395,12 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 ### Locales and translation mode
 
-- **The language menu** lists the site's locales, each with its status in the layer. A missing one offers **Add {language}…**
-  (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
-- **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text there or can't be read. The menu marks missing texts. A language-limited grant edits texts only.
-- **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
-  `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
-- **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
-  Invariant fields aren't repeated. The other locale is the site's default when the form is in another one, until the person picks.
-- The page on the stage follows the form's locale.
+- **The language menu** lists locales and their status; a missing one offers **Add {language}…**
+  (`entries.addLocale`), empty or copied; the locale is in the address.
+- **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text or is unreadable, and offers Undo: unsent, it goes locally; else it waits for the result and reinserts at its place with its key, fields and `restoreTexts`; later text stays. Closing the toast, a later removal or leaving ends it; an open field shares the path. A language back without text is named. The menu marks missing texts; a limited grant edits texts only.
+- **A type has languages when a field is localized**, as the core's variants do; `types[].localized` is only a default.
+- **Translate** shows that locale's value read-only beside each localized field, by key in lists; **Copy** takes it over. Invariant fields aren't repeated; the other defaults to the site's.
+- Stage follows form's locale.
 
 ### Saving
 

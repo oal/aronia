@@ -19,6 +19,25 @@ describe("matched-list warnings", () => {
     expect(matchedWarningTexts([{ code: "languagesEntered", path: null, message: "x", locales: ["nb"] }], i18n)).toEqual([
       "Utkast på Norsk bokmål flyttes også til forespørselen. Alle utkast-språk for en oppføring flyttes samlet.",
     ]);
+    expect(matchedWarningTexts([{ code: "textsKept", path: "/fields/items", message: "kept", locales: ["nb"] }], i18n)).toEqual([
+      "Endringer gjort senere på Norsk bokmål ble beholdt.",
+    ]);
+    expect(matchedWarningTexts([{ code: "textsNotRestored", path: "/fields/items", message: "gone", locales: ["nb"] }], i18n)).toEqual([
+      "Versjonen for Norsk bokmål er borte, så de gjenopprettede elementene har ingen tekst.",
+    ]);
     expect(matchedWarningTexts([{ code: "leasedBy", path: null, message: "Nora is editing.", locales: null }], i18n)).toEqual([]);
+    expect(i18n.t("matched.undoNotRestored", { languages: i18n.languageName("nb") })).toBe(
+      "Gjenopprettet uten tekst på Norsk bokmål. Den versjonen er borte, så teksten kan ikke hentes tilbake.",
+    );
+  });
+
+  it("says in English when a language changed since and when its texts couldn't be brought back", () => {
+    const i18n = createI18n("en");
+    expect(matchedWarningTexts([{ code: "textsKept", path: "/fields/items", message: "kept", locales: ["nb"] }], i18n)).toEqual([
+      "Changes made later in Norwegian Bokmål were kept.",
+    ]);
+    expect(matchedWarningTexts([{ code: "textsNotRestored", path: "/fields/items", message: "gone", locales: ["nb"] }], i18n)).toEqual([
+      "The version for Norwegian Bokmål is gone, so the restored items have no text.",
+    ]);
   });
 });

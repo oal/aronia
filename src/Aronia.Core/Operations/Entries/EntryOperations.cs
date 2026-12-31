@@ -122,6 +122,15 @@ public sealed record UpdateEntry : IOperation<EntryWriteResult>, IValidatableOpe
     [MaxItems(MaxOps)]
     public IReadOnlyList<FieldOp>? Ops { get; init; }
 
+    /// <summary>
+    /// For an undo of a matched list: the entry's other languages the write changed, by locale, each mapped to the id
+    /// of the version its texts come from, or null for a language the write changed without losing a text. The core
+    /// reads the version and puts back only the items or objects the write brings back, paired by key and type. A dry
+    /// run's ids are placeholders, since it writes no versions.
+    /// </summary>
+    [Description("For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders.")]
+    public IReadOnlyDictionary<string, Guid?>? RestoreTexts { get; init; }
+
     /// <summary>The draft revision the caller last saw.</summary>
     [Description(BaseRevisions.Description)]
     public long? BaseRevision { get; init; }

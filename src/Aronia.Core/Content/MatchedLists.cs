@@ -66,8 +66,13 @@ public static class MatchedLists
     public static MatchedListCarry Carry(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? before, JsonArray? after,
         JsonArray? other) =>
         Carry(schema, field, context, before, after, other, null);
+    /// <summary>
+    /// As above, with <paramref name="restored"/>: what the other language held before, of which the texts of
+    /// items that the carry adds or replaces are taken (an undo puts back every language's own texts). An item the
+    /// other language has now keeps its current texts.
+    /// </summary>
     internal static MatchedListCarry Carry(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? before, JsonArray? after,
-        JsonArray? other, Action? step)
+        JsonArray? other, Action? step, JsonArray? restored = null)
     {
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(field);
@@ -75,7 +80,7 @@ public static class MatchedLists
         JsonArray afterList = after ?? [];
         JsonArray otherList = other ?? [];
         var state = new CarryState(schema, field, context, beforeList, afterList, otherList, step);
-        var result = CarryList(state, field, context, afterList, otherList);
+        var result = CarryList(state, field, context, afterList, otherList, restored);
         var writerLost = FindLostTexts(schema, field, context, beforeList, afterList);
         var otherLost = FindLostTexts(schema, field, context, otherList, result.List);
         return new MatchedListCarry(result.List, result.Changed, writerLost, otherLost);
@@ -1242,8 +1247,10 @@ public static class MatchedLists
         public bool BeforeHas(string key) => BeforeIndex.ContainsKey(key);
         public bool DropsLeftoverKey(string key) => AfterIndex.ContainsKey(key) || BeforeIndex.ContainsKey(key);
     }
-    private static (JsonArray List, bool Changed) CarryList(CarryState state, FieldSchema field, MatchedContext context, JsonArray after, JsonArray other)
+    private static (JsonArray List, bool Changed) CarryList(CarryState state, FieldSchema field, MatchedContext context, JsonArray after, JsonArray other,
+        JsonArray? restored = null)
     {
+        var restoreIndex = restored is null ? null : IndexItems(state.Schema, field, context, restored);
         var result = new JsonArray();
         foreach (var node in after)
         {
@@ -1253,7 +1260,7 @@ public static class MatchedLists
                 result.Add(node?.DeepClone());
                 continue;
             }
-            result.Add((JsonNode?)CarryListItem(state, field, context, current));
+            result.Add((JsonNode?)CarryListItem(state, field, context, current, restoreIndex));
         }
         foreach (var node in other)
         {
@@ -1274,15 +1281,18 @@ public static class MatchedLists
         }
         return (result, !SameNode(other, result));
     }
-    private static JsonObject CarryListItem(CarryState state, FieldSchema field, MatchedContext context, JsonObject current)
+    private static JsonObject CarryListItem(CarryState state, FieldSchema field, MatchedContext context, JsonObject current,
+        Dictionary<string, JsonObject>? restoreIndex = null)
     {
         var key = Text(current["key"]);
-        JsonObject? prior = null, other = null;
+        JsonObject? prior = null, other = null, restored = null;
         if (key is not null)
         {
             if (state.BeforeIndex.TryGetValue(key, out var old) && SameItemShape(field, current, old)) prior = old;
             if (state.OtherIndex.TryGetValue(key, out var theirs) && SameItemShape(field, current, theirs)) other = theirs;
+            if (restoreIndex is not null && restoreIndex.TryGetValue(key, out var kept) && SameItemShape(field, current, kept)) restored = kept;
         }
+        other ??= restored;
         if (Shared(current)) return CarryShared(current, other);
         var set = ItemSet(state.Schema, field, current);
         if (other is not null)
@@ -1294,7 +1304,7 @@ public static class MatchedLists
             {
                 result["fields"] = CarryFields(state, set, field.ChildContext(context), prior?["fields"] as JsonObject,
                     current["fields"] as JsonObject ?? new JsonObject(), other["fields"] as JsonObject ?? new JsonObject(),
-                    result["fields"] as JsonObject);
+                    result["fields"] as JsonObject, restored?["fields"] as JsonObject);
             }
             return result;
         }
@@ -1331,7 +1341,7 @@ public static class MatchedLists
         return result;
     }
     private static JsonObject CarryFields(CarryState state, IFieldSet set, MatchedContext context, JsonObject? priorFields,
-        JsonObject? currentFields, JsonObject? otherFields, JsonObject? start = null)
+        JsonObject? currentFields, JsonObject? otherFields, JsonObject? start = null, JsonObject? restoreFields = null)
     {
         var result = start is not null ? (JsonObject)start.DeepClone() : new JsonObject();
         var paired = otherFields is not null;
@@ -1352,7 +1362,8 @@ public static class MatchedLists
             {
                 var afterList = currentFields is not null ? Field(currentFields, field) as JsonArray ?? [] : [];
                 var otherList = paired ? Field(otherFields!, field) as JsonArray ?? [] : [];
-                result[field.Key] = CarryList(state, field, context, afterList, otherList).List;
+                var restoreList = restoreFields is not null && restoreFields.TryGetPropertyValue(field.Key, out var kept) ? kept as JsonArray : null;
+                result[field.Key] = CarryList(state, field, context, afterList, otherList, restoreList).List;
                 continue;
             }
             if (field.Kind == FieldKind.Component)
@@ -1360,7 +1371,8 @@ public static class MatchedLists
                 var prior = priorFields is not null ? Field(priorFields, field) as JsonObject : null;
                 var current = currentFields is not null ? Field(currentFields, field) as JsonObject : null;
                 var other = paired ? Field(otherFields!, field) as JsonObject : null;
-                result[field.Key] = CarrySingleComponentField(state, field, context, prior, current, other);
+                var restored = restoreFields is not null ? Field(restoreFields, field) as JsonObject : null;
+                result[field.Key] = CarrySingleComponentField(state, field, context, prior, current, other, restored);
                 continue;
             }
             if (field.Kind == FieldKind.Object && field.Object is { } objectSchema)
@@ -1368,7 +1380,8 @@ public static class MatchedLists
                 var prior = priorFields is not null ? Field(priorFields, field) as JsonObject : null;
                 var current = currentFields is not null ? Field(currentFields, field) as JsonObject : null;
                 var other = paired ? Field(otherFields!, field) as JsonObject : null;
-                result[field.Key] = CarrySingleObjectField(state, field, objectSchema, context, prior, current, other, priorFields is not null);
+                var restored = restoreFields != null ? Field(restoreFields, field) as JsonObject : null;
+                result[field.Key] = CarrySingleObjectField(state, field, objectSchema, context, prior, current, other, priorFields is not null, restored);
                 continue;
             }
             if (paired && otherFields!.ContainsKey(field.Key)) result[field.Key] = Field(otherFields, field)?.DeepClone();
@@ -1395,12 +1408,12 @@ public static class MatchedLists
         return result;
     }
     private static JsonObject? CarrySingleComponentField(CarryState state, FieldSchema field, MatchedContext context, JsonObject? priorLocal,
-        JsonObject? current, JsonObject? otherLocal)
+        JsonObject? current, JsonObject? otherLocal, JsonObject? restoredLocal = null)
     {
         if (current is not null)
         {
             var key = Text(current["key"]);
-            JsonObject? prior = null, other = null;
+            JsonObject? prior = null, other = null, restored = null;
             if (key is not null)
             {
                 if (state.BeforeIndex.TryGetValue(key, out var old) && SameSingleShape(current, old)) prior = old;
@@ -1411,7 +1424,9 @@ public static class MatchedLists
                 if (priorLocal is not null && SameSingleShape(current, priorLocal)) prior = priorLocal;
                 if (otherLocal is not null && SameSingleShape(current, otherLocal)) other = otherLocal;
             }
-            return CarrySingleComponentNode(state, field, context, current, prior, other);
+            if (restoredLocal is not null && SameSingleShape(current, restoredLocal)) restored = restoredLocal;
+            other ??= restored;
+            return CarrySingleComponentNode(state, field, context, current, prior, other, restored);
         }
         if (priorLocal is not null) return null;
         if (otherLocal is not null)
@@ -1422,7 +1437,7 @@ public static class MatchedLists
         return null;
     }
     private static JsonObject? CarrySingleComponentNode(CarryState state, FieldSchema field, MatchedContext context, JsonObject current,
-        JsonObject? prior, JsonObject? other)
+        JsonObject? prior, JsonObject? other, JsonObject? restored = null)
     {
         if (Shared(current))
         {
@@ -1447,7 +1462,7 @@ public static class MatchedLists
             if (current.ContainsKey("type")) paired["type"] = current["type"]?.DeepClone();
             paired["fields"] = CarryFields(state, pairedType, field.ChildContext(context), prior?["fields"] as JsonObject,
                 current["fields"] as JsonObject ?? new JsonObject(), other["fields"] as JsonObject ?? new JsonObject(),
-                paired["fields"] as JsonObject);
+                paired["fields"] as JsonObject, restored?["fields"] as JsonObject);
             return paired;
         }
         if (FindType(state.Schema, TypeOf(current)) is not { } type) return (JsonObject)current.DeepClone();
@@ -1455,18 +1470,20 @@ public static class MatchedLists
         component["key"] = current["key"]?.DeepClone();
         component["type"] = type.Key;
         component["fields"] = CarryFields(state, type, field.ChildContext(context), null,
-            current["fields"] as JsonObject ?? new JsonObject(), null);
+            current["fields"] as JsonObject ?? new JsonObject(), null, null, restored?["fields"] as JsonObject);
         return component;
     }
     private static JsonObject? CarrySingleObjectField(CarryState state, FieldSchema field, ObjectSchema objectSchema, MatchedContext context,
-        JsonObject? prior, JsonObject? current, JsonObject? other, bool parentHadPrior)
+        JsonObject? prior, JsonObject? current, JsonObject? other, bool parentHadPrior, JsonObject? restored = null)
     {
         var childContext = field.ChildContext(context);
         if (current is not null)
         {
-            if (other is not null) return CarryFields(state, objectSchema, childContext, prior, current, other, other);
+            // A localized plain object the write brings back takes the version's texts when the other language lost it.
+            other ??= restored;
+            if (other is not null) return CarryFields(state, objectSchema, childContext, prior, current, other, other, restored);
             if (prior is not null && parentHadPrior) return null;
-            return CarryFields(state, objectSchema, childContext, prior, current, null);
+            return CarryFields(state, objectSchema, childContext, prior, current, null, null, restored);
         }
         if (prior is not null) return null;
         if (other is not null) return PruneField(state.Schema, field, context, other, state.DropsLeftoverKey) as JsonObject;

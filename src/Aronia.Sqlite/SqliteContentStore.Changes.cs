@@ -706,6 +706,17 @@ internal sealed partial class SqliteContentStore
                 r.GetUuid(4), r.GetUuid(5), r.GetActor(6), r.GetObject(7), r.GetTime(8)), ct, [.. parameters]).ConfigureAwait(false);
     }
 
+    public async ValueTask<IReadOnlyList<string>> GetVariantLocalesAddedAfterRevisionAsync(Guid entryId, long revision, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT DISTINCT e.payload ->> 'locale' FROM events e INDEXED BY events_entry
+            WHERE e.entry_id = $1 AND e.type = 'entry.variantCreated'
+              AND e.position > COALESCE((
+                SELECT min(w.position) FROM events w INDEXED BY events_entry
+                WHERE w.entry_id = $1 AND w.type IN ('entry.draftSaved', 'changeset.entryAdded')
+                  AND CAST(w.payload ->> 'revision' AS INTEGER) = $2), 9223372036854775807)
+            """, r => r.GetString(0), ct, Sql.Uuid(entryId), Sql.Long(revision)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken ct,
         ChangesetAudience? audience = null)
     {

@@ -457,7 +457,8 @@ internal static class EntryWrites
     /// <returns>The saved draft, or null when none remains.</returns>
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
         IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null,
-        IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null, bool carriedOnly = false, bool checkAccess = true)
+        IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null, bool carriedOnly = false, bool checkAccess = true,
+        Action<VersionRow>? onCheckpoint = null)
     {
         if (autosave)
         {
@@ -471,7 +472,10 @@ internal static class EntryWrites
             if (checkpointBeforeRemoval)
             {
                 // Whether there is a draft to keep is decided on the part as it stood before any fork into a changeset.
-                await Checkpoints.RemovalAsync(ctx, checkpointPart ?? part, parentId, ct, checkpointBefore).ConfigureAwait(false);
+                if (await Checkpoints.RemovalAsync(ctx, checkpointPart ?? part, parentId, ct, checkpointBefore).ConfigureAwait(false) is { } kept)
+                {
+                    onCheckpoint?.Invoke(kept);
+                }
             }
             else
             {

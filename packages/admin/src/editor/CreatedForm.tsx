@@ -1,6 +1,8 @@
 // The picker's Create new (docs/spec/13-admin.md#field-editors), step two: the entry CreateEntry.tsx made is filled in with
 // the same form the editor uses (lease, autosave, held refusals, the leave check), and picked when the dialog closes.
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useMatchedRemovalUndo } from "./matchedUndo.js";
+import { Toast } from "../components/Toast.js";
 import { releaseLeaseOnExit } from "../api.js";
 import { useApp } from "../app.js";
 import { Button, Notice } from "../components/ui.js";
@@ -54,7 +56,8 @@ export function CreatedForm({
   // Closing writes what is left first (Done already has; anything else that closes the form waits for it).
   useEffect(() => () => saving.close(), [saving]);
   const leaving = useLeaveCheck(saving, target);
-  const ctx = useFormValue({ session, saving, model, type, target, readOnly, hold, announce: parent.announce });
+  const matchedUndo = useMatchedRemovalUndo(session);
+  const ctx = useFormValue({ session, saving, model, type, target, readOnly, hold, announce: parent.announce, onMatchedRemoved: matchedUndo.onMatchedRemoved });
   const done = useCallback(async () => {
     setBusy(true);
     if (!(await saving.saved())) {
@@ -95,6 +98,7 @@ export function CreatedForm({
           </Button>
         </div>
       </div>
+      <Toast message={matchedUndo.message} onClose={matchedUndo.onClose} />
       {leaving}
     </FormContext.Provider>
   );

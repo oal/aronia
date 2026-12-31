@@ -78,6 +78,8 @@ export interface FormContextValue {
   otherValues: ReadonlyMap<string, JsonObject>;
   /** Reads those languages again before a decision that depends on what they hold now. */
   readOtherValues: () => Promise<ReadonlyMap<string, JsonObject>>;
+  /** Offers Undo in the editor after an item of a matched list is removed. */
+  onMatchedRemoved?: ((name: string) => void) | undefined;
   /** Who took over editing, when that is why nothing can be written. */
   takenBy?: string | null;
   /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
@@ -195,6 +197,7 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.otherLanguages === b.otherLanguages &&
     a.isMatchedList === b.isMatchedList &&
     a.readOtherValues === b.readOtherValues &&
+    a.onMatchedRemoved === b.onMatchedRemoved &&
     a.goesOn === b.goesOn &&
     a.claims === b.claims &&
     a.orderHeld === b.orderHeld &&

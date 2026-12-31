@@ -48,6 +48,22 @@ internal static class MatchedWrites
         /// <summary>Languages that entered the changeset from their published version in this write, so their old texts are held by the published version.</summary>
         public IReadOnlySet<string>? PublishedLanguages { get; init; }
 
+        /// <summary>
+        /// What the versions named by <see cref="UpdateEntry.RestoreTexts"/> hold, by locale and top-level field: items
+        /// or objects the carry brings back take their texts from here. A language the write changed without losing a
+        /// text has no entry.
+        /// </summary>
+        public IReadOnlyDictionary<string, JsonObject>? RestoredFields { get; set; }
+
+        /// <summary>Languages whose named version is gone or can't be read: their items come back without texts, with a warning.</summary>
+        public IReadOnlySet<string>? MissingRestoreVersions { get; set; }
+
+        /// <summary>In a changeset with restore texts: the languages that may receive the carried items (those with a draft in the layer).</summary>
+        public IReadOnlySet<string>? AllowedLocales { get; set; }
+
+        /// <summary>The revision the write was based on, to tell whether another language changed since.</summary>
+        public long? BaseRevision { get; set; }
+
         private ContentTypeSchema Type => Loaded.Type;
 
         /// <summary>
@@ -114,6 +130,10 @@ internal static class MatchedWrites
             }
             foreach (var locale in MatchedWrites.AvailableLocales(Loaded, Target, Changes, writerLocale))
             {
+                if (AllowedLocales is not null && !AllowedLocales.Contains(locale))
+                {
+                    continue;
+                }
                 var part = Loaded.Variant(locale)!;
                 var before = Loaded.CurrentFields(locale);
                 var after = (JsonObject)before.DeepClone();
@@ -125,12 +145,26 @@ internal static class MatchedWrites
                     {
                         continue;
                     }
+                    JsonArray? restoredList = RestoredFields is not null && RestoredFields.TryGetValue(locale, out var restoredFields) &&
+                        restoredFields.TryGetPropertyValue(field.Key, out var restoredValue)
+                        ? restoredValue as JsonArray : null;
+                    if (restoredList is not null && BaseRevision is { } baseRevision && part.FieldRevision(field.Key) > baseRevision)
+                    {
+                        Operation?.Warn(new WriteWarning("textsKept", "/fields/" + field.Key,
+                            $"The matched list '{field.Key}' in '{locale}' changed since the write being undone; those changes are kept and the texts that come back are put in beside them.") { Locales = [locale] });
+                    }
                     var carried = MatchedLists.Carry(Schema, field, MatchedContext.Entry,
-                        writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray);
+                        writerBefore[field.Key] as JsonArray, writerAfter[field.Key] as JsonArray, before[field.Key] as JsonArray,
+                        step: null, restored: restoredList);
                     writerLost |= carried.WriterLostTexts;
                     if (!carried.Changed)
                     {
                         continue;
+                    }
+                    if (MissingRestoreVersions?.Contains(locale) == true)
+                    {
+                        Operation?.Warn(new WriteWarning("textsNotRestored", "/fields/" + field.Key,
+                            $"The version to bring back the texts of matched list '{field.Key}' in '{locale}' is gone or can't be read; the items come back without their texts.") { Locales = [locale] });
                     }
                     after[field.Key] = carried.List;
                     changed.Add(field.Key);
@@ -197,12 +231,14 @@ internal static class MatchedWrites
         /// <c>entry.draftSaved</c>. The caller projects the layer once with the returned entry.
         /// </summary>
         public ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
-            OperationContext ctx, LoadedEntry after, ResolvedTarget target, long revision, Guid? parentId, CancellationToken ct) =>
-            MatchedWrites.SaveAsync(ctx, after, target, this, revision, parentId, ct);
+            OperationContext ctx, LoadedEntry after, ResolvedTarget target, long revision, Guid? parentId, CancellationToken ct,
+            Action<string, VersionRow>? onCheckpoint = null) =>
+            MatchedWrites.SaveAsync(ctx, after, target, this, revision, parentId, ct, onCheckpoint);
     }
 
     private static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
-        OperationContext ctx, LoadedEntry after, ResolvedTarget target, CarryPlan plan, long revision, Guid? parentId, CancellationToken ct)
+        OperationContext ctx, LoadedEntry after, ResolvedTarget target, CarryPlan plan, long revision, Guid? parentId, CancellationToken ct,
+        Action<string, VersionRow>? onCheckpoint = null)
     {
         if (!plan.HasWork)
         {
@@ -252,6 +288,7 @@ internal static class MatchedWrites
                 CheckpointBeforeRemoval = carry.LostTexts,
                 CheckpointPart = checkpointPart,
                 CarriedOnly = carriedOnly,
+                OnCheckpoint = onCheckpoint is null ? null : version => onCheckpoint(carry.Locale, version),
             }, ct).ConfigureAwait(false);
             after = after.WithPart(saved);
             result.Add(new OtherLocale(carry.Locale, revision, saved.Draft?.ChangedFields ?? []));
@@ -362,14 +399,14 @@ internal static class MatchedWrites
 
     /// <summary>
     /// Brings languages into a changeset: who comes along (a language entering from the shared draft brings the
-    /// other shared drafts), rights and leases, the taken-down check against this changeset only, the fork (from the
+    /// other shared drafts), rights, the taken-down check against this changeset only, the fork (from the
     /// shared draft or the published version), the reconciliation plan, and which new drafts are carried only.
     /// Nothing is saved; the caller carries its write's own difference and decides which entered languages stay out.
-    /// Without <paramref name="checkLeases"/> the caller checks the leases of the languages it writes, with their changed fields.
+    /// The caller checks the leases of the languages it writes, with the fields that change there, before the first save.
     /// </summary>
     internal static async ValueTask<EnteringStep> EnterAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<ChangeRow> changes, IReadOnlyList<string> requested, bool bringCompanions, bool allowStayOut,
-        bool includeLiveTargets, long? revision, string? writerLocale, CancellationToken ct, bool checkLeases = true)
+        bool includeLiveTargets, long? revision, string? writerLocale, CancellationToken ct)
     {
         if (target.Changeset is not { } changeset)
         {
@@ -410,7 +447,7 @@ internal static class MatchedWrites
             (writerPart.Published is not null ||
              (companions.Count == 0 && writerPart is { LastPublished: not null, SharedDraft.ChangedFields.Count: 0 }));
 
-        await RequireEnteringAsync(ctx, loaded, changeset.Id, entering, sharedLayer: false, ct, leases: checkLeases && !mayStayOut).ConfigureAwait(false);
+        await RequireEnteringAsync(ctx, loaded, changeset.Id, entering, sharedLayer: false, ct, leases: false).ConfigureAwait(false);
         if (companions.Count > 0)
         {
             var asked = candidates.Where(l => loaded.Variant(l) is { Published: null }).Order(StringComparer.Ordinal).ToList();

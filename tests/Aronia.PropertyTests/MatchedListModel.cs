@@ -958,14 +958,8 @@ internal sealed class MatchedModel
                     }
                 }
             }
-            // The write comes after: its entering rights and leases are checked before the patch is applied. A published
-            // language's lease is checked later, because a write that changes nothing leaves it out.
-            var earlyLeased = entering.Count(l => _leases.TryGetValue((true, l), out var owner) && owner != command.Actor);
-            if (blockingLeases && !_published[locale] && earlyLeased > 0)
-            {
-                outcome.Reason = "draftLeased";
-                return outcome;
-            }
+            // The write comes after: its entering rights are checked before the patch is applied. Leases wait until the
+            // patch says which fields change.
             if (command.Actor == 2 && limitedActor)
             {
                 var refusedEarly = entering.Where(l => l != En).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();

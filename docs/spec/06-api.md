@@ -773,35 +773,33 @@ the first one's id and number at the top for single-part entries, the locales th
 }
 ```
 
-- `draft.changedFields` lists the top-level fields the draft changes relative to its base, the unit of merging in v1.
+- `draft.changedFields` lists the top-level fields the draft changes from its base, the unit of merging in v1.
   `otherLocales` lists each other language whose draft this write changed by carrying a matched list's change or
   entering with the shared drafts ([03](03-content-model.md#components)): its locale, the part's new revision (one
-  revision for every part it changes), and the fields its draft changes, empty when a carry returns the language to
-  its published version and deletes the draft. Every entry write result carries it; `entries.create`,
-  `entries.duplicate` and `entries.addLocale` with `from` report it empty, and a dry run matches the real call. A
-  matched-list carry warns `matchedListKeys`, and `textsLost` naming each language whose texts it removed or
-  replaced, as [03](03-content-model.md#components) says. A publish leaving out a non-live
-  carried-only language warns `languageNotLive`; its carry warns `textsLost` on lost texts.
+  for all parts it changes), and its changed fields, empty when a carry returns it to its published version and
+  deletes the draft. Every entry write carries it; creates, duplicates and `entries.addLocale`
+  with `from` report it empty; dry runs match. A carry warns `matchedListKeys`, and `textsLost` naming each language
+  whose texts it removed or replaced ([03](03-content-model.md#components)). A non-live
+  carried-only language left out warns `languageNotLive`; its carry `textsLost`.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
-  `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
-  null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
-  dropped and new ones appended at the end (so an item inserted anywhere else, or a move, reports it).
-- `sideEffects` shows what hooks changed. Always empty, since the hooks (`IBeforeSave<T>`,
+  `changesets.diff`: list ops and a list set whole show the items inserted (`before` null), removed (`after` null)
+  and changed inside, and the list's order (`sections#order`) unless it is the old list with removed items dropped
+  and new ones appended (so an insert elsewhere, or a move, reports it).
+- `sideEffects` shows what hooks changed: always empty, since hooks (`IBeforeSave<T>`,
   [10](10-platform.md#modules)) are not built yet.
-- `undo` is an operation call that reverses this one.
+- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to the version holding its texts, or null if none was lost; it carries no text. A gone version brings items back empty, warned `textsNotRestored`; `textsKept` names a language changed since, keeping its changes.
 - `leasedBy` comes on every result that carries `warnings` (entry writes, `changesets.addEntry`,
   `changesets.removeEntry`, `drafts.discard` and `plans.apply`) when the write met someone else's edit lease
   ([13](13-admin.md#edit-leases)): one on the whole part, or a claim on a field it changes. `entries.replacePart` and a
   move of a component list meet every claim on the part. The CLI's envelope and both MCP servers pass `warnings` on.
-- A warning may carry `count` and `entries` (ids). `entries.delete` of a tree page with pages
-  under it that aren't placed (never published or unpublished: they live in its drafted children, [05](05-storage.md#drafted-places))
-  warns `unplacedChildren` with how many and the first 20 ids, in the shared draft and when the delete is recorded in a
-  changeset (the changeset's view of its children), on the dry run and the real call alike: deleted, it hides them
-  from the tree until it is restored or they are moved under another page. They stay drafts and aren't deleted.
-- A plan written into an existing open changeset warns `unnamedEntries` for entries created in
-  that changeset that no step of the plan names or touches, with `count` and the first 10 ids in `entries`, on the dry
-  run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
-  its type and id only.
+- A warning may carry `count` and `entries` (ids). `entries.delete` of a tree page with unplaced pages under it
+  (never published or unpublished: they live in its drafted children, [05](05-storage.md#drafted-places)) warns
+  `unplacedChildren` with how many and the first 20 ids, in the shared draft and when recorded in a changeset (its
+  view of its children), on dry runs and real calls alike: deleting hides them from the tree until it is restored or
+  they are moved. They stay drafts and aren't deleted.
+- A plan written into an existing open changeset warns `unnamedEntries` for entries created there that no step names
+  or touches, with `count` and the first 10 ids in `entries`, on dry runs and real calls alike and once at the end of a
+  run ([08](08-agents.md#plans)); the message names each entry by its type and id only.
 - `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset` values set a field
   (the same field after renamed keys, except a computed value's whole key, and for a localized field only in the same
   locale with the default filled in; compared after `$key` is resolved) and a later value overrides it with a
