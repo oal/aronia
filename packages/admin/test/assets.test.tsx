@@ -86,6 +86,7 @@ const operations = [
   "drafts.checkpoint",
   "uploads.create",
   "uploads.file",
+  "uploads.link",
 ];
 
 const file = (sha: string, name: string, mediaType: string, extra: { [key: string]: Json } = {}): Json => ({ sha256: sha, name, mediaType, size: 245_760, width: 1600, height: 1067, focalPoint: null, ...extra });
@@ -141,6 +142,10 @@ function host(extra: Handler = () => undefined) {
       return { status: 201, body: created(made(++count), body.type, null) };
     }
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) return { status: 200, body: "image" };
+    if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/link")) {
+      const sha = path.split("/")[5] ?? "";
+      return { status: 200, body: { url: `${BASE}/uploads/${sha}/content?access=4102444800~test`, expiresAt: "2100-01-01T00:00:00Z" } };
+    }
     return undefined;
   });
 }
@@ -451,6 +456,21 @@ describe("an asset's form", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reset to center" }));
     await waitFor(() => expect(screen.getByTestId("focal-text").textContent).toBe("Not set (crops center on the image)."));
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("shows a video's file with the media player on the stage, while images keep the focal point picker", async () => {
+    const video = { sha256: "ab".repeat(32), name: "reading-room.webm", mediaType: "video/webm", size: 4_000_000, width: 1280, height: 720, focalPoint: null };
+    const h = editorHost((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries/${IMG}` && call.method === "GET") return { status: 200, body: imageEntry({ alt: "Reading room tour", blob: video }, 2) };
+      return undefined;
+    });
+    renderAt(`/admin/entries/${IMG}`, h);
+    const player = await screen.findByTestId("media-player-video");
+    expect(screen.getByTestId("editor-stage").contains(player)).toBe(true);
+    expect(player.getAttribute("aria-label")).toBe("Reading room tour");
+    expect(screen.queryByRole("slider", { name: "Part to keep in view" })).toBeNull();
+    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/uploads/${video.sha256}/link`)).toBe(true));
   });
 
   it("has the file on the stage and its fields open in the drawer", async () => {

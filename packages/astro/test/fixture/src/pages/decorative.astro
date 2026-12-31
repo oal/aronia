@@ -1,0 +1,22 @@
+---
+// A decorative picture: it has alt text on the asset, but the flag makes the rendered <img> alt="".
+import Image from "../../../../components/Image.astro";
+
+const asset = {
+  id: "0195-image",
+  type: "image",
+  sys: { title: "A lake", url: null },
+  url: "https://cms.example.com/api/query/v1/assets/0195-image/lake.jpg?v=0123456789ab",
+  mediaType: "image/jpeg",
+  width: 800,
+  height: 600,
+  alt: "A lake",
+  decorative: true,
+  focalPoint: null,
+};
+---
+<html lang="en">
+  <body>
+    <Image asset={asset} widths={[640]} />
+  </body>
+</html>

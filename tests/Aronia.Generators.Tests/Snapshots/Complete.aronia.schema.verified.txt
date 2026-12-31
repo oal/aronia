@@ -6,13 +6,13 @@ namespace Sample.Model;
 partial class SampleModel
 {
     /// <summary>The schema manifest hash.</summary>
-    public const string ManifestHash = "sha256:24454ee8132460974f2949a211dbf75c4eb5ae258cdf1e608e44da3b00909649";
+    public const string ManifestHash = "sha256:cccd33768ce0a15560d943a502d004e5c51f6492027cb67fa0c36a9c99ea2a83";
 
     /// <summary>The schema manifest, exactly as the build writes it to aronia.schema.json.</summary>
     public const string ManifestJson = """"
 {
   "formatVersion": 1,
-  "hash": "sha256:24454ee8132460974f2949a211dbf75c4eb5ae258cdf1e608e44da3b00909649",
+  "hash": "sha256:cccd33768ce0a15560d943a502d004e5c51f6492027cb67fa0c36a9c99ea2a83",
   "sites": [
     {
       "id": "docs",
@@ -81,6 +81,19 @@ partial class SampleModel
           "constraints": {},
           "builtIn": false,
           "label": "Alt text"
+        },
+        {
+          "key": "decorative",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Decorative",
+          "description": "The picture is only decoration, so it needs no alt text."
         },
         {
           "key": "caption",

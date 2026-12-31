@@ -844,6 +844,84 @@ function channel(value) {
   return Math.max(0, Math.min(255, Math.round(value)));
 }
 
+/** A 16-bit mono PCM WAV of `seconds` of a 440 Hz tone, sniffed as audio/wav. */
+function wavBytes(seconds, sampleRate = 8000) {
+  const samples = seconds * sampleRate;
+  const dataSize = samples * 2;
+  const bytes = Buffer.alloc(44 + dataSize);
+  bytes.write("RIFF", 0, "ascii");
+  bytes.writeUInt32LE(36 + dataSize, 4);
+  bytes.write("WAVE", 8, "ascii");
+  bytes.write("fmt ", 12, "ascii");
+  bytes.writeUInt32LE(16, 16);
+  bytes.writeUInt16LE(1, 20);
+  bytes.writeUInt16LE(1, 22);
+  bytes.writeUInt32LE(sampleRate, 24);
+  bytes.writeUInt32LE(sampleRate * 2, 28);
+  bytes.writeUInt16LE(2, 32);
+  bytes.writeUInt16LE(16, 34);
+  bytes.write("data", 36, "ascii");
+  bytes.writeUInt32LE(dataSize, 40);
+  for (let i = 0; i < samples; i++) bytes.writeInt16LE(Math.round(Math.sin((2 * Math.PI * 440 * i) / sampleRate) * 8000), 44 + i * 2);
+  return bytes;
+}
+
+/** An AVI header and a little data: sniffed as video/x-msvideo, which no browser plays. */
+function aviBytes(length = 4096) {
+  const bytes = Buffer.alloc(length);
+  bytes.write("RIFF", 0, "ascii");
+  bytes.writeUInt32LE(length - 8, 4);
+  bytes.write("AVI ", 8, "ascii");
+  for (let i = 12; i < length; i++) bytes[i] = i % 251;
+  return bytes;
+}
+
+/** Records about a second of moving colour on a canvas as WebM, in the page (Chromium plays WebM, not H.264). */
+async function recordWebm(page) {
+  const base64 = await page.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 180;
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("no 2d canvas context");
+    let frame = 0;
+    const draw = () => {
+      context.fillStyle = `hsl(${(frame * 6) % 360} 70% 45%)`;
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.fillStyle = "#ffffff";
+      context.fillRect(20 + (frame % 160), 60, 60, 60);
+      frame++;
+    };
+    draw();
+    const timer = setInterval(draw, 33);
+    const stream = canvas.captureStream(30);
+    const mimeType = ["video/webm;codecs=vp8", "video/webm;codecs=vp9", "video/webm"].find((type) => MediaRecorder.isTypeSupported(type));
+    if (!mimeType) {
+      clearInterval(timer);
+      throw new Error("MediaRecorder has no WebM type");
+    }
+    const recorder = new MediaRecorder(stream, { mimeType });
+    const chunks = [];
+    recorder.ondataavailable = (event) => {
+      if (event.data.size > 0) chunks.push(event.data);
+    };
+    const stopped = new Promise((resolve) => {
+      recorder.onstop = resolve;
+    });
+    recorder.start();
+    await new Promise((resolve) => setTimeout(resolve, 1200));
+    recorder.stop();
+    await stopped;
+    clearInterval(timer);
+    const bytes = new Uint8Array(await new Blob(chunks, { type: "video/webm" }).arrayBuffer());
+    let binary = "";
+    const step = 0x8000;
+    for (let i = 0; i < bytes.length; i += step) binary += String.fromCharCode(...bytes.subarray(i, i + step));
+    return btoa(binary);
+  });
+  return Buffer.from(base64, "base64");
+}
+
 /** An orchard at dusk, roughly: a sky gradient, hills and a few trees (for the lead image and the upload). */
 function orchard(width, height, hue = 0) {
   return png(width, height, (x, y) => {
@@ -4036,9 +4114,9 @@ function noisePng(width, height) {
 /**
  * M14-B: the media library (a grid with thumbnails in both languages and themes, an unpublished image among them, files
  * dropped on the page with their progress and the core's refusal of one), an asset's form (the focal point moved with
- * the keyboard and saved, where used), the asset picker's thumbnails, global search (Ctrl-K, a search, a pasted path
- * opening the page), a delete that hides unpublished pages under it, and phone width; axe and CSP on each, screenshots
- * in `out`. Returns the paths written.
+ * the keyboard and saved, the video and audio players with seeking and an unplayable format, where used), the asset
+ * picker's thumbnails, global search (Ctrl-K, a search, a pasted path opening the page), a delete that hides
+ * unpublished pages under it, and phone width; axe and CSP on each, screenshots in `out`. Returns the paths written.
  */
 export async function m14bFlow({ browser, host, storageState, out, dev, work, article }) {
   mkdirSync(out, { recursive: true });
@@ -4265,6 +4343,112 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await used.getByRole("link", { name: articleTitle }).click();
   await f.page.waitForURL(new RegExp(`/admin/entries/${article}`), { timeout: 15_000 });
   ok("where used lists the article that uses the image, by the field's label, and opens it");
+
+  // 4b. Video and audio players (issue #1094): a generated WAV of several minutes plays through a signed, ranged
+  // address without a bearer token; a WebM made in the page shows its video; an AVI says the browser can't play it.
+  const wav = await upload(host, olaToken, "garden-notes.wav", wavBytes(180), "audio/wav");
+  const audioId = (await asOla("POST", "entries", { type: "audio", locale: "en", target: "shared", fields: { blob: { sha256: wav.sha256, name: "garden-notes.wav" }, title: "Garden notes" } })).entry.id;
+  const playerPage = await open();
+  const ranged = [];
+  const badMedia = [];
+  playerPage.page.on("response", (response) => {
+    const request = response.request();
+    if (!request.url().includes(`/uploads/${wav.sha256}/content`)) return;
+    const range = request.headers()["range"] ?? null;
+    if (range) ranged.push({ range, status: response.status(), contentRange: response.headers()["content-range"] ?? null });
+    if (response.status() >= 400) badMedia.push(`${response.status()} ${request.url()}`);
+  });
+  await playerPage.page.goto(`${host}/admin/entries/${audioId}?locale=en&mode=edit`);
+  const audioElement = playerPage.page.locator('[data-testid="media-player-audio"]');
+  await audioElement.waitFor({ timeout: 20_000 }).catch(() => fail("the audio asset's form has no audio player"));
+  await playerPage.page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="media-player-audio"]');
+    return el instanceof HTMLMediaElement && Number.isFinite(el.duration) && el.duration > 0;
+  }, null, { timeout: 20_000 }).catch(() => fail("the audio player didn't load its metadata"));
+  const opened = await audioElement.evaluate((el) => ({ paused: el.paused, time: el.currentTime, duration: el.duration }));
+  if (!opened.paused || opened.time !== 0) fail(`the audio player started by itself: ${JSON.stringify(opened)}`);
+  if (opened.duration < 60) fail(`the audio duration is ${opened.duration}s, not several minutes`);
+  await check(playerPage.page, playerPage.errors, "audio player (en, light, desktop)");
+  await shoot(playerPage.page, "audio-player-en-light-desktop");
+  // Seeking near the end goes through a Range request answered 206 from the signed address; then it plays from there.
+  ranged.length = 0;
+  const seeked = await audioElement.evaluate(async (el) => {
+    const target = Math.max(0, el.duration - 5);
+    el.currentTime = target;
+    await new Promise((resolve) => {
+      const done = () => {
+        el.removeEventListener("seeked", done);
+        resolve();
+      };
+      el.addEventListener("seeked", done);
+      setTimeout(resolve, 5000);
+    });
+    return { currentTime: el.currentTime, target };
+  });
+  if (Math.abs(seeked.currentTime - seeked.target) > 2) fail(`seeking near the end landed at ${seeked.currentTime}s, not ${seeked.target}s`);
+  await until("seeking didn't send a Range request answered 206", async () => ranged.some((r) => r.status === 206 && r.contentRange?.startsWith("bytes ") === true));
+  await audioElement.evaluate(async (el) => {
+    el.muted = true;
+    await el.play();
+  }).catch((error) => fail(`the audio didn't play: ${error}`));
+  await playerPage.page.waitForFunction((target) => {
+    const el = document.querySelector('[data-testid="media-player-audio"]');
+    return el instanceof HTMLMediaElement && !el.paused && el.currentTime > target + 0.1;
+  }, seeked.target, { timeout: 10_000 }).catch(() => fail("the audio player didn't start playing"));
+  await audioElement.evaluate((el) => el.pause());
+  if (badMedia.length > 0) fail(`the media address answered with errors: ${badMedia.join(", ")}`);
+  await check(playerPage.page, playerPage.errors, "audio player after seeking (en, light, desktop)");
+  ok("the audio player opened paused, sought near the end with a ranged 206 from its signed address, and played");
+  await playerPage.context.close();
+
+  // Norwegian, dark, at phone width: the audio player.
+  const audioNb = await open({ lang: "nb", theme: "dark", device: "phone" });
+  await audioNb.page.goto(`${host}/admin/entries/${audioId}?locale=en&mode=edit`);
+  await audioNb.page.locator('[data-testid="media-player-audio"]').waitFor({ timeout: 20_000 }).catch(() => fail("the audio player is missing in Norwegian"));
+  await check(audioNb.page, audioNb.errors, "audio player (nb, dark, phone)");
+  await shoot(audioNb.page, "audio-player-nb-dark-phone");
+  await audioNb.context.close();
+
+  // A short WebM recorded in the page: the video element shows its first frame and plays.
+  const webm = await recordWebm(f.page);
+  const videoBlob = await upload(host, olaToken, "reading-room-tour.webm", webm, "video/webm");
+  const videoId = (await asOla("POST", "entries", { type: "video", locale: "en", target: "shared", fields: { blob: { sha256: videoBlob.sha256, name: "reading-room-tour.webm" }, title: "Reading room tour" } })).entry.id;
+  const videoPage = await open();
+  await videoPage.page.goto(`${host}/admin/entries/${videoId}?locale=en&mode=edit`);
+  const videoElement = videoPage.page.locator('[data-testid="media-player-video"]');
+  await videoElement.waitFor({ timeout: 20_000 }).catch(() => fail("the video asset's form has no video player"));
+  await videoPage.page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="media-player-video"]');
+    return el instanceof HTMLVideoElement && el.readyState >= 1 && el.videoWidth > 0;
+  }, null, { timeout: 20_000 }).catch(() => fail("the video player didn't load a picture"));
+  const videoOpened = await videoElement.evaluate((el) => ({ paused: el.paused, time: el.currentTime, width: el.videoWidth }));
+  if (!videoOpened.paused || videoOpened.time !== 0) fail(`the video player started by itself: ${JSON.stringify(videoOpened)}`);
+  await videoElement.evaluate(async (el) => {
+    el.muted = true;
+    await el.play();
+  }).catch((error) => fail(`the video didn't play: ${error}`));
+  await videoPage.page.waitForFunction(() => {
+    const el = document.querySelector('[data-testid="media-player-video"]');
+    return el instanceof HTMLVideoElement && !el.paused && el.currentTime > 0.1;
+  }, null, { timeout: 10_000 }).catch(() => fail("the video player didn't start playing"));
+  await videoElement.evaluate((el) => el.pause());
+  await check(videoPage.page, videoPage.errors, "video player (en, light, desktop)");
+  await shoot(videoPage.page, "video-player-en-light-desktop");
+  ok("the video player showed the first frame, opened paused and played");
+  await videoPage.context.close();
+
+  // An AVI header: a browser can't play it, so the message and the download show.
+  const avi = await upload(host, olaToken, "archive-clip.avi", aviBytes(), "video/x-msvideo");
+  const aviId = (await asOla("POST", "entries", { type: "video", locale: "en", target: "shared", fields: { blob: { sha256: avi.sha256, name: "archive-clip.avi" }, title: "Archive clip" } })).entry.id;
+  const unsupportedPage = await open();
+  await unsupportedPage.page.goto(`${host}/admin/entries/${aviId}?locale=en&mode=edit`);
+  await unsupportedPage.page.getByText("This browser can't play this file. Download it to check it.").waitFor({ timeout: 20_000 })
+    .catch(() => fail("an unplayable AVI didn't say the browser can't play it"));
+  if (await unsupportedPage.page.getByRole("button", { name: "Download" }).count() === 0) fail("an unplayable file offers no Download");
+  await check(unsupportedPage.page, unsupportedPage.errors, "unplayable video (en, light, desktop)");
+  await shoot(unsupportedPage.page, "unsupported-video-en-light-desktop");
+  ok("the AVI said the browser can't play it and offered the download");
+  await unsupportedPage.context.close();
 
   // 5. The asset picker: thumbnails, an upload button, no Create new.
   await formReady(f.page);

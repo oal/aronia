@@ -477,7 +477,7 @@ problems show on their fields as they come back.
 - **A picture or file a ticked entry needs is ticked with it when not live.** It follows when unticked.
   So does a published picture described anew there. Any other entry it refers to is named, with what to do.
 - **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
-  publish dialog and Check for problems do too, and name pictures without a description.
+  publish dialog and Check for problems do too, and name pictures without a description unless marked decorative.
 - **Right before anything goes out**, what is typed is saved, or it stops. If something ticked changed since the
   dry run, it stops and shows it as it is now. A change in a language that stays a draft doesn't stop it.
 - **Schedule…** and **Ask for approval…** move what is ticked, by language, into a changeset named after the entry, then
@@ -694,18 +694,18 @@ left. What an address does, what may be made and what may be published are the c
 
 The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
-- **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving meanwhile asks first.
-- **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
-- **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
-- **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
-  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
-  and is part of the form's saving. A use's own text field comes first.
-- **A chosen asset or entry that was deleted** is said to be, in its field, with choosing another as the way on. The core answers one the person can't read alike, so the field says "deleted" only when the entry's events do.
+- **The library** is a grid or list of asset entries on the stage, newest edit first. Its search and filters are in the address, as every [list](#lists). Unpublished files have thumbnails (`uploads.file`).
+- **Upload** files or drop them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
+  `assetKind` matches. A refusal shows on its file with its reason; the rest go on. A cancelled upload makes no
+  asset. Leaving meanwhile asks first.
+- **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all files that could go to the same sites.
+  A waiting file in a field is dropped if the field changes, so an answer never replaces what wasn't seen.
+- **An asset opens** with its file large: an image with its **focal point picker**; video or audio with the browser's player, nothing starting by itself, and **Download** if it can't. Its fields are beside it; on a phone the file comes first.
+- **Where used** lists the entries using it (`entries.whereUsed`), in the form's layer.
+- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset; **Use picture** in its bar, a double press or Enter puts it in the field. A file uploaded there is
+  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back. The picture's `alt` and decorative mark are written beside it, with how many places it goes to,
+  and save with the form. A decorative one needs no description, is skipped by the reminder and renders `alt=""`. A use's own text field comes first.
+- **A chosen asset or entry that was deleted** is said to be, in its field, with another to choose instead. One the person can't read looks the same, so the field says "deleted" only when the entry's events do.
 - **An asset without a title goes by its file's name** everywhere.
 
 ## Changesets

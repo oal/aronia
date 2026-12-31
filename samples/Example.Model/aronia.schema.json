@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:584b0aa9c7c15ec950031d575f75f43ec2bb26427be0ff9193e4b3b942cb3cd6",
+  "hash": "sha256:a32fd11b18d16a77f11ad2f820f39cdb731e7504da10d388a0e163a4060a0d36",
   "sites": [
     {
       "id": "docs",
@@ -95,6 +95,32 @@
           "builtIn": false,
           "targets": ["image"],
           "label": "Lead image"
+        },
+        {
+          "key": "video",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["video"],
+          "label": "Video"
+        },
+        {
+          "key": "audio",
+          "kind": "asset",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "targets": ["audio"],
+          "label": "Audio"
         },
         {
           "key": "body",
@@ -240,6 +266,50 @@
           "label": "Note for signed-in readers",
           "group": "Details",
           "multiLine": true
+        }
+      ]
+    },
+    {
+      "key": "audio",
+      "name": "Audio",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "assetKind": "audio",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "caption",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
         }
       ]
     },
@@ -1438,6 +1508,19 @@
           "label": "Alt text"
         },
         {
+          "key": "decorative",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Decorative",
+          "description": "The picture is only decoration, so it needs no alt text."
+        },
+        {
           "key": "caption",
           "kind": "text",
           "format": null,
@@ -1849,6 +1932,50 @@
           "label": "Label"
         }
       ]
+    },
+    {
+      "key": "video",
+      "name": "Video",
+      "kind": "asset",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "assetKind": "video",
+      "fields": [
+        {
+          "key": "blob",
+          "kind": "blob",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        },
+        {
+          "key": "caption",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": true,
+          "default": null,
+          "constraints": {},
+          "builtIn": false
+        }
+      ]
     }
   ],
   "objects": [
@@ -2127,6 +2254,7 @@
       "SeoMeta.title": "Tittel",
       "SeoMeta.title:description": "I stedet for overskriften, i s\u00f8keresultater.",
       "article": "Artikkel",
+      "article.audio": "Lyd",
       "article.author": "Forfatter",
       "article.body": "Tekst",
       "article.body:placeholder": "Begynn \u00e5 skrive, eller skriv / for overskrifter, lister og sitater",
@@ -2147,6 +2275,7 @@
       "article.summary:description": "En setning eller to til lister og lenkeforh\u00e5ndsvisninger.",
       "article.summary:placeholder": "Si hva den handler om i en setning eller to",
       "article.tags": "Emneord",
+      "article.video": "Video",
       "article:description": "En journalartikkel, listet under journalen etter \u00e5r.",
       "author": "Forfatter",
       "author.bio": "Om forfatteren",
@@ -2257,6 +2386,7 @@
       "image.alt": "Alternativ tekst",
       "image.blob": "Fil",
       "image.caption": "Bildetekst",
+      "image.decorative": "Dekorativt bilde",
       "landingPage": "Landingsside",
       "landingPage.body": "Tekst",
       "landingPage.form": "Skjema",

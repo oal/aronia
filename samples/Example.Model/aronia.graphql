@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:584b0aa9c7c15ec950031d575f75f43ec2bb26427be0ff9193e4b3b942cb3cd6). The model build writes it; don't edit it by hand.
+# manifest (sha256:a32fd11b18d16a77f11ad2f820f39cdb731e7504da10d388a0e163a4060a0d36). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -309,6 +309,8 @@ type Article implements Entry & Page {
   heading: String
   summary: String
   hero: Image
+  video: Video
+  audio: Audio
   body: RichText
   publishedOn: Date
   kind: ArticleKind
@@ -362,6 +364,58 @@ type ArticleConnection {
 "The fields 'article' entries are counted by."
 enum ArticleCountBy {
   tags
+}
+
+"Audio: the asset type 'audio'."
+type Audio implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  "The file's URL."
+  url: String
+  mediaType: String
+  width: Int
+  height: Int
+  focalPoint: JSON
+  "The image presets' URLs, by preset (each one asked for is returned)."
+  presets: ImagePresets
+  title: String
+  caption: String
+}
+
+input AudioWhere {
+  and: [AudioWhere!]
+  or: [AudioWhere!]
+  not: AudioWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum AudioSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'audio' entries."
+type AudioConnection {
+  nodes: [Audio!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
 }
 
 "Author: the entry type 'author'."
@@ -698,6 +752,7 @@ type Image implements Entry {
   "The image presets' URLs, by preset (each one asked for is returned)."
   presets: ImagePresets
   alt: String
+  decorative: Boolean
   caption: String
 }
 
@@ -950,9 +1005,62 @@ type TagConnection {
   totalCount: Int
 }
 
+"Video: the asset type 'video'."
+type Video implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  "The file's URL."
+  url: String
+  mediaType: String
+  width: Int
+  height: Int
+  focalPoint: JSON
+  "The image presets' URLs, by preset (each one asked for is returned)."
+  presets: ImagePresets
+  title: String
+  caption: String
+}
+
+input VideoWhere {
+  and: [VideoWhere!]
+  or: [VideoWhere!]
+  not: VideoWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum VideoSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'video' entries."
+type VideoConnection {
+  nodes: [Video!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
 "The entry types, as entries and search take them."
 enum EntryType {
   article
+  audio
   author
   checklist
   docPage
@@ -964,6 +1072,7 @@ enum EntryType {
   redirect
   siteSettings
   tag
+  video
 }
 
 "What a listing of several types filters on: the fields every entry has."
@@ -1115,6 +1224,8 @@ type Query {
   articles(site: String, locale: String, where: ArticleWhere, sort: [ArticleSort!], first: Int, after: String, offset: Int): ArticleConnection
   "How many of the 'article' entries a listing with the same where has for each value of a field, the largest counts first."
   articleCounts(site: String, locale: String, by: ArticleCountBy!, where: ArticleWhere, first: Int): ValueCounts
+  "A listing of 'audio' entries, filtered, sorted and paged."
+  audios(site: String, locale: String, where: AudioWhere, sort: [AudioSort!], first: Int, after: String, offset: Int): AudioConnection
   "A listing of 'author' entries, filtered, sorted and paged."
   authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String, offset: Int): AuthorConnection
   "A listing of 'checklist' entries, filtered, sorted and paged."
@@ -1139,4 +1250,6 @@ type Query {
   siteSettings(site: String, locale: String): SiteSettings
   "A listing of 'tag' entries, filtered, sorted and paged."
   tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String, offset: Int): TagConnection
+  "A listing of 'video' entries, filtered, sorted and paged."
+  videos(site: String, locale: String, where: VideoWhere, sort: [VideoSort!], first: Int, after: String, offset: Int): VideoConnection
 }
