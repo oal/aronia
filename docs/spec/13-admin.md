@@ -395,13 +395,13 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 ### Locales and translation mode
 
-- **The language menu** lists the site's locales, each with its status in the layer. A missing one offers **Add {language}…**
-  (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
-- **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text there or can't be read. The menu marks missing texts. A language-limited grant edits texts only.
-- **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
-  `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
-- **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
-  Invariant fields aren't repeated. The other locale is the site's default when the form is in another one, until the person picks.
+- **The language menu** lists the site's locales with their status in the layer. A missing one offers **Add {language}…**
+  (`entries.addLocale`), empty or copied. The locale is in the address.
+- **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text or can't be read, and offers Undo, bringing the items, order and every language's texts back in one write. The menu marks missing texts; a language-limited grant edits texts only.
+- **A type has languages when any field is localized**, as the core's variants do. The manifest's `types[].localized`
+  is only their default, so the admin doesn't go by it.
+- **Translate** shows another locale's value, read-only, beside each localized field, by item key in lists. **Copy** takes it over.
+  Invariant fields aren't repeated. The other locale is the site's default when the form is in another, until picked.
 - The page on the stage follows the form's locale.
 
 ### Saving

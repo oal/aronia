@@ -735,6 +735,7 @@ export const en = {
   "editor.list.remove": "Remove {name}",
   "editor.list.moved": "{name} moved to position {position} of {count}.",
   "editor.list.removed": "{name} removed.",
+  "editor.list.undo": "Undo",
   "editor.list.itemMenu": "More for {name}",
   "editor.list.addBefore": "Add above",
   "editor.list.addAfter": "Add below",

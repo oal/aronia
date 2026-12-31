@@ -966,40 +966,38 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   language. A new language without `from` starts lists from the default language or the first, keeping
   keys, types, shared references and invariant values, defaulting other fields and skipping languages the changeset
   takes down. An entry with one language asks for no other. A write compares the list its patch
-  applied to, not the defaults shown. A key used twice in another language's part refuses with
-  `validation`/`fieldInvalid`, naming language and key.
+  applied to, not the defaults shown. A repeated key in another language refuses `validation`/`fieldInvalid`,
+  naming the language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when lengths
     and types match and named keys match those positions, none elsewhere, warning `matchedListKeys` at the
     field's pointer. Otherwise named keys stay, other items get new keys, and it warns when an item leaves the field.
-    Nested matched lists compare with the item of that key, or its position when the outer list paired, wherever it
-    stood. A keyless single component or object keeps its key. Unmatched lists reuse keys by position
-    without warning. Stored keys are unique.
+    Nested matched lists compare with that key's item, or by position when the outer list paired, wherever it
+    stood. A keyless single component or object keeps its key. Unmatched lists reuse keys by position without
+    warning. Stored keys are unique.
   - **Layers and revisions.** Shared drafts carry into other languages' shared drafts. In a changeset, a live other
     language forks from its published version; one unpublished or deleted by it, or only in shared drafts, is skipped
     until it publishes. A language that enters a changeset, by `changesets.addEntry` (`move`, `discardShared`),
     `changesets.updateScheduled` or a write, is reconciled with the languages already there. One entering from the
-    shared draft brings every language with a shared draft, whatever parts or locales named; one from the published
-    version brings nobody and only receives. If a write neither changes nor gives it anything, it stays out. Rights and leases are checked first; a
-    refusal and the warning name them. A language's difference is from its draft's base to its list; a never-published
-    one uses a live language's published list as its base, or empty when none is live. An untouched list (never
-    published, field not in its changed fields) carries nothing, only receives, since nobody emptied it. Every
-    difference is carried, in the site's language order: first each existing draft's into the entering ones, then
-    each entering one's into the rest. Afterwards every language in the changeset has the same items, order and
+    shared draft brings every language with a shared draft, whatever parts named; one from published receives only. If a write neither changes nor gives it anything, it stays out. Rights and leases are checked first, named
+    in a refusal or warning. A language's difference is its draft's base to its list; a never-published
+    one uses a live language's published list, or empty when none is live. An untouched list (never published, field
+    not changed) carries nothing, only receives. Every difference is carried in the site's
+    language order: first each existing draft's into the entering ones, then each entering one's into the rest. Afterwards every language in the changeset has the same items, order and
     invariant values, except differences only between published versions (one published alone), which stay until
-    shared drafts publish; those already hold the pending item. An item that is live only goes away when someone
+    shared drafts publish and already hold the pending item. An item that is live only goes away when someone
     removed it. The changeset's value wins a conflict, with the shared value checkpointed and a `textsLost` warning
-    naming the item. A write then applies and carries as any other there. Live languages
-    outside get a difference as from any write there. A carry is one edit: one revision, one approval
+    naming the item. A write then applies and carries as usual.
+    Live languages outside get a difference as from any write there. A carry is one edit: one revision, one approval
     drop; shared carries drop none.
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named
     in `otherLocales` with revision and changed fields. A carry leaves conflict markers; a stale edit gets
-    `conflict`/`fieldConflict` naming the field.
-  - **Removal wins, with a checkpoint.** Removing or replacing an item or component discards another language's texts
-    in it unless an added or moved item takes them by key and type. Replacing a component, plain object or shared reference
-    loses texts; removing the whole item does not. Checkpoints keep each losing language's texts first, with reason
-    `autosave`, author and time, unless the latest holds them; no draft before a
-    changeset fork means none, the published version holding them. `textsLost` at the field's pointer names each losing
-    language and where its texts are.
+    `conflict`/`fieldConflict` naming the field. An undo puts back items, order, shared values and every language's
+    texts in one write and revision; later changes in other languages stay, warned `textsKept`.
+  - **Removal wins, with a checkpoint.** Removing or replacing an item discards another language's texts in it unless
+    an added or moved item takes them by key and type; replacing a component, plain object or shared reference loses
+    texts, removing the whole item does not. Checkpoints keep each losing language's texts first, with reason
+    `autosave`, author and time, unless the latest holds them; no draft before a changeset fork means none, the
+    published version holding them. `textsLost` at the field's pointer names each losing language and where its texts are.
   - **Leases and grants.** A lease on another language warns `leasedBy`, or refuses with `draftLeased` under blocking
     leases. In a changeset, changing items or an `[Invariant]` value needs the right to change every language of the
     entry, also shared-draft-only ones; else `refused`/`missingPermission` names it and nothing is written. A

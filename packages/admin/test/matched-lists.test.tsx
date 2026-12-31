@@ -91,6 +91,27 @@ describe("the list in every language", () => {
     expect((world.fields["nb"]!["items"] as Json[]).map((item) => (item as { key: string }).key)).toEqual(["a1"]);
   });
 
+  it("offers Undo after a removal, which brings the item back with every language's text in one write", async () => {
+    const world = matchedWorld();
+    const fake = await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from every language" }));
+    await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
+    const toast = await screen.findByTestId("toast");
+    expect(toast.textContent).toContain("Tickets removed.");
+    const before = writes(fake).length;
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      const nb = world.fields["nb"]!["items"] as { key: string; fields: { text?: string } }[];
+      expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+    });
+    expect(await screen.findByDisplayValue("Tickets")).toBeTruthy();
+    const patch = writes(fake).slice(before).at(-1)!.body as { ops?: { op: string; path: string }[]; otherLocales?: { nb?: { items?: { key: string; fields: { text?: string } }[] } } };
+    expect(patch.ops).toContainEqual(expect.objectContaining({ op: "insert", path: "items" }));
+    expect(patch.otherLocales?.nb?.items?.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+  });
+
   it("removes without asking when the item has no text of its own in another language", async () => {
     const world = matchedWorld();
     const en = world.fields["en"]!;

@@ -338,6 +338,8 @@ export class EditorSession {
   undoLostIn: readonly string[] = [];
   /** What other languages held before what is being undone, sent with the next undo write. */
   private pendingOtherLocales: { [locale: string]: JsonObject } | null = null;
+  /** Whether the editor's own Undo after a removal is tracking (not a field's Undo over the page). */
+  private removalTracking = false;
   /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
   private readonly kept = new Map<string, JsonValue[]>();
   private readonly choosing = new Set<string>();
@@ -482,7 +484,9 @@ export class EditorSession {
   trackUndo(paths: readonly string[] | null): void {
     if (paths === null) {
       this.undoing = null;
+      this.removalTracking = false;
       this.removedTexts.clear();
+      this.removedOthers.clear();
       this.undoLostIn = [];
       this.undoLostPending = null;
       return;
@@ -577,6 +581,19 @@ export class EditorSession {
       this.undoable = { version: this.version, can: waits || this.undoWrites().length > 0 };
     }
     return this.undoable.can;
+  }
+
+  /**
+   * Starts the editor's own Undo for a matched-list removal (when no field's Undo is tracking already) and remembers
+   * what the item held in other languages, so Undo writes it back with this language's change.
+   */
+  trackRemoval(path: string, locales: readonly string[], others?: ReadonlyMap<string, JsonObject>): boolean {
+    if (this.undoing === null) {
+      this.trackUndo([topOf(path)]);
+      this.removalTracking = true;
+    }
+    this.noteRemovedTexts(path, locales, others);
+    return this.removalTracking;
   }
 
   /**

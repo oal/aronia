@@ -52,6 +52,7 @@ export function useFormValue({
   otherLanguages = EMPTY_LANGUAGES,
   otherValues = EMPTY_OTHER_VALUES,
   readOtherValues,
+  onMatchedRemoved,
   checked = [],
   changed = null,
   patchPage,
@@ -74,6 +75,7 @@ export function useFormValue({
   otherLanguages?: readonly string[];
   otherValues?: ReadonlyMap<string, JsonObject>;
   readOtherValues?: () => Promise<ReadonlyMap<string, JsonObject>>;
+  onMatchedRemoved?: (name: string) => void;
   /** Problems a check (the problems panel) found here, shown on their fields beside the last write's warnings. */
   checked?: readonly PlacedProblem[];
   /** Top fields changed in the working changeset, marked on their rows. */
@@ -237,6 +239,7 @@ export function useFormValue({
     otherLanguages,
     otherValues,
     readOtherValues: readOthers,
+    onMatchedRemoved,
     takenBy,
     goesOn: session.goesOn,
     readOnlyFields,

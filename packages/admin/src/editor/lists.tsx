@@ -258,13 +258,17 @@ function KeyedList({
     refocus(list.current, `${p.id}-${item.key}`, button);
   };
   // Focus goes to the next item (or the one before, or Add), not to the page.
-  const removeItem = (key: string) => {
+  const removeItem = (key: string, name?: string, languages: readonly string[] = [], others?: ReadonlyMap<string, JsonObject>) => {
     const at = items.findIndex((item) => item.key === key);
     if (at < 0) return;
     const item = items[at]!;
     const next = items[at + 1] ?? items[at - 1];
+    const label = name ?? nameOf(item);
+    if (matched && ctx.session.trackRemoval(itemPath(p.path, item.key), languages, others)) {
+      ctx.onMatchedRemoved?.(label);
+    }
     ctx.op({ op: "remove", path: p.path, key: item.key });
-    ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
+    ctx.announce(t("editor.list.removed", { name: label }));
     refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
   };
   const askRemove = (index: number) => {
@@ -286,7 +290,7 @@ function KeyedList({
         (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
       );
       if (languages.length > 0) setRemoving({ key: item.key, name: nameOf(item), languages, others });
-      else removeItem(item.key);
+      else removeItem(item.key, nameOf(item));
     })();
   };
   // The item's controls always see the list as it is now, even from an item that wasn't rendered again.
@@ -349,8 +353,7 @@ function KeyedList({
         confirmLabel={t("matched.removeConfirm")}
         onConfirm={() => {
           if (removing === null) return;
-          ctx.session.noteRemovedTexts(itemPath(p.path, removing.key), removing.languages, removing.others);
-          removeItem(removing.key);
+          removeItem(removing.key, removing.name, removing.languages, removing.others);
           setRemoving(null);
         }}
       >
@@ -564,7 +567,10 @@ export function ComponentEditor(p: FieldEditorProps) {
   const locked = matched && !ctx.mayChangeItems;
   const limitId = matchedLimitId(p.id);
   const [removing, setRemoving] = useState<{ languages: readonly string[]; others: ReadonlyMap<string, JsonObject> } | null>(null);
-  const remove = () => {
+  const remove = (languages: readonly string[] = [], others?: ReadonlyMap<string, JsonObject>) => {
+    if (matched && ctx.session.trackRemoval(p.path, languages, others)) {
+      ctx.onMatchedRemoved?.(p.label);
+    }
     p.onChange(null);
     p.onBlur();
   };
@@ -586,7 +592,7 @@ export function ComponentEditor(p: FieldEditorProps) {
         (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
       );
       if (languages.length > 0) setRemoving({ languages, others });
-      else remove();
+      else remove([], others);
     })();
   };
   const dialog = (
@@ -596,8 +602,7 @@ export function ComponentEditor(p: FieldEditorProps) {
       title={t("matched.removeTitle", { name: p.label })}
       confirmLabel={t("matched.removeConfirm")}
       onConfirm={() => {
-        if (removing !== null) ctx.session.noteRemovedTexts(p.path, removing.languages, removing.others);
-        remove();
+        remove(removing?.languages ?? [], removing?.others);
         setRemoving(null);
       }}
     >

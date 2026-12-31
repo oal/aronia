@@ -723,6 +723,7 @@ export const nb: Catalog = {
   "editor.list.remove": "Fjern {name}",
   "editor.list.moved": "{name} er flyttet til plass {position} av {count}.",
   "editor.list.removed": "{name} er fjernet.",
+  "editor.list.undo": "Angre",
   "editor.list.itemMenu": "Mer for {name}",
   "editor.list.addBefore": "Legg til over",
   "editor.list.addAfter": "Legg til under",

@@ -4463,9 +4463,10 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
 
 /**
  * Matched lists in the admin (#827): a checklist whose items are the same in every language. Adds an item in English
- * (carried to Norwegian with an empty text), moves it, asks before removing an item Norwegian has a text in and
- * removes it, publishes only English from the publish dialog (Norwegian is named as left out), and opens Norwegian to
- * see the hint from English and the switcher's missing-text mark. English desktop, Norwegian, dark and phone shots.
+ * (carried to Norwegian with an empty text), moves it, asks before removing an item Norwegian has a text in, removes
+ * it, undoes the removal with the toast's Undo and sees both languages' texts back, publishes only English from the
+ * publish dialog (Norwegian is named as left out), and opens Norwegian to see the hint from English and the
+ * switcher's missing-text mark. English desktop, Norwegian, dark and phone shots.
  */
 export async function matchedFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -4554,6 +4555,19 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await waitSaved(a.page);
   ok("removing an item Norwegian had text in asked first, naming Norwegian and History, and removed it in both");
 
+  // 1b. Undo the removal from the toast: the item is back with both languages' texts, in one write.
+  const undoToast = a.page.getByTestId("toast");
+  await undoToast.getByRole("button", { name: "Undo" }).waitFor({ timeout: 10_000 });
+  await undoToast.getByRole("button", { name: "Undo" }).click();
+  await until("undoing the removal didn't bring the item back with both languages' texts", async () => {
+    const [en, nb] = [await itemsOf("en"), await itemsOf("nb")];
+    return en.some((item) => item.key === "i2" && item.fields.text === "Tickets") &&
+      nb.some((item) => item.key === "i2" && item.fields.text === "Billetter");
+  });
+  await a.page.waitForFunction(() => [...document.querySelectorAll('input')].some((input) => input.value === "Tickets"), null, { timeout: 10_000 });
+  await waitSaved(a.page);
+  ok("undoing the removal brought the item back with both languages' texts, in one write");
+
   // 2. Publish only English: Norwegian is left out and named.
   await a.page.getByTestId("editor-publish").click();
   const dialog = a.page.getByTestId("publish-entry");
@@ -4590,6 +4604,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await b.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
   const hint = hintIn(b.page, "In English: Insurance");
   await hint.waitFor({ timeout: 15_000 });
+  await b.page.waitForFunction(() => [...document.querySelectorAll('input')].some((input) => input.value === "Billetter"), null, { timeout: 10_000 });
   await axeCheck(b.page, "matched list with hint (en, light, desktop)");
   await cspCheck(b.page, "matched list with hint (en, light, desktop)", b.errors);
   await hint.scrollIntoViewIfNeeded();
@@ -4676,7 +4691,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   const addedText = addedCard.locator('[data-path$=".text"] input');
   await addedText.fill("Groceries");
   await addedText.press("Tab");
-  await until("the extra item wasn't saved in English", async () => (await itemsOf("en")).length === 3);
+  await until("the extra item wasn't saved in English", async () => (await itemsOf("en")).length === 4);
   const typed = tabB.page.locator('[data-path$=".text"] input').first();
   await typed.fill("Typed while the announcement arrives");
   const enRead = tabB.page.waitForRequest((request) => {
@@ -4693,7 +4708,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await multi.close();
   ok("another tab's carried write waited for the open edit to save, and the typed text stayed");
 
-  ok(`matched lists: add, move, remove with a question, publish one language, hint and marks; ${written.length} screenshots in ${out}`);
+  ok(`matched lists: add, move, remove with a question, undo with every language's texts, publish one language, hint and marks; ${written.length} screenshots in ${out}`);
   return written;
 }
 
