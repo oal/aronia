@@ -258,7 +258,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             // Reading a language that starts again, or one with no variant yet, shows its lists empty, so a list given whole says nothing about the items it starts with.
             if (!ctx.MatchedCarryDisabled && MatchedWrites.StartsFresh(originalLoaded.Variant(locale)))
             {
-                op = MatchedWrites.KeepUnseenItems(type, op, current);
+                op = MatchedWrites.KeepUnseenItems(ctx.Schema, type, op, current);
             }
         }
 

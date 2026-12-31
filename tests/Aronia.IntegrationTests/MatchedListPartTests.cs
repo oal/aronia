@@ -21,7 +21,14 @@ public sealed class MatchedListPartTests
         ["fields"] = new JsonObject { ["value"] = value, ["text"] = text, ["options"] = options ?? new JsonArray(), ["child"] = child },
     };
 
-    private static JsonObject Input(string key, string? label, string? name = null, JsonArray? options = null, JsonObject? shared = null, JsonObject? extra = null) => new()
+    private static JsonObject Choice(string key, string? value, string? text) => new()
+    {
+        ["key"] = key,
+        ["fields"] = new JsonObject { ["value"] = value, ["text"] = text },
+    };
+
+    private static JsonObject Input(string key, string? label, string? name = null, JsonArray? options = null, JsonObject? shared = null, JsonObject? extra = null,
+        JsonArray? choices = null, JsonArray? fixedChoices = null, JsonArray? fixedOptions = null) => new()
     {
         ["key"] = key,
         ["type"] = "formInput",
@@ -30,15 +37,16 @@ public sealed class MatchedListPartTests
             ["label"] = label,
             ["name"] = name,
             ["options"] = options ?? new JsonArray(),
-            ["choices"] = new JsonArray(),
+            ["choices"] = choices ?? new JsonArray(),
             ["detail"] = null,
             ["extra"] = extra,
-            ["fixed"] = new JsonArray(),
+            ["fixed"] = fixedChoices ?? new JsonArray(),
             ["tag"] = null,
             ["fixedTag"] = null,
             ["shared"] = shared,
             ["secret"] = null,
             ["legacy"] = null,
+            ["fixedOptions"] = fixedOptions ?? new JsonArray(),
         },
     };
 
@@ -649,6 +657,272 @@ public sealed class MatchedListPartTests
         Assert.Equal("A nb", (string?)ItemFields(await EntryAsync(host, id, "nb"), "a")["label"]);
         Assert.Null((string?)ItemFields(await EntryAsync(host, id, "de"), "a")["label"]);
         Assert.Equal("B de", (string?)ItemFields(await EntryAsync(host, id, "de"), "b")["label"]);
+    }
+
+    private static JsonObject StartNestedItem(string locale) => Input("a", $"A {locale}", "inv-a",
+        options: new JsonArray(Option("o1", "v1", $"Opt {locale}", options: new JsonArray(Option("o1a", "v1a", $"Deep {locale}")))),
+        choices: new JsonArray(Choice("c1", "cv1", $"Choice {locale}")),
+        fixedChoices: new JsonArray(Choice("f1", "fv1", "Fixed start")),
+        fixedOptions: new JsonArray(Option("fo1", "fov1", "Fixed option start")));
+
+    private static JsonObject GivenNestedItem() => Input("a", "A de", "inv-a",
+        options: new JsonArray(Option("o1", "v1-de", "Opt de", options: new JsonArray(Option("o2a", "v2a", "Deep 2 de")))),
+        choices: new JsonArray(Choice("c2", "cv2", "Choice 2 de")),
+        fixedChoices: new JsonArray(Choice("f1", "fv1-de", "Fixed de")),
+        fixedOptions: new JsonArray(Option("fo1", "fov1-de", "Fixed option de")));
+
+    private static async Task<string> NestedEntryAsync(AroniaTestHost host, bool startsAgain)
+    {
+        var id = await CreateAsync(host, "en", StartNestedItem("en"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", StartNestedItem("nb")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        if (!startsAgain)
+        {
+            return id;
+        }
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular"))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Move German in and out for nested");
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject
+        {
+            ["entry"] = id, ["from"] = "shared", ["parts"] = new JsonArray("de"), ["move"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("de") }))
+            .Expect(HttpStatusCode.OK);
+        Assert.Empty(Keys(await EntryAsync(host, id, "de")));
+        return id;
+    }
+
+    private static async Task<Reply> WriteNestedAsync(AroniaTestHost host, string id, string how, bool inChangeset, bool dryRun, string? changeset)
+    {
+        var query = dryRun ? "?dryRun=true" : "";
+        var fields = new JsonObject { ["title"] = "Formular", ["inputs"] = new JsonArray(GivenNestedItem()) };
+        switch (how)
+        {
+            case "update":
+            {
+                var body = new JsonObject { ["locale"] = "de", ["set"] = fields.DeepClone() };
+                body[inChangeset ? "changeset" : "target"] = inChangeset ? changeset : "shared";
+                return await host.Authoring.PatchJson($"entries/{id}{query}", body);
+            }
+            case "replacePart":
+            {
+                var read = await EntryAsync(host, id, "de", inChangeset ? changeset : null);
+                var body = new JsonObject { ["fields"] = fields, ["baseRevision"] = (long)read["sys"]!["revision"]! };
+                body[inChangeset ? "changeset" : "target"] = inChangeset ? changeset : "shared";
+                return await host.Authoring.PutJson($"entries/{id}/parts/de{query}", body);
+            }
+            default:
+            {
+                var body = new JsonObject { ["locale"] = "de", ["fields"] = fields };
+                body[inChangeset ? "changeset" : "target"] = inChangeset ? changeset : "shared";
+                return await host.Authoring.PostJson($"entries/{id}/locales{query}", body);
+            }
+        }
+    }
+
+    private static string NestedSignature(JsonNode entry)
+    {
+        var sb = new StringBuilder();
+        foreach (var item in Inputs(entry).OfType<JsonObject>())
+        {
+            var fields = item["fields"]!;
+            sb.Append($"[{item["key"]}:{fields["label"]}:{fields["name"]}]");
+            foreach (var option in fields["options"]!.AsArray().OfType<JsonObject>())
+            {
+                var optionFields = option["fields"]!;
+                sb.Append($"opt({option["key"]}:{optionFields["value"]}:{optionFields["text"]}");
+                foreach (var inner in optionFields["options"]!.AsArray().OfType<JsonObject>())
+                {
+                    sb.Append($"<{inner["key"]}:{inner["fields"]!["value"]}:{inner["fields"]!["text"]}>");
+                }
+                sb.Append(')');
+            }
+            foreach (var choice in fields["choices"]!.AsArray().OfType<JsonObject>())
+            {
+                sb.Append($"choice({choice["key"]}:{choice["fields"]!["value"]}:{choice["fields"]!["text"]})");
+            }
+            foreach (var fixedChoice in fields["fixed"]!.AsArray().OfType<JsonObject>())
+            {
+                sb.Append($"fixed({fixedChoice["key"]}:{fixedChoice["fields"]!["value"]}:{fixedChoice["fields"]!["text"]})");
+            }
+            foreach (var fixedOption in fields["fixedOptions"]!.AsArray().OfType<JsonObject>())
+            {
+                sb.Append($"fixedOption({fixedOption["key"]}:{fixedOption["fields"]!["value"]}:{fixedOption["fields"]!["text"]})");
+            }
+        }
+        return sb.ToString();
+    }
+
+    private static string ExpectedNested(string locale) => locale switch
+    {
+        "de" => "[a:A de:inv-a]opt(o1:v1-de:Opt de<o1a:v1a:><o2a:v2a:Deep 2 de>)"
+            + "choice(c1:cv1:)choice(c2:cv2:Choice 2 de)"
+            + "fixed(f1:fv1-de:Fixed de)fixedOption(fo1:fov1-de:Fixed option de)",
+        "en" => "[a:A en:inv-a]opt(o1:v1-de:Opt en<o1a:v1a:Deep en><o2a:v2a:>)"
+            + "choice(c1:cv1:Choice en)choice(c2:cv2:)"
+            + "fixed(f1:fv1-de:Fixed de)fixedOption(fo1:fov1-de:Fixed option de)",
+        _ => "[a:A nb:inv-a]opt(o1:v1-de:Opt nb<o1a:v1a:Deep nb><o2a:v2a:>)"
+            + "choice(c1:cv1:Choice nb)choice(c2:cv2:)"
+            + "fixed(f1:fv1-de:Fixed de)fixedOption(fo1:fov1-de:Fixed option de)",
+    };
+
+    private static string InitialNested(string locale) => locale == "en"
+        ? "[a:A en:inv-a]opt(o1:v1:Opt en<o1a:v1a:Deep en>)choice(c1:cv1:Choice en)fixed(f1:fv1:Fixed start)fixedOption(fo1:fov1:Fixed option start)"
+        : "[a:A nb:inv-a]opt(o1:v1:Opt nb<o1a:v1a:Deep nb>)choice(c1:cv1:Choice nb)fixed(f1:fv1:Fixed start)fixedOption(fo1:fov1:Fixed option start)";
+
+    [Theory]
+    [InlineData("update", false, false)]
+    [InlineData("update", true, false)]
+    [InlineData("update", false, true)]
+    [InlineData("update", true, true)]
+    [InlineData("replacePart", false, false)]
+    [InlineData("replacePart", true, false)]
+    [InlineData("replacePart", false, true)]
+    [InlineData("replacePart", true, true)]
+    [InlineData("addLocale", false, false)]
+    [InlineData("addLocale", true, false)]
+    public async Task Nested_lists_given_whole_in_a_language_that_starts_fresh_keep_unseen_items_at_every_level(string how, bool inChangeset, bool startsAgain)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await NestedEntryAsync(host, startsAgain);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "Nested German") : null;
+        var expectedStatus = how == "addLocale" ? HttpStatusCode.Created : HttpStatusCode.OK;
+
+        var dry = (await WriteNestedAsync(host, id, how, inChangeset, dryRun: true, changeset)).Expect(expectedStatus).Json;
+        Assert.Equal(ExpectedNested("de"), NestedSignature(dry["entry"]!));
+        Assert.Empty(Keys(await EntryAsync(host, id, "de", changeset)));
+        Assert.Equal(InitialNested("en"), NestedSignature(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(InitialNested("nb"), NestedSignature(await EntryAsync(host, id, "nb", changeset)));
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.DoesNotContain(drafts, d => (string?)d!["locale"] == "de" && (string?)d["changeset"]?["id"] == changeset
+            && d["changedFields"]!.AsArray().Count > 0);
+
+        var written = (await WriteNestedAsync(host, id, how, inChangeset, dryRun: false, changeset)).Expect(expectedStatus).Json;
+        Assert.Equal(NestedSignature(dry["entry"]!), NestedSignature(written["entry"]!));
+        Assert.Equal(
+            string.Join(",", dry["otherLocales"]!.AsArray().Select(o => (string?)o!["locale"]).Order(StringComparer.Ordinal)),
+            string.Join(",", written["otherLocales"]!.AsArray().Select(o => (string?)o!["locale"]).Order(StringComparer.Ordinal)));
+        Assert.Equal(ExpectedNested("de"), NestedSignature(await EntryAsync(host, id, "de", changeset)));
+        Assert.Equal(ExpectedNested("en"), NestedSignature(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(ExpectedNested("nb"), NestedSignature(await EntryAsync(host, id, "nb", changeset)));
+        if (inChangeset)
+        {
+            Assert.Equal(InitialNested("en"), NestedSignature(await EntryAsync(host, id, "en")));
+            Assert.Equal(InitialNested("nb"), NestedSignature(await EntryAsync(host, id, "nb")));
+            Assert.Empty(Keys(await EntryAsync(host, id, "de")));
+        }
+    }
+
+    [Theory]
+    [InlineData("new", false)]
+    [InlineData("new", true)]
+    [InlineData("missing", false)]
+    [InlineData("missing", true)]
+    [InlineData("reordered", false)]
+    [InlineData("reordered", true)]
+    public async Task Adding_a_language_from_another_with_a_list_keeps_copied_items_and_carries_added_ones(string scenario, bool inChangeset)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"), Input("b", "B en", "inv-b"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a"), Input("b", "B nb", "inv-b")), "en"))
+            .Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "Copy German in a changeset") : null;
+        JsonObject[] given = scenario switch
+        {
+            "new" => [Input("a", "A de", "inv-a"), Input("b", "B de", "inv-b"), Input("c", "C de", "inv-c")],
+            "missing" => [Input("b", "B de", "inv-b")],
+            _ => [Input("b", "B de", "inv-b"), Input("a", "A de", "inv-a")],
+        };
+        var body = new JsonObject
+        {
+            ["locale"] = "de",
+            ["from"] = "en",
+            ["fields"] = FieldsJson("Formular", given),
+        };
+        body[inChangeset ? "changeset" : "target"] = inChangeset ? changeset : "shared";
+
+        var dry = (await host.Authoring.PostJson($"entries/{id}/locales?dryRun=true", (JsonObject)body.DeepClone()))
+            .Expect(HttpStatusCode.Created).Json;
+        Assert.Empty(Keys(await EntryAsync(host, id, "de", changeset)));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "nb", changeset)));
+
+        var added = (await host.Authoring.PostJson($"entries/{id}/locales", body)).Expect(HttpStatusCode.Created).Json;
+        Assert.Equal(NestedSignature(dry["entry"]!), NestedSignature(added["entry"]!));
+        var de = await EntryAsync(host, id, "de", changeset);
+        var en = await EntryAsync(host, id, "en", changeset);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        switch (scenario)
+        {
+            case "new":
+                Assert.Equal(["a", "b", "c"], Keys(de));
+                Assert.Equal(["a", "b", "c"], Keys(en));
+                Assert.Equal(["a", "b", "c"], Keys(nb));
+                Assert.Equal(("A de", "B de", "C de"),
+                    ((string?)ItemFields(de, "a")["label"], (string?)ItemFields(de, "b")["label"], (string?)ItemFields(de, "c")["label"]));
+                Assert.Equal(("A en", "B en", null),
+                    ((string?)ItemFields(en, "a")["label"], (string?)ItemFields(en, "b")["label"], (string?)ItemFields(en, "c")["label"]));
+                Assert.Equal(("A nb", "B nb", null),
+                    ((string?)ItemFields(nb, "a")["label"], (string?)ItemFields(nb, "b")["label"], (string?)ItemFields(nb, "c")["label"]));
+                break;
+            case "missing":
+                Assert.Equal(["a", "b"], Keys(de));
+                Assert.Equal(("A en", "B de"), ((string?)ItemFields(de, "a")["label"], (string?)ItemFields(de, "b")["label"]));
+                Assert.Equal(("A en", "B en"), ((string?)ItemFields(en, "a")["label"], (string?)ItemFields(en, "b")["label"]));
+                Assert.Equal(("A nb", "B nb"), ((string?)ItemFields(nb, "a")["label"], (string?)ItemFields(nb, "b")["label"]));
+                break;
+            default:
+                Assert.Equal(["b", "a"], Keys(de));
+                Assert.Equal(["b", "a"], Keys(en));
+                Assert.Equal(["b", "a"], Keys(nb));
+                Assert.Equal(("A de", "B de"), ((string?)ItemFields(de, "a")["label"], (string?)ItemFields(de, "b")["label"]));
+                Assert.Equal(("A en", "B en"), ((string?)ItemFields(en, "a")["label"], (string?)ItemFields(en, "b")["label"]));
+                Assert.Equal(("A nb", "B nb"), ((string?)ItemFields(nb, "a")["label"], (string?)ItemFields(nb, "b")["label"]));
+                break;
+        }
+        if (inChangeset)
+        {
+            Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en")));
+            Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "nb")));
+            Assert.Empty(Keys(await EntryAsync(host, id, "de")));
+        }
+    }
+
+    [Fact]
+    public async Task A_language_published_with_no_list_change_receives_another_languages_carry_in_its_shared_draft()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular", Input("a", "A de", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Empty first publish");
+
+        // Removing a in the changeset in de carries the removal to the changeset drafts of the live languages.
+        (await PatchAsync(host, id, "de", new JsonObject(), changeset, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Empty(Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+        // nb is unpublished, so it is left out of the publish; de's first publish has an empty list and doesn't change from the empty default.
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject
+        {
+            ["target"] = "shared", ["locales"] = new JsonArray("nb"),
+        })).Expect(HttpStatusCode.OK);
+
+        var published = (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK).Json;
+        // en's published removal of a carries into both nb's and de's shared drafts.
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Empty(Keys(await EntryAsync(host, id, locale)));
+        }
+        Assert.Contains(published["warnings"]!.AsArray(), w =>
+            (string?)w!["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains("'de'", StringComparison.Ordinal));
     }
 
     [Fact]

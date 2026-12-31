@@ -1075,7 +1075,8 @@ internal sealed class MatchedListPublishingModel
         {
             outcome.PublishedTogether.Add(l);
         }
-        foreach (var publishedLocale in toPublish.Where(publishedSet.Contains))
+        var listChanged = publishedSet.Where(l => StructureChanged(oldPublished[l] ?? [], _published[l]!)).ToHashSet();
+        foreach (var publishedLocale in publishedSet)
         {
             var old = oldPublished[publishedLocale] ?? [];
             var next = Copy(_published[publishedLocale]!);
@@ -1083,7 +1084,7 @@ internal sealed class MatchedListPublishingModel
             {
                 continue;
             }
-            foreach (var other in Enumerable.Range(0, 3).Where(l => !publishedSet.Contains(l)))
+            foreach (var other in Enumerable.Range(0, 3).Where(l => l != publishedLocale && !listChanged.Contains(l)))
             {
                 var before = Copy(_shared[other]);
                 var hadOwn = _sharedDraft[other] && !_sharedShell[other] && !_sharedCarried[other];
@@ -1719,16 +1720,24 @@ internal static class MatchedListPublishingPrograms
         ],
     ];
 
-    /// <summary>Programs where publishing a changeset leaves a shared draft with a conflict marker.</summary>
+    /// <summary>Programs where publishing a changeset leaves a shared draft with or without a conflict marker.</summary>
     public static PubCommand[][] Conflicts() =>
     [
-        // Seed 6zP80K6CH7p3: publishing a never-published language with a carried item conflicts with its shared draft.
+        // A changeset draft that leaves the published list as it was doesn't conflict with a shared draft:
+        // neither side changed the list against the published version, so publishing the shared draft succeeds.
+        [
+            new PubFork(MatchedListPublishingModel.En, Published: true),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "A en shared"),
+            new PubPublishChangeset(),
+            new PubPublish(MatchedListPublishingModel.En),
+        ],
+        // A first publish changes the empty default, so a changeset publish with a different shared draft conflicts.
         [
             new PubFork(MatchedListPublishingModel.De),
-            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Insert, "b", "Delta"),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "a", "A de shared"),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Label, "a", "A de changeset"),
             new PubPublishChangeset(),
-            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Label, "a", "Alpha"),
-            new PubUpdateScheduled(),
+            new PubPublish(MatchedListPublishingModel.De),
         ],
     ];
 
@@ -1740,6 +1749,18 @@ internal static class MatchedListPublishingPrograms
         [
             new PubFork(MatchedListPublishingModel.De, Move: true, All: true),
             new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Remove, "a", ""),
+            new PubPublishChangeset(),
+        ],
+        // Seed 7g0Hv4R_Xyk4: de's first publish has an empty list, so it doesn't change its list from the empty
+        // default. en's publish removes a, which carries into nb's shared draft and de's shared draft too, since
+        // de's published list didn't change.
+        [
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Remove, "a", ""),
+            new PubFork(MatchedListPublishingModel.En, Move: true, Others: [MatchedListPublishingModel.Nb]),
+            new PubUnpublish(MatchedListPublishingModel.Nb),
+            new PubFork(MatchedListPublishingModel.En),
+            new PubFork(MatchedListPublishingModel.En, Published: true),
+            new PubUnpublishInChangeset(MatchedListPublishingModel.De),
             new PubPublishChangeset(),
         ],
     ];

@@ -18,8 +18,8 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
 
     /// <summary>
     /// Adds a variant; <paramref name="stored"/> is the source's fields when its values are copied from another entry.
-    /// <paramref name="keepUnseenItems"/> is the operation's rule for a matched list given whole without <c>from</c>:
-    /// it keeps the items the new language starts with that it doesn't name.
+    /// <paramref name="keepUnseenItems"/> is the operation's rule for a matched list given whole: it keeps the items
+    /// the new language starts with (or copies from <c>from</c>) that it doesn't name.
     /// </summary>
     internal static async ValueTask<EntryWriteResult> AddAsync(AddLocale op, OperationContext ctx, CancellationToken ct, JsonObject? stored = null, bool keepUnseenItems = false)
     {
@@ -95,8 +95,8 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             EntryWrites.CheckFieldWrites(ctx, type, held, view, copied.Select(f => f.Key));
         }
         var beforeNew = type.Upgrade(view);
-        var given = keepUnseenItems && op.From is null && type.HasMatchedList && type.HasVariants && op.Fields is not null
-            ? MatchedWrites.KeepUnseenItems(type, op.Fields, beforeNew)
+        var given = keepUnseenItems && type.HasMatchedList && type.HasVariants && op.Fields is not null
+            ? MatchedWrites.KeepUnseenItems(ctx.Schema, type, op.Fields, beforeNew)
             : op.Fields;
         var outcome = await EntryWrites.PatchAsync(ctx, loaded, beforeNew, given, null, rights, ct, stored).ConfigureAwait(false);
 
