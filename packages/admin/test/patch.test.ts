@@ -381,6 +381,65 @@ describe("Undo over a batch on its way (#280)", () => {
   });
 });
 
+describe("Undo in a component on its way (#937)", () => {
+  const shape: Shape = {
+    root: { type: "article" },
+    field: (scope, key) => {
+      const table: Record<string, Record<string, FieldShape>> = {
+        article: { box: { kind: "component", object: null } },
+        factBox: { title: { kind: "text", object: null }, facts: { kind: "objects", object: "Fact" } },
+        "object:Fact": { text: { kind: "text", object: null } },
+      };
+      return table["type" in scope ? scope.type : `object:${scope.object}`]?.[key];
+    },
+  };
+  const box = (title: string, ...facts: string[]) => ({
+    key: "b1",
+    type: "factBox",
+    fields: { title, facts: facts.map((key) => ({ key, fields: { text: key } })) },
+  });
+  const move = { kind: "op" as const, op: { op: "move" as const, path: "box.facts", key: "kari1", before: "f1" } };
+
+  it("keeps the move made after Undo and asks nothing about the component", () => {
+    const atOpen = box("Box", "f1", "kari1");
+    const buffer = new EditBuffer({ box: atOpen }, 5, keys, shape);
+    buffer.set("box", null);
+    buffer.take();
+    buffer.undo(["box"], { box: atOpen }, new Set(), () => [{ kind: "set", path: "box", value: atOpen, unset: false }]);
+    buffer.op(move.op);
+    expect(buffer.conflicted({ box: box("K1", "f1", "kari1") }, 7)).toEqual([]);
+    expect(buffer.pending).toEqual([move]);
+    expect(buffer.local()).toEqual({ box: box("K1", "kari1", "f1") });
+  });
+
+  it("asks nothing about a title saved before the removal, then moved", () => {
+    const buffer = new EditBuffer({ box: box("Box", "f1", "kari1") }, 5, keys, shape);
+    buffer.set("box.title", "A");
+    buffer.take();
+    const saved = box("A", "f1", "kari1");
+    buffer.succeeded({ box: saved }, 6);
+    buffer.set("box", null);
+    buffer.take();
+    buffer.undo(["box"], { box: saved }, new Set(), () => [{ kind: "set", path: "box", value: saved, unset: false }]);
+    buffer.op(move.op);
+    expect(buffer.conflicted({ box: box("K1", "f1", "kari1") }, 7)).toEqual([]);
+    expect(buffer.pending).toEqual([move]);
+    expect(buffer.local()).toEqual({ box: box("K1", "kari1", "f1") });
+  });
+
+  it("asks about a title typed after Undo at that field, not the whole component", () => {
+    const atOpen = box("Box", "f1", "kari1");
+    const buffer = new EditBuffer({ box: atOpen }, 5, keys, shape);
+    buffer.set("box", null);
+    buffer.take();
+    buffer.undo(["box"], { box: atOpen }, new Set(), () => [{ kind: "set", path: "box", value: atOpen, unset: false }]);
+    buffer.set("box.title", "A");
+    expect(buffer.conflicted({ box: box("K1", "f1", "kari1") }, 7)).toEqual([{ path: "box.title", mine: "A", theirs: "K1" }]);
+    expect(buffer.conflicts.has("box")).toBe(false);
+    expect(buffer.pending).toEqual([]);
+  });
+});
+
 describe("a single component", () => {
   const shape: Shape = {
     root: { type: "article" },

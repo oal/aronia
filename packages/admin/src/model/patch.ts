@@ -667,18 +667,22 @@ export class EditBuffer {
     this.undone = null;
     if (this.inflight) this.inflight = { ...this.inflight, changes: rest.map((r) => r.change) };
     this.pending = this.pending.filter((c) => !at(c));
+    // Typed in a component or an item Undo had put back, it is in that value: only what changed there since is the person's.
+    const since = (c: Change): Change[] => {
+      const path = pathOf(c);
+      const top = topOf(path);
+      if (c.kind === "op" ? c.op.op !== "insert" : !this.holdsOthers(path)) return [c];
+      const made = writesTo(this.shape, top, after[top], shown[top]).map((w): Change => (w.kind === "op" ? w : { kind: w.unset ? "unset" : "set", path: w.path, value: w.value, base: undefined }));
+      return made.some((w) => !isMove(w) && isWithin(path, pathOf(w))) ? [c] : made.filter((w) => isInside(pathOf(w), path));
+    };
+    const made = typed.flatMap(since);
     // (A move wrote nothing in its item.)
-    const own = (path: string) => typed.some((c) => isWithin(pathOf(c), path) || (!isMove(c) && isWithin(path, pathOf(c))));
+    const own = (path: string) => made.some((c) => isWithin(pathOf(c), path) || (!isMove(c) && isWithin(path, pathOf(c))));
     for (const top of Object.keys(shown)) {
       for (const w of writesTo(this.shape, top, this.local()[top], shown[top])) this.write(w, !own(w.kind === "op" ? itemPath(w.op.path, opKey(w.op)) : w.path));
     }
     // Typed as the draft had it: still the person's, should someone else have written there.
-    // (Typed in an item Undo had put back, it is in that insert.)
-    const inside = (c: Change): Change[] => {
-      const top = topOf(pathOf(c));
-      return writesTo(this.shape, top, after[top], shown[top]).flatMap((w) => (w.kind === "set" && isInside(w.path, pathOf(c)) ? [{ kind: w.unset ? "unset" : "set", path: w.path, value: w.value, base: undefined }] : []));
-    };
-    for (const c of typed.flatMap((t): Change[] => (t.kind === "op" && t.op.op === "insert" ? inside(t) : [t]))) {
+    for (const c of made) {
       if (c.kind !== "op" && !this.pending.some((p) => !isMove(p) && isWithin(c.path, pathOf(p))) && reachable(this.local(), c.path, this.shape)) this.push({ ...c, base: getAt(this.sentView(), c.path, this.shape) });
     }
     this.held = held;
