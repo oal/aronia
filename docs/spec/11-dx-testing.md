@@ -376,7 +376,8 @@ One command that says what's wrong and what to run:
 Each finding has a severity and a `fix` command.
 
 `aronia doctor [--env <name>]` checks aronia.json, the manifest and whether `aronia.gen.ts` is generated
-from it, and for each environment (or the one named): reachability (the Query API serves public reads without a token),
+from it (an output at `codegen.output`, or one already at the default `src/aronia.gen.ts`; without either the `codegen`
+finding is `ok` and says the project has no codegen), and for each environment (or the one named): reachability (the Query API serves public reads without a token),
 sign-in, the server's version against the CLI's, the schema (pending steps, retired fields, and whether a loopback host
 runs the manifest here), each event consumer's lag (a warning at 1,000 events or an event older than five minutes),
 whether the host runs the worker role, the skill (current, stale or edited), and where each site is previewed (`info`
