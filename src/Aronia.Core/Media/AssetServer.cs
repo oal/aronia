@@ -139,6 +139,49 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         return $"private, max-age={left.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
     }
 
+    private byte[]? _uploadLinkKey;
+
+    /// <summary>The key upload links are signed with (<see cref="UploadLinks.DeriveKey"/>).</summary>
+    public async ValueTask<byte[]> UploadLinkKeyAsync(CancellationToken cancellationToken) =>
+        _uploadLinkKey ??= UploadLinks.DeriveKey(await SigningKeyAsync(cancellationToken).ConfigureAwait(false), host?.Name);
+
+    /// <summary>
+    /// An uploaded blob's file for a media element, on the signed URL <c>uploads.link</c> made: no bearer token is sent,
+    /// so the signature is checked before the blob's row is read. A missing, altered or expired signature is refused with
+    /// <c>signatureRequired</c>; with a valid one the file is served privately, cached no longer than the URL works, and
+    /// takes range requests (the store's stream seeks). Transform parameters are not read: the link is for the file
+    /// itself.
+    /// </summary>
+    public async Task<AssetResponse> ServeLinkedUploadAsync(string sha256, string? access, CancellationToken cancellationToken)
+    {
+        if (store is null)
+        {
+            throw BlobUploads.NoStore();
+        }
+        var now = clock.GetUtcNow();
+        var sha = sha256.ToLowerInvariant();
+        if (string.IsNullOrEmpty(access))
+        {
+            throw Fail.Refused(RefusedReason.SignatureRequired, "An uploaded file is only served on a signed URL.",
+                "Ask for a signed link (uploads.link) and use it within two hours at most.");
+        }
+        if (sha.Length != 64 || !sha.All(char.IsAsciiHexDigit)
+            || !UploadLinks.Verify(await UploadLinkKeyAsync(cancellationToken).ConfigureAwait(false), sha, access, now))
+        {
+            throw Fail.Refused(RefusedReason.SignatureRequired, "This signed URL isn't valid (anymore).",
+                "Signed file URLs work until the end of the hour after they were given, for the file they were given for; ask for a new link.");
+        }
+        BlobRow row;
+        await using (var session = await storage.BeginReadAsync(cancellationToken).ConfigureAwait(false))
+        {
+            row = await session.Platform.GetBlobAsync(sha, cancellationToken).ConfigureAwait(false)
+                ?? throw Fail.NotFound(NotFoundReason.Blob, $"No uploaded file has the SHA-256 {sha256}.", "Upload it (POST /uploads, aronia upload).");
+        }
+        var name = MediaTypes.SafeName((string?)row.Metadata["name"], row.MediaType);
+        return await ServeBlobAsync(row, null, name, RestrictedCache(now, access), [], new Dictionary<string, string>(), signed: false,
+            $"The blob {row.Sha256}'s", cancellationToken).ConfigureAwait(false);
+    }
+
     private byte[]? _previewKey;
 
     /// <summary>The key preview asset URLs are signed with (<see cref="PreviewAssets.DeriveKey"/>).</summary>

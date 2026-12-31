@@ -35,6 +35,14 @@ public sealed partial record Article : IPage<Article>
     [Invariant, Display("Lead image")]
     public Asset<Aronia.Assets.Image>? Hero { get; init; }
 
+    /// <summary>The article's video (a video asset), under the text.</summary>
+    [Invariant, Display("Video")]
+    public Asset<Aronia.Assets.Video>? Video { get; init; }
+
+    /// <summary>The article's audio (an audio asset), under the text.</summary>
+    [Invariant, Display("Audio")]
+    public Asset<Aronia.Assets.Audio>? Audio { get; init; }
+
     /// <summary>The text, which may embed pull quotes between its paragraphs. Searched, so a hit's snippet shows where in it a word is.</summary>
     [Searchable(SearchWeight.D), Display("Text", Placeholder = "Start writing, or type / for headings, lists and quotes")]
     public RichText<Quote> Body { get; init; } = RichText<Quote>.Empty;
