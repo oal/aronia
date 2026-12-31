@@ -105,7 +105,9 @@ const schema = {
         kind: { kind: "enum" },
         author: { kind: "ref", targets: ["author"] },
         tags: { kind: "refs", targets: ["tag"] },
+        successPage: { kind: "ref", targets: [] },
         hero: { kind: "asset", targets: ["image"] },
+        ornament: { kind: "asset", targets: [] },
         sections: { kind: "components", components: ["hero", "quote"] },
         seo: { kind: "object", object: "SeoMeta" },
         links: { kind: "objects", object: "LinkItem" },
@@ -382,6 +384,8 @@ describe("the wire forms", () => {
     expect(compileSelect(schema, ["article", "landingPage"], { "*": true, "...landingPage": { slug: true } })).toBe("*,...landingPage{slug}");
     expect(() => compileSelect(schema, ["article"], { "...tag": { label: true } })).toThrow(/isn't one of/);
     expect(() => compileSelect(schema, ["article"], { body: { content: true } })).toThrow(/content isn't a component type/);
+    expect(() => compileSelect(schema, ["article"], { successPage: { title: true } })).toThrow("'successPage' has no target types, so nothing in it can be selected");
+    expect(() => compileSelect(schema, ["article"], { ornament: { alt: true } })).toThrow("'ornament' has no target types, so nothing in it can be selected");
     expect(() => compileSelect(undefined, ["article"], { heading: true })).toThrow(/generated schema/);
   });
 

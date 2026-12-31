@@ -37,7 +37,7 @@ function isIcon(svg: SVGElement): boolean {
 
 /** Whether a field takes a picture. */
 function takesPicture(field: FieldDef, model: FormModel): boolean {
-  if (field.kind !== "asset" || field.hidden || field.retired || field.computed) return false;
+  if (field.kind !== "asset" || field.targets.length === 0 || field.hidden || field.retired || field.computed) return false;
   const types = field.targets.length > 0 ? field.targets : [...model.types.keys()];
   return types.some((key) => model.types.get(key)?.assetKind === "image");
 }

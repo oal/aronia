@@ -67,7 +67,7 @@ function firstEmpty(places: readonly Place[], values: JsonObject): WritingPlace 
  */
 export function placeToWrite(model: FormModel, type: TypeDef, values: JsonObject, where: "end" | "empty", locked: ReadonlySet<string> = new Set()): WritingPlace | null {
   const open = type.fields.filter((f) => writes(f, locked));
-  const places = writeLayout({ ...type, fields: open }).places;
+  const places = writeLayout({ ...type, fields: open }, { valueAt: (path) => values[path] }).places;
   if (where === "empty") return firstEmpty(places, values);
   // The long text is among the fields of no group, unless every one has a group.
   const rich = (places.length > 0 ? places.map((p) => p.field) : ordered(open)).filter((f) => f.kind === "richText");

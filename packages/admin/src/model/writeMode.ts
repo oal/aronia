@@ -3,7 +3,7 @@
 // form's order; the first, when it is a text field, is the title, and a text field right after it the subtitle. Every
 // field in a group is a chip under them, gathered by group in the form's group order; so are the fields the form shows
 // but nobody writes in the flow (the slug, computed and retired fields). Pure: the document renders what this says.
-import { ordered, type FieldDef, type FormModel, type TypeDef } from "./form.js";
+import { fieldShown, ordered, type FieldDef, type FieldView, type FormModel, type TypeDef } from "./form.js";
 
 /** How a place is written: the title, the subtitle, text, a component list, one component, a picture, or a field's own editor. */
 export type PlaceRole = "title" | "lede" | "text" | "list" | "component" | "asset" | "field";
@@ -56,8 +56,8 @@ function isChip(field: FieldDef): boolean {
   return field.group !== null || field.builtIn || field.computed || field.retired;
 }
 
-export function writeLayout(type: TypeDef): WriteLayout {
-  const shown = ordered(type.fields).filter((f) => !f.hidden);
+export function writeLayout(type: TypeDef, view?: FieldView): WriteLayout {
+  const shown = ordered(type.fields).filter((f) => fieldShown(f, f.key, view));
   const places: Place[] = [];
   let long = false;
   for (const field of shown) {
@@ -91,19 +91,19 @@ export function writeLayout(type: TypeDef): WriteLayout {
  * A component type whose only visible field is rich text or multi-line text: what typing on a component list's last
  * line makes. Returns that field, or null.
  */
-export function textLikeField(model: FormModel, type: string): FieldDef | null {
+export function textLikeField(model: FormModel, type: string, view?: FieldView): FieldDef | null {
   const def = model.types.get(type);
   if (!def || def.kind !== "component") return null;
-  const shown = def.fields.filter((f) => !f.hidden && !f.computed && !f.retired);
+  const shown = def.fields.filter((f) => fieldShown(f, f.key, view) && !f.computed && !f.retired);
   if (shown.length !== 1) return null;
   const only = shown[0]!;
   return only.kind === "richText" || (isText(only) && only.multiLine) ? only : null;
 }
 
 /** The one text-like type among a component list's allowed types (null for none, or more than one). */
-export function textLikeType(model: FormModel, allowed: readonly string[]): { type: string; field: FieldDef } | null {
+export function textLikeType(model: FormModel, allowed: readonly string[], view?: FieldView): { type: string; field: FieldDef } | null {
   const found = allowed.flatMap((type) => {
-    const field = textLikeField(model, type);
+    const field = textLikeField(model, type, view);
     return field ? [{ type, field }] : [];
   });
   return found.length === 1 ? found[0]! : null;

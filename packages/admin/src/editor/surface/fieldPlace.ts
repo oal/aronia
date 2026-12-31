@@ -7,7 +7,7 @@ import { summaryOf, objectOwner, visible } from "../lists.js";
 import { isObject } from "../../model/diff.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import type { I18n } from "../../i18n/i18n.js";
-import { fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../../model/form.js";
+import { fieldLabel, fieldShown, typeLabel, type FieldDef, type FieldOwner, type FieldView, type FormModel, type TypeDef } from "../../model/form.js";
 import { childPath, itemPath, parsePath } from "../../model/patch.js";
 
 /** A field's row, as the form draws it. */
@@ -49,7 +49,7 @@ function isShared(value: JsonValue | undefined): boolean {
   return typeof value["ref"] === "string" || (isObject(sys) && typeof sys["ref"] === "string");
 }
 
-export function placeField(model: FormModel, type: TypeDef, valueAt: (path: string) => JsonValue | undefined, path: string, words: FieldWords): PlacedField | null {
+export function placeField(model: FormModel, type: TypeDef, view: FieldView, path: string, words: FieldWords): PlacedField | null {
   let fields: readonly FieldDef[] = type.fields;
   let owner: FieldOwner = { type: type.key };
   let at = "";
@@ -67,9 +67,9 @@ export function placeField(model: FormModel, type: TypeDef, valueAt: (path: stri
   for (const segment of parsePath(path)) {
     if ("key" in segment) {
       if (last === null || (last.field.kind !== "components" && last.field.kind !== "objects")) return null;
-      const list = valueAt(last.path);
+      const list = view.valueAt(last.path);
       at = itemPath(at, segment.key);
-      const value = valueAt(at);
+      const value = view.valueAt(at);
       if (!Array.isArray(list) || !isObject(value) || isShared(value)) return null;
       around = { path: last.path, label: words.label(last.owner, last.field) };
       inside.push(last);
@@ -94,7 +94,7 @@ export function placeField(model: FormModel, type: TypeDef, valueAt: (path: stri
     }
     // A step into a single object or component.
     if (last !== null) {
-      const value = valueAt(last.path);
+      const value = view.valueAt(last.path);
       around = { path: last.path, label: words.label(last.owner, last.field) };
       inside.push(last);
       if (last.field.kind === "object") {
@@ -105,13 +105,14 @@ export function placeField(model: FormModel, type: TypeDef, valueAt: (path: stri
       depth++;
     }
     const field = fields.find((f) => f.key === segment.field);
-    if (!field || field.hidden) return null;
-    at = childPath(at, field.key);
+    const fieldPath = childPath(at, field?.key ?? "");
+    if (!field || !fieldShown(field, fieldPath, view)) return null;
+    at = fieldPath;
     item = null;
     last = { field, owner, path: at, depth };
   }
   if (last !== null) return { path, label: words.label(last.owner, last.field), rows: [last], item: false, around, inside };
   if (item === null) return null;
-  const rows = visible(fields).map((field) => ({ field, owner, path: childPath(at, field.key), depth }));
+  const rows = visible(fields, at, view).map((field) => ({ field, owner, path: childPath(at, field.key), depth }));
   return rows.length === 0 ? null : { path, label: item.label, rows, item: true, around, inside };
 }

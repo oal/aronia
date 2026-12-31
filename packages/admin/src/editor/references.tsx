@@ -21,7 +21,7 @@ import { Icon } from "../components/icons.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, isReference, type JsonObject } from "../model/diff.js";
-import { typeLabel } from "../model/form.js";
+import { isTargetlessReference, typeLabel } from "../model/form.js";
 import { FileStageContext, useForm, useFormValueAt, type EntryTitle } from "./context.js";
 import { AssetPicker } from "./AssetPicker.js";
 import { EntryPicker, type Picked } from "./Picker.js";
@@ -119,10 +119,27 @@ export function RefEditor(p: FieldEditorProps) {
   const [open, setOpen] = useState(false);
   const [missingLanguages, setMissingLanguages] = useState<readonly string[]>([]);
   const chosen = isReference(p.value);
+  const targetless = isTargetlessReference(p.field);
   return (
     <div className="ref-editor" id={p.id} aria-describedby={p.describedBy}>
       {chosen ? <ReferenceChip value={p.value} /> : <span className="muted">{t("editor.ref.none")}</span>}
-      {p.readOnly ? null : (
+      {p.readOnly ? null : targetless ? (
+        chosen ? (
+          <div className="buttons">
+            <Button
+              size="sm"
+              variant="quiet"
+              onPress={() => {
+                setMissingLanguages([]);
+                p.onChange(null);
+                p.onBlur();
+              }}
+            >
+              {t("editor.remove")}
+            </Button>
+          </div>
+        ) : null
+      ) : (
         <div className="buttons">
           <Button size="sm" onPress={() => setOpen(true)}>
             {chosen ? t("editor.ref.change") : t("editor.ref.choose")}
@@ -147,22 +164,24 @@ export function RefEditor(p: FieldEditorProps) {
           <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
         </Notice>
       ) : null}
-      <EntryPicker
-        isOpen={open}
-        onOpenChange={setOpen}
-        targets={p.field.targets}
-        model={ctx.model}
-        changeset={ctx.changeset}
-        reference={{ site: ctx.site, required: p.field.required }}
-        languages={p.field.requiresTargetLanguage ? targetLanguages(ctx.session.sys.locales ?? [], ctx.locale) : undefined}
-        title={t("editor.ref.pickTitle", { label: p.label })}
-        onPick={(entry) => {
-          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
-          setMissingLanguages(entry.missingLanguages ?? []);
-          p.onChange(stub(entry));
-          p.onBlur();
-        }}
-      />
+      {targetless ? null : (
+        <EntryPicker
+          isOpen={open}
+          onOpenChange={setOpen}
+          targets={p.field.targets}
+          model={ctx.model}
+          changeset={ctx.changeset}
+          reference={{ site: ctx.site, required: p.field.required }}
+          languages={p.field.requiresTargetLanguage ? targetLanguages(ctx.session.sys.locales ?? [], ctx.locale) : undefined}
+          title={t("editor.ref.pickTitle", { label: p.label })}
+          onPick={(entry) => {
+            ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
+            setMissingLanguages(entry.missingLanguages ?? []);
+            p.onChange(stub(entry));
+            p.onBlur();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -183,6 +202,7 @@ export function RefsEditor(p: FieldEditorProps) {
   const [open, setOpen] = useState(false);
   const [missingLanguages, setMissingLanguages] = useState<readonly string[]>([]);
   const items = (Array.isArray(p.value) ? p.value : []).filter(isReference);
+  const targetless = isTargetlessReference(p.field);
   const listRef = useRef<HTMLOListElement>(null);
   const ids = items.map((i) => i.id);
   const titleOf = (v: JsonValue) => {
@@ -214,19 +234,23 @@ export function RefsEditor(p: FieldEditorProps) {
                 <ReferenceChip value={item} />
                 {p.readOnly ? null : (
                   <span className="item-controls">
-                    <Button size="sm" variant="quiet" isDisabled={i === 0} aria-label={t("editor.list.moveUp", { name })} onPress={() => move(i, i - 1, "up")} {...{ "data-ref": item.id, "data-move": "up" }}>
-                      <Icon name="arrowUp" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="quiet"
-                      isDisabled={i === items.length - 1}
-                      aria-label={t("editor.list.moveDown", { name })}
-                      onPress={() => move(i, i + 1, "down")}
-                      {...{ "data-ref": item.id, "data-move": "down" }}
-                    >
-                      <Icon name="arrowDown" />
-                    </Button>
+                    {targetless ? null : (
+                      <>
+                        <Button size="sm" variant="quiet" isDisabled={i === 0} aria-label={t("editor.list.moveUp", { name })} onPress={() => move(i, i - 1, "up")} {...{ "data-ref": item.id, "data-move": "up" }}>
+                          <Icon name="arrowUp" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="quiet"
+                          isDisabled={i === items.length - 1}
+                          aria-label={t("editor.list.moveDown", { name })}
+                          onPress={() => move(i, i + 1, "down")}
+                          {...{ "data-ref": item.id, "data-move": "down" }}
+                        >
+                          <Icon name="arrowDown" />
+                        </Button>
+                      </>
+                    )}
                     <Button
                       size="sm"
                       variant="quiet"
@@ -247,7 +271,7 @@ export function RefsEditor(p: FieldEditorProps) {
           })}
         </ol>
       ) : null}
-      {p.readOnly ? null : (
+      {p.readOnly || targetless ? null : (
         <Button size="sm" onPress={() => setOpen(true)}>
           {t("editor.refs.add")}
         </Button>
@@ -257,23 +281,25 @@ export function RefsEditor(p: FieldEditorProps) {
           <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
         </Notice>
       ) : null}
-      <EntryPicker
-        isOpen={open}
-        onOpenChange={setOpen}
-        targets={p.field.targets}
-        model={ctx.model}
-        changeset={ctx.changeset}
-        exclude={ids}
-        reference={{ site: ctx.site, required: p.field.required }}
-        languages={p.field.requiresTargetLanguage ? targetLanguages(ctx.session.sys.locales ?? [], ctx.locale) : undefined}
-        title={t("editor.ref.pickTitle", { label: p.label })}
-        onPick={(entry) => {
-          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
-          setMissingLanguages(entry.missingLanguages ?? []);
-          p.onChange([...items, stub(entry)]);
-          p.onBlur();
-        }}
-      />
+      {targetless ? null : (
+        <EntryPicker
+          isOpen={open}
+          onOpenChange={setOpen}
+          targets={p.field.targets}
+          model={ctx.model}
+          changeset={ctx.changeset}
+          exclude={ids}
+          reference={{ site: ctx.site, required: p.field.required }}
+          languages={p.field.requiresTargetLanguage ? targetLanguages(ctx.session.sys.locales ?? [], ctx.locale) : undefined}
+          title={t("editor.ref.pickTitle", { label: p.label })}
+          onPick={(entry) => {
+            ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
+            setMissingLanguages(entry.missingLanguages ?? []);
+            p.onChange([...items, stub(entry)]);
+            p.onBlur();
+          }}
+        />
+      )}
     </div>
   );
 }
@@ -499,7 +525,8 @@ export function AssetEditor(p: FieldEditorProps) {
   const file = useAssetFile(id);
   const known = useTitle(p.value);
   const gone = useGone(id, file.error);
-  const assetTypes = (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
+  const targetless = isTargetlessReference(p.field);
+  const assetTypes = targetless ? [] : (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
   const onlyImages = assetTypes.every((key) => ctx.model.types.get(key)?.assetKind === "image");
@@ -613,12 +640,16 @@ export function AssetEditor(p: FieldEditorProps) {
           {failure}
         </p>
       ) : null}
-      {p.readOnly ? null : (
+      {p.readOnly || (targetless && !id) ? null : (
         <div className="buttons">
-          <Button size="sm" onPress={() => setOpen(true)} isDisabled={busy !== null}>
-            {t("editor.asset.library")}
-          </Button>
-          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...acceptOf(ctx.model, assetTypes)} />
+          {targetless ? null : (
+            <>
+              <Button size="sm" onPress={() => setOpen(true)} isDisabled={busy !== null}>
+                {t("editor.asset.library")}
+              </Button>
+              <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...acceptOf(ctx.model, assetTypes)} />
+            </>
+          )}
           {id ? (
             <Button
               size="sm"
@@ -649,23 +680,25 @@ export function AssetEditor(p: FieldEditorProps) {
           }}
         />
       ) : null}
-      <AssetPicker
-        isOpen={open}
-        onOpenChange={setOpen}
-        types={assetTypes}
-        model={ctx.model}
-        changeset={ctx.changeset}
-        place={{ from: "reference", site: ctx.site, locale: ctx.locale, required: p.field.required }}
-        title={t(onlyImages ? "editor.asset.pickPicture" : "editor.asset.pickFile", { label: p.label })}
-        readOnly={p.readOnly}
-        takenBy={ctx.takenBy ?? null}
-        onPick={(entry) => {
-          setAsking(null);
-          ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
-          p.onChange(stub(entry));
-          p.onBlur();
-        }}
-      />
+      {targetless ? null : (
+        <AssetPicker
+          isOpen={open}
+          onOpenChange={setOpen}
+          types={assetTypes}
+          model={ctx.model}
+          changeset={ctx.changeset}
+          place={{ from: "reference", site: ctx.site, locale: ctx.locale, required: p.field.required }}
+          title={t(onlyImages ? "editor.asset.pickPicture" : "editor.asset.pickFile", { label: p.label })}
+          readOnly={p.readOnly}
+          takenBy={ctx.takenBy ?? null}
+          onPick={(entry) => {
+            setAsking(null);
+            ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
+            p.onChange(stub(entry));
+            p.onBlur();
+          }}
+        />
+      )}
     </div>
   );
 }

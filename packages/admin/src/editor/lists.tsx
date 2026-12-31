@@ -11,7 +11,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { ItemCard, type ItemKind } from "./ItemCard.js";
 export type { ItemKind };
 import { isObject, type JsonObject } from "../model/diff.js";
-import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
+import { emptyValue, fieldShown, ordered, typeLabel, type FieldDef, type FieldOwner, type FieldView } from "../model/form.js";
 import { languagesToAskAbout } from "../model/matched.js";
 import { childPath, getAt, itemPath, topOf } from "../model/patch.js";
 import { WholeHeld } from "./ClaimNote.js";
@@ -51,9 +51,9 @@ function itemsOf(value: JsonValue | undefined): Item[] {
   );
 }
 
-/** The fields an item shows (hidden ones left out), in the form's order. */
-export function visible(fields: readonly FieldDef[]): FieldDef[] {
-  return ordered(fields).filter((f) => !f.hidden);
+/** The fields an item shows (hidden ones left out, and references without a target while they have no value), in the form's order. */
+export function visible(fields: readonly FieldDef[], at = "", view?: FieldView): FieldDef[] {
+  return ordered(fields).filter((f) => fieldShown(f, childPath(at, f.key), view));
 }
 
 /** An item's summary in its header: its title field's text (or its first short text field's), else nothing. */
@@ -97,7 +97,7 @@ function refocusAfterRemove(root: HTMLElement | null, itemId: string | null) {
  */
 function ItemFields({ fields, owner, path, depth, appearance }: { fields: readonly FieldDef[]; owner: FieldOwner; path: string; depth: number; appearance?: Appearance }) {
   const ctx = useForm();
-  const shown = visible(fields);
+  const shown = visible(fields, path, ctx);
   const quiet = appearance === "block" && shown.length === 1;
   return <div className="form-fields">{shown.map((f) => <div key={f.key}>{ctx.renderField(f, owner, childPath(path, f.key), { depth, ...(appearance ? { appearance } : {}), quiet })}</div>)}</div>;
 }

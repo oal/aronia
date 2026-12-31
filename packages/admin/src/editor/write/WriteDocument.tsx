@@ -43,7 +43,8 @@ export function WriteDocument({ type }: { type: TypeDef }) {
   const i18n = useI18n();
   const { t } = i18n;
   const ctx = useForm();
-  const layout = useMemo(() => writeLayout(type), [type]);
+  // The layout reads the form's values (`ctx`), so a reference with no target is shown while it has a value.
+  const layout = writeLayout(type, ctx);
   const owner = useMemo(() => ({ type: type.key }), [type.key]);
   const root = useRef<HTMLDivElement>(null);
   const [chip, setChip] = useState<string | null>(null);

@@ -349,14 +349,27 @@ export function compileSelect(schema: SchemaInfo | undefined, types: readonly st
         case "asset": {
           const presets = Array.isArray(inner["preset"]) ? [...(inner["preset"] as readonly string[])].sort() : [];
           const rest = Object.fromEntries(Object.entries(inner).filter(([k]) => k !== "preset")) as SelectInput;
-          const sub = Object.keys(rest).length > 0 ? `{${compile(field.targets ?? [], rest)}}` : "";
+          const targets = field.targets ?? [];
+          if (targets.length === 0 && Object.keys(rest).some((k) => rest[k] !== undefined && rest[k] !== false)) {
+            throw new TypeError(`'${key}' has no target types, so nothing in it can be selected`);
+          }
+          const sub = Object.keys(rest).length > 0 ? `{${targets.length === 0 ? "" : compile(targets, rest)}}` : "";
           parts.push(key + presets.map((p) => `:${p}`).join("") + sub);
           break;
         }
         case "ref":
-        case "refs":
-          parts.push(`${key}{${compile(field.targets ?? [], inner)}}`);
+        case "refs": {
+          const targets = field.targets ?? [];
+          if (targets.length === 0) {
+            if (Object.keys(inner).some((k) => inner[k] !== undefined && inner[k] !== false)) {
+              throw new TypeError(`'${key}' has no target types, so nothing in it can be selected`);
+            }
+            parts.push(`${key}{}`);
+            break;
+          }
+          parts.push(`${key}{${compile(targets, inner)}}`);
           break;
+        }
         case "component":
         case "components":
         case "richText": {

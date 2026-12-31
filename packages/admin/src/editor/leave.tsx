@@ -556,6 +556,7 @@ const looseField: FieldDef = {
   computed: false,
   multiLine: false,
   targets: [],
+  targetless: false,
   components: [],
   object: null,
   enum: null,

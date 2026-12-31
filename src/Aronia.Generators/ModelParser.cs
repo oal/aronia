@@ -65,7 +65,9 @@ internal sealed record FieldModel(
     bool InvariantDeclared = false,
     bool RequiresTargetLanguage = false,
     // The package assembly that declares the field, when it comes from a content package.
-    string? PackageAssembly = null);
+    string? PackageAssembly = null,
+    // Whether the type argument of a reference field is an interface (Ref<IPage>) rather than a concrete type.
+    bool TargetIsInterface = false);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -2642,7 +2644,8 @@ internal static class ModelParser
             NoStega: noStega,
             Visibility: visibility.ToEquatableArray(),
             RequiresTargetLanguage: requiresTargetLanguage,
-            PackageAssembly: PackageAssemblyOf(property, context));
+            PackageAssembly: PackageAssemblyOf(property, context),
+            TargetIsInterface: typeArgument?.TypeKind == TypeKind.Interface);
         if (context.Package is { Metadata: false } package)
         {
             CheckPackageInitializer(property, fieldModel, context, package, diagnostics);

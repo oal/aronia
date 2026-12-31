@@ -212,7 +212,7 @@ export function ComponentView({ node, editor, getPos, updateAttributes, selected
         {shared ? <SharedEntry id={shared} /> : null}
         <FormContext.Provider value={ctx}>
           <div className="form-fields">
-            {visible(def?.fields ?? []).map((f) => (
+            {visible(def?.fields ?? [], itemBase, ctx).map((f) => (
               <div key={f.key}>{ctx.renderField(f, { type }, childPath(itemBase, f.key), { depth: 1 })}</div>
             ))}
           </div>

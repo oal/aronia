@@ -94,6 +94,19 @@ public sealed class NoPageFormsTests
     }
 
     [Fact]
+    public async Task An_include_inside_successPage_says_it_has_no_targets()
+    {
+        await using var host = await StartAsync();
+        var form = await FormsSubmissions.CreateFormAsync(host, successMessage: "Thanks.");
+        var reader = await host.Services.GetRequiredService<SiteReaders>().OpenAsync(new ReadRequest { Site = "main", Locale = "en" }, cancellationToken: Ct);
+
+        var refused = await Assert.ThrowsAsync<ArgumentException>(() =>
+            reader.EntryAsync<FormEntry>(Guid.Parse(form), ["SuccessPage.Title"], cancellationToken: Ct));
+
+        Assert.Contains("The include (\"SuccessPage\", \"Title\") of FormEntry can't be read: 'successPage' has no target types, so nothing in it can be selected.", refused.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_write_to_successPage_is_refused_when_no_type_is_allowed()
     {
         await using var host = await StartAsync();

@@ -630,6 +630,15 @@ export class EditorSession {
   }
 
   /**
+   * Whether Undo changes would put something back at or inside this path (the field open over the page, or the item it
+   * was widened to). A reference with no target stays shown while this is true, so Undo can still bring it back.
+   */
+  canUndoAt(path: string): boolean {
+    if (this.undoing === null || !this.canUndo) return false;
+    return this.undoing.paths.some((p) => isWithin(path, p) || isWithin(p, path));
+  }
+
+  /**
    * Records a matched-list removal so Undo can put it back: the item or single component, its place, and later the
    * versions the core names for the other languages. Returns true when the editor's toast should offer the Undo; while
    * a field is open over the page, that field's own Undo uses it instead.

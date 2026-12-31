@@ -254,6 +254,11 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
                     }
                     return With(readField.Key, Selection.All);
                 }
+                if (field.Targets.Count == 0)
+                {
+                    var selected = string.Join(".", path.Take(at + 1).Select(FieldKey));
+                    throw Bad(owner, path, $"'{selected}' has no target types, so nothing in it can be selected");
+                }
                 var targets = field.Targets.Select(Code.FindType).OfType<ContentTypeSchema>().ToList();
                 var having = targets.Where(t => t.FindField(FieldKey(path[at + 1])) is { BuiltIn: false }).ToList();
                 if (having.Count == 0)

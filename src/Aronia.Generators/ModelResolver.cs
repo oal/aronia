@@ -622,15 +622,15 @@ internal static class ModelResolver
                     .Select(c => c.Key)
                     .OrderBy(k => k, StringComparer.Ordinal)
                     .ToList();
-                // An optional reference in a package's type may have no target in this site's model: the field stays
-                // in the manifest with no targets, and every write to it is refused for having no allowed type.
-                if (keys.Count == 0 && (field.PackageAssembly is null || field.Required))
+                // An optional reference to an interface in a package's type may have no target in this site's model: the
+                // field stays in the manifest with no targets, and every write to it is refused for having no allowed type.
+                if (keys.Count == 0 && (field.PackageAssembly is null || field.Required || !field.TargetIsInterface))
                 {
                     diagnostics.Add(Error(field.PackageAssembly ?? packageAssembly, owner, field.Location?.ToLocation(), Diagnostics.InvalidReferenceTarget, field.PropertyName,
                         $"no {(field.Kind == "asset" ? "asset" : "content")} type in the model is or implements '{Short(symbol)}'"));
                 }
                 // Declared with an interface (not a type, and not IEntry, which is any entry): the manifest names it.
-                var isInterface = symbol is not null && symbol != EntryInterface && candidates.All(c => c.FullName != symbol);
+                var isInterface = field.TargetIsInterface && symbol is not null && symbol != EntryInterface;
                 return field with { TargetKeys = keys.ToEquatableArray(), Interface = isInterface ? ShortName(symbol!) : null };
             }
             case "component" or "components" or "richText":

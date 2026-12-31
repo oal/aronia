@@ -92,6 +92,10 @@ export interface FormContextValue {
   readOnlyFields: ReadonlySet<string>;
   /** The value at a path, as the form shows it, read live from the session (a nested editor that writes its value whole reads its own). */
   valueAt: (path: string) => JsonValue | undefined;
+  /** The value at a path as last saved: a removal that isn't saved yet still shows its row. */
+  savedAt: (path: string) => JsonValue | undefined;
+  /** Whether the form's own Undo would put a value back at or inside a path. */
+  canUndoAt: (path: string) => boolean;
   /** Sets a value at a path (the slug follows the title while it is generated). */
   set: (path: string, value: JsonValue, unset?: boolean) => void;
   /** A list operation (insert, move, remove by item key) at a path. */
@@ -202,6 +206,8 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.claims === b.claims &&
     a.orderHeld === b.orderHeld &&
     sameSet(a.readOnlyFields, b.readOnlyFields) &&
+    a.savedAt === b.savedAt &&
+    a.canUndoAt === b.canUndoAt &&
     a.slugAuto === b.slugAuto &&
     a.services === b.services &&
     a.titles === b.titles &&
