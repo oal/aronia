@@ -289,6 +289,138 @@ internal static class MatchedWrites
             .Order(StringComparer.Ordinal)];
     }
 
+    /// <summary>What bringing languages into a changeset did, in memory, before any draft is saved.</summary>
+    internal sealed record EnteringStep(
+        LoadedEntry Original,
+        LoadedEntry Loaded,
+        IReadOnlyList<string> Entering,
+        IReadOnlyList<string> Companions,
+        EnteringPlan Plan,
+        IReadOnlyDictionary<string, bool> CarriedOnly,
+        IReadOnlySet<string> EnteredFromPublished,
+        long? Revision,
+        bool MayStayOut)
+    {
+        public static EnteringStep None(LoadedEntry loaded) =>
+            new(loaded, loaded, [], [], new EnteringPlan(loaded, []), new Dictionary<string, bool>(), new HashSet<string>(), null, false);
+    }
+
+    /// <summary>
+    /// Brings languages into a changeset: who comes along (a language entering from the shared draft brings the
+    /// other shared drafts), rights and leases, the taken-down check against this changeset only, the fork (from the
+    /// shared draft or the published version), the reconciliation plan, and which new drafts are carried only.
+    /// Nothing is saved; the caller carries its write's own difference and decides which entered languages stay out.
+    /// </summary>
+    internal static async ValueTask<EnteringStep> EnterAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
+        IReadOnlyList<ChangeRow> changes, IReadOnlyList<string> requested, bool bringCompanions, bool allowStayOut,
+        bool includeLiveTargets, long? revision, string? writerLocale, CancellationToken ct)
+    {
+        if (target.Changeset is not { } changeset)
+        {
+            return EnteringStep.None(loaded);
+        }
+        var original = loaded;
+        var targetChanges = changes.Where(c => c.ChangesetId == changeset.Id).ToList();
+        var candidates = requested
+            .Where(l => l != PartRow.Invariant && loaded.Variant(l) is { Draft: null } part && (part.Published is not null || part.SharedDraft is not null))
+            .Distinct(StringComparer.Ordinal).ToList();
+        if (candidates.Count == 0)
+        {
+            return EnteringStep.None(loaded);
+        }
+        var fromShared = candidates.Where(l => loaded.Variant(l) is { Published: null, SharedDraft: not null })
+            .ToHashSet(StringComparer.Ordinal);
+        var companions = new List<string>();
+        if (bringCompanions)
+        {
+            foreach (var locale in candidates.Where(fromShared.Contains).Order(StringComparer.Ordinal))
+            {
+                foreach (var companion in ComingAlong(loaded, targetChanges, [locale]))
+                {
+                    if (candidates.Contains(companion, StringComparer.Ordinal) || companions.Contains(companion, StringComparer.Ordinal))
+                    {
+                        continue;
+                    }
+                    companions.Add(companion);
+                    fromShared.Add(companion);
+                }
+            }
+        }
+        var entering = candidates.Concat(companions).Distinct(StringComparer.Ordinal).ToList();
+        var existing = loaded.Variants.Values
+            .Where(p => p.Draft is not null && !entering.Contains(p.Locale, StringComparer.Ordinal))
+            .Select(p => p.Locale).Order(StringComparer.Ordinal).ToList();
+        var mayStayOut = allowStayOut && candidates.Count == 1 && loaded.Variant(candidates[0]) is { } writerPart &&
+            (writerPart.Published is not null ||
+             (companions.Count == 0 && writerPart is { LastPublished: not null, SharedDraft.ChangedFields.Count: 0 }));
+
+        await RequireEnteringAsync(ctx, loaded, changeset.Id, entering, sharedLayer: false, ct, leases: !mayStayOut).ConfigureAwait(false);
+        if (companions.Count > 0)
+        {
+            var asked = candidates.Where(l => loaded.Variant(l) is { Published: null }).Order(StringComparer.Ordinal).ToList();
+            WarnEntering(ctx, companions, asked.Count > 0 ? asked : null);
+        }
+        foreach (var language in entering)
+        {
+            Forking.EnsureNotTakenDown(loaded.Variant(language)!, targetChanges);
+        }
+        long stepRevision;
+        if (revision is { } given)
+        {
+            stepRevision = given;
+        }
+        else if (mayStayOut)
+        {
+            stepRevision = loaded.Entry.Revision + 1;
+        }
+        else
+        {
+            stepRevision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        }
+        foreach (var language in entering)
+        {
+            var part = loaded.Variant(language)!;
+            var source = fromShared.Contains(language) ? Forking.FromShared : Forking.FromPublished;
+            loaded = loaded.WithPart(Forking.Fork(ctx, part, source, stepRevision, out _));
+        }
+        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct, includeLiveTargets).ConfigureAwait(false);
+        loaded = plan.Loaded;
+
+        var carriedOnly = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var language in entering)
+        {
+            bool value;
+            if (language == writerLocale)
+            {
+                value = false;
+            }
+            else if (fromShared.Contains(language))
+            {
+                value = loaded.Variant(language)?.Draft?.CarriedOnly ?? false;
+            }
+            else
+            {
+                value = true;
+            }
+            carriedOnly[language] = value;
+        }
+        var enteredFromPublished = entering.Where(l => !fromShared.Contains(l)).ToHashSet(StringComparer.Ordinal);
+        return new EnteringStep(original, loaded, entering, companions, plan, carriedOnly, enteredFromPublished, stepRevision, mayStayOut);
+    }
+
+    /// <summary>Puts back the entering languages that the write neither changed nor gave anything to.</summary>
+    internal static LoadedEntry LeaveOut(LoadedEntry loaded, EnteringStep step, IReadOnlySet<string> written)
+    {
+        foreach (var language in step.Entering)
+        {
+            if (!written.Contains(language) && step.Original.Variant(language) is { } before)
+            {
+                loaded = loaded.WithPart(before);
+            }
+        }
+        return loaded;
+    }
+
     /// <summary>
     /// Rule 1's rights and leases: every language that comes along into <paramref name="changesetId"/> is checked
     /// before anything is written. A grant that leaves a language out refuses with missingPermission naming every
@@ -439,7 +571,7 @@ internal static class MatchedWrites
     /// loaded entry has each changed draft's view updated in memory; nothing is saved.
     /// </summary>
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
-        IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct)
+        IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true)
     {
         var type = loaded.Type;
         if (!type.HasMatchedList || !type.HasVariants || loaded.Layer is null || target.Layer is null || ctx.MatchedCarryDisabled)
@@ -468,10 +600,12 @@ internal static class MatchedWrites
         var changes = await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         // The changeset's existing drafts and the live languages without one are the languages that receive a
         // difference. A language entering from the published version is entering too, and only receives.
+        var liveTargets = includeLiveTargets
+            ? AvailableLocales(loaded, target, changes, excluding: null).Where(l => loaded.Variant(l) is { Draft: null })
+            : [];
         var targets = enteringSet
             .Concat(existingSet)
-            .Concat(AvailableLocales(loaded, target, changes, excluding: null)
-                .Where(l => loaded.Variant(l) is { Draft: null }))
+            .Concat(liveTargets)
             .Distinct(StringComparer.Ordinal)
             .OrderBy(Order).ThenBy(l => l, StringComparer.Ordinal)
             .ToList();

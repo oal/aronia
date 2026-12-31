@@ -35,6 +35,30 @@ internal sealed record ComponentToggle(int Actor, bool Changeset, int Locale, bo
     public override string Kind => Extract ? "extract" : "inline";
 }
 
+/// <summary>Unpublishes a language in another changeset, which must not affect the current changeset.</summary>
+internal sealed record ComponentOtherUnpublish(int Actor, int Locale) : ComponentCommand(Actor, true, Locale, 0)
+{
+    public override string Kind => "other-unpublish";
+}
+
+/// <summary>Unpublishes a language in the shared layer.</summary>
+internal sealed record ComponentUnpublish(int Actor, int Locale) : ComponentCommand(Actor, true, Locale, 0)
+{
+    public override string Kind => "unpublish";
+}
+
+/// <summary>Publishes the current changeset.</summary>
+internal sealed record ComponentPublish(int Actor) : ComponentCommand(Actor, true, 0, 0)
+{
+    public override string Kind => "publish";
+}
+
+internal enum ComponentSetup
+{
+    AllPublished,
+    NbNeverPublished,
+}
+
 internal sealed class ComponentOutcome
 {
     public string? Reason { get; set; }
@@ -67,9 +91,11 @@ internal sealed class MatchedListComponentModel
     private readonly int[,] _stamps = new int[2, LanguageCount];
     private readonly List<int[,]> _history = [];
     private readonly OpItem[][] _base;
+    private readonly bool[] _live = [true, true, true];
+    private readonly bool[] _changesetCarried = new bool[LanguageCount];
     private int _tick;
 
-    public MatchedListComponentModel()
+    public MatchedListComponentModel(ComponentSetup setup = ComponentSetup.AllPublished)
     {
         _base = [Base(En), Base(Nb), Base(De)];
         for (var layer = 0; layer < 2; layer++)
@@ -79,6 +105,11 @@ internal sealed class MatchedListComponentModel
                 _views[layer, locale] = new OpView([.. _base[locale].Select(i => i.Copy())], hasDraft: false, conflict: false);
                 _embedded[layer, locale] = $"Hero {Locales[locale]}";
             }
+        }
+        if (setup == ComponentSetup.NbNeverPublished)
+        {
+            _live[Nb] = false;
+            _views[1, Nb] = new OpView([], hasDraft: false, conflict: false);
         }
         _history.Add((int[,])_stamps.Clone());
     }
@@ -94,6 +125,10 @@ internal sealed class MatchedListComponentModel
     public OpView View(bool changeset, int locale) => _views[changeset ? 1 : 0, locale];
 
     public bool IsShared(bool changeset, int locale) => _shared[changeset ? 1 : 0, locale];
+
+    public bool Live(int locale) => _live[locale];
+
+    public bool HasDraft(bool changeset, int locale) => View(changeset, locale).HasDraft;
 
     public string? EmbeddedHeadline(bool changeset, int locale) => _embedded[changeset ? 1 : 0, locale];
 
@@ -120,6 +155,14 @@ internal sealed class MatchedListComponentModel
                 break;
             case ComponentToggle toggle:
                 RunToggle(toggle, layer, locale, outcome);
+                break;
+            case ComponentOtherUnpublish:
+                break;
+            case ComponentUnpublish unpublish:
+                RunUnpublish(unpublish.Locale, outcome);
+                break;
+            case ComponentPublish:
+                RunPublishChangeset(outcome);
                 break;
         }
         _history.Add((int[,])_stamps.Clone());
@@ -297,16 +340,22 @@ internal sealed class MatchedListComponentModel
 
     private void RunToggle(ComponentToggle command, int layer, int locale, ComponentOutcome outcome)
     {
-        var items = View(command.Changeset, locale).Items;
-        if (!items.Any(i => i.Key == "a"))
+        var entersFromShared = layer == 1 && !View(true, locale).HasDraft && !_live[locale];
+        var currentItems = entersFromShared ? View(false, locale).Items : View(command.Changeset, locale).Items;
+        if (!currentItems.Any(i => i.Key == "a"))
         {
             outcome.Reason = "component";
             return;
         }
-        if (_shared[layer, locale] == command.Extract)
+        var currentShared = entersFromShared ? _shared[0, locale] : _shared[layer, locale];
+        if (currentShared == command.Extract)
         {
             outcome.Reason = "notSupported";
             return;
+        }
+        if (entersFromShared)
+        {
+            _views[1, locale].Items = View(false, locale).Items.Select(i => i.Copy()).ToList();
         }
         if (layer == 1)
         {
@@ -329,9 +378,36 @@ internal sealed class MatchedListComponentModel
                 _views[1, target].Items = targetItems;
             }
         }
-        var tick = ++_tick;
-        foreach (var l in Enumerable.Range(0, LanguageCount))
+        var toggled = new List<int>();
+        for (var l = 0; l < LanguageCount; l++)
         {
+            if (l == locale)
+            {
+                toggled.Add(l);
+                continue;
+            }
+            var participates = !command.Changeset || _live[l] || View(true, l).HasDraft;
+            if (!participates)
+            {
+                continue;
+            }
+            if (command.Extract)
+            {
+                toggled.Add(l);
+            }
+            else
+            {
+                var otherShared = command.Changeset && !View(true, l).HasDraft && !_live[l] ? _shared[0, l] : _shared[layer, l];
+                if (otherShared)
+                {
+                    toggled.Add(l);
+                }
+            }
+        }
+        var tick = ++_tick;
+        foreach (var l in toggled)
+        {
+            var hadDraft = View(command.Changeset, l).HasDraft;
             if (command.Extract)
             {
                 // Extracting copies each language's embedded fields into the shared entry's draft; it is not published.
@@ -347,11 +423,68 @@ internal sealed class MatchedListComponentModel
             if (layer == 1)
             {
                 _views[layer, l].HasDraft = true;
+                if (l == locale)
+                {
+                    _changesetCarried[l] = false;
+                }
+                else if (!hadDraft)
+                {
+                    _changesetCarried[l] = true;
+                }
             }
         }
-        foreach (var other in OtherLocales(locale))
+        foreach (var other in toggled.Where(l => l != locale).OrderBy(l => Locales[l], StringComparer.Ordinal))
         {
             outcome.OtherLocales.Add(Locales[other]);
+        }
+    }
+
+    private void RunUnpublish(int locale, ComponentOutcome outcome)
+    {
+        if (!_live[locale])
+        {
+            outcome.Unchanged = true;
+            return;
+        }
+        _live[locale] = false;
+    }
+
+    private void RunPublishChangeset(ComponentOutcome outcome)
+    {
+        for (var l = 0; l < LanguageCount; l++)
+        {
+            if (!View(true, l).HasDraft)
+            {
+                continue;
+            }
+            var items = View(true, l).Items.Select(i => i.Copy()).ToList();
+            var skipped = _changesetCarried[l] && !_live[l];
+            if (!skipped)
+            {
+                _live[l] = true;
+            }
+            var shared = _shared[1, l];
+            var embedded = _embedded[1, l];
+            var draft = _draft[1, l];
+            if (skipped)
+            {
+                // The skipped carried-only draft stays in the shared drafts.
+                _views[0, l] = new OpView(items, hasDraft: true, conflict: false);
+                _shared[0, l] = shared;
+                _embedded[0, l] = embedded;
+                _draft[0, l] = draft;
+                _views[1, l] = new OpView([.. _base[l].Select(i => i.Copy())], hasDraft: false, conflict: false);
+                _shared[1, l] = false;
+                _embedded[1, l] = $"Hero {Locales[l]}";
+                _changesetCarried[l] = false;
+                continue;
+            }
+            _views[0, l] = new OpView(items, hasDraft: false, conflict: false);
+            _shared[0, l] = shared;
+            _embedded[0, l] = embedded;
+            _draft[0, l] = draft;
+            _views[1, l] = new OpView([.. View(true, l).Items.Select(i => i.Copy())], hasDraft: false, conflict: false);
+            _changesetCarried[l] = false;
         }
     }
 

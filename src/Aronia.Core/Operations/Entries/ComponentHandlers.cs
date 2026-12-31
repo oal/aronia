@@ -69,8 +69,9 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
     private static async ValueTask<ComponentResult> ExtractAcrossLanguagesAsync(OperationContext ctx, ExtractComponent op, ResolvedTarget target, LoadedEntry loaded,
         string writerLocale, string writerPath, JsonObject writerComponent, ContentTypeSchema componentType, CancellationToken ct)
     {
-        IReadOnlyList<ChangeRow>? changes = target.Changeset is not null
-            ? await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false)
+        IReadOnlyList<ChangeRow>? changes = target.Changeset is { } targetChangeset
+            ? (await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false))
+                .Where(c => c.ChangesetId == targetChangeset.Id).ToList()
             : null;
         if (changes is not null && loaded.Variant(writerLocale) is { } writerPart)
         {
@@ -257,8 +258,9 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
     private static async ValueTask<ComponentResult> InlineAcrossLanguagesAsync(OperationContext ctx, InlineComponent op, ResolvedTarget target, LoadedEntry loaded,
         string writerLocale, string writerPath, JsonObject writerComponent, CancellationToken ct)
     {
-        IReadOnlyList<ChangeRow>? changes = target.Changeset is not null
-            ? await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false)
+        IReadOnlyList<ChangeRow>? changes = target.Changeset is { } targetChangeset
+            ? (await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false))
+                .Where(c => c.ChangesetId == targetChangeset.Id).ToList()
             : null;
         if (changes is not null && loaded.Variant(writerLocale) is { } writerPart)
         {

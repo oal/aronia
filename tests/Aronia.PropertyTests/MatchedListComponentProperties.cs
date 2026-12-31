@@ -12,6 +12,17 @@ public sealed class MatchedListComponentProperties(ITestOutputHelper output)
     private static long Iterations => long.TryParse(Environment.GetEnvironmentVariable("ARONIA_PROPERTY_ITERATIONS"), out var n) ? n : 300;
 
     [Fact]
+    public async Task Extract_and_inline_regressions_cover_other_changesets_unpublished_languages_and_never_published_languages()
+    {
+        await using var host = await MatchedListComponentRunner.StartHostAsync();
+        var runner = new MatchedListComponentRunner(host);
+        foreach (var (setup, program) in MatchedListComponentPrograms.Regressions())
+        {
+            await runner.RunAsync(program, setup);
+        }
+    }
+
+    [Fact]
     public async Task Extract_and_inline_on_a_matched_list_keep_the_languages_alike_and_the_model_predicts_every_refusal()
     {
         await using var host = await MatchedListComponentRunner.StartHostAsync();
