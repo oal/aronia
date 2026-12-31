@@ -31,6 +31,7 @@ internal sealed class TypedWhere(SiteReader reader, IReadOnlyList<ContentTypeSch
             Is.LessThan => "lt",
             Is.AtMost => "lte",
             Is.StartingWith => "startsWith",
+            Is.ContainingText => "containsText",
             _ => throw new ArgumentOutOfRangeException(nameof(comparison), comparison, null),
         }, ToJson(value)));
     }

@@ -138,6 +138,8 @@ public sealed class GraphQLProperties
         (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["featured"] = new JsonObject { ["eq"] = b } })),
         (1, Gen.OneOfConst("draft", "inReview", "published").Array[1, 2].Select(s => (JsonObject?)new JsonObject { ["status"] = new JsonObject { ["in"] = new JsonArray([.. s.Distinct().Select(v => (JsonNode)v)]) } })),
         (1, Gen.Bool.Select(b => (JsonObject?)new JsonObject { ["summary"] = new JsonObject { ["exists"] = b } })),
+        (1, Gen.OneOfConst("summary 1", "UMMaRy 2", "missing").Select(t => (JsonObject?)new JsonObject { ["summary"] = new JsonObject { ["containsText"] = t } })),
+        (1, Gen.OneOfConst("summary", "SUMMARY", "Sum").Select(t => (JsonObject?)new JsonObject { ["summary"] = new JsonObject { ["startsWith"] = t } })),
         (1, Gen.OneOfConst("red", "green", "blue").Select(k => (JsonObject?)new JsonObject { ["keywords"] = new JsonObject { ["contains"] = new JsonArray(k) } })),
         // Several keys, in a field and across fields: REST's where carries them in the other order (Reversed; GraphQL coerces
         // variables in the input type's order), and the

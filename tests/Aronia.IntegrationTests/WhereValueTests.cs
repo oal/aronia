@@ -48,7 +48,7 @@ public sealed class WhereValueTests
             [tagged] = "tagged",
             [await Entries.CreateAndPublishAsync(host, Entries.Article("other", "Other", author, parent: tagged))] = "untagged",
         };
-        string[] all = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "match", "contains"];
+        string[] all = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "containsText", "match", "contains"];
         async Task<string> TableAsync(string type, string site, params string[] fields)
         {
             var wheres = new Dictionary<string, JsonObject>();
@@ -75,6 +75,7 @@ public sealed class WhereValueTests
             {field} lt:  / bare blank full
             {field} lte:  / bare blank full
             {field} startsWith:  / bare blank full
+            {field} containsText: badInput / badInput
             {field} match:  / bare blank full
             {field} contains: notFilterable / notFilterable
             """;
@@ -97,7 +98,7 @@ public sealed class WhereValueTests
             ["summary"] = "5", ["alias"] = "5", ["keywords"] = new JsonArray("5"),
         }));
         var wheres = new Dictionary<string, JsonObject>();
-        string[] scalar = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "match"];
+        string[] scalar = ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "containsText", "match"];
         foreach (var (field, operators) in new[] { ("summary", scalar), ("alias", scalar), ("keywords", ["contains"]) })
         {
             foreach (var op in operators)
@@ -199,7 +200,7 @@ public sealed class WhereValueTests
         var wheres = new Dictionary<string, JsonObject>();
         foreach (var (field, operators) in new (string, string[])[]
         {
-            ("summary", ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "match"]), ("alias", ["eq", "startsWith"]), ("keywords", ["contains"]),
+            ("summary", ["eq", "ne", "in", "nin", "gt", "gte", "lt", "lte", "startsWith", "containsText", "match"]), ("alias", ["eq", "startsWith", "containsText"]), ("keywords", ["contains"]),
             ("type", ["eq", "ne", "in", "nin"]), ("locale", ["eq", "ne", "in", "nin"]),
         })
         {
