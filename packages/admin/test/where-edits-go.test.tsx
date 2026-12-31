@@ -52,9 +52,11 @@ interface Options {
   drafts?: (string | null)[];
   /** Who can approve the request, where the core says. */
   approvers?: { names: string[]; count: number; you: boolean };
+  /** The person may approve, somewhere. */
+  reviews?: boolean;
 }
 
-function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, changeLocale = null, someoneElse = false, drafts = change ? [] : [null], approvers }: Options = {}) {
+function host({ state = "in_review", returned = false, live = true, may = operations, created = false, moved = false, onlyShared = false, closed = false, problems = false, change, changeLocale = null, someoneElse = false, drafts = change ? [] : [null], approvers, reviews = false }: Options = {}) {
   const now = { fails: false, hangs: false, state, returned, entries: onlyShared ? [] : [INSIDE], asked: state !== "open" || returned, moved, onlyShared, live };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
@@ -92,7 +94,7 @@ function host({ state = "in_review", returned = false, live = true, may = operat
     const path = url.pathname.slice(BASE.length);
     // Nothing that is only asked comes back any more: the tab is closing.
     if (now.hangs && call.method === "GET") return new Promise<never>(() => {});
-    if (path === "/access") return { status: 200, body: accessOf({ operations: may, approve: false, publishDirectly: false }) };
+    if (path === "/access") return { status: 200, body: accessOf({ operations: may, approve: reviews, publishDirectly: false }) };
     if (path === "/schema") return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
     if (path === `/changesets/${OTHER}`) return { status: 200, body: other() };
     if (path === `/changesets/${GONE}`) return missing("changeset");
@@ -234,6 +236,17 @@ describe("asking for approval of the changeset one works in", () => {
     const note = await screen.findByTestId("approval-note");
     expect(note.textContent).toContain("Kari Nord, Ola Berg, or 1 other can approve this. You can go on editing meanwhile.");
     expect(note.textContent).not.toContain("An editor decides");
+  });
+
+  it.each([true, false])("asks for a review only of who can approve this one (%s)", async (you) => {
+    const { fake } = host({ someoneElse: true, reviews: true, approvers: { names: ["Kari Nord"], count: 1, you } });
+    renderAt(`/admin/entries/${INSIDE}?changeset=${SENT}&mode=browse`, fake);
+    await waitFor(() => expect(screen.getByTestId("approval-review").textContent).toBe(you ? "Review it" : "See the review"));
+    cleanup();
+    sessionStorage.clear();
+    renderAt(`/admin/entries/${INSIDE}?mode=browse`, fake);
+    const sent = await screen.findByTestId("sent-note");
+    await waitFor(() => expect(within(sent).queryByRole("link", { name: "Review it" }) !== null).toBe(you));
   });
 
   it("says in the shared draft too who can approve what was sent", async () => {

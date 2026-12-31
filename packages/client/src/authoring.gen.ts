@@ -3,7 +3,9 @@
 /* eslint-disable */
 import type { JsonValue } from "./errors.js";
 
-export type AccessMineInput = { [key: string]: never };
+export interface AccessMineInput {
+  changeset?: string | null;
+}
 
 export interface AccessMineResult {
   actor: {
@@ -9037,7 +9039,7 @@ export type Run = {
 
 /** Every Authoring API operation by name: its input and its result. */
 export interface AuthoringOperations {
-  /** What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked. */
+  /** What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one, as the shared drafts or a changeset have the pages), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked. */
   "access.mine": { input: AccessMineInput; result: AccessMineResult };
   /** Abandon a changeset: its drafts are discarded and entries created in it removed, which can't be undone. Nothing published changes. A scheduled changeset must be unscheduled first. Confirmed with the token from a dry run. */
   "changesets.abandon": { input: ChangesetsAbandonInput; result: ChangesetsAbandonResult };

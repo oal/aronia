@@ -7,7 +7,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../../app.js";
+import { mayRun, useAccessIn, useApp, useSite, useWorkingIn } from "../../app.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
 import { ListFiltersButton, ListPanel, NothingMatches, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -65,10 +65,10 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
-  const access = useAccess();
   const navigate = useNavigate();
   const { sites } = useSite();
   const { changeset, checking } = useWorkingIn();
+  const access = useAccessIn(changeset);
   const count = useListCount();
   const cameFrom = useCameFrom();
   const label = t("redirects.title");

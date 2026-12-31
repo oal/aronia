@@ -57,6 +57,11 @@ function rankOf(type: TypeDef | undefined): number {
   return type.kind === "page" || type.hasRoute ? 0 : type.assetKind !== null ? 2 : 1;
 }
 
+/** An entry of a changeset as its lists name it: by its title, or as one the person can't see. */
+export function entryName(entry: { title: string | null; type: string; unreadable?: boolean }, model: FormModel, t: I18n["t"]): string {
+  return entry.unreadable ? unreadableName(model.types.get(entry.type), t) : (entry.title ?? t("entry.untitled"));
+}
+
 /** What an entry this person can't read is called. */
 export function unreadableName(type: TypeDef | undefined, t: I18n["t"]): string {
   return t(rankOf(type) === 0 ? "review.unreadable.page" : "review.unreadable.other");
@@ -68,7 +73,7 @@ export function useReviewRows(changeset: ChangesetRecord, published: readonly Co
   return useMemo((): ReviewRow[] => {
     const placeOf = (row: ReviewRow) => (row.unreadable ? 3 : rankOf(model.types.get(row.type)));
     const inOrder = (rows: ReviewRow[]) => rows.sort((a, b) => placeOf(a) - placeOf(b));
-    const named = ({ title, type, unreadable = false }: { title: string | null; type: string; unreadable?: boolean }) => ({ title, unreadable, name: unreadable ? unreadableName(model.types.get(type), t) : (title ?? t("entry.untitled")), type, typeName: typeLabel(model, type) });
+    const named = ({ title, type, unreadable = false }: { title: string | null; type: string; unreadable?: boolean }) => ({ title, unreadable, name: entryName({ title, type, unreadable }, model, t), type, typeName: typeLabel(model, type) });
     if (published !== null) {
       return inOrder(published.map((e) => {
         const created = e.kind === "created";

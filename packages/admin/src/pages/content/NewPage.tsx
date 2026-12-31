@@ -3,7 +3,7 @@
 // the button asks which site first.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup } from "react-aria-components";
-import { mayRun, useAccess, useApp, useSite } from "../../app.js";
+import { mayRun, useAccessIn, useApp, useSite, useWorkingIn } from "../../app.js";
 import { Button } from "../../components/ui.js";
 import type { SuggestedParent } from "../../editor/CreateEntry.js";
 import { useI18n } from "../../i18n/i18n.js";
@@ -23,10 +23,10 @@ import { TOP, treeStoreFor } from "./treeStore.js";
 export function useNewPage(model: FormModel | null, site: string | null, onCreated: () => void, pagesOnly = false): { open: ((title?: string) => void) | null; dialog: ReactNode } {
   const { t, lang } = useI18n();
   const { api } = useApp();
-  const access = useAccess();
   const openId = useOpenEntry();
   const chosen = useSite();
   const tree = useTreeScope(site ?? "");
+  const access = useAccessIn(tree.changeset);
   // In another site than the chosen one, that site's own default locale.
   const locale = site === null || site === chosen.site ? tree.locale : (chosen.sites.find((s) => s.id === site)?.defaultLocale ?? null);
   const scope = useMemo(() => ({ ...tree, locale }), [tree, locale]);
@@ -80,7 +80,7 @@ export function useNewPage(model: FormModel | null, site: string | null, onCreat
 
 /** The sites the person may make something in: first those with something of their own, else any they read, for what all sites share. */
 function useSitesForNew(model: FormModel): readonly string[] {
-  const access = useAccess().data;
+  const access = useAccessIn(useWorkingIn().changeset).data;
   const { sites } = useSite();
   return useMemo(() => {
     if (access === undefined || !mayRun(access, "entries.create")) return [];

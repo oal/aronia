@@ -13,7 +13,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEve
 import { flushSync } from "react-dom";
 import { Button as AriaButton } from "react-aria-components";
 import { describeProblem } from "../api.js";
-import { managesPeople, mayRun, useAccess, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn, type Access } from "../app.js";
+import { managesPeople, mayRun, useAccessIn, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn, type Access } from "../app.js";
 import { mayCreate } from "../model/rights.js";
 import { placeOf, siteLabelOf } from "../model/site.js";
 import { tokenInput } from "../editor/preview/frame.js";
@@ -371,7 +371,7 @@ function Results({
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
-  const access = useAccess();
+  const access = useAccessIn(useWorkingIn().changeset);
   const navigate = useNavigate();
   const { model } = useContentModel();
   const assistant = useAssistantIfAny();

@@ -37,6 +37,9 @@ export const OnlyWhatChangedSince: Story = { parameters: { fakeHost: compareHost
 /** With a page on a site the person can't read: who can approve it is said where Approve would be. */
 export const WithAPageTheyCantSee: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { unreadable: true }) } };
 
+/** The same request before anyone has asked: somebody who sees all of it must ask for approval. */
+export const AskedBySomebodyWhoSeesAll: Story = { parameters: { fakeHost: compareHost(changesets.newsletter, { unreadable: true, state: "open" }) } };
+
 /** That page picked. */
 export const APageTheyCantSee: Story = { args: { search: { entry: ids.board } }, parameters: { fakeHost: compareHost(changesets.newsletter, { unreadable: true }) } };
 

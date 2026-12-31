@@ -4,7 +4,7 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { mayRun, useAccessIn, useApp, useWorkingIn } from "../../app.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
 import { ListFiltersButton } from "../../components/ListPanel.js";
 import { PageHeader } from "../../components/ui.js";
@@ -26,9 +26,9 @@ export function sectionInput(under: string, changeset: string | null, search: Li
 export function Section({ model, site, locale, under, search }: { model: FormModel; site: string; locale: string | null; under: string; search: ListSearch }) {
   const { t } = useI18n();
   const { api } = useApp();
-  const access = useAccess();
   const navigate = useNavigate();
   const { changeset, checking } = useWorkingIn();
+  const access = useAccessIn(changeset);
   const scope = useMemo<TreeScope>(() => ({ site, changeset, locale }), [site, changeset, locale]);
   const page = useSectionPage(scope, checking ? null : under);
   const mounted = useMounts(model, scope);

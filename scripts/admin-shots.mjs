@@ -6319,6 +6319,8 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await asDev("PATCH", `entries/${section.id}`, { changeset: both, locale: "en", set: { summary: "Open every day from ten to six." } });
   await asDev("POST", `changesets/${both}/request-review`, {});
   const e = await open({ storageState: livState });
+  const unread = [];
+  e.page.on("request", (r) => r.url().includes(away) && unread.push(`${r.method()} ${r.url()}`));
   await e.page.goto(`${host}/admin/changesets/${both}`);
   await e.page.getByTestId("compare-entry").nth(1).waitFor({ timeout: 15_000 });
   const hidden = e.page.locator(`[data-testid="compare-entry"][data-entry="${away}"]`);
@@ -6327,6 +6329,8 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   if ((await e.page.getByTestId("compare-approve").count()) !== 0) fail("Approve is offered to someone who can't read all of the request");
   await until("the bar doesn't say who can approve", async () => /can approve this|Nobody can approve/.test(await e.page.getByTestId("review-says").innerText()));
   await check(e.page, e.errors, "A request with a page she can't read", { strict: true });
+  await e.page.waitForTimeout(1000);
+  if (unread.length > 0) fail(`the review asks for the page Liv can't read: ${[...new Set(unread)].join(", ")}`);
   await shoot(e.page, "request-with-hidden-page-en-light-desktop");
   await e.page.goto(`${host}/admin`);
   await e.page.getByRole("tab", { name: /^Today/ }).click();

@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
@@ -68,6 +68,32 @@ export type Access = AuthoringResult<"access.mine">;
 export function useAccess() {
   const { api } = useApp();
   return useQuery({ queryKey: ["access"], queryFn: () => api.call("access.mine"), staleTime: 5 * 60_000 });
+}
+
+/**
+ * The same as the changeset one works in has it: for a person with a limited grant, where they may make something goes by its pages
+ * and site settings. Until that is read, and where it can't be, what was known last holds.
+ */
+export function useAccessIn(changeset: string | null): { data: Access | undefined; isPending: boolean; error: Error | null } {
+  const { api } = useApp();
+  const client = useQueryClient();
+  const { data, isPending, error } = useAccess();
+  const limited = data !== undefined && [...data.sites.flatMap((s) => s.types), ...(data.unsited ?? [])].some((type) => type.create);
+  const there = useQuery({
+    // Under "content", so what changes the pages or the settings reads it again.
+    queryKey: ["content", "access", changeset],
+    enabled: limited && changeset !== null,
+    queryFn: () => api.call("access.mine", { changeset }),
+    staleTime: 30_000,
+    // A list is drawn anew for each changeset, so the last answer is looked for among all of them.
+    placeholderData: () =>
+      client
+        .getQueryCache()
+        .findAll({ queryKey: ["content", "access"] })
+        .filter((query) => query.state.data !== undefined)
+        .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as Access | undefined,
+  });
+  return { data: changeset === null ? data : (there.data ?? data), isPending, error };
 }
 
 /**

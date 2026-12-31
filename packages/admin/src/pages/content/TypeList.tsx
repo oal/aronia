@@ -2,7 +2,7 @@
 import { useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useSite, useWorkingIn } from "../../app.js";
+import { mayRun, useAccessIn, useSite, useWorkingIn } from "../../app.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
 import { ListFiltersButton } from "../../components/ListPanel.js";
 import { PageHeader } from "../../components/ui.js";
@@ -26,10 +26,10 @@ export function typeListInput(type: TypeDef, site: string | null, changeset: str
 
 export function TypeList({ model, type, search }: { model: FormModel; type: TypeDef; search: ListSearch }) {
   const { t } = useI18n();
-  const access = useAccess();
   const navigate = useNavigate();
   const { site, sites, allSites, ready } = useSite();
   const { changeset } = useWorkingIn();
+  const access = useAccessIn(changeset);
   const label = typeLabel(model, type.key);
   const place: CreationPlace = { from: "typeList", site: allSites ? null : site, locale: search.locale ?? sites.find((s) => s.id === site)?.defaultLocale ?? null };
   const canCreate = mayRun(access.data, "entries.create") && !type.singleton && creationTarget({ type, place, sites, sitesLoaded: ready, may: (of, at) => mayCreate(access.data, at, of) }).offered;

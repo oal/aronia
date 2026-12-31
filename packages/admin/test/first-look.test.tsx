@@ -107,15 +107,52 @@ describe("New content", () => {
     expect(await offers("/admin/content/types/article", ids.news)).toBeNull();
   });
 
+  it("goes by the changeset one works in, and keeps what was offered until another has answered", async () => {
+    // Only one changeset lets the person make articles.
+    const library = libraryHost({ limitedTo: ids.news });
+    let answer = () => {};
+    const waits = new Promise<void>((resolve) => (answer = resolve));
+    const fake = fakeHost(async (call) => {
+      const said = (await library(call)) as unknown as { status: number; body: Obj };
+      const layer = new URL(call.path, "https://cms.example.com").searchParams.get("changeset");
+      if (pathOf(call) !== `${BASE}/access` || layer === null) return said as never;
+      if (layer !== changesets.april) await waits;
+      const unsited = (said.body["unsited"] as Obj[]).map((type) => (type["type"] === "article" ? { ...type, create: { anywhere: layer === changesets.april, under: [] } } : type));
+      return { status: 200, body: { ...said.body, unsited } };
+    });
+    const button = () => within(screen.getByTestId("bar")).queryByRole("button", { name: "New article" });
+    renderAt("/admin/content/types/article", fake);
+    await screen.findByTestId("type-list");
+    await screen.findByTestId("new-page");
+    expect(button()).toBeNull();
+    const workIn = async (name: RegExp) => {
+      fireEvent.click(screen.getByTestId("working-in"));
+      fireEvent.click(await screen.findByRole("menuitemradio", { name }));
+    };
+    await workIn(/April programme/);
+    await waitFor(() => expect(button()).toBeTruthy());
+    await workIn(/Claude/);
+    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/access` && c.path.includes(changesets.claude))).toBe(true));
+    expect(button()).toBeTruthy();
+    expect(screen.getByTestId("new-page")).toBeTruthy();
+    answer();
+    await waitFor(() => expect(button()).toBeNull());
+  });
+
   it("says in plain words that the person's role doesn't reach there, when it is refused all the same", async () => {
+    let aField = false;
     const library = libraryHost();
-    const refused: Handler = (call) => (pathOf(call) === `${BASE}/entries` && call.method === "POST" ? problem(403, "refused", "missingPermission", "Ola doesn't hold content.write for author there.", "Don't try to reach the same result through another operation.") : library(call));
+    const refused: Handler = (call) => (pathOf(call) === `${BASE}/entries` && call.method === "POST" ? problem(403, "refused", "missingPermission", "Ola doesn't hold content.write for author there.", "Don't try to reach the same result through another operation.", { errors: aField ? [] : [{ pointer: "/entries/x", code: "missingPermission", message: "needs 'content.write' here" }] }) : library(call));
     renderAt("/admin/content/types/author", fakeHost(refused));
     fireEvent.click(await within(await screen.findByTestId("bar")).findByRole("button", { name: "New author" }));
     const dialog = await screen.findByTestId("new-entry-dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     const alert = await within(dialog).findByRole("alert");
     expect(alert.textContent).toBe("Nothing was addedYour role doesn't let you add this here.Choose another place, or ask an administrator.");
+    // A field of it is refused wherever it goes.
+    aField = true;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("Nothing was addedYour role doesn't let you fill in everything this needs.Ask an administrator."));
   });
 
   it("goes to the opened page's site, and a new tab begins there", async () => {

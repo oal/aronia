@@ -3,7 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { mayRun, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
+import { mayRun, useAccessIn, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import type { FormModel, TypeDef } from "../model/form.js";
@@ -23,10 +23,10 @@ function startTypes(model: FormModel, site: string): TypeDef[] {
 export function Start() {
   const { t } = useI18n();
   const { api } = useApp();
-  const access = useAccess();
   const navigate = useNavigate();
   const { site, ready } = useSite();
   const { changeset, checking } = useWorkingIn();
+  const access = useAccessIn(changeset);
   const { model, error } = useContentModel();
   const locale = useSiteLocale();
   useDocumentTitle(t("start.title"));

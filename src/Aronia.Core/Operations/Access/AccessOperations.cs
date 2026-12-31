@@ -4,16 +4,24 @@ using Aronia.Content;
 using Aronia.Operations.Changesets;
 using Aronia.Operations.Entries;
 using Aronia.Operations.Users;
+using Aronia.Problems;
 using Aronia.Schema;
 
 namespace Aronia.Operations.Access;
 
 [Operation("access.mine", Effect = Effect.Read, Scope = Scopes.ContentRead,
-    Summary = "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.")]
+    Summary = "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one, as the shared drafts or a changeset have the pages), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.")]
 [HttpEndpoint("GET", "access")]
 [OperationExample("What I may do", "{}")]
+[OperationReasons(NotFoundReason.Changeset)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
-public sealed record GetMyAccess : IOperation<AccessView>;
+public sealed record GetMyAccess : IOperation<AccessView>
+{
+    /// <summary>
+    /// The changeset you work in: where you may make a new entry (<c>create</c>) goes by its pages and site settings; the shared drafts' when left out.
+    /// </summary>
+    public Guid? Changeset { get; init; }
+}
 
 /// <summary>
 /// What an actor may do (<c>access.mine</c>, docs/spec/13-admin.md#permissions-in-the-admin). <see cref="Permissions"/>
@@ -142,6 +150,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
     {
         var actor = ctx.Actor;
         var schema = ctx.Schema;
+        Guid? layer = op.Changeset is { } changeset ? (await ChangesetRules.GetAsync(ctx, changeset, ct).ConfigureAwait(false)).Id : null;
         var fieldPermissions = schema.Types.SelectMany(t => t.DocumentFields).SelectMany(f => f.RequiredPermissions).Distinct(StringComparer.Ordinal);
         var permissions = Permissions.BuiltIn.Concat(fieldPermissions.Order(StringComparer.Ordinal)).Where(actor.HasPermission).Distinct(StringComparer.Ordinal).ToList();
 
@@ -173,7 +182,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
                 var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [site.Id], false));
                 types.Add(Of(actor, type, site.Id, mayPublish && why is null, why) with
                 {
-                    Create = await EntryLimits.CreatePlaceAsync(ctx, type, site.Id, reads, ct).ConfigureAwait(false),
+                    Create = await EntryLimits.CreatePlaceAsync(ctx, type, site.Id, layer, reads, ct).ConfigureAwait(false),
                 });
             }
             sites.Add(new SiteAccess(site.Id, types));
@@ -185,7 +194,7 @@ internal sealed class GetMyAccessHandler(IOperationPolicy policy, OperationCatal
             var why = ctx.Approvals.Requires(new ApprovalSubject(actor, [type.Key], [null], false));
             unsited.Add(Of(actor, type, null, mayPublish && why is null, why) with
             {
-                Create = await EntryLimits.CreatePlaceAsync(ctx, type, null, reads, ct).ConfigureAwait(false),
+                Create = await EntryLimits.CreatePlaceAsync(ctx, type, null, layer, reads, ct).ConfigureAwait(false),
             });
         }
 

@@ -87,7 +87,7 @@ export function ApprovalNote({ changeset, canWrite, onTakeBack = null }: { chang
         </Button>
       ) : null}
       <Link to="/changesets/$id" params={{ id: changeset }} className="button button-secondary button-sm" data-testid="approval-review">
-        {t(state === "returned" ? "approval.open" : mine ? "approval.seeSent" : reviews && state === "waiting" ? "approval.review" : "approval.open")}
+        {t(state === "returned" ? "approval.open" : mine ? "approval.seeSent" : reviews && state === "waiting" && approval.approvers?.you !== false ? "approval.review" : "approval.open")}
       </Link>
     </div>
   );
@@ -281,7 +281,7 @@ export function SentNotes({ work, target, title: name, canWrite, hasChanges = fa
               </Link>
             ) : (
               <Link to="/changesets/$id" params={{ id }} search={{}} className="button button-secondary button-sm" data-testid="sent-see">
-                {t(state === "in_review" && reviews ? "approval.review" : "sent.see")}
+                {t(state === "in_review" && reviews && changeset?.review.approvers?.you !== false ? "approval.review" : "sent.see")}
               </Link>
             )}
           </div>

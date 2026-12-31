@@ -11,7 +11,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
 import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, Tooltip, Tree, TreeItem, TreeItemContent, useDragAndDrop, type Key } from "react-aria-components";
-import { mayRun, useAccess, useApp, usePreviewTemplate } from "../../app.js";
+import { mayRun, useAccess, useAccessIn, useApp, usePreviewTemplate } from "../../app.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { sharedOnly, useAddToChangeset } from "../../components/sharedDraft.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -99,7 +99,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
   const { api } = useApp();
   const client = useQueryClient();
   const navigate = useNavigate();
-  const access = useAccess();
+  const access = useAccessIn(scope.changeset);
   const panel = variant === "panel";
   const testId = panel ? "panel-tree" : "content-tree";
   const from = root ?? TOP;

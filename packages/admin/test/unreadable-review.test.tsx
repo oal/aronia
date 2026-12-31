@@ -1,5 +1,5 @@
 // A request with a page on a site the person can't read: said as it is, without a tick, and without a decision that isn't theirs.
-import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { changesets, compareHost, ids } from "../testing/fixtures.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow } from "./harness.js";
@@ -43,7 +43,9 @@ describe("a request with a page the person can't read", () => {
     expect(screen.queryByTestId("review-remove")).toBeNull();
     expect(screen.queryByTestId("compare-next-reviewed")).toBeNull();
     expect(screen.getByTestId("compare-change-progress").textContent).toBe("");
-    expect(fake.calls.some((c) => c.path.includes(`/entries/${ids.board}`))).toBe(false);
+    // Nor once everything that shows is read.
+    await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    expect(fake.calls.filter((c) => c.path.includes(ids.board)).map((c) => c.path)).toEqual([]);
   });
 
   it("ticks the rest and stops there", async () => {
@@ -54,6 +56,19 @@ describe("a request with a page the person can't read", () => {
     fireEvent.click(screen.getByTestId("compare-next-reviewed"));
     await waitFor(() => expect(screen.getByTestId("compare-progress").textContent).toContain("2 of 2"));
     expect(row(ids.board).getAttribute("data-selected")).toBeNull();
+  });
+
+  it.each([
+    ["en-GB", "Somebody who sees all of it must ask for approval", "You can't see everything in this request, so you can't ask for approval of it. Somebody who sees all of it must ask."],
+    ["nb-NO", "Noen som ser alt, må be om godkjenning", "Du kan ikke se alt i denne forespørselen, så du kan ikke be om godkjenning av den. Noen som ser alt, må be om det."],
+  ])("says who must ask for approval, and offers nothing that is done with all of it (%s)", async (language, short, long) => {
+    renderAt(path, fakeHost(compareHost(changesets.newsletter, { unreadable: true, state: "open" })), { previewUrl: PREVIEW, browserLanguages: [language] });
+    await waitFor(() => expect(screen.getByTestId("review-says").textContent).toBe(short));
+    expect(screen.getByTestId("review-panel").textContent).toContain(long);
+    expect(screen.queryByTestId("manage-request-review")).toBeNull();
+    fireEvent.click(screen.getByTestId("review-more"));
+    await screen.findByTestId("manage-work-in");
+    for (const id of ["manage-request-review", "manage-publish", "manage-schedule", "manage-abandon"]) expect(screen.queryByTestId(id), id).toBeNull();
   });
 
   it("is said in Norwegian", async () => {

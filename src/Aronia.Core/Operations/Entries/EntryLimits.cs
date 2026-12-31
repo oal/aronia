@@ -411,10 +411,10 @@ internal static class EntryLimits
 
     /// <summary>
     /// Where the actor may make a new entry of a type in a site (null: of no site), by the place and policy a create asks
-    /// (<see cref="RequireCreateAsync"/>), in the shared drafts: a page of the tree under some pages, a mounted one where its mount page is, one whose
+    /// (<see cref="RequireCreateAsync"/>), in a layer (null: the shared drafts): a page of the tree under some pages, a mounted one where its mount page is, one whose
     /// address begins at an entry it names under some of those. Null for an actor without a limited grant. A convenience, as <see cref="RightsAsync"/> is.
     /// </summary>
-    public static async ValueTask<CreatePlace?> CreatePlaceAsync(OperationContext ctx, ContentTypeSchema type, string? site, ChainReads reads, CancellationToken ct)
+    public static async ValueTask<CreatePlace?> CreatePlaceAsync(OperationContext ctx, ContentTypeSchema type, string? site, Guid? layer, ChainReads reads, CancellationToken ct)
     {
         if (ctx.Actor.Grants is not { } grants)
         {
@@ -434,19 +434,38 @@ internal static class EntryLimits
         }
         if (!route.IsTree && route.Reference is null)
         {
-            var mounted = await AnchorAsync(ctx, type, site, [], null, reads, ct).ConfigureAwait(false) is { } page &&
-                May(await ChainAsync(ctx, page, null, ct, reads: reads).ConfigureAwait(false));
+            var mounted = await AnchorAsync(ctx, type, site, [], layer, reads, ct).ConfigureAwait(false) is { } page &&
+                May(await ChainAsync(ctx, page, layer, ct, reads: reads).ConfigureAwait(false));
             return new CreatePlace(mounted, []);
         }
         var under = new List<Guid>();
         foreach (var id in subtrees)
         {
-            if (await reads.FindAsync(id, null, ct).ConfigureAwait(false) is { Entry.Lifecycle: "active" } page && page.Entry.SiteId == site && (!route.IsTree || page.Type.IsTreePage))
+            if (await reads.FindAsync(id, layer, ct).ConfigureAwait(false) is { Entry.Lifecycle: "active" } page && page.Entry.SiteId == site && (!route.IsTree || TakesBelow(ctx.Schema, page.Type, type, site)))
             {
                 under.Add(id);
             }
         }
         return new CreatePlace(false, under);
+    }
+
+    /// <summary>Whether the tree rules let a page of a type go right under another, or under a page that may be made there.</summary>
+    private static bool TakesBelow(ContentSchema schema, ContentTypeSchema above, ContentTypeSchema type, string site)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal) { above.Key };
+        var next = new Queue<ContentTypeSchema>([above]);
+        while (next.TryDequeue(out var at))
+        {
+            if (at.AllowsChild(type))
+            {
+                return true;
+            }
+            foreach (var child in schema.Types.Where(t => !t.Retired && t.AllowedIn(site) && at.AllowsChild(t) && seen.Add(t.Key)))
+            {
+                next.Enqueue(child);
+            }
+        }
+        return false;
     }
 
     /// <summary>Asks the executor's policy, and throws its refusal.</summary>

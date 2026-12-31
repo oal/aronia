@@ -55,8 +55,8 @@ export const NARROW_QUERY = "(max-width: 1099px)";
 /** A phone's screen: a page or its text, and the page drawn at a phone's width unless chosen otherwise. */
 export const PHONE_QUERY = "(max-width: 759px)";
 
-/** What puts all of the changeset on the site, so the core asks for the right to every entry in it. */
-const WHOLE: ReadonlySet<string> = new Set(["changesets.publish", "changesets.schedule"]);
+/** What is done with all of the changeset, so the core asks for the right to every entry in it. */
+const WHOLE: ReadonlySet<string> = new Set(["changesets.requestReview", "changesets.publish", "changesets.schedule", "changesets.abandon"]);
 /** Whether the panel shows the wording of the changes beside a page: this tab's last choice. */
 const WORDING_KEY = "aronia:review:wording";
 
@@ -324,7 +324,10 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const canReject = actions.canReject && !unreadable && mayRun(access.data, "changesets.reject");
   const offers = changesetOffers(view.state, (op) => !(unreadable && WHOLE.has(op)) && mayRun(access.data, op), view.mayRename);
   const busy = decision.approve.isPending || decision.reject.isPending || fetching || !complete;
-  const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
+  const leads = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
+  // Asking for approval is about all of it too: someone who reads it all has to.
+  const askedByReader = view.state === "open" && unreadable && mayRun(access.data, "changesets.requestReview");
+  const lead = askedByReader && leads.says !== null ? { ...leads, says: "review.asksReader.short" as const } : leads;
   const [dialog, setDialog] = useState<ReviewDialog>(null);
   // The page on the site, of the entry on the stage, once this person published it here.
   const own = decision.live.find((p) => p.entry === selected) ?? decision.live[0];
@@ -420,7 +423,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
     ...(unreadable ? [t("review.waitsForReader")] : !mayApprove ? [t(offers.workIn ? "review.waitsForEditor.edit" : "review.waitsForEditor")] : []),
     ...(approvers !== null && !approvers.you ? [approversText(approvers, i18n)] : []),
   ];
-  const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(view.state === "in_review" && !canApprove ? whyNot : [])];
+  const why = [...(askedByReader ? [t("review.asksReader")] : []), ...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(view.state === "in_review" && !canApprove ? whyNot : [])];
 
   const stepsProps: ChangeStepsProps = { index: position, count: total, unknown: hidden, before, after, onMove: steps.move, hints };
   const display: DisplayMenuProps = {
