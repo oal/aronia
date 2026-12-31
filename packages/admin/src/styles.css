@@ -4716,7 +4716,7 @@ select.input {
   width: 15px;
   height: 15px;
 }
-/* The languages of a matched list in the publish dialog: ready ones ticked, the others named as left out. */
+/* The languages of an entry in the publish dialog: those that can go are there to tick, the others say why not. */
 .publish-languages {
   display: grid;
   gap: var(--space-1);
@@ -4739,9 +4739,24 @@ select.input {
   display: grid;
   gap: var(--space-1);
 }
+.publish-language-why,
+.publish-language-about {
+  margin: 0;
+  padding-left: calc(18px + var(--space-2));
+}
 .publish-language-why {
-  padding-left: calc(22px + var(--space-2));
   color: var(--attn);
+}
+.publish-languages > .button {
+  justify-self: start;
+}
+.publish-languages > p,
+.publish-languages-all p {
+  margin: 0;
+}
+.publish-languages-all {
+  display: grid;
+  gap: var(--space-2);
 }
 .problem-fix {
   display: grid;

@@ -52,6 +52,14 @@ export const matchedManifest: Json = {
   },
 };
 
+/** The checklist as an ordinary type with languages: its list is each language's own, and one field is shared by them all. */
+export const ordinaryManifest = (): Json => {
+  const copy = clone(matchedManifest as JsonValue) as unknown as { types: { key: string; fields: { [key: string]: JsonValue }[] }[] };
+  for (const type of copy.types) for (const field of type.fields) for (const mark of ["matched", "matchedInvariant"]) delete field[mark];
+  copy.types[0]!.fields.push({ key: "contact", kind: "text", label: "Contact", nullable: true });
+  return copy as unknown as Json;
+};
+
 const TEXTS: { [locale: string]: [string, string] } = {
   en: ["Passport", "Tickets"],
   nb: ["Pass", "Billetter"],
@@ -87,10 +95,22 @@ export interface MatchedWorld {
   addEntryWarnings?: Json[];
   /** Warnings entries.update answers with. */
   writeWarnings?: Json[];
+  /** Its languages have lists of their own, as most types do. */
+  ordinary?: boolean;
+  /** The fields all languages share have changes. */
+  shared?: boolean;
+  /** The languages with changes (left out: all of them), those that were never on the site, and those with a choice to make. */
+  drafted?: string[];
+  neverLive?: string[];
+  conflicts?: string[];
+  /** The languages Kari has open. */
+  leased?: string[];
+  /** Each language's draft revision, where it isn't the world's. */
+  revisions?: { [locale: string]: number };
 }
 
 export function matchedWorld(
-  options: {
+  options: Partial<Pick<MatchedWorld, "ordinary" | "shared" | "drafted" | "neverLive" | "conflicts" | "leased" | "revisions">> & {
     locales?: string[];
     missing?: string[];
     rights?: { variant: string[]; invariant: string[]; matchedItems?: boolean };
@@ -105,10 +125,12 @@ export function matchedWorld(
   for (const locale of locales) {
     fields[locale] = matchedFields(locale, (options.missing ?? []).includes(locale));
   }
+  const { ordinary, shared, drafted, neverLive, conflicts, leased, revisions } = options;
   return {
     locales,
     fields,
     revision: 3,
+    ...Object.fromEntries(Object.entries({ ordinary, shared, drafted, neverLive, conflicts, leased, revisions }).filter(([, value]) => value !== undefined)),
     ...(options.rights ? { rights: options.rights } : {}),
     ...(options.page ? { page: true } : {}),
     ...(options.others ? { others: options.others } : {}),
@@ -119,8 +141,9 @@ export function matchedWorld(
 
 /** The manifest with the checklist as a page, for tests of the preview beside the form. */
 function matchedManifestFor(world: MatchedWorld): Json {
-  if (!world.page) return matchedManifest;
-  const copy = JSON.parse(JSON.stringify(matchedManifest)) as { types: { key: string; [key: string]: JsonValue }[] };
+  const manifest = world.ordinary ? ordinaryManifest() : matchedManifest;
+  if (!world.page) return manifest;
+  const copy = JSON.parse(JSON.stringify(manifest)) as { types: { key: string; [key: string]: JsonValue }[] };
   for (const type of copy.types) if (type.key === "checklist") type["route"] = { pattern: "/checklists/{slug}" };
   return copy as unknown as Json;
 }
@@ -163,6 +186,7 @@ const operations = [
 ];
 
 const ago = (minutes: number) => new Date(Date.parse("2026-11-29T10:00:00Z") - minutes * 60_000).toISOString();
+const kari = { kind: "user", id: "kari@example.com", client: "aronia-admin", name: "Kari Nordmann" };
 const ola = { kind: "user", id: "ola@example.com", client: "aronia-admin", name: "Ola Nordmann" };
 
 const missingErrors = (world: MatchedWorld, locale: string): Json[] => {
@@ -227,6 +251,7 @@ function carry(world: MatchedWorld, writer: string, before: JsonObject, after: J
 export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
   let leases = false;
   const id = matchedIds.checklist;
+  const isDrafted = (locale: string) => (world.drafted ?? world.locales).includes(locale);
   const entry = (locale: string): Json => ({
     id,
     type: "checklist",
@@ -235,16 +260,16 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
       site: "main",
       version: null,
       revision: world.revision,
-      status: "changed",
+      status: world.neverLive?.includes(locale) ? "unpublished" : isDrafted(locale) || world.shared ? "changed" : "published",
       title: typeof world.fields[locale]?.["title"] === "string" ? (world.fields[locale]!["title"] as string) : null,
       url: world.page ? `/checklists/checklist-${locale}` : null,
       locales: world.locales,
       createdAt: ago(9000),
       updatedAt: ago(5),
-      publishedAt: ago(9000),
-      firstPublishedAt: ago(9000),
+      publishedAt: world.neverLive?.includes(locale) ? null : ago(9000),
+      firstPublishedAt: world.neverLive?.includes(locale) ? null : ago(9000),
       parent: null,
-      leases: [],
+      leases: (world.leased ?? []).map((at) => ({ locale: at, layer: null, actor: { kind: "user", id: kari.id, client: kari.client }, name: kari.name, since: ago(3), expiresAt: ago(-2) })),
       ...(world.rights ? { rights: world.rights } : {}),
     },
     fields: clone(world.fields[locale] ?? {}),
@@ -308,7 +333,8 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
       };
     }
     if (path === `/entries/${id}/validate`) {
-      const all = world.locales.flatMap((locale) => missingErrors(world, locale));
+      const wanted = (Array.isArray(body["locales"]) ? (body["locales"] as string[]) : world.locales).filter(isDrafted);
+      const all = wanted.flatMap((locale) => missingErrors(world, locale));
       if (all.length === 0) return { status: 200, body: { valid: true, problem: null, problems: [], problemCount: 0, warnings: [] } };
       const first = {
         code: "validation",
@@ -341,9 +367,9 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
       };
     }
     if (path === `/entries/${id}/publish`) {
-      const wanted = Array.isArray(body["locales"]) ? (body["locales"] as string[]) : world.locales;
-      // As the core does when locales is empty and the invariant part has nothing pending.
-      if (wanted.length === 0) {
+      const wanted = (Array.isArray(body["locales"]) ? (body["locales"] as string[]) : world.locales).filter(isDrafted);
+      // As the core does when the languages and the invariant part have nothing pending.
+      if (wanted.length === 0 && !world.shared) {
         return {
           status: 200,
           body: {
@@ -359,9 +385,12 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
           },
         };
       }
-      const errors = wanted.flatMap((locale) => missingErrors(world, locale));
+      const errors = wanted.flatMap((locale) => [
+        ...missingErrors(world, locale),
+        ...(world.conflicts?.includes(locale) ? [{ pointer: "/fields/title", code: "fieldConflict", message: "Changed on both sides", entry: id, locale }] : []),
+      ]);
       if (errors.length > 0) {
-        return problem(422, "validation", "requiredMissing", "The entry can't be published", "Fill in the fields, then publish again.", { errors, fix: null });
+        return problem(422, "validation", String((errors[0] as { code: string }).code), "The entry can't be published", "Fill in the fields, then publish again.", { errors, fix: null });
       }
       return {
         status: 200,
@@ -374,7 +403,7 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
           warnings: [],
           links: { preview: null, admin: null, live: null },
           undo: null,
-          published: { version: "v2", number: 2, routes: [], parts: wanted.map((locale) => ({ locale, version: "v2", number: 2 })), locales: wanted },
+          published: { version: "v2", number: 2, routes: [], parts: [...(world.shared ? [null] : []), ...wanted].map((locale) => ({ locale, version: "v2", number: 2 })), locales: wanted },
           unchanged: false,
           dryRun: dry,
         },
@@ -384,7 +413,10 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
     if (path === `/entries/${id}/events`) return { status: 200, body: { items: [], next: null } };
     if (path === `/entries/${id}/versions`) return { status: 200, body: { items: [], next: null } };
     if (path === `/entries/${id}/whereUsed`) return { status: 200, body: { items: [], next: null } };
-    if (path === `/entries/${id}/drafts`) return { status: 200, body: { entry: id, items: [], changes: [] } };
+    if (path === `/entries/${id}/drafts`) {
+      const draft = (locale: string | null, field: string): Json => ({ changeset: null, locale, revision: world.revisions?.[locale ?? "invariant"] ?? world.revision, changedFields: [field], conflicts: locale !== null && world.conflicts?.includes(locale) ? 1 : 0, updatedBy: locale === "nb" ? kari : ola, updatedAt: ago(locale === "nb" ? 60 : 5) });
+      return { status: 200, body: { entry: id, items: [...(world.shared ? [draft(null, "contact")] : []), ...world.locales.filter(isDrafted).map((locale) => draft(locale, "items"))], changes: [] } };
+    }
     if (path === `/entries/${id}/leases`) {
       if (call.method === "POST") {
         leases = true;

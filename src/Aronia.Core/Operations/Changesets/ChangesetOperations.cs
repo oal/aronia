@@ -96,6 +96,7 @@ public sealed record ListChangesets : IOperation<ChangesetList>, IValidatableOpe
     /// <summary>
     /// Only changesets waiting for you to review them: in review, not written to by you, and you may approve (a person
     /// holding <c>changesets.approve</c>, by the same rules the approve gate uses). Empty for anyone who can't approve.
+    /// One call looks at no more than 200 changesets, so a page may hold fewer than <c>limit</c>, or none, and still have a <c>next</c>.
     /// </summary>
     public bool? AwaitingMyReview { get; init; }
 
@@ -544,7 +545,7 @@ public sealed record ChangesetPart(string? Locale, long Revision, IReadOnlyList<
 /// <summary>A structural change: <c>create</c>, <c>move</c>, <c>unpublish</c>, <c>delete</c> or <c>restore</c>.</summary>
 public sealed record ChangesetChange(string Kind, string? Locale);
 
-/// <summary>A page of changesets; <c>next</c> (sent as <c>after</c>) reads the one after it, null when this page isn't full.</summary>
+/// <summary>A page of changesets; <c>next</c> (sent as <c>after</c>) reads the one after it, null when there are no more.</summary>
 public sealed record ChangesetList(IReadOnlyList<ChangesetSummary> Items, string? Next);
 
 /// <summary>A changeset in a list.</summary>

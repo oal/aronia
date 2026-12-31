@@ -22,7 +22,11 @@ export interface End {
 /** An entry with the revision its shared draft had when it was checked. */
 export interface EntryToMove {
   entry: string;
+  /** Its parts to move (`invariant`, or a language), whose newest revision it is; null for all of them. */
+  parts?: readonly string[] | null;
   revision: number | null;
+  /** What to say of its languages before anything moves, beside the core's own warnings. */
+  notices?: readonly MatchedWarning[];
 }
 
 export type StepName = "create" | "move" | "end" | Goal["kind"];
@@ -220,21 +224,21 @@ export class SharedMove {
     return this.changeset.id;
   }
 
-  async #leases(changeset: string, { entry, revision }: EntryToMove): Promise<{ leased: LeaseWarning[]; notices: MatchedWarning[] }> {
-    const { result } = await captureDryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
+  async #leases(changeset: string, move: EntryToMove): Promise<{ leased: LeaseWarning[]; notices: MatchedWarning[] }> {
+    const { result } = await captureDryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, move), options));
     const warnings = result.warnings ?? [];
     return {
-      leased: warnings.filter((w) => w.code === "leasedBy").map(() => ({ entry })),
-      notices: warnings.filter((w) => w.code === "languagesEntered" || w.code === "textsLost").map((w) => ({ code: w.code, path: w.path, message: w.message, locales: w.locales })),
+      leased: warnings.filter((w) => w.code === "leasedBy").map(() => ({ entry: move.entry })),
+      notices: [...(move.notices ?? []), ...warnings.filter((w) => w.code === "languagesEntered" || w.code === "textsLost").map((w) => ({ code: w.code, path: w.path, message: w.message, locales: w.locales }))],
     };
   }
 
   // Its own dry run, right before: the entry moved before this one changed the changeset that a token names.
-  async #move(changeset: string, { entry, revision }: EntryToMove): Promise<void> {
-    const input = moveInput(changeset, entry, revision);
+  async #move(changeset: string, move: EntryToMove): Promise<void> {
+    const input = moveInput(changeset, move);
     const send = (options: AuthoringCallOptions) => this.#api.call("changesets.addEntry", input, options);
     await this.#write("changesets.addEntry", input, (await captureDryRun(send)).token, send);
-    this.moved.add(entry);
+    this.moved.add(move.entry);
   }
 
   async #end(changeset: string, { entry, at, locales }: End): Promise<void> {
@@ -297,7 +301,7 @@ function reached(view: AuthoringResult<"changesets.get">, goal: Goal): boolean {
 }
 
 /** An entry's shared draft is as it was checked until this says otherwise (null: its revision isn't known). */
-const moveInput = (changeset: string, entry: string, revision: number | null) => ({ changeset, entry, move: true, ...(revision === null ? {} : { baseRevision: revision }) });
+const moveInput = (changeset: string, { entry, parts, revision }: EntryToMove) => ({ changeset, entry, ...(parts ? { parts: [...parts] } : {}), move: true, ...(revision === null ? {} : { baseRevision: revision }) });
 
 /** The shared draft was written after the revision that was checked. */
 export function savedSince(error: unknown): boolean {
