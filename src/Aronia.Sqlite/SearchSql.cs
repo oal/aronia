@@ -256,7 +256,8 @@ internal static class SearchSql
     /// <summary>
     /// The ids of the search documents (<c>s</c>) that match and meet a condition, the newest entry's first (ids are UUIDv7). The
     /// limit is no limit: with it SQLite keeps the order, so that a statement reading on from here stops when it has enough. Many
-    /// matches are met walking a locale's documents from the newest, since sorting them would read every one; a few are looked up.
+    /// matches are met walking a locale's documents from the newest, since sorting them would read every one; a few are looked up by
+    /// the ids that telling many from a few has read, so the index is asked once.
     /// With <paramref name="titles"/>, those whose title matches.
     /// </summary>
     private static string Newest(SqliteDb db, SearchTerms terms, Parameters p, string condition, bool drafts = false, bool titles = false, bool titleOnly = false)
@@ -269,10 +270,25 @@ internal static class SearchSql
             titles ? terms.Where("s.id", drafts ? "draft_search_title_index" : "search_title_index", text => to.Add(Sql.Text(text)), "title") : null,
             titles && (titleOnly || !terms.Excludes) ? null : terms.Where("s.id", index, text => to.Add(Sql.Text(text))),
         }.OfType<string>());
-        var counted = new Parameters();
-        var many = !drafts && db.List($"SELECT count(*) FROM (SELECT 1 FROM {table} s WHERE {Match(counted)} LIMIT {MaxCandidates + 1})", r => r.GetInt32(0), counted.ToArray())[0] > MaxCandidates;
-        var match = Match(p);
-        return $"(SELECT s.id FROM {table} s{(many ? " INDEXED BY search_documents_newest" : "")} WHERE {match} AND {condition} ORDER BY s.entry_id DESC LIMIT -1)";
+        var (match, newest) = ("", "");
+        if (!drafts)
+        {
+            var asked = new Parameters();
+            var ids = db.List($"SELECT s.id FROM {table} s WHERE {Match(asked)} LIMIT {MaxCandidates + 1}", r => r.GetInt64(0), asked.ToArray());
+            if (ids.Count <= MaxCandidates)
+            {
+                match = $"s.id IN (SELECT value FROM json_each({p.Add(Sql.Text($"[{string.Join(',', ids)}]"))}))";
+            }
+            else
+            {
+                newest = " INDEXED BY search_documents_newest";
+            }
+        }
+        if (match.Length == 0)
+        {
+            match = Match(p);
+        }
+        return $"(SELECT s.id FROM {table} s{newest} WHERE {match} AND {condition} ORDER BY s.entry_id DESC LIMIT -1)";
     }
 
     /// <summary>Best rank first, then by id; after the last hit of the page before.</summary>

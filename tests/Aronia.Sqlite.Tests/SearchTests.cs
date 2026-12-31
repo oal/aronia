@@ -576,6 +576,19 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.Equal((1000L, true), ((long?)more.Total, more.MoreThanTotal));
         Assert.Equal(21, more.Items.Count);
 
+        // Few matches are looked up by the ids the index gave, asked once; past the cap a locale's documents are walked from the newest.
+        foreach (var (word, asked, walked) in new[] { ("nineword", 1, false), ("exactword", 1, false), ("moreword", 2, true) })
+        {
+            ManyPagesTests.Steps(read.Db);
+            Page(For(word));
+            var run = ManyPagesTests.Steps(read.Db).Where(s => s.Value > 0 && s.Key.Contains("search_documents s", StringComparison.Ordinal)).Select(s => s.Key).ToList();
+            Assert.Equal((word, asked), (word, run.Count(sql => sql.Contains("search_index MATCH", StringComparison.Ordinal))));
+            var ranked = Assert.Single(run, sql => sql.Contains("s.tsv", StringComparison.Ordinal));
+            var plan = read.Db.List("EXPLAIN QUERY PLAN " + ranked, r => r.GetString(3), [.. Enumerable.Range(0, 64).Select(_ => Sql.Text("[]"))]);
+            Assert.Contains(plan, step => step.Contains(walked ? "s USING COVERING INDEX search_documents_newest (locale=?)" : "s USING INTEGER PRIMARY KEY (rowid=?)", StringComparison.Ordinal));
+            Assert.Equal(walked, !plan.Exists(step => step.Contains("USE TEMP B-TREE FOR ORDER BY", StringComparison.Ordinal)));
+        }
+
         // Counting changes neither the hits nor their order, and offset pages slide over the ranked hits.
         var without = Page(For("moreword"));
         var counted = Page(For("moreword") with { Count = true });
