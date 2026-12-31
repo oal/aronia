@@ -8,7 +8,7 @@ using Aronia.Storage;
 namespace Aronia.Operations.Entries;
 
 /// <summary>
-/// Effective visibility (docs/spec/09-security.md#visibility, ADR 0032): an entry's own visibility, its type's minimum
+/// Effective visibility (docs/spec/09-security.md#visibility-m20, ADR 0032): an entry's own visibility, its type's minimum
 /// and, for a placed tree page, its parent's effective visibility; a reader must be admitted by each. Publishing writes
 /// it (<see cref="Publisher"/>) and recomputes a page's placed subtree when the page's own changes or it moves
 /// (<see cref="CascadeAsync"/>), as it recomputes paths.

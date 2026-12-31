@@ -62,11 +62,6 @@ export function signInUrl(returnTo: string): string {
   return `/auth/signin?return=${encodeURIComponent(returnTo)}`;
 }
 
-/** The step-up page, back to <paramref name="returnTo"/> afterwards (a problem's stepUp link carries its own). */
-export function stepUpUrl(returnTo: string): string {
-  return `/auth/step-up?return=${encodeURIComponent(returnTo)}`;
-}
-
 /** Thrown when the browser has no session: it is on its way to the sign-in page. */
 export class SignInRequired extends Error {
   override readonly name = "SignInRequired";

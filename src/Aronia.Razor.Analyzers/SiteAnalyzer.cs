@@ -10,7 +10,7 @@ using Microsoft.CodeAnalysis.Diagnostics;
 namespace Aronia.Razor.Analyzers;
 
 /// <summary>
-/// Checks a project that renders a site with Aronia.Razor (docs/spec/04-schema.md#analyzer-diagnostics): every page type has a
+/// Checks a project that renders a site with Aronia.Razor (docs/spec/04-schema.md#analyzers): every page type has a
 /// template and every component type a component view, and every <c>[Include]</c> names a reference. The rules for a path are
 /// those <c>SiteReaders.Check</c> applies when the host starts.
 /// </summary>

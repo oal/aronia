@@ -136,7 +136,7 @@ public sealed record EntrySys
     public IReadOnlyList<Operations.Entries.EntryLease>? Leases { get; init; }
 
     /// <summary>
-    /// The conflict markers on the drafts this read shows (docs/spec/03-content-model.md#changesets), the variant's and the
+    /// The conflict markers on the drafts this read shows (docs/spec/03-content-model.md#three-kinds-of-state-per-part), the variant's and the
     /// invariant part's in the layer read: <c>{ field, base, published, theirs, mine, at, locale }</c>, as write results'
     /// <c>draft.conflicts</c> carry them. Read by <c>entries.get</c> (empty when there are none); left out of write results.
     /// </summary>

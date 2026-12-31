@@ -485,7 +485,7 @@ describe("a grant that doesn't reach the whole site", () => {
 
   it("offers more when a part of the list held nothing to see", async () => {
     open("/statistics/pages", { limited: true, reach: true });
-    await screen.findByText(/Load more to keep looking/);
+    await screen.findByText(/Choose Show more to keep looking/);
     expect(screen.getByRole("radio", { name: "All pages" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await screen.findByRole("link", { name: "Opening hours" });

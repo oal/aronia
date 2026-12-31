@@ -10,7 +10,7 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// A preview stack's search caps its matches, not the drafts read before matching (docs/spec/06-api.md#search): the
+/// A preview stack's search caps its matches, not the drafts read before matching (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search): the
 /// newest 1,000 documents that match and meet the reader's visibility, type and <c>where</c> are ranked.
 /// </summary>
 public sealed class SearchStackCapTests

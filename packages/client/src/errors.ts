@@ -96,7 +96,7 @@ export class AroniaError extends Error {
 }
 
 /**
- * A direct read of live content the reader isn't admitted to (docs/spec/09-security.md#visibility): a REST problem or a
+ * A direct read of live content the reader isn't admitted to (docs/spec/09-security.md#visibility-m20): a REST problem or a
  * GraphQL error with the reason `restricted`. `signedIn` says whether to ask the visitor to sign in (false: 401) or to say
  * they may not read it (true: 403); `visibility` is what it needs: requirements that must all hold, each a list of names
  * (`signedIn` or groups) any of which admits a reader.

@@ -172,7 +172,7 @@ public sealed record ResolvedNothing(Problem Problem) : ResolvedPath
 }
 
 /// <summary>
-/// A path with a live page the reader isn't admitted to (docs/spec/09-security.md#visibility): a front end asks the visitor
+/// A path with a live page the reader isn't admitted to (docs/spec/09-security.md#visibility-m20): a front end asks the visitor
 /// to sign in (<see cref="SignedIn"/> false: 401) or says they may not read it (403).
 /// </summary>
 /// <param name="Problem">The Query API's answer: <c>unauthenticated</c> or <c>refused</c>, with the reason <c>restricted</c>.</param>

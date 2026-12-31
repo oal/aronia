@@ -19,7 +19,7 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// Sites coming and going (docs/spec/04-schema.md#schema-migrations and #removing-a-site), and changesets listed by the site
-/// they touch (docs/spec/06-api.md#changesets).
+/// they touch (docs/spec/06-api.md#the-operation-catalog).
 /// </summary>
 public sealed class SiteLifecycleTests
 {

@@ -593,7 +593,7 @@ public static class SchemaPlanner
             .Select(t => new SchemaAction { Kind = SchemaActionKind.RebuildDocuments, Type = t.Key })];
 
     /// <summary>
-    /// Visibility groups (docs/spec/04-schema.md#visibility-groups): added ones; renamed ones (<c>RenamedFrom</c> on the
+    /// Visibility groups (docs/spec/04-schema.md#visibility-groups-m20): added ones; renamed ones (<c>RenamedFrom</c> on the
     /// group), whose stored names and read tokens move to the new key; and removed ones, which the analysis refuses while
     /// content names them, so a schema change never makes content more public.
     /// </summary>

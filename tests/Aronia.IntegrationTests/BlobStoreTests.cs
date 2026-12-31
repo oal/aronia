@@ -106,7 +106,7 @@ public sealed class BlobEmulators : IAsyncDisposable
 }
 
 /// <summary>
-/// What every blob store does (docs/spec/10-platform.md#blob-stores), run against each of them: whole files put and read
+/// What every blob store does (docs/spec/10-platform.md#media), run against each of them: whole files put and read
 /// back, puts of an existing key skipped, seekable reads for range requests, streamed large files, missing keys, deletes.
 /// </summary>
 public abstract class BlobStoreContract

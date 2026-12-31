@@ -8,7 +8,7 @@ import { describeProblem } from "../api.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { whenFocusIsLost } from "./focus.js";
 import { BarSlot, ShellContext, useBreadcrumbs, type Crumb, type PagePath } from "./frame.js";
-import { Icon, type IconName } from "./icons.js";
+import type { IconName } from "./icons.js";
 import { Loading, ProblemNotice } from "./Problem.js";
 import { Button, EmptyState, Notice, PageHeader } from "./ui.js";
 

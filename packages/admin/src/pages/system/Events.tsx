@@ -1,20 +1,22 @@
 // System › Events (docs/spec/13-admin.md#system): the event log, newest first, a page at a time, with its filters in the panel
-// and in the address (`/admin/system/events?type=entry.*&actor=me`). The type picker comes from events.types, actors are named
-// with their client, entries and changesets link by their short id, and a payload opens on demand.
+// and in the address (`/admin/system/events?type=entry.*&actor=me`). The type picker comes from events.types. Each event is a
+// row: what, who and when, with its entry and changeset by their short ids beside, and what it recorded under it on a press.
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useAccess, useAdminClient, useApp } from "../../app.js";
 import { DocumentPage, EmptyDocument, Read } from "../../components/DocumentPage.js";
 import { ListFiltersButton, ListPanel } from "../../components/ListPanel.js";
+import { Icon } from "../../components/icons.js";
 import { Badge, Button, RelativeTime, SelectField, TextInputField, type Option } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import type { MessageKey, PlainKey } from "../../i18n/types.js";
+import { eventTypeLabel, type EventType } from "../../model/eventLabels.js";
 import { actorWithClient } from "../../model/review.js";
-import { EVENT_FILTER_KEYS as FILTER_KEYS, eventsInput, type EventFilters } from "./eventFilters.js";
+import { dayOf, EVENT_FILTER_KEYS as FILTER_KEYS, eventsInput, startOfDay, withinDay, type EventFilters } from "./eventFilters.js";
 import { NoTabAccess, useSystemTrail } from "./System.js";
-import { groupEvents, type EventType } from "./Webhooks.js";
+import { groupEvents } from "./Webhooks.js";
 
 export type { EventFilters } from "./eventFilters.js";
 
@@ -31,20 +33,13 @@ export function eventTypeOptions(types: readonly EventType[], current: string | 
       options.push({ id: prefix, label: i18n.t("events.filter.prefix", { group: i18n.t(group.label), pattern: prefix }) });
     }
     for (const type of group.items) {
-      options.push({ id: type.name, label: type.label[i18n.lang === "nb" ? "nb" : "en"] || type.name });
+      options.push({ id: type.name, label: eventTypeLabel(type.name, type, i18n) });
     }
   }
   if (current && current !== "any" && !options.some((option) => option.id === current)) {
-    const known = types.find((e) => e.name === current);
-    options.push({ id: current, label: known ? known.label[i18n.lang === "nb" ? "nb" : "en"] || known.name : current });
+    options.push({ id: current, label: eventTypeLabel(current, types.find((e) => e.name === current), i18n) });
   }
   return options;
-}
-
-/** The label of an event type, or its name when the host doesn't know it. */
-function typeLabel(type: string, types: ReadonlyMap<string, EventType>, lang: I18n["lang"]): string {
-  const known = types.get(type);
-  return known ? known.label[lang === "nb" ? "nb" : "en"] : type;
 }
 
 const RETENTION_KEYS: { readonly [retention: string]: PlainKey } = {
@@ -115,10 +110,10 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
             }}
           />
           <TextInputField label={t("events.filter.actor")} value={draft.actor ?? ""} placeholder={t("events.filter.actorPlaceholder")} onChange={(actor) => setDraft({ ...draft, actor: actor.length > 0 ? actor : undefined })} />
-          <TextInputField label={t("events.filter.client")} value={draft.client ?? ""} onChange={(client) => setDraft({ ...draft, client: client.length > 0 ? client : undefined })} />
+          <TextInputField label={t("events.filter.client")} value={draft.client ?? ""} placeholder={t("events.filter.clientPlaceholder")} onChange={(client) => setDraft({ ...draft, client: client.length > 0 ? client : undefined })} />
           <TextInputField label={t("events.filter.entry")} value={draft.entry ?? ""} onChange={(entry) => setDraft({ ...draft, entry: entry.length > 0 ? entry : undefined })} />
           <TextInputField label={t("events.filter.changeset")} value={draft.changeset ?? ""} onChange={(changeset) => setDraft({ ...draft, changeset: changeset.length > 0 ? changeset : undefined })} />
-          <TextInputField label={t("events.filter.since")} value={draft.since ?? ""} placeholder="2026-01-01T00:00:00Z" onChange={(since) => setDraft({ ...draft, since: since.length > 0 ? since : undefined })} />
+          <SinceField value={draft.since} onChange={(since) => setDraft({ ...draft, since })} />
           <Button type="submit" size="sm" data-testid="events-apply">
             {t("events.filter.apply")}
           </Button>
@@ -132,9 +127,9 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
             </EmptyDocument>
           ) : (
             <>
-              <ul className="handler-list" data-testid="event-list" aria-label={t("events.caption")}>
+              <ul className="table-card event-log" data-testid="event-list" aria-label={t("events.caption")}>
                 {items.map((event) => (
-                  <EventCard key={event.id} event={event} types={byName} />
+                  <EventRow key={event.id} event={event} types={byName} />
                 ))}
               </ul>
               {events.hasNextPage ? (
@@ -152,75 +147,90 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
   );
 }
 
-/** One event in the log: its type and retention, who and when, the entry or changeset it names, and its payload on demand. */
-export function EventCard({ event, types }: { event: Event; types: ReadonlyMap<string, EventType> }) {
+/** The day the log starts from. The address and the host have the instant that day begins here; a time within the day (a link made elsewhere) is said, and kept until another day is chosen. */
+function SinceField({ value, onChange }: { value: string | undefined; onChange: (since: string | undefined) => void }) {
+  const { t, dateTime } = useI18n();
+  const id = useId();
+  const exact = value !== undefined && withinDay(value);
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        {t("events.filter.since")}
+      </label>
+      <input id={id} className="input input-date" type="date" value={dayOf(value)} onChange={(e) => onChange(startOfDay(e.target.value))} aria-describedby={exact ? `${id}-exact` : undefined} />
+      {exact ? (
+        <p className="field-description" id={`${id}-exact`}>
+          {t("events.filter.sinceExact", { when: dateTime(value) })}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
+/** One event in the log: what happened, who did it and when, the entry and changeset it names, and what it recorded on a press. */
+export function EventRow({ event, types }: { event: Event; types: ReadonlyMap<string, EventType> }) {
   const i18n = useI18n();
   const { t } = i18n;
   const adminClient = useAdminClient();
-  const known = types.has(event.type);
+  const [open, setOpen] = useState(false);
+  const id = useId();
   const retentionKey: MessageKey | undefined = RETENTION_KEYS[event.retention];
   return (
-    <li className="card" data-event={event.type} data-testid="event-item">
-      <div className="document-part-head">
-        <div>
-          <span className="cell-title" data-testid="event-type">
-            {typeLabel(event.type, types, i18n.lang)}
-          </span>
-          {known ? (
-            <span className="cell-detail">
-              <code>{event.type}</code>
-            </span>
-          ) : null}
-        </div>
-        <Badge tone={event.retention === "draft" ? "neutral" : "accent"}>{retentionKey ? t(retentionKey) : event.retention}</Badge>
-      </div>
-      <p className="section-text" data-testid="event-actor">
-        {actorWithClient(event.actor, i18n, adminClient)} · <RelativeTime value={event.at} />
+    <li className="event-row" data-event={event.type} data-testid="event-item">
+      <button type="button" className="event-what" aria-expanded={open} aria-controls={open ? `${id}-more` : undefined} aria-describedby={`${id}-by`} onClick={() => setOpen(!open)} data-testid="event-type">
+        <Icon name={open ? "chevronDown" : "chevronRight"} />
+        <span>{eventTypeLabel(event.type, types.get(event.type), i18n)}</span>
+      </button>
+      <p className="event-by" id={`${id}-by`} data-testid="event-actor">
+        <span>{actorWithClient(event.actor, i18n, adminClient)}</span> <RelativeTime value={event.at} />
       </p>
       {event.entry || event.changeset ? (
-        <dl className="facts">
+        <p className="event-ids">
           {event.entry ? (
-            <div>
-              <dt>{t("events.entry")}</dt>
-              <dd>
-                <Link
-                  to="/entries/$id"
-                  params={{ id: event.entry }}
-                  search={{}}
-                  className="text-link event-id-link"
-                  title={event.entry}
-                  aria-label={`${t("events.entry")} ${shortId(event.entry)} (${event.entry})`}
-                >
-                  {shortId(event.entry)}
-                </Link>
-              </dd>
-            </div>
+            <span>
+              {t("events.entry")}{" "}
+              <Link
+                to="/entries/$id"
+                params={{ id: event.entry }}
+                search={{}}
+                className="text-link event-id-link"
+                title={event.entry}
+                aria-label={`${t("events.entry")} ${shortId(event.entry)} (${event.entry})`}
+              >
+                {shortId(event.entry)}
+              </Link>
+            </span>
           ) : null}
           {event.changeset ? (
-            <div>
-              <dt>{t("events.changeset")}</dt>
-              <dd>
-                <Link
-                  to="/changesets/$id"
-                  params={{ id: event.changeset }}
-                  search={{}}
-                  className="text-link event-id-link"
-                  title={event.changeset}
-                  aria-label={`${t("events.changeset")} ${shortId(event.changeset)} (${event.changeset})`}
-                >
-                  {shortId(event.changeset)}
-                </Link>
-              </dd>
-            </div>
+            <span>
+              {t("events.changeset")}{" "}
+              <Link
+                to="/changesets/$id"
+                params={{ id: event.changeset }}
+                search={{}}
+                className="text-link event-id-link"
+                title={event.changeset}
+                aria-label={`${t("events.changeset")} ${shortId(event.changeset)} (${event.changeset})`}
+              >
+                {shortId(event.changeset)}
+              </Link>
+            </span>
           ) : null}
-        </dl>
+        </p>
       ) : null}
-      <details>
-        <summary>{t("events.payload")}</summary>
-        <pre className="json-block" data-testid="event-payload">
-          {JSON.stringify(event.payload, null, 2)}
-        </pre>
-      </details>
+      {open ? (
+        <div className="event-more" id={`${id}-more`} data-testid="event-more">
+          <p className="event-more-head">
+            <code>{event.type}</code>
+            <Badge tone={event.retention === "draft" ? "neutral" : "accent"}>{retentionKey ? t(retentionKey) : event.retention}</Badge>
+            <span>{i18n.dateTime(event.at)}</span>
+          </p>
+          {/* It scrolls: the keyboard reaches it. */}
+          <pre className="json-block" role="region" aria-label={t("events.payload")} tabIndex={0} data-testid="event-payload">
+            {JSON.stringify(event.payload, null, 2)}
+          </pre>
+        </div>
+      ) : null}
     </li>
   );
 }

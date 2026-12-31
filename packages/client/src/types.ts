@@ -408,7 +408,7 @@ export interface EditLease {
 }
 
 /**
- * A conflict marker (docs/spec/03-content-model.md#changesets): the field changed on both sides, the published version
+ * A conflict marker (docs/spec/03-content-model.md#three-kinds-of-state-per-part): the field changed on both sides, the published version
  * the draft's value was based on (`base`) and the one that changed it (`published`), the published value now (`theirs`)
  * and the draft's (`mine`). Resolved per field with `drafts.resolveConflicts`.
  */

@@ -242,7 +242,7 @@ public sealed class SiteReader
         var result = await Track(() => _engine.EntryAsync(Scope, id, Locale, selection, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (result.Problem is { Reason: "restricted" } restricted)
         {
-            // Live, but not for this reader: the caller can ask the visitor to sign in (docs/spec/09-security.md#visibility).
+            // Live, but not for this reader: the caller can ask the visitor to sign in (docs/spec/09-security.md#visibility-m20).
             throw new ProblemException(restricted);
         }
         // Another type's entry isn't a T: not found, as the id of nothing.

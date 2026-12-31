@@ -754,7 +754,7 @@ internal static class SdlWriter
           url: String
         }
 
-        "A rich-text document (the portable AST, docs/spec/03-content-model.md#rich-text)."
+        "A rich-text document (the portable AST, docs/spec/07-frontend.md#rich-text)."
         type RichText {
           json: JSON
         }

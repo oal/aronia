@@ -376,7 +376,7 @@ function ValueList({ title, lines }: { title: string; lines: readonly string[] }
 }
 
 /** The conversation's changeset: its title, how many entries it changes, Open (its page) and Preview (its first page on the stage). */
-export function ChangesetCard({ id, title, onNavigate }: { id: string; title: string; onNavigate?: () => void }) {
+export function ChangesetCard({ id, title }: { id: string; title: string }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -396,7 +396,6 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
       return page;
     },
     onSuccess: (page) => {
-      onNavigate?.();
       void navigate({ to: "/preview", search: previewSearch({ site: page.site, changeset: id, path: page.path, locale: page.locale }) });
     },
   });
@@ -414,7 +413,7 @@ export function ChangesetCard({ id, title, onNavigate }: { id: string; title: st
       </div>
       <p className="assistant-changeset-count">{read.data ? t("assistant.changeset.count", { count }) : t("common.loading")}</p>
       <div className="assistant-changeset-actions">
-        <Link to="/changesets/$id" params={{ id }} search={{}} className="button button-secondary button-sm" onClick={() => onNavigate?.()} data-testid="assistant-changeset-open">
+        <Link to="/changesets/$id" params={{ id }} search={{}} className="button button-secondary button-sm" data-testid="assistant-changeset-open">
           <Icon name="review" />
           {t("assistant.changeset.open")}
         </Link>

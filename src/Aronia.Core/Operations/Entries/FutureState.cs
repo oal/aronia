@@ -1185,7 +1185,7 @@ internal sealed class FutureState
     }
 
     /// <summary>
-    /// An entry's effective visibility in this state (docs/spec/09-security.md#visibility): an overlaid entry's own, its
+    /// An entry's effective visibility in this state (docs/spec/09-security.md#visibility-m20): an overlaid entry's own, its
     /// type's minimum and, for a placed tree page, its parent's in this state; another entry's as stored. (A page under an
     /// overlaid ancestor reads as stored: publishing recomputes it after validation, <see cref="Visibilities.CascadeAsync"/>.)
     /// </summary>

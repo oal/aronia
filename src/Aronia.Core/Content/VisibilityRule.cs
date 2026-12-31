@@ -3,7 +3,7 @@ using System.Text;
 namespace Aronia.Content;
 
 /// <summary>
-/// Who may read an entry on the Query API (docs/spec/09-security.md#visibility): a list of requirements that must all
+/// Who may read an entry on the Query API (docs/spec/09-security.md#visibility-m20): a list of requirements that must all
 /// hold, each a list of names any of which admits a reader. A name is <c>signedIn</c> (any signed-in reader) or a
 /// visibility group (a reader in it, who is signed in too). No requirement is <c>public</c>.
 /// <para>

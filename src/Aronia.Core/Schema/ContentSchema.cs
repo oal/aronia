@@ -74,7 +74,7 @@ public sealed class FieldSchema
     public const string NobodyName = "nobody";
 
     /// <summary>
-    /// Who reads the field on the Query API (M20-B, docs/spec/09-security.md#visibility), or null for every reader. A
+    /// Who reads the field on the Query API (M20-B, docs/spec/09-security.md#visibility-m20), or null for every reader. A
     /// reader it doesn't admit gets the entry without the field (<see cref="Admits"/>). On a host running an older model
     /// than the applied one, a reader must be admitted by both models (<see cref="ContentSchema.Follow"/>).
     /// </summary>
@@ -886,7 +886,7 @@ public sealed class ContentTypeSchema : IFieldSet
 
     /// <summary>
     /// The type's minimum visibility (<c>[Visibility]</c>), a level above each of its entries: an entry narrows it, never
-    /// widens it (docs/spec/09-security.md#visibility). Public when the type declares none.
+    /// widens it (docs/spec/09-security.md#visibility-m20). Public when the type declares none.
     /// </summary>
     public Content.VisibilityRule MinimumVisibility => _minimum ??= Manifest.Visibility is { Count: > 0 } names ? Content.VisibilityRule.Of(names) : Content.VisibilityRule.Public;
 

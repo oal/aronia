@@ -13,7 +13,7 @@ using Aronia.TestStorage;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Which matches a published search ranks (docs/spec/06-api.md#search): the newest 1,000 that have a published document, are of a
+/// Which matches a published search ranks (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search): the newest 1,000 that have a published document, are of a
 /// type asked for and admit the reader. On Postgres a search without <c>where</c> cuts its matches before it looks them all up, so
 /// each way of choosing them is checked against the documents seeded here.
 /// </summary>

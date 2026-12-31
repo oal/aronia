@@ -11,7 +11,7 @@ namespace Aronia.IntegrationTests;
 
 /// <summary>
 /// A page served at a fallback route keeps its old fallback address as a redirect when the page above it moves in that
-/// locale (docs/spec/03-content-model.md#route-history), on a site in canonical or redirect fallback mode.
+/// locale (docs/spec/03-content-model.md#as-built-m2-d), on a site in canonical or redirect fallback mode.
 /// </summary>
 public sealed class FallbackRouteHistoryTests
 {
