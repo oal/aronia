@@ -1,5 +1,5 @@
-// The System section for the demonstration's worlds: webhooks (with their deliveries), jobs (with their runs) and event
-// handlers (with their parked events), over state kept in memory for the life of the page. The seed data is the
+// The System section for the demonstration's worlds: webhooks (with their deliveries), jobs (with their runs), event
+// handlers (with their parked events) and the event log, over state kept in memory for the life of the page. The seed data is the
 // stories' library data; the actions work as the core's would, without the core's rules.
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
 import { deliveryList, eventTypes, eventsAnswer, handlers as seedHandlers, jobs as seedJobs, parkedFailures, updatedWebhook, webhooks as seedWebhooks } from "../testing/fixtures.js";

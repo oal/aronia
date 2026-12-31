@@ -10352,7 +10352,7 @@ table.list tbody tr:hover th {
   overflow-wrap: anywhere;
 }
 
-/* ---------- System (webhooks, jobs, event handlers) ---------- */
+/* ---------- System (webhooks, jobs, event handlers, event log) ---------- */
 .system-page {
   display: grid;
   gap: var(--space-5);

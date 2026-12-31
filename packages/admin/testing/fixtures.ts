@@ -1989,7 +1989,7 @@ const busyWait = {
   error: "ProblemException: Another operation held the changeset for longer than a write waits. Nothing was changed.",
 };
 
-/** The System section's host: webhooks, jobs and handlers as an administrator sees them. */
+/** The System section's host: webhooks, jobs, handlers and the event log as an administrator sees them. */
 export function systemHost(options: SystemOptions = {}): Handler {
   const library = libraryHost();
   const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage", "audit.read"];

@@ -4,8 +4,9 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AroniaError } from "@aronia-cms/client";
-import { systemHost, webhooks } from "../testing/fixtures.js";
+import { changesets, ids, systemHost, webhooks } from "../testing/fixtures.js";
 import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
+import { shortId } from "../src/pages/system/Events.js";
 import { readEventFilters } from "../src/pages/system/eventFilters.js";
 import { errorsByField, groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow } from "./harness.js";
@@ -315,6 +316,18 @@ describe("the event log", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("links by the distinct last 8 characters, with the kind and full id in the accessible name", async () => {
+    expect(shortId("0195f3b0-0000-7000-8000-000000000003")).toBe("00000003");
+    renderAt("/system/events", fakeHost(systemHost()));
+    const list = await screen.findByTestId("event-list");
+    const entry = within(list).getAllByRole("link", { name: `Entry ${ids.hours.slice(-8)} (${ids.hours})` })[0]!;
+    expect(entry.textContent).toBe(ids.hours.slice(-8));
+    const changeset = within(list).getAllByRole("link", { name: `Changeset ${changesets.april.slice(-8)} (${changesets.april})` })[0]!;
+    expect(changeset.textContent).toBe(changesets.april.slice(-8));
+    expect(entry.textContent).not.toBe(changeset.textContent);
+    expect(new Set(within(list).getAllByRole("link").map((link) => link.textContent)).size).toBeGreaterThan(1);
+  });
+
   it("keeps filters in the address and asks events.list with them", async () => {
     const host = fakeHost(systemHost());
     const { router } = renderAt("/system/events?type=entry.published", host);
@@ -327,6 +340,40 @@ describe("the event log", () => {
     fireEvent.click(screen.getByTestId("events-apply"));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ type: "entry.published", actor: "ola@example.com" }));
     await waitFor(() => expect(host.calls.some((c) => c.method === "GET" && c.path.includes("actor=ola%40example.com"))).toBe(true));
+  });
+
+  it("keeps a typed actor when the type changes, and offers each prefix and each type", async () => {
+    const host = fakeHost(systemHost());
+    const { router } = renderAt("/system/events", host);
+    await screen.findByTestId("event-list");
+    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "ola@example.com" } });
+    fireEvent.click(screen.getByRole("button", { name: /Type/ }));
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: "Entries: entry.*" })).toBeTruthy();
+    expect(within(listbox).getByRole("option", { name: "Entry published" })).toBeTruthy();
+    fireEvent.click(within(listbox).getByRole("option", { name: "Entry published" }));
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ actor: "ola@example.com", type: "entry.published" }));
+    await waitFor(() => expect(host.calls.some((c) => c.method === "GET" && c.path.includes("actor=ola%40example.com") && c.path.includes("type=entry.published"))).toBe(true));
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("names an unknown type from the address in the type picker", async () => {
+    renderAt("/system/events?type=gone.submitted", fakeHost(systemHost()));
+    await screen.findByTestId("event-list");
+    fireEvent.click(screen.getByRole("button", { name: /Type/ }));
+    const listbox = await screen.findByRole("listbox");
+    expect(within(listbox).getByRole("option", { name: "gone.submitted" })).toBeTruthy();
+  });
+
+  it("shows the filtered empty text only when there are filters", async () => {
+    renderAt("/system/events", fakeHost(systemHost({ empty: true })));
+    expect(await screen.findByText("No events")).toBeTruthy();
+    expect(screen.queryByText("Nothing matches these filters.")).toBeNull();
+    cleanup();
+
+    renderAt("/system/events?type=entry.published", fakeHost(systemHost({ empty: true })));
+    expect(await screen.findByText("No events match these filters")).toBeTruthy();
+    expect(screen.getByText("Nothing matches these filters.")).toBeTruthy();
   });
 
   it("loads the next page of events", async () => {

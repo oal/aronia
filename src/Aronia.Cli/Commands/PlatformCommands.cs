@@ -52,7 +52,7 @@ internal static class PlatformCommands
             var text = new StringBuilder();
             foreach (var item in data?["items"]?.AsArray() ?? [])
             {
-                text.Append($"{item!["at"]}  {item["type"]}  {ActorLabel(item["actor"])}  {item["id"]}\n");
+                text.Append($"{item!["at"]}  {item["type"]}  {ActorLabel(item["actor"])}  entry={item["entry"] ?? "-"}  changeset={item["changeset"] ?? "-"}\n");
             }
             if (data?["next"] is JsonValue next)
             {

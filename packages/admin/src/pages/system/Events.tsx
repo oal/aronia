@@ -31,10 +31,13 @@ export function eventTypeOptions(types: readonly EventType[], current: string | 
     for (const prefix of prefixes) {
       options.push({ id: prefix, label: i18n.t("events.filter.prefix", { group: i18n.t(group.label), pattern: prefix }) });
     }
+    for (const type of group.items) {
+      options.push({ id: type.name, label: type.label[i18n.lang === "nb" ? "nb" : "en"] || type.name });
+    }
   }
   if (current && current !== "any" && !options.some((option) => option.id === current)) {
     const known = types.find((e) => e.name === current);
-    options.push({ id: current, label: known ? known.label[i18n.lang === "nb" ? "nb" : "en"] : current });
+    options.push({ id: current, label: known ? known.label[i18n.lang === "nb" ? "nb" : "en"] || known.name : current });
   }
   return options;
 }
@@ -50,9 +53,9 @@ const RETENTION_KEYS: { readonly [retention: string]: PlainKey } = {
   audit: "events.retention.audit",
 };
 
-/** A short id as the admin links to entries and changesets without asking for each one's title. */
+/** A short id as the admin links to entries and changesets without asking for each one's title: UUIDv7's last characters are the distinct ones. */
 export function shortId(id: string): string {
-  return id.slice(0, 8);
+  return id.slice(-8);
 }
 
 export function EventsPage({ filters }: { filters: EventFilters }) {
@@ -123,7 +126,11 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
           label={t("events.filter.type")}
           value={filters.type ?? "any"}
           options={eventTypeOptions(types, filters.type, i18n)}
-          onChange={(type) => set({ ...filters, type: type === "any" ? undefined : type })}
+          onChange={(type) => {
+            const next = { ...draft, type: type === "any" ? undefined : type };
+            setDraft(next);
+            set(next);
+          }}
         />
         <TextInputField label={t("events.filter.actor")} value={draft.actor ?? ""} placeholder={t("events.filter.actorPlaceholder")} onChange={(actor) => setDraft({ ...draft, actor: actor.length > 0 ? actor : undefined })} />
         <TextInputField label={t("events.filter.client")} value={draft.client ?? ""} onChange={(client) => setDraft({ ...draft, client: client.length > 0 ? client : undefined })} />
@@ -148,7 +155,7 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
       ) : items.length === 0 ? (
         <div className="card">
           <EmptyState icon="history" title={filtered ? t("events.emptyFiltered") : t("events.empty")}>
-            {t("events.emptyText")}
+            {filtered ? t("events.emptyText") : undefined}
           </EmptyState>
         </div>
       ) : (
@@ -202,7 +209,14 @@ export function EventCard({ event, types }: { event: Event; types: ReadonlyMap<s
             <div>
               <dt>{t("events.entry")}</dt>
               <dd>
-                <Link to="/entries/$id" params={{ id: event.entry }} search={{}} className="text-link event-id-link" title={event.entry}>
+                <Link
+                  to="/entries/$id"
+                  params={{ id: event.entry }}
+                  search={{}}
+                  className="text-link event-id-link"
+                  title={event.entry}
+                  aria-label={`${t("events.entry")} ${shortId(event.entry)} (${event.entry})`}
+                >
                   {shortId(event.entry)}
                 </Link>
               </dd>
@@ -212,7 +226,14 @@ export function EventCard({ event, types }: { event: Event; types: ReadonlyMap<s
             <div>
               <dt>{t("events.changeset")}</dt>
               <dd>
-                <Link to="/changesets/$id" params={{ id: event.changeset }} search={{}} className="text-link event-id-link" title={event.changeset}>
+                <Link
+                  to="/changesets/$id"
+                  params={{ id: event.changeset }}
+                  search={{}}
+                  className="text-link event-id-link"
+                  title={event.changeset}
+                  aria-label={`${t("events.changeset")} ${shortId(event.changeset)} (${event.changeset})`}
+                >
                   {shortId(event.changeset)}
                 </Link>
               </dd>

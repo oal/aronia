@@ -9,8 +9,8 @@ approval, a lease) is the core's, and the admin shows what the core answered.
 
 ## Scope
 
-- **Who it is for: editors, and the people who run the site's integrations.** Editors do day-to-day content work. The people who
-  look after webhooks, jobs and event handlers have the System section. They are defined by permissions, not a role of their own.
+- **Who it is for: editors, and the people who run the site's integrations.** Editors do content work. The people who
+  look after webhooks, jobs, event handlers and the event log have the System section. They are defined by permissions, not a role of their own.
   Developers keep the CLI, MCP and plans. What only developers need (schema plans beyond their approval page, tokens, runs, sync,
   GraphQL documents) stays there.
 - **A complete way to edit.** An editor can do every content task by hand. Agents work in their own changesets

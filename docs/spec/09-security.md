@@ -1749,7 +1749,10 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   seen ([Changesets and sites](#changesets-and-sites)), an event naming an entry needs the entry's site to be read (a
   shared entry is readable; a missing entry row hides the event), and an event naming neither (a platform event such as
   `token.created` or `schema.applied`) is shown. Filtering by an entry or changeset the actor can't see gives an empty
-  page, never a 404.
+  page, never a 404. Payloads are filtered too: for a limited reader, a `changeset.published` event keeps only `entry`
+  and `type` for each entry of a site they don't read (or one no longer there), and a `changeset.failed` event drops
+  those places. A `changeset.failed` event from an older version loses its `detail` text for every reader, since it may
+  name field values.
 - The log is retained forever by default. An audit that is only a log category disappears at the Warning log level.
 - When a user is deleted, their name and email are redacted from events. A pseudonymous id stays. As built (M8-A):
   `users.delete` removes the assistant's usage rows, and replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and

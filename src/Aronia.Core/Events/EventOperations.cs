@@ -115,8 +115,128 @@ internal sealed class ListEventsHandler : IOperationHandler<ListEvents, EventLis
         };
         var rows = await ctx.Content.ListEventsAsync(filter, before, limit + 1, ct).ConfigureAwait(false);
         var page = rows.Take(limit).ToList();
-        var names = await ActorNames.LoadAsync(ctx, page.Select(r => r.Actor.Id), ct).ConfigureAwait(false);
-        return new EventList([.. page.Select(r => new EventView(r.Id, r.Type, r.Retention, r.EntryId, r.ChangesetId, names.View(r.Actor), r.At, r.Payload))],
+        var shown = await ShownAsync(ctx, page, ct).ConfigureAwait(false);
+        var names = await ActorNames.LoadAsync(ctx, shown.Select(r => r.Actor.Id), ct).ConfigureAwait(false);
+        return new EventList([.. shown.Select(r => new EventView(r.Id, r.Type, r.Retention, r.EntryId, r.ChangesetId, names.View(r.Actor), r.At, r.Payload))],
             rows.Count > limit ? page[^1].Position.ToString(System.Globalization.CultureInfo.InvariantCulture) : null);
+    }
+
+    /// <summary>
+    /// The payloads a reader may see (docs/spec/09-security.md#audit): a <c>changeset.published</c> event keeps only
+    /// id and type for entries of sites the reader can't read (or that no longer exist); a <c>changeset.failed</c>
+    /// event loses the problem's <c>detail</c> (older versions stored its words) and, for a limited reader, the places
+    /// of entries they can't read. The entries' sites are read once for the whole page.
+    /// </summary>
+    private static async ValueTask<IReadOnlyList<EventListRow>> ShownAsync(OperationContext ctx, IReadOnlyList<EventListRow> rows, CancellationToken ct)
+    {
+        var limited = ctx.Actor.ReadableSites is not null;
+        var ids = new HashSet<Guid>();
+        if (limited)
+        {
+            foreach (var row in rows)
+            {
+                foreach (var id in EntriesInPayload(row))
+                {
+                    ids.Add(id);
+                }
+            }
+        }
+        var sites = ids.Count == 0
+            ? new Dictionary<Guid, string?>()
+            : await ctx.Content.GetEntrySitesAsync(ids, ct).ConfigureAwait(false);
+        bool Readable(Guid id) => !limited || (sites.TryGetValue(id, out var site) && ctx.Actor.ReadsSite(site));
+        return [.. rows.Select(row => row with { Payload = ShownPayload(row, Readable) })];
+    }
+
+    private static IEnumerable<Guid> EntriesInPayload(EventListRow row)
+    {
+        if (row.Type == EventTypes.ChangesetPublished.Name && row.Payload["entries"] is JsonArray published)
+        {
+            foreach (var item in published.OfType<JsonObject>())
+            {
+                if (EntryOf(item) is { } id)
+                {
+                    yield return id;
+                }
+            }
+        }
+        else if (row.Type == EventTypes.ChangesetFailed.Name && row.Payload["places"] is JsonArray places)
+        {
+            foreach (var item in places.OfType<JsonObject>())
+            {
+                if (EntryOf(item) is { } id)
+                {
+                    yield return id;
+                }
+            }
+        }
+    }
+
+    private static Guid? EntryOf(JsonObject item) =>
+        item["entry"] is JsonValue value && value.TryGetValue<string>(out var text) && Guid.TryParse(text, out var id) ? id : null;
+
+    private static JsonObject ShownPayload(EventListRow row, Func<Guid, bool> readable)
+    {
+        if (row.Type == EventTypes.ChangesetPublished.Name)
+        {
+            if (row.Payload["entries"] is not JsonArray published)
+            {
+                return row.Payload;
+            }
+            var reduced = false;
+            var items = new JsonArray();
+            foreach (var item in published)
+            {
+                if (item is JsonObject entry)
+                {
+                    var id = EntryOf(entry);
+                    if (id is { } entryId && !readable(entryId))
+                    {
+                        reduced = true;
+                        items.Add((JsonNode)new JsonObject { ["entry"] = entryId.ToString(), ["type"] = entry["type"]?.DeepClone() });
+                        continue;
+                    }
+                }
+                items.Add((JsonNode?)item?.DeepClone());
+            }
+            if (!reduced)
+            {
+                return row.Payload;
+            }
+            var payload = (JsonObject)row.Payload.DeepClone();
+            payload["entries"] = items;
+            return payload;
+        }
+        if (row.Type == EventTypes.ChangesetFailed.Name)
+        {
+            var hasDetail = row.Payload.ContainsKey("detail");
+            var places = row.Payload["places"] as JsonArray;
+            var kept = places is null ? null : new JsonArray();
+            var dropped = false;
+            if (places is not null && kept is not null)
+            {
+                foreach (var item in places)
+                {
+                    if (item is JsonObject place && EntryOf(place) is { } id && !readable(id))
+                    {
+                        dropped = true;
+                        continue;
+                    }
+                    kept.Add((JsonNode?)item?.DeepClone());
+                }
+            }
+            if (!hasDetail && !dropped)
+            {
+                return row.Payload;
+            }
+            var payload = (JsonObject)row.Payload.DeepClone();
+            payload.Remove("detail");
+            if (dropped)
+            {
+                payload["places"] = kept;
+            }
+            return payload;
+        }
+        return row.Payload;
     }
 }

@@ -1011,7 +1011,15 @@ public sealed class CliCommandTests
         Assert.NotEqual((string?)first.Data!["items"]![0]!["id"], (string?)second.Data!["items"]![0]!["id"]);
         var text = (await cli.RunAsync("events", "--entry", entry, "--type", "entry.*", "--limit", "1", "--text")).Ok().Out;
         Assert.Contains("Local developer (aronia-cli)", text, StringComparison.Ordinal);
+        Assert.Contains($"entry={entry}", text, StringComparison.Ordinal);
+        Assert.Contains("changeset=-", text, StringComparison.Ordinal);
         Assert.Contains("(more: --cursor ", text, StringComparison.Ordinal);
+
+        // A changeset's own event names the changeset instead of an entry.
+        var changeset = (string)(await cli.RunAsync("cs", "new", "Event log")).Ok().Data!["id"]!;
+        var changesetText = (await cli.RunAsync("events", "--type", "changeset.created", "--changeset", changeset, "--text")).Ok().Out;
+        Assert.Contains("entry=-", changesetText, StringComparison.Ordinal);
+        Assert.Contains($"changeset={changeset}", changesetText, StringComparison.Ordinal);
 
         var badCursor = await cli.RunAsync("events", "--cursor", "x");
         Assert.Equal(1, badCursor.Exit);

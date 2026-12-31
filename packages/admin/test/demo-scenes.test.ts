@@ -215,7 +215,7 @@ describe("the demonstration's scenes", () => {
     const host = demoHost().handler;
     const access = await ask(host, "GET", "/access");
     expect(access["preferences"]).toEqual({ language: null });
-    expect(access["permissions"]).toEqual(expect.arrayContaining(["users.manage", "roles.manage", "webhooks.manage", "jobs.run", "handlers.manage"]));
+    expect(access["permissions"]).toEqual(expect.arrayContaining(["users.manage", "roles.manage", "webhooks.manage", "jobs.run", "handlers.manage", "audit.read"]));
     expect((await ask(host, "GET", "/users"))["items"]).toHaveLength(4);
     expect((await ask(host, "GET", "/roles"))["items"]).toHaveLength(4);
     expect(((await ask(host, "GET", "/passkeys"))["items"] as Body[]).length).toBe(2);

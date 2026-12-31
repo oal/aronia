@@ -632,7 +632,7 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
 
 /**
  * One host over every fixture: each call goes to the host that owns its path; access is all of theirs. The scenes'
- * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, deciding a changeset) and
+ * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, events, deciding a changeset) and
  * are gone on the next load: every section answers from memory, as a real admin would.
  */
 export function libraryWorld(): Handler {

@@ -644,6 +644,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "content.publish",
     "content.visibility",
     "changesets.approve",
+    "audit.read",
     "tokens.manage",
     "users.manage",
     "roles.manage",
