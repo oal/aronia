@@ -110,7 +110,34 @@ describe("Today", () => {
     expect(of(fake.calls, "/entries")).toEqual([
       { editedBy: "me", status: "draft", sort: "-updatedAt", limit: "20" },
       { editedBy: "me", status: "changed", sort: "-updatedAt", limit: "20" },
+      { publishUntilFailed: "true", sort: "-updatedAt", limit: "10" },
     ]);
+    // Nothing should have been taken off the site.
+    expect(screen.queryByRole("region", { name: /^Still on the site/ })).toBeNull();
+  });
+
+  it("lists what couldn't be taken off the site, with why, and opens it", async () => {
+    renderAt("/admin/changesets", fakeHost(libraryHost({ stillLive: true })));
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    const still = await section("Still on the site");
+    expect(titles(still)).toEqual(["Winter exhibition"]);
+    expect(still.textContent).toMatch(/Was to be taken off .*pages under it are live.*it is tried again/);
+    expect(within(still).getByTestId("today-takedown").getAttribute("href")).toBe(`/admin/entries/${ids.oldExhibition}?locale=en`);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("doesn't ask what is still on the site for someone who can't end it", async () => {
+    const base = libraryHost({ stillLive: true });
+    const fake = fakeHost(async (call) => {
+      const answer = (await base(call)) as { status: number; body: { operations?: { [key: string]: unknown } | string[] } } | undefined;
+      if (url(call).pathname !== `${BASE}/access` || !Array.isArray(answer?.body.operations)) return answer as never;
+      return { ...answer, body: { ...answer.body, operations: answer.body.operations.filter((o) => o !== "entries.setPublishUntil") } } as never;
+    });
+    renderAt("/admin/changesets", fake);
+    fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+    await section("Carry on writing");
+    expect(of(fake.calls, "/entries").some((q) => q["publishUntilFailed"])).toBe(false);
+    expect(screen.queryByRole("region", { name: /^Still on the site/ })).toBeNull();
   });
 
   it("lets go of what was with an editor once the editor published it, without a reload, and reads what is live again", async () => {

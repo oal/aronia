@@ -413,6 +413,8 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(["The lake", "The valley"], await Titles(q => q.Where(e => e.Editor, null).OrderBy("title"), "where[editor][exists]=false&sort=title"));
         Assert.Equal(["The ridge"], await Titles(q => q.Where(e => e.Editor, Is.NotEqualTo, null), "where[editor][exists]=true"));
         Assert.Equal(["The ridge"], await Titles(q => q.WhereExists(e => e.Editor), "where[editor][exists]=true"));
+        Assert.Equal(["The ridge"], await Titles(q => q.Where(e => e.Heading, Is.ContainingText, "RIDGE").OrderBy("title"), "where[heading][containsText]=RIDGE&sort=title"));
+        Assert.Equal(["The lake", "The ridge", "The valley"], await Titles(q => q.Where(e => e.Heading, Is.StartingWith, "the").OrderBy("title"), "where[heading][startsWith]=the&sort=title"));
         Assert.Equal(["The lake", "The ridge", "The valley"], await Titles(q => q.Where("parent", Id("home")).OrderBy("title"), $"where[parent]={Id("home")}&sort=title"));
 
         // Over an interface: every page type, each item its own C# type.

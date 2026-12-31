@@ -6,6 +6,7 @@ import { Link, useRouterState } from "@tanstack/react-router";
 import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
 import { describeProblem } from "../api.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import { whenFocusIsLost } from "./focus.js";
 import { BarSlot, ShellContext, useBreadcrumbs, type Crumb, type PagePath } from "./frame.js";
 import { Icon, type IconName } from "./icons.js";
 import { Loading, ProblemNotice } from "./Problem.js";
@@ -111,23 +112,11 @@ export function DocumentPage({ title, trail = [], lede, mark, tools, action, sai
 function useFocusKept(page: { readonly current: HTMLElement | null }, said: string | null | undefined) {
   useEffect(() => {
     if (!said) return;
-    let tries = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    // Twice in a row nowhere: a closing dialog gives the focus back a moment after it is gone.
-    let lost = false;
-    const look = () => {
-      const nowhere = document.activeElement === null || document.activeElement === document.body;
-      if (nowhere && lost) {
-        const heading = page.current?.querySelector<HTMLElement>("h1");
-        heading?.setAttribute("tabindex", "-1");
-        heading?.focus();
-        return;
-      }
-      lost = nowhere;
-      if (tries++ < 20) timer = setTimeout(look, 50);
-    };
-    look();
-    return () => clearTimeout(timer);
+    return whenFocusIsLost(() => {
+      const heading = page.current?.querySelector<HTMLElement>("h1");
+      heading?.setAttribute("tabindex", "-1");
+      return heading;
+    });
   }, [page, said]);
 }
 

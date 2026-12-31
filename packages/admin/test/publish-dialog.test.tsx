@@ -3,7 +3,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { readRecent } from "../src/model/recent.js";
-import { createI18n } from "../src/i18n/i18n.js";
+import { formatHere } from "../src/pages/changeset/zones.js";
 import { ADMIN_CLIENT, accessOf, axeViolations, fakeHost, problem, renderAt, type Answer, type Call, type Json } from "./harness.js";
 
 afterEach(() => {
@@ -216,10 +216,9 @@ describe("what the publish dialog lists", () => {
   it("says when a ticked entry comes off the site again, and which language does sooner", async () => {
     const soon = "2027-04-25T16:00:00Z";
     const late = "2027-05-01T16:00:00Z";
-    const { dateTime } = createI18n("en");
     const dialog = await open(host({ until: { [HERE]: { publishUntilEntry: late, publishUntilLocale: soon } } }));
     await ready(dialog, HERE);
-    expect(within(row(dialog, HERE)).getByTestId("publish-until").textContent).toBe(`${dateTime(soon)} (English) and ${dateTime(late)}`);
+    expect([...within(row(dialog, HERE)).getByTestId("publish-until").querySelectorAll("p")].map((p) => p.textContent)).toEqual([`${formatHere(soon, "en")} (English)`, formatHere(late, "en")]);
   });
 
   it("ticks the opened entry alone, with the person's other edits and then others' under it", async () => {

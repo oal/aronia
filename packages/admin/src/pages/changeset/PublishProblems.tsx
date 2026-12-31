@@ -13,10 +13,22 @@ import { ProblemNotice } from "../../components/Problem.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { humanizeKey } from "../../model/diff.js";
 import { fieldLabel, readForm, type FormModel } from "../../model/form.js";
+import { mayPass } from "../../editor/publish/sharedMove.js";
 import type { FieldName } from "../../model/problems.js";
 
 /** Titles and types of entries by id, as a layer has them (read once each). One never published and not in the changeset has a title only in the shared draft. */
-export function useEntryTitles(ids: readonly string[], changeset: string | null): Map<string, { title: string | null; type: string }> {
+export function useEntryTitles(ids: readonly string[], changeset: string | null): Map<string, EntryTitle> {
+  const reads = useEntryReads(ids, changeset);
+  return new Map([...reads].flatMap(([entry, read]): [string, EntryTitle][] => (read === null ? [] : [[entry, read]])));
+}
+
+export interface EntryTitle {
+  title: string | null;
+  type: string;
+}
+
+/** The same, with null for an entry the person can't read. One that isn't read yet, or got no answer, is left out. */
+export function useEntryReads(ids: readonly string[], changeset: string | null): Map<string, EntryTitle | null> {
   const { api } = useApp();
   const sorted = useMemo(() => [...new Set(ids)].sort(), [ids]);
   const reads = useQueries({
@@ -27,17 +39,19 @@ export function useEntryTitles(ids: readonly string[], changeset: string | null)
           const read = await api.call("entries.get", { entry, ...(changeset ? { changeset } : {}) });
           const title = read.sys.title ?? (changeset ? (await api.call("entries.get", { entry })).sys.title : null);
           return { title, type: read.type };
-        } catch {
+        } catch (error) {
+          if (mayPass(error)) throw error;
           return null;
         }
       },
+      retry: false,
       staleTime: 60_000,
     })),
   });
   return new Map(
-    sorted.flatMap((entry, i): [string, { title: string | null; type: string }][] => {
+    sorted.flatMap((entry, i): [string, EntryTitle | null][] => {
       const data = reads[i]?.data;
-      return data ? [[entry, data]] : [];
+      return data === undefined ? [] : [[entry, data]];
     }),
   );
 }

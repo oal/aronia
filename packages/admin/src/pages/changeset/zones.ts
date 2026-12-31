@@ -142,6 +142,9 @@ export function formatInZone(instant: Date | string, zone: string, lang: string)
   }).format(date);
 }
 
+/** The same in the browser's time zone: how a time something goes live or comes off the site is written wherever it is said. */
+export const formatHere = (instant: Date | string, lang: string): string => formatInZone(instant, browserZone(), lang);
+
 /** The same moment where there is little room: "30 Dec, 03:05", kept on one line, with the year where it isn't this one. */
 export function formatShortInZone(instant: string, zone: string, lang: string): string {
   const date = new Date(instant);
