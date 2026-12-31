@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.AI;
+using Microsoft.Extensions.Time.Testing;
 using Aronia.Assistant;
 
 namespace Aronia.IntegrationTests.Assistant;
@@ -521,17 +522,49 @@ public sealed class ChatClientTests
         Assert.True(DateTime.UtcNow - started < TimeSpan.FromSeconds(20));
     }
 
-    /// <summary>Sends <paramref name="first"/>, then <paramref name="again"/> every 20 ms, for ever.</summary>
-    private sealed class DrippingStream(string first, string again) : MemoryStream
+    /// <summary>A body that sends <paramref name="first"/>, then whatever the test sends, and waits otherwise.</summary>
+    private sealed class DrippingStream(byte[] first) : MemoryStream
     {
-        private byte[] _next = Encoding.UTF8.GetBytes(first);
+        private readonly object _lock = new();
+        private byte[] _next = first;
+        private TaskCompletionSource _waiting = NewSignal();
+        private TaskCompletionSource<byte[]>? _more;
+
+        public Task WaitForRead()
+        {
+            lock (_lock)
+            {
+                return _waiting.Task;
+            }
+        }
+
+        public void Send(string next)
+        {
+            TaskCompletionSource<byte[]> more;
+            lock (_lock)
+            {
+                more = _more ?? throw new InvalidOperationException("The stream isn't asking for more bytes.");
+                _more = null;
+                _waiting = NewSignal();
+            }
+            more.TrySetResult(Encoding.UTF8.GetBytes(next));
+        }
+
+        private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
         {
             if (_next.Length == 0)
             {
-                await Task.Delay(20, cancellationToken);
-                _next = Encoding.UTF8.GetBytes(again);
+                var more = new TaskCompletionSource<byte[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+                TaskCompletionSource waiting;
+                lock (_lock)
+                {
+                    _more = more;
+                    waiting = _waiting;
+                }
+                waiting.TrySetResult();
+                _next = await more.Task.WaitAsync(cancellationToken);
             }
             var n = Math.Min(buffer.Length, _next.Length);
             _next.AsMemory(0, n).CopyTo(buffer);
@@ -548,13 +581,25 @@ public sealed class ChatClientTests
 
     private const string OpenAIText = "data: {\"id\":\"c\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\n\n";
 
-    private static HttpChatClient Client(string protocol, Stream body, int idle, int whole, int tokens = 4000)
+    private static HttpChatClient Client(string protocol, Stream body, int idle, int whole, int tokens = 4000, TimeProvider? clock = null)
     {
         var http = new HttpClient(new StreamHandler(body));
         var endpoint = new Uri("https://models.example.com/v1/");
         return protocol == "anthropic"
-            ? new AnthropicChatClient(http, endpoint, "model-a", "key-a", tokens, null, "5m") { IdleTimeout = TimeSpan.FromMilliseconds(idle), StreamTimeout = TimeSpan.FromMilliseconds(whole) }
-            : new OpenAIChatClient(http, endpoint, "model-o", "key-o", tokens, null) { IdleTimeout = TimeSpan.FromMilliseconds(idle), StreamTimeout = TimeSpan.FromMilliseconds(whole) };
+            ? new AnthropicChatClient(http, endpoint, "model-a", "key-a", tokens, null, "5m") { IdleTimeout = TimeSpan.FromMilliseconds(idle), StreamTimeout = TimeSpan.FromMilliseconds(whole), Clock = clock ?? TimeProvider.System }
+            : new OpenAIChatClient(http, endpoint, "model-o", "key-o", tokens, null) { IdleTimeout = TimeSpan.FromMilliseconds(idle), StreamTimeout = TimeSpan.FromMilliseconds(whole), Clock = clock ?? TimeProvider.System };
+    }
+
+    /// <summary>Waits until the client is reading the body, failing if it ends first.</summary>
+    private static async Task WaitForReadAsync(DrippingStream body, Task reading)
+    {
+        var waiting = body.WaitForRead();
+        if (await Task.WhenAny(waiting, reading) == reading)
+        {
+            var ended = await Assert.ThrowsAsync<ModelProviderException>(() => reading);
+            Assert.Fail($"The stream ended before its whole limit, with {ended.Kind}.");
+        }
+        await waiting;
     }
 
     [Theory]
@@ -563,12 +608,24 @@ public sealed class ChatClientTests
     [InlineData("openai", OpenAIText)]
     public async Task Comments_keep_a_stream_alive_but_no_answer_goes_on_for_ever(string protocol, string again)
     {
-        // Longer than the idle timeout by far, and ended by the answer's own limit only.
-        var watch = global::System.Diagnostics.Stopwatch.StartNew();
-        var client = Client(protocol, new DrippingStream(protocol == "anthropic" ? AnthropicStart : OpenAIText, again), idle: 1000, whole: 3000);
-        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => ReadAsync(client).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken));
+        // Five keep-alives, half a second apart on a fake clock: past the idle limit by far, then the whole limit ends the answer.
+        var clock = new FakeTimeProvider();
+        var start = clock.GetUtcNow();
+        var body = new DrippingStream(Encoding.UTF8.GetBytes(protocol == "anthropic" ? AnthropicStart : OpenAIText));
+        var client = Client(protocol, body, idle: 1000, whole: 3000, clock: clock);
+        var reading = ReadAsync(client);
+        for (var i = 0; i < 5; i++)
+        {
+            await WaitForReadAsync(body, reading);
+            clock.Advance(TimeSpan.FromMilliseconds(500));
+            body.Send(again);
+        }
+        await WaitForReadAsync(body, reading);
+        Assert.True(clock.GetUtcNow() - start > TimeSpan.FromMilliseconds(1000));
+        clock.Advance(TimeSpan.FromMilliseconds(600));
+        var failure = await Assert.ThrowsAsync<ModelProviderException>(() => reading).WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
         Assert.Equal(ModelProviderFailure.TooSlow, failure.Kind);
-        Assert.True(watch.ElapsedMilliseconds >= 2900, $"{watch.ElapsedMilliseconds} ms");
+        Assert.True(clock.GetUtcNow() - start >= TimeSpan.FromMilliseconds(3000));
     }
 
     [Theory]
