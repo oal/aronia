@@ -785,29 +785,29 @@ type Query {
   "One entry, in a locale of the site (or the first locale of its chain where it is live)."
   entry(id: ID!, site: String, locale: String): Entry
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
-  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection
+  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields)."
   search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'author' entries, filtered, sorted and paged."
-  authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String): AuthorConnection
+  authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String, offset: Int): AuthorConnection
   "A listing of 'category' entries, filtered, sorted and paged."
-  categories(site: String, locale: String, where: CategoryWhere, sort: [CategorySort!], first: Int, after: String): CategoryConnection
+  categories(site: String, locale: String, where: CategoryWhere, sort: [CategorySort!], first: Int, after: String, offset: Int): CategoryConnection
   "A listing of 'frontPage' entries, filtered, sorted and paged."
-  frontPages(site: String, locale: String, where: FrontPageWhere, sort: [FrontPageSort!], first: Int, after: String): FrontPageConnection
+  frontPages(site: String, locale: String, where: FrontPageWhere, sort: [FrontPageSort!], first: Int, after: String, offset: Int): FrontPageConnection
   "The site's 'menu'."
   menu(site: String, key: String!, locale: String): Menu
   "A listing of 'page' entries, filtered, sorted and paged."
-  pages(site: String, locale: String, where: PageWhere, sort: [PageSort!], first: Int, after: String): PageConnection
+  pages(site: String, locale: String, where: PageWhere, sort: [PageSort!], first: Int, after: String, offset: Int): PageConnection
   "A listing of 'photo' entries, filtered, sorted and paged."
-  photos(site: String, locale: String, where: PhotoWhere, sort: [PhotoSort!], first: Int, after: String): PhotoConnection
+  photos(site: String, locale: String, where: PhotoWhere, sort: [PhotoSort!], first: Int, after: String, offset: Int): PhotoConnection
   "A listing of 'post' entries, filtered, sorted and paged."
-  posts(site: String, locale: String, where: PostWhere, sort: [PostSort!], first: Int, after: String): PostConnection
+  posts(site: String, locale: String, where: PostWhere, sort: [PostSort!], first: Int, after: String, offset: Int): PostConnection
   "How many of the 'post' entries a listing with the same where has for each value of a field, the largest counts first."
   postCounts(site: String, locale: String, by: PostCountBy!, where: PostWhere, first: Int): ValueCounts
   "A listing of 'redirect' entries, filtered, sorted and paged."
-  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String): RedirectEntryConnection
+  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String, offset: Int): RedirectEntryConnection
   "A listing of 'tag' entries, filtered, sorted and paged."
-  tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String): TagConnection
+  tags(site: String, locale: String, where: TagWhere, sort: [TagSort!], first: Int, after: String, offset: Int): TagConnection
 }

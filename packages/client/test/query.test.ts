@@ -386,7 +386,7 @@ describe("the wire forms", () => {
   it("sends every kind to its endpoint", async () => {
     const { impl, calls } = fakeFetch([() => json({ items: [], next: null })]);
     const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
-    await client.entries("article", { select: { heading: true }, where: { kind: "guide" }, count: "exact", locale: "nb" });
+    await client.entries("article", { select: { heading: true }, where: { kind: "guide" }, count: "exact", locale: "nb", offset: 3 });
     await client.entry("0195", { type: "article", locale: "nb", select: { heading: true } });
     await client.run(client.q.tree({ root: "0194", depth: 2, select: { heading: true }, limit: 20, cursor: "c" }));
     await client.singleton("menu", { key: "primary" });
@@ -398,7 +398,7 @@ describe("the wire forms", () => {
       return url.pathname.replace("/api/query/v1", "") + url.search;
     });
     expect(paths).toEqual([
-      "/entries?count=exact&locale=nb&select=heading&site=main&type=article&where%5Bkind%5D=guide",
+      "/entries?count=exact&locale=nb&offset=3&select=heading&site=main&type=article&where%5Bkind%5D=guide",
       "/entries/0195?locale=nb&select=heading&site=main",
       "/sites/main/tree?cursor=c&depth=2&limit=20&root=0194&select=heading",
       "/sites/main/singletons/menu?key=primary",
@@ -417,6 +417,20 @@ describe("the wire forms", () => {
     }
     expect(seen).toEqual([1, 2, 3]);
     expect(calls.map((c) => new URL(c.url).searchParams.get("cursor"))).toEqual([null, "c1", "c2"]);
+  });
+
+  it("drops offset once a cursor is set", async () => {
+    const { impl, calls } = fakeFetch([() => json({ items: [1], next: "c1" }), () => json({ items: [2], next: null })]);
+    const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    const seen: number[] = [];
+    for await (const page of client.pages(client.q.entries("article", { limit: 1, offset: 1 }))) {
+      seen.push(...(page.items as unknown as number[]));
+    }
+    expect(seen).toEqual([1, 2]);
+    const first = new URL(calls[0]!.url);
+    const second = new URL(calls[1]!.url);
+    expect([first.searchParams.get("offset"), first.searchParams.get("cursor")]).toEqual(["1", null]);
+    expect([second.searchParams.get("offset"), second.searchParams.get("cursor")]).toEqual([null, "c1"]);
   });
 });
 

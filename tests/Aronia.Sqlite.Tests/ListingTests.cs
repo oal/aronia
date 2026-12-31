@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
@@ -11,7 +12,7 @@ using Aronia.Storage;
 namespace Aronia.Sqlite.Tests;
 
 /// <summary>That a listing's page is read from an index and not from the site, and that the statements made for it answer alike.</summary>
-public sealed class ListingTests
+public sealed class ListingTests(ITestOutputHelper output)
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -41,7 +42,7 @@ public sealed class ListingTests
     {
         await using var session = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
         ManyPagesTests.Steps(session.Db);
-        var types = query.RangeTypes;
+        var types = QuerySql.Merges(query) ? query.RangeTypes : null;
         var (page, _, parameters) = QuerySql.Compile(session.Db, query);
         var items = types is null ? session.Db.List(page, r => r.GetString(0), parameters) : QuerySql.ReadRanges(session.Db, query, types, r => r.GetString(0));
         var statements = ManyPagesTests.Steps(session.Db).Where(s => s.Value > 0).Select(s => (s.Key, s.Value)).ToList();
@@ -152,6 +153,121 @@ public sealed class ListingTests
             var cursor = pages / 4;
             query = query with { After = new([$"2027-01-01T00:{cursor / 60:D2}:{cursor % 60:D2}.000000Z"], Guid.Parse($"01990000-0000-7000-8000-{cursor:D12}")) };
         }
+        var (statements, items, _) = await ReadAsync(host, query);
+        Assert.Equal(21, items);
+        return statements.Sum(s => s.Steps);
+    }
+
+    /// <summary>
+    /// A page at an offset reads up to the offset in its ranges, so its cost grows with the offset and not the site's size. With an
+    /// offset, one type, one locale and the site's own documents read one statement instead of merged ranges (Postgres keeps both shapes).
+    /// </summary>
+    [Fact]
+    public async Task A_page_at_an_offset_costs_what_the_offset_holds_and_has_the_sqlite_exception()
+    {
+        var small = await OffsetStepsAsync(400, 100);
+        var large = await OffsetStepsAsync(3200, 100);
+        var farther = await OffsetStepsAsync(3200, 1000);
+        Assert.True(large < small * 3 / 2, $"{small} steps over 400 pages, {large} over 3200 at offset 100");
+        Assert.True(farther < large * 12, $"{large} steps at offset 100, {farther} at offset 1000");
+
+        await using var host = await SqliteHost.StartAsync();
+        var id = "printf('01990000-0000-7000-8000-%012d', i)";
+        const int pages = 120;
+        var numbers = $"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {pages})";
+        await WriteAsync(host,
+            $"""
+            {numbers} INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+            SELECT {id}, 'landingPage', 'main', 'active', '2027-01-01T00:00:00.000000Z', (SELECT created_by FROM entries LIMIT 1), 1 FROM n
+            """,
+            $"""
+            {numbers} INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, schema_hash, published_at, etag, doc)
+            SELECT 'main', {id}, 'en', 'landingPage', 'public', 'x', printf('2027-01-01T00:%02d:%02d.000000Z', i / 60, i % 60), 'x', json_object('fields', json_object()) FROM n
+            """);
+        var query = Query(host, "landingPage", "-publishedAt") with { Offset = 5, Limit = 3 };
+        Assert.NotNull(query.RangeTypes);
+        Assert.False(QuerySql.Merges(query));
+        var (statements, items, _) = await ReadAsync(host, query);
+        Assert.Single(statements);
+        Assert.Equal(4, items);
+        Assert.True(QuerySql.Merges(query with { Offset = 0 }));
+    }
+
+    /// <summary>
+    /// Measures offset pages on SQLite over 40 000 pages with documents of about 8 KB: <c>ARONIA_PERF=1</c> runs it. One type, a
+    /// fallback chain (every other page in nb) and named types, at the default largest offset.
+    /// </summary>
+    [Fact]
+    public async Task Offset_benchmark()
+    {
+        Assert.SkipUnless(Environment.GetEnvironmentVariable("ARONIA_PERF") == "1", "Set ARONIA_PERF=1 to measure.");
+        const int pages = 40_000;
+        await using var host = await SqliteHost.StartAsync();
+        var id = "printf('01990000-0000-7000-8000-%012x', i)";
+        var numbers = $"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {pages})";
+        var at = "printf('2027-01-01T%02d:%02d:%02d.000000Z', i / 3600, (i / 60) % 60, i % 60)";
+        await WriteAsync(host,
+            $"""
+            {numbers} INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+            SELECT {id}, 'landingPage', 'main', 'active', '2027-01-01T00:00:00.000000Z', (SELECT created_by FROM entries LIMIT 1), 1 FROM n
+            """,
+            $"""
+            {numbers} INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, schema_hash, published_at, etag, doc, sort_keys)
+            SELECT 'main', {id}, l, 'landingPage', 'public', 'seed', {at}, 'x',
+                   json_object('id', {id}, 'type', 'landingPage', 'locale', l,
+                               'sys', json_object('site', 'main', 'version', {id}, 'status', 'published', 'title', 'Page ' || i, 'url', '/p' || i,
+                                                  'parent', NULL, 'requestedLocale', l, 'createdAt', {at}, 'updatedAt', {at}, 'publishedAt', {at}),
+                               'fields', json_object('heading', 'Page ' || i, 'padding', hex(zeroblob(4000)))),
+                   json_object('sys.title', 'Page ' || i)
+            FROM n, (SELECT 'en' AS l UNION ALL SELECT 'nb') WHERE l = 'en' OR i % 2 = 0
+            """);
+        async Task MeasureAsync(string name, string url)
+        {
+            async Task ReadAsync()
+            {
+                using var response = await host.Query.GetAsync(new Uri("/api/query/v1/" + url, UriKind.Relative), Ct);
+                Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+                await response.Content.ReadAsByteArrayAsync(Ct);
+            }
+            for (var warm = 0; warm < 5; warm++)
+            {
+                await ReadAsync();
+            }
+            var times = new List<double>();
+            for (var i = 0; i < 50; i++)
+            {
+                var watch = Stopwatch.StartNew();
+                await ReadAsync();
+                times.Add(watch.Elapsed.TotalMilliseconds);
+            }
+            times.Sort();
+            output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{name}: p50 {times[25]:F2} ms, p95 {times[47]:F2} ms"));
+        }
+        foreach (var offset in new[] { 0, 1_000, 10_000 })
+        {
+            await MeasureAsync($"one type, offset {offset}", $"entries?site=main&type=landingPage&limit=20&offset={offset}&select=heading");
+            await MeasureAsync($"fallback chain, offset {offset}", $"entries?site=main&locale=nb&type=landingPage&limit=20&offset={offset}&select=heading");
+            await MeasureAsync($"several types, offset {offset}", $"entries?site=main&type=landingPage,article&limit=20&offset={offset}&select=heading");
+        }
+        await MeasureAsync("by title, offset 10 000", "entries?site=main&type=landingPage&sort=title&limit=20&offset=10000&select=heading");
+    }
+
+    private static async Task<int> OffsetStepsAsync(int pages, int offset)
+    {
+        await using var host = await SqliteHost.StartAsync();
+        var id = "printf('01990000-0000-7000-8000-%012d', i)";
+        var numbers = $"WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < {pages})";
+        await WriteAsync(host,
+            $"""
+            {numbers} INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by, revision)
+            SELECT {id}, 'landingPage', 'main', 'active', '2027-01-01T00:00:00.000000Z', (SELECT created_by FROM entries LIMIT 1), 1 FROM n
+            """,
+            $"""
+            {numbers} INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, schema_hash, published_at, etag, doc)
+            SELECT 'main', {id}, 'en', 'landingPage', 'public', 'x', printf('2027-01-01T00:%02d:%02d.000000Z', i / 60, i % 60), 'x', json_object('fields', json_object()) FROM n
+            """);
+        var query = Query(host, "landingPage", "-publishedAt") with { Types = ["landingPage", "article"], SiteScopedOnly = false, Limit = 20, Offset = offset };
+        Assert.NotNull(query.RangeTypes);
         var (statements, items, _) = await ReadAsync(host, query);
         Assert.Equal(21, items);
         return statements.Sum(s => s.Steps);

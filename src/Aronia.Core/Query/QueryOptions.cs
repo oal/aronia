@@ -16,6 +16,15 @@ public sealed class QueryOptions
     /// <summary>A listing's largest page size (06: 500).</summary>
     public int MaxLimit { get; set; } = 500;
 
+    /// <summary>The default <see cref="MaxOffset"/>.</summary>
+    public const int DefaultMaxOffset = 10_000;
+
+    /// <summary>
+    /// The most entries a listing may skip (<c>Aronia:Query:MaxOffset</c>, default 10 000; zero allows only 0, turning offset off).
+    /// More is <c>usage</c>/<c>badInput</c>, from REST, a batch, GraphQL and typed reads alike.
+    /// </summary>
+    public int MaxOffset { get; set; } = DefaultMaxOffset;
+
     /// <summary>The default <see cref="MaxWhereTerms"/>.</summary>
     public const int DefaultMaxWhereTerms = 1_000;
 

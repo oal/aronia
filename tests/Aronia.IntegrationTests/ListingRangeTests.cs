@@ -61,32 +61,40 @@ public sealed class ListingRangeTests
         var title = new KeysetPosition(["tag 010000"], Guid.Empty);
 
         string[] named = ["landingPage", "note", "tag"];
-        foreach (var (what, chain, types, after, sort) in new (string, string[], string[], KeysetPosition?, string)[]
+        foreach (var (what, chain, types, after, sort, offset) in new (string, string[], string[], KeysetPosition?, string, int)[]
         {
-            ("falls back", ["nb", "en"], ["landingPage"], null, "-publishedAt"),
-            ("falls back, far down", ["nb", "en"], ["landingPage"], deep, "-publishedAt"),
-            ("far down", ["en"], ["landingPage"], deep, "-publishedAt"),
-            ("over named types", ["en"], named, null, "-publishedAt"),
-            ("over named types, falling back, far down", ["nb", "en"], ["landingPage", "tag"], deep, "-publishedAt"),
-            ("falls back, by title", ["nb", "en"], ["landingPage"], null, "title"),
+            ("falls back", ["nb", "en"], ["landingPage"], null, "-publishedAt", 0),
+            ("falls back, far down", ["nb", "en"], ["landingPage"], deep, "-publishedAt", 0),
+            ("far down", ["en"], ["landingPage"], deep, "-publishedAt", 0),
+            ("over named types", ["en"], named, null, "-publishedAt", 0),
+            ("over named types, falling back, far down", ["nb", "en"], ["landingPage", "tag"], deep, "-publishedAt", 0),
+            ("falls back, by title", ["nb", "en"], ["landingPage"], null, "title", 0),
+            // An offset reads the rows before the page in each range: bounded by the offset, not the site.
+            ("falls back, offset 1 000", ["nb", "en"], ["landingPage"], null, "-publishedAt", 1_000),
+            ("falls back, offset 10 000", ["nb", "en"], ["landingPage"], null, "-publishedAt", 10_000),
+            ("over named types, offset 10 000", ["en"], named, null, "-publishedAt", 10_000),
+            ("over named types, falling back, offset 10 000", ["nb", "en"], ["landingPage", "tag"], null, "-publishedAt", 10_000),
             // Shared documents have no site, which Postgres doesn't see an index's order through on its own.
-            ("shared", ["en"], ["tag"], null, "-publishedAt"),
-            ("shared, oldest first", ["en"], ["tag"], null, "publishedAt"),
-            ("shared, falling back", ["nb", "en"], ["tag"], null, "-publishedAt"),
-            ("shared, falling back, far down", ["nb", "en"], ["tag"], deep, "-publishedAt"),
-            ("shared, falling back, by title", ["nb", "en"], ["tag"], null, "title"),
-            ("shared, falling back, by title, far down", ["nb", "en"], ["tag"], title, "title"),
-            ("shared, falling back, by title from the last, far down", ["nb", "en"], ["tag"], title, "-title"),
+            ("shared", ["en"], ["tag"], null, "-publishedAt", 0),
+            ("shared, oldest first", ["en"], ["tag"], null, "publishedAt", 0),
+            ("shared, falling back", ["nb", "en"], ["tag"], null, "-publishedAt", 0),
+            ("shared, falling back, far down", ["nb", "en"], ["tag"], deep, "-publishedAt", 0),
+            ("shared, falling back, by title", ["nb", "en"], ["tag"], null, "title", 0),
+            ("shared, falling back, by title, far down", ["nb", "en"], ["tag"], title, "title", 0),
+            ("shared, falling back, by title from the last, far down", ["nb", "en"], ["tag"], title, "-title", 0),
+            ("shared, falling back, by title, offset 10 000", ["nb", "en"], ["tag"], null, "title", 10_000),
         })
         {
             var query = new DocumentQuery(ReadSource.Published, "main", chain, types, null, QueryParser.ParseSort(sort, [type]), null, Limit)
             {
                 After = after,
+                Offset = offset,
             };
             Assert.NotNull(query.RangeTypes);
             var (rows, blocks, plan) = await ReadAsync(connection, query);
             Assert.True(rows == Limit + 1, $"{what}: {rows} rows");
-            Assert.True(blocks <= Bound, $"{what}: {blocks} blocks for a page of {Limit}:\n{plan}");
+            var bound = Bound + (offset * 8);
+            Assert.True(blocks <= bound, $"{what}: {blocks} blocks for a page of {Limit} at offset {offset} (bound {bound}):\n{plan}");
         }
     }
 

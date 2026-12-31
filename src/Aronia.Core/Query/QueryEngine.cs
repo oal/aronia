@@ -259,6 +259,9 @@ public sealed record EntriesRequest
 
     public int? Limit { get; init; }
 
+    /// <summary>How many entries to skip before the page (default 0); not with <see cref="Cursor"/>.</summary>
+    public int? Offset { get; init; }
+
     public string? Cursor { get; init; }
 
     public string? Select { get; init; }
@@ -444,6 +447,26 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         : limit is >= 1 && limit <= options.MaxLimit ? limit.Value
         : throw Fail.Usage(UsageReason.BadInput, $"limit must be 1 to {options.MaxLimit}.", null, [new ProblemError("/limit", "badInput", "out of range")]);
 
+    private int Offset(int? offset, string? cursor)
+    {
+        var value = offset ?? 0;
+        if (value < 0)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "offset must be 0 or more.", null, [new ProblemError("/offset", "badInput", "out of range")]);
+        }
+        if (value > options.MaxOffset)
+        {
+            throw Fail.Usage(UsageReason.BadInput, $"offset must be 0 to {options.MaxOffset} (Aronia:Query:MaxOffset).", "Continue with next as cursor instead.",
+                [new ProblemError("/offset", "badInput", "out of range")]);
+        }
+        if (offset is not null && cursor is { Length: > 0 })
+        {
+            throw Fail.Usage(UsageReason.BadInput, "offset and cursor can't be used together.", "Send offset for a page without a cursor, or cursor without offset; continue any page with next as cursor.",
+                [new ProblemError("/offset", "badInput", "with cursor")]);
+        }
+        return value;
+    }
+
     /// <summary>
     /// Refuses a read that would cost more than <see cref="QueryOptions.CostBudget"/>. The site's own code
     /// (<see cref="Reading.SiteReader"/>) isn't a request, and what its templates include is its own to say.
@@ -474,7 +497,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var restricted = UsesRestrictedField(where, sort, types);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
-        CheckCost(scope, selection, types, limit, request.Count ? QueryCost.Count : 0);
+        var offset = Offset(request.Offset, request.Cursor);
+        CheckCost(scope, selection, types, limit, (request.Count ? QueryCost.Count : 0) + QueryCost.Offset(offset));
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
         var cursor = request.Cursor is { Length: > 0 } supplied ? supplied : null;
         string? fingerprint = null;
@@ -506,6 +530,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var query = new DocumentQuery(scope.Source, site.Id, site.FallbackChain(locale), typeKeys, where, sort, scope.Reader.Filter, limit)
         {
             After = after,
+            Offset = offset,
             Count = request.Count,
             SiteScopedOnly = types.Count > 0 && types.All(t => t.SiteScoped),
             Fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader),
@@ -2045,7 +2070,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             long Cost(int items, int weight = 0) => QueryCost.Of(schema, SelectParser.Parse(Text(args, "select")), types, items, weight);
             return kind switch
             {
-                "entries" => Cost(page, Counted(args) ? QueryCost.Count : 0),
+                "entries" => Cost(page, (Counted(args) ? QueryCost.Count : 0) + QueryCost.Offset(Int(args, "offset"))),
                 "counts" => QueryCost.Count + page,
                 "search" => Cost(page, QueryCost.Search),
                 "tree" => Cost(page, QueryCost.Tree),
@@ -2071,7 +2096,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     {
         ["resolve"] = ["site", "path", "locale", "select"],
         ["resolveUrl"] = ["url", "select"],
-        ["entries"] = ["site", "type", "locale", "where", "sort", "limit", "cursor", "select", "count"],
+        ["entries"] = ["site", "type", "locale", "where", "sort", "limit", "offset", "cursor", "select", "count"],
         ["counts"] = ["site", "type", "by", "locale", "where", "limit"],
         ["entry"] = ["site", "id", "locale", "select"],
         ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],
@@ -2115,6 +2140,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                     Where = Where(args),
                     Sort = sort,
                     Limit = Int(args, "limit"),
+                    Offset = Int(args, "offset"),
                     Cursor = Text(args, "cursor"),
                     Select = Text(args, "select"),
                     Count = Counted(args),

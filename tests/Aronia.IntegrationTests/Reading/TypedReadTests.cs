@@ -432,6 +432,51 @@ public sealed class TypedReadTests : IDisposable
     }
 
     [Fact]
+    public async Task A_list_skips_entries_and_reads_the_total_as_the_query_api_does()
+    {
+        await using var host = await StartAsync();
+        var site = await OpenAsync(host);
+        var rest = (await host.Query.GetJson("entries?site=main&type=essay&sort=title&limit=1&offset=1&count=exact")).Expect(HttpStatusCode.OK);
+        var page = await site.Query<Essay>().OrderBy("title").Skip(1).Take(1).WithTotal().ToPageAsync(Ct);
+        AssertSame(rest.Json["items"], new JsonArray([.. page.Items.Select(e => e.Document.DeepClone())]));
+        Assert.Equal((int)rest.Json["total"]!, page.Total);
+        Assert.Equal((string?)rest.Json["next"], page.Next);
+        Assert.Equal(["The ridge"], page.Items.Select(e => e.Title));
+
+        // Past the end: none, with the real total.
+        var pastRest = (await host.Query.GetJson("entries?site=main&type=essay&sort=title&limit=1&offset=3&count=exact")).Expect(HttpStatusCode.OK);
+        var past = await site.Query<Essay>().OrderBy("title").Skip(3).Take(1).WithTotal().ToPageAsync(Ct);
+        Assert.Empty(past.Items);
+        Assert.Equal((int)pastRest.Json["total"]!, past.Total);
+        Assert.Null(past.Next);
+
+        // Projected, with the cut document and the selector's value.
+        const string select = "heading,summary";
+        var projectedRest = (await host.Query.GetJson($"entries?site=main&type=essay&sort=title&limit=1&offset=2&count=exact&select={Uri.EscapeDataString(select)}")).Expect(HttpStatusCode.OK);
+        var projected = await site.Query<Essay>().OrderBy("title").Skip(2).Take(1).Select(e => new { e.Heading, e.Summary }).WithTotal().ToPageAsync(Ct);
+        AssertSame(projectedRest.Json["items"], new JsonArray([.. projected.Items.Select(i => i.Document.DeepClone())]));
+        Assert.Equal((int)projectedRest.Json["total"]!, projected.Total);
+        Assert.Equal((string?)projectedRest.Json["next"], projected.Next);
+        Assert.Equal("The valley", Assert.Single(projected.Items).Value.Heading);
+
+        // Skip and After are refused together, and negative offsets are badInput.
+        var together = await Assert.ThrowsAsync<ProblemException>(() => site.Query<Essay>().Skip(1).After("x").ToListAsync(Ct));
+        Assert.Equal("badInput", together.Problem.Reason);
+        Assert.Equal("/offset", Assert.Single(together.Problem.Errors).Pointer);
+        var negative = await Assert.ThrowsAsync<ProblemException>(() => site.Query<Essay>().Skip(-1).ToListAsync(Ct));
+        Assert.Equal("badInput", negative.Problem.Reason);
+        Assert.Equal("/offset", Assert.Single(negative.Problem.Errors).Pointer);
+
+        // MaxOffset holds for typed reads too.
+        await using var bounded = await StartAsync(new Dictionary<string, string?> { ["Aronia:Query:MaxOffset"] = "2" });
+        var boundedSite = await OpenAsync(bounded);
+        Assert.Equal(3, (await boundedSite.Query<Essay>().OrderBy("title").Skip(2).Take(1).WithTotal().ToPageAsync(Ct)).Total);
+        var over = await Assert.ThrowsAsync<ProblemException>(() => boundedSite.Query<Essay>().Skip(3).ToListAsync(Ct));
+        Assert.Equal("badInput", over.Problem.Reason);
+        Assert.Equal("/offset", Assert.Single(over.Problem.Errors).Pointer);
+    }
+
+    [Fact]
     public async Task Sorting_by_title_uses_the_entry_title_when_a_type_has_its_own_unsortable_title_field()
     {
         await using var host = await StartAsync();

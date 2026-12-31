@@ -188,6 +188,7 @@ internal sealed class QuerySql
 
         var keys = query.Sort.Select(Sort).ToList();
         var limit = sql.Param(Sql.Int(query.Limit + 1));
+        var offset = query.Offset > 0 ? sql.Param(Sql.Int(query.Offset)) : null;
         var document = DocumentCutSql.Text("d", "d.type", query.Fields, sql.Param);
         var select = new StringBuilder("SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, " + document);
         foreach (var key in keys)
@@ -199,9 +200,9 @@ internal sealed class QuerySql
         // gives would otherwise write out, and detoast, every matching document to return a page.
         // The two shapes of a page (DocumentQuery.RangeTypes): merged from index ranges, or read as one statement over all of them.
         var page = query.RangeTypes is { } types
-            ? sql.Merged(query, types, keys, filter, order, limit, select.ToString())
+            ? sql.Merged(query, types, keys, filter, order, limit, offset, select.ToString())
             : $"{select} FROM (SELECT d.* FROM {from} WHERE {filter} AND {(query.After is { } at ? sql.Keyset(keys, at.Values, at.EntryId) : "true")} "
-                + $"ORDER BY {order} LIMIT {limit}) d ORDER BY {order}";
+                + $"ORDER BY {order} LIMIT {limit}{(offset is null ? "" : " OFFSET " + offset)}) d ORDER BY {order}";
         return (page, count, sql.Parameters);
     }
 
@@ -213,7 +214,7 @@ internal sealed class QuerySql
     /// filtered away is read until it has given its page or ends: at most once, with one key probe for each row the filter and the reader keep.
     /// </summary>
     private string Merged(DocumentQuery query, IReadOnlyList<string> types, IReadOnlyList<SortExpression> keys, string filter, string order, string limit,
-        string select)
+        string? offset, string select)
     {
         var site = Param(Sql.Text(query.SiteId));
         string[] scopes = query.SiteScopedOnly ? [$"= {site}"] : [$"= {site}", "IS NULL"];
@@ -222,8 +223,10 @@ internal sealed class QuerySql
         // The shared documents' range names its site_id in its order, though it is null in all of them: Postgres takes a column out of an index's
         // order for "= value" but not for IS NULL, and would read the range whole and sort it. The direction is the one the index is read in.
         var shared = $"d.site_id {(keys[0].Descending == keys[0].DescendingIndex ? "ASC" : "DESC")}, ";
-        var full = locales.Count > 1 ? Param(Sql.Int(query.Limit)) : "";
-        List<string> Ranges(int i, string? filled) =>
+        var reach = Param(Sql.Long(query.Reach));
+        var skip = offset is null ? "" : " OFFSET " + offset;
+        var full = locales.Count > 1 ? Param(Sql.Long((long)query.Offset + query.Limit)) : "";
+        List<string> Ranges(int i, string? filled, bool page = false) =>
         [
             .. from type in types
             from scope in scopes
@@ -233,16 +236,19 @@ internal sealed class QuerySql
             let shadowed = i == 0 ? "" : $" AND NOT EXISTS (SELECT 1 FROM published_documents x WHERE x.site_id {scope} AND x.entry_id = d.entry_id "
                 + $"AND x.locale IN ({string.Join(", ", locales.Take(i))}) OFFSET 0)"
             select $"(SELECT d.* FROM published_documents d WHERE d.site_id {scope} AND d.locale = {locales[i]} AND d.type = {Literal(type)} "
-                + $"AND {filter} AND {part.Sql} AND {bound}{shadowed} ORDER BY {(scope == "IS NULL" ? shared : "")}{order} LIMIT {limit})",
+                + $"AND {filter} AND {part.Sql} AND {bound}{shadowed} ORDER BY {(scope == "IS NULL" ? shared : "")}{order} LIMIT {(page ? limit : reach)}{(page ? skip : "")})",
         ];
-        string Union(IReadOnlyList<string> ranges) => ranges.Count == 1 ? $"SELECT * FROM {ranges[0]} d"
-            : $"SELECT * FROM ({string.Join(" UNION ALL ", ranges.Select(r => r[0] == '(' ? r : $"SELECT * FROM {r}"))}) d ORDER BY {order} LIMIT {limit}";
+        string Union(IReadOnlyList<string> ranges, string cut, string? pageOffset) => ranges.Count == 1 ? $"SELECT * FROM {ranges[0]} d"
+            : $"SELECT * FROM ({string.Join(" UNION ALL ", ranges.Select(r => r[0] == '(' ? r : $"SELECT * FROM {r}"))}) d ORDER BY {order} LIMIT {cut}"
+                + (pageOffset is null ? "" : " OFFSET " + pageOffset);
         string rows;
         var ctes = new List<string>();
         if (locales.Count == 1)
         {
-            var ranges = Ranges(0, null);
-            rows = ranges.Count == 1 ? ranges[0] : $"({Union(ranges)})";
+            // One range needs no union to skip rows: its own select gives the page.
+            var single = types.Count == 1 && scopes.Length == 1 && after.Count == 1;
+            var ranges = Ranges(0, null, single);
+            rows = ranges.Count == 1 ? ranges[0] : $"({Union(ranges, limit, offset)})";
         }
         else
         {
@@ -253,9 +259,9 @@ internal sealed class QuerySql
                     var earlier = string.Join(" UNION ALL ", Enumerable.Range(0, i).Select(n => $"SELECT * FROM c{n}"));
                     ctes.Add($"f{i} AS MATERIALIZED (SELECT {keys[0].Expression} AS k FROM ({earlier}) d ORDER BY {order} OFFSET {full} LIMIT 1)");
                 }
-                ctes.Add($"c{i} AS MATERIALIZED ({Union(Ranges(i, i > 0 ? $"f{i}" : null))})");
+                ctes.Add($"c{i} AS MATERIALIZED ({Union(Ranges(i, i > 0 ? $"f{i}" : null), reach, null)})");
             }
-            rows = $"({Union([.. locales.Select((_, n) => $"c{n}")])})";
+            rows = $"({Union([.. locales.Select((_, n) => $"c{n}")], limit, offset)})";
         }
         var with = ctes.Count == 0 ? "" : $"WITH {string.Join(",\n", ctes)}\n";
         return $"{with}{select} FROM {rows} d ORDER BY {order}";

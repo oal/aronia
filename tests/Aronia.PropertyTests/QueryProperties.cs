@@ -701,6 +701,9 @@ public sealed class QueryProperties
         reads["summaries"] = await PagedAsync(api, "entries?site=main&type=landingPage&where[summary][exists]=true&sort=summary&select=summary&limit=2", token);
         reads["summaries desc"] = await PagedAsync(api, "entries?site=main&type=landingPage&sort=-summary&select=summary,slug&limit=2", token);
         reads["summaries,title"] = await PagedAsync(api, "entries?site=main&type=landingPage&sort=summary,title&select=summary,slug&limit=2", token);
+        // Offset pages, one within the listing and one past its end, with the unchanged total.
+        reads["offset page"] = Strip(await api.QueryAsync("entries?site=main&type=landingPage&sort=readingMinutes,title&select=heading,slug,readingMinutes,summary&limit=1&offset=1&count=exact", token));
+        reads["offset past end"] = Strip(await api.QueryAsync("entries?site=main&type=landingPage&sort=readingMinutes,title&select=heading,slug,readingMinutes,summary&limit=2&offset=100&count=exact", token));
         // The counts of the pages' values, with and without a filter.
         reads["counts"] = Strip(await api.QueryAsync("entries/counts?site=main&type=landingPage&by=status", token));
         reads["filtered counts"] = Strip(await api.QueryAsync("entries/counts?site=main&type=landingPage&by=featured&where[readingMinutes][gte]=30", token));

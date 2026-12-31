@@ -89,6 +89,50 @@ public sealed class GraphQLRootTests
     }
 
     [Fact]
+    public async Task Listings_take_an_offset_count_every_match_and_refuse_bad_ones_as_field_errors()
+    {
+        await using var host = await SampleContent.StartAsync();
+        var gql = new GraphQLHarness(host);
+        var rest = (await host.Query.GetJson("entries?site=main&type=article&sort=title&limit=2&offset=2&count=exact")).Expect(HttpStatusCode.OK).Json;
+        var body = await gql.RunAsync("""
+            {
+              articles(site: "main", sort: [title_ASC], first: 2, offset: 2) { nodes { id } totalCount }
+              entries(site: "main", types: [article], sort: [title_ASC], first: 2, offset: 2) { nodes { id } totalCount }
+            }
+            """);
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        var ids = rest["items"]!.AsArray().Select(i => (string?)i!["id"]).ToList();
+        Assert.Equal(ids, body["data"]!["articles"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]));
+        Assert.Equal(ids, body["data"]!["entries"]!["nodes"]!.AsArray().Select(n => (string?)n!["id"]));
+        Assert.Equal((long)rest["total"]!, (long?)body["data"]!["articles"]!["totalCount"]);
+        Assert.Equal((long)rest["total"]!, (long?)body["data"]!["entries"]!["totalCount"]);
+
+        // Past the end: no nodes, no next, and the real total.
+        var past = await gql.RunAsync("""{ articles(site: "main", sort: [title_ASC], first: 2, offset: 1000) { nodes { id } pageInfo { hasNextPage endCursor } totalCount } }""");
+        Assert.True(past["errors"] is null, past.ToJsonString());
+        var connection = past["data"]!["articles"]!;
+        Assert.Empty(connection["nodes"]!.AsArray());
+        Assert.False((bool)connection["pageInfo"]!["hasNextPage"]!);
+        Assert.Null(connection["pageInfo"]!["endCursor"]);
+        Assert.Equal((long)rest["total"]!, (long?)connection["totalCount"]);
+
+        foreach (var arguments in new[] { "offset: -1", "offset: 10001" })
+        {
+            var refused = await gql.RunAsync($$"""{ articles(site: "main", {{arguments}}) { nodes { id } } }""");
+            Assert.Null(refused["data"]?["articles"]);
+            Assert.Equal(("usage", "badInput"), ((string?)refused["errors"]![0]!["extensions"]!["code"], (string?)refused["errors"]![0]!["extensions"]!["reason"]));
+        }
+        var cursor = (string)(await gql.RunAsync("""{ articles(site: "main", first: 1) { pageInfo { endCursor } } }"""))["data"]!["articles"]!["pageInfo"]!["endCursor"]!;
+        var together = await gql.RunAsync($$"""{ articles(site: "main", offset: 0, after: "{{cursor}}") { nodes { id } } }""");
+        Assert.Null(together["data"]?["articles"]);
+        Assert.Equal(("usage", "badInput"), ((string?)together["errors"]![0]!["extensions"]!["code"], (string?)together["errors"]![0]!["extensions"]!["reason"]));
+        // A wrong type is refused by GraphQL's own validation, and search and tree have no offset argument.
+        Assert.NotNull((await gql.RunAsync("""{ articles(site: "main", offset: "many") { nodes { id } } }"""))["errors"]);
+        Assert.NotNull((await gql.RunAsync("""{ search(site: "main", q: "layering", offset: 1) { nodes { id } } }"""))["errors"]);
+        Assert.NotNull((await gql.RunAsync("""{ tree(site: "main", offset: 1) { nodes { depth } } }"""))["errors"]);
+    }
+
+    [Fact]
     public async Task REST_refuses_a_per_type_selection_for_a_type_the_query_never_returns()
     {
         await using var host = await SampleContent.StartAsync();
