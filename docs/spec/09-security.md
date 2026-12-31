@@ -795,12 +795,7 @@ that mounts a collection is checked as an edit of that entry, not as a move of e
 
 As built (M21-B):
 
-- **What an actor may change where an entry is.** For an actor with a limited grant, `entries.get` adds `sys.rights`
-  and each `sites.tree` item `rights`: `{ variant, invariant }`, the permissions of `content.write`, `content.publish`,
-  `content.delete`, `content.visibility` (since M20 joined; the editor's visibility panel reads it) and `changesets.approve` that the policy allows at the entry's place in the layer read (`variant`
-  for the locale read, `invariant` for the shared fields, the place and deleting). `EntryLimits.RightsAsync` asks the
-  same `AuthorizeEntries` the writes do; actors without a limited grant get neither field. The admin reads them so it
-  holds no rule of its own ([13](13-admin.md#permissions-in-the-admin)).
+- **What an actor may change where an entry is.** For a limited grant, `entries.get` adds `sys.rights`, and each `sites.tree` item `rights`: `{ variant, invariant, matchedItems }`. `variant` and `invariant` list allowed `content.write`, `content.publish`, `content.delete`, `content.visibility` and `changesets.approve` at the entry (`variant` for the locale read, `invariant` for shared fields, place and deleting). `matchedItems` says whether matched-list items may change, checked for every language a change reaches; a locale-limited grant on an entry with only that language allows it. `EntryLimits.RightsAsync` asks the same `AuthorizeEntries` as writes; unlimited actors get none. The admin holds no rule of its own ([13](13-admin.md)).
 - **People** shows each grant's limits and adds or removes limited grants in the invitation and roles dialogs; the
   core's refusals (a grant wider than the giver's, a limit the model doesn't have) show in the dialog as they come.
 

@@ -10,6 +10,9 @@ using Aronia.Razor;
 using Aronia.Sqlite;
 using Aronia.Statistics;
 
+// The checklist's item is edited in the admin, not drawn by a site template.
+[assembly: WithoutView(typeof(ChecklistItem))]
+
 // The sample site in Razor: the CMS, its admin and the site in one process, without Node. It is the same site as
 // samples/web (TanStack Start), from the same model, content and database, so the two can be read side by side and run at the
 // same time. Start Postgres as samples/Example.Cms/Program.cs says, then

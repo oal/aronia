@@ -78,7 +78,7 @@ internal static class MatchedListPrograms
                 Gen.Frequency((3, Gen.Const(false)), (1, Gen.Const(true))),
                 (optionCase, clear, note, code, keyless) => (MatchedCommand)new MoveOptionCase(actor, changeset, locale, 0, optionCase, clear, false, note, code)
                 {
-                    KeylessChild = keyless && optionCase == 2,
+                    KeylessChild = keyless && optionCase == 2 && !changeset,
                 }),
             14 => Gen.Const<MatchedCommand>(new ResendKeys(actor, changeset, locale, 0, false)),
             15 => Gen.Const<MatchedCommand>(new ResendKeys(actor, changeset, locale, 0, true)),
@@ -190,27 +190,45 @@ internal static class MatchedListPrograms
     {
         var targets = allowLimited ? TargetAll : TargetPlain;
         var write = targets.SelectMany(t =>
-            Gen.Frequency(
-                (4, Gen.Const(0)),
-                (3, Gen.Const(1)),
-                (2, Gen.Const(2)),
-                (2, Gen.Const(3)),
-                (2, Gen.Const(4)),
-                (1, Gen.Const(5)),
-                (2, Gen.Const(6)),
-                (2, Gen.Const(7)),
-                (2, Gen.Const(8)),
-                (1, Gen.Const(9)),
-                (1, Gen.Const(10)),
-                (1, Gen.Const(11)),
-                (1, Gen.Const(12)),
-                (2, Gen.Const(13)),
-                (1, Gen.Const(14)),
-                (1, Gen.Const(15)),
-                (1, Gen.Const(16)),
-                (1, Gen.Const(17)),
-                (1, Gen.Const(18)),
-                (1, Gen.Const(19))).SelectMany(kind => Kind(kind, t)));
+            (t.Changeset
+                ? Gen.Frequency(
+                    (4, Gen.Const(0)),
+                    (3, Gen.Const(1)),
+                    (2, Gen.Const(2)),
+                    (2, Gen.Const(3)),
+                    (2, Gen.Const(4)),
+                    (1, Gen.Const(5)),
+                    (2, Gen.Const(6)),
+                    (2, Gen.Const(7)),
+                    (2, Gen.Const(8)),
+                    (1, Gen.Const(9)),
+                    (1, Gen.Const(10)),
+                    (1, Gen.Const(11)),
+                    (1, Gen.Const(12)),
+                    (2, Gen.Const(13)),
+                    (1, Gen.Const(18)),
+                    (1, Gen.Const(19)))
+                : Gen.Frequency(
+                    (4, Gen.Const(0)),
+                    (3, Gen.Const(1)),
+                    (2, Gen.Const(2)),
+                    (2, Gen.Const(3)),
+                    (2, Gen.Const(4)),
+                    (1, Gen.Const(5)),
+                    (2, Gen.Const(6)),
+                    (2, Gen.Const(7)),
+                    (2, Gen.Const(8)),
+                    (1, Gen.Const(9)),
+                    (1, Gen.Const(10)),
+                    (1, Gen.Const(11)),
+                    (1, Gen.Const(12)),
+                    (2, Gen.Const(13)),
+                    (1, Gen.Const(14)),
+                    (1, Gen.Const(15)),
+                    (1, Gen.Const(16)),
+                    (1, Gen.Const(17)),
+                    (1, Gen.Const(18)),
+                    (1, Gen.Const(19)))).SelectMany(kind => Kind(kind, t)));
         var command = Gen.Frequency((12, write), (2, Lease(allowLimited)));
         return command.Array[1, 12];
     }

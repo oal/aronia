@@ -404,9 +404,10 @@ internal static class EntryLimits
         var variant = locale is not null && loaded.Type.HasVariants ? invariant with { Locales = [locale] } : invariant;
         IReadOnlyList<string> Allowed(EntryPlace place) =>
             [.. Reported.Where(p => ctx.Actor.HasPermission(p) && ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [p], [place]) is null)];
+        var matchedItems = await MatchedWrites.MayChangeItemsAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
         // A copy hangs where the original does, and is the actor's own (DuplicateEntryHandler); the invariant part asks the most.
         var copy = new EntryPlace(Guid.Empty, loaded.Entry.SiteId, loaded.Type.Key, [null], ctx.Actor.Id, [Guid.Empty, .. chain.Skip(1)]);
-        return new EntryRights(Allowed(variant), Allowed(invariant)) { Duplicate = !loaded.Type.IsSingleton && Allowed(copy).Contains(Permissions.ContentWrite) };
+        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems) { Duplicate = !loaded.Type.IsSingleton && Allowed(copy).Contains(Permissions.ContentWrite) };
     }
 
     /// <summary>
@@ -655,7 +656,7 @@ internal static class EntryLimits
 /// (<see cref="Variant"/>; the same as <see cref="Invariant"/> for an entry without variants) and for its invariant part
 /// (<see cref="Invariant"/>: fields shared by every locale, its place, deleting and moving it).
 /// </summary>
-public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant)
+public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant, bool MatchedItems)
 {
     /// <summary>Whether they let the actor make a copy of the entry, which <c>entries.duplicate</c> puts beside it.</summary>
     public bool Duplicate { get; init; }

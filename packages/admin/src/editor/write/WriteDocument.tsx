@@ -155,6 +155,7 @@ export function WriteDocument({ type }: { type: TypeDef }) {
         const to = label(field);
         if (!editable(now, field)) continue;
         if (place.role === "list") {
+          if (now.isMatchedList(field.key) && !now.mayChangeItems) continue;
           for (const ty of allowedComponents(now.model, field)) {
             add(
               { id: `list:${field.key}:${ty}`, at: field.key, icon: <Icon name="plus" />, label: typeLabel(now.model, ty), hint: typeDescription(now.model, ty), to, keywords: `${ty.toLowerCase()} ${to.toLowerCase()}` },

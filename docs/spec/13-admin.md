@@ -399,6 +399,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 - **The language menu** lists the site's locales, each with its variant's status in the form's layer. A missing one offers **Add {language}…**
   (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
+- **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text there or can't be read. The menu marks missing texts. A language-limited grant edits texts only.
 - **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
   `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
 - **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
@@ -472,6 +473,7 @@ problems show on their fields as they come back.
   would publish or its problems, each linked to its field.
 - **A ticked entry with a problem stops the publish** until the person unticks it. The
   other rows say nothing meanwhile, since a refused dry run doesn't tell.
+- **A matched list publishes ready languages**: ready ones are ticked, the others named with the core's reason. Another tab showing a changed language reads it again and reloads its page once no edit is open or unsaved.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
@@ -741,6 +743,7 @@ a schema plan, a [document](#documents) under System with *Approve* in the bar.
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
 - **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits: they go
   to the shared draft, and throwing them away is a choice of its own. The dialog says what isn't kept as it is, and names the entries that must go first.
+- **A matched list's languages with shared drafts enter a request together.** In a conflict the request's value wins, and the other is in History. Taking out an incomplete language moves its texts to the shared draft.
 - **Abandon** shows its dry run first.
 - **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too.
 
@@ -849,7 +852,7 @@ login.example.com"; built-in roles by their names in the UI language), how they 
 
 **Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
 share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. Every refusal comes from the core and shows as it comes,
-for example `ownUser` ("You can't do that to yourself") when an administrator removes their own roles.manage. The
+as `ownUser` when an administrator removes their own roles.manage. The
 admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
 the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
 the name the core gives it (`signIn.providerNames`, `roles[].sourceName`: its configured display name, else its host).
@@ -902,26 +905,25 @@ again* (`signInAgain`; the refusal of `access.mine` itself when the person has n
 Shown when the actor holds any of `webhooks.manage`, `jobs.run`, `handlers.manage` or `audit.read`, with a tab for each it holds, and Sites. `/admin/system` goes to the
 first of them. A page opened by hand without its permission says so. The forms show what the core's dry run answers. *New webhook…*, *Send test* and a job's *Run now* are in the bar.
 
-- **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page (its facts,
-  its filters, its documents and as whom they are read, its warnings, Edit…, Send test, Delete…, Enable again, and the
-  newest 50 deliveries, each with Redeliver). The form (create and edit in one dialog) runs
-  `webhooks.create` or `webhooks.update` as a dry run after each change and shows the core's refusals under the
-  field their pointer names, or as a notice when none does. The
+- **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page (facts, filters,
+  documents and as whom they are read, warnings, Edit…, Send test, Delete…, Enable again, and the
+  newest 50 deliveries with Redeliver). The form (create and edit) runs
+  `webhooks.create` or `webhooks.update` as a dry run after each change and shows refusals under the
+  field their pointer names, else as a notice. The
   event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
   rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
-  API) as checked boxes. A type of a module
-  no longer installed keeps its name as a checked box. Documents, `where` and `select` show only while every chosen pattern matches entry events alone. Editing sends the lists as they are, header values only
+  API) as checked boxes. So does a type of a module no longer installed. Documents, `where` and `select` show only while every chosen pattern matches entry events alone. Editing sends the lists as they are, header values only
   when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
-  once, after creating, in a dialog with Copy; closing it opens the new webhook's page.
+  once, after creating, with Copy; closing it opens the webhook's page.
   When the address moves to another server the core
-  asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
-  configuration are read only. A disabled one says why, and one whose creator can't read its documents warns ([10](10-platform.md#documents-in-deliveries-m18-b)).
+  asks for the headers again ([10](10-platform.md#webhooks)), said by the field, where "Send no headers" drops them. Webhooks from
+  configuration are read only. A disabled one says why; one whose creator can't read its documents warns ([10](10-platform.md#documents-in-deliveries-m18-b)).
 - **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
   run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by `jobs.run`'s dry run as the person types, with the schema below
-  it; a destructive job's says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and a host without the scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
+  it; a destructive job says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and no scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
 - **Step-up for a destructive run is the core's rule, not the admin's** ([09](09-security.md#approvals)). A token without a session
-  (the CLI's, a service's, an agent's) isn't asked: it has none to step up, and `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
-  `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
+  (CLI, service, agent) isn't asked: `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
+  `sessionStorage` under a nonce, goes to the step-up page with `?resume=<nonce>`, and runs
   it once, if the nonce is this tab's, the same person's and under 15 minutes old. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
   catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
@@ -933,38 +935,40 @@ first of them. A page opened by hand without its permission says so. The forms s
 - **Events** (`/admin/system/events`, `audit.read`): the event log (`events.list`), newest first. Its filters (type from `events.types`, actor, client,
   entry, changeset, a day to start from) are in the panel and the address, which has that day's start as `since`. An event is a row: what, who, when, links to its entry and changeset. A press opens its
   type's name, retention and payload. A type's label is `events.types`', but a changeset's says request, also in the event picker.
-- **Sites** (`/admin/system/sites`; `/admin/settings/sites` leads there) asks for no permission. It shows each served site from `sites.list`, read only: its id, its name (the model's
-  label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
+- **Sites** (`/admin/system/sites`; `/admin/settings/sites` leads there) asks for no permission. It shows each served site from `sites.list`, read only: id, name (the model's
+  label in the UI language), locales (the default marked), how addresses carry the locale, origin,
   aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
   an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
-  by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from the host's configuration, not from content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
+  by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from host configuration, not content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
   without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
   aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
-  `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the host of the form's locale's origin.
+  `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the form locale's origin host.
 
 ## Statistics
 
 Only on a host with the optional [statistics module](10-platform.md#statistics), which the admin sees by `statistics.findings` being among `access.mine`'s
 operations.
 
-- **The section** (`/admin/statistics`) follows the site switcher (under All sites the person picks one first) and opens on **To do**: findings, each with a count, why it matters and an action, in three
-  groups (people can't find it; AI may be out of date; popular, but not updated in a year). A finding can be dismissed, for everyone on the site; it comes back when its count has
-  doubled or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and **Sources**, for the last 7, 28 or 90 days.
+- **The section** (`/admin/statistics`) follows the site switcher (under All sites the person picks one first) and opens
+  on **To do**: findings, each with a count, why it matters and an action, in three groups (people can't find it; AI may
+  be out of date; popular, not updated in a year). A finding can be dismissed for everyone on the site; it returns
+  when its count doubles or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and
+  **Sources**, for the last 7, 28 or 90 days.
 - **People and AI never share a chart or a total.** People are violet, AI grey, and both are named in words. The numbers are called searches, views and
   fetches, and nothing claims more than they show: "hasn't fetched it since it changed", not "has an old copy".
-- **Elsewhere**: Today shows the first four findings, under All sites taken from each site in turn; the entry editor's Details tab has the page's numbers, with its publishes marked on the chart;
-  unpublishing or deleting an entry says how much it was read and fetched in the last 28 days.
+- **Elsewhere**: Today shows the first four findings, under All sites from each site in turn; the editor's Details tab
+  has the page's numbers, publishes marked on the chart; unpublishing or deleting says how much it was read and fetched
+  in the last 28 days.
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
   layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
-- **A redirect's form** is the model's own: its status takes 410 (gone) with no target, and its fields' labels and help
-  text come from the model (the built-in `Redirect` type's are in English, translated in a site's `Labels.nb.resx` when it has one).
+- **A redirect's form** is the model's own: status takes 410 (gone) with no target, and labels and help come from the
+  model (the built-in `Redirect` type's are English, translated in a site's `Labels.nb.resx` when it has one).
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.
 - When nothing is collected yet, or this host doesn't count, the section says why and what to do. Every tab ends with a line saying that its numbers won't
   match another analytics tool's, with a link to how they are counted ([getaronia.com](https://getaronia.com/docs/topics/statistics)).
-- **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Terms and addresses are typed by
-  strangers: they are shown as text, and wrap wherever they are long.
+- **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Strangers type the terms and addresses: they show as text.
 
 The filters, period and sorting are in the panel, and with the opened page in the address. To do is always about the last 28 days, so it has none.
 
@@ -1072,11 +1076,9 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## Build and test
 
-- `packages/admin` is private, built by `Aronia.Admin`'s own build and embedded, never committed ([AGENTS.md](../../AGENTS.md)). Its files are served under `/admin/static/`, and every other `/admin/…` address is the
-  router's.
-- The page is configured through the `aronia-config` meta tag (the shipped languages and the assistant). Each site's preview address is `sites.list`'s. The admin's origin in a preview link is the page's
-  own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer.
-- Heavy parts load when first opened ([above](#pages-that-load-when-opened)), and the script that every page waits for holds none of them.
+- `packages/admin` is private, built by `Aronia.Admin` and embedded, never committed ([AGENTS.md](../../AGENTS.md)); its files are under `/admin/static/`, all other `/admin/…` addresses are the router's.
+- The page is configured by the `aronia-config` meta tag (shipped languages, assistant). Each site's preview address is `sites.list`'s; the admin origin in a preview link is the page's own, which the host confirms from `Aronia:Admin:Origin` or its issuer.
+- Heavy parts load when first opened ([above](#pages-that-load-when-opened)); the script every page waits for holds none.
 
 ## New operations and model attributes
 
@@ -1084,21 +1086,21 @@ Each is an ordinary catalog operation, so the CLI and MCP have it too, or a mode
 
 | What | Purpose |
 |---|---|
-| `[Display]` (types, fields, computed values, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping and hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
-| `sites.list`, `sites.tree` | The sites, and a site's tree in a layer, drafts included |
-| `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
-| `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |
-| `entries.find` additions | Sorting, status, locale, `editedBy` and media-type filters; rows with status, locales, last edit and leases |
-| `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, in one transaction |
-| `changesets.list` additions | Kind, owner and author filters; `awaitingMyReview` |
-| `uploads.file` | A blob's file, or a transform within the unsigned policy, for unpublished assets |
-| `users.setPreferences`, `users.invite` `language` | The person's language; an invitation's language |
+| `[Display]` (types, fields, computed values, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping, hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
+| `sites.list`, `sites.tree` | Sites, and a layer's tree, drafts included |
+| `redirects.list`, `redirects.check` | Site redirects, and where an address leads ([06](06-api.md#redirects)) |
+| `entries.search` | Full-text search over a layer's drafts and published content, filtered by read rights |
+| `entries.find` additions | Sort, status, locale, `editedBy`, media-type filters; rows with status, locales, last edit, leases |
+| `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, atomically |
+| `changesets.list` additions | Kind, owner, author filters; `awaitingMyReview` |
+| `uploads.file` | Blob file or unsigned transform for unpublished assets |
+| `users.setPreferences`, `users.invite` `language` | Person's and invitation's language |
 
 - **`awaitingMyReview`** asks the approve gate's own rules, and leaves out changesets the caller wrote to, whether four-eyes is on or not.
-- **Duplicating** copies every part as the layer has it into a new draft, validated like any new entry and never published. The copy goes right after the original. A page's slug is the first of `{slug}-copy`,
-  `{slug}-copy-2`, … whose path no page holds, published or drafted. While a draft moves what the path hangs off, it is checked both as drafted and as it would publish now, so the copy and the move can publish in either order. Its `[Unique]` fields are left
+- **Duplicating** copies every part as the layer has it into a new draft, validated like any new entry and never published, right after the original. A page's slug is the first of `{slug}-copy`,
+  `{slug}-copy-2`, … whose path no page holds, published or drafted. While a draft moves what the path hangs off, it is checked as drafted and as it would publish now, so the copy and move can publish in either order. Its `[Unique]` fields are left
   empty. A singleton isn't duplicated.
-- **Discarding** writes a checkpoint of each part's draft first, because it is the one draft write that loses work. `entries.restoreVersion` gets it back. Agents confirm a discard, and people aren't asked
+- **Discarding** writes a checkpoint of each part's draft first, because it is the one draft write that loses work; `entries.restoreVersion` gets it back. Agents confirm a discard, and people aren't asked
   twice. `changesets.addEntry`'s `move` writes the same checkpoint of the shared draft it moves.
 - **Events** (`entries.events`): content events for anyone who reads content, the rest with `audit.read` or to the actor who did it ([09](09-security.md#audit)).
 - **`uploads.file`** serves with `content:read`, sandboxed and as an attachment for active types, and a transform only within the unsigned policy.

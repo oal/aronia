@@ -443,10 +443,10 @@ Every write refuses a version ref (`badRef`).
 It is null when the page has none there, and an entry summary's `address` is the same; `sys.url` stays the published path.
 While it is null, `sys.addressNeeds` names the empty fields it is built from.
 
-For an actor with a limited grant ([09](09-security.md#grant-limits-m21)), `entries.get` adds `sys.rights`
-(`{ variant, invariant }`: which of `content.write`, `content.publish`, `content.delete` and `changesets.approve` the
-actor holds where the entry is in the layer read, for the locale read and for the shared part), and each `sites.tree`
-item carries the same `rights`. It is advice for a UI; every call is still checked.
+For a limited grant ([09](09-security.md#grant-limits-m21)), `entries.get` adds `sys.rights`
+(`{ variant, invariant, matchedItems }`: `content.write`, `content.publish`, `content.delete` and
+`changesets.approve` at the entry in the layer read, for locale and shared, and if matched-list items may
+change); `sites.tree` items share `rights`. Core checks.
 
 Paths and URLs are built too. The executor's JSON binding (`BindInputAsync`, used by the HTTP endpoints and the remote
 MCP server; the CLI and the stdio MCP go through HTTP) replaces each one at an entry-reference position of the
@@ -760,15 +760,15 @@ the first one's id and number at the top for single-part entries, the locales th
 }
 ```
 
-- `draft.changedFields` lists the top-level fields the draft changes relative to its base, which is the unit of
-  merging in v1. `otherLocales` lists each other language whose draft this write changed by carrying a matched list's
-  change to it ([03](03-content-model.md#components)): its locale, the part's new revision (the operation takes one
-  revision for every part it changes), and the fields its draft changes, empty when the carry returns the language to
-  its published version and deletes the draft. It is empty unless a carry changed another language, and every entry
-  write result carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report it empty,
-  and a dry run gives the same as the real call. A matched-list carry warns `matchedListKeys`, and `textsLost` naming
-  each language whose texts it removed or replaced and whether a checkpoint or the published version holds them, as
-  [03](03-content-model.md#components) says.
+- `draft.changedFields` lists the top-level fields the draft changes relative to its base, the unit of merging in v1.
+  `otherLocales` lists each other language whose draft this write changed by carrying a matched list's change or
+  entering with the shared drafts ([03](03-content-model.md#components)): its locale, the part's new revision (one
+  revision for every part it changes), and the fields its draft changes, empty when a carry returns the language to
+  its published version and deletes the draft. Every entry write result carries it; `entries.create`,
+  `entries.duplicate` and `entries.addLocale` with `from` report it empty, and a dry run matches the real call. A
+  matched-list carry warns `matchedListKeys`, and `textsLost` naming each language whose texts it removed or
+  replaced, as [03](03-content-model.md#components) says. A publish leaving out a non-live
+  carried-only language warns `languageNotLive`; its carry warns `textsLost` on lost texts.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
   null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items

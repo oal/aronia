@@ -304,6 +304,44 @@ internal static class EditLeases
                 $"{who} is editing this entry{where} (an edit lease until {until} UTC): {(ctx.DryRun ? "the change would be written all the same, and they would see it when their form reads the draft again" : "the change was written; they see it when their form reads the draft again")}."));
         }
     }
+
+    /// <summary>
+    /// What publishing notes when its carry writes another language's shared draft someone else holds an edit lease on:
+    /// the ordinary <c>leasedBy</c> warning naming that language, never a refusal, even with blocking leases. The
+    /// lease holder sees the publish as a new base and gets the ordinary field conflict if they save an older one.
+    /// </summary>
+    public static async ValueTask WarnCarryAsync(OperationContext ctx, Guid entryId, string partLocale, CancellationToken ct)
+    {
+        if (ctx.CreatedEntries.Contains(entryId) || ctx.Actor.IsAronia || ctx.LeasesExempt)
+        {
+            return;
+        }
+        var cache = ctx.LeaseCache;
+        cache.AnyLive ??= await ctx.Content.AnyLeaseAsync(ctx.Now, ct).ConfigureAwait(false);
+        if (cache.AnyLive != true)
+        {
+            return;
+        }
+        if (!cache.ByEntry.TryGetValue(entryId, out var leases))
+        {
+            leases = await ctx.Content.GetLeasesAsync([entryId], ctx.Now, ct).ConfigureAwait(false);
+            cache.ByEntry[entryId] = leases;
+        }
+        var others = leases.Where(l => l.ChangesetId is null && (partLocale.Length == 0 || l.Locale == partLocale) && !Own(ctx.Actor, l)).ToList();
+        if (others.Count == 0)
+        {
+            return;
+        }
+        var names = await ActorNames.LoadAsync(ctx, others.Select(l => l.Actor.Id), ct).ConfigureAwait(false);
+        foreach (var lease in others)
+        {
+            var who = names.NameOf(lease.Actor.Kind, lease.Actor.Id) ?? lease.Actor.Id;
+            var where = lease.Locale.Length == 0 ? "" : $" ('{lease.Locale}')";
+            var until = lease.ExpiresAt.UtcDateTime.ToString("HH:mm", CultureInfo.InvariantCulture);
+            ctx.Warn(new WriteWarning("leasedBy", null,
+                $"{who} is editing this entry{where} (an edit lease until {until} UTC): the publish wrote the carried change; they see it when their form reads the draft again."));
+        }
+    }
 }
 
 /// <summary>What <see cref="EditLeases.CheckWriteAsync"/> read in one operation.</summary>

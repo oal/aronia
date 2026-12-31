@@ -60,6 +60,7 @@ export const E2E_FLOWS = {
   "review-again": { fns: ["reviewAgainFlow"], news: true },
   stage: { fns: ["stageFlow"], news: true },
   kept: { fns: ["keptFlow"] },
+  matched: { fns: ["matchedFlow"] },
   "end-times": { fns: ["endTimesFlow"] },
   week: { fns: ["weekFlow"], news: true },
   statistics: { fns: ["statisticsFlow"] },
@@ -86,7 +87,7 @@ export const E2E_PARTS = {
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
   changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept", "end-times"],
-  fields: ["m18c", "m23", "week", "statistics"],
+  fields: ["m18c", "m23", "week", "statistics", "matched"],
 };
 
 /** Whether a run takes a flow: all of them, a part's own, or those E2E_ONLY names. */
@@ -4449,6 +4450,242 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await ph.page.getByTestId("palette").waitFor({ state: "detached", timeout: 5_000 }).catch(() => fail("the palette's close button didn't close it on a phone"));
   await ph.context.close();
   ok(`the library and the palette at phone width; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * Matched lists in the admin (#827): a checklist whose items are the same in every language. Adds an item in English
+ * (carried to Norwegian with an empty text), moves it, asks before removing an item Norwegian has a text in and
+ * removes it, publishes only English from the publish dialog (Norwegian is named as left out), and opens Norwegian to
+ * see the hint from English and the switcher's missing-text mark. English desktop, Norwegian, dark and phone shots.
+ */
+export async function matchedFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const item = (key, text, shortName) => ({ key, type: "checklistItem", fields: { text, shortName } });
+  const created = await asDev("POST", "entries", {
+    type: "checklist",
+    site: "main",
+    locale: "en",
+    fields: { title: "Packing list", items: [item("i1", "Passport", "first"), item("i2", "Tickets", "second")] },
+  });
+  const id = created.entry.id;
+  await asDev("POST", `entries/${id}/publish`, {});
+  await asDev("POST", `entries/${id}/locales`, {
+    locale: "nb",
+    from: "en",
+    fields: { title: "Pakkeliste", items: [item("i1", "Pass", "first"), item("i2", "Billetter", "second")] },
+  });
+  await asDev("POST", `entries/${id}/publish`, {});
+  const read = async (locale) => asDev("GET", `entries/${id}?locale=${locale}`);
+  const itemsOf = async (locale) => (await read(locale)).fields.items ?? [];
+  const keysOf = async (locale) => (await itemsOf(locale)).map((item) => item.key);
+  const until = async (what, test, tries = 80) => {
+    for (let i = 0; i < tries; i++) {
+      if (await test()) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    fail(what);
+  };
+  const open = async ({ lang = "en", theme = "light", device = "desktop" } = {}) => {
+    const context = await browser.newContext({ ...VIEWPORTS[device], colorScheme: theme, locale: lang === "nb" ? "nb-NO" : "en-US", storageState });
+    await watch(context);
+    const page = await context.newPage();
+    const errors = [];
+    page.on("console", (m) => m.type() === "error" && !m.text().startsWith("Failed to load resource") && errors.push(m.text()));
+    page.on("pageerror", (e) => errors.push(String(e)));
+    return { context, page, errors };
+  };
+  const shoot = async (target, name, options = {}) => {
+    const file = join(out, `${name}.png`);
+    await target.screenshot({ path: file, ...options });
+    written.push(file);
+  };
+  const waitSaved = (page) => page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  const hintIn = (page, text) => page.getByTestId("matched-hint").filter({ hasText: text }).first();
+  ok(`made a checklist with a matched list in English and Norwegian: ${id}`);
+
+  // 1. English, light, desktop: add an item, give it English text, move it and remove one with a question.
+  const a = await open();
+  await a.page.goto(`${host}/admin/entries/${id}?locale=en&mode=edit`);
+  const list = a.page.locator('[data-path="items"]');
+  await list.waitFor({ timeout: 15_000 });
+  await list.getByRole("button", { name: "Add Item" }).click();
+  const cards = list.locator(".item-card");
+  await cards.nth(2).waitFor({ timeout: 10_000 });
+  const newText = cards.nth(2).locator('[data-path$=".text"] input');
+  await newText.fill("Insurance");
+  await newText.press("Tab");
+  let newKey = null;
+  await until("the new item wasn't saved in English and carried to Norwegian with an empty text", async () => {
+    const [en, nb] = [await itemsOf("en"), await itemsOf("nb")];
+    const made = en.find((item) => item.fields.text === "Insurance");
+    if (!made) return false;
+    newKey = made.key;
+    return en.length === 3 && nb.length === 3 && nb.some((item) => item.key === newKey && item.fields.text === null);
+  });
+  ok("adding an item saved it in English and carried it to Norwegian with an empty text, without asking");
+  await waitSaved(a.page);
+  const newCard = () => list.locator(".item-card").filter({ hasText: "Insurance" });
+  await newCard().locator('button[data-move="up"]').click();
+  await until("the moved item isn't in place in both languages", async () => (await keysOf("en")).join() === `i1,${newKey},i2` && (await keysOf("nb")).join() === `i1,${newKey},i2`);
+  ok("moving an item carried its place to Norwegian, without asking");
+  await waitSaved(a.page);
+  const second = list.locator(".item-card").filter({ hasText: "Tickets" });
+  await second.getByRole("button", { name: /^Remove / }).click();
+  const question = a.page.getByRole("alertdialog");
+  await question.waitFor({ timeout: 10_000 });
+  const questionText = (await question.textContent()) ?? "";
+  if (!questionText.includes("Norwegian Bokmål") || !questionText.includes("History")) fail(`the removal question doesn't name Norwegian and History: ${questionText}`);
+  await axeCheck(a.page, "matched removal question (en, light, desktop)");
+  await cspCheck(a.page, "matched removal question (en, light, desktop)", a.errors);
+  await shoot(a.page, "remove-question-en-light-desktop");
+  await question.getByRole("button", { name: "Remove from every language" }).click();
+  await until("the removed item is still in one language", async () => (await keysOf("en")).join() === `i1,${newKey}` && (await keysOf("nb")).join() === `i1,${newKey}`);
+  await waitSaved(a.page);
+  ok("removing an item Norwegian had text in asked first, naming Norwegian and History, and removed it in both");
+
+  // 2. Publish only English: Norwegian is left out and named.
+  await a.page.getByTestId("editor-publish").click();
+  const dialog = a.page.getByTestId("publish-entry");
+  await dialog.getByTestId("publish-languages").waitFor({ timeout: 15_000 });
+  await until("the English language isn't ticked", async () => dialog.getByTestId("publish-language-en").locator("input").isChecked());
+  if (await dialog.getByTestId("publish-language-nb").locator("input").isChecked()) fail("Norwegian was ticked to publish though its new item has no text");
+  if (!(await dialog.getByTestId("publish-language-nb").locator("input").isDisabled())) fail("Norwegian is not disabled in the publish dialog");
+  const leftOut = (await dialog.getByTestId("publish-language-left-out-nb").textContent()) ?? "";
+  if (!leftOut.includes("1 text is missing")) fail(`the publish dialog doesn't say why Norwegian is left out: ${leftOut}`);
+  await axeCheck(a.page, "matched publish dialog (en, light, desktop)");
+  await cspCheck(a.page, "matched publish dialog (en, light, desktop)", a.errors);
+  await shoot(dialog, "publish-languages-en-light-desktop");
+  // Asking for approval takes every language: its view shows no ticks and says so.
+  await until("Ask for approval isn't offered", async () => !(await dialog.getByTestId("publish-ask").isDisabled()));
+  await dialog.getByTestId("publish-ask").click();
+  await dialog.getByTestId("publish-languages-all").waitFor({ timeout: 10_000 });
+  await axeCheck(a.page, "matched publish ask view (en, light, desktop)");
+  await cspCheck(a.page, "matched publish ask view (en, light, desktop)", a.errors);
+  await shoot(dialog, "publish-ask-en-light-desktop");
+  await dialog.getByTestId("publish-back").click();
+  await dialog.getByTestId("publish-languages").waitFor({ timeout: 10_000 });
+  await dialog.getByTestId("publish-confirm").click();
+  await a.page.getByTestId("toast").waitFor({ timeout: 15_000 });
+  await until("publishing English didn't publish it alone or changed Norwegian's published state", async () => {
+    const [en, nb] = [await read("en"), await read("nb")];
+    const items = en.fields.items ?? [];
+    return en.sys.status === "published" && items.some((item) => item.fields.text === "Insurance") && nb.sys.status === "changed" && (nb.fields.items ?? []).some((item) => item.key === newKey && item.fields.text === null);
+  });
+  ok("the publish dialog ticked English, named Norwegian as left out, and published only English");
+  await a.context.close();
+
+  // 3. Norwegian in English UI, desktop light: the hint from English, and the switcher's mark.
+  const b = await open();
+  await b.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const hint = hintIn(b.page, "In English: Insurance");
+  await hint.waitFor({ timeout: 15_000 });
+  await axeCheck(b.page, "matched list with hint (en, light, desktop)");
+  await cspCheck(b.page, "matched list with hint (en, light, desktop)", b.errors);
+  await hint.scrollIntoViewIfNeeded();
+  await b.page.waitForTimeout(200);
+  await shoot(b.page, "list-hint-en-light-desktop");
+  const switcher = b.page.getByTestId("locale-switcher");
+  await until("the language switcher doesn't say Norwegian lacks text", async () => ((await switcher.getAttribute("aria-label")) ?? "").includes("1 missing text"));
+  await switcher.click();
+  await b.page.getByTestId("locale-missing-nb").waitFor({ timeout: 10_000 });
+  if (!((await b.page.getByTestId("locale-missing-nb").textContent()) ?? "").includes("1 missing text")) fail("the language menu doesn't mark Norwegian's missing text");
+  await axeCheck(b.page, "language switcher with missing text (en, light, desktop)");
+  await cspCheck(b.page, "language switcher with missing text (en, light, desktop)", b.errors);
+  await shoot(b.page, "locale-switcher-mark-en-light-desktop");
+  await b.context.close();
+  ok("Norwegian showed the English text as a hint and the language switcher marked Norwegian's missing text, also to a screen reader");
+
+  // 4. Dark, Norwegian UI and phone width.
+  const dark = await open({ theme: "dark" });
+  await dark.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const darkHint = hintIn(dark.page, "In English: Insurance");
+  await darkHint.waitFor({ timeout: 15_000 });
+  await axeCheck(dark.page, "matched list with hint (en, dark, desktop)");
+  await darkHint.scrollIntoViewIfNeeded();
+  await dark.page.waitForTimeout(200);
+  await shoot(dark.page, "list-hint-en-dark-desktop");
+  await dark.context.close();
+
+  const no = await open({ lang: "nb" });
+  await no.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const noHint = hintIn(no.page, "Insurance");
+  await noHint.waitFor({ timeout: 15_000 });
+  await axeCheck(no.page, "matched list with hint (nb, light, desktop)");
+  await noHint.scrollIntoViewIfNeeded();
+  await no.page.waitForTimeout(200);
+  await shoot(no.page, "list-hint-nb-light-desktop");
+  await no.context.close();
+
+  const phone = await open({ device: "phone" });
+  await phone.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  const phoneHint = hintIn(phone.page, "In English: Insurance");
+  await phoneHint.waitFor({ timeout: 15_000 });
+  const wide = await phone.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1);
+  if (wide) fail("the matched list scrolls sideways at a phone's width");
+  await axeCheck(phone.page, "matched list with hint (en, light, phone)");
+  await phoneHint.scrollIntoViewIfNeeded();
+  await phone.page.waitForTimeout(200);
+  await shoot(phone.page, "list-hint-en-light-phone");
+  await phone.context.close();
+
+  // 5. Two tabs of one browser: one adds an item while the other is typing its own language. The typing tab
+  // hears the announcement, reads the other language in the background, and waits for its own save before reading
+  // its entry (the same browser context, as real tabs share their BroadcastChannel).
+  const multi = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: "light", locale: "en-US", storageState });
+  await watch(multi);
+  const tabA = { context: multi, page: await multi.newPage() };
+  const tabB = { page: await multi.newPage() };
+  await tabA.page.goto(`${host}/admin/entries/${id}?locale=en&mode=edit`);
+  await tabB.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  await tabA.page.locator('[data-path="items"]').waitFor({ timeout: 15_000 });
+  await tabB.page.locator('[data-path="items"]').waitFor({ timeout: 15_000 });
+  await waitSaved(tabA.page);
+  await waitSaved(tabB.page);
+  const heard = { en: 0, nb: 0 };
+  tabB.page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (request.method() !== "GET" || !url.pathname.endsWith(`/entries/${id}`)) return;
+    const locale = url.searchParams.get("locale");
+    if (locale === "en" || locale === "nb") heard[locale]++;
+  });
+  heard.en = heard.nb = 0;
+  // Let tab A's write reach the server, hold its answer so tab B is typing when its announcement arrives.
+  let releaseAnswer = () => {};
+  const answerHeld = new Promise((resolve) => {
+    releaseAnswer = resolve;
+  });
+  await tabA.page.route("**/api/authoring/v1/entries/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const response = await route.fetch();
+    await answerHeld;
+    await route.fulfill({ response }).catch(() => {});
+  });
+  await tabA.page.locator('[data-path="items"]').getByRole("button", { name: "Add Item" }).click();
+  const addedCard = tabA.page.locator('[data-path="items"] .item-card').last();
+  const addedText = addedCard.locator('[data-path$=".text"] input');
+  await addedText.fill("Groceries");
+  await addedText.press("Tab");
+  await until("the extra item wasn't saved in English", async () => (await itemsOf("en")).length === 3);
+  const typed = tabB.page.locator('[data-path$=".text"] input').first();
+  await typed.fill("Typed while the announcement arrives");
+  const enRead = tabB.page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return request.method() === "GET" && url.pathname.endsWith(`/entries/${id}`) && url.searchParams.get("locale") === "en";
+  });
+  releaseAnswer();
+  await enRead;
+  if (heard.nb !== 0) fail(`the typing tab read its entry again before saving: ${heard.nb} reads`);
+  if ((await typed.inputValue()) !== "Typed while the announcement arrives") fail("the typing tab lost what was typed when the announcement arrived");
+  await typed.press("Tab");
+  await waitSaved(tabB.page);
+  await until("the typed text wasn't saved after the announcement", async () => ((await itemsOf("nb"))[0]?.fields.text) === "Typed while the announcement arrives");
+  await multi.close();
+  ok("another tab's carried write waited for the open edit to save, and the typed text stayed");
+
+  ok(`matched lists: add, move, remove with a question, publish one language, hint and marks; ${written.length} screenshots in ${out}`);
   return written;
 }
 

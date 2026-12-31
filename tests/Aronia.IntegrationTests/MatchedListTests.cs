@@ -272,7 +272,7 @@ public sealed class MatchedListTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Rule_4_a_language_the_changeset_takes_down_or_one_only_in_the_shared_drafts_is_skipped()
+    public async Task Rule_4_a_language_the_changeset_takes_down_is_skipped_and_a_write_from_shared_brings_shared_draft_languages()
     {
         await using var host = await Hosts.StartAsync();
         // Taken down: a published nb with an unpublish recorded in the changeset.
@@ -286,15 +286,16 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         Assert.Empty(written["otherLocales"]!.AsArray());
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(id), Guid.Parse(changeset)));
 
-        // Only in the shared drafts: never published, with an nb shared draft; a changeset skips it.
+        // Only in the shared drafts: never published, with an nb shared draft; a write from the shared draft brings it along.
         var draft = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
         (await AddLocaleAsync(host, draft, "nb", "en", new JsonObject { ["title"] = "Skjema" })).Expect(HttpStatusCode.Created);
         var draftChangeset = await Cs.CreateAsync(host, "Draft");
         var draftWritten = (await PatchAsync(host, draft, "en", new JsonObject { ["summary"] = "Only en" }, draftChangeset,
             ops: new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }))).Expect(HttpStatusCode.OK).Json;
-        Assert.Empty(draftWritten["otherLocales"]!.AsArray());
+        Assert.Contains(draftWritten["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
         Assert.Equal(["a"], Keys(await EntryAsync(host, draft, "nb")));
-        Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(draft), Guid.Parse(draftChangeset)));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, draft, "nb", draftChangeset)));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = 'nb'", Guid.Parse(draft), Guid.Parse(draftChangeset)));
     }
 
     [Fact]
@@ -475,6 +476,42 @@ public sealed class MatchedListTests(ITestOutputHelper output)
             Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en")));
             Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb")));
         }
+    }
+
+    [Fact]
+    public async Task Rule_7_sys_rights_says_whether_a_limited_grant_may_change_matched_items()
+    {
+        const string Limited = "limited@example.com";
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?>
+            {
+                [$"Aronia:Access:Grants:{Limited}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{Limited}:Locales:0"] = "en",
+            });
+        var id = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
+        using var limited = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Limited, "Limited", ["content:read", "content:write"], Ct));
+
+        // One language, the one the grant covers: changing items reaches no other language.
+        var one = (await limited.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.True((bool)one["matchedItems"]!);
+        (await limited.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["inputs[k:a].label"] = "A en, edited" },
+        })).Expect(HttpStatusCode.OK);
+
+        // A second language the grant doesn't cover: changing items would reach it, so it may not.
+        (await AddLocaleAsync(host, id, "nb", fields: new JsonObject { ["title"] = "Skjema" })).Expect(HttpStatusCode.Created);
+        var two = (await limited.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.False((bool)two["matchedItems"]!);
+        Assert.Contains("content.write", JsonAssert.Strings(two["variant"]));
+        Assert.Empty(JsonAssert.Strings(two["invariant"]));
+        (await limited.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }),
+        })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
     }
 
     [Fact]
@@ -1627,7 +1664,9 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         var changeset = await Cs.CreateAsync(host, "Clear extra");
         (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].extra"] = null }, changeset)).Expect(HttpStatusCode.OK);
         (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
-        Assert.False(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
+        // Publishing the removal carries it to nb's shared draft too, and nb's text is checkpointed first (rule 13).
+        Assert.True(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
+        Assert.Null(Fields(InputAt(await EntryAsync(host, id, "nb"), "a"))["extra"]);
 
         var body = new JsonObject
         {
@@ -1636,7 +1675,6 @@ public sealed class MatchedListTests(ITestOutputHelper output)
         };
         var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
         Assert.Contains(dry["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");
-        Assert.False(await CheckpointHoldsAsync(host, id, "nb", "Note nb"));
 
         var written = (await host.Authoring.PatchJson($"entries/{id}", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
         Assert.Contains(written["otherLocales"]!.AsArray(), o => (string?)o!["locale"] == "nb");

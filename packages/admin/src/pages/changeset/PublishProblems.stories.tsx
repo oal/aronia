@@ -59,7 +59,21 @@ const loop = new AroniaError({
   },
 });
 
-const errors = { loop, invalid, route: routeTaken, reserved };
+const incomplete = new AroniaError({
+  title: "The entry can't be published",
+  status: 422,
+  code: "validation",
+  reason: "requiredMissing",
+  detail: "Label is required to publish in 'nb'.",
+  hint: "Set the fields listed in 'errors' on the draft, then publish again.",
+  fix: {
+    operation: "changesets.removeEntry",
+    input: { changeset: changesets.newsletter, entry: ids.gardenTalk, parts: ["nb"] },
+  },
+  errors: [{ pointer: "/fields/inputs/0/fields/label", code: "requiredMissing", message: "Label is required to publish in 'nb'.", entry: ids.gardenTalk, locale: "nb" }],
+});
+
+const errors = { loop, invalid, route: routeTaken, reserved, incomplete };
 
 function Problems({ which }: { which: keyof typeof errors }) {
   return (
@@ -94,3 +108,6 @@ export const LoopOfPages: Story = { args: { which: "loop" } };
 
 /** An address the CMS has on the host name it shares with the site, in the page's own words. */
 export const ReservedAddress: Story = { args: { which: "reserved" } };
+
+/** An incomplete language stops a matched list's request: the core's fix offers to take that language out. */
+export const IncompleteLanguage: Story = { args: { which: "incomplete" } };

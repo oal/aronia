@@ -156,6 +156,12 @@ public sealed record DraftRow(
     public JsonObject? FieldRevisions { get; init; }
 
     /// <summary>
+    /// True while the draft exists only because a matched-list write carried changes into it. Publishing its language
+    /// then needs that language to be live; a write of its own clears it.
+    /// </summary>
+    public bool CarriedOnly { get; init; }
+
+    /// <summary>
     /// The state of the entry's other parts this draft stood beside, by locale: the revision of a part's draft in this layer, or the
     /// id of the version last published of it; null for a part with neither. A variant names the invariant part, which names every variant.
     /// Null when it isn't known. Read only: <see cref="IContentStore.RecordBesideAsync"/> writes it.

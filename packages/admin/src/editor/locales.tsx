@@ -2,16 +2,18 @@
 // status of each variant the entry has in the form's layer; a missing one offers Add locale (entries.addLocale, empty
 // or copied from another locale's values), after which the form opens in it. Which locales a site has, and whether a
 // variant may be added, are the host's answers; this only shows them.
-import { useQuery } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Button as AriaButton, Dialog, Heading, Label, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Radio, RadioGroup, Separator, Text, Header } from "react-aria-components";
 import { useApp, useSite } from "../app.js";
 import { useLayerFor } from "../components/WorkingIn.js";
 import { Icon } from "../components/icons.js";
 import { ProblemNotice } from "../components/Problem.js";
-import { Button, EntryStatusBadge } from "../components/ui.js";
+import { Badge, Button, EntryStatusBadge } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import { isObject, type JsonObject } from "../model/diff.js";
+import { EMPTY_OTHER_VALUES } from "../model/matched.js";
 import type { EditorSession, EditorTarget, Sys } from "./session.js";
 
 export interface LocaleStatus {
@@ -22,6 +24,14 @@ export interface LocaleStatus {
   ends?: string | null;
   /** Why it is still on the site after its end time, where that is known. */
   failed?: Sys["publishUntilFailed"];
+}
+
+/** The languages the entry has besides the one open, what they hold, and each locale's status for the switcher. */
+export interface LocaleState {
+  statuses: LocaleStatus[];
+  values: ReadonlyMap<string, JsonObject>;
+  /** The existing languages other than the open one, in the site's order. */
+  others: readonly string[];
 }
 
 /** The locales the entry's site has (the entry's own first when it has no site), in the site's order. */
@@ -35,41 +45,66 @@ export function useSiteLocales(sys: Sys): { locales: string[]; defaultLocale: st
   return { locales: all, defaultLocale: sites[0]?.defaultLocale ?? null };
 }
 
-/** Each variant's status in the form's layer (one read per locale, again after every write). */
-export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: readonly string[]): LocaleStatus[] {
+/**
+ * Each variant's status in the form's layer, and the full entries of the other languages in the site's order: one
+ * read per other language, shared by the statuses, the matched-list hints and the question before a removal. The
+ * session's write tells the page to read them again once, after it has the new revision.
+ */
+export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: readonly string[]): LocaleState {
   const { api } = useApp();
   const existing = sys.locales ?? [];
-  const statuses = useQuery({
-    queryKey: ["editor-statuses", target.entry, target.changeset, existing.join(","), sys.revision],
-    enabled: existing.length > 1,
-    queryFn: () =>
-      Promise.all(
-        existing.map((locale) =>
-          locale === target.locale
-            ? Promise.resolve<LocaleStatus>({ locale, status: sys.status })
-            : api
-                .call("entries.get", { entry: target.entry, locale, changeset: target.changeset })
-                .then((e): LocaleStatus => ({ locale, status: e.sys.status, ends: e.sys.publishUntilLocale ?? null, failed: e.sys.publishUntilFailed ?? null }))
-                .catch((): LocaleStatus => ({ locale, status: "unknown" })),
-        ),
-      ),
+  const localesKey = locales.join(",");
+  const existingKey = existing.join(",");
+  const others = useMemo(
+    () => locales.filter((locale) => locale !== target.locale && existing.includes(locale)),
+    [localesKey, existingKey, target.locale],
+  );
+  const reads = useQueries({
+    queries:
+      existing.length > 1
+        ? others.map((locale) => ({
+            queryKey: ["editor-locale", target.entry, locale, target.changeset],
+            queryFn: () => api.call("entries.get", { entry: target.entry, locale, changeset: target.changeset }),
+          }))
+        : [],
   });
-  return locales.map((locale) => {
+  const updated = reads.map((read) => read.dataUpdatedAt).join(",");
+  const values = useMemo((): ReadonlyMap<string, JsonObject> => {
+    if (others.length === 0) return EMPTY_OTHER_VALUES;
+    const out = new Map<string, JsonObject>();
+    others.forEach((locale, i) => {
+      const fields = reads[i]?.data?.fields;
+      if (isObject(fields)) out.set(locale, fields);
+    });
+    return out;
+    // The reads' values change with these languages and their update times.
+  }, [others.join(","), updated]); // eslint-disable-line react-hooks/exhaustive-deps
+  const statuses = locales.map((locale): LocaleStatus => {
     if (!existing.includes(locale)) return { locale, status: null };
     if (locale === target.locale) return { locale, status: sys.status };
-    return statuses.data?.find((s) => s.locale === locale) ?? { locale, status: "unknown" };
+    const at = others.indexOf(locale);
+    const read = at < 0 ? undefined : reads[at]?.data;
+    return {
+      locale,
+      status: read?.sys.status ?? "unknown",
+      ends: read?.sys.publishUntilLocale ?? null,
+      failed: read?.sys.publishUntilFailed ?? null,
+    };
   });
+  return { statuses, values, others };
 }
 
 export interface LocaleSwitcherProps {
   target: EditorTarget;
   statuses: readonly LocaleStatus[];
+  /** Languages whose texts the core's validation says are missing, and how many in each. */
+  missing?: ReadonlyMap<string, number>;
   canAdd: boolean;
   onAdd: (locale: string) => void;
 }
 
 /** The switcher's items, also in a phone's "…" menu: go to another variant, or add a missing one. */
-export function LocaleItems({ target, statuses, canAdd, onAdd }: LocaleSwitcherProps) {
+export function LocaleItems({ target, statuses, missing: missingTexts, canAdd, onAdd }: LocaleSwitcherProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const navigate = useNavigate();
@@ -85,13 +120,23 @@ export function LocaleItems({ target, statuses, canAdd, onAdd }: LocaleSwitcherP
         <Header className="menu-header">
           <span className="menu-header-name">{t("locales.languages")}</span>
         </Header>
-        {present.map((s) => (
-          <MenuItem key={s.locale} id={`go:${s.locale}`} onAction={() => go(s.locale)} className="menu-item" textValue={i18n.languageName(s.locale)}>
-            <Icon name={s.locale === current ? "check" : "globe"} />
-            <span className="menu-item-text">{i18n.languageName(s.locale)}</span>
-            {s.status && s.status !== "unknown" ? <EntryStatusBadge status={s.status} /> : null}
-          </MenuItem>
-        ))}
+        {present.map((s) => {
+          const lacks = missingTexts?.get(s.locale) ?? 0;
+          return (
+            <MenuItem key={s.locale} id={`go:${s.locale}`} onAction={() => go(s.locale)} className="menu-item" textValue={i18n.languageName(s.locale)}>
+              <Icon name={s.locale === current ? "check" : "globe"} />
+              <span className="menu-item-text">{i18n.languageName(s.locale)}</span>
+              <span className="locale-marks">
+                {s.status && s.status !== "unknown" ? <EntryStatusBadge status={s.status} /> : null}
+                {lacks > 0 ? (
+                  <Badge tone="warning" className="locale-missing" testId={`locale-missing-${s.locale}`}>
+                    {t("locales.missingTexts", { count: lacks })}
+                  </Badge>
+                ) : null}
+              </span>
+            </MenuItem>
+          );
+        })}
       </MenuSection>
       {missing.length > 0 ? (
         <>
@@ -125,11 +170,17 @@ export function LocaleSwitcher(props: LocaleSwitcherProps) {
   const i18n = useI18n();
   const { t } = i18n;
   const current = props.target.locale ?? "";
+  const lacks = props.missing?.get(current) ?? 0;
   return (
     <MenuTrigger>
-      <AriaButton className="locale-button" data-testid="locale-switcher" aria-label={t("locales.switcher", { language: i18n.languageName(current) })}>
+      <AriaButton className="locale-button" data-testid="locale-switcher" aria-label={lacks > 0 ? t("locales.switcherMissing", { language: i18n.languageName(current), count: lacks }) : t("locales.switcher", { language: i18n.languageName(current) })}>
         <Icon name="globe" />
         <span>{i18n.languageName(current)}</span>
+        {lacks > 0 ? (
+          <span className="locale-missing-mark" data-testid="locale-switcher-missing" aria-hidden="true">
+            <Icon name="alert" />
+          </span>
+        ) : null}
         <Icon name="chevronDown" className="locale-chevron" />
       </AriaButton>
       <Popover className="popover menu-popover" placement="bottom start" offset={6}>

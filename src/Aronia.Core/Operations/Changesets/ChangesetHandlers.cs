@@ -248,15 +248,45 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
         ChangesetRules.EnsureWritable(changeset);
         changeset = await ChangesetRules.ForWriteAsync(ctx, changeset, ct).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct, layer: changeset.Id).ConfigureAwait(false);
-        var parts = ChangesetViews.ResolveParts(ctx, loaded, op.Parts, p => p.Published is not null || p.SharedDraft is not null || p.Draft is not null);
+        var requested = ChangesetViews.ResolveParts(ctx, loaded, op.Parts, p => p.Published is not null || p.SharedDraft is not null || p.Draft is not null);
         var changes = await ctx.Content.GetChangesAsync(changeset.Id, ct).ConfigureAwait(false);
         // Move: from the shared draft, which is checkpointed (its work stays in the history) and then discarded.
         var move = op.Move == true;
         var from = move ? Forking.FromShared : op.From;
         var discard = move || op.DiscardShared == true;
 
-        CheckBaseRevision(op, parts);
+        string ForkSource(PartState part) => from ?? (part.Published is not null ? Forking.FromPublished : Forking.FromShared);
 
+        // Rule 1: when one language's shared draft enters, every language with a shared draft enters together,
+        // whatever 'parts' named. Their shared drafts are already alike, so nothing is aligned afterwards.
+        var parts = requested.ToList();
+        var asked = requested.Where(p => p.Draft is null && ForkSource(p) == Forking.FromShared && MatchedWrites.HasSharedDraft(p) && !p.IsInvariant)
+            .Select(p => p.Locale).ToList();
+        List<string> companions = [];
+        if (asked.Count > 0 && !ctx.MatchedCarryDisabled)
+        {
+            var present = parts.Select(p => p.Locale).ToHashSet(StringComparer.Ordinal);
+            companions = [.. MatchedWrites.ComingAlong(loaded, changes, asked).Where(l => !present.Contains(l))];
+            foreach (var locale in companions)
+            {
+                parts.Add(loaded.Variant(locale)!);
+            }
+        }
+
+        CheckBaseRevision(op, requested);
+
+        // The rights and edit leases of every language that enters are checked before anything is written.
+        if (loaded.Type.HasMatchedList && loaded.Type.HasVariants)
+        {
+            var forkedLocales = parts.Where(p => p.Draft is null && !p.IsInvariant).Select(p => p.Locale).ToList();
+            await MatchedWrites.RequireEnteringAsync(ctx, loaded, changeset.Id, forkedLocales, sharedLayer: discard, ct).ConfigureAwait(false);
+        }
+        if (companions.Count > 0)
+        {
+            MatchedWrites.WarnEntering(ctx, companions, asked);
+        }
+
+        var existing = loaded.Variants.Values.Where(p => p.Draft is not null).Select(p => p.Locale).Order(StringComparer.Ordinal).ToList();
         // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one layer,
         // and an entry's events are in the order of their revisions (IEventStore.IsRevisionOfAnotherLayerAsync).
         long? discarded = discard && parts.Any(p => p.Draft is null && p.SharedDraft is not null)
@@ -264,6 +294,7 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
             : null;
         long? revision = null;
         var forked = new List<string?>();
+        var entering = new List<string>();
         foreach (var part in parts)
         {
             Forking.EnsureNotTakenDown(part, changes);
@@ -272,10 +303,15 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                 continue;
             }
             revision ??= await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-            var state = Forking.Fork(ctx, part, from, revision.Value, out _);
+            var source = companions.Contains(part.Locale, StringComparer.Ordinal) ? Forking.FromShared : ForkSource(part);
+            var state = Forking.Fork(ctx, part, source, revision.Value, out _);
             await Forking.WriteForkAsync(ctx, state, ct).ConfigureAwait(false);
             loaded = loaded.WithPart(state);
             forked.Add(part.IsInvariant ? null : part.Locale);
+            if (!part.IsInvariant)
+            {
+                entering.Add(part.Locale);
+            }
 
             if (discard && part.SharedDraft is { } shared)
             {
@@ -286,6 +322,16 @@ internal sealed class AddChangesetEntryHandler : IOperationHandler<AddChangesetE
                 }
                 await DraftDiscards.DiscardSharedAsync(ctx, part, shared, discarded!.Value, ct).ConfigureAwait(false);
             }
+        }
+
+        if (entering.Count > 0)
+        {
+            // Rule 3: carry the drafts already in the changeset into the entering ones, then the entering ones'
+            // difference into the other drafts and live languages without one.
+            var alignedRevision = revision ?? await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+            loaded = (await MatchedWrites.ReconcileEnteringAsync(ctx, new ResolvedTarget(changeset), loaded, entering,
+                existing.Where(l => !entering.Contains(l, StringComparer.Ordinal)).ToList(), alignedRevision,
+                loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
         }
 
         if (forked.Count > 0)
@@ -589,13 +635,19 @@ internal sealed class ValidateChangesetHandler : IOperationHandler<ValidateChang
         var changeset = await ChangesetRules.GetAsync(ctx, op.Changeset, ct).ConfigureAwait(false);
         var hash = await ChangesetRules.ContentHashAsync(ctx, changeset.Id, ct).ConfigureAwait(false);
         var collected = new List<ChangesetProblem>();
+        List<EntryOutcome>? outcomes = null;
         try
         {
-            await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
+            outcomes = await ChangesetPublishing.ValidateNowAsync(ctx, changeset, lockEntries: false, ct, problems: collected).ConfigureAwait(false);
         }
         catch (ProblemException ex) when (!Fail.IsBusy(ex))
         {
             collected.Add(new ChangesetProblem(ex.Entry, ex.Problem));
+        }
+        if (outcomes is not null)
+        {
+            // Warnings only for this changeset's entries, never for another scheduled changeset checked alongside.
+            MatchedWrites.WarnSkipped(ctx, outcomes);
         }
         if (collected.Count == 0)
         {

@@ -23,7 +23,19 @@ internal sealed class ValidateEntryHandler : IOperationHandler<ValidateEntry, En
             entries.AddRange(with.Where(others.ContainsKey).Select(id => others[id]));
             found.AddRange(with.Where(id => !others.ContainsKey(id)).Select(id => new ChangesetProblem(id, EntryLoader.NoEntry(id).Problem)));
         }
-        List<EntryPlan> plans = [.. entries.Select(e => new EntryPlan(e) { Publish = [.. e.AllParts.Where(p => p.HasPending)] }).Where(p => p.Publish.Count > 0)];
+        var plans = new List<EntryPlan>();
+        foreach (var entry in entries)
+        {
+            var (parts, skipped) = MatchedWrites.SplitForPublish(entry, entry.AllParts.Where(p => p.HasPending), ctx.Now);
+            foreach (var part in skipped)
+            {
+                ctx.Warn(MatchedWrites.SkippedLanguageWarning(part));
+            }
+            if (parts.Count > 0)
+            {
+                plans.Add(new EntryPlan(entry) { Publish = parts, SkippedCarried = skipped });
+            }
+        }
         if (plans.Count == 0 && found.Count == 0)
         {
             return new EntryValidation(true, null);

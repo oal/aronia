@@ -7,6 +7,7 @@
 import type { AuthoringCallOptions, AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { isAroniaError } from "@aronia-cms/client";
 import { captureDryRun, confirmed, dryRunOutdated } from "../../confirmation.js";
+import type { MatchedWarning } from "../matchedWarnings.js";
 
 /** What happens to the changeset once every entry is in it. */
 export type Goal = { kind: "review"; comment: string } | { kind: "schedule"; at: string; despiteLapse: boolean } | { kind: "publish" };
@@ -33,7 +34,8 @@ export interface LeaseWarning {
 
 export type MoveOutcome =
   | { kind: "done" }
-  | { kind: "leased"; warnings: LeaseWarning[] }
+  | { kind: "leased"; warnings: LeaseWarning[]; notices?: readonly MatchedWarning[] }
+  | { kind: "noticed"; warnings: readonly MatchedWarning[] }
   /** Scheduled for later than the person's roles from an identity provider count: whether signing in again helps. */
   | { kind: "lapse"; lapse: Lapse };
 
@@ -123,10 +125,16 @@ export class SharedMove {
     const waiting = entries.filter((e) => !this.moved.has(e.entry));
     // Each move's dry run comes before the first move, so an entry saved since it was checked stops it with nothing moved.
     try {
-      const warnings = (await fewAtATime(waiting, (e) => this.#step("move", e.entry, () => this.#leases(changeset, e)))).flat();
+      const checked = await fewAtATime(waiting, (e) => this.#step("move", e.entry, () => this.#leases(changeset, e)));
+      const warnings = checked.flatMap((one) => one.leased);
+      const notices = checked.flatMap((one) => one.notices);
       if (!moveAnyway && warnings.length > 0) {
         this.#stoppedEmpty = this.moved.size === 0;
-        return { kind: "leased", warnings };
+        return { kind: "leased", warnings, notices };
+      }
+      if (!moveAnyway && notices.length > 0) {
+        this.#stoppedEmpty = this.moved.size === 0;
+        return { kind: "noticed", warnings: notices };
       }
     } catch (error) {
       this.#stoppedEmpty = this.moved.size === 0 && savedSince(error);
@@ -212,9 +220,13 @@ export class SharedMove {
     return this.changeset.id;
   }
 
-  async #leases(changeset: string, { entry, revision }: EntryToMove): Promise<LeaseWarning[]> {
+  async #leases(changeset: string, { entry, revision }: EntryToMove): Promise<{ leased: LeaseWarning[]; notices: MatchedWarning[] }> {
     const { result } = await captureDryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
-    return (result.warnings ?? []).filter((w) => w.code === "leasedBy").map(() => ({ entry }));
+    const warnings = result.warnings ?? [];
+    return {
+      leased: warnings.filter((w) => w.code === "leasedBy").map(() => ({ entry })),
+      notices: warnings.filter((w) => w.code === "languagesEntered" || w.code === "textsLost").map((w) => ({ code: w.code, path: w.path, message: w.message, locales: w.locales })),
+    };
   }
 
   // Its own dry run, right before: the entry moved before this one changed the changeset that a token names.

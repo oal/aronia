@@ -1037,6 +1037,8 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> ApplyPageAsync(OperationContext ctx, string key, string direction, string? pullSource, SyncSourceRow? row, SyncChanges page,
         SyncApplyOptions options, CancellationToken ct, IReadOnlyList<(Guid Entry, SyncBaseRow Base)>? settled = null)
     {
+        // Rule 16: sync writes every language as the source has it, and doesn't carry.
+        ctx.MatchedCarryDisabled = true;
         var sourceLabel = pullSource ?? page.Environment.Name;
         if (row?.SourceId is { } known && page.Environment.Id is { } now && known != now && !options.Reset)
         {
@@ -2033,8 +2035,10 @@ internal static class SyncApplier
     public static async ValueTask<SyncResult> FinishAsync(OperationContext ctx, SyncSourceRow row, bool publish, CancellationToken ct)
     {
         // Sync carries the source's end times even after they have passed here, so its own validation and publish allow them.
+        // It writes every language as the source has it, and matched-list carry stays off when it publishes too.
         var allowedPast = ctx.AllowsPastPublishUntil;
         ctx.AllowsPastPublishUntil = true;
+        ctx.MatchedCarryDisabled = true;
         try
         {
             return await FinishCoreAsync(ctx, row, publish, ct).ConfigureAwait(false);

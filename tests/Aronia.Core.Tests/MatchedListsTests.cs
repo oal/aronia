@@ -40,6 +40,7 @@ public sealed class MatchedListsTests
                 { "key": "detail", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "choice" },
                 { "key": "extra", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["extra"] },
                 { "key": "fixed", "kind": "objects", "format": null, "required": false, "nullable": false, "localized": false, "matchedInvariant": true, "default": [], "constraints": {}, "builtIn": false, "object": "choice" },
+                { "key": "fixedOptions", "kind": "components", "format": null, "required": false, "nullable": false, "localized": false, "matchedInvariant": true, "default": [], "constraints": {}, "builtIn": false, "components": ["option"] },
                 { "key": "tree", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["treeNode"] },
                 { "key": "shared", "kind": "component", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "components": ["hero"] },
                 { "key": "bag", "kind": "object", "format": null, "required": false, "nullable": true, "localized": false, "default": null, "constraints": {}, "builtIn": false, "object": "bag" }
@@ -125,7 +126,8 @@ public sealed class MatchedListsTests
     };
 
     private static JsonObject FieldSet(string key, string type, string? label, string? name, JsonArray? options = null, JsonArray? choices = null,
-        JsonObject? extra = null, JsonArray? @fixed = null, JsonObject? tree = null, JsonObject? detail = null, JsonObject? shared = null) => new()
+        JsonObject? extra = null, JsonArray? @fixed = null, JsonObject? tree = null, JsonObject? detail = null, JsonObject? shared = null,
+        JsonArray? fixedOptions = null) => new()
     {
         ["key"] = key,
         ["type"] = type,
@@ -138,6 +140,7 @@ public sealed class MatchedListsTests
             ["detail"] = detail,
             ["extra"] = extra,
             ["fixed"] = @fixed ?? new JsonArray(),
+            ["fixedOptions"] = fixedOptions ?? new JsonArray(),
             ["tree"] = tree,
             ["shared"] = shared,
             ["bag"] = null,
@@ -955,5 +958,39 @@ public sealed class MatchedListsTests
         Assert.Equal("m", (string?)Assert.Single(restoredC["fields"]!["options"]!.AsArray())!["key"]);
         var p2 = Nested(Item(result, "a")!, "options")![1]!.AsObject();
         Assert.Null(p2["fields"]!["child"]);
+    }
+
+    [Fact]
+    public void A_child_moved_out_of_an_option_into_a_matched_list_and_into_an_invariant_list_keeps_its_text()
+    {
+        var before = List(FieldSet("a", "input", "A en", "n",
+            options: List(Option("k1", "v1", "K1", Option("k2", "v2", "K2 en")))));
+        var after = List(FieldSet("a", "input", "A en", "n",
+            options: List(Option("k2", "v2", "K2 en")),
+            fixedOptions: List(Option("k1", "v1", "K1"))));
+        var other = List(FieldSet("a", "input", "A nb", "n",
+            options: List(Option("k1", "v1", "K1", Option("k2", "v2", "K2 nb")))));
+
+        Assert.False(MatchedLists.FindLostTexts(Schema, Inputs, MatchedContext.Entry, before, after));
+        var result = Carry(before, after, other);
+        Assert.False(result.OtherLostTexts);
+        var kept = Item(result.List, "a")!;
+        Assert.Equal("K2 nb", (string?)Nested(kept, "options")![0]!["fields"]!["text"]);
+    }
+
+    [Fact]
+    public void Moving_an_object_into_an_invariant_list_loses_an_unknown_field()
+    {
+        var beforeChoice = Choice("c1", "cv1", "C en");
+        var before = List(FieldSet("a", "input", "A en", "n", choices: List(beforeChoice)));
+        var after = List(FieldSet("a", "input", "A en", "n", @fixed: List(Choice("c1", "cv1", "C en"))));
+        var otherChoice = Choice("c1", "cv1", "C en");
+        otherChoice["fields"]!["obsolete"] = "stored value";
+        var other = List(FieldSet("a", "input", "A nb", "n", choices: List(otherChoice)));
+
+        Assert.False(MatchedLists.FindLostTexts(Schema, Inputs, MatchedContext.Entry, before, after));
+        Assert.True(MatchedLists.FindLostTexts(Schema, Inputs, MatchedContext.Entry, other, after));
+        var result = Carry(before, after, other);
+        Assert.True(result.OtherLostTexts);
     }
 }

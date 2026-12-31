@@ -147,7 +147,8 @@ function focusField(root: HTMLElement, caret?: CaretPlace): (() => void) | undef
 }
 
 export function FieldSurface({ open, type, target, channel, why, notice = null, control, onWiden, onFields, onClose, onDone, problem }: FieldSurfaceProps) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const form = useForm();
   const { session } = form;
   const { path } = open;
@@ -295,6 +296,7 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
 
   if (placed === null) return null;
   const titleId = "field-surface-title";
+  const undoWords = session.undoLostIn.length > 0 ? t("matched.undoLostTexts", { languages: i18n.list(session.undoLostIn.map((locale) => i18n.languageName(locale))) }) : null;
   const parts: SurfaceParts = {
     root,
     titleId,
@@ -305,6 +307,11 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
       <UnfinishedContext.Provider value={addUnfinished}>
         {problem === null ? null : <ProblemNotice error={problem} />}
         {notice}
+        {undoWords ? (
+          <p className="field-hint matched-undo-texts" role="status" data-testid="matched-undo-texts">
+            {undoWords}
+          </p>
+        ) : null}
         <Rows
           key={undone}
           ctx={ctx}

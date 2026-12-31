@@ -36,18 +36,27 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
         }
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct).ConfigureAwait(false);
 
-        var parts = ChooseParts(op, ctx, loaded);
+        var parts = ChooseParts(op, ctx, loaded, out var skipped);
         var untilChanges = UntilChanges(until, op, loaded);
         if (parts.Count == 0 && untilChanges.Count == 0)
         {
             // Nothing to publish still answers only within the actor's grant limits (the pipeline checks the rest).
             await EntryLimits.RequireAsync(ctx, loaded, Asked(op, loaded), ct).ConfigureAwait(false);
-            return await NothingAsync(op, ctx, loaded, ct).ConfigureAwait(false);
+            var nothing = await NothingAsync(op, ctx, loaded, ct).ConfigureAwait(false);
+            return skipped.Count == 0 ? nothing : nothing with
+            {
+                Warnings = [.. nothing.Warnings, .. skipped.Select(MatchedWrites.SkippedLanguageWarning)],
+            };
         }
 
         // One pipeline for every change to published state: the after-state is computed first and validated as a whole
         // (with every scheduled changeset it could break), then written.
-        var publication = (await Publisher.RunAsync(ctx, [new EntryPlan(loaded) { Publish = parts, PublishUntilChanges = untilChanges }], ct).ConfigureAwait(false))[0];
+        var publication = (await Publisher.RunAsync(ctx, [new EntryPlan(loaded)
+        {
+            Publish = parts,
+            PublishUntilChanges = untilChanges,
+            SkippedCarried = skipped,
+        }], ct).ConfigureAwait(false))[0];
         return await PublishedAsync(op, ctx, publication, ct).ConfigureAwait(false);
     }
 
@@ -63,6 +72,7 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
         var problems = new List<ChangesetProblem>();
         var plans = new List<EntryPlan>();
         var nothing = new List<(LoadedEntry, IReadOnlyList<string?>)>();
+        var skippedWarnings = new List<WriteWarning>();
         foreach (var id in ids)
         {
             if (!loaded.TryGetValue(id, out var entry))
@@ -71,12 +81,22 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
                 continue;
             }
             var own = id == op.Entry.Id;
-            List<PartState> parts = own ? ChooseParts(op, ctx, entry) : [.. entry.AllParts.Where(p => p.HasPending)];
+            List<PartState> parts;
+            List<PartState> skippedParts;
+            if (own)
+            {
+                parts = ChooseParts(op, ctx, entry, out skippedParts);
+            }
+            else
+            {
+                (parts, skippedParts) = MatchedWrites.SplitForPublish(entry, entry.AllParts.Where(p => p.HasPending), ctx.Now);
+            }
+            skippedWarnings.AddRange(skippedParts.Select(MatchedWrites.SkippedLanguageWarning));
             // The end time is the entry's alone, as its languages are.
             var untilChanges = own ? UntilChanges(until, op, entry) : [];
             if (parts.Count > 0 || untilChanges.Count > 0)
             {
-                plans.Add(new EntryPlan(entry) { Publish = parts, PublishUntilChanges = untilChanges });
+                plans.Add(new EntryPlan(entry) { Publish = parts, PublishUntilChanges = untilChanges, SkippedCarried = skippedParts });
             }
             else
             {
@@ -100,6 +120,7 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
                 ? new PublishedWith(id, p.After.Entry.Type, InfoOf(ctx, p), p.Changes, false)
                 : new PublishedWith(id, loaded[id].Entry.Type, null, [], true))],
             Unchanged = published.Count == 0,
+            Warnings = [.. result.Warnings, .. skippedWarnings],
         };
     }
 
@@ -182,12 +203,12 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     /// The parts to publish: the invariant part (unless excluded) and the chosen variants (by default every variant with
     /// unpublished changes), each only when it has something to publish.
     /// </summary>
-    private static List<PartState> ChooseParts(PublishEntry op, OperationContext ctx, LoadedEntry loaded)
+    private static List<PartState> ChooseParts(PublishEntry op, OperationContext ctx, LoadedEntry loaded, out List<PartState> skipped)
     {
-        var parts = new List<PartState>();
+        var pending = new List<PartState>();
         if (op.Invariant != false && loaded.Invariant.HasPending)
         {
-            parts.Add(loaded.Invariant);
+            pending.Add(loaded.Invariant);
         }
         if (!loaded.Type.HasVariants)
         {
@@ -195,7 +216,8 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             {
                 EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, locale);
             }
-            return parts;
+            skipped = [];
+            return pending;
         }
 
         var locales = op.Locales ?? [.. loaded.Variants.Values.Where(v => v.HasPending).Select(v => v.Locale)];
@@ -207,9 +229,11 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
                     "Add it with entries.addLocale (or write to it with entries.update), then publish.");
             if (variant.HasPending)
             {
-                parts.Add(variant);
+                pending.Add(variant);
             }
         }
+        var (parts, skippedParts) = MatchedWrites.SplitForPublish(loaded, pending, ctx.Now);
+        skipped = skippedParts;
         return parts;
     }
 
