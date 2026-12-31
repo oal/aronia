@@ -484,6 +484,7 @@ const ADDED = [
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/sites$/, is: same(['main']), why: 'the sites a changeset changes' },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/mayRename$/, is: same(null), why: 'whether someone limited to some sites may rename the changeset: not asked for anyone else' },
   { url: /^\/entries\//, path: /^\/body\/sys\/address$/, is: (v, sys) => (sys.url === null ? v === null || v === '/fresh' : v === sys.url), why: "the entry's path in the layer read: the published one, or that of the page only the open changeset has" },
+  { path: /\/fields\/(.+\/)?decorative$/, is: same(false), why: "whether an entry's picture is decorative: not marked" },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/wantedPublishAt$/, is: same(null), why: 'the time asked for in a review: none' },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/review\/approvers$/, is: same({ names: [], count: 0, you: true }), why: 'who may approve: only the reader' },
   { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/(entries\/\d+\/)?since$/, is: same(null), why: 'what changed since a review: none was given' },
