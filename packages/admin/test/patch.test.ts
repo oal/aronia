@@ -461,6 +461,28 @@ describe("Undo in a field open over changes from before (#1089)", () => {
     expect(buffer.takesBack(["sections"], was, before)).toBe(false);
   });
 
+  it("offers to take back a change on its way, and not again after Undo took it back (#1120)", () => {
+    const buffer = new EditBuffer({ heading: "A" }, 5, keys, shape);
+    buffer.set("heading", "A");
+    buffer.take();
+    const was = { heading: "A" };
+    expect(buffer.takesBack(["heading"], was, new Set())).toBe(true);
+    buffer.undo(["heading"], was, new Set(), () => []);
+    expect(buffer.takesBack(["heading"], was, new Set())).toBe(false);
+    buffer.set("heading", "B");
+    expect(buffer.takesBack(["heading"], was, new Set())).toBe(true);
+  });
+
+  it("asks nothing about a taken-back write when the draft holds a colleague's newer value (#1120)", () => {
+    const buffer = new EditBuffer({ heading: "A" }, 5, keys, shape);
+    buffer.set("heading", "A");
+    buffer.take();
+    buffer.undo(["heading"], { heading: "A" }, new Set(), () => []);
+    expect(buffer.conflicted({ heading: "K1" }, 7)).toEqual([]);
+    expect(buffer.local()["heading"]).toBe("K1");
+    expect(buffer.unsaved).toBe(false);
+  });
+
   it("leaves the undo record of an in-flight batch alone when Undo has nothing at its path", () => {
     const start = { heading: "Hello", sections };
     const buffer = new EditBuffer(start, 4, keys, shape);

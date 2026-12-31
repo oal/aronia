@@ -457,7 +457,7 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
   // decision is made on an answer from now, never on one kept from before.
   const check = useQuery({
     queryKey: ["changeset", unchecked, "get"],
-    queryFn: () => api.call("changesets.get", { changeset: unchecked! }),
+    queryFn: ({ signal }) => api.call("changesets.get", { changeset: unchecked! }, { signal }),
     enabled: checking,
     staleTime: 0,
   });
