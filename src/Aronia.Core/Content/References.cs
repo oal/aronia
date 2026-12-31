@@ -36,7 +36,7 @@ public static class ReferenceResolver
     /// for what its target in another site is, is refused as one to an entry that doesn't exist when they don't.
     /// </param>
     internal static async ValueTask ResolveAsync(IContentStore store, IReadOnlyList<PendingReference> pending, ContentSchema schema, IReadOnlyDictionary<Guid, EntryHead>? known, CancellationToken ct,
-        Guid? layer = null, string? siteId = null, Func<string?, bool>? reads = null)
+        Guid? layer = null, string? siteId = null, Func<string?, bool>? reads = null, bool keepsDeleted = false)
     {
         if (pending.Count == 0)
         {
@@ -63,7 +63,7 @@ public static class ReferenceResolver
         }
         foreach (var reference in pending)
         {
-            Check(reference, heads, schema, layer, siteId, reads);
+            Check(reference, heads, schema, layer, siteId, reads, keepsDeleted);
         }
     }
 
@@ -71,7 +71,8 @@ public static class ReferenceResolver
     /// Checks one pending reference against <paramref name="heads"/> and fills in the target's type; the rule
     /// <see cref="ResolveAsync"/> applies to each, on its own so a check can collect every problem.
     /// </summary>
-    internal static void Check(PendingReference reference, IReadOnlyDictionary<Guid, EntryHead> heads, ContentSchema schema, Guid? layer, string? siteId, Func<string?, bool>? reads = null)
+    internal static void Check(PendingReference reference, IReadOnlyDictionary<Guid, EntryHead> heads, ContentSchema schema, Guid? layer, string? siteId, Func<string?, bool>? reads = null,
+        bool keepsDeleted = false)
     {
         var id = Guid.Parse((string)reference.Node["id"]!);
         ProblemException Missing() => Invalid(reference, $"points to '{id}', which doesn't exist", "Point it to an existing entry, or restore the target first.");
@@ -85,7 +86,7 @@ public static class ReferenceResolver
         {
             throw unseen ? Missing() : Invalid(reference, $"points to '{id}', which exists only in another changeset", "Publish that changeset first, or create the entry in this one.");
         }
-        if (head.Lifecycle != "active")
+        if (head.Lifecycle != "active" && !keepsDeleted)
         {
             throw unseen ? Missing() : Invalid(reference, $"points to '{id}', which is deleted", "Point it to an existing entry, or restore the target first.");
         }

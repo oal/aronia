@@ -144,6 +144,12 @@ public sealed class OperationContext
     /// </summary>
     internal bool DepthCheckedByPublish { get; set; }
 
+    /// <summary>
+    /// Environment sync keeps a reference to an entry deleted here as the source has it. Only sync sets it, no input can, and
+    /// publishing judges required references; it ends with the page's steps.
+    /// </summary>
+    internal bool KeepsDeletedReferences { get; set; }
+
     /// <summary>Whether a publish may carry a time already past (sync's carried time, which the worker takes down next).</summary>
     internal bool AllowsPastPublishUntil { get; set; }
 
