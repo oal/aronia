@@ -228,6 +228,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   visibilityLeftOut: "reason.visibilityLeftOut",
   treeCycle: "reason.treeCycle",
   schemaPending: "reason.schemaPending",
+  targetLanguageMissing: "reason.targetLanguageMissing",
 };
 
 /**
@@ -243,6 +244,7 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   visibilityLeftOut: { message: "reason.visibilityLeftOut.text", hint: "reason.visibilityLeftOut.hint" },
   draftedChildren: { message: "reason.draftedChildren.text", hint: "reason.draftedChildren.hint" },
   schemaPending: { message: "reason.schemaPending.text", hint: "reason.schemaPending.hint" },
+  targetLanguageMissing: { message: "reason.targetLanguageMissing.text", hint: "reason.targetLanguageMissing.hint" },
 };
 
 /** An upload that got no answer, which XMLHttpRequest says nothing more about. */

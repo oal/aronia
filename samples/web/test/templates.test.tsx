@@ -1,9 +1,10 @@
 import type { ResolvedEntry, Site } from "@aronia-cms/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Article, DocPage, LandingPage, Schema } from "../src/aronia.gen";
+import type { Article, DocPage, FormEntry, LandingPage, Schema } from "../src/aronia.gen";
 import { headOf } from "../src/seo";
 import { templates } from "../src/templates";
+import { ContactFormContext } from "../src/templates/LandingPage";
 import { LatestArticles } from "../src/templates/NewsPage";
 import type { LatestArticle } from "../src/server/articles";
 import { formatDate } from "../src/templates/ArticlePage";
@@ -265,6 +266,52 @@ describe("the template registry", () => {
     const html = renderToStaticMarkup(<PageTemplate<Schema> templates={templates} page={draft} />);
     expect(html).toContain('<div class="front">');
     expect(pageHead<Schema>(templates, draft)).toBeTruthy();
+  });
+
+  it("draws the contact page's form, and nothing for a form that isn't live", () => {
+    const contact: ResolvedEntry<LandingPage> = {
+      ...front,
+      route: { site: "main", locale: "en", path: "/contact" },
+      breadcrumbs: [{ id: "home", type: "landingPage", sys: { title: "Halvard Outdoor", url: "/" } }],
+      entry: {
+        ...front.entry,
+        sys: { ...front.entry.sys, url: "/contact", title: "Contact us" },
+        fields: { ...front.entry.fields, slug: "contact", heading: "Contact us", form: { id: "0195f3a2-0000-7000-8000-000000000050", type: "form", sys: { title: "Contact us", url: null, locale: null } } },
+      },
+    };
+    const form = {
+      id: "0195f3a2-0000-7000-8000-000000000050",
+      type: "form",
+      locale: "en",
+      sys: { ...article.sys, title: "Contact us", url: null },
+      fields: {
+        title: "Contact us",
+        submitText: "Send",
+        successMessage: "Thank you for your message.",
+        successPage: null,
+        retentionDays: null,
+        inputs: [
+          { key: "name", type: "formShortTextInput", sys: { ref: null }, fields: { label: "Your name", helpText: null, required: true, name: "name", minLength: null, maxLength: null } },
+        ],
+      },
+    } as unknown as FormEntry;
+    const live = renderToStaticMarkup(
+      <ContactFormContext.Provider value={{ form, state: null, instance: "0" }}>
+        <PageTemplate<Schema> templates={templates} page={contact} />
+      </ContactFormContext.Provider>,
+    );
+    expect(live).toContain('<section class="contact" aria-labelledby="contact-form-heading">');
+    expect(live).toContain("<h2 id=\"contact-form-heading\">Write to us</h2>");
+    expect(live).toContain("aronia-form-form");
+    expect(live).toContain('name="answers[name]"');
+    expect(live).toContain("Your name");
+    const stub = renderToStaticMarkup(
+      <ContactFormContext.Provider value={{ form: null, state: null, instance: "0" }}>
+        <PageTemplate<Schema> templates={templates} page={contact} />
+      </ContactFormContext.Provider>,
+    );
+    expect(stub).not.toContain("aronia-form-form");
+    expect(stub).toContain("<h1>Contact us</h1>");
   });
 
   it("formats dates without shifting them across time zones", () => {

@@ -676,7 +676,7 @@ public sealed class MatchedListPublishingTests
         var nb = await EntryAsync(host, id, "nb", changeset);
         Assert.Equal(["c", "a"], Keys(en));
         Assert.Equal(["c", "a"], Keys(nb));
-        Assert.Equal("A en", (string?)FieldsOf(InputAt(en, "a"))["label"]);
+        Assert.Equal("Campaign en", (string?)FieldsOf(InputAt(en, "a"))["label"]);
         Assert.Equal("C en", (string?)FieldsOf(InputAt(en, "c"))["label"]);
         Assert.Equal("A nb", (string?)FieldsOf(InputAt(nb, "a"))["label"]);
         Assert.Equal("C nb", (string?)FieldsOf(InputAt(nb, "c"))["label"]);
@@ -704,7 +704,7 @@ public sealed class MatchedListPublishingTests
         {
             var entry = await EntryAsync(host, id, locale, changeset);
             Assert.Equal(["c", "a"], Keys(entry));
-            Assert.Equal(locale == "en" ? "A en" : "A nb", (string?)FieldsOf(InputAt(entry, "a"))["label"]);
+            Assert.Equal(locale == "en" ? "Campaign en" : "Campaign nb", (string?)FieldsOf(InputAt(entry, "a"))["label"]);
             Assert.Equal(locale == "en" ? "C en" : "C nb", (string?)FieldsOf(InputAt(entry, "c"))["label"]);
         }
 

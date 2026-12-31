@@ -44,9 +44,12 @@ type Named = { visitor?: Visitor | null };
 /** What each export gives an app to read with: a function that uses its client, or null for one that hands out none. */
 const handsOut: Record<string, ((named: Named, use: (client: AroniaClient<Schema>) => Promise<unknown>) => Promise<unknown>) | null> = {
   aroniaHandler: null,
+  bypassesPageCacheForForm: null,
   cacheAtMost: null,
   clientForRequest: async (named, use) => use(await server.clientForRequest(bare, new Request("https://www.example.com/sitemap.xml"), named)),
   createTagCache: null,
+  currentFormPost: null,
+  formStateOf: null,
   // It reads the page itself.
   loadPage: (named) => server.loadPage(bare, "/", { ...options, ...named }),
   pathInput: null,
@@ -54,7 +57,7 @@ const handsOut: Record<string, ((named: Named, use: (client: AroniaClient<Schema
   withRequest: (named, use) => server.withRequest(bare, use, { ...options, ...named }),
   // What a page renders with.
   ...Object.fromEntries(
-    ["AroniaPreview", "AroniaStatistics", "ComponentItem", "ComponentList", "FieldHint", "Image", "PageProvider", "PageTemplate", "PreviewProvider", "RichText", "defineTemplates", "pageHead", "seoHead", "stegaClean", "stegaDecode", "stegaEncode", "stegaSplit", "useEditable", "usePage", "usePreview"]
+    ["AroniaPreview", "AroniaStatistics", "ComponentItem", "ComponentList", "FieldHint", "Form", "Image", "PageProvider", "PageTemplate", "PreviewProvider", "RichText", "defineTemplates", "pageHead", "seoHead", "stegaClean", "stegaDecode", "stegaEncode", "stegaSplit", "useEditable", "usePage", "usePreview"]
       .map((name) => [name, null]),
   ),
 };

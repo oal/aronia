@@ -6,7 +6,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
-import { Button } from "../../components/ui.js";
+import { Button, Notice } from "../../components/ui.js";
 import { CreateStep, type CreateScope, type FixedParent, type SuggestedParent } from "../../editor/CreateEntry.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type TypeDef } from "../../model/form.js";
@@ -40,18 +40,32 @@ export function NewEntryDialog({
   /** Where the dialog was opened from: a type list or the command palette. */
   from?: "typeList" | "palette" | undefined;
 }) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const navigate = useNavigate();
   const client = useQueryClient();
   const [chosen, setChosen] = useState<string | null>(types.length === 1 ? (types[0]?.key ?? null) : null);
   const [choice, setChoice] = useState<string>(types[0]?.key ?? "");
+  const [missing, setMissing] = useState<{ id: string; locale: string | null; changeset: string | null; languages: readonly string[] } | null>(null);
   useEffect(() => {
     if (!isOpen) return;
     setChosen(types.length === 1 ? (types[0]?.key ?? null) : null);
     setChoice(types[0]?.key ?? "");
+    setMissing(null);
     // Each opening starts again from the type.
   }, [isOpen]);
   const type = chosen ? scope.model.types.get(chosen) : undefined;
+  const openCreated = (id: string, locale: string | null, changeset: string | null) => {
+    onClose();
+    // The tree and the lists show it.
+    void client.invalidateQueries({ queryKey: ["content"] });
+    onCreated?.(id);
+    void navigate({
+      to: "/entries/$id",
+      params: { id },
+      search: { ...(type?.localized && locale ? { locale } : {}), ...(changeset ? { changeset } : {}) },
+    });
+  };
   return (
     <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={(open) => (open ? undefined : onClose())} isDismissable>
       <Modal className="modal modal-wide">
@@ -66,6 +80,17 @@ export function NewEntryDialog({
                 <Button onPress={onClose}>{t("common.cancel")}</Button>
               </div>
             </>
+          ) : missing !== null ? (
+            <>
+              <Notice tone="warning" role="alert" testId="create-missing-languages">
+                <p>{t("picker.create.missingLanguages", { languages: i18n.list(missing.languages.map((l) => i18n.languageName(l, true))) })}</p>
+              </Notice>
+              <div className="dialog-actions">
+                <Button variant="primary" onPress={() => openCreated(missing.id, missing.locale, missing.changeset)}>
+                  {t("picker.create.openMade")}
+                </Button>
+              </div>
+            </>
           ) : type ? (
             <CreateStep
               types={[type]}
@@ -75,16 +100,14 @@ export function NewEntryDialog({
               suggested={suggested}
               title={title}
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
-              onCreated={(entry, created, changeset) => {
-                onClose();
-                // The tree and the lists show it.
-                void client.invalidateQueries({ queryKey: ["content"] });
-                onCreated?.(entry.id);
-                void navigate({
-                  to: "/entries/$id",
-                  params: { id: entry.id },
-                  search: { ...(created.localized && entry.locale ? { locale: entry.locale } : {}), ...(changeset ? { changeset } : {}) },
-                });
+              onCreated={(entry, _created, changeset, missingLanguages) => {
+                if (missingLanguages.length > 0) {
+                  void client.invalidateQueries({ queryKey: ["content"] });
+                  onCreated?.(entry.id);
+                  setMissing({ id: entry.id, locale: entry.locale, changeset, languages: missingLanguages });
+                  return;
+                }
+                openCreated(entry.id, entry.locale, changeset);
               }}
             />
           ) : (

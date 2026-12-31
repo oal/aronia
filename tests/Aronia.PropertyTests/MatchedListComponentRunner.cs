@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
 using Aronia.Testing;
+using Aronia.TestStorage;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.PropertyTests;
@@ -24,10 +25,10 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
 
     public static Task<AroniaTestHost> StartHostAsync() => MatchedListRunner.StartHostAsync(blocking: false);
 
-    public async Task RunAsync(IReadOnlyList<ComponentCommand> program)
+    public async Task RunAsync(IReadOnlyList<ComponentCommand> program, ComponentSetup setup = ComponentSetup.AllPublished)
     {
-        var model = new MatchedListComponentModel();
-        await SetupAsync();
+        var model = new MatchedListComponentModel(setup);
+        await SetupAsync(setup);
         _revisions.Clear();
         _revisions.Add(await CheckViewsAsync(model, "setup"));
         _step = 0;
@@ -165,6 +166,19 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                 path = $"entries/{_entry}/components/s1/{(toggle.Extract ? "extract" : "inline")}";
                 method = HttpMethod.Post;
                 break;
+            case ComponentOtherUnpublish otherUnpublish:
+                await UnpublishInOtherChangesetAsync(Locale(otherUnpublish.Locale)).ConfigureAwait(false);
+                return;
+            case ComponentUnpublish unpublish:
+                path = $"entries/{_entry}/unpublish";
+                method = HttpMethod.Post;
+                body = new JsonObject { ["target"] = "shared", ["locales"] = new JsonArray(Locale(unpublish.Locale)) };
+                break;
+            case ComponentPublish:
+                path = $"changesets/{_changeset}/publish";
+                method = HttpMethod.Post;
+                body = new JsonObject();
+                break;
             default:
                 throw new InvalidOperationException();
         }
@@ -194,7 +208,7 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                 throw new PropertyFailure($"Step {_step} ({command}): otherLocales [{string.Join(", ", actual)}]; the model says [{string.Join(", ", outcome.OtherLocales)}]: {text}");
             }
         }
-        else
+        else if (command is ComponentToggle)
         {
             var result = json?["entry"];
             var actual = result?["otherLocales"]?.AsArray().Select(o => (string)o!["locale"]!).ToList() ?? [];
@@ -203,6 +217,21 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                 throw new PropertyFailure($"Step {_step} ({command}): otherLocales [{string.Join(", ", actual)}]; the model says [{string.Join(", ", outcome.OtherLocales)}]: {text}");
             }
         }
+        if (command is ComponentPublish)
+        {
+            var next = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Components" }, HttpStatusCode.Created);
+            _changeset = (string)next.Json!["id"]!;
+        }
+    }
+
+    private async Task UnpublishInOtherChangesetAsync(string locale)
+    {
+        var created = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Other changeset" }, HttpStatusCode.Created);
+        var changeset = (string)created.Json!["id"]!;
+        await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/unpublish", new JsonObject
+        {
+            ["changeset"] = changeset, ["locales"] = new JsonArray(locale),
+        }, HttpStatusCode.OK);
     }
 
     private static (HttpStatusCode Status, string Reason) Expected(string reason) => reason switch
@@ -216,7 +245,7 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
         _ => throw new InvalidOperationException(reason),
     };
 
-    private async Task SetupAsync()
+    private async Task SetupAsync(ComponentSetup setup)
     {
         var created = await SendAsync(host.Authoring, HttpMethod.Post, "entries", new JsonObject
         {
@@ -244,13 +273,28 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                 },
             }, HttpStatusCode.Created);
         }
-        await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/publish", null, HttpStatusCode.OK);
+        var publishBody = setup == ComponentSetup.NbNeverPublished
+            ? new JsonObject { ["locales"] = new JsonArray("en", "de") }
+            : null;
+        await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/publish", publishBody, HttpStatusCode.OK);
         var changeset = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Components" }, HttpStatusCode.Created);
         _changeset = (string)changeset.Json!["id"]!;
     }
 
     private async Task<Dictionary<string, long>> CheckViewsAsync(MatchedListComponentModel model, string where)
     {
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            for (var locale = 0; locale < MatchedListComponentModel.Locales.Length; locale++)
+            {
+                var live = await db.NumberAsync("SELECT count(*) FROM aronia.published_documents WHERE entry_id = $1 AND locale = $2",
+                    Guid.Parse(_entry!), Locale(locale)) > 0;
+                if (live != model.Live(locale))
+                {
+                    throw new PropertyFailure($"{where}: {Locale(locale)} live is {live}; the model says {model.Live(locale)}.");
+                }
+            }
+        }
         var revisions = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var changeset in new[] { false, true })
         {
@@ -267,6 +311,10 @@ internal sealed class MatchedListComponentRunner(AroniaTestHost host)
                 }
                 var entry = json!;
                 _ = text;
+                if (changeset && !model.Live(locale) && !model.HasDraft(true, locale))
+                {
+                    continue;
+                }
                 var expected = model.View(changeset, locale);
                 CheckItems(entry, expected, $"{where} {(changeset ? "changeset" : "shared")} {Locale(locale)}");
                 keys.Add((locale, [.. entry["fields"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])]));

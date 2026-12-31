@@ -530,6 +530,219 @@ public sealed class MatchedListPartTests
     }
 
     [Fact]
+    public async Task Inlining_leaves_out_a_published_language_that_is_already_embedded()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK).Json;
+        await PublishAsync(host, (string)extracted["component"]!);
+        await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en") });
+        // Inline and publish nb alone, so nb is published embedded while en keeps the shared reference.
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject
+        {
+            ["locale"] = "nb", ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK);
+        await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("nb") });
+        var changeset = await CreateChangesetAsync(host, "Inline en only");
+
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal("Hero nb", (string?)Item(nb, "a")["fields"]!["shared"]!["fields"]!["headline"]);
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.DoesNotContain(drafts, d => (string?)d!["changeset"]?["id"] == changeset && (string?)d["locale"] == "nb");
+    }
+
+    [Fact]
+    public async Task Inlining_in_a_changeset_does_not_bring_a_live_embedded_language_from_the_shared_draft()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb")))))
+            .Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en") });
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject
+        {
+            ["locale"] = "nb", ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK).Json;
+        await PublishAsync(host, (string)extracted["component"]!);
+        var changeset = await CreateChangesetAsync(host, "Inline nb only");
+
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject
+        {
+            ["locale"] = "nb", ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+
+        var en = await EntryAsync(host, id, "en", changeset);
+        var component = Item(en, "a")["fields"]!["shared"]!.AsObject();
+        Assert.Null(component["sys"]?["ref"]);
+        Assert.Equal("Hero en", (string?)component["fields"]!["headline"]);
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.DoesNotContain(drafts, d => (string?)d!["changeset"]?["id"] == changeset && (string?)d["locale"] == "en");
+    }
+
+    private static async Task<string> FormWithEmbeddedHeroBothPublishedAsync(AroniaTestHost host)
+    {
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        return id;
+    }
+
+    private static async Task<string> FormWithSharedHeroBothPublishedAsync(AroniaTestHost host)
+    {
+        var id = await FormWithEmbeddedHeroBothPublishedAsync(host);
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK).Json;
+        var sharedId = (string)extracted["component"]!;
+        await PublishAsync(host, sharedId);
+        await PublishAsync(host, id);
+        return id;
+    }
+
+    [Fact]
+    public async Task Unpublishing_a_language_keeps_it_unpublished_after_inline_in_a_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await FormWithSharedHeroBothPublishedAsync(host);
+        var changeset = await CreateChangesetAsync(host, "Inline reaches en");
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject
+        {
+            ["locale"] = "nb", ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+        Assert.Null(Item(await EntryAsync(host, id, "en", changeset), "a")["fields"]!["shared"]!["sys"]?["ref"]);
+
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject
+        {
+            ["target"] = "shared", ["locales"] = new JsonArray("en"),
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal("unpublished", (string?)(await EntryAsync(host, id, "en"))["sys"]!["status"]);
+    }
+
+    [Fact]
+    public async Task Unpublishing_a_language_keeps_it_unpublished_after_extract_in_a_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await FormWithEmbeddedHeroBothPublishedAsync(host);
+        var changeset = await CreateChangesetAsync(host, "Extract reaches en");
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject
+        {
+            ["locale"] = "nb", ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+        Assert.NotNull(Item(await EntryAsync(host, id, "en", changeset), "a")["fields"]!["shared"]!["sys"]?["ref"]);
+
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject
+        {
+            ["target"] = "shared", ["locales"] = new JsonArray("en"),
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal("unpublished", (string?)(await EntryAsync(host, id, "en"))["sys"]!["status"]);
+    }
+
+    [Fact]
+    public async Task Extracting_in_a_changeset_ignores_another_changesets_unpublish()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await FormWithEmbeddedHeroBothPublishedAsync(host);
+        var other = await CreateChangesetAsync(host, "Unpublish nb elsewhere");
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject
+        {
+            ["changeset"] = other, ["locales"] = new JsonArray("nb"),
+        })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Extract in B");
+
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK).Json;
+        var sharedId = (string)extracted["component"]!;
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(sharedId, (string?)Item(entry, "a")["fields"]!["shared"]!["sys"]?["ref"]);
+        }
+    }
+
+    [Fact]
+    public async Task Extracting_in_a_changeset_reconciles_a_language_that_enters_from_its_published_version()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var changeset = await CreateChangesetAsync(host, "Extract after adding an item");
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb") }))
+            .Expect(HttpStatusCode.OK);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb")));
+
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK).Json;
+        var sharedId = (string)extracted["component"]!;
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(["a", "b"], Keys(entry));
+            var component = Item(entry, "a")["fields"]!["shared"]!.AsObject();
+            Assert.Equal(sharedId, (string?)component["sys"]!["ref"]);
+        }
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal("A nb", (string?)ItemFields(nb, "a")["label"]);
+        Assert.Null((string?)ItemFields(nb, "b")["label"]);
+    }
+
+    [Fact]
+    public async Task Inlining_in_a_changeset_reconciles_a_language_that_enters_from_its_published_version()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json;
+        await PublishAsync(host, (string)extracted["component"]!);
+        await PublishAsync(host, id);
+        var changeset = await CreateChangesetAsync(host, "Inline after adding an item");
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb") }))
+            .Expect(HttpStatusCode.OK);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb")));
+
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(["a", "b"], Keys(entry));
+            var component = Item(entry, "a")["fields"]!["shared"]!.AsObject();
+            Assert.Null(component["sys"]?["ref"]);
+            Assert.Equal("Hero " + locale, (string?)component["fields"]!["headline"]);
+        }
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal("A nb", (string?)ItemFields(nb, "a")["label"]);
+        Assert.Null((string?)ItemFields(nb, "b")["label"]);
+    }
+
+    [Fact]
     public async Task Rule_11_extracting_refuses_when_a_shared_types_invariant_fields_differ_between_languages()
     {
         await using var host = await Hosts.StartAsync();

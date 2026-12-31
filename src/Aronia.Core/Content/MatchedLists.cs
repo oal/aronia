@@ -196,6 +196,350 @@ public static class MatchedLists
         }
         return kept;
     }
+    /// <summary>The result of merging a shared draft's matched list into a changeset draft's list by item key.</summary>
+    internal sealed record MatchedListMerge(JsonArray List, bool Changed, bool Replaced);
+
+    /// <summary>
+    /// Merges a shared draft's matched list into a changeset draft's list, both against the base the changeset draft
+    /// was made from. Items are paired by key. Where only the shared draft changed a value, that change is taken.
+    /// Where only the changeset changed it, the changeset keeps it, and an item only the changeset has stays with its
+    /// texts. Where both changed the same value differently, the shared draft wins as for any other field and
+    /// <see cref="MatchedListMerge.Replaced"/> is true; the same when one side removed an item the other changed. When
+    /// both moved items so that a key would be in two places, the shared list is taken whole.
+    /// </summary>
+    internal static MatchedListMerge Merge(ContentSchema schema, FieldSchema field, MatchedContext context,
+        JsonArray? before, JsonArray? shared, JsonArray? changeset)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(field);
+        var baseList = before ?? [];
+        var sharedList = shared ?? [];
+        var changesetList = changeset ?? [];
+        var state = new MergeState();
+        var list = MergeList(schema, field, context, baseList, sharedList, changesetList, state);
+        if (RepeatsKey(schema, field, context, list))
+        {
+            list = (JsonArray)sharedList.DeepClone();
+            state.Replaced = true;
+        }
+        return new MatchedListMerge(list, !SameNode(changesetList, list), state.Replaced);
+    }
+
+    private static bool RepeatsKey(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray list)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var repeats = false;
+        WalkKeyed(schema, field, context, list, item => repeats |= Text(item["key"]) is { } key && !seen.Add(key));
+        return repeats;
+    }
+
+    private sealed class MergeState
+    {
+        public bool Replaced { get; set; }
+    }
+
+    private static string Shape(JsonObject item) => (Shared(item) ? "shared:" : "embedded:") + TypeOf(item);
+
+    private static JsonArray MergeList(ContentSchema schema, FieldSchema field, MatchedContext context,
+        JsonArray before, JsonArray shared, JsonArray changeset, MergeState state)
+    {
+        static Dictionary<string, JsonObject> TopLevel(JsonArray list)
+        {
+            var map = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+            foreach (var node in list)
+            {
+                if (node is JsonObject item && Text(item["key"]) is { } key)
+                {
+                    map.TryAdd(key, item);
+                }
+            }
+            return map;
+        }
+
+        var baseIndex = TopLevel(before);
+        var sharedIndex = TopLevel(shared);
+        var changesetIndex = TopLevel(changeset);
+        var merged = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        foreach (var key in sharedIndex.Keys.Concat(changesetIndex.Keys).Distinct(StringComparer.Ordinal))
+        {
+            var hasBase = baseIndex.TryGetValue(key, out var baseItem);
+            var hasShared = sharedIndex.TryGetValue(key, out var sharedItem);
+            var hasChangeset = changesetIndex.TryGetValue(key, out var changesetItem);
+            if (hasShared && hasChangeset)
+            {
+                merged[key] = MergeNode(schema, field, context, hasBase ? baseItem : null, sharedItem!, changesetItem!, state);
+            }
+            else if (hasShared)
+            {
+                // Added by the shared draft (no base), or changed there while the changeset removed it.
+                if (!hasBase || !SameNode(sharedItem, baseItem))
+                {
+                    merged[key] = (JsonObject)sharedItem!.DeepClone();
+                    state.Replaced |= hasBase;
+                }
+            }
+            else if (hasChangeset)
+            {
+                // Added by the changeset (no base). The shared draft's removal wins over a change there.
+                if (!hasBase)
+                {
+                    merged[key] = (JsonObject)changesetItem!.DeepClone();
+                }
+                else
+                {
+                    state.Replaced |= !SameNode(changesetItem, baseItem);
+                }
+            }
+        }
+
+        var baseOrder = baseIndex.Keys.ToList();
+        var sharedOrder = sharedIndex.Keys.ToList();
+        var changesetOrder = changesetIndex.Keys.ToList();
+        var kept = merged.Keys.ToHashSet(StringComparer.Ordinal);
+        var baseSet = baseOrder.ToHashSet(StringComparer.Ordinal);
+        var sharedSet = sharedOrder.ToHashSet(StringComparer.Ordinal);
+        var changesetSet = changesetOrder.ToHashSet(StringComparer.Ordinal);
+        var sharedCommon = sharedOrder.Where(baseSet.Contains).ToList();
+        var changesetCommon = changesetOrder.Where(baseSet.Contains).ToList();
+        var sharedReordered = !sharedCommon.SequenceEqual(baseOrder.Where(sharedSet.Contains), StringComparer.Ordinal);
+        var changesetReordered = !changesetCommon.SequenceEqual(baseOrder.Where(changesetSet.Contains), StringComparer.Ordinal);
+        if (sharedReordered && changesetReordered && !sharedCommon.SequenceEqual(changesetCommon, StringComparer.Ordinal))
+        {
+            state.Replaced = true;
+        }
+        var preferred = sharedReordered ? sharedOrder : changesetOrder;
+        var other = sharedReordered ? changesetOrder : sharedOrder;
+        var order = new List<string>();
+        foreach (var key in preferred)
+        {
+            if (kept.Contains(key) && !order.Contains(key, StringComparer.Ordinal))
+            {
+                order.Add(key);
+            }
+        }
+        for (var i = 0; i < other.Count; i++)
+        {
+            var key = other[i];
+            if (!kept.Contains(key) || order.Contains(key, StringComparer.Ordinal))
+            {
+                continue;
+            }
+            var at = -1;
+            for (var j = i + 1; j < other.Count; j++)
+            {
+                if (order.IndexOf(other[j]) is var index and >= 0)
+                {
+                    at = index;
+                    break;
+                }
+            }
+            if (at >= 0)
+            {
+                order.Insert(at, key);
+            }
+            else
+            {
+                order.Add(key);
+            }
+        }
+        foreach (var key in kept.Order(StringComparer.Ordinal))
+        {
+            if (!order.Contains(key, StringComparer.Ordinal))
+            {
+                order.Add(key);
+            }
+        }
+        var result = new JsonArray();
+        foreach (var key in order)
+        {
+            result.Add((JsonNode?)merged[key].DeepClone());
+        }
+        return result;
+    }
+
+    private static JsonObject MergeNode(ContentSchema schema, FieldSchema field, MatchedContext context,
+        JsonObject? before, JsonObject shared, JsonObject changeset, MergeState state)
+    {
+        var sharedShape = Shape(shared);
+        var changesetShape = Shape(changeset);
+        if (sharedShape != changesetShape)
+        {
+            if (before is not null && SameNode(shared, before))
+            {
+                return (JsonObject)changeset.DeepClone();
+            }
+            if (before is null || !SameNode(changeset, before))
+            {
+                state.Replaced = true;
+            }
+            return (JsonObject)shared.DeepClone();
+        }
+        var keys = changeset.Select(p => p.Key).Concat(shared.Select(p => p.Key))
+            .Concat(before?.Select(p => p.Key) ?? [])
+            .Where(k => k != "fields").Distinct(StringComparer.Ordinal).ToList();
+        var result = new JsonObject();
+        foreach (var key in keys)
+        {
+            JsonNode? baseValue = null, sharedValue = null, changesetValue = null;
+            var hasBase = before is not null && before.TryGetPropertyValue(key, out baseValue);
+            var hasShared = shared.TryGetPropertyValue(key, out sharedValue);
+            var hasChangeset = changeset.TryGetPropertyValue(key, out changesetValue);
+            MergeValueWithPresence(hasBase, baseValue, hasShared, sharedValue, hasChangeset, changesetValue, state,
+                out var present, out var value);
+            if (present)
+            {
+                result[key] = value;
+            }
+        }
+        var resultShared = Shared(result);
+        if (!resultShared)
+        {
+            var sharedFields = shared["fields"] as JsonObject;
+            var changesetFields = changeset["fields"] as JsonObject;
+            var baseFields = before?["fields"] as JsonObject;
+            if (sharedFields is not null || changesetFields is not null || baseFields is not null)
+            {
+                if (ItemSet(schema, field, result) is { } set)
+                {
+                    result["fields"] = MergeFields(schema, set, field.ChildContext(context), baseFields, sharedFields, changesetFields, state);
+                }
+            }
+        }
+        return result;
+    }
+
+    private static void MergeValueWithPresence(bool hasBase, JsonNode? baseValue,
+        bool hasShared, JsonNode? sharedValue, bool hasChangeset, JsonNode? changesetValue,
+        MergeState state, out bool present, out JsonNode? value)
+    {
+        if (hasShared && hasChangeset)
+        {
+            present = true;
+            value = MergeValue(hasBase ? baseValue : null, sharedValue, changesetValue, state);
+            return;
+        }
+        if (hasShared)
+        {
+            if (!hasBase)
+            {
+                present = true;
+                value = sharedValue?.DeepClone();
+                return;
+            }
+            if (!SameNode(sharedValue, baseValue))
+            {
+                present = true;
+                value = sharedValue?.DeepClone();
+                state.Replaced = true;
+                return;
+            }
+            present = false;
+            value = null;
+            return;
+        }
+        if (hasChangeset)
+        {
+            if (!hasBase)
+            {
+                present = true;
+                value = changesetValue?.DeepClone();
+                return;
+            }
+            if (!SameNode(changesetValue, baseValue))
+            {
+                present = false;
+                value = null;
+                state.Replaced = true;
+                return;
+            }
+            present = false;
+            value = null;
+            return;
+        }
+        present = false;
+        value = null;
+    }
+
+    private static JsonNode? MergeValue(JsonNode? before, JsonNode? shared, JsonNode? changeset, MergeState state)
+    {
+        if (SameNode(shared, before))
+        {
+            return changeset?.DeepClone();
+        }
+        if (!SameNode(changeset, before) && !SameNode(shared, changeset))
+        {
+            state.Replaced = true;
+        }
+        return shared?.DeepClone();
+    }
+
+    private static JsonObject MergeFields(ContentSchema schema, IFieldSet set, MatchedContext fieldsContext,
+        JsonObject? before, JsonObject? shared, JsonObject? changeset, MergeState state)
+    {
+        var keys = new List<string>();
+        foreach (var field in set.Fields)
+        {
+            keys.Add(field.Key);
+        }
+        foreach (var key in (changeset?.Select(p => p.Key) ?? []).Concat(shared?.Select(p => p.Key) ?? [])
+                     .Concat(before?.Select(p => p.Key) ?? []))
+        {
+            if (!keys.Contains(key, StringComparer.Ordinal))
+            {
+                keys.Add(key);
+            }
+        }
+        var result = new JsonObject();
+        foreach (var key in keys)
+        {
+            JsonNode? baseValue = null, sharedValue = null, changesetValue = null;
+            var hasBase = before is not null && before.TryGetPropertyValue(key, out baseValue);
+            var hasShared = shared is not null && shared.TryGetPropertyValue(key, out sharedValue);
+            var hasChangeset = changeset is not null && changeset.TryGetPropertyValue(key, out changesetValue);
+            var field = set.FindField(key);
+            if (field is not null && !field.IsItemInvariant(fieldsContext))
+            {
+                if (field.IsMatchedList(fieldsContext))
+                {
+                    if (!hasShared && !hasChangeset)
+                    {
+                        continue;
+                    }
+                    if (hasShared && hasChangeset)
+                    {
+                        result[key] = MergeList(schema, field, fieldsContext,
+                            hasBase ? baseValue as JsonArray ?? [] : [],
+                            sharedValue as JsonArray ?? [],
+                            changesetValue as JsonArray ?? [], state);
+                        continue;
+                    }
+                }
+                else if (field.Kind is FieldKind.Component or FieldKind.Object)
+                {
+                    // A component replaced by another one, under a key of its own, is another value: its fields don't mix.
+                    if (hasShared && hasChangeset && sharedValue is JsonObject sharedNode && changesetValue is JsonObject changesetNode &&
+                        (field.Kind == FieldKind.Object || Text(sharedNode["key"]) == Text(changesetNode["key"])))
+                    {
+                        var baseNode = hasBase ? baseValue as JsonObject : null;
+                        if (field.Kind == FieldKind.Component && Text(baseNode?["key"]) != Text(sharedNode["key"]))
+                        {
+                            baseNode = null;
+                        }
+                        result[key] = MergeNode(schema, field, fieldsContext, baseNode, sharedNode, changesetNode, state);
+                        continue;
+                    }
+                }
+            }
+            MergeValueWithPresence(hasBase, baseValue, hasShared, sharedValue, hasChangeset, changesetValue, state,
+                out var present, out var value);
+            if (present)
+            {
+                result[key] = value;
+            }
+        }
+        return result;
+    }
+
     /// <summary>The list a new language starts with: keys, types, shared references and invariant values, other fields default.</summary>
     internal static JsonArray EmptyCopy(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? source)
     {

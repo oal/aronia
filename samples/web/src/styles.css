@@ -227,6 +227,43 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .search-results { max-width: var(--text); list-style: none; padding: 0; margin: 0; }
 .search-results li { border-top: 1px solid var(--line); padding: 0.75rem 0; font-size: 1.1rem; }
 
+/* The contact form (@aronia-cms/forms' unstyled markup, dressed by the site). */
+.contact { max-width: var(--text); margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.aronia-form-form { display: grid; gap: 1rem; }
+.aronia-form-field { display: grid; gap: 0.35rem; }
+.aronia-form-field label, .aronia-form-choices legend { font-weight: 600; }
+.aronia-form-help { margin: 0; color: var(--muted); font-size: 0.92rem; }
+.aronia-form-required { margin-left: 0.35rem; color: var(--rust); font-size: 0.85rem; font-weight: 500; }
+.aronia-form-form input[type="text"], .aronia-form-form input[type="email"], .aronia-form-form input[type="tel"],
+.aronia-form-form input[type="number"], .aronia-form-form input[type="date"], .aronia-form-form textarea {
+  width: 100%; padding: 0.6rem 0.75rem; border: 1px solid var(--muted); border-radius: var(--radius);
+  background: var(--surface); color: var(--ink); font: inherit;
+}
+.aronia-form-form textarea { min-height: 8rem; resize: vertical; }
+.aronia-form-form input[aria-invalid="true"], .aronia-form-form textarea[aria-invalid="true"] { border-color: #b3261e; }
+.aronia-form-choices { border: 0; padding: 0; margin: 0; display: grid; gap: 0.4rem; }
+.aronia-form-choice { display: flex; align-items: center; gap: 0.5rem; }
+.aronia-form-choice label { font-weight: 400; }
+.aronia-form-form button {
+  justify-self: start; padding: 0.65rem 1.4rem; border: 0; border-radius: 999px; background: var(--accent);
+  color: var(--on-accent); font: inherit; font-weight: 600; cursor: pointer;
+}
+.aronia-form-form button:hover { background: var(--accent-strong); }
+.aronia-form-form button:disabled { opacity: 0.65; cursor: progress; }
+.aronia-form-error { margin: 0; color: #b3261e; font-weight: 500; }
+@media (prefers-color-scheme: dark) { .aronia-form-error { color: #f2a69f; } }
+.aronia-form-errors, .aronia-form-notice {
+  padding: 0.85rem 1rem; border: 1px solid #b3261e; border-radius: var(--radius); background: var(--surface);
+}
+.aronia-form-errors p, .aronia-form-notice { margin: 0 0 0.35rem; font-weight: 600; }
+.aronia-form-errors ul { margin: 0; padding-left: 1.2rem; }
+.aronia-form-errors a { color: #b3261e; }
+.aronia-form-sent, .aronia-form-preview {
+  padding: 0.85rem 1rem; border-radius: var(--radius); background: var(--band); margin: 0 0 0.75rem;
+}
+.aronia-form-sent { font-weight: 600; }
+.aronia-form-text { display: grid; gap: 0.35rem; }
+
 /* The not-found and error pages: what happened, and where to go instead. */
 .status-page { max-width: var(--text); padding-top: clamp(1rem, 4vw, 3rem); }
 .status-page h1 { margin-top: 0; }

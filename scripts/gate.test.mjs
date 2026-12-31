@@ -248,6 +248,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("packages/react/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
   expect("packages/richtext/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
   expect("packages/tanstack-start/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing"]);
+  expect("packages/forms/src/x.ts", ["e2e-razor", "e2e-testing"]);
   expect("packages/admin/demo/scenes.ts", [...ADMIN, "storybook", "admin-demo-shots"]);
   expect("src/Aronia.Admin.Demo/X.cs", [...ADMIN, "admin-demo-shots"]);
   expect("src/Aronia.Core/Content/X.cs", ["e2e-sqlite", "e2e-mcp"]);
