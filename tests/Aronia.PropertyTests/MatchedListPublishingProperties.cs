@@ -531,6 +531,8 @@ internal sealed class MatchedListPublishingModel
             outcome.Unchanged = true;
             return;
         }
+        // The live languages that got the changeset's items when the writer entered.
+        var reached = Enumerable.Range(0, 3).Where(l => l != locale && saved[l] is null && _changeset[l] is not null && !entering.Contains(l)).ToList();
         List<int> liveTargets = [];
         if (StructureChanged(layerBefore, layerAfter))
         {
@@ -561,7 +563,7 @@ internal sealed class MatchedListPublishingModel
             CarryToOthers(layerBefore, layerAfter, layer: 1, writer: locale, outcome, inResponse: true);
         }
         // A live language that nothing reached stays out of the changeset.
-        foreach (var l in liveTargets.Where(l => SameItems(_changeset[l]!, _published[l]!)))
+        foreach (var l in reached.Concat(liveTargets).Where(l => SameItems(_changeset[l]!, _published[l]!)))
         {
             _changeset[l] = null;
             _changesetCarried[l] = false;
@@ -1318,7 +1320,7 @@ internal sealed class MatchedListPublishingModel
         var savedTaken = outcome.UpdateTaken.Count;
         var existing = drafted.Where(l => !taken.Contains(l)).Order().ToList();
         var mergeBases = new Dictionary<int, List<PubItem>>();
-        foreach (var l in taken)
+        foreach (var l in taken.Where(drafted.Contains))
         {
             mergeBases[l] = Copy(oldViews[l]);
         }
@@ -1437,6 +1439,14 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Gamma"),
             new PubRemove(MatchedListPublishingModel.Nb),
             new PubUpdateScheduled(),
+        ],
+        // The writer enters with the live language it carries to, and the write takes the carried item away again.
+        [
+            new PubFork(MatchedListPublishingModel.De, Move: true),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Insert, "b", "B de"),
+            new PubRemove(MatchedListPublishingModel.En),
+            new PubRemove(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "b", null),
         ],
         // Seed 04MekvAVeya4: a live language enters by carry and ends where it was.
         [

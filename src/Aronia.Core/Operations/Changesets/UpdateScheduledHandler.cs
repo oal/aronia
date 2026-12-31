@@ -453,10 +453,11 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             foreach (var take in group.Parts)
             {
                 var part = take.Part;
-                if (!part.IsInvariant)
+                if (!part.IsInvariant && part.Draft is not null)
                 {
-                    // The merge's difference from the view before it is what reconciliation must carry to the
-                    // entry's other languages.
+                    // The merge's difference from the draft before it is what reconciliation must carry to the
+                    // entry's other languages. A language without a draft had no list of its own here: comparing with
+                    // its empty view would count every item as added, and undo what the changeset removed, moved or set.
                     mergeBases[part.Locale] = (JsonObject)part.CurrentFields.DeepClone();
                 }
                 if (part.Draft is null)

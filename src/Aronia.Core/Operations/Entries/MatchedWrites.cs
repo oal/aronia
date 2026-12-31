@@ -365,10 +365,11 @@ internal static class MatchedWrites
     /// other shared drafts), rights and leases, the taken-down check against this changeset only, the fork (from the
     /// shared draft or the published version), the reconciliation plan, and which new drafts are carried only.
     /// Nothing is saved; the caller carries its write's own difference and decides which entered languages stay out.
+    /// Without <paramref name="checkLeases"/> the caller checks the leases of the languages it writes, with their changed fields.
     /// </summary>
     internal static async ValueTask<EnteringStep> EnterAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<ChangeRow> changes, IReadOnlyList<string> requested, bool bringCompanions, bool allowStayOut,
-        bool includeLiveTargets, long? revision, string? writerLocale, CancellationToken ct)
+        bool includeLiveTargets, long? revision, string? writerLocale, CancellationToken ct, bool checkLeases = true)
     {
         if (target.Changeset is not { } changeset)
         {
@@ -409,7 +410,7 @@ internal static class MatchedWrites
             (writerPart.Published is not null ||
              (companions.Count == 0 && writerPart is { LastPublished: not null, SharedDraft.ChangedFields.Count: 0 }));
 
-        await RequireEnteringAsync(ctx, loaded, changeset.Id, entering, sharedLayer: false, ct, leases: !mayStayOut).ConfigureAwait(false);
+        await RequireEnteringAsync(ctx, loaded, changeset.Id, entering, sharedLayer: false, ct, leases: checkLeases && !mayStayOut).ConfigureAwait(false);
         if (companions.Count > 0)
         {
             var asked = candidates.Where(l => loaded.Variant(l) is { Published: null }).Order(StringComparer.Ordinal).ToList();
