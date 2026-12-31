@@ -2217,6 +2217,53 @@ public sealed class SyncTests : IDisposable
         Assert.Equal("Bio four.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
     }
 
+    [Fact]
+    public async Task An_older_settlement_does_not_shadow_a_newer_base_in_the_same_apply_call()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari", "Bio one."));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        await using var target = await TargetAsync(source, new() { ["Aronia:Approvals:Required"] = "true" });
+
+        // A push changeset is published by a person but left unsettled on the push row.
+        var firstPage = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        Assert.False(firstPage.More);
+        var pushed = await target.ExecuteAsync(new SyncPush { Changes = firstPage });
+        Assert.Empty(pushed.Conflicts);
+        var finished = await target.ExecuteAsync(new SyncPush { Changes = firstPage with { Items = [], Since = firstPage.Next }, Finish = true });
+        Assert.Equal("awaitingApproval", finished.Step);
+        await ApproveAndPublishAsync(target, finished.Changeset!.Value);
+        Assert.Equal("Bio one.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+
+        // An hour later, a pull with theirs applies a newer state and settles it, writing the newer base to both rows.
+        target.Clock.Advance(TimeSpan.FromHours(1));
+        await SetBioAsync(source, author, "Bio two.");
+        await WaitForFeedAsync(source, items => Shows(items, author, i => (string?)i.Variants?["en"]["bio"] == "Bio two."));
+        var pulled = await PullAsync(target, new JsonObject { ["theirs"] = true });
+        Assert.Empty(Conflicts(pulled));
+        Assert.Equal("awaitingApproval", (string?)pulled[^1]["step"]);
+        await ApproveAndPublishAsync(target, Guid.Parse((string)pulled[^1]["changeset"]!));
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.Equal("Bio two.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+        var newerBase = await Database.ScalarTextAsync(target, "SELECT hash FROM aronia.sync_entries WHERE source = 'prod' AND entry_id = $1", Guid.Parse(author));
+        Assert.NotNull(newerBase);
+        Assert.Equal(2, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries WHERE entry_id = $1 AND hash = $2", Guid.Parse(author), newerBase));
+
+        // The next push settles the old push changeset (an older base) and applies a newer state without a false conflict.
+        await SetBioAsync(source, author, "Bio three.");
+        await WaitForFeedAsync(source, items => Shows(items, author, i => (string?)i.Variants?["en"]["bio"] == "Bio three."));
+        var nextPage = await source.ExecuteAsync(new GetSyncChanges { Since = firstPage.Next, Limit = 500 });
+        Assert.False(nextPage.More);
+        var second = await target.ExecuteAsync(new SyncPush { Changes = nextPage });
+        Assert.Empty(second.Conflicts);
+        Assert.Contains(second.Applied, a => a.Entry == Guid.Parse(author) && a.Outcome == "updated");
+        var secondFinish = await target.ExecuteAsync(new SyncPush { Changes = nextPage with { Items = [], Since = nextPage.Next }, Finish = true });
+        Assert.Equal("awaitingApproval", secondFinish.Step);
+        await ApproveAndPublishAsync(target, secondFinish.Changeset!.Value);
+        Assert.Equal("Bio three.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+        Assert.Equal(newerBase, await Database.ScalarTextAsync(target, "SELECT hash FROM aronia.sync_entries WHERE source = 'prod' AND entry_id = $1", Guid.Parse(author)));
+    }
+
     /// <summary>The local developer approves the changeset in a session that stepped up just now (what the approval page does), and publishes it.</summary>
     private static async Task ApproveAndPublishAsync(AroniaTestHost host, Guid changeset)
     {

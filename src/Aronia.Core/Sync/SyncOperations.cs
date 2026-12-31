@@ -1162,7 +1162,13 @@ internal static class SyncApplier
         var bases = await BasesAsync(ctx, baseKeys, key, ids, ct).ConfigureAwait(false);
         foreach (var (entry, settledBase) in settled ?? [])
         {
-            bases[entry] = settledBase;
+            // A settled changeset's base is dated when it published: an older settlement must not shadow a newer
+            // shared base read above (storage keeps the newer row too). On a tie the settled base is taken.
+            if (!bases.TryGetValue(entry, out var existing)
+                || (settledBase.SyncedAt ?? DateTimeOffset.MinValue) >= (existing.SyncedAt ?? DateTimeOffset.MinValue))
+            {
+                bases[entry] = settledBase;
+            }
         }
         var localSince = await ctx.Platform.GetEnvironmentAsync(ct).ConfigureAwait(false) is { } stamped ? stamped.AdoptedAt ?? stamped.CreatedAt : DateTimeOffset.MinValue;
         var conflicts = new List<SyncConflict>();
