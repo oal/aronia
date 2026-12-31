@@ -1033,6 +1033,11 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
       if (info["mediaType"] === "application/pdf") return { status: 200, body: "<html><body>Demonstration file</body></html>" as Json, headers: { "content-type": "text/html" } };
       return { status: 200, file: photos.lake };
     }
+    const uploadLink = /^\/uploads\/([^/]+)\/link$/.exec(path);
+    if (uploadLink && call.method === "GET") {
+      const sha = decodeURIComponent(uploadLink[1] ?? "");
+      return { status: 200, body: { url: `${BASE}/uploads/${sha}/content?access=4102444800~demo`, expiresAt: "2100-01-01T00:00:00Z" } };
+    }
     const uploadGet = /^\/uploads\/([^/]+)$/.exec(path);
     if (uploadGet && call.method === "GET") {
       const info = uploads.get(decodeURIComponent(uploadGet[1] ?? ""));

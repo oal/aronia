@@ -104,6 +104,12 @@
   <data name="article.hero" xml:space="preserve">
     <value>Toppbilde</value>
   </data>
+  <data name="article.video" xml:space="preserve">
+    <value>Video</value>
+  </data>
+  <data name="article.audio" xml:space="preserve">
+    <value>Lyd</value>
+  </data>
   <data name="article.tags" xml:space="preserve">
     <value>Emneord</value>
   </data>

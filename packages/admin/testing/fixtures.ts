@@ -1424,6 +1424,8 @@ export const assetIds = {
   childrensCorner: "0195f3b0-0000-7000-8000-0000000003a3",
   courtyard: "0195f3b0-0000-7000-8000-0000000003a4",
   programme: "0195f3b0-0000-7000-8000-0000000003a5",
+  video: "0195f3b0-0000-7000-8000-0000000003a6",
+  audio: "0195f3b0-0000-7000-8000-0000000003a7",
   oldBanner: "0195f3b0-0000-7000-8000-0000000003a9",
 } as const;
 
@@ -1435,6 +1437,8 @@ export function assetRows(): Json[] {
     assetRow(assetIds.childrensCorner, "Garlic bulbs and rosemary in a metal bowl", "image", assetFile("a3".repeat(32), "garlic.jpg", "image/jpeg", { width: 1400, height: 934, size: 153_218 }), 60 * 5, { status: "changed" }),
     assetRow(assetIds.courtyard, "A cluttered workshop lit by two lamps", "image", assetFile("a4".repeat(32), "chisel.jpg", "image/jpeg", { width: 1400, height: 934, size: 119_947 }), 30, { status: "unpublished", lastEdit: { by: people.claude, at: ago(30) } }),
     assetRow(assetIds.programme, "Spring programme", "document", assetFile("a5".repeat(32), "spring-programme.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30, { visibility: ["members"] }),
+    assetRow(assetIds.video, "Reading room tour", "video", assetFile("a6".repeat(32), "reading-room-tour.webm", "video/webm", { width: 1280, height: 720, size: 4_000_000 }), 45),
+    assetRow(assetIds.audio, "Interview at the kitchen table", "audio", assetFile("a7".repeat(32), "interview.mp3", "audio/mpeg", { width: null, height: null, size: 2_500_000 }), 75),
   ];
 }
 
@@ -1444,9 +1448,11 @@ export const assetManifest: Json = {
   types: [
     ...((manifest as { types: Json[] }).types.filter((t) => (t as { key: string }).key !== "image")),
     { key: "image", kind: "asset", name: "Image", label: "Image", assetKind: "image", titleField: "alt", fields: [{ key: "alt", kind: "text", label: "Alt text", nullable: true }, { key: "blob", kind: "blob", required: true }] },
+    { key: "video", kind: "asset", name: "Video", label: "Video", assetKind: "video", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
+    { key: "audio", kind: "asset", name: "Audio", label: "Audio", assetKind: "audio", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
     { key: "document", kind: "asset", name: "Document", label: "Document", assetKind: "file", titleField: "title", fields: [{ key: "title", kind: "text", label: "Title", nullable: true }, { key: "blob", kind: "blob", label: "File", required: true }] },
   ],
-  labels: { nb: { ...((manifest as { labels: { nb: { [key: string]: Json } } }).labels.nb), document: "Dokument", "image.alt": "Alternativ tekst" } },
+  labels: { nb: { ...((manifest as { labels: { nb: { [key: string]: Json } } }).labels.nb), document: "Dokument", video: "Video", audio: "Lyd", "image.alt": "Alternativ tekst" } },
 };
 
 export interface AssetOptions {
@@ -1456,7 +1462,10 @@ export interface AssetOptions {
   deleted?: boolean;
 }
 
-const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "drafts.lease", "drafts.checkpoint", "entries.versions", "entries.events"];
+const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "uploads.link", "drafts.lease", "drafts.checkpoint", "entries.versions", "entries.events"];
+
+/** A player asset's blob and the form fields its entry answers with. */
+const playerAsset = (sha: string, name: string, mediaType: string, extra: { [key: string]: Json } = {}): Json => assetFile(sha, name, mediaType, extra);
 
 /** The library's host with its media library, an image's form (Snow on a mountain ridge under moving clouds) and where it is used. */
 export function assetHost(options: AssetOptions = {}): Handler {
@@ -1476,6 +1485,20 @@ export function assetHost(options: AssetOptions = {}): Handler {
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) {
       const picture = pictures[path.split("/")[5] ?? ""];
       return picture ? { status: 200, headers: { "content-type": "image/svg+xml" }, body: picture } : { status: 404, body: { code: "not_found", status: 404, title: "Not found", reason: "blob" } };
+    }
+    if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/link")) {
+      const sha = path.split("/")[5] ?? "";
+      return ok({ url: `${BASE}/uploads/${sha}/content?access=4102444800~fixture`, expiresAt: "2100-01-01T00:00:00Z" });
+    }
+    if (path === `${BASE}/entries/${assetIds.video}` && call.method === "GET")
+      return ok({ id: assetIds.video, type: "video", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Reading room tour", url: null, locales: [], createdAt: ago(60 * 24 * 20), updatedAt: ago(45), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 20), parent: null, leases: [] }, fields: { title: "Reading room tour", blob: playerAsset("a6".repeat(32), "reading-room-tour.webm", "video/webm", { width: 1280, height: 720, size: 4_000_000 }) } });
+    if (path === `${BASE}/entries/${assetIds.audio}` && call.method === "GET")
+      return ok({ id: assetIds.audio, type: "audio", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Interview at the kitchen table", url: null, locales: [], createdAt: ago(60 * 24 * 20), updatedAt: ago(75), publishedAt: ago(60 * 24 * 2), firstPublishedAt: ago(60 * 24 * 20), parent: null, leases: [] }, fields: { title: "Interview at the kitchen table", blob: playerAsset("a7".repeat(32), "interview.mp3", "audio/mpeg", { width: null, height: null, size: 2_500_000 }) } });
+    if (path.startsWith(`${BASE}/entries/${assetIds.video}/`) || path.startsWith(`${BASE}/entries/${assetIds.audio}/`)) {
+      const id = path.includes(assetIds.video) ? assetIds.video : assetIds.audio;
+      if (path.endsWith("/leases")) return ok({ entry: id, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 });
+      if (path.endsWith("/leases/release")) return ok({ released: true });
+      if (path.endsWith("/events") || path.endsWith("/versions") || path.endsWith("/references") || path.endsWith("/drafts")) return ok({ items: [], next: null });
     }
     if (path === `${BASE}/entries/${assetIds.blossom}` && call.method === "GET")
       return ok({

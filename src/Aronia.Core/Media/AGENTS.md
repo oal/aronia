@@ -14,6 +14,7 @@
   row's `storage_key`. Code that removes a row with a file writes the key to `removed_files` in the same transaction, and only `RemovedFiles` calls
   `IBlobStore.DeleteAsync`, outside any transaction. A new way to store a file makes a key of its own.
   A fall-through fetch puts under its row's key with no lock, so code that removes such a row's key records it pending (`AddPendingRemovedFileAsync`). `BlobCollectTests` holds the interleavings.
+- A file for a media element goes through `uploads.link` (a signed address on `uploads/{sha256}/content`), never a bearer route: `<video>` and `<audio>` can't send a bearer token.
 - Blob stores: `BlobStoreContract` (in `tests/Aronia.IntegrationTests/BlobStoreTests.cs`) is what every `IBlobStore`
   must do; it runs against the file system store, `S3BlobStore` on MinIO and `AzureBlobStore` on Azurite, which
   `BlobEmulators` starts once per run with Testcontainers (MinIO no longer publishes images: the default is
