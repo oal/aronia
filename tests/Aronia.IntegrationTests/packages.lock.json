@@ -918,7 +918,8 @@
       "example.model": {
         "type": "Project",
         "dependencies": {
-          "Aronia.Abstractions": "[0.1.0, )"
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Aronia.Forms": "[0.1.0, )"
         }
       },
       "AWSSDK.S3": {

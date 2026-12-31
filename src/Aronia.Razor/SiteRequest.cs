@@ -210,6 +210,18 @@ public sealed partial class SiteRequest
     /// </summary>
     internal string? CacheControl { get; set; }
 
+    /// <summary>Whether this request must never be read from or kept in the page cache (a form post's page).</summary>
+    internal bool BypassCache { get; set; }
+
+    /// <summary>The status the page is rendered with instead of 200 (a form post's 422, 429 or 503).</summary>
+    internal int? AnswerStatus { get; set; }
+
+    /// <summary>The path to render instead of the request's (a form post to <c>/__aronia/form</c> renders its page).</summary>
+    internal string? RenderPath { get; set; }
+
+    /// <summary>The locale to render instead of the host's, on a site where paths name none (a form post in preview).</summary>
+    internal string? RenderLocale { get; set; }
+
     /// <summary>The page from the page cache that answered the request, or null.</summary>
     internal KeptPage? Kept { get; set; }
 
@@ -241,6 +253,10 @@ public sealed partial class SiteRequest
         Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin, earlier.SitePerRequest);
         CacheControl = earlier.CacheControl;
         PreviewPresented = earlier.PreviewPresented;
+        RenderPath = earlier.RenderPath;
+        RenderLocale = earlier.RenderLocale;
+        BypassCache = earlier.BypassCache;
+        AnswerStatus = earlier.AnswerStatus;
         // A page that ends in another answer (NavigationManager.NotFound()) keeps the limits it set.
         Limit = earlier.Limit;
     }

@@ -41,6 +41,7 @@ public static class FormsBuilderExtensions
         services.TryAddScoped<FormSubmissions>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormMessagesStartup>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, FormsStartup>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, RazorFormsWarning>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IUserRecords, FormsUserRecords>());
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, FormSubmissionEndpoints>());
         if (!services.Any(d => d.ServiceType == typeof(FormsPruneJob)))

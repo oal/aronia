@@ -1091,6 +1091,13 @@
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.14, )"
         }
       },
+      "aronia.forms": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Aronia.AspNetCore": "[0.1.0, )"
+        }
+      },
       "aronia.graphql": {
         "type": "Project",
         "dependencies": {
@@ -1174,7 +1181,8 @@
       "example.model": {
         "type": "Project",
         "dependencies": {
-          "Aronia.Abstractions": "[0.1.0, )"
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Aronia.Forms": "[0.1.0, )"
         }
       },
       "Aspire.Hosting": {

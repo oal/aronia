@@ -38,6 +38,7 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Assistant` | The admin assistant, on a model the host configures |
 | `Aronia.Statistics` | Statistics: how people and AI find and read the site, as totals and things to do |
 | `Aronia.Forms` | Forms: a form as content, its submissions kept for a limited time, the submit endpoint, spam checks and labels in English and Norwegian |
+| `Aronia.Forms.Razor` | Forms on Razor sites: the component views for a form and its inputs, the `/__aronia/form` address, sending in process or from a site-only host, and the script that sends without reloading the page |
 | `Aronia.Media.NetVips` | Image probing and transforms |
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores |
 | `Aronia.Search.Vector` | Vector and hybrid search on pgvector |

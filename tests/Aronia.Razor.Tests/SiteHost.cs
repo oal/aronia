@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.AspNetCore;
 using Aronia.Hosting;
+using Aronia.Forms.Razor;
 using Aronia.Media.NetVips;
 using Aronia.Razor.Tests.Site;
 using Aronia.TestStorage;
@@ -95,7 +96,7 @@ internal static class SiteHost
         var blobs = Path.Combine(Path.GetTempPath(), "aronia-razor-tests");
         return AroniaTestHost.StartAsync<SiteModel>(cms =>
         {
-            cms.AddSite<MainSite>().AddSite<HostsSite>().UseFileSystemBlobs(blobs).UseNetVips().AddRazorSite<App>(o =>
+            cms.AddSite<MainSite>().AddSite<HostsSite>().UseFileSystemBlobs(blobs).UseNetVips().AddRazorForms().AddRazorSite<App>(o =>
             {
                 o.Site = site;
                 configure?.Invoke(o);
