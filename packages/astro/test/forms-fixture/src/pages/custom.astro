@@ -1,0 +1,14 @@
+---
+import Form from "@aronia-cms/forms/astro";
+import { FORM } from "../form.ts";
+import EmailInput from "../EmailInput.astro";
+
+const path = Astro.url.pathname;
+---
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Custom</title></head>
+  <body>
+    <h1>Custom input</h1>
+    <Form value={FORM} locale="en" page={path} components={{ formEmailInput: EmailInput }} />
+  </body>
+</html>

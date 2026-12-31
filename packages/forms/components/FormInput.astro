@@ -1,0 +1,177 @@
+---
+// One input's built-in control, with the same markup, classes and ids as the React and Razor components
+// (docs/spec/14-forms.md#accessibility-and-appearance).
+import { INPUT_TYPES, type FormContext, type FormField } from "../dist/index.js";
+import { richTextHtml } from "../dist/astro.js";
+
+interface Props {
+  field: FormField;
+  context: FormContext;
+}
+
+const { field } = Astro.props;
+const type = field.input.type;
+const fields = field.input.fields;
+const aria: Record<string, string> = {
+  ...(field.error !== null ? { "aria-invalid": "true" } : {}),
+  ...(field.describedBy !== null ? { "aria-describedby": field.describedBy } : {}),
+};
+const common = {
+  id: field.id,
+  name: field.name,
+  required: field.required,
+  ...aria,
+};
+const help = field.helpText !== null && field.helpId !== null ? { id: field.helpId, text: field.helpText } : null;
+// The browser drops a line break right after <textarea>, so an answer that starts with one gets another before it.
+const longText = field.text.startsWith("\n") || field.text.startsWith("\r") ? `\n${field.text}` : field.text;
+const html = type === INPUT_TYPES.richText ? richTextHtml(fields.text) : null;
+---
+
+{type === INPUT_TYPES.richText ? (
+  <div class="aronia-form-text" set:html={html} />
+) : type === INPUT_TYPES.checkbox ? (
+  <>
+    <div class="aronia-form-choice">
+      <input
+        type="checkbox"
+        id={field.id}
+        name={field.name}
+        value="true"
+        checked={field.checked}
+        required={field.required}
+        aria-invalid={field.error !== null ? "true" : field.required ? "false" : undefined}
+        aria-describedby={field.describedBy ?? undefined}
+      />
+      <label for={field.id}>
+        {field.required ? `${field.label} ` : field.label}
+        {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+      </label>
+    </div>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+  </>
+) : type === INPUT_TYPES.choice ? (
+  <fieldset id={`${field.id}-group`} class="aronia-form-choices" role="radiogroup" aria-required={field.required ? "true" : undefined} {...aria}>
+    <legend>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+    </legend>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    {field.options.map((option) => (
+      <div class="aronia-form-choice">
+        <input
+          type="radio"
+          id={option.id}
+          name={field.name}
+          value={option.key}
+          checked={field.values.length === 1 && (field.values[0] ?? "").trim() === option.key}
+        />
+        <label for={option.id}>{option.label}</label>
+      </div>
+    ))}
+  </fieldset>
+) : type === INPUT_TYPES.multipleChoice ? (
+  <fieldset id={`${field.id}-group`} class="aronia-form-choices" {...aria}>
+    <legend>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required">{field.requiredText}</span>}
+    </legend>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    {field.options.map((option) => (
+      <div class="aronia-form-choice">
+        <input
+          type="checkbox"
+          id={option.id}
+          name={field.name}
+          value={option.key}
+          checked={field.values.some((value) => value.trim() === option.key)}
+        />
+        <label for={option.id}>{option.label}</label>
+      </div>
+    ))}
+  </fieldset>
+) : type === INPUT_TYPES.longText ? (
+  <>
+    <label for={field.id}>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+    </label>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    <textarea
+      {...common}
+      rows={5}
+      autocomplete={field.autocomplete ?? undefined}
+      minlength={fields.minLength ?? undefined}
+      maxlength={fields.maxLength ?? undefined}
+      set:text={longText}
+    />
+  </>
+) : type === INPUT_TYPES.email ? (
+  <>
+    <label for={field.id}>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+    </label>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    <input {...common} type="email" value={field.text} autocomplete="email" inputmode="email" maxlength="254" />
+  </>
+) : type === INPUT_TYPES.phone ? (
+  <>
+    <label for={field.id}>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+    </label>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    <input {...common} type="tel" value={field.text} autocomplete="tel" inputmode="tel" maxlength="32" />
+  </>
+) : type === INPUT_TYPES.number ? (
+  <>
+    <label for={field.id}>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+    </label>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    <input
+      {...common}
+      type="number"
+      value={field.text}
+      inputmode="decimal"
+      step="any"
+      autocomplete={field.autocomplete ?? undefined}
+      min={fields.min ?? undefined}
+      max={fields.max ?? undefined}
+    />
+  </>
+) : type === INPUT_TYPES.date ? (
+  <>
+    <label for={field.id}>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+    </label>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    <input
+      {...common}
+      type="date"
+      value={field.text}
+      autocomplete={field.autocomplete ?? undefined}
+      min={fields.min !== null && fields.min !== undefined ? String(fields.min) : undefined}
+      max={fields.max !== null && fields.max !== undefined ? String(fields.max) : undefined}
+    />
+  </>
+) : type === INPUT_TYPES.shortText ? (
+  <>
+    <label for={field.id}>
+      {field.required ? `${field.label} ` : field.label}
+      {field.required && <span class="aronia-form-required" aria-hidden="true">{field.requiredText}</span>}
+    </label>
+    {help !== null && <p id={help.id} class="aronia-form-help">{help.text}</p>}
+    <input
+      {...common}
+      type="text"
+      value={field.text}
+      autocomplete={field.autocomplete ?? undefined}
+      minlength={fields.minLength ?? undefined}
+      maxlength={fields.maxLength ?? undefined}
+    />
+  </>
+) : null}

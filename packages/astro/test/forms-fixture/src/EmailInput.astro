@@ -1,0 +1,16 @@
+---
+// A site's own markup for one input type, replacing the built-in email input.
+import type { FormContext, FormField } from "@aronia-cms/forms";
+
+interface Props {
+  field: FormField;
+  context: FormContext;
+}
+
+const { field } = Astro.props;
+---
+<div class="custom-email">
+  <label for={`custom-${field.id}`}>{field.label}</label>
+  <input id={`custom-${field.id}`} name={field.name} type="email" value={field.text} required={field.required}
+    aria-invalid={field.error !== null ? "true" : undefined} />
+</div>

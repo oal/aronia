@@ -33,8 +33,33 @@ import {
   type Visitor,
 } from "@aronia-cms/client";
 import { createCollector } from "@aronia-cms/client/collector";
-import { handlePreviewRequest, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega, siteOfRequest, withMarksInTextOnly } from "@aronia-cms/preview";
+import { handlePreviewRequest, PREVIEW_SLOT_HEADER, previewSessionOfRequest, previewTokenOfRequest, previewWantsStega, requestedPreviewSlot, siteOfRequest, withMarksInTextOnly } from "@aronia-cms/preview";
+import {
+  createFormEndpoint,
+  FORM_ENDPOINT,
+  type FormMessages,
+  type FormMessagesInput,
+  type FormPost,
+} from "@aronia-cms/forms";
+import { bypassesPageCacheForForm, currentFormPost, currentFormRequest, formStateOf, withFormRequestScope } from "@aronia-cms/forms/server";
 import { isGone, setAronia } from "./locals.js";
+
+/** The forms part of the middleware: `POST /__aronia/form` and the post a page draws again. */
+export interface FormsMiddlewareOptions {
+  /**
+   * The site a form is submitted to. Default: the middleware's `site` option, else `main`. In preview the session's
+   * site is used.
+   */
+  site?: string | ((request: Request, previewToken: string | null) => string | Promise<string>);
+  /** The service token with the scope `forms:submit`. Default: `ARONIA_FORMS_TOKEN` from the environment. */
+  token?: string | (() => string | undefined);
+  /** The most the site waits for the CMS, in milliseconds. Default and maximum 10 000. */
+  timeoutMs?: number;
+  /** Extra visitor messages by locale, or a function giving the messages for a locale. */
+  messages?: FormMessagesInput | ((locale: string) => FormMessages);
+  /** The address the endpoint is mounted at. Default `/__aronia/form`. */
+  path?: string;
+}
 
 export interface AroniaMiddlewareOptions {
   /** The CMS's base URL, for the preview check and the preview stream. Default: the client's own. */
@@ -100,6 +125,12 @@ export interface AroniaMiddlewareOptions {
    */
   statistics?: boolean;
   /**
+   * Forms (docs/spec/14-forms.md): mounts `POST /__aronia/form`, which checks the post comes from the site, sends it
+   * to the CMS and answers JSON for a fetch or a 303 or the posted page again for a plain form post. The visitor's
+   * address is Astro's `clientAddress`, never a request header. Without it, the site has no forms endpoint.
+   */
+  forms?: FormsMiddlewareOptions;
+  /**
    * Who may show the site in a frame beside the site itself, a list of CSP sources: `["https://partner.example.com"]`. With or without
    * the full policy (`contentSecurity` of the integration, `@aronia-cms/astro/integration`). The admin's preview pane needs nothing here. A
    * `frame-ancestors` of the app's own wins over this. With `contentSecurity` one page says it in its frontmatter,
@@ -142,6 +173,53 @@ function withNoStore(response: Response): Response {
   const headers = new Headers(response.headers);
   headers.set("Cache-Control", "no-store");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** What a plain form post found out, for the page it draws again. */
+interface RequestMemo {
+  visitor?: Promise<Visitor | null>;
+  preview?: Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>>;
+}
+
+/** A response without any cache tag header: what a form's state depends on is never tagged. */
+function withoutTagHeaders(response: Response, tagHeader: string): Response {
+  if (!response.headers.has(tagHeader) && !response.headers.has("Cache-Tag")) return response;
+  const headers = new Headers(response.headers);
+  headers.delete(tagHeader);
+  headers.delete("Cache-Tag");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
+/** The same request at the site's public URL, with its body still unread (for the form endpoint's origin check). */
+function requestWithUrl(request: Request, url: URL): Request {
+  if (request.url === url.href) return request;
+  const init = {
+    method: request.method,
+    headers: request.headers,
+    body: request.body,
+    duplex: "half",
+    signal: request.signal,
+  } as RequestInit & { duplex: "half" };
+  return new Request(url, init);
+}
+
+/**
+ * The inner GET for a form's page drawn again: the visitor's cookies and headers, no body, the posted page's address
+ * and the original request's signal. The preview slot the post was sent in is carried in its header, as the frame
+ * named it in its Referer or the form's address.
+ */
+function formPageRequest(request: Request, pageUrl: URL): Request {
+  const headers = new Headers();
+  for (const [name, value] of request.headers) {
+    const lower = name.toLowerCase();
+    if (lower === "content-type" || lower === "content-length" || lower === "origin" || lower === "host"
+      || lower === "referer" || lower === "accept-encoding" || (lower.startsWith("sec-fetch-") && lower !== "sec-fetch-dest")) continue;
+    headers.set(name, value);
+  }
+  headers.set("accept", "text/html,application/xhtml+xml");
+  const slot = requestedPreviewSlot(request);
+  if (slot !== null) headers.set(PREVIEW_SLOT_HEADER, slot);
+  return new Request(pageUrl, { method: "GET", headers, signal: request.signal });
 }
 
 /** The parts of a served site (`GET /sites`) the probe-Host lookup reads: its configured origins. */
@@ -289,6 +367,60 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     token: () => env("ARONIA_STATISTICS_TOKEN"),
     ...(options.fetch ? { fetch: options.fetch } : {}),
   });
+  /** Each POST /__aronia/form's Astro context, for its visitor address. */
+  const formContexts = new WeakMap<Request, Parameters<MiddlewareHandler>[0]>();
+  /** Each POST /__aronia/form's visitor reader, from the request's own sign-in. */
+  const formVisitors = new WeakMap<Request, () => Promise<Visitor | null>>();
+  /** Each POST /__aronia/form's preview check, shared with the page drawn again. */
+  const formPreviews = new WeakMap<Request, (request: Request) => Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>>>();
+  /** Each POST /__aronia/form's renderer of the posted page, set by the request that received it. */
+  const postedRenders = new WeakMap<Request, (post: FormPost) => Promise<Response>>();
+  /** What each post found out about its visitor and preview, until the page it draws takes it. */
+  const postMemos = new WeakMap<FormPost, RequestMemo>();
+  const formEndpoint: ((request: Request) => Promise<Response | null>) | null = options.forms === undefined
+    ? null
+    : createFormEndpoint({
+      cmsUrl: baseUrl,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      token: options.forms.token ?? (() => env("ARONIA_FORMS_TOKEN")),
+      ...(options.forms.site !== undefined
+        ? { site: options.forms.site }
+        : options.site !== undefined
+          ? { site: options.site }
+          : {}),
+      tagHeader,
+      // Astro's clientAddress: from the connection (or an adapter's trusted proxy), never a header the visitor sent.
+      visitorAddress: (request) => formContexts.get(request)?.clientAddress ?? null,
+      ...(options.visitor
+        ? {
+            visitorGroups: async (request: Request) => {
+              const read = formVisitors.get(request);
+              if (read === undefined) return null;
+              const visitor = await read();
+              return visitor === null ? null : [...visitor.groups];
+            },
+          }
+        : {}),
+      previewToken: async (request: Request) => {
+        // Null for a token that stopped working. A check that fails throws, and the endpoint then sends nothing.
+        const read = formPreviews.get(request);
+        const checked = read === undefined
+          ? await previewSessionOfRequest(request, {
+              baseUrl,
+              ...(options.fetch ? { fetch: options.fetch } : {}),
+            })
+          : await read(request);
+        return checked === null ? null : { token: checked.token, site: checked.session.site };
+      },
+      renderPage: async (request, post) => {
+        const draw = postedRenders.get(request);
+        if (draw === undefined) throw new Error("The form's page has no request to be drawn in.");
+        return draw(post);
+      },
+      ...(options.forms.messages !== undefined ? { messages: options.forms.messages } : {}),
+      ...(options.forms.timeoutMs !== undefined ? { timeoutMs: options.forms.timeoutMs } : {}),
+      ...(options.forms.path !== undefined ? { path: options.forms.path } : {}),
+    });
   /** Requests whose missing page is counted: Astro runs the middleware for the 404 page with the same one. */
   const missed = new WeakSet<Request>();
   /** Requests whose visitor hook threw: their error page runs without the hook and without the page cache. */
@@ -427,6 +559,21 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       requestDeadlines.set(request, deadline);
     }
     const requestDeadline = deadline ?? null;
+    // Only the posted page takes what its post found out. Every other pass asks again, also one that a page rewrites to:
+    // the page before it may have signed the visitor in or out.
+    const drawing = currentFormPost();
+    const memo: RequestMemo = (drawing === null ? undefined : postMemos.get(drawing)) ?? {};
+    if (drawing !== null) postMemos.delete(drawing);
+    const previewOf = (target: Request): Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>> => {
+      if (memo.preview === undefined) {
+        const previewCheck = { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) };
+        memo.preview = previewSessionOfRequest(
+          target,
+          requestDeadline === null ? previewCheck : { ...previewCheck, timeoutMs: Math.max(1, requestDeadline - Date.now()) },
+        );
+      }
+      return memo.preview;
+    };
     const requestUrl = new URL(request.url);
     const revalidating = requestUrl.pathname === revalidatePath;
     const { url, failed: originsUnread } = revalidating ? { url: requestUrl, failed: false } : await publicUrlOf(request, requestDeadline);
@@ -479,24 +626,28 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
     // public). If the hook throws, this request's error page is still rendered, without the hook and without touching
     // the cache: never the public page.
     let visitor: Visitor | null = null;
-    if (options.visitor && !hookFailed.has(request)) {
-      try {
-        visitor = (await options.visitor(context)) ?? null;
-      } catch (error) {
-        hookFailed.add(request);
-        console.error("Aronia: the visitor hook failed.", error);
-        throw error;
+    let signedIn = false;
+    const resolveVisitor = async (): Promise<Visitor | null> => {
+      if (memo.visitor === undefined) {
+        memo.visitor = (async () => {
+          if (!options.visitor || hookFailed.has(request)) return null;
+          try {
+            return (await options.visitor(context)) ?? null;
+          } catch (error) {
+            hookFailed.add(request);
+            console.error("Aronia: the visitor hook failed.", error);
+            throw error;
+          }
+        })();
       }
-    }
-    const signedIn = visitor !== null;
+      visitor = await memo.visitor;
+      signedIn = visitor !== null;
+      return visitor;
+    };
     let renderedSite: string | null = options.site ?? cms.siteId;
     let adminOrigin: string | null = null;
     const renderPage = async (limit: PageCacheLimit): Promise<Response> => {
-      const previewCheck = { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) };
-      const session = await previewSessionOfRequest(
-        address,
-        requestDeadline === null ? previewCheck : { ...previewCheck, timeoutMs: Math.max(1, requestDeadline - Date.now()) },
-      );
+      const session = await previewOf(address);
       adminOrigin = session?.session.adminOrigin ?? null;
       const tags = createTagCollector();
       const stega = session !== null && previewWantsStega(session.session, options.stega);
@@ -652,7 +803,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       rendering.set(context.locals, limit);
       let response: Response;
       try {
-        response = await renderPage(limit);
+        // Each pass counts its own copies of a form. A page drawn inside another (a rewrite) keeps the post and the
+        // request the visitor sent, whose address and cookies decide the sent message.
+        response = await withFormRequestScope(currentFormPost(), () => renderPage(limit), currentFormRequest() ?? request);
       } finally {
         if (outer) rendering.set(context.locals, outer);
         else rendering.delete(context.locals);
@@ -663,12 +816,37 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       return limit.applyTo(response);
     };
 
+    /** Draws the posted page again for a plain form post, with a real GET rewrite through the whole middleware chain. */
+    const renderPosted = async (post: FormPost, postedRequest: Request): Promise<Response> => {
+      const pageUrl = new URL(post.page, url);
+      const inner = formPageRequest(postedRequest, pageUrl);
+      await resolveVisitor();
+      postMemos.set(post, memo);
+      return withFormRequestScope(post, () => context.rewrite(inner));
+    };
+
+    // POST /__aronia/form (and 405 for anything else there): the endpoint's answer is complete, kept out of the page
+    // cache below, and the posted page is drawn again through the same renderer above.
+    if (formEndpoint !== null && url.pathname === (options.forms?.path ?? FORM_ENDPOINT)) {
+      const formRequest = request.method === "POST" ? requestWithUrl(request, url) : address;
+      formContexts.set(formRequest, context);
+      formVisitors.set(formRequest, resolveVisitor);
+      formPreviews.set(formRequest, previewOf);
+      postedRenders.set(formRequest, (post) => renderPosted(post, formRequest));
+      const answered = await formEndpoint(formRequest);
+      if (answered !== null) return secured(capped(answered, renderedSite), url, adminOrigin);
+    }
+    await resolveVisitor();
+
     // A page rewritten to (this pass, inside another's render) hands its limit and age on, also when it came from the cache.
     const outer = rendering.get(context.locals);
+    // A request with the sent cookie or the form's query parameter never reads from or fills the page cache, and its
+    // answer is no-store (docs/spec/14-forms.md#the-page-cache-and-the-message).
+    const formBypass = bypassesPageCacheForForm(request) || currentFormPost() !== null;
     // Requests in preview never touch the cache (their responses are private, no-store anyway), nor do a signed-in visitor's
     // or one whose visitor hook failed. A request whose origin lookup failed may have fallen back to the first site, so
     // it is never kept or answered from it.
-    const response = cache && !inPreview && !signedIn && !originsUnread && !hookFailed.has(request) ? await cache.handle(address, render, { deadline: requestDeadline }) : await render();
+    const response = cache && !inPreview && !signedIn && !originsUnread && !hookFailed.has(request) && !formBypass ? await cache.handle(address, render, { deadline: requestDeadline }) : await render();
     outer?.include(response);
     // Outside the cache, so a page it answers counts too. Astro shows 404.astro for an empty 404, through this middleware
     // again or, when that page is prerendered, without it: so it counts here, as the page it becomes, and only once.
@@ -678,6 +856,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const page = becomesPage ? new Response(null, { status: 404, headers: { "Content-Type": "text/html" } }) : response;
       collector.page(address, page, { publicUrl: url, site: renderedSite, preview: inPreview });
     }
-    return secured(capped(originsUnread ? withNoStore(response) : response, renderedSite), url, adminOrigin);
+    const final = originsUnread || formBypass ? withoutTagHeaders(withNoStore(response), tagHeader) : response;
+    return secured(capped(final, renderedSite), url, adminOrigin);
   };
 }

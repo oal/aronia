@@ -1,0 +1,26 @@
+---
+// A site's own markup for the whole form, getting the form's context.
+import type { FormContext } from "@aronia-cms/forms";
+
+interface Props {
+  context: FormContext;
+}
+
+const { context } = Astro.props;
+---
+<form {...{ method: context.formAttributes.method, action: context.formAttributes.action, class: context.formAttributes.className }}
+  novalidate data-aronia-form="" data-aronia-endpoint={context.endpoint}
+  data-aronia-try-again={context.tryAgainText} data-aronia-cannot-send={context.cannotSendText}
+  data-aronia-summary={context.errorSummaryText} data-aronia-summary-id={context.summaryId}>
+  {context.hiddenFields.map((hidden) => <input type="hidden" name={hidden.name} value={hidden.value} />)}
+  <input type="hidden" name="answers[topic]" value="order" />
+  <input type="hidden" name="answers[agree]" value="true" />
+  <div class="aronia-form-protection" hidden aria-hidden="true">
+    <input type="text" name="hidden" tabindex="-1" autocomplete="off" aria-hidden="true" />
+  </div>
+  <div data-aronia-input="name" data-aronia-label="Name" data-aronia-error-id={context.errorIdOf("name")}>
+    <label for={context.idOf("name")}>Name</label>
+    <input id={context.idOf("name")} name={context.nameOf("name")} type="text" value={context.answerOf("name")[0] ?? ""} />
+  </div>
+  <button type="submit">{context.submitText}</button>
+</form>

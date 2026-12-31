@@ -327,6 +327,9 @@ importers:
       '@aronia-cms/client':
         specifier: workspace:*
         version: link:../client
+      '@aronia-cms/forms':
+        specifier: workspace:*
+        version: link:../forms
       '@aronia-cms/preview':
         specifier: workspace:*
         version: link:../preview
@@ -343,9 +346,15 @@ importers:
       astro:
         specifier: 7.4.13
         version: 7.4.13(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+      axe-core:
+        specifier: 4.14.1
+        version: 4.14.1
       happy-dom:
         specifier: 21.0.4
         version: 21.0.4
+      playwright-core:
+        specifier: 1.65.0
+        version: 1.65.0
       typescript:
         specifier: 6.0.3
         version: 6.0.3
