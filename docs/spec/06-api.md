@@ -134,7 +134,7 @@ The catalog today:
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
-| `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, without publishing or needing to; what only publishing has (approval, locks) isn't in it |
+| `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, `with` others too; not what only publishing has (approval, locks) |
 | `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`; `publishUntil` sets the entry's end time with the publish, [03](03-content-model.md#publish-until): later publishes keep it, and one already past is refused with `publishUntilPassed`; `with`, up to 100 more entries to publish in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
@@ -151,7 +151,7 @@ The catalog today:
 | `changesets.list` | Read | `GET /changesets` (with a site limit, leaves out changesets whose entries are all in sites the actor doesn't read before paging, [09](09-security.md#changesets-and-sites); `state`, `kind`, `limit`, `after`: the `next` of the page before; M10-D. `owner` and `author`, each `me` or an actor's id, and `awaitingMyReview`: in review, not written to by the caller (in any way, four-eyes or not), and the caller may approve, by the approve gate's rules: a person (a user, not an agent) whom the executor's policy lets run `changesets.approve`; empty for anyone else. `kind` must be a changeset kind. `sort=publishAt`, the changesets with a publish time (scheduled ones, and failed ones when it came; never a wanted time), soonest first, paged the same way; the default stays the most recently updated first. Each changeset's `owner` and its review's authors carry the actor's display `name`, and an agent's changeset has an empty `title`: surfaces name it from its owner and client. `finished`: `false` for the changesets still under way (every state but `published` and `abandoned`; what `aronia cs ls` lists by default), `true` for those two; not with `state`, and `true` not with `awaitingMyReview`. `authorClient`, the changesets written to through a client (`aronia-assistant`: the admin assistant's), by `author` when one is named; writes recorded before M22-B have no client). `site`: the changesets that touch an entry of the site (a draft, a structural change or a published version of one, which a published changeset leaves; checkpoints don't count, so an entry taken out of a changeset no longer ties it to the site; a published or abandoned changeset's recorded sites count too; shared entries belong to no site, so a changeset of shared entries alone matches none), refused for a site the model doesn't have; every item, and `changesets.get`, names the sites its entries belong to in `sites` (a finished changeset's recorded sites; sorted, empty for shared entries only) |
 | `changesets.update` | Write | `PATCH /changesets/{changeset}` (`title`, `description`, `version`; only in a state that takes writes: open, in review or approved, else `changesetNotOpen`; needs the actor to own it or a grant that may change content in one of its sites, else `refused`/`missingPermission`, [09](09-security.md#changesets-and-sites)) |
 | `changesets.addEntry` | Write | `POST /changesets/{changeset}/entries` (`move` moves the shared draft instead of copying it; with it, `baseRevision` is the shared draft's revision the caller read, and a shared draft written since is refused, `conflict`/`revisionMismatch`) |
-| `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` (`move` moves the drafts into the shared draft instead of throwing them away, [03](03-content-model.md#changesets); with it, `baseRevision` is the newest revision of the changeset's drafts the caller read, and a move that lets more people read the entry needs the dry run's confirm token) |
+| `changesets.removeEntry` | Write | `POST /changesets/{changeset}/entries/{entry}/remove` (`move` moves the drafts into the shared draft instead of throwing them away, [03](03-content-model.md#changesets-planned-and-reviewable-changes); with it, `baseRevision` is the newest revision of its drafts the caller read, and a move that lets more people read the entry needs the dry run's confirm token) |
 | `changesets.diff` | Read | `GET /changesets/{changeset}/diff` (after a review, `since`: which one, and per entry what changed since its reviewer read it, [03](03-content-model.md#changeset-lifecycle)) |
 | `changesets.compare` | Read | `GET /changesets/{changeset}/compare` (what the admin's review reads, for an open or a published changeset, [below](#comparing-a-changeset-m24)) |
 | `changesets.validate` | Read | `POST /changesets/{changeset}/validate` |
@@ -1142,18 +1142,18 @@ An optional reference to an entry that isn't live is `null` on the site, so a pu
 - **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning. One whose end time
   has passed when the changeset publishes, or is scheduled to, does, with that time in the message.
 - **Only what this publish puts live is asked**, never what was live before.
+- **`pictureWithoutText`** has the same fields: a part going live shows an image without `alt` or a text of its own.
+  Only dry runs and validations give it.
 - When the caller withholds personal data and the field of the entry the warning is about holds it, the warning stays without its `target`.
 
 ### Publishing entries together
 
-`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path. It
-is for work that only holds as a whole: a new page under a new section, or settings that require a page which isn't live.
+`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path.
 
 - **One transaction, judged together.** Each entry goes through the checks it would alone (rights, approvals, grant limits,
   fields, routes, scheduled changesets), against a site where all of them are published. A parent or a required reference in
   the list counts as live if publishing it puts it there. Either all of it goes live or none of it.
-- **One dry run, one confirm token.** The token binds to every entry named, so an edit to any of them after the dry run makes it
-  stale.
+- **One dry run, one confirm token.** An edit to any of the entries after the dry run makes the token stale.
 - **The result** describes the first entry as before. Its `with` has one item for each other entry, in the order given: `entry`,
   `type`, `changes`, `published` and `unchanged`. An entry that is the same as on the site has `published: null` and
   `unchanged: true`, and doesn't stop the others. An entry named twice counts once.

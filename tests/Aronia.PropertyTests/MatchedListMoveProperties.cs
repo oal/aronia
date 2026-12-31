@@ -23,7 +23,7 @@ internal sealed record FormCommand(FormStep Step, int Layer, bool Norwegian, int
 
 /// <summary>
 /// A form with a matched list, published in English, edited in the shared draft and two changesets, given Norwegian in any of
-/// them, published and moved out whole or by language in random order (docs/spec/03-content-model.md#changesets). A step may be refused. After each one:
+/// them, published and moved out whole or by language in random order (docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes). A step may be refused. After each one:
 /// the shared draft has the same items in both languages unless a conflict on the list waits, so has the site after a
 /// publish, and a move out loses no text the changeset had. Changeset publishes and moves in are kept out.
 /// </summary>

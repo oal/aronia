@@ -197,6 +197,7 @@ internal static class ChangesetPublishing
             {
                 await Publisher.CheckWideningAsync(ctx, next, outcomes, ct, state).ConfigureAwait(false);
                 await Publishing.WarnReferencesNotLiveAsync(ctx, next, outcomes, ct, moment).ConfigureAwait(false);
+                await Publishing.WarnPicturesWithoutTextAsync(ctx, next, outcomes, ct).ConfigureAwait(false);
                 if (state.Entries.Count == 0 || !await ObservePlacesNowAsync(ctx, changeset, ct).ConfigureAwait(false))
                 {
                     await Publisher.ObservePlacesAsync(ctx, next, outcomes, ct).ConfigureAwait(false);
@@ -594,6 +595,7 @@ internal static class ChangesetPublishing
             throw Hinted(ex, outcomes.Count, publishing);
         }
         await Publishing.WarnReferencesNotLiveAsync(ctx, state, outcomes, ct, moment).ConfigureAwait(false);
+        await Publishing.WarnPicturesWithoutTextAsync(ctx, state, outcomes, ct).ConfigureAwait(false);
         if (problems is { Count: > 0 })
         {
             return outcomes;

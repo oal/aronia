@@ -238,6 +238,7 @@ export function DecisionDialog({ kind, title, decision, busy, unticked, unchange
   const { t } = useI18n();
   const form = (submit: () => void, heading: string, body: ReactNode, confirm: ReactNode) => (
     <form
+      className="dialog-form"
       onSubmit={(e) => {
         e.preventDefault();
         submit();

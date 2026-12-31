@@ -58,7 +58,7 @@ below). The principles below hold for all of these.
     ones at their next chunk, which also checks its actor again). The authorization server takes the user's shared
     access lock and locks the user's row (`FOR KEY SHARE`) before it claims a code, refresh token or device code or
     answers a consent page, and looks again there whether the user is disabled, in the lock order
-    of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3) (user, then the
+    of [ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order) (user, then the
     connection and its grants, then tokens), so a request racing the deletion or a disabling either issues first (and is
     revoked with the rest) or finds nobody to issue for (`access_denied` at the consent, `invalid_grant` at the token
     endpoint); a deadlock or serialization failure there is retried once and then answered `temporarily_unavailable`
@@ -555,7 +555,7 @@ holder leaves them counting, while disabling one is guarded like the rest). An i
 their invitation's state: inviting them again needs every permission they hold, `roles.manage` included, so only
 someone who could already give roles could send their link. The others are counted under a transaction advisory lock
 on the role managers, taken only by a change that takes `roles.manage` from someone who counts, after that user's row
-lock ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order-as-built-m8-b2-changeset-rows-m9-b1-placement-locks-m14-a3)):
+lock ([ADR 0022](../adr/0022-event-consumers-read-in-transaction-order.md#lock-order)):
 two managers taking it from each other at once serialize, and the second is refused (or, when its token is read after
 the first change, lacks the permission). Roles mapped from an identity provider are the provider's: its next sign-in
 replaces them (`provider:{name}` grants) without this guard, by design, so a holder whose provider stops mapping the
@@ -709,7 +709,7 @@ As built (M21-A):
   differ, and an empty `Types` or `Locales` list is refused at startup (it would give nothing), as is a setting a grant
   doesn't take, a list given as one value (`Types = article` for `Types:0 = article`), one value given as a list or an empty limit (`Site =`, as an
   unset variable gives): left out, each would give the role without the limit. Stored grants carry the
-  same columns ([05](05-storage.md#system-tables)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
+  same columns ([05](05-storage.md#identity-and-access)); `users.setRoles` and `users.invite` take `grants` (`{ role, site?,
   subtree?, types?, locales?, ownOnly? }`) beside `roles` (roles everywhere), and together they replace the assigned
   ones. A grant's limits are checked against the model (a served site, entry types, the site's locales, a subtree that
   is an active page of the site outside changesets: `usage`/`badInput` at `/grants/{i}/…`), and a property a grant

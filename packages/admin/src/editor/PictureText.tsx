@@ -59,6 +59,17 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
     void client.invalidateQueries({ queryKey: ["asset-file", picture.id] });
   }, [savedAt, title, titles, client, picture.id, picture.type]);
 
+  // Without the open language its status is that of something never published: its drafts say whether anything waits.
+  const { missing } = session;
+  const drafts = useQuery({
+    queryKey: ["asset-file", picture.id, "drafts", picture.sys.updatedAt],
+    enabled: missing && ctx.changeset === null && mayRun(access, "drafts.list"),
+    queryFn: async () => (await api.call("drafts.list", { entry: picture.id })).items.some((d) => d.changeset === null && d.changedFields.length > 0),
+  });
+  const waits = missing && drafts.data === true;
+  const { saving } = ctx;
+  useEffect(() => saving.pictureWaits(form, waits), [saving, form, waits]);
+
   // Leased from when somebody goes into the text, as an entry is from when somebody edits it.
   const [entered, setEntered] = useState(false);
   const mayWrite = !readOnly && mayRun(access, "entries.update") && writes(rightsFor(access, session.sys.site, picture.type, session.sys.rights));

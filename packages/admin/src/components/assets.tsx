@@ -84,7 +84,7 @@ export function kindsText(model: FormModel, types: readonly string[], i18n: Pick
 }
 
 /** Why an upload into one of `types` failed: a file of the wrong kind in the page's words, naming the kinds that fit. */
-export function describeUpload(error: unknown, model: FormModel, types: readonly string[], i18n: Pick<I18n, "t" | "list">): ProblemView {
+export function describeUpload(error: unknown, model: FormModel, types: readonly string[], i18n: Pick<I18n, "t" | "list" | "lang">): ProblemView {
   const view = describeProblem(error, i18n);
   if (!isAroniaError(error) || !error.fieldErrors.some((e) => e.code === "badUpload")) return view;
   const kinds = kindsText(model, types, i18n);

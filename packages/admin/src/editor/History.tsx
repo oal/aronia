@@ -174,7 +174,7 @@ export function HistoryPanel({
             })}
           </ol>
           {versions.hasNextPage ? (
-            <Button size="sm" onPress={() => void versions.fetchNextPage()} isDisabled={versions.isFetchingNextPage}>
+            <Button size="sm" onPress={() => void versions.fetchNextPage()} isPending={versions.isFetchingNextPage}>
               {t("changesets.more")}
             </Button>
           ) : null}
@@ -251,7 +251,7 @@ function EventList({ target, entryType, model, revision }: { target: EditorTarge
         ))}
       </ol>
       {events.hasNextPage ? (
-        <Button size="sm" onPress={() => void events.fetchNextPage()} isDisabled={events.isFetchingNextPage}>
+        <Button size="sm" onPress={() => void events.fetchNextPage()} isPending={events.isFetchingNextPage}>
           {t("changesets.more")}
         </Button>
       ) : null}

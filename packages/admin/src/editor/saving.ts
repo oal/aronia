@@ -12,6 +12,8 @@ export interface PictureForm extends OpenForm {
   path: string;
   /** Somebody went into its text: read again now and then, as the form is. */
   entered: boolean;
+  /** It lacks the open language, whose status then says nothing, and has edits in the shared draft: those of a picture that was never published are all of it. */
+  waits: boolean;
 }
 
 export class FormSaving {
@@ -29,10 +31,7 @@ export class FormSaving {
 
   private follow(session: EditorSession): void {
     this.stops.push(
-      session.subscribe(() => {
-        this.version++;
-        for (const listener of [...this.listeners]) listener();
-      }),
+      session.subscribe(() => this.changed()),
     );
   }
 
@@ -53,7 +52,7 @@ export class FormSaving {
     const { model, session } = this.form;
     const locale = type.localized ? session.target.locale : null;
     const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), ...(session.takenNote ? { takenNote: session.takenNote } : {}), ...(session.takes ? { takes: session.takes } : {}), addsLocale: true });
-    const form: PictureForm = { session: own, model, type, path, entered: false };
+    const form: PictureForm = { session: own, model, type, path, entered: false, waits: false };
     this.pictures.set(entry.id, form);
     this.follow(own);
     return form;
@@ -75,8 +74,20 @@ export class FormSaving {
   get picturesChanged(): boolean {
     return this.usedPictures.some((id) => {
       const { session } = this.pictures.get(id)!;
-      return session.dirty || session.sys.status !== "published";
+      return session.dirty || (session.missing ? this.pictures.get(id)!.waits : session.sys.status !== "published");
     });
+  }
+
+  /** What a picture's shared drafts say of it, for one that lacks the open language. */
+  pictureWaits(form: PictureForm, waits: boolean): void {
+    if (form.waits === waits) return;
+    form.waits = waits;
+    this.changed();
+  }
+
+  private changed(): void {
+    this.version++;
+    for (const listener of [...this.listeners]) listener();
   }
 
   get forms(): readonly OpenForm[] {

@@ -255,7 +255,7 @@ Unpublish, Discard, Delete, each only for those who may) and the main action.
 The main action is the next thing to do, one at a time:
 
 1. **2 to decide**, when two texts wait for a choice. It goes to the first ([Saving](#saving)).
-2. **3 things to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
+2. **3 to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
 3. **Publish…**, or **Ask for approval…** where the core says that it is needed.
 4. **Nothing to publish**, or that it waits for approval, has it or is scheduled, as text.
 
@@ -476,14 +476,14 @@ problems show on their fields as they come back.
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
   So does a published picture described anew in the open form, also when the entry has no edits of its own.
-  Any other entry it refers to is named, for the person to tick, or with what to do.
-- **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review, its
-  publish dialog and Check for problems say the same.
-- **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or
-  deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
+  Any other entry it refers to is named, to tick, or with what to do.
+- **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
+  publish dialog and Check for problems say the same, and name pictures without a description.
+- **Right before anything goes out**, what is typed is saved, or it stops. If an entry changed since the
+  dry run, nothing goes out, and the dialog shows it as it is now.
 - **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
   schedule it or ask for its review, with the names of who can approve it. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
-- **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. A changeset that nothing moved into is abandoned.
+- **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. An empty one is abandoned.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
   while it is live.
@@ -906,19 +906,16 @@ first of them. A page opened by hand without its permission says so. The forms s
   its filters, its documents and as whom they are read, its warnings, Edit…, Send test, Delete…, Enable again, and the
   newest 50 deliveries, each with Redeliver). The form (create and edit in one dialog) runs
   `webhooks.create` or `webhooks.update` as a dry run after each change and shows the core's refusals under the
-  field their pointer names (`/where`, `/select`, `/events`, `/url`, …), or as a notice when none does; a `where` that
-  isn't a JSON object is said before asking. The
+  field their pointer names, or as a notice when none does. The
   event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
   rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
   API) as checked boxes. A type of a module
-  that is no longer installed keeps its name as a checked box. Documents, `where` and `select` show only while every chosen pattern matches entry events
-  alone, as the core requires. Editing sends the lists as they are, header values only
+  no longer installed keeps its name as a checked box. Documents, `where` and `select` show only while every chosen pattern matches entry events alone. Editing sends the lists as they are, header values only
   when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
   once, after creating, in a dialog with Copy; closing it opens the new webhook's page.
   When the address moves to another server the core
   asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
-  configuration are read only, saying so. A disabled one says why. A webhook whose creator
-  can no longer read its documents shows the warning ([10](10-platform.md#documents-in-deliveries-m18-b)).
+  configuration are read only. A disabled one says why, and one whose creator can't read its documents warns ([10](10-platform.md#documents-in-deliveries-m18-b)).
 - **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
   run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by `jobs.run`'s dry run as the person types, with the schema below
   it; a destructive job's says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and a host without the scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
@@ -933,8 +930,9 @@ first of them. A page opened by hand without its permission says so. The forms s
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
   declared) runs `handlers.forget`.
-- **Events** (`/admin/system/events`, `audit.read`): the event log (`events.list`), newest first, 20 at a time. Its filters (type from `events.types`, actor, client,
-  entry, changeset, since) are in the panel and the address. Each names its type, retention and actor, links its entry and changeset, and opens its payload.
+- **Events** (`/admin/system/events`, `audit.read`): the event log (`events.list`), newest first. Its filters (type from `events.types`, actor, client,
+  entry, changeset, a day to start from) are in the panel and the address, which has that day's start as `since`. An event is a row: what, who, when, links to its entry and changeset. A press opens its
+  type's name, retention and payload. A type's label is `events.types`', but a changeset's says request, also in the event picker.
 - **Sites** (`/admin/system/sites`; `/admin/settings/sites` leads there) asks for no permission. It shows each served site from `sites.list`, read only: its id, its name (the model's
   label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
   aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor

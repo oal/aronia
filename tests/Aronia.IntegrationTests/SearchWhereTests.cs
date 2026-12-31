@@ -15,7 +15,7 @@ using Aronia.TestStorage;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// A search's <c>where</c> (docs/spec/06-api.md#search, issue #510): the listing's filter applied to the documents
+/// A search's <c>where</c> (docs/spec/06-api.md#preview-stacks-batch-and-search, issue #510): the listing's filter applied to the documents
 /// before candidates are chosen, on every surface, paged by a cursor bound to it, on published content and a preview
 /// stack.
 /// </summary>

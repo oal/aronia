@@ -9,7 +9,7 @@ namespace Aronia.IntegrationTests;
 /// <summary>
 /// When a canonical route and a hidden fallback route share a path, the old address belongs to the page that was served
 /// there: after a section or mount move and a rename of the canonical page, and after two fallback pages swap slugs
-/// (docs/spec/03-content-model.md#route-history).
+/// (docs/spec/03-content-model.md#as-built-m2-d).
 /// </summary>
 public sealed class SharedFallbackRouteHistoryTests
 {

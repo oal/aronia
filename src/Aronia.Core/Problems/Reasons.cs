@@ -490,7 +490,7 @@ public static class Fail
         Create(ProblemCode.Refused, reason.ToString(), "The operation was refused", detail, hint, null, extensions, fix);
 
     /// <summary>
-    /// A direct read of a live entry the reader isn't admitted to (docs/spec/09-security.md#visibility): 401 for a reader
+    /// A direct read of a live entry the reader isn't admitted to (docs/spec/09-security.md#visibility-m20): 401 for a reader
     /// who isn't signed in (no read token, or one narrowed to no visitor), 403 otherwise, with the effective visibility it
     /// needs as <c>visibility</c> (its requirements, each a list of names any of which admits a reader).
     /// </summary>

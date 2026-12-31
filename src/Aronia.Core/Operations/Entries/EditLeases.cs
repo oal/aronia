@@ -301,7 +301,7 @@ internal static class EditLeases
                     "Wait until they close it (a lease lapses two minutes after its last renewal), or take it over with drafts.lease and takeOver: true.");
             }
             ctx.Warn(new WriteWarning("leasedBy", null,
-                $"{who} is editing this entry{where} (an edit lease until {until} UTC): the change was written; they see it when their form reads the draft again."));
+                $"{who} is editing this entry{where} (an edit lease until {until} UTC): {(ctx.DryRun ? "the change would be written all the same, and they would see it when their form reads the draft again" : "the change was written; they see it when their form reads the draft again")}."));
         }
     }
 }

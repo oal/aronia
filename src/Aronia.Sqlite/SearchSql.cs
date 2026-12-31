@@ -13,7 +13,7 @@ namespace Aronia.Sqlite;
 /// </summary>
 internal static class SearchSql
 {
-    /// <summary>The most matches a search ranks (docs/spec/06-api.md#search), the newest: a word most documents have costs no more to rank.</summary>
+    /// <summary>The most matches a search ranks (docs/spec/06-api.md#preview-stacks-batch-and-search), the newest: a word most documents have costs no more to rank.</summary>
     public const int MaxCandidates = SearchQuery.MaxRanked;
 
     private static string Config(SqliteDb db, string locale) =>

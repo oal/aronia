@@ -291,9 +291,9 @@ The rule: a confirmation is not a boundary.
 
 An agent client needs the token on every surface, the Authoring API included, for whatever publishes, destroys or acts outside
 Aronia ([06](06-api.md#dry-runs)); one that turns out to publish nothing needs none. People's clients, and the
-site's own jobs and event handlers, aren't asked by the default policy; an operation that calls `RequireConfirmation`
-itself, such as `changesets.abandon`, is confirmed by every client. A job or event handler confirms with
-`JobContext.ExecuteConfirmedAsync` or `EventHandlerContext.ExecuteConfirmedAsync` ([10](10-platform.md#jobs-with-input)).
+site's own jobs and event handlers, aren't asked by the default policy; an operation that calls `RequireConfirmation`,
+such as `changesets.abandon`, is confirmed by every client. A job or event handler confirms with
+`JobContext.ExecuteConfirmedAsync` or `EventHandlerContext.ExecuteConfirmedAsync` ([10](10-platform.md#jobs-with-input-m18-a)).
 
 As built (M5-B), the CLI's side: a command whose operation publishes, deletes or acts outside Aronia (its effect, or
 `destructive`), or one the server answers with `needs_confirmation`, runs its dry run first. On a terminal, run by a
