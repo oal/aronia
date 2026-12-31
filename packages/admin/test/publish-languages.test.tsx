@@ -33,7 +33,7 @@ async function open(at: MatchedWorld, { locale = "en", first, ...render }: { loc
   renderAt(`/admin/entries/${ID}?locale=${locale}&mode=edit`, fake, render);
   fireEvent.click(await screen.findByTestId("editor-publish"));
   const dialog = await screen.findByTestId("publish-entry");
-  await within(dialog).findByTestId("publish-languages");
+  await within(dialog).findByTestId(/^publish-languages(-all)?$/);
   return { fake, dialog };
 }
 const box = (dialog: HTMLElement, locale: string) => within(within(dialog).getByTestId(`publish-language-${locale}`)).getByRole<HTMLInputElement>("checkbox");
@@ -190,12 +190,67 @@ describe("asking for approval and scheduling", () => {
     await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en"], move: true, baseRevision: 6 }]));
   });
 
-  it("a matched list names the ticked language too, and says that every language goes along", async () => {
+  it("a matched list names every language that goes along, and moves them all with the newest of their revisions", async () => {
     const { fake, dialog } = await open(matchedWorld({ revisions: { en: 6, nb: 9 } }));
     await press(dialog, "publish-ask");
-    expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language with a draft goes along");
+    expect(within(dialog).getByTestId("publish-languages-all").textContent).toBe("Every language with a draft goes along: English and Norwegian Bokmål.");
     await press(dialog, "publish-request-confirm");
-    await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en"], move: true, baseRevision: 6 }]));
+    await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en", "nb"], move: true, baseRevision: 9 }]));
+  });
+
+  it("a matched list leaves out a language without a draft", async () => {
+    const { fake, dialog } = await open(matchedWorld({ locales: ["en", "nb", "sv"], drafted: ["en", "sv"], revisions: { en: 6, sv: 7 } }));
+    await press(dialog, "publish-ask");
+    expect(within(dialog).getByTestId("publish-languages-all").textContent).toBe("Every language with a draft goes along: English and Swedish.");
+    await press(dialog, "publish-request-confirm");
+    await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en", "sv"], move: true, baseRevision: 7 }]));
+  });
+
+  it.each(["publish-ask", "publish-schedule"])("a matched list names the language that goes along incomplete, and what is missing in it (%s)", async (view) => {
+    const { dialog } = await open(matchedWorld({ missing: ["nb"] }));
+    await press(dialog, view);
+    const unready = within(dialog).getByTestId("publish-language-unready-nb");
+    expect(unready.textContent).toBe("Norwegian Bokmål isn't ready yet. 1 text is missing");
+    expect(within(unready).getByRole("link").getAttribute("href")).toContain(`/admin/entries/${ID}?locale=nb&field=items`);
+    expect(within(dialog).queryByTestId("publish-language-unready-en")).toBeNull();
+    expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("can be completed in the request or taken out of it");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("a matched list names a language that goes along and needs an entry that isn't live", async () => {
+    const needs = problem(422, "validation", "requiredRefNotLive", "The entry can't be published", "Publish it first.", { errors: [{ pointer: "/fields/items", code: "requiredRefNotLive", message: "It isn't live.", entry: ID, locale: "nb", target: OTHER }] });
+    const { dialog } = await open(matchedWorld(), { first: (call) => (pathOf(call) === `/entries/${ID}/publish` && (call.body as Body).locales?.includes("nb") ? needs : undefined) });
+    await press(dialog, "publish-ask");
+    expect(within(dialog).getByTestId("publish-language-unready-nb").textContent).toBe("Norwegian Bokmål isn't ready yet. It refers to an entry that isn't live yet.");
+  });
+
+  it("a matched list whose other language was saved since the check stops before anything moves, and then takes the new one", async () => {
+    const at = matchedWorld({ revisions: { en: 6, nb: 9 } });
+    const { fake, dialog } = await open(at);
+    await press(dialog, "publish-ask");
+    at.revisions = { en: 6, nb: 10 };
+    await press(dialog, "publish-request-confirm");
+    expect((await within(dialog).findByTestId("publish-changed")).textContent).toContain("Packing list changed after you ticked it");
+    expect(calls(fake, "/changesets", false)).toEqual([]);
+    expect(moved(fake)).toEqual([]);
+    await press(dialog, "publish-ask");
+    await press(dialog, "publish-request-confirm");
+    await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en", "nb"], move: true, baseRevision: 10 }]));
+  });
+
+  it("a matched list published alone in one language isn't stopped by a save in another", async () => {
+    const at = matchedWorld({ revisions: { en: 3, nb: 3 } });
+    let left = 1;
+    const { fake, dialog } = await open(at, {
+      first: (call) => {
+        if (pathOf(call) !== `/entries/${ID}/publish` || isDry(call) || left-- <= 0) return undefined;
+        at.revisions = { en: 3, nb: 4 };
+        return problem(409, "conflict", "badConfirmToken", "What was confirmed isn't what it is now.", "Run the dry run again.");
+      },
+    });
+    await press(dialog, "publish-confirm");
+    expect((await screen.findByTestId("toast")).textContent).toContain("English is published.");
+    expect(published(fake)).toHaveLength(2);
   });
 
   it("where the site needs an approval, still asks which languages", async () => {
@@ -217,6 +272,33 @@ describe("asking for approval and scheduling", () => {
       await waitFor(() => expect(bodies()).toContainEqual({ locales: ["en"], invariant: true }));
       expect(bodies()).toContainEqual({ locales: ["en"] });
       expect(bodies()).not.toContainEqual({ locales: ["en"], invariant: false });
+    });
+
+    const unreadable = problem(403, "forbidden", "missingPermission", "You may not read the drafts.", "Ask for the right.");
+    const refusing = (call: Call) => (pathOf(call) === `/entries/${ID}/publish` ? denied : pathOf(call) === `/entries/${ID}/drafts` ? unreadable : undefined);
+
+    it("takes the shared fields along when the drafts can't be read, and says so", async () => {
+      const { fake, dialog } = await open(world({ shared: true }), { first: refusing });
+      expect((await within(dialog).findByTestId("publish-languages-shared-unknown")).textContent).toBe("The shared fields couldn't be checked. If they have changes, those go along too.");
+      expect(fake.calls.filter((c) => pathOf(c) === `/entries/${ID}/validate`).map((c) => c.body)).toContainEqual({ locales: ["en"], invariant: true });
+      await press(dialog, "publish-request-confirm");
+      await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en", "invariant"], move: true }]));
+    });
+
+    it("of a matched list, takes the shared fields along too, and leaves the other languages to the core", async () => {
+      const { fake, dialog } = await open(matchedWorld({ missing: ["nb"] }), { first: refusing });
+      await within(dialog).findByTestId("publish-languages-shared-unknown");
+      expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language with a draft goes along.");
+      expect(within(dialog).getByTestId("publish-language-unready-nb").textContent).toContain("1 text is missing");
+      await press(dialog, "publish-request-confirm");
+      await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en", "invariant"], move: true }]));
+    });
+
+    it("of a matched list, names the incomplete language that goes along", async () => {
+      const { fake, dialog } = await open(matchedWorld({ missing: ["nb"] }), { first: (call) => (pathOf(call) === `/entries/${ID}/publish` ? denied : undefined) });
+      expect((await within(dialog).findByTestId("publish-language-unready-nb")).textContent).toContain("Norwegian Bokmål isn't ready yet. 1 text is missing");
+      await press(dialog, "publish-request-confirm");
+      await waitFor(() => expect(moved(fake)).toEqual([{ entry: ID, parts: ["en", "nb"], move: true, baseRevision: 3 }]));
     });
 
     it("asks for the open language, past what is missing in another", async () => {

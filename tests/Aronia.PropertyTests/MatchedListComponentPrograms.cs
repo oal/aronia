@@ -42,6 +42,30 @@ internal static class MatchedListComponentPrograms
 
     public static Gen<ComponentCommand[]> Program() => Command().Array[1, 10];
 
+    /// <summary>
+    /// The regression programs the model missed: another changeset unpublishes a language, a language is
+    /// unpublished between the changeset write and its publish, and a language was never published.
+    /// </summary>
+    public static (ComponentSetup Setup, ComponentCommand[] Program)[] Regressions() =>
+    [
+        (ComponentSetup.AllPublished,
+        [
+            new ComponentOtherUnpublish(0, MatchedListComponentModel.Nb),
+            new ComponentToggle(0, true, MatchedListComponentModel.En, true),
+        ]),
+        (ComponentSetup.AllPublished,
+        [
+            new ComponentToggle(0, true, MatchedListComponentModel.Nb, true),
+            new ComponentUnpublish(0, MatchedListComponentModel.En),
+            new ComponentPublish(0),
+        ]),
+        (ComponentSetup.NbNeverPublished,
+        [
+            new ComponentToggle(0, false, MatchedListComponentModel.Nb, true),
+            new ComponentToggle(0, true, MatchedListComponentModel.Nb, false),
+        ]),
+    ];
+
     public static ComponentCommand[] Coverage() =>
     [
         new ComponentToggle(0, false, 0, true),

@@ -204,5 +204,28 @@
     "canonicalWithoutParameter": true,
     "reason": "A new random query parameter per post gives the page after the 303 an address no cache has, so a cache in front cannot answer with its copy of the empty form. Vary: Cookie would keep every page with a form out of shared caches for everyone with any cookie. The message shows only when the address has the parameter and the request has the sent cookie, so a shared address and a footer form on other pages show only the form.",
     "messageNeedsCookieAndParameter": true
+  },
+  "localPaths": {
+    "note": "A posted page or successPage is followed only when it is a same-site path: one leading '/', no '//', backslash, control character or dot segment. A JSON sent answer carries successPage only then, else null; a plain post with a successPage that isn't one falls back to the posted page with the sent cookie.",
+    "cases": [
+      { "name": "a path", "path": "/contact", "local": true },
+      { "name": "the root", "path": "/", "local": true },
+      { "name": "a path with a query and a fragment", "path": "/en/contact?x=1#top", "local": true },
+      { "name": "an absolute URL", "path": "https://evil.example.net/thanks", "local": false },
+      { "name": "a protocol-relative path", "path": "//evil.example.net/thanks", "local": false },
+      { "name": "a backslash", "path": "/\\evil.example.net", "local": false },
+      { "name": "a control character", "path": "/contact\u0000", "local": false },
+      { "name": "a dot segment", "path": "/ok/../away", "local": false },
+      { "name": "an encoded dot segment", "path": "/%2e%2e/away", "local": false },
+      { "name": "a relative path", "path": "thanks", "local": false },
+      { "name": "an empty text", "path": "", "local": false }
+    ],
+    "jsonSent": {
+      "note": "A JSON sent answer keeps a same-site successPage and answers null for any other.",
+      "localSuccessPage": "/thanks",
+      "kept": "/thanks",
+      "otherSuccessPage": "https://evil.example.net/thanks",
+      "refused": null
+    }
   }
 }

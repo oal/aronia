@@ -37,7 +37,7 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: true, ct).ConfigureAwait(false);
 
         var parts = ChooseParts(op, ctx, loaded, out var skipped);
-        var untilChanges = UntilChanges(until, op, loaded);
+        var untilChanges = UntilChanges(ctx, until, op, loaded);
         if (parts.Count == 0 && untilChanges.Count == 0)
         {
             // Nothing to publish still answers only within the actor's grant limits (the pipeline checks the rest).
@@ -93,7 +93,7 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
             }
             skippedWarnings.AddRange(skippedParts.Select(MatchedWrites.SkippedLanguageWarning));
             // The end time is the entry's alone, as its languages are.
-            var untilChanges = own ? UntilChanges(until, op, entry) : [];
+            var untilChanges = own ? UntilChanges(ctx, until, op, entry) : [];
             if (parts.Count > 0 || untilChanges.Count > 0)
             {
                 plans.Add(new EntryPlan(entry) { Publish = parts, PublishUntilChanges = untilChanges, SkippedCarried = skippedParts });
@@ -128,23 +128,20 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
     /// The parts whose end time the publish changes. <c>publishUntilLocales</c> chooses them when given (an empty list is
     /// the whole entry, its invariant part); otherwise the publish's chosen languages, or the whole entry when none are chosen.
     /// </summary>
-    private static Dictionary<string, DateTimeOffset?> UntilChanges(DateTimeOffset? until, PublishEntry op, LoadedEntry loaded) =>
-        UntilChanges(until, op.Locales, op.PublishUntilLocales, loaded);
+    private static Dictionary<string, DateTimeOffset?> UntilChanges(OperationContext ctx, DateTimeOffset? until, PublishEntry op, LoadedEntry loaded) =>
+        UntilChanges(ctx, until, op.Locales, op.PublishUntilLocales, loaded);
 
-    private static Dictionary<string, DateTimeOffset?> UntilChanges(DateTimeOffset? until, IReadOnlyList<string>? locales, IReadOnlyList<string>? untilLocales, LoadedEntry loaded)
+    private static Dictionary<string, DateTimeOffset?> UntilChanges(OperationContext ctx, DateTimeOffset? until, IReadOnlyList<string>? locales,
+        IReadOnlyList<string>? untilLocales, LoadedEntry loaded)
     {
         var changes = new Dictionary<string, DateTimeOffset?>(StringComparer.Ordinal);
         if (until is not { } at)
         {
             return changes;
         }
-        IReadOnlyList<string> targets = untilLocales switch
-        {
-            { Count: > 0 } named => [.. named.Distinct(StringComparer.Ordinal)],
-            not null => [PartRow.Invariant],
-            null when locales is { Count: > 0 } chosen => [.. chosen.Distinct(StringComparer.Ordinal)],
-            _ => [PartRow.Invariant],
-        };
+        IReadOnlyList<string> targets = untilLocales is { Count: > 0 }
+            ? SetPublishUntilHandler.TargetLocales(ctx, loaded, untilLocales)
+            : UntilTargets(locales, untilLocales);
         foreach (var locale in targets)
         {
             var part = locale == PartRow.Invariant ? loaded.Invariant : loaded.Variant(locale)
@@ -158,10 +155,33 @@ internal sealed class PublishEntryHandler : IOperationHandler<PublishEntry, Entr
         return changes;
     }
 
+    /// <summary>The parts an end time goes on: <c>publishUntilLocales</c> when given (an empty list is the whole entry), else the chosen languages, else the whole entry.</summary>
+    private static IReadOnlyList<string> UntilTargets(IReadOnlyList<string>? locales, IReadOnlyList<string>? untilLocales) => untilLocales switch
+    {
+        { Count: > 0 } named => [.. named.Distinct(StringComparer.Ordinal)],
+        not null => [PartRow.Invariant],
+        null when locales is { Count: > 0 } chosen => [.. chosen.Distinct(StringComparer.Ordinal)],
+        _ => [PartRow.Invariant],
+    };
+
     /// <summary>The locales the entry's own publish asks about, for grant limits.</summary>
-    private static IReadOnlyList<string?> Asked(PublishEntry op, LoadedEntry loaded) => op.Locales is { Count: > 0 } asked
-        ? [.. asked.Select(EntryLimits.LocaleOf), .. op.Invariant == true ? [(string?)null] : Array.Empty<string?>()]
-        : EntryLimits.All(loaded);
+    private static IReadOnlyList<string?> Asked(PublishEntry op, LoadedEntry loaded)
+    {
+        if (op.Locales is not { Count: > 0 } asked)
+        {
+            return EntryLimits.All(loaded);
+        }
+        List<string?> locales = [.. asked.Select(EntryLimits.LocaleOf)];
+        if (op.Invariant == true)
+        {
+            locales.Add(null);
+        }
+        if (op.PublishUntil is not null)
+        {
+            locales.AddRange(UntilTargets(op.Locales, op.PublishUntilLocales).Select(EntryLimits.LocaleOf));
+        }
+        return [.. locales.Distinct()];
+    }
 
     private static async ValueTask<EntryWriteResult> NothingAsync(PublishEntry op, OperationContext ctx, LoadedEntry loaded, CancellationToken ct) => new()
     {

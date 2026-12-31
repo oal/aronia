@@ -156,8 +156,6 @@ async function comparePages(parser, target) {
     const a = await parser.evaluate(readPage, { html: razor.body, base });
     const b = await parser.evaluate(readPage, { html: web.body, base });
     for (const part of Object.keys(a.head)) same(path, part, a.head[part], b.head[part]);
-    // A page that only one of the front ends can draw (the Razor contact form, until the npm package exists): its head is compared, its body is not.
-    if (target.razorOnlyBody?.(path)) continue;
     for (const part of ['lines', 'outline', 'landmarks', 'links', 'images']) {
       if (a[part].length !== b[part].length) differ(path, `${part}: how many`, a[part], b[part]);
       else a[part].forEach((value, i) => same(path, `${part}[${i}]`, value, b[part][i]));
@@ -208,17 +206,15 @@ async function compare() {
   const articleTags = new Set(await entriesOf('article'));
   expect(tagTags.size > 0 && articleTags.size > 3, 'the seed has no tags or too few articles');
   const images = new Set();
-  const formPage = (path) => path === '/contact' || path === '/nb/kontakt';
   await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ,
-    onlyWeb: (path, t) => settingsTags(path).includes(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)),
-    razorOnlyBody: formPage, onlyRazor: (path) => formPage(path) });
+    onlyWeb: (path, t) => settingsTags(path).includes(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)) });
   if (problems.length > 0) fail(`the sites differ:\n    ${problems.join('\n    ')}`);
   ok(`${paths.length + edges.length} addresses say the same on both front ends`);
   const contact = await get(SITE, '/contact');
   const contactWeb = await get(WEB, '/contact');
   expect(contact.status === 200 && contact.body.includes('data-aronia-form') && contact.body.includes(`action="/__aronia/form"`), 'the Razor contact page does not draw the form');
-  expect(contactWeb.status === 200 && !contactWeb.body.includes('data-aronia-form'), 'the TanStack contact page has a form; its package is a later pull request');
-  ok('the contact page is the same but for its form, which only the Razor site draws');
+  expect(contactWeb.status === 200 && contactWeb.body.includes('data-aronia-form') && contactWeb.body.includes(`action="/__aronia/form"`), 'the TanStack contact page does not draw the form');
+  ok('the contact page draws the form on both front ends');
 
   // The help centre (the docs site): both front ends asked for its pages by its host name, as a proxy in front of them
   // would: every page of its own sitemap, an old address of its own, the main site's pages (not there) and nothing at all.

@@ -1,7 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useMemo } from "react";
 import { screen, userEvent, waitFor, within } from "storybook/test";
-import { matchedHost, matchedIds, matchedWorld, ordinaryManifest } from "../../../testing/matchedFixtures.js";
+import { matchedHost, matchedIds, matchedManifest, matchedWorld, ordinaryManifest } from "../../../testing/matchedFixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { readForm } from "../../model/form.js";
@@ -10,9 +10,9 @@ import { PublishEntryDialog } from "../PublishEntry.js";
 // Covers: PublishLanguages.tsx
 
 /** The dialog of an entry in several languages, opened in English. */
-function PublishPage({ locales }: { locales: readonly string[] }) {
+function PublishPage({ locales, matched = false }: { locales: readonly string[]; matched?: boolean }) {
   const { lang } = useI18n();
-  const model = useMemo(() => readForm(ordinaryManifest() as Parameters<typeof readForm>[0], lang), [lang]);
+  const model = useMemo(() => readForm((matched ? matchedManifest : ordinaryManifest()) as Parameters<typeof readForm>[0], lang), [lang, matched]);
   return (
     <StoryRouter path={`/entries/${matchedIds.checklist}`}>
       <PublishEntryDialog
@@ -60,6 +60,13 @@ export const OnlySharedFields: Story = { parameters: hostOf({ shared: true, draf
 export const NotYetAndConflict: Story = {
   args: { locales: ["en", "nb", "sv"] },
   parameters: hostOf({ locales: ["en", "nb", "sv"], neverLive: ["nb"], leased: ["nb"], conflicts: ["sv"] }),
+};
+
+/** A matched list's languages enter a request together: each is named, and what is missing in the one that isn't ready. */
+export const MatchedListForApproval: Story = {
+  args: { matched: true },
+  parameters: { fakeHost: matchedHost(matchedWorld({ missing: ["nb"] })) },
+  play: () => press("publish-ask"),
 };
 
 /** Nothing ticked: the buttons are off, and a line says what to do. */

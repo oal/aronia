@@ -214,9 +214,21 @@ public sealed class VariantTests
             ["publishUntil"] = until,
             ["publishUntilLocales"] = new JsonArray("de"),
         })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
-        Assert.Contains("no variant in 'de'", (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Contains("The locale 'de' isn't one of the entry's site locales.", (string?)refused["detail"], StringComparison.Ordinal);
         Assert.Null(await UntilAsync(host, root));
         Assert.Null(await UntilAsync(host, root, "en"));
+
+        // An empty locale is refused as setPublishUntil refuses it, not taken for the invariant part.
+        var empty = (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject
+        {
+            ["locales"] = new JsonArray("en"),
+            ["publishUntil"] = until,
+            ["publishUntilLocales"] = new JsonArray(""),
+        })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains("The locale '' isn't one of the entry's site locales.", (string?)empty["detail"], StringComparison.Ordinal);
+        Assert.Null(await UntilAsync(host, root));
+        Assert.Null(await UntilAsync(host, root, "en"));
+        Assert.Null(await UntilAsync(host, root, "nb"));
 
         // No publishUntil: publishUntilLocales has no effect, not even its locale check.
         (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject

@@ -25,6 +25,8 @@ export interface EntryToMove {
   /** Its parts to move (`invariant`, or a language), whose newest revision it is; null for all of them. */
   parts?: readonly string[] | null;
   revision: number | null;
+  /** What to say of its languages before anything moves, beside the core's own warnings. */
+  notices?: readonly MatchedWarning[];
 }
 
 export type StepName = "create" | "move" | "end" | Goal["kind"];
@@ -227,7 +229,7 @@ export class SharedMove {
     const warnings = result.warnings ?? [];
     return {
       leased: warnings.filter((w) => w.code === "leasedBy").map(() => ({ entry: move.entry })),
-      notices: warnings.filter((w) => w.code === "languagesEntered" || w.code === "textsLost").map((w) => ({ code: w.code, path: w.path, message: w.message, locales: w.locales })),
+      notices: [...(move.notices ?? []), ...warnings.filter((w) => w.code === "languagesEntered" || w.code === "textsLost").map((w) => ({ code: w.code, path: w.path, message: w.message, locales: w.locales }))],
     };
   }
 

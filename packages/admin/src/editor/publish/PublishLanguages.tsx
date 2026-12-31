@@ -8,10 +8,11 @@ import { errorText } from "../../api.js";
 import { Button, CheckboxField, RelativeTime } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { actorWithClient } from "../../model/review.js";
+import { TargetLanguageFixes, type AddedLanguage } from "../../pages/changeset/PublishProblems.js";
 import { holderName } from "../lease.js";
 import type { LanguageCheck, Languages } from "./checks.js";
 
-const NEEDS = ["requiredRefNotLive", "parentNotLive", "targetLanguageMissing", "refNotLive"];
+const NEEDS = ["requiredRefNotLive", "parentNotLive", "refNotLive"];
 
 /** The field a problem's pointer is in. */
 function fieldOf(pointer: string | null | undefined): string | null {
@@ -26,6 +27,7 @@ export function PublishLanguages({
   languages,
   ticked,
   onChange,
+  onLanguageAdded,
   isDisabled,
 }: {
   /** `{id}-note` is the line that says why nothing can go out. */
@@ -37,6 +39,8 @@ export function PublishLanguages({
   languages: Languages;
   ticked: ReadonlySet<string>;
   onChange: (ticked: ReadonlySet<string>) => void;
+  /** A missing language was added to an entry that one of these uses. */
+  onLanguageAdded: (added: AddedLanguage) => void;
   isDisabled: boolean;
 }) {
   const { t } = useI18n();
@@ -68,6 +72,7 @@ export function PublishLanguages({
             check={checks.get(locale)}
             isTicked={ticked.has(locale)}
             onTick={(on) => onChange(new Set(on ? [...ticked, locale] : [...ticked].filter((l) => l !== locale)))}
+            onLanguageAdded={onLanguageAdded}
             isDisabled={isDisabled}
           />
         ))}
@@ -87,9 +92,30 @@ export function PublishLanguages({
   );
 }
 
+/** Which languages of a matched list go into a changeset, whichever are ticked, and what is wrong in those that aren't. */
+export function MovedLanguages({ entry, languages, onLanguageAdded }: { entry: string; languages: Languages; onLanguageAdded: (added: AddedLanguage) => void }) {
+  const i18n = useI18n();
+  const { t, languageName } = i18n;
+  const { locales, unready } = languages.move;
+  return (
+    <div className="publish-languages-all" data-testid="publish-languages-all">
+      <p className="field-hint">{locales === null || locales.length === 0 ? t("publish.languages.all") : t("publish.languages.all.named", { languages: i18n.list(locales.map((locale) => languageName(locale, true))) })}</p>
+      {[...unready].map(([locale, error]) => (
+        <div key={locale} data-testid={`publish-language-unready-${locale}`}>
+          <p>{i18n.rich("publish.languages.goesUnready", { language: languageName(locale), reason: <Reason entry={entry} locale={locale} why={reasonFor({ error, conflicts: languages.checks.get(locale)?.conflicts === true }, entry, locale, i18n)} /> })}</p>
+          <Fixes entry={entry} error={error} onLanguageAdded={onLanguageAdded} />
+        </div>
+      ))}
+      {unready.size > 0 ? <p className="field-hint">{t("publish.languages.all.unready")}</p> : null}
+    </div>
+  );
+}
+
 /** The languages on the site that get the changes in the shared fields, whichever are ticked. */
 export function SharedFieldsLine({ languages, locales }: { languages: Languages; locales: readonly string[] }) {
   const { t, list, languageName } = useI18n();
+  // They couldn't be read: they go along all the same, so nothing is left behind unsaid.
+  if (languages.shared === null) return languages.chosen.length === 0 ? null : <p data-testid="publish-languages-shared-unknown">{t("publish.languages.sharedUnknown")}</p>;
   const live = locales.filter((locale) => languages.checks.get(locale)?.live === true);
   if (!languages.shared || live.length === 0) return null;
   return <p data-testid="publish-languages-shared-fields">{t("publish.languages.shared", { languages: list(live.map((locale) => languageName(locale, true))) })}</p>;
@@ -97,14 +123,14 @@ export function SharedFieldsLine({ languages, locales }: { languages: Languages;
 
 const canGo = (check: LanguageCheck | undefined) => check?.ready === true && check.pending;
 
-function LanguageRow({ entry, locale, isOpen, check, isTicked, onTick, isDisabled }: { entry: string; locale: string; isOpen: boolean; check: LanguageCheck | undefined; isTicked: boolean; onTick: (on: boolean) => void; isDisabled: boolean }) {
+function LanguageRow({ entry, locale, isOpen, check, isTicked, onTick, onLanguageAdded, isDisabled }: { entry: string; locale: string; isOpen: boolean; check: LanguageCheck | undefined; isTicked: boolean; onTick: (on: boolean) => void; onLanguageAdded: (added: AddedLanguage) => void; isDisabled: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const id = useId();
   const isMe = useIsMe();
   const adminClient = useAdminClient();
   const goes = canGo(check);
-  const why = goes ? null : reasonFor(check, entry, locale, i18n);
+  const why = goes ? null : check?.ready === true ? { text: t("publish.languages.noChanges"), field: null } : reasonFor(check, entry, locale, i18n);
   const holders = (check?.leases ?? []).filter((lease) => !isMe(lease.actor));
   const edited = check?.pending === true && !isOpen ? check.edited : null;
   const notYet = check?.everLive === false;
@@ -127,15 +153,10 @@ function LanguageRow({ entry, locale, isOpen, check, isTicked, onTick, isDisable
       ) : null}
       {why === null ? null : (
         <p className="field-hint publish-language-why" id={`${id}-why`} data-testid={`publish-language-left-out-${locale}`}>
-          {why.field === null ? (
-            why.text
-          ) : (
-            <Link to="/entries/$id" params={{ id: entry }} search={{ locale, field: why.field }} className="text-link">
-              {why.text}
-            </Link>
-          )}
+          <Reason entry={entry} locale={locale} why={why} />
         </p>
       )}
+      <Fixes entry={entry} error={check?.error ?? null} onLanguageAdded={onLanguageAdded} />
       {holders.length > 0 ? (
         <p className="field-hint publish-language-why" id={`${id}-lease`} data-testid={`publish-language-lease-${locale}`}>
           {t("publish.languages.editing", { name: i18n.list([...new Set(holders.map((lease) => holderName(lease, t, adminClient)))]) })}
@@ -145,10 +166,29 @@ function LanguageRow({ entry, locale, isOpen, check, isTicked, onTick, isDisable
   );
 }
 
-/** Why a language can't be ticked, and the field to go to. */
-function reasonFor(check: LanguageCheck | undefined, entry: string, locale: string, i18n: ReturnType<typeof useI18n>): { text: string; field: string | null } {
+interface Why {
+  text: string;
+  field: string | null;
+}
+
+/** Why a language can't go, linked to the field where there is one. */
+function Reason({ entry, locale, why }: { entry: string; locale: string; why: Why }) {
+  if (why.field === null) return <>{why.text}</>;
+  return (
+    <Link to="/entries/$id" params={{ id: entry }} search={{ locale, field: why.field }} className="text-link">
+      {why.text}
+    </Link>
+  );
+}
+
+/** Adds the language to the entries it uses that lack it. */
+function Fixes({ entry, error, onLanguageAdded }: { entry: string; error: LanguageCheck["error"]; onLanguageAdded: (added: AddedLanguage) => void }) {
+  return error === null ? null : <TargetLanguageFixes errors={error.fieldErrors.filter((e) => (e.entry ?? entry) === entry)} onLanguageAdded={onLanguageAdded} />;
+}
+
+/** Why a language isn't ready, and the field to go to. */
+function reasonFor(check: Pick<LanguageCheck, "error" | "conflicts"> | undefined, entry: string, locale: string, i18n: ReturnType<typeof useI18n>): Why {
   const { t } = i18n;
-  if (check?.ready === true) return { text: t("publish.languages.noChanges"), field: null };
   const error = check?.error ?? null;
   const errors = (error?.fieldErrors ?? []).filter((e) => (e.entry === undefined || e.entry === entry) && (e.locale === locale || !e.locale));
   const conflict = errors.find((e) => e.code === "fieldConflict");
@@ -160,6 +200,7 @@ function reasonFor(check: LanguageCheck | undefined, entry: string, locale: stri
   const code = first?.code ?? error.reason ?? "";
   const field = fieldOf(first?.pointer);
   if (code === "missingPermission") return { text: t("publish.languages.noPermission"), field };
+  if (code === "targetLanguageMissing") return { text: t("reason.targetLanguageMissing.text"), field };
   if (NEEDS.includes(code)) return { text: t("publish.languages.refNotLive"), field };
   return { text: first !== undefined ? errorText(first, i18n, null) : (error.detail ?? t("publish.languages.notReady")), field };
 }

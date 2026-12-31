@@ -6,7 +6,7 @@ Options on every command: `--json` (Write one line of JSON (the default when std
 
 ## `aronia apply <plan>`
 
-Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads).
+Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads); with --empty it checks it against an empty database.
 
 | Option | Description |
 |---|---|
@@ -17,6 +17,7 @@ Apply a plan file (plans.apply): its steps upsert into one changeset by determin
 | `--title` `<text>` | Name the plan's new changeset this instead of the plan's changeset.title: say what changed since the plan was last applied. An open changeset the plan writes into (changeset.id) keeps its title. |
 | `--description` `<text>` | Describe the plan's new changeset with this instead of the plan's changeset.description. |
 | `--check` | Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems. |
+| `--empty` | Check the plan as if the database had no entries (plans.check with empty: true), as a seed is applied after aronia reset: stored entries, changesets, changes and drafts are ignored, and every key and id must come from the plan itself. Needs --check. |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
@@ -667,7 +668,7 @@ Where an entry is used (entries.whereUsed): the entries that reference it, as th
 
 ## `aronia reset`
 
-Delete all content in a development or test environment (system.reset) and apply the seed plan again. The seed plan is read and checked first (plans.check), so a missing or invalid seed deletes nothing; --no-seed skips it. Users and tokens stay. Refused in staging and production. Confirmed first.
+Delete all content in a development or test environment (system.reset) and apply the seed plan again. The seed plan is read and checked against an empty database first (plans.check with empty: true), so a missing or invalid seed deletes nothing; --no-seed skips it. Users and tokens stay. Refused in staging and production. Confirmed first.
 
 | Option | Description |
 |---|---|

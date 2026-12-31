@@ -30,14 +30,14 @@ import { writes, type Rights } from "../model/rights.js";
 import { siteAddress } from "../model/site.js";
 import { endRefusal, refusesEnd } from "../model/endTime.js";
 import { asNoun } from "../pages/content/parts.js";
-import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
+import { LanguageAddedNotice, ProblemList, PublishProblems, useEntryTitles, useTargetLanguageProblem, type AddedLanguage } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
 import { formatInZone } from "../pages/changeset/zones.js";
 import { EndRefusal, type EndAct } from "./endTime/EndRefusal.js";
 import { EndTimeFields, useEndTime, type EndScope } from "./endTime/EndTimeFields.js";
 import { endsText, endText } from "./endTime/words.js";
-import { changedSince, onlyOthersChanged, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Lack, type Languages, type Need, type Part, type PublishResult, type Question, type Until, type Way } from "./publish/checks.js";
-import { PublishLanguages, SharedFieldsLine } from "./publish/PublishLanguages.js";
+import { changedSince, movedSince, onlyOthersChanged, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Lack, type Languages, type Need, type Part, type PublishResult, type Question, type Until, type Way } from "./publish/checks.js";
+import { MovedLanguages, PublishLanguages, SharedFieldsLine } from "./publish/PublishLanguages.js";
 import { matchedWarningTexts, type MatchedWarning } from "./matchedWarnings.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
@@ -157,6 +157,7 @@ export function PublishEntryDialog({
   const [name, setName] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [error, setError] = useState<unknown>(null);
+  const [addedLanguages, setAddedLanguages] = useState<readonly AddedLanguage[]>([]);
   const [failed, setFailed] = useState<{ goal: Goal["kind"] | "publish"; entry: string | null } | null>(null);
   const [busy, setBusy] = useState<Goal["kind"] | "publish" | null>(null);
   /** Something changed since it was checked, so nothing went out: these entries did, where the answers tell. */
@@ -212,6 +213,7 @@ export function PublishEntryDialog({
     setBusy(null);
     setChanged(null);
     setBrought([]);
+    setAddedLanguages([]);
     when.start();
     end.start();
     asked.current = null;
@@ -324,6 +326,16 @@ export function PublishEntryDialog({
     until: entries.has(opened) ? until : null,
   });
   const question = withLanguages(about(picked, leftOut), picked, localePicks);
+  const rememberAdded = (info: AddedLanguage) => setAddedLanguages((now) => (now.some((a) => a.target === info.target && a.locale === info.locale) ? now : [...now, info]));
+  /** A missing language was added from this dialog: keep its notice, clear an error, and ask the dry run again. */
+  const onLanguageAdded = (info: AddedLanguage) => {
+    rememberAdded(info);
+    setError(null);
+    setFailed(null);
+    setChanged(null);
+    // What has moved into a changeset isn't in the shared draft to ask about: going on asks the core.
+    if (move.current.moved.size === 0) checks.askAnew(question);
+  };
   // Another end time is another question.
   const asked = useRef<string | null>(null);
   useEffect(() => {
@@ -439,14 +451,23 @@ export function PublishEntryDialog({
     // A move into a changeset names the revision that was checked, which says nothing of where the page is: that is asked again.
     if (move.current.moved.size === 0) {
       const now = await checks.again(question);
-      const changes = changedSince(shown, now);
+      const since = changedSince(shown, now);
+      const changes = since.length === 0 && movedSince(shown, now) ? [{ entry: opened, addresses: null }] : since;
       if (now.kind !== "answered" || now.refused !== null || changes.length > 0) {
         if (now.kind === "answered") setChanged(changes);
         return setView("pick");
       }
     }
-    const partsOf = (entry: string) => (entry === opened ? (shown.languages?.parts ?? null) : null);
-    const entries = going.map((entry) => ({ entry, parts: partsOf(entry), revision: reread.current.get(entry) ?? shown.revisions.get(entry) ?? null }));
+    const partsOf = (entry: string) => (entry === opened ? (shown.languages?.move.parts ?? null) : null);
+    const checkedAt = (entry: string) => (entry === opened && shown.languages !== undefined ? shown.languages.move.revision : (shown.revisions.get(entry) ?? null));
+    // The other views name the languages that go along. Publishing goes straight from the ticks, so the ones not ticked are named first.
+    const unticked = goal.kind === "publish" ? (shown.languages?.move.locales ?? []).filter((locale) => !shown.languages!.chosen.includes(locale)) : [];
+    const entries = going.map((entry) => ({
+      entry,
+      parts: partsOf(entry),
+      revision: reread.current.get(entry) ?? checkedAt(entry),
+      ...(entry === opened && unticked.length > 0 ? { notices: [{ code: "languagesEntered", message: "", locales: unticked }] } : {}),
+    }));
     try {
       const outcome = await move.current.run(entries, changesetName, goal, moveAnyway, ending === null ? null : { entry: opened, ...ending });
       if (outcome.kind === "leased") return setView({ leased: outcome.warnings, ...(outcome.notices ? { notices: outcome.notices } : {}), goal });
@@ -597,7 +618,12 @@ export function PublishEntryDialog({
         ) : refusesEnd(error, ending !== null) ? (
           <EndRefusal error={error} title={titleOf(opened)} act={endAct(error)} />
         ) : isAroniaError(error) ? (
-          <PublishProblems error={error} changeset={made !== null && failed?.entry === null ? made.id : null} entry={failed?.entry ?? undefined} />
+          <PublishProblems
+            error={error}
+            changeset={made !== null && failed?.entry === null ? made.id : null}
+            entry={failed?.entry ?? undefined}
+            onLanguageAdded={onLanguageAdded}
+          />
         ) : (
           <ProblemNotice error={error} />
         )}
@@ -648,13 +674,12 @@ export function PublishEntryDialog({
   );
 
   /** What a move takes of the opened entry's languages. */
-  const movedLanguages = !choosesLanguages || !going.includes(opened) ? null : matched ? (
-    <p className="field-hint publish-languages-all" data-testid="publish-languages-all">
-      {t("publish.languages.all")}
-    </p>
-  ) : languages !== undefined ? (
-    <SharedFieldsLine languages={languages} locales={locales} />
-  ) : null;
+  const movedLanguages = languages === undefined || !going.includes(opened) ? null : (
+    <>
+      {matched ? <MovedLanguages entry={opened} languages={languages} onLanguageAdded={onLanguageAdded} /> : null}
+      <SharedFieldsLine languages={languages} locales={locales} />
+    </>
+  );
 
   const editOf = (entry: string) => [...mine.items, ...others.items].find((e) => e.id === entry);
   const rowOf = (entry: string, edit: Edit | undefined): ReactNode => (
@@ -677,9 +702,20 @@ export function PublishEntryDialog({
       lacks={(partOf(entry)?.lacks ?? []).filter((lack) => !lack.follows && !ticked.has(lack.target)).map((lack) => ({ ...lack, title: (lack.way.kind === "changeset" ? lack.way.entryTitle : null) ?? titleOf(lack.target) }))}
       place={under.has(entry) ? placeOf(entry, under.get(entry)!) : null}
       onBring={bring}
+      onLanguageAdded={onLanguageAdded}
       extra={
         entry === opened && languages !== undefined && !(needsApproval && movesWhole) ? (
-          <PublishLanguages id={languagesId} entry={opened} locales={locales} open={language} languages={languages} ticked={chosenLanguages} onChange={chooseLanguages} isDisabled={busy !== null || underway} />
+          <PublishLanguages
+            id={languagesId}
+            entry={opened}
+            locales={locales}
+            open={language}
+            languages={languages}
+            ticked={chosenLanguages}
+            onChange={chooseLanguages}
+            onLanguageAdded={onLanguageAdded}
+            isDisabled={busy !== null || underway}
+          />
         ) : null
       }
     >
@@ -720,6 +756,9 @@ export function PublishEntryDialog({
             </Heading>
             <div className="dialog-body" ref={body} tabIndex={-1}>
               {problem}
+              {addedLanguages.map((added) => (
+                <LanguageAddedNotice key={`${added.target}-${added.locale}`} added={added} />
+              ))}
               {view === "pick" ? (
                 <>
                   {needsApproval ? (
@@ -891,6 +930,7 @@ function PublishRow({
   place,
   showsLanguage,
   onBring,
+  onLanguageAdded,
   extra = null,
   children,
 }: {
@@ -917,6 +957,8 @@ function PublishRow({
   /** Whether a language says something: the site has several. */
   showsLanguage: boolean;
   onBring: (entries: readonly string[]) => void;
+  /** A missing language was added to a target from this row. */
+  onLanguageAdded: (info: AddedLanguage) => void;
   /** The language choice, under this entry's facts. */
   extra?: ReactNode;
   /** The media that goes with it. */
@@ -926,6 +968,7 @@ function PublishRow({
   const { t } = i18n;
   const about = useId();
   const why = useId();
+  const targetLanguageProblem = useTargetLanguageProblem(part?.refusal ?? null, null);
   const isStopped = stopped(part);
   const bring = needs.filter((need) => need.way.kind === "tick").map((need) => need.target);
   const ready = lacks.filter((lack) => lack.way.kind === "tick").map((lack) => lack.target);
@@ -957,13 +1000,13 @@ function PublishRow({
       {isStopped ? (
         <div id={why} className="publish-row-why">
           {part!.refusal !== null ? (
-            <ProblemNotice error={part!.refusal}>
-              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow />
+            <ProblemNotice {...(targetLanguageProblem ? { problem: targetLanguageProblem } : { error: part!.refusal })}>
+              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow onLanguageAdded={onLanguageAdded} />
               {untick}
             </ProblemNotice>
           ) : part!.problems.length > 0 ? (
             <Notice tone="danger" role="alert" title={t("publish.stopped")} testId="publish-stopped">
-              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow />
+              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow onLanguageAdded={onLanguageAdded} />
               {needs.length === 0 ? untick : null}
             </Notice>
           ) : null}

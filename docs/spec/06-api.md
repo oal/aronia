@@ -170,7 +170,7 @@ The catalog today:
 | `schema.approve` | Write | `POST /schema/plan/approve` (`planHash`; a person, as for changesets) |
 | `schema.apply` | Write (destructive capable) | `POST /schema/apply` (`plan`: the approved plan's hash, for destructive steps outside development) |
 | `plans.apply` | Write (long-running) | `POST /plans/apply` (202 with a run over the dry-run step limit) |
-| `plans.check` | Read | `POST /plans/check`: check a plan without applying it, without a transaction or low dry-run limit (up to `Aronia:Plans:CheckStepLimit`, default 50,000 steps; walked and copied values bounded by a fixed budget relative to the plan's own JSON nodes) |
+| `plans.check` | Read | `POST /plans/check`: check a plan without applying it, without a transaction or low dry-run limit (up to `Aronia:Plans:CheckStepLimit`, default 50,000 steps; work bounded relative to the plan's own JSON nodes); `empty: true` ignores stored content |
 | `migrations.run` | Write (long-running) | `POST /migrations/{migration}/run` (when already applied, `alreadyApplied` with its changeset only when the actor sees it) |
 | `sync.changes` | Read | `GET /sync/changes` (`since`, `limit`, `scrub`, `entries`; the change feed in sync's form, what a sync source answers, [11](11-dx-testing.md#environment-sync); scrubbed whatever is asked where `Aronia:Sync:RequireScrub` is on or the reader lacks `sync.readPersonalData`, and `scrubbed` says so; a reader whose `content.read` has a site limit is `refused`/`missingPermission`, [09](09-security.md#grant-limits-m21); a `since` read before a reset (`content.reset`) is `usage`/`badCursor`, which a pulling target reports as `conflict`/`syncSourceChanged`) |
 | `sync.pull` | Write | `POST /sync/pull` (`source`, `theirs`, `scrub`, `reset`; content:publish; one step a call: a page into the sync changeset, or its publish or review request; `unavailable`/`restoredDatabase` on a restored database; a pending changeset the actor doesn't see that is still waiting is `conflict`/`syncChangesetWaiting`, before the source is asked and with nothing written; one that has ended is settled as bookkeeping and the pull goes on) |
@@ -1156,14 +1156,14 @@ An optional reference to an entry that isn't live is `null` on the site; a publi
 
 ### Publishing entries together
 
-`with` names other entries to publish from the shared draft with it.
+`with` names other entries to publish from the shared draft too.
 
-- **One transaction.** Each entry gets its checks (rights, approvals, grant limits, fields, routes, scheduled changesets) against all of them published. A parent or required reference in the list is live if publishing puts it there. Either all go live or none.
-- **One dry run, one token.** An edit to any entry after it makes the token stale.
-- **The result** describes the first entry; `with` lists the others in order: `entry`, `type`, `changes`, `published`, `unchanged`. One already as on the site has `published: null` and `unchanged: true`, and doesn't stop others; one named twice counts once.
-- **Problems are collected** over all entries, each error naming its `entry`. Rights and fields come first, then routes, so an address problem may show only once fields are right. A scheduled changeset it would break refuses all, as it may be no single entry's doing.
+- **One transaction.** Each entry gets its checks (rights, approvals, grant limits, fields, routes, scheduled changesets) against all of them published. A parent or required reference in the list is live if published with it. All go live or none.
+- **One dry run, one token.** An edit after it stales the token.
+- **The result** describes the first entry; `with` lists the others: `entry`, `type`, `changes`, `published`, `unchanged`. One already as on the site has `published: null` and `unchanged: true`, and doesn't stop others; one named twice counts once.
+- **Problems are collected** over all entries, each error naming its `entry`. Rights and fields come first, then routes, so an address problem may show only once fields are right. A scheduled changeset it would break refuses all.
 - **`locales` and `invariant`** choose the first entry's parts, as `entries.validate`; the others publish all their shared drafts.
-- **`publishUntilLocales`** chooses the parts `publishUntil` applies to: null the chosen `locales` (else the entry), `[]` the entry (its invariant part), a non-empty list those variants. First entry alone; named locales must exist (`badInput`).
+- **`publishUntilLocales`** chooses the parts `publishUntil` sets: null the chosen `locales` (else the entry), `[]` the entry (its invariant part), a non-empty list those variants (site locales; `""` or unknown is `badInput`). First entry alone; grant limits cover them too: a limited grant can't end another language or the entry.
 - **An empty list** publishes the entry alone, with `with: []` in the result and `entry` on each error.
 
 Each entry gets its own version and `entry.published` event (`aronia publish <entry> --with <entry>`).

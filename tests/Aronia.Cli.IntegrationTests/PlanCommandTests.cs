@@ -1711,6 +1711,31 @@ public sealed class PlanCommandTests
         Assert.Equal("Layering for autumn hikes", (string?)page["entry"]!["fields"]!["heading"]);
     }
 
+    [Fact]
+    public async Task Reset_checks_the_seed_as_empty_and_works_after_a_seed_entry_was_deleted()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        (await cli.RunAsync("seed")).Ok();
+        var deleted = Aronia.Plans.DeterministicId.Create(Guid.Parse("3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6"), "autumn-layering");
+        await host.ExecuteAsync(new Operations.Entries.DeleteEntry { Entry = new Aronia.Content.EntryRef(deleted) });
+
+        cli.Requests.Clear();
+        var unconfirmed = await cli.RunAsync("reset");
+        Assert.Equal(6, unconfirmed.Exit);
+        var requests = cli.Requests.ToArray();
+        var check = Array.FindIndex(requests, r => r.Contains("plans/check", StringComparison.Ordinal));
+        var resetCall = Array.FindIndex(requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+        Assert.True(check >= 0, string.Join("\n", requests));
+        Assert.True(resetCall > check, string.Join("\n", requests));
+
+        var reset = (await cli.RunAsync("reset", "--confirm", (string)unconfirmed.Problem["details"]!["confirmToken"]!)).Ok();
+        Assert.True((long)reset.Data!["reset"]!["entries"]! > 10);
+        var page = JsonNode.Parse(await host.Query.GetStringAsync("sites/main/resolve?path=/journal/2026/layering-for-autumn-hikes", TestContext.Current.CancellationToken))!;
+        Assert.Equal("Layering for autumn hikes", (string?)page["entry"]!["fields"]!["heading"]);
+    }
+
     [Theory]
     [InlineData("missing", false, 1)]
     [InlineData("missing", true, 1)]
@@ -1777,8 +1802,18 @@ public sealed class PlanCommandTests
 
         Assert.Equal(expectedExit, run.Exit);
         Assert.Equal(before, await EntryIdsAsync(host));
-        Assert.Contains("Nothing was deleted", (string?)run.Problem["message"], StringComparison.Ordinal);
-        Assert.Contains("--no-seed", (string?)run.Problem["message"], StringComparison.Ordinal);
+        var message = (string?)run.Problem["message"] ?? "";
+        Assert.Contains("Nothing was deleted", message, StringComparison.Ordinal);
+        Assert.Contains("--no-seed", message, StringComparison.Ordinal);
+        Assert.Equal(1, message.Split("--no-seed").Length - 1);
+        if (problem == "field")
+        {
+            Assert.Equal("validation", (string?)run.Problem["code"]);
+            Assert.Equal("planInvalid", (string?)run.Problem["reason"]);
+            Assert.Contains("can't be applied to an empty database", message, StringComparison.Ordinal);
+            Assert.Contains("/steps/0/fields/nope", message, StringComparison.Ordinal);
+            Assert.False((bool?)run.Problem["details"]!["check"]!["valid"] ?? true);
+        }
         Assert.DoesNotContain(cli.Requests, r => r.Contains("system/reset", StringComparison.Ordinal));
     }
 
@@ -1790,12 +1825,20 @@ public sealed class PlanCommandTests
         await cli.LoginAsync();
         (await cli.RunAsync("seed")).Ok();
 
+        cli.Requests.Clear();
         var dry = (await cli.RunAsync("reset", "--dry-run", "--json")).Ok();
         Assert.True((long)dry.Data!["entries"]! > 10);
         Assert.True((bool)dry.Data["dryRun"]!);
         Assert.True((bool)dry.Data["seed"]!["valid"]!);
         Assert.Equal(0, (int?)dry.Data["seed"]!["problemCount"]);
         Assert.NotNull((string?)dry.Envelope["meta"]!["confirmToken"]);
+        var requests = cli.Requests.ToArray();
+        var check = Array.FindIndex(requests, r => r.Contains("plans/check", StringComparison.Ordinal));
+        var resetCall = Array.FindIndex(requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+        Assert.True(check >= 0 && resetCall > check, string.Join("\n", requests));
+        var notChecked = dry.Data["seed"]!["notChecked"]!.AsArray().Select(n => (string)n!).ToList();
+        Assert.Contains(notChecked, n => n.Contains("between the plan's own entries", StringComparison.Ordinal));
+        Assert.DoesNotContain(notChecked, n => n.Contains("stored fields", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -1807,8 +1850,10 @@ public sealed class PlanCommandTests
         (await cli.RunAsync("seed")).Ok();
         cli.WorkingDirectory = SeedProject(cli, "version: 1\nsteps: [\n");
 
+        cli.Requests.Clear();
         var dry = (await cli.RunAsync("reset", "--no-seed", "--dry-run", "--json")).Ok();
         Assert.True((long)dry.Data!["entries"]! > 10);
+        Assert.DoesNotContain(cli.Requests, r => r.Contains("plans/check", StringComparison.Ordinal));
         Assert.True((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
 
         var unconfirmed = await cli.RunAsync("reset", "--no-seed", "--json");
@@ -1856,7 +1901,7 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
-    public async Task Reset_dry_run_warns_when_the_seed_uses_keys_only_stored_entries_define()
+    public async Task Reset_refuses_a_seed_that_uses_keys_only_stored_entries_define()
     {
         await using var host = await SampleHost.StartAsync();
         using var cli = new CliSession(host);
@@ -1872,6 +1917,8 @@ public sealed class PlanCommandTests
             """);
         cli.WorkingDirectory = project;
         (await cli.RunAsync("seed")).Ok();
+        var prepared = (await cli.RunAsync("reset", "--dry-run", "--json")).Ok();
+        var confirm = (string)prepared.Envelope["meta"]!["confirmToken"]!;
         File.WriteAllText(Path.Combine(project, "seed", "plan.yaml"), """
             version: 1
             namespace: 2b4d6f80-1a3c-4e5f-9b7d-8f0a1b2c3d4e
@@ -1887,10 +1934,28 @@ public sealed class PlanCommandTests
                   publishedOn: 2026-01-01
                   author: { $key: writer }
             """);
+        var before = await EntryIdsAsync(host);
 
-        var dry = (await cli.RunAsync("reset", "--dry-run", "--json")).Ok();
-        Assert.Contains("writer", dry.Envelope["meta"]!["warnings"]!.ToJsonString(), StringComparison.Ordinal);
-        Assert.Equal("writer", (string?)dry.Data!["seed"]!["unresolvedKeys"]![0]!["key"]);
+        foreach (var args in new[]
+        {
+            new[] { "reset", "--dry-run", "--json" },
+            new[] { "reset", "--confirm", confirm, "--json" },
+        })
+        {
+            cli.Requests.Clear();
+            var run = await cli.RunAsync(args);
+            Assert.Equal(5, run.Exit);
+            Assert.Equal("validation", (string?)run.Problem["code"]);
+            Assert.Equal("planInvalid", (string?)run.Problem["reason"]);
+            var message = (string?)run.Problem["message"] ?? "";
+            Assert.Contains("can't be applied to an empty database", message, StringComparison.Ordinal);
+            Assert.Contains("Nothing was deleted", message, StringComparison.Ordinal);
+            Assert.Contains("writer", message, StringComparison.Ordinal);
+            Assert.Equal(1, message.Split("--no-seed").Length - 1);
+            Assert.False((bool?)run.Problem["details"]!["check"]!["valid"] ?? true);
+            Assert.DoesNotContain(cli.Requests, r => r.Contains("system/reset", StringComparison.Ordinal));
+            Assert.Equal(before, await EntryIdsAsync(host));
+        }
         Assert.True((await host.ExecuteAsync(new Operations.HasEntries())).HasEntries);
     }
 

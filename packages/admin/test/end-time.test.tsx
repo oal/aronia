@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AroniaError, toProblem } from "@aronia-cms/client";
 import { endRefusal, failedTakedown, refusesEnd } from "../src/model/endTime.js";
 import { formatHere } from "../src/pages/changeset/zones.js";
-import { CS, HERE, CHILD, LATE, EARLY, urlOf, pathOf, isDry, operations, ola, host, sent, enabled, press, day, iso, open, tickEnd, details, below, type Fake } from "./endTimeHost.js";
+import { CS, HERE, CHILD, LATE, EARLY, urlOf, pathOf, isDry, operations, ola, host, sent, enabled, press, day, iso, open, tickEnd, details, below, manifest, type Fake } from "./endTimeHost.js";
 import { axeViolations, problem, renderAt, sizeWindow, type Json } from "./harness.js";
 
 beforeEach(() => sizeWindow());
@@ -93,6 +93,26 @@ describe("an end time beside Publish", () => {
     expect(sent(fake, `/entries/${HERE}/publish`, true)).toContainEqual({ with: [], locales: ["en"], publishUntil: iso("2031-05-01"), publishUntilLocales: ["nb"] });
     expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([{ entry: HERE, parts: ["en"], move: true, baseRevision: 3 }]);
     expect((await screen.findByTestId("toast")).textContent).toContain("published");
+  });
+
+  it("for some languages of a matched list, names the unticked one that goes along before anything moves", async () => {
+    const matched = JSON.parse(JSON.stringify(manifest)) as { types: { fields: Json[] }[] };
+    matched.types[0]!.fields.push({ key: "items", kind: "components", label: "Items", localized: true, matched: true, components: [] });
+    const draft = (locale: string, revision: number): Json => ({ changeset: null, locale, revision, changedFields: ["summary"], conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" });
+    const fake = host({
+      locales: ["en", "nb"],
+      drafts: [draft("en", 3), draft("nb", 5)],
+      first: (call) => (pathOf(call) === "/schema" ? { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: matched as unknown as Json } } : undefined),
+    });
+    await open(fake);
+    tickEnd();
+    day("end", "2031-05-01");
+    fireEvent.click(within(screen.getByTestId("end-languages")).getByRole("checkbox", { name: "English" }));
+    await press("publish-confirm");
+    expect((await screen.findByTestId("publish-request-languages")).textContent).toContain("Norwegian Bokmål");
+    expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([]);
+    await press("publish-request-anyway");
+    await waitFor(() => expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([{ entry: HERE, parts: ["en", "nb"], move: true, baseRevision: 5 }]));
   });
 
   it("for the whole entry says so beside the languages that are published", async () => {

@@ -8,6 +8,7 @@ namespace Example.Model;
 
 /// <summary>The content model of this assembly. The source generator implements it. Image presets are requested in select (hero:card).</summary>
 [ContentModel(Include = typeof(IFormInput))]
+[AllowedIn(typeof(FormEntry), typeof(MainSite), typeof(DocsSite))]
 [ImagePreset("card", Width = 640, Height = 360), ImagePreset("thumb", Width = 160, Height = 160, Formats = [ImageFormat.Webp])]
 public sealed partial class ExampleModel : IContentModel;
 

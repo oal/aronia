@@ -265,13 +265,14 @@ internal static partial class FormEndpoint
                     {
                         writer.WriteString("status", "sent");
                         writer.WriteString("successMessage", outcome.SuccessMessage ?? messages.Sent);
-                        if (outcome.SuccessPage is null)
+                        // A successPage that isn't a same-site path is not sent on, as on a plain post.
+                        if (outcome.SuccessPage is { } successPage && PreviewRules.IsLocalPath(successPage))
                         {
-                            writer.WriteNull("successPage");
+                            writer.WriteString("successPage", successPage);
                         }
                         else
                         {
-                            writer.WriteString("successPage", outcome.SuccessPage);
+                            writer.WriteNull("successPage");
                         }
                     }).ConfigureAwait(false);
                     return;
