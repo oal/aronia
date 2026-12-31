@@ -156,8 +156,9 @@ public sealed record PlanStepResult(int Index, string Action, Guid Entry, string
 
     /// <summary>
     /// The entry's title as a listing shows it, read after the steps (and before publishing), so every step on an entry
-    /// shows its final title. Null when the type is unknown, the actor doesn't read the entry's site or content, or the
-    /// title is personal data withheld from the actor.
+    /// shows its final title. On a live call it is null when the type is unknown, the actor doesn't read the entry's site
+    /// or content, or the title is personal data withheld from the actor; a stored replay keeps its title when the actor
+    /// later loses a site, and loses it with `content.read` or personal-data rights.
     /// </summary>
     public string? Title { get; init; }
 }

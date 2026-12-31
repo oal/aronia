@@ -448,6 +448,25 @@ public sealed class PlanTests
     }
 
     [Fact]
+    public async Task A_create_step_with_a_key_and_an_id_gives_the_key_on_later_steps()
+    {
+        await using var host = await StartAsync();
+        var id = Guid.CreateVersion7();
+        var plan = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Keyed id" },
+              "steps": [
+                { "create": "author", "key": "guide", "id": "{{id}}", "fields": { "name": "A" } },
+                { "set": "{{id}}", "fields": { "name": "B" } }
+              ] }
+            """)!;
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+        Assert.All(applied["steps"]!.AsArray(), step =>
+        {
+            Assert.Equal(("author", "guide", "B"), ((string?)step!["type"], (string?)step["key"], (string?)step["title"]));
+        });
+    }
+
+    [Fact]
     public async Task A_create_step_with_a_key_and_an_id_writes_that_id_and_the_key_names_it()
     {
         await using var host = await StartAsync();

@@ -2081,6 +2081,7 @@ internal sealed partial class PlanNames
                     continue;
                 }
                 _explicit.TryAdd(key, id);
+                _keys[id] = key;
             }
         }
     }
