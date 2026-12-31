@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 import { Frame } from "../components/Shell.js";
-import { assetHost, assetIds, changesets, editorHost, ids, sharedAuthorHost, sharedAuthorId } from "../../testing/fixtures.js";
+import { assetHost, assetIds, changesets, editorHost, ids, people, sharedAuthorHost, sharedAuthorId } from "../../testing/fixtures.js";
+import { leaseOf, presentAt, withOthers } from "../../testing/live.js";
 import { matchedHost, matchedIds, matchedWorld } from "../../testing/matchedFixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { EntryEditorPage } from "./EntryEditor.js";
@@ -74,6 +75,17 @@ export const WithAConflict: Story = { args: { mode: "edit", field: "summary" }, 
 
 /** Claude has the form open for Kari: a neutral note with its spark and name, and Take over. */
 export const AgentsLease: Story = { args: { mode: "edit" }, parameters: { fakeHost: editorHost({ agentLease: true }) } };
+
+/** Nora writes the summary: that field is hers for now, with Take over, and the others take text. The bar has everyone who is here. */
+export const OneFieldClaimed: Story = {
+  args: { mode: "edit", field: "summary" },
+  parameters: {
+    fakeHost: withOthers(editorHost(), {
+      present: [presentAt(ids.gardenTalk, people.nora, { locale: "en" }), presentAt(ids.gardenTalk, { ...people.kari, client: "Claude" }, { locale: "nb", changeset: changesets.claude })],
+      leases: { [ids.gardenTalk]: [leaseOf(people.nora, "summary", { locale: "en" })] },
+    }),
+  },
+};
 
 /** A shared author, for someone whose grant is limited to one site: read-only, shared across sites (from sys.rights). */
 export const SharedAcrossSites: Story = { args: { entry: sharedAuthorId }, parameters: { fakeHost: sharedAuthorHost() } };

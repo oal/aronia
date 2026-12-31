@@ -25,6 +25,7 @@ import { useMediaQuery } from "../preview/layout.js";
 import { PreviewChannel, samePath } from "../preview/link.js";
 import { supportKey, usePreviewSupport } from "../preview/support.js";
 import type { EditorTarget } from "../session.js";
+import { WholeHeld } from "../ClaimNote.js";
 import { versionKind } from "./kind.js";
 import type { Earlier } from "./useEarlier.js";
 import { BringBackDialog } from "./BringBackDialog.js";
@@ -180,6 +181,7 @@ export function EarlierVersion({ earlier, target, type, model, title, site, pane
               <p>{t("version.moved")}</p>
             </Notice>
           ) : null}
+          {earlier.held !== null ? <WholeHeld text={t("claim.whole", { names: earlier.held.names })} onTakeOver={earlier.held.takeOver} /> : null}
           {earlier.problem !== null ? <ProblemNotice error={earlier.problem} /> : differences?.refused ? <ProblemNotice error={differences.refused} /> : null}
           <div className="version-note" role="status" data-testid="version-note">
             <VersionMark version={version} />

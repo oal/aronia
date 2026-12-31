@@ -2356,6 +2356,7 @@ export interface ComponentsExtractResult {
         leases?: ({
           locale: string | null;
           layer: string | null;
+          field: string | null;
           actor: {
             kind: "user" | "service" | "system";
             id: string;
@@ -2557,6 +2558,7 @@ export interface ComponentsInlineResult {
         leases?: ({
           locale: string | null;
           layer: string | null;
+          field: string | null;
           actor: {
             kind: "user" | "service" | "system";
             id: string;
@@ -2899,6 +2901,7 @@ export interface DraftsLeaseInput {
   locale?: string | null;
   changeset?: string | null;
   target?: string | null;
+  field?: string | null;
   takeOver?: boolean | null;
 }
 
@@ -2906,10 +2909,12 @@ export interface DraftsLeaseResult {
   entry: string;
   locale: string | null;
   changeset: string | null;
+  field: string | null;
   held: boolean;
   lease: {
     locale: string | null;
     layer: string | null;
+    field: string | null;
     actor: {
       kind: "user" | "service" | "system";
       id: string;
@@ -2920,6 +2925,20 @@ export interface DraftsLeaseResult {
     since: string;
     expiresAt: string;
   };
+  others: ({
+    locale: string | null;
+    layer: string | null;
+    field: string | null;
+    actor: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      origin?: string | null;
+    };
+    name: string | null;
+    since: string;
+    expiresAt: string;
+  })[];
   takenOver: boolean;
   renewAfter: number;
 }
@@ -2980,12 +2999,14 @@ export interface DraftsReleaseLeaseInput {
   locale?: string | null;
   changeset?: string | null;
   target?: string | null;
+  field?: string | null;
 }
 
 export interface DraftsReleaseLeaseResult {
   entry: string;
   locale: string | null;
   changeset: string | null;
+  field: string | null;
   released: boolean;
 }
 
@@ -3035,6 +3056,7 @@ export interface DraftsResolveConflictsResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -3233,6 +3255,7 @@ export interface EntriesAddLocaleResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -3454,6 +3477,7 @@ export interface EntriesCreateResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -3649,6 +3673,7 @@ export interface EntriesDeleteResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -3873,6 +3898,7 @@ export interface EntriesDuplicateResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -4104,6 +4130,7 @@ export interface EntriesFindResult {
     leases?: ({
       locale: string | null;
       layer: string | null;
+      field: string | null;
       actor: {
         kind: "user" | "service" | "system";
         id: string;
@@ -4179,6 +4206,7 @@ export interface EntriesGetResult {
     leases?: ({
       locale: string | null;
       layer: string | null;
+      field: string | null;
       actor: {
         kind: "user" | "service" | "system";
         id: string;
@@ -4289,6 +4317,7 @@ export interface EntriesMoveResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -4487,6 +4516,7 @@ export interface EntriesPublishResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -4686,6 +4716,7 @@ export interface EntriesReplacePartResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -4881,6 +4912,7 @@ export interface EntriesRestoreResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -5081,6 +5113,7 @@ export interface EntriesRestoreVersionResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -5280,6 +5313,7 @@ export interface EntriesSearchResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -5370,6 +5404,7 @@ export interface EntriesSetPublishUntilResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -5567,6 +5602,7 @@ export interface EntriesSetVisibilityResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -5762,6 +5798,7 @@ export interface EntriesSingletonResult {
     leases?: ({
       locale: string | null;
       layer: string | null;
+      field: string | null;
       actor: {
         kind: "user" | "service" | "system";
         id: string;
@@ -5824,6 +5861,7 @@ export interface EntriesUnpublishResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -6040,6 +6078,7 @@ export interface EntriesUpdateResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -6393,6 +6432,7 @@ export interface EntriesWhereUsedResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -6974,6 +7014,14 @@ export interface JobsRunResult {
   notBefore: string;
 }
 
+export interface LiveStreamInput {
+  since?: string | null;
+}
+
+export interface LiveStreamResult {
+  since: string | null;
+}
+
 export interface MigrationsRunInput {
   migration: string;
   publish?: boolean;
@@ -7250,6 +7298,61 @@ export interface PlansCheckResult {
   unresolvedKeyCount?: number;
 }
 
+export interface PresenceLeaveInput {
+  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
+  entry: string;
+  locale?: string | null;
+  changeset?: string | null;
+  target?: string | null;
+}
+
+export interface PresenceLeaveResult {
+  entry: string;
+  locale: string | null;
+  changeset: string | null;
+  left: boolean;
+}
+
+export interface PresenceListInput {
+  entry?: string | null;
+  changeset?: string | null;
+}
+
+export interface PresenceListResult {
+  items: ({
+    entry: string;
+    locale: string | null;
+    changeset: string | null;
+    actor: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      origin?: string | null;
+    };
+    agent: boolean;
+    name: string | null;
+    since: string;
+    expiresAt: string;
+  })[];
+  more: boolean;
+}
+
+export interface PresenceReportInput {
+  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
+  entry: string;
+  locale?: string | null;
+  changeset?: string | null;
+  target?: string | null;
+}
+
+export interface PresenceReportResult {
+  entry: string;
+  locale: string | null;
+  changeset: string | null;
+  expiresAt: string;
+  reportAfter: number;
+}
+
 export interface PreviewCreateTokenInput {
   site: string;
   changesets?: string[] | null;
@@ -7333,6 +7436,7 @@ export interface RedirectsCheckResult {
         leases?: ({
           locale: string | null;
           layer: string | null;
+          field: string | null;
           actor: {
             kind: "user" | "service" | "system";
             id: string;
@@ -7421,6 +7525,7 @@ export interface RedirectsCheckResult {
         leases?: ({
           locale: string | null;
           layer: string | null;
+          field: string | null;
           actor: {
             kind: "user" | "service" | "system";
             id: string;
@@ -7524,6 +7629,7 @@ export interface RedirectsListResult {
       leases?: ({
         locale: string | null;
         layer: string | null;
+        field: string | null;
         actor: {
           kind: "user" | "service" | "system";
           id: string;
@@ -7885,6 +7991,7 @@ export interface SitesTreeResult {
     leases?: ({
       locale: string | null;
       layer: string | null;
+      field: string | null;
       actor: {
         kind: "user" | "service" | "system";
         id: string;
@@ -9340,11 +9447,11 @@ export interface AuthoringOperations {
   "drafts.checkpoint": { input: DraftsCheckpointInput; result: DraftsCheckpointResult };
   /** Throw away an entry's draft in a layer (the shared draft, or a changeset's), every part or one locale's: each part's draft is saved as a checkpoint first (reason discard), so entries.restoreVersion can bring it back. The dry run shows what would be lost. An entry a changeset created is removed with changesets.removeEntry instead. */
   "drafts.discard": { input: DraftsDiscardInput; result: DraftsDiscardResult };
-  /** Take or renew the edit lease on an entry's variant (and its invariant part) in a layer (the shared draft, or a changeset's drafts), as an open form does every 30 seconds; it lapses 2 minutes after the last renewal. The same person's other tabs and sessions share it. When someone else holds it, the answer names them (held: false) instead of failing; takeOver: true takes it from them, which is recorded (draft.leaseTakenOver) and which their next renewal is told (takenOver: true). */
+  /** Take or renew the edit lease on an entry's variant (and its invariant part), or on one of its fields, in a layer (the shared draft, or a changeset's drafts), as an open form does every 30 seconds; it lapses 2 minutes after the last renewal. The same person's other tabs and sessions share it. Field names the top-level field claimed; without it the lease covers the whole part. When someone else holds a conflicting lease, the answer names them (held: false) instead of failing; takeOver: true takes it from them, which is recorded (draft.leaseTakenOver) and which their next renewal is told (takenOver: true). */
   "drafts.lease": { input: DraftsLeaseInput; result: DraftsLeaseResult };
   /** List an entry's drafts in every layer: the shared draft and each open changeset's, per part, with the changed fields, conflicts, revision, and who last wrote it and when, and the changes unfinished changesets record without a draft (unpublish, delete, move, restore, visibility, publishUntil). */
   "drafts.list": { input: DraftsListInput; result: DraftsListResult };
-  /** Give up an edit lease the caller holds (a form closing). A lease someone else holds is left alone (released: false). */
+  /** Give up an edit lease (or a field claim) the caller holds (a form closing or leaving a field). A lease someone else holds is left alone (released: false). */
   "drafts.releaseLease": { input: DraftsReleaseLeaseInput; result: DraftsReleaseLeaseResult };
   /** Resolve conflict markers on a draft (the shared draft, or a changeset's): keep yours (mine), take the other value (theirs: the published one, or a changeset's kept by a move out), or set a new value. A field with both kinds is decided in turn, the changeset's first. A matched list's items follow the decision in every language. */
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
@@ -9442,6 +9549,8 @@ export interface AuthoringOperations {
   "jobs.list": { input: JobsListInput; result: JobsListResult };
   /** Queue a run of a job now; the worker runs it (poll jobs.getRun). A job with input takes it as JSON, checked against the schema jobs.get shows. A destructive job needs allowDestructive: true, which nothing else implies, and from a person's session on the host's pages (the admin) a recent step-up as approving does. */
   "jobs.run": { input: JobsRunInput; result: JobsRunResult };
+  /** The admin's live feed, as server-sent events when the request accepts text/event-stream (otherwise its JSON result): ready, then change (a hint with the event log position: id, type, entry, locale, changed field names, actor, changeset and time, never content), presence, claim, reset and expired. Each hint is filtered by what the caller may see; a revoked token ends the stream. */
+  "live.stream": { input: LiveStreamInput; result: Response };
   /** Run a registered content migration: its changes to every published entry of its type go into a migration changeset, published when asked. A migration that was applied before writes nothing. */
   "migrations.run": { input: MigrationsRunInput; result: MigrationsRunResult };
   /** Start registering a passkey for yourself: the WebAuthn creation options for the browser. Only a person in a session on the host's pages (the account page), with a recent step-up (a passkey, or the identity provider's multi-factor sign-in); a first passkey otherwise comes from an invitation or recovery link. */
@@ -9456,6 +9565,12 @@ export interface AuthoringOperations {
   "plans.apply": { input: PlansApplyInput; result: PlansApplyResult };
   /** Check a plan without applying it: types, fields and properties the model doesn't have; value shapes, patterns, limits and required fields (told apart from errors applying refuses); components, rich text and Markdown; keys and placement; and references, all at once, with a step and field path. Writes nothing, takes no locks, and has no transaction or low dry-run limit (up to Aronia:Plans:CheckStepLimit, default 50,000 steps). Says what it did not check: routes, uniqueness, permissions, stored fields left alone, blobs and changesets. With empty true it ignores stored content, as after a reset, so every key and id must come from the plan itself. */
   "plans.check": { input: PlansCheckInput; result: PlansCheckResult };
+  /** Say that the caller no longer has an entry open in an editing form. Someone else's presence is left alone (left: false). */
+  "presence.leave": { input: PresenceLeaveInput; result: PresenceLeaveResult };
+  /** Who has an entry open in an editing form, and which agents wrote to it in the last minute, across the sites and changesets the caller may see. Expired presence is left out. */
+  "presence.list": { input: PresenceListInput; result: PresenceListResult };
+  /** Say that the caller has an entry open in an editing form, in a layer (the shared draft, or a changeset's drafts). The form reports every 15 seconds and the row lapses 45 seconds after the last report. An agent's presence comes from its writes, so agents cannot report or leave presence. */
+  "presence.report": { input: PresenceReportInput; result: PresenceReportResult };
   /** Create a preview token (arp_) for the Query API: a stack of changesets over published content (optionally the shared drafts), what is published only (published: true), or a published changeset's version overlay (versions: { changeset, side }), for one site, short-lived (default 1 hour, at most 24). url is the site's preview link with the token in it, when the site has a preview address (sites.list's preview). */
   "preview.createToken": { input: PreviewCreateTokenInput; result: PreviewCreateTokenResult };
   /** Where one address leads on the published site, by the same rules as resolve: each redirect a visitor is sent on by (a redirect entry, or what a moved page left), and how it ends: a page, another site, a loop, something gone or nothing. With each step, a redirect from there that is drafted and not published, as the shared drafts (or a changeset) have it. */
@@ -9573,147 +9688,151 @@ export type AuthoringOperationName = keyof AuthoringOperations;
 
 /** How each operation is called over HTTP (relative to /api/authoring/v1): method, path, path parameters, success status. */
 export const AUTHORING_ROUTES = {
-  "access.mine": { method: "GET", path: "access", params: [], status: 200, dryRun: false, file: false },
-  "changesets.abandon": { method: "POST", path: "changesets/{changeset}/abandon", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.addEntry": { method: "POST", path: "changesets/{changeset}/entries", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.approve": { method: "POST", path: "changesets/{changeset}/approve", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.compare": { method: "GET", path: "changesets/{changeset}/compare", params: ["changeset"], status: 200, dryRun: false, file: false },
-  "changesets.create": { method: "POST", path: "changesets", params: [], status: 201, dryRun: true, file: false },
-  "changesets.diff": { method: "GET", path: "changesets/{changeset}/diff", params: ["changeset"], status: 200, dryRun: false, file: false },
-  "changesets.get": { method: "GET", path: "changesets/{changeset}", params: ["changeset"], status: 200, dryRun: false, file: false },
-  "changesets.list": { method: "GET", path: "changesets", params: [], status: 200, dryRun: false, file: false },
-  "changesets.publish": { method: "POST", path: "changesets/{changeset}/publish", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.reject": { method: "POST", path: "changesets/{changeset}/reject", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.removeEntry": { method: "POST", path: "changesets/{changeset}/entries/{entry}/remove", params: ["changeset", "entry"], status: 200, dryRun: true, file: false },
-  "changesets.requestReview": { method: "POST", path: "changesets/{changeset}/request-review", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.schedule": { method: "POST", path: "changesets/{changeset}/schedule", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.unschedule": { method: "POST", path: "changesets/{changeset}/unschedule", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.update": { method: "PATCH", path: "changesets/{changeset}", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.updateScheduled": { method: "POST", path: "changesets/{changeset}/update-scheduled", params: ["changeset"], status: 200, dryRun: true, file: false },
-  "changesets.validate": { method: "POST", path: "changesets/{changeset}/validate", params: ["changeset"], status: 200, dryRun: false, file: false },
-  "clients.create": { method: "POST", path: "clients", params: [], status: 201, dryRun: true, file: false },
-  "clients.delete": { method: "POST", path: "clients/{client}/delete", params: ["client"], status: 200, dryRun: true, file: false },
-  "clients.list": { method: "GET", path: "clients", params: [], status: 200, dryRun: false, file: false },
-  "clients.rotateSecret": { method: "POST", path: "clients/{client}/rotate-secret", params: ["client"], status: 200, dryRun: true, file: false },
-  "components.extract": { method: "POST", path: "entries/{entry}/components/{key}/extract", params: ["entry", "key"], status: 200, dryRun: true, file: false },
-  "components.inline": { method: "POST", path: "entries/{entry}/components/{key}/inline", params: ["entry", "key"], status: 200, dryRun: true, file: false },
-  "connections.list": { method: "GET", path: "connections", params: [], status: 200, dryRun: false, file: false },
-  "connections.revoke": { method: "POST", path: "connections/{connection}/revoke", params: ["connection"], status: 200, dryRun: true, file: false },
-  "drafts.checkpoint": { method: "POST", path: "entries/{entry}/checkpoints", params: ["entry"], status: 201, dryRun: true, file: false },
-  "drafts.discard": { method: "POST", path: "entries/{entry}/drafts/discard", params: ["entry"], status: 200, dryRun: true, file: false },
-  "drafts.lease": { method: "POST", path: "entries/{entry}/leases", params: ["entry"], status: 200, dryRun: true, file: false },
-  "drafts.list": { method: "GET", path: "entries/{entry}/drafts", params: ["entry"], status: 200, dryRun: false, file: false },
-  "drafts.releaseLease": { method: "POST", path: "entries/{entry}/leases/release", params: ["entry"], status: 200, dryRun: true, file: false },
-  "drafts.resolveConflicts": { method: "POST", path: "entries/{entry}/conflicts", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.addLocale": { method: "POST", path: "entries/{entry}/locales", params: ["entry"], status: 201, dryRun: true, file: false },
-  "entries.approvers": { method: "POST", path: "entries/approvers", params: [], status: 200, dryRun: false, file: false },
-  "entries.create": { method: "POST", path: "entries", params: [], status: 201, dryRun: true, file: false },
-  "entries.delete": { method: "POST", path: "entries/{entry}/delete", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.diff": { method: "GET", path: "entries/{entry}/diff", params: ["entry"], status: 200, dryRun: false, file: false },
-  "entries.duplicate": { method: "POST", path: "entries/{entry}/duplicate", params: ["entry"], status: 201, dryRun: true, file: false },
-  "entries.events": { method: "GET", path: "entries/{entry}/events", params: ["entry"], status: 200, dryRun: false, file: false },
-  "entries.find": { method: "GET", path: "entries", params: [], status: 200, dryRun: false, file: false },
-  "entries.get": { method: "GET", path: "entries/{entry}", params: ["entry"], status: 200, dryRun: false, file: false },
-  "entries.getVersion": { method: "GET", path: "entries/{entry}/versions/{version}", params: ["entry", "version"], status: 200, dryRun: false, file: false },
-  "entries.move": { method: "POST", path: "entries/{entry}/move", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.publish": { method: "POST", path: "entries/{entry}/publish", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.replacePart": { method: "PUT", path: "entries/{entry}/parts/{locale}", params: ["entry", "locale"], status: 200, dryRun: true, file: false },
-  "entries.restore": { method: "POST", path: "entries/{entry}/restore", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.restoreVersion": { method: "POST", path: "entries/{entry}/versions/{version}/restore", params: ["entry", "version"], status: 200, dryRun: true, file: false },
-  "entries.search": { method: "GET", path: "entries/search", params: [], status: 200, dryRun: false, file: false },
-  "entries.setPublishUntil": { method: "POST", path: "entries/{entry}/publish-until", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.setVisibility": { method: "POST", path: "entries/{entry}/visibility", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.singleton": { method: "GET", path: "singletons/{type}", params: ["type"], status: 200, dryRun: false, file: false },
-  "entries.unpublish": { method: "POST", path: "entries/{entry}/unpublish", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.update": { method: "PATCH", path: "entries/{entry}", params: ["entry"], status: 200, dryRun: true, file: false },
-  "entries.validate": { method: "POST", path: "entries/{entry}/validate", params: ["entry"], status: 200, dryRun: false, file: false },
-  "entries.versions": { method: "GET", path: "entries/{entry}/versions", params: ["entry"], status: 200, dryRun: false, file: false },
-  "entries.whereUsed": { method: "GET", path: "entries/{entry}/references", params: ["entry"], status: 200, dryRun: false, file: false },
-  "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
-  "events.list": { method: "GET", path: "events", params: [], status: 200, dryRun: false, file: false },
-  "events.types": { method: "GET", path: "events/types", params: [], status: 200, dryRun: false, file: false },
-  "forms.deleteSubmissions": { method: "POST", path: "forms/{form}/submissions/delete", params: ["form"], status: 200, dryRun: true, file: false },
-  "forms.exportSubmissions": { method: "GET", path: "forms/{form}/submissions/export", params: ["form"], status: 200, dryRun: false, file: true },
-  "forms.getRecipients": { method: "GET", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: false, file: false },
-  "forms.getSubmission": { method: "GET", path: "forms/{form}/submissions/{submission}", params: ["form", "submission"], status: 200, dryRun: false, file: false },
-  "forms.list": { method: "GET", path: "forms", params: [], status: 200, dryRun: false, file: false },
-  "forms.listSubmissions": { method: "GET", path: "forms/{form}/submissions", params: ["form"], status: 200, dryRun: false, file: false },
-  "forms.setHandled": { method: "POST", path: "forms/{form}/submissions/handled", params: ["form"], status: 200, dryRun: true, file: false },
-  "forms.setRecipients": { method: "PUT", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: true, file: false },
-  "forms.setSpam": { method: "POST", path: "forms/{form}/submissions/spam", params: ["form"], status: 200, dryRun: true, file: false },
-  "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false },
-  "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false },
-  "handlers.failures": { method: "GET", path: "handlers/failures", params: [], status: 200, dryRun: false, file: false },
-  "handlers.forget": { method: "POST", path: "handlers/{handler}/forget", params: ["handler"], status: 200, dryRun: true, file: false },
-  "handlers.list": { method: "GET", path: "handlers", params: [], status: 200, dryRun: false, file: false },
-  "handlers.replay": { method: "POST", path: "handlers/{handler}/replay", params: ["handler"], status: 200, dryRun: true, file: false },
-  "handlers.skip": { method: "POST", path: "handlers/{handler}/skip", params: ["handler"], status: 200, dryRun: true, file: false },
-  "jobs.get": { method: "GET", path: "jobs/{job}", params: ["job"], status: 200, dryRun: false, file: false },
-  "jobs.getRun": { method: "GET", path: "jobs/runs/{run}", params: ["run"], status: 200, dryRun: false, file: false },
-  "jobs.list": { method: "GET", path: "jobs", params: [], status: 200, dryRun: false, file: false },
-  "jobs.run": { method: "POST", path: "jobs/{job}/run", params: ["job"], status: 202, dryRun: true, file: false },
-  "migrations.run": { method: "POST", path: "migrations/{migration}/run", params: ["migration"], status: 200, dryRun: true, file: false },
-  "passkeys.beginRegistration": { method: "POST", path: "passkeys/options", params: [], status: 200, dryRun: true, file: false },
-  "passkeys.delete": { method: "POST", path: "passkeys/{passkey}/delete", params: ["passkey"], status: 200, dryRun: true, file: false },
-  "passkeys.list": { method: "GET", path: "passkeys", params: [], status: 200, dryRun: false, file: false },
-  "passkeys.register": { method: "POST", path: "passkeys", params: [], status: 201, dryRun: true, file: false },
-  "plans.apply": { method: "POST", path: "plans/apply", params: [], status: 200, dryRun: true, file: false },
-  "plans.check": { method: "POST", path: "plans/check", params: [], status: 200, dryRun: false, file: false },
-  "preview.createToken": { method: "POST", path: "preview-tokens", params: [], status: 201, dryRun: true, file: false },
-  "redirects.check": { method: "GET", path: "redirects/check", params: [], status: 200, dryRun: false, file: false },
-  "redirects.list": { method: "GET", path: "redirects", params: [], status: 200, dryRun: false, file: false },
-  "roles.list": { method: "GET", path: "roles", params: [], status: 200, dryRun: false, file: false },
-  "runs.cancel": { method: "POST", path: "runs/{run}/cancel", params: ["run"], status: 200, dryRun: true, file: false },
-  "runs.get": { method: "GET", path: "runs/{run}", params: ["run"], status: 200, dryRun: false, file: false },
-  "runs.list": { method: "GET", path: "runs", params: [], status: 200, dryRun: false, file: false },
-  "schema.apply": { method: "POST", path: "schema/apply", params: [], status: 200, dryRun: true, file: false },
-  "schema.approve": { method: "POST", path: "schema/plan/approve", params: [], status: 200, dryRun: true, file: false },
-  "schema.get": { method: "GET", path: "schema", params: [], status: 200, dryRun: false, file: false },
-  "schema.plan": { method: "GET", path: "schema/plan", params: [], status: 200, dryRun: false, file: false },
-  "sites.list": { method: "GET", path: "sites", params: [], status: 200, dryRun: false, file: false },
-  "sites.tree": { method: "GET", path: "sites/{site}/tree", params: ["site"], status: 200, dryRun: false, file: false },
-  "statistics.bots": { method: "GET", path: "statistics/bots", params: [], status: 200, dryRun: false, file: false },
-  "statistics.dismiss": { method: "POST", path: "statistics/findings/dismiss", params: [], status: 200, dryRun: true, file: false },
-  "statistics.entry": { method: "GET", path: "statistics/entries/{entry}", params: ["entry"], status: 200, dryRun: false, file: false },
-  "statistics.findings": { method: "GET", path: "statistics/findings", params: [], status: 200, dryRun: false, file: false },
-  "statistics.missing": { method: "GET", path: "statistics/missing", params: [], status: 200, dryRun: false, file: false },
-  "statistics.pages": { method: "GET", path: "statistics/pages", params: [], status: 200, dryRun: false, file: false },
-  "statistics.referrers": { method: "GET", path: "statistics/referrers", params: [], status: 200, dryRun: false, file: false },
-  "statistics.searches": { method: "GET", path: "statistics/searches", params: [], status: 200, dryRun: false, file: false },
-  "statistics.site": { method: "GET", path: "statistics/site", params: [], status: 200, dryRun: false, file: false },
-  "sync.changes": { method: "GET", path: "sync/changes", params: [], status: 200, dryRun: false, file: false },
-  "sync.fetchFiles": { method: "POST", path: "sync/files", params: [], status: 200, dryRun: true, file: false },
-  "sync.pull": { method: "POST", path: "sync/pull", params: [], status: 200, dryRun: true, file: false },
-  "sync.push": { method: "POST", path: "sync/push", params: [], status: 200, dryRun: true, file: false },
-  "sync.sources": { method: "GET", path: "sync/sources", params: [], status: 200, dryRun: false, file: false },
-  "system.hasEntries": { method: "GET", path: "system/has-entries", params: [], status: 200, dryRun: false, file: false },
-  "system.reset": { method: "POST", path: "system/reset", params: [], status: 200, dryRun: true, file: false },
-  "system.status": { method: "GET", path: "status", params: [], status: 200, dryRun: false, file: false },
-  "tokens.create": { method: "POST", path: "tokens", params: [], status: 201, dryRun: true, file: false },
-  "tokens.list": { method: "GET", path: "tokens", params: [], status: 200, dryRun: false, file: false },
-  "tokens.revoke": { method: "POST", path: "tokens/{token}/revoke", params: ["token"], status: 200, dryRun: true, file: false },
-  "uploads.create": { method: "POST", path: "uploads", params: [], status: 201, dryRun: true, file: false },
-  "uploads.file": { method: "GET", path: "uploads/{sha256}/file", params: ["sha256"], status: 200, dryRun: false, file: true },
-  "uploads.get": { method: "GET", path: "uploads/{sha256}", params: ["sha256"], status: 200, dryRun: false, file: false },
-  "uploads.link": { method: "GET", path: "uploads/{sha256}/link", params: ["sha256"], status: 200, dryRun: false, file: false },
-  "users.delete": { method: "POST", path: "users/{user}/delete", params: ["user"], status: 200, dryRun: true, file: false },
-  "users.disable": { method: "POST", path: "users/{user}/disable", params: ["user"], status: 200, dryRun: true, file: false },
-  "users.enable": { method: "POST", path: "users/{user}/enable", params: ["user"], status: 200, dryRun: true, file: false },
-  "users.get": { method: "GET", path: "users/{user}", params: ["user"], status: 200, dryRun: false, file: false },
-  "users.invite": { method: "POST", path: "users", params: [], status: 201, dryRun: true, file: false },
-  "users.list": { method: "GET", path: "users", params: [], status: 200, dryRun: false, file: false },
-  "users.recover": { method: "POST", path: "users/{user}/recover", params: ["user"], status: 200, dryRun: true, file: false },
-  "users.revokeInvitation": { method: "POST", path: "users/{user}/invitation/revoke", params: ["user"], status: 200, dryRun: true, file: false },
-  "users.setPreferences": { method: "PUT", path: "users/me/preferences", params: [], status: 200, dryRun: true, file: false },
-  "users.setRoles": { method: "PUT", path: "users/{user}/roles", params: ["user"], status: 200, dryRun: true, file: false },
-  "webhooks.create": { method: "POST", path: "webhooks", params: [], status: 201, dryRun: true, file: false },
-  "webhooks.delete": { method: "POST", path: "webhooks/{webhook}/delete", params: ["webhook"], status: 200, dryRun: true, file: false },
-  "webhooks.deliveries": { method: "GET", path: "webhooks/{webhook}/deliveries", params: ["webhook"], status: 200, dryRun: false, file: false },
-  "webhooks.get": { method: "GET", path: "webhooks/{webhook}", params: ["webhook"], status: 200, dryRun: false, file: false },
-  "webhooks.list": { method: "GET", path: "webhooks", params: [], status: 200, dryRun: false, file: false },
-  "webhooks.redeliver": { method: "POST", path: "webhooks/deliveries/{delivery}/redeliver", params: ["delivery"], status: 200, dryRun: true, file: false },
-  "webhooks.test": { method: "POST", path: "webhooks/{webhook}/test", params: ["webhook"], status: 200, dryRun: true, file: false },
-  "webhooks.update": { method: "PATCH", path: "webhooks/{webhook}", params: ["webhook"], status: 200, dryRun: true, file: false },
+  "access.mine": { method: "GET", path: "access", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "changesets.abandon": { method: "POST", path: "changesets/{changeset}/abandon", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.addEntry": { method: "POST", path: "changesets/{changeset}/entries", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.approve": { method: "POST", path: "changesets/{changeset}/approve", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.compare": { method: "GET", path: "changesets/{changeset}/compare", params: ["changeset"], status: 200, dryRun: false, file: false, stream: false },
+  "changesets.create": { method: "POST", path: "changesets", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "changesets.diff": { method: "GET", path: "changesets/{changeset}/diff", params: ["changeset"], status: 200, dryRun: false, file: false, stream: false },
+  "changesets.get": { method: "GET", path: "changesets/{changeset}", params: ["changeset"], status: 200, dryRun: false, file: false, stream: false },
+  "changesets.list": { method: "GET", path: "changesets", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "changesets.publish": { method: "POST", path: "changesets/{changeset}/publish", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.reject": { method: "POST", path: "changesets/{changeset}/reject", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.removeEntry": { method: "POST", path: "changesets/{changeset}/entries/{entry}/remove", params: ["changeset", "entry"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.requestReview": { method: "POST", path: "changesets/{changeset}/request-review", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.schedule": { method: "POST", path: "changesets/{changeset}/schedule", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.unschedule": { method: "POST", path: "changesets/{changeset}/unschedule", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.update": { method: "PATCH", path: "changesets/{changeset}", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.updateScheduled": { method: "POST", path: "changesets/{changeset}/update-scheduled", params: ["changeset"], status: 200, dryRun: true, file: false, stream: false },
+  "changesets.validate": { method: "POST", path: "changesets/{changeset}/validate", params: ["changeset"], status: 200, dryRun: false, file: false, stream: false },
+  "clients.create": { method: "POST", path: "clients", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "clients.delete": { method: "POST", path: "clients/{client}/delete", params: ["client"], status: 200, dryRun: true, file: false, stream: false },
+  "clients.list": { method: "GET", path: "clients", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "clients.rotateSecret": { method: "POST", path: "clients/{client}/rotate-secret", params: ["client"], status: 200, dryRun: true, file: false, stream: false },
+  "components.extract": { method: "POST", path: "entries/{entry}/components/{key}/extract", params: ["entry", "key"], status: 200, dryRun: true, file: false, stream: false },
+  "components.inline": { method: "POST", path: "entries/{entry}/components/{key}/inline", params: ["entry", "key"], status: 200, dryRun: true, file: false, stream: false },
+  "connections.list": { method: "GET", path: "connections", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "connections.revoke": { method: "POST", path: "connections/{connection}/revoke", params: ["connection"], status: 200, dryRun: true, file: false, stream: false },
+  "drafts.checkpoint": { method: "POST", path: "entries/{entry}/checkpoints", params: ["entry"], status: 201, dryRun: true, file: false, stream: false },
+  "drafts.discard": { method: "POST", path: "entries/{entry}/drafts/discard", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "drafts.lease": { method: "POST", path: "entries/{entry}/leases", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "drafts.list": { method: "GET", path: "entries/{entry}/drafts", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "drafts.releaseLease": { method: "POST", path: "entries/{entry}/leases/release", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "drafts.resolveConflicts": { method: "POST", path: "entries/{entry}/conflicts", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.addLocale": { method: "POST", path: "entries/{entry}/locales", params: ["entry"], status: 201, dryRun: true, file: false, stream: false },
+  "entries.approvers": { method: "POST", path: "entries/approvers", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "entries.create": { method: "POST", path: "entries", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "entries.delete": { method: "POST", path: "entries/{entry}/delete", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.diff": { method: "GET", path: "entries/{entry}/diff", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.duplicate": { method: "POST", path: "entries/{entry}/duplicate", params: ["entry"], status: 201, dryRun: true, file: false, stream: false },
+  "entries.events": { method: "GET", path: "entries/{entry}/events", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.find": { method: "GET", path: "entries", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "entries.get": { method: "GET", path: "entries/{entry}", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.getVersion": { method: "GET", path: "entries/{entry}/versions/{version}", params: ["entry", "version"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.move": { method: "POST", path: "entries/{entry}/move", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.publish": { method: "POST", path: "entries/{entry}/publish", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.replacePart": { method: "PUT", path: "entries/{entry}/parts/{locale}", params: ["entry", "locale"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.restore": { method: "POST", path: "entries/{entry}/restore", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.restoreVersion": { method: "POST", path: "entries/{entry}/versions/{version}/restore", params: ["entry", "version"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.search": { method: "GET", path: "entries/search", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "entries.setPublishUntil": { method: "POST", path: "entries/{entry}/publish-until", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.setVisibility": { method: "POST", path: "entries/{entry}/visibility", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.singleton": { method: "GET", path: "singletons/{type}", params: ["type"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.unpublish": { method: "POST", path: "entries/{entry}/unpublish", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.update": { method: "PATCH", path: "entries/{entry}", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "entries.validate": { method: "POST", path: "entries/{entry}/validate", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.versions": { method: "GET", path: "entries/{entry}/versions", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.whereUsed": { method: "GET", path: "entries/{entry}/references", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "events.list": { method: "GET", path: "events", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "events.types": { method: "GET", path: "events/types", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "forms.deleteSubmissions": { method: "POST", path: "forms/{form}/submissions/delete", params: ["form"], status: 200, dryRun: true, file: false, stream: false },
+  "forms.exportSubmissions": { method: "GET", path: "forms/{form}/submissions/export", params: ["form"], status: 200, dryRun: false, file: true, stream: false },
+  "forms.getRecipients": { method: "GET", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: false, file: false, stream: false },
+  "forms.getSubmission": { method: "GET", path: "forms/{form}/submissions/{submission}", params: ["form", "submission"], status: 200, dryRun: false, file: false, stream: false },
+  "forms.list": { method: "GET", path: "forms", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "forms.listSubmissions": { method: "GET", path: "forms/{form}/submissions", params: ["form"], status: 200, dryRun: false, file: false, stream: false },
+  "forms.setHandled": { method: "POST", path: "forms/{form}/submissions/handled", params: ["form"], status: 200, dryRun: true, file: false, stream: false },
+  "forms.setRecipients": { method: "PUT", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: true, file: false, stream: false },
+  "forms.setSpam": { method: "POST", path: "forms/{form}/submissions/spam", params: ["form"], status: 200, dryRun: true, file: false, stream: false },
+  "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "handlers.failures": { method: "GET", path: "handlers/failures", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "handlers.forget": { method: "POST", path: "handlers/{handler}/forget", params: ["handler"], status: 200, dryRun: true, file: false, stream: false },
+  "handlers.list": { method: "GET", path: "handlers", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "handlers.replay": { method: "POST", path: "handlers/{handler}/replay", params: ["handler"], status: 200, dryRun: true, file: false, stream: false },
+  "handlers.skip": { method: "POST", path: "handlers/{handler}/skip", params: ["handler"], status: 200, dryRun: true, file: false, stream: false },
+  "jobs.get": { method: "GET", path: "jobs/{job}", params: ["job"], status: 200, dryRun: false, file: false, stream: false },
+  "jobs.getRun": { method: "GET", path: "jobs/runs/{run}", params: ["run"], status: 200, dryRun: false, file: false, stream: false },
+  "jobs.list": { method: "GET", path: "jobs", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "jobs.run": { method: "POST", path: "jobs/{job}/run", params: ["job"], status: 202, dryRun: true, file: false, stream: false },
+  "live.stream": { method: "GET", path: "live", params: [], status: 200, dryRun: false, file: false, stream: true },
+  "migrations.run": { method: "POST", path: "migrations/{migration}/run", params: ["migration"], status: 200, dryRun: true, file: false, stream: false },
+  "passkeys.beginRegistration": { method: "POST", path: "passkeys/options", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "passkeys.delete": { method: "POST", path: "passkeys/{passkey}/delete", params: ["passkey"], status: 200, dryRun: true, file: false, stream: false },
+  "passkeys.list": { method: "GET", path: "passkeys", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "passkeys.register": { method: "POST", path: "passkeys", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "plans.apply": { method: "POST", path: "plans/apply", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "plans.check": { method: "POST", path: "plans/check", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "presence.leave": { method: "POST", path: "entries/{entry}/presence/leave", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "presence.list": { method: "GET", path: "presence", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "presence.report": { method: "POST", path: "entries/{entry}/presence", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
+  "preview.createToken": { method: "POST", path: "preview-tokens", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "redirects.check": { method: "GET", path: "redirects/check", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "redirects.list": { method: "GET", path: "redirects", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "roles.list": { method: "GET", path: "roles", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "runs.cancel": { method: "POST", path: "runs/{run}/cancel", params: ["run"], status: 200, dryRun: true, file: false, stream: false },
+  "runs.get": { method: "GET", path: "runs/{run}", params: ["run"], status: 200, dryRun: false, file: false, stream: false },
+  "runs.list": { method: "GET", path: "runs", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "schema.apply": { method: "POST", path: "schema/apply", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "schema.approve": { method: "POST", path: "schema/plan/approve", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "schema.get": { method: "GET", path: "schema", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "schema.plan": { method: "GET", path: "schema/plan", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "sites.list": { method: "GET", path: "sites", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "sites.tree": { method: "GET", path: "sites/{site}/tree", params: ["site"], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.bots": { method: "GET", path: "statistics/bots", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.dismiss": { method: "POST", path: "statistics/findings/dismiss", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "statistics.entry": { method: "GET", path: "statistics/entries/{entry}", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.findings": { method: "GET", path: "statistics/findings", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.missing": { method: "GET", path: "statistics/missing", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.pages": { method: "GET", path: "statistics/pages", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.referrers": { method: "GET", path: "statistics/referrers", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.searches": { method: "GET", path: "statistics/searches", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "statistics.site": { method: "GET", path: "statistics/site", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "sync.changes": { method: "GET", path: "sync/changes", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "sync.fetchFiles": { method: "POST", path: "sync/files", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "sync.pull": { method: "POST", path: "sync/pull", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "sync.push": { method: "POST", path: "sync/push", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "sync.sources": { method: "GET", path: "sync/sources", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "system.hasEntries": { method: "GET", path: "system/has-entries", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "system.reset": { method: "POST", path: "system/reset", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "system.status": { method: "GET", path: "status", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "tokens.create": { method: "POST", path: "tokens", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "tokens.list": { method: "GET", path: "tokens", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "tokens.revoke": { method: "POST", path: "tokens/{token}/revoke", params: ["token"], status: 200, dryRun: true, file: false, stream: false },
+  "uploads.create": { method: "POST", path: "uploads", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "uploads.file": { method: "GET", path: "uploads/{sha256}/file", params: ["sha256"], status: 200, dryRun: false, file: true, stream: false },
+  "uploads.get": { method: "GET", path: "uploads/{sha256}", params: ["sha256"], status: 200, dryRun: false, file: false, stream: false },
+  "uploads.link": { method: "GET", path: "uploads/{sha256}/link", params: ["sha256"], status: 200, dryRun: false, file: false, stream: false },
+  "users.delete": { method: "POST", path: "users/{user}/delete", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
+  "users.disable": { method: "POST", path: "users/{user}/disable", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
+  "users.enable": { method: "POST", path: "users/{user}/enable", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
+  "users.get": { method: "GET", path: "users/{user}", params: ["user"], status: 200, dryRun: false, file: false, stream: false },
+  "users.invite": { method: "POST", path: "users", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "users.list": { method: "GET", path: "users", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "users.recover": { method: "POST", path: "users/{user}/recover", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
+  "users.revokeInvitation": { method: "POST", path: "users/{user}/invitation/revoke", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
+  "users.setPreferences": { method: "PUT", path: "users/me/preferences", params: [], status: 200, dryRun: true, file: false, stream: false },
+  "users.setRoles": { method: "PUT", path: "users/{user}/roles", params: ["user"], status: 200, dryRun: true, file: false, stream: false },
+  "webhooks.create": { method: "POST", path: "webhooks", params: [], status: 201, dryRun: true, file: false, stream: false },
+  "webhooks.delete": { method: "POST", path: "webhooks/{webhook}/delete", params: ["webhook"], status: 200, dryRun: true, file: false, stream: false },
+  "webhooks.deliveries": { method: "GET", path: "webhooks/{webhook}/deliveries", params: ["webhook"], status: 200, dryRun: false, file: false, stream: false },
+  "webhooks.get": { method: "GET", path: "webhooks/{webhook}", params: ["webhook"], status: 200, dryRun: false, file: false, stream: false },
+  "webhooks.list": { method: "GET", path: "webhooks", params: [], status: 200, dryRun: false, file: false, stream: false },
+  "webhooks.redeliver": { method: "POST", path: "webhooks/deliveries/{delivery}/redeliver", params: ["delivery"], status: 200, dryRun: true, file: false, stream: false },
+  "webhooks.test": { method: "POST", path: "webhooks/{webhook}/test", params: ["webhook"], status: 200, dryRun: true, file: false, stream: false },
+  "webhooks.update": { method: "PATCH", path: "webhooks/{webhook}", params: ["webhook"], status: 200, dryRun: true, file: false, stream: false },
 } as const satisfies { [K in AuthoringOperationName]: AuthoringRoute };
 
 /** An operation's HTTP route. */
@@ -9725,4 +9844,6 @@ export interface AuthoringRoute {
   dryRun: boolean;
   /** The response is a file (returned as a Blob), not JSON. */
   file: boolean;
+  /** The response is a live server-sent event stream, read with the client's stream method. */
+  stream: boolean;
 }

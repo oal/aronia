@@ -104,12 +104,27 @@ export function uploaderFor(session: Session, fetchImpl?: typeof fetch): Uploade
  * Gives up an edit lease as the page goes away (closing the tab, reloading): a request that outlives the page
  * (`keepalive`), with the token the session already has, since there is no time to ask for one.
  */
-export function releaseLeaseOnExit(session: Session, target: { entry: string; locale: string | null; changeset: string | null }, fetchImpl?: typeof fetch): void {
+export function releaseLeaseOnExit(session: Session, target: ExitTarget & { /** The claim on this field, or the lease on the whole part. */ field?: string | null }, fetchImpl?: typeof fetch): void {
+  sendOnExit(session, target, "leases/release", target.field ? { field: target.field } : {}, fetchImpl);
+}
+
+/** Says that the form closed as the page goes away, in the same way. */
+export function leavePresenceOnExit(session: Session, target: ExitTarget, fetchImpl?: typeof fetch): void {
+  sendOnExit(session, target, "presence/leave", {}, fetchImpl);
+}
+
+interface ExitTarget {
+  entry: string;
+  locale: string | null;
+  changeset: string | null;
+}
+
+function sendOnExit(session: Session, target: ExitTarget, path: string, more: { field?: string }, fetchImpl?: typeof fetch): void {
   const token = session.info?.accessToken;
   if (!token) return;
   const doFetch = fetchImpl ?? globalThis.fetch.bind(globalThis);
-  const body = JSON.stringify({ locale: target.locale, ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }) });
-  void doFetch(`${AUTHORING_API_PATH}/entries/${encodeURIComponent(target.entry)}/leases/release`, {
+  const body = JSON.stringify({ locale: target.locale, ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }), ...more });
+  void doFetch(`${AUTHORING_API_PATH}/entries/${encodeURIComponent(target.entry)}/${path}`, {
     method: "POST",
     keepalive: true,
     credentials: "same-origin",

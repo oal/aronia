@@ -96,7 +96,7 @@ public sealed class WorkerLoopTests
         {
             Enabled = enabled,
             Interval = interval ?? (() => Interval),
-            Wake = (signals ?? _signals, WakeChannels.Events),
+            Wakes = [(signals ?? _signals, WakeChannels.Events)],
             LocalWakes = localWakes,
         };
 

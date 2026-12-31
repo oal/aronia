@@ -1,10 +1,7 @@
-// Small pieces the tree and the lists share: each locale's status in a few letters, who has a form open, and New in the bar.
+// Small pieces the tree and the lists share: each locale's status in a few letters, and New in the bar.
 import type { Ref } from "react";
-import { throughAgent, useAdminClient, useIsMe } from "../../app.js";
-import { initials } from "../../components/PersonMenu.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
-import { actorName, actorWithClient } from "../../model/review.js";
 import { BarAction } from "../../components/DocumentPage.js";
 import { Icon } from "../../components/icons.js";
 
@@ -31,54 +28,6 @@ export function LocaleStatuses({ statuses, fallback }: { statuses: readonly { lo
           </span>
         );
       })}
-    </span>
-  );
-}
-
-export interface LeaseLike {
-  locale: string | null;
-  layer: string | null;
-  actor: { kind: string; id: string; client: string | null };
-  name: string | null;
-}
-
-/**
- * Who else has a form open on the entry (its live edit leases), as avatars with their names in words: the person's own
- * forms in this admin aren't shown (an agent acting for them is).
- */
-export function LeaseAvatars({ leases }: { leases: readonly LeaseLike[] | undefined }) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  const isMe = useIsMe();
-  const adminClient = useAdminClient();
-  const others = (leases ?? []).filter((l) => !isMe(l.actor));
-  if (others.length === 0) return null;
-  // One avatar per person (an agent apart from the person it works for), whatever locales and layers they have open.
-  const people = new Map<string, LeaseLike>();
-  for (const lease of others) if (!people.has(`${lease.actor.id}|${lease.actor.client ?? ""}`)) people.set(`${lease.actor.id}|${lease.actor.client ?? ""}`, lease);
-  const holders = [...people.values()].map((l) => ({ agent: throughAgent(l.actor, adminClient), name: actorWithClient({ ...l.actor, name: l.name }, { t }, adminClient) }));
-  const names = holders.map((h) => h.name);
-  const label = t("content.editing", { names: i18n.list(names) });
-  return (
-    <span className="lease-avatars" title={label} data-testid="lease-avatars">
-      {holders.slice(0, 3).map((holder, i) =>
-        holder.agent ? (
-          // An agent: its spark, never a colour of its own (its name is in the words).
-          <span key={i} className="avatar avatar-sm avatar-agent" aria-hidden="true">
-            <Icon name="spark" />
-          </span>
-        ) : (
-          <span key={i} className="avatar avatar-sm" aria-hidden="true">
-            {initials(holder.name)}
-          </span>
-        ),
-      )}
-      {names.length > 3 ? (
-        <span className="avatar avatar-sm avatar-more" aria-hidden="true">
-          +{names.length - 3}
-        </span>
-      ) : null}
-      <span className="visually-hidden">{label}</span>
     </span>
   );
 }

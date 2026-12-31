@@ -5,6 +5,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import { isObject, type JsonObject } from "../src/model/diff.js";
+import { leaseAnswer, liveOperations } from "./live.js";
 import { accessOf, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
 
 const BASE = "/api/authoring/v1";
@@ -167,6 +168,7 @@ const operations = [
   "entries.create",
   "drafts.lease",
   "drafts.releaseLease",
+  ...liveOperations,
   "drafts.list",
   "drafts.checkpoint",
   "drafts.discard",
@@ -420,13 +422,13 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
     if (path === `/entries/${id}/leases`) {
       if (call.method === "POST") {
         leases = true;
-        return { status: 200, body: { entry: id, locale: body["locale"] ?? "en", changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+        return { status: 200, body: leaseAnswer(id, call, [], { locale: "en" }) };
       }
-      return { status: 200, body: { entry: id, locale: "en", changeset: null, held: leases, lease: null, takenOver: false, renewAfter: 30 } };
+      return { status: 200, body: { entry: id, locale: "en", changeset: null, field: null, held: leases, lease: null, others: [], takenOver: false, renewAfter: 30 } };
     }
     if (path.endsWith("/leases/release")) {
       leases = false;
-      return { status: 200, body: { released: true } };
+      return { status: 200, body: leaseAnswer(id, call) };
     }
     if (path.endsWith("/checkpoints")) return { status: 201, body: { versions: [], dryRun: dry } };
     if (path === "/entries") {

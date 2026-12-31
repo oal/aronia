@@ -10,8 +10,8 @@ import { titleOf } from "../model/title.js";
 import { FormContext, useForm } from "./context.js";
 import { FormSections } from "./Form.js";
 import { UnsavedNotice, useLeaveCheck } from "./leave.js";
-import { useLease } from "./lease.js";
-import { fieldPathAt, LeaseNotice, saysWhatWaits, useLastWords, useLeased } from "./TakenOver.js";
+import { useFormHold } from "./claims.js";
+import { fieldPathAt, LeaseNotice, saysWhatWaits, useLastWords } from "./TakenOver.js";
 import type { Picked } from "./Picker.js";
 import { FormSaving } from "./saving.js";
 import { EditorSession, type Entry, type EditorTarget } from "./session.js";
@@ -47,14 +47,14 @@ export function CreatedForm({
   const [saving] = useState(() => new FormSaving(api, { session, model, type }));
   useSyncExternalStore(saving.subscribe, saving.getVersion, saving.getVersion);
   const release = useCallback((tgt: EditorTarget) => releaseLeaseOnExit(auth, tgt), [auth]);
-  const own = useLease(api, target, release);
-  const { readOnly, lease, takeOver } = useLeased(session, own, false, (at) => (at.closest(".create-form") === null ? null : fieldPathAt(at)));
+  const hold = useFormHold({ api, session, editing: true, may: true, otherwise: false, release, fieldAt: (at) => (at.closest(".create-form") === null ? null : fieldPathAt(at)) });
+  const { readOnly, lease, takeOverAll: takeOver } = hold;
   useLastWords(saving);
   const [busy, setBusy] = useState(false);
   // Closing writes what is left first (Done already has; anything else that closes the form waits for it).
   useEffect(() => () => saving.close(), [saving]);
   const leaving = useLeaveCheck(saving, target);
-  const ctx = useFormValue({ session, saving, model, type, target, readOnly, announce: parent.announce });
+  const ctx = useFormValue({ session, saving, model, type, target, readOnly, hold, announce: parent.announce });
   const done = useCallback(async () => {
     setBusy(true);
     if (!(await saving.saved())) {

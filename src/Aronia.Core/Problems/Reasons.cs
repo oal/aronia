@@ -121,6 +121,9 @@ public enum RefusedReason
     /// <summary>Only people and the site's own code may run the operation: an agent token or the admin assistant is refused.</summary>
     AgentNotAllowed,
 
+    /// <summary>Presence and the live stream are turned off on this host (<c>Aronia:Live:Enabled</c>). Field claims still work.</summary>
+    LiveOff,
+
     /// <summary>Approving needs a recent step-up in the session (a passkey with user verification, or the provider's multi-factor sign-in).</summary>
     StepUpRequired,
 

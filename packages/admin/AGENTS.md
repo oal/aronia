@@ -40,6 +40,10 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   is lost. Listen on `document`.
 - Never lock the field a person is writing in because the lease went: `EditorSession.goesOn` keeps it open until they leave it, or their
   keys are dropped with no word said. Whatever turns an editor read-only asks it (`editor/TakenOver.tsx`).
+- **Claims are per top-level field ([13](../../docs/spec/13-admin.md#field-claims)).** One starts at the first change in the field, and is released after the
+  save when focus leaves it or the form closes. A field someone else has claimed is read-only, except the one the person is typing in (`goesOn`).
+- The live stream is in `src/live`: one tab leads and holds the browser's stream, and passes hints to the others. A hint only says what to read
+  again: never take content or a right from it, and keep every screen working without it.
 - The admin's rich-text editor (`packages/admin/src/editor/richtext`, M13-A) is TipTap with its schema named and shaped
   as the document format, so nothing converts: keep extensions open-source, MIT and pinned exactly, and keep
   `test/richtext-roundtrip.test.ts` green over `tests/fixtures/richtext` (a new node, mark or attribute in the format

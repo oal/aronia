@@ -932,16 +932,21 @@ describe("the asset picker, when something takes its time", () => {
 
   it("says in its bar who took over editing, and keeps the choice without using it", async () => {
     let taken = false;
-    const h = pickerHost((call) =>
-      taken && pathOf(call) === `${BASE}/entries/${ARTICLE}/leases`
-        ? { status: 200, body: { entry: ARTICLE, locale: null, changeset: null, held: false, lease: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", locale: null, layer: null, acquiredAt: "2026-11-29T10:00:00Z", expiresAt: "2026-11-29T10:02:00Z" }, takenOver: true, renewAfter: 30 } }
-        : undefined,
-    );
+    const kari = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nordmann", locale: null, layer: null, field: "hero", since: "2026-11-29T10:00:00Z", expiresAt: "2099-11-29T10:02:00Z" };
+    let claims: () => void = () => undefined;
+    const claimed = new Promise<void>((resolve) => (claims = resolve));
+    const h = pickerHost((call) => {
+      if (pathOf(call) === `${BASE}/access`) return { status: 200, body: accessOf({ operations: [...operations, "live.stream"] }) };
+      if (pathOf(call) === `${BASE}/live`) return { status: 200, events: [{ event: "ready", data: { changed: false } }, { wait: claimed }, { event: "claim", data: { entry: ARTICLE, locale: null, changeset: null, field: "hero" } }, { wait: new Promise(() => undefined) }] };
+      return taken && pathOf(call) === `${BASE}/entries/${ARTICLE}` && call.method === "GET"
+        ? { status: 200, body: { ...(articleEntry() as { [key: string]: Json }), sys: { ...((articleEntry() as { [key: string]: Json })["sys"] as { [key: string]: Json }), leases: [kari] } } }
+        : undefined;
+    });
     const { picker } = await open(h);
-    await waitFor(() => expect(h.calls.some((c) => pathOf(c) === `${BASE}/entries/${ARTICLE}/leases`)).toBe(true));
     const lake = tile(picker, /A lake at dawn/);
     fireEvent.click(lake);
     taken = true;
+    claims();
     fireEvent(window, new Event("online"));
     await waitFor(() => expect(within(picker).getByTestId("picker-chosen").textContent).toBe("Kari Nordmann took over editing. No selectable items right now."));
     expect(within(picker).getByTestId("picker-use").hasAttribute("disabled")).toBe(true);

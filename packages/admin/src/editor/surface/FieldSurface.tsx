@@ -13,6 +13,7 @@ import { builtInLabel } from "../../components/fieldLabels.js";
 import { Icon } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { Button } from "../../components/ui.js";
+import { ClaimNote } from "../ClaimNote.js";
 import { FormContext, RowIds, useForm, type FormContextValue } from "../context.js";
 import { FieldProblems } from "../FieldProblems.js";
 import { whyReadOnly } from "../Form.js";
@@ -25,7 +26,7 @@ import type { EditorTarget } from "../session.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { UnfinishedContext, useUnfinishedIn } from "../unfinished.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type TypeDef } from "../../model/form.js";
-import { isWithin } from "../../model/patch.js";
+import { isWithin, topOf } from "../../model/patch.js";
 import { FieldDrawer } from "./FieldDrawer.js";
 import { FieldPopover } from "./FieldPopover.js";
 import { fieldWords, placeField, type PlacedField } from "./fieldPlace.js";
@@ -163,7 +164,9 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
   useLayoutEffect(() => () => session.trackUndo(null), [session]);
   // Inside a field that can't be written nothing can be, as in the form; what the form says beside that field is said here.
   const whyInside = placed?.inside.map((r) => whyReadOnly(r.field, r.depth === 0, form.readOnlyFields, t)).find((w) => w !== null) ?? null;
-  const readOnly = form.readOnly || whyInside !== null;
+  const claimed = form.claims.has(topOf(path));
+  const locked = form.readOnly || whyInside !== null;
+  const readOnly = locked || claimed;
   const changed = !readOnly && session.canUndo;
   const typed = useRef(false);
   // What a list says as it changes (an item moved, added, removed) is said here: a dialog hides the editor's own announcer.
@@ -173,8 +176,9 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
       typed.current = true;
       write();
     };
-    return { ...form, readOnly, announce: setSaid, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)) };
-  }, [form, readOnly]);
+    // (Its rows see for themselves that the field is someone else's, and say so.)
+    return { ...form, readOnly: locked, announce: setSaid, set: (at, value, unset) => own(() => form.set(at, value, unset)), op: (op) => own(() => form.op(op)), reorder: (op, done) => own(() => form.reorder(op, done)) };
+  }, [form, locked]);
   // An editor may hold text of its own (JSON that doesn't parse, an address): after Undo each starts from the value again.
   const [undone, setUndone] = useState(0);
   const undo = () => {
@@ -307,6 +311,8 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
       <UnfinishedContext.Provider value={addUnfinished}>
         {problem === null ? null : <ProblemNotice error={problem} />}
         {notice}
+        {/* (A top field's own row says it.) */}
+        {claimed && path !== topOf(path) && !form.readOnly ? <ClaimNote field={topOf(path)} /> : null}
         {undoWords ? (
           <p className="field-hint matched-undo-texts" role="status" data-testid="matched-undo-texts">
             {undoWords}

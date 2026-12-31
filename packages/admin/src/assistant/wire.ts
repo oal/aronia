@@ -4,7 +4,10 @@
 // change to the wire stays here. Calls carry the session's bearer token (ADR 0025), refreshed once on a 401.
 import { AUTHORING_API_PATH } from "@aronia-cms/client/authoring";
 import { AroniaError, toProblem, type JsonValue } from "@aronia-cms/client";
+import { readEvents } from "../live/sse.js";
 import type { Session } from "../session.js";
+
+export { eventSplitter } from "../live/sse.js";
 
 export type JsonObject = { [key: string]: JsonValue };
 
@@ -143,53 +146,6 @@ export function parseEvent(name: string, data: string): TurnEvent | null {
   }
 }
 
-/**
- * Splits a server-sent event stream into events as its bytes arrive (the WHATWG format: `event:` and `data:` lines, a
- * blank line ending each). Feed it text; it calls `emit` for each complete event.
- */
-export function eventSplitter(emit: (name: string, data: string) => void): { push(text: string): void; end(): void } {
-  let buffer = "";
-  let name: string | null = null;
-  let data: string[] = [];
-  const line = (text: string) => {
-    if (text === "") {
-      if (data.length > 0) emit(name ?? "message", data.join("\n"));
-      name = null;
-      data = [];
-      return;
-    }
-    if (text.startsWith(":")) return;
-    const colon = text.indexOf(":");
-    const field = colon < 0 ? text : text.slice(0, colon);
-    let value = colon < 0 ? "" : text.slice(colon + 1);
-    if (value.startsWith(" ")) value = value.slice(1);
-    if (field === "event") name = value;
-    else if (field === "data") data.push(value);
-  };
-  const drain = (final: boolean) => {
-    let at: number;
-    while ((at = buffer.search(/\r\n|\r|\n/)) >= 0) {
-      // A carriage return that ends the chunk may be the first half of a CRLF: held until the next chunk says.
-      if (!final && buffer[at] === "\r" && at === buffer.length - 1) return;
-      const end = buffer[at] === "\r" && buffer[at + 1] === "\n" ? at + 2 : at + 1;
-      line(buffer.slice(0, at));
-      buffer = buffer.slice(end);
-    }
-  };
-  return {
-    push(text) {
-      buffer += text;
-      drain(false);
-    },
-    end() {
-      drain(true);
-      if (buffer.length > 0) line(buffer);
-      buffer = "";
-      line("");
-    },
-  };
-}
-
 function parseBody(text: string): unknown {
   try {
     return text.length > 0 ? JSON.parse(text) : null;
@@ -237,28 +193,10 @@ export function assistantClientFor(session: Pick<Session, "token" | "refresh">, 
         ...(signal ? { signal } : {}),
       });
       if (!response.ok) return fail(response);
-      const splitter = eventSplitter((name, data) => {
+      await readEvents(response, (name, data) => {
         const event = parseEvent(name, data);
         if (event) onEvent(event);
       });
-      if (response.body === null) {
-        splitter.push(await response.text());
-        splitter.end();
-        return;
-      }
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          splitter.push(decoder.decode(value, { stream: true }));
-        }
-        splitter.push(decoder.decode());
-        splitter.end();
-      } finally {
-        reader.releaseLock();
-      }
     },
   };
 }

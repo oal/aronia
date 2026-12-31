@@ -67,6 +67,22 @@ internal sealed class SqliteEventLog(SqliteConnections connections) : IEventLog
             r => new EventTags(new EventCursor((ulong)r.GetInt64(1), r.GetInt64(0)), true, r.GetTexts(2)), ct,
             Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyList<EventHint>> ReadHintsAsync(EventCursor after, int limit, CancellationToken ct) =>
+        await ListAsync("""
+            SELECT position, tx_id, id, type, entry_id, changeset_id, json_extract(payload, '$.locale'), json_extract(payload, '$.fields'), actor, at
+            FROM events WHERE position > $1 ORDER BY position LIMIT $2
+            """, r => new EventHint(
+                new EventCursor((ulong)r.GetInt64(1), r.GetInt64(0)),
+                true,
+                r.GetGuid(2),
+                r.GetString(3),
+                r.GetUuid(4),
+                r.GetUuid(5),
+                r.IsDBNull(6) ? null : r.GetString(6),
+                r.IsDBNull(7) ? [] : EventHint.FieldsOf(r.GetString(7)),
+                r.GetActor(8),
+                r.GetTime(9)), ct, Sql.Long(after.Position), Sql.Int(Math.Clamp(limit, 1, 10_000))).ConfigureAwait(false);
+
     /// <summary>This log has no transaction ids, so it gives out cursors without one; Postgres' always have it.</summary>
     public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken ct) => ValueTask.FromResult(Knows(cursor));
 

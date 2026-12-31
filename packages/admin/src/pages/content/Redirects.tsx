@@ -25,7 +25,8 @@ import { mayCreate as mayCreateType, rightsFor } from "../../model/rights.js";
 import { writtenPath } from "../statistics/RedirectDialog.js";
 import { AddressTrace, useVerdict } from "./AddressTrace.js";
 import { EntryActionDialog, type EntryAction } from "./EntryActions.js";
-import { LeaseAvatars, NewInBar } from "./parts.js";
+import { PresenceAvatars } from "../../components/PresenceAvatars.js";
+import { NewInBar } from "./parts.js";
 import { RedirectForm } from "./RedirectForm.js";
 import { activeFilters, useCameFrom, useListCount, type ListSearch } from "./EntryList.js";
 
@@ -264,7 +265,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
                             ? t("redirects.kept", { from: i18n.day(item.movedAt), until: i18n.day(item.expiresAt) })
                             : null}
                       </span>
-                      {entry ? <LeaseAvatars leases={entry.leases} /> : null}
+                      {entry ? <PresenceAvatars entry={entry.id} leases={entry.leases} /> : null}
                     </td>
                     <td data-label={t("redirects.col.to")}>
                       <Destination item={item} />

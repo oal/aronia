@@ -107,6 +107,9 @@ public sealed class OperationDescriptor
     /// <summary>Answers with a file instead of JSON (<see cref="Media.IFileResult"/>).</summary>
     public bool AnswersWithFile => typeof(Media.IFileResult).IsAssignableFrom(ResultType);
 
+    /// <summary>Answers with a live event stream instead of JSON (<see cref="Live.IEventStreamResult"/>).</summary>
+    public bool AnswersWithStream => typeof(Live.IEventStreamResult).IsAssignableFrom(ResultType);
+
     public static OperationDescriptor Create<TOperation, TResult, THandler>(OperationMetadata metadata, HttpEndpointMetadata? http)
         where TOperation : IOperation<TResult>
         where THandler : IOperationHandler<TOperation, TResult> =>
