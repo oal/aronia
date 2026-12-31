@@ -1106,23 +1106,20 @@ public sealed class ContentTypeSchema : IFieldSet
     /// value that more than one field reads, or that a computed value is kept from (<see cref="Computed"/>), is copied and
     /// stays.
     /// </summary>
-    internal JsonObject UpgradeTaking(JsonObject stored)
+    /// <param name="stored">The parsed values.</param>
+    /// <param name="asked">The fields the reader goes by; the others are left out and their values stay. Null for every field.</param>
+    internal JsonObject UpgradeTaking(JsonObject stored, Func<FieldSchema, bool>? asked = null)
     {
         var keys = new string?[Fields.Count];
-        var reads = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Only a field read from another key than its own can share a value with another field.
+        var moved = false;
         for (var i = 0; i < Fields.Count; i++)
         {
-            if (Fields[i].StoredKey(stored) is { } key)
+            var field = Fields[i];
+            if ((asked is null || asked(field)) && field.StoredKey(stored) is { } key)
             {
                 keys[i] = key;
-                reads[key] = reads.GetValueOrDefault(key) + 1;
-            }
-        }
-        foreach (var computed in Computed)
-        {
-            if (reads.ContainsKey(computed.Key))
-            {
-                reads[computed.Key]++;
+                moved |= key != field.Key;
             }
         }
         var result = new JsonObject();
@@ -1131,21 +1128,38 @@ public sealed class ContentTypeSchema : IFieldSet
             var field = Fields[i];
             if (keys[i] is not { } key)
             {
-                result[field.Key] = field.CreateDefault();
+                if (asked is null || asked(field))
+                {
+                    result[field.Key] = field.CreateDefault();
+                }
                 continue;
             }
             var value = stored[key];
-            if (reads[key] == 1)
+            if ((moved && IsShared(keys, key)) || IsComputed(key))
+            {
+                result[field.Key] = field.UpgradeValue(value?.DeepClone());
+            }
+            else
             {
                 stored.Remove(key);
                 result[field.Key] = field.UpgradeValue(value);
             }
-            else
-            {
-                result[field.Key] = field.UpgradeValue(value?.DeepClone());
-            }
         }
         return result;
+    }
+
+    private static bool IsShared(string?[] keys, string key) => Array.IndexOf(keys, key) != Array.LastIndexOf(keys, key);
+
+    private bool IsComputed(string key)
+    {
+        for (var i = 0; i < Computed.Count; i++)
+        {
+            if (Computed[i].Key == key)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
@@ -1242,6 +1256,7 @@ public sealed class ContentSchema
                 _readingChains[(site.Id, locale)] = ReadingChainOf(site, locale);
             }
         }
+        HasFieldRenames = Types.Any(t => t.Fields.Any(f => f.RenamedFrom.Count > 0)) || Objects.Any(o => o.Fields.Any(f => f.RenamedFrom.Count > 0));
         _nestedRenames = Objects.Any(o => o.Fields.Any(f => f.RenamedFrom.Count > 0)) || Types.Any(t => t.IsComponent && t.Fields.Any(f => f.RenamedFrom.Count > 0));
         foreach (var type in Types)
         {
@@ -1355,6 +1370,9 @@ public sealed class ContentSchema
 
     /// <summary>Whether any enum member was renamed, so stored values are read through the renames.</summary>
     public bool HasEnumRenames { get; private set; }
+
+    /// <summary>Whether a field of any type or object has a <c>[RenamedFrom]</c>, so documents carry aliases.</summary>
+    internal bool HasFieldRenames { get; }
 
     /// <summary>
     /// Whether nested values need upgrading when read: renamed enum members, renamed fields of objects and components,

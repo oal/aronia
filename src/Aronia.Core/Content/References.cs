@@ -290,7 +290,13 @@ public static class ReferenceExpander
             }
             var wanted = new HashSet<Guid>();
             var whole = new HashSet<Guid>();
-            foreach (var (id, all) in targets.SelectMany((t, i) => Unexpanded(schema, t.Set, t.Values, options.Whole, options.PlainRichText, left[i].Components)))
+            // Listed once a round and before anything is replaced, so what a shared component brings in waits for the next round, which loads what it needs.
+            var fields = new List<(FieldSchema Field, JsonObject Parent)>[targets.Count];
+            for (var i = 0; i < fields.Length; i++)
+            {
+                fields[i] = [.. ValueWalker.Values(schema, targets[i].Set, targets[i].Values)];
+            }
+            foreach (var (id, all) in fields.SelectMany((f, i) => Unexpanded(f, options.Whole, options.PlainRichText, left[i].Components)))
             {
                 // An entry a stub named in an earlier round is loaded again when a component needs its fields.
                 if (!known.TryGetValue(id, out var have) || (all && !have.Whole))
@@ -314,7 +320,7 @@ public static class ReferenceExpander
             var more = false;
             for (var i = 0; i < targets.Count; i++)
             {
-                more |= Replace(schema, targets[i].Set, targets[i].Values, known, options, ref left[i]);
+                more |= Replace(schema, fields[i], known, options, ref left[i]);
             }
             if (!more)
             {
@@ -327,9 +333,12 @@ public static class ReferenceExpander
     /// The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands). Of the
     /// shared components only the first <paramref name="left"/>, which are those <see cref="Replace"/> takes: it goes through them in the same order.
     /// </summary>
-    internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left)
+    internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left) =>
+        Unexpanded(ValueWalker.Values(schema, set, values), expanded, plain, left);
+
+    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(IEnumerable<(FieldSchema Field, JsonObject Parent)> fields, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left)
     {
-        foreach (var (field, parent) in ValueWalker.Values(schema, set, values))
+        foreach (var (field, parent) in fields)
         {
             var value = parent[field.Key];
             var whole = expanded?.Invoke(field) == true;
@@ -380,11 +389,10 @@ public static class ReferenceExpander
     }
 
     /// <summary>Replaces what can be replaced with what is known. Returns whether that brought in a shared component's fields, which may hold references of their own.</summary>
-    private static bool Replace(ContentSchema schema, IFieldSet set, JsonObject values, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options, ref Room left)
+    private static bool Replace(ContentSchema schema, List<(FieldSchema Field, JsonObject Parent)> fields, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options, ref Room left)
     {
         var more = false;
-        // Listed before anything is replaced, so what a shared component brings in waits for the next round, which loads what it needs.
-        foreach (var (field, parent) in ValueWalker.Values(schema, set, values).ToList())
+        foreach (var (field, parent) in fields)
         {
             var key = field.Key;
             var value = parent[key];
