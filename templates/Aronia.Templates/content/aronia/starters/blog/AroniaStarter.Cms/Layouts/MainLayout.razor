@@ -2,25 +2,29 @@
 @inherits LayoutComponentBase
 @inject SiteRequest Request
 
+@{
+    var words = Words.Of(Request.Locale);
+}
+
 <header class="wrap row site-header">
-    <a class="brand" href="@_home">@_name</a>
-    <nav class="row" aria-label="Main">
+    <a class="brand" href="@_home">@(_name ?? words.Blog)</a>
+    <nav class="row" aria-label="@words.Main">
         @foreach (var item in _menu)
         {
             <a href="@Request.UrlOf(item.Url, item.UrlLocale)" aria-current="@(item.Id == Request.Page?.Page.Id ? "page" : null)">@item.Title</a>
         }
-        <a href="/search">Search</a>
+        <a href="@(SiteRequest.EndpointUrl(_home, words.SearchPath) ?? "/" + words.SearchPath)">@words.Search</a>
     </nav>
 </header>
 <main>
     @Body
 </main>
 <footer class="site-footer">
-    <p class="wrap row muted"><span>@_name is made with Aronia.</span> <a href="@SiteRequest.EndpointUrl(_home, "feed.xml")">Feed</a></p>
+    <p class="wrap row muted"><span>@words.MadeWith(_name ?? words.Blog)</span> <a href="@SiteRequest.EndpointUrl(_home, "feed.xml")">@words.Feed</a></p>
 </footer>
 
 @code {
-    private string _name = "Blog";
+    private string? _name;
     private string _home = "/";
     private IReadOnlyList<TreeItem> _menu = [];
 
@@ -29,7 +33,7 @@
         var tree = await Request.Site.TreeAsync(depth: 1);
         if (tree.Items is [var front, ..])
         {
-            _name = front.Title ?? _name;
+            _name = front.Title;
             _home = Request.UrlOf(front.Url, front.UrlLocale) ?? _home;
         }
         _menu = [.. tree.Items.Skip(1)];

@@ -206,7 +206,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `forms.deleteSubmissions` | Write (destructive) | `POST /forms/{form}/submissions/delete` (`form`, `submissions`): irreversible; confirm token observes ids and received times; ids, count |
 | `forms.getRecipients` | Read | `GET /forms/{form}/recipients`: emails from `forms_recipients`; whole-form grant; shared or gone is `not_found`/`entry` |
 | `forms.setRecipients` | Write | `PUT /forms/{form}/recipients` (`form`, `recipients` up to 50 emails, `expected` optional: the list read; differs in any order is `conflict`/`concurrentChange`): replaces, serialized per form; result: form, count; `form.recipientsChanged` has `form`, `site`, `count`, actor, no address |
-| `users.setPreferences` | Write | `PUT /users/me/preferences` (`language`, one of the shipped UI languages `en`, `nb`, `da`, `sv`, `de`, `fr`, or null; a stored user's own; anyone else `refused`/`userRequired`, an agent `refused`/`personRequired`; writes `user.preferencesChanged`) |
+| `users.setPreferences` | Write | `PUT /users/me/preferences` (`language`, a UI language or null; a stored user's own; anyone else `refused`/`userRequired`, an agent `refused`/`personRequired`; writes `user.preferencesChanged`) |
 | `passkeys.list` | Read | `GET /passkeys` (your own, and how else you sign in) |
 | `passkeys.beginRegistration` | Write | `POST /passkeys/options` (WebAuthn creation options; a person in a session on the host's pages) |
 | `passkeys.register` | Write | `POST /passkeys` (201; `credential`, the browser's answer, and `name`) |
@@ -788,7 +788,7 @@ the first one's id and number at the top for single-part entries, the locales th
   and new ones appended (so an insert elsewhere, or a move, reports it).
 - `sideEffects` shows what hooks changed: always empty, since hooks (`IBeforeSave<T>`,
   [10](10-platform.md#modules)) are not built yet.
-- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to the version holding its texts, or null if none was lost; it carries no text. A gone version brings items back empty, warned `textsNotRestored`; `textsKept` names a language changed since, keeping its changes.
+- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to its version, or null if none was lost; `undoneRevision` is the undone write's revision. It carries no text. A gone version restores items empty (`textsNotRestored`); `textsKept` keeps a language's changes.
 - `leasedBy` comes on every result that carries `warnings` (entry writes, `changesets.addEntry`,
   `changesets.removeEntry`, `drafts.discard` and `plans.apply`) when the write met someone else's edit lease
   ([13](13-admin.md#edit-leases)): one on the whole part, or a claim on a field it changes. `entries.replacePart` and a

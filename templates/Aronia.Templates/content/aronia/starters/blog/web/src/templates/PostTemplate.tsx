@@ -7,21 +7,27 @@ import { BoxView } from "../components/BoxView";
 import { EntryLink } from "../components/EntryLink";
 import { PostDate } from "../components/PostDate";
 import { PostList } from "../components/PostList";
+import { useLocale } from "../locale";
 import { presets } from "../presets";
+import { wordsOf } from "../words";
 
 /** A post. Every reference in it has its title and URL; `beside` has the rest of what the page shows. */
 export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
   const { heading, summary, hero, body, publishedOn, category, tags, author } = entry.fields;
-  const { beside } = useLoaderData({ from: "/$" });
+  const data = useLoaderData({ from: "/$" });
   const editable = useEditable();
+  const locale = useLocale();
+  const words = wordsOf(locale);
+  if (data.kind !== "page") return null;
+  const { beside } = data;
   return (
     <>
       <ShareTags post={entry} />
       <article>
         <header className="text intro">
           <p className="meta">
-            <EntryLink to={category} /> · <PostDate value={publishedOn} locale={entry.locale} />
-            {author != null && <> · {author.sys.title}</>} · {minutes(entry)} min read
+            <EntryLink to={category} /> · <PostDate value={publishedOn} locale={locale} />
+            {author != null && <> · {author.sys.title}</>} · {words.minutes(minutes(entry))}
           </p>
           <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
           <p {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
@@ -29,7 +35,7 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
         {hero != null && (
           <figure className="wrap hero" {...editable(entry, "hero")}>
             <Image asset={hero} preset={presets.photo} sizes="(min-width: 60rem) 57.5rem, 100vw" priority />
-            {beside.credit !== null && <figcaption>Photo: {beside.credit}</figcaption>}
+            {beside.credit !== null && <figcaption>{words.photoCredit(beside.credit)}</figcaption>}
           </figure>
         )}
         <RichText value={body} of={entry} field="body" className="text body" components={{ box: BoxView }} />
@@ -37,7 +43,7 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
         <footer className="text">
           {tags.length > 0 && (
             <p className="row tags">
-              Tagged
+              {words.tagged}
               {tags.map((tag) => (
                 <EntryLink key={tag.id} to={tag} />
               ))}
@@ -48,7 +54,7 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
       </article>
       {beside.readNext.length > 0 && (
         <section>
-          <h2 className="wrap next-title">Read next</h2>
+          <h2 className="wrap next-title">{words.readNext}</h2>
           <PostList posts={beside.readNext} />
         </section>
       )}

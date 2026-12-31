@@ -1045,10 +1045,9 @@ and approval decisions still come from dry runs.
 
 ### The admin's own text
 
-- Every string the admin shows is in every shipped language (`en`, `nb`, `da`, `sv`, `de`, `fr`). Plurals, dates, times, numbers and lists follow the UI language.
+- Every string the admin shows is in every UI language. Plurals, dates, times, numbers and lists follow it.
 - **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft.**
-- The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
-  from .NET resources.
+- The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages.
 
 ### Choosing the language
 

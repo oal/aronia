@@ -196,9 +196,9 @@ internal sealed class CreateEntryHandler : IOperationHandler<CreateEntry, EntryW
     {
         var fields = outcome.ChangedFields.Where(f => schema.FindField(f) is not null);
         // In a changeset, the shared view doesn't exist until the changeset publishes; the changeset draft carries the revisions.
-        var part = layer is null
+        var part = (layer is null
             ? new PartRow(id, locale, null, null, null, revision, Revisions(fields, revision), ctx.Now, ctx.Now)
-            : new PartRow(id, locale, null, null, null, 0, [], ctx.Now, ctx.Now);
+            : new PartRow(id, locale, null, null, null, 0, [], ctx.Now, ctx.Now)) with { CreatedRevision = revision };
         return new PartState(schema, part, null, null) { Layer = layer };
     }
 

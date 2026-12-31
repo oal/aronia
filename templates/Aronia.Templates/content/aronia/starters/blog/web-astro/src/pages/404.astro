@@ -1,12 +1,19 @@
 ---
 // A path nothing is published at.
 import AroniaStatistics from "@aronia-cms/astro/AroniaStatistics.astro";
+import { frontPageUrl, requestLocale } from "../blog";
 import Layout from "../layouts/Layout.astro";
+import { endpointUrl, wordsOf } from "../words";
+
+const locale = await requestLocale(Astro, null);
+const words = wordsOf(locale);
+const home = (await frontPageUrl(Astro.locals.aronia.client, locale)) ?? "/";
+const search = endpointUrl(home, words.searchPath) ?? "/" + words.searchPath;
 ---
-<Layout head={{ title: "Page not found", noIndex: true }}>
+<Layout head={{ title: words.pageNotFound, noIndex: true }}>
   <article class="text intro">
-    <h1>Page not found</h1>
-    <p>Nothing is published at this address. Try the <a href="/">newest posts</a> or a <a href="/search">search</a>.</p>
+    <h1>{words.pageNotFound}</h1>
+    <p>{words.notFoundLead}<a href={home}>{words.newestPosts}</a>{words.notFoundOr}<a href={search}>{words.searchLink}</a>.</p>
   </article>
   <AroniaStatistics missing />
 </Layout>

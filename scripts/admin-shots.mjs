@@ -2421,8 +2421,8 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
     await c.page.route("**/api/authoring/v1/entries/*", held);
     await typing();
     await karisSave();
+    // The route stays: it lets everything through now, and taking it off races with a request that is still in it.
     release();
-    await c.page.unroute("**/api/authoring/v1/entries/*", held);
   };
   const theirs = (await read(article)).body;
   // Kari rewrites the first paragraph.

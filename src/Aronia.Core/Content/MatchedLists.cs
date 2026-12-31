@@ -1292,7 +1292,6 @@ public static class MatchedLists
             if (state.OtherIndex.TryGetValue(key, out var theirs) && SameItemShape(field, current, theirs)) other = theirs;
             if (restoreIndex is not null && restoreIndex.TryGetValue(key, out var kept) && SameItemShape(field, current, kept)) restored = kept;
         }
-        other ??= restored;
         if (Shared(current)) return CarryShared(current, other);
         var set = ItemSet(state.Schema, field, current);
         if (other is not null)
@@ -1308,12 +1307,15 @@ public static class MatchedLists
             }
             return result;
         }
+        // Not in the other language: the undo brings this item back, keeping the writer's structure. The version named
+        // for the other language gives only the texts of nodes the writer has, never extra nodes of its own.
+        var restoredFields = restored?["fields"] as JsonObject;
         if (field.Kind == FieldKind.Objects)
         {
             var item = CopyItemExtras(current);
             item["key"] = current["key"]?.DeepClone();
             item["fields"] = CarryFields(state, field.Object!, field.ChildContext(context), null,
-                current["fields"] as JsonObject ?? new JsonObject(), null);
+                current["fields"] as JsonObject ?? new JsonObject(), null, null, restoredFields);
             return item;
         }
         var type = FindType(state.Schema, TypeOf(current));
@@ -1322,7 +1324,7 @@ public static class MatchedLists
         component["key"] = current["key"]?.DeepClone();
         component["type"] = type.Key;
         component["fields"] = CarryFields(state, type, field.ChildContext(context), null,
-            current["fields"] as JsonObject ?? new JsonObject(), null);
+            current["fields"] as JsonObject ?? new JsonObject(), null, null, restoredFields);
         return component;
     }
     private static JsonObject CarryShared(JsonObject current, JsonObject? other)
@@ -1385,6 +1387,7 @@ public static class MatchedLists
                 continue;
             }
             if (paired && otherFields!.ContainsKey(field.Key)) result[field.Key] = Field(otherFields, field)?.DeepClone();
+            else if (!paired && restoreFields is not null && restoreFields.TryGetPropertyValue(field.Key, out var restoredValue)) result[field.Key] = restoredValue?.DeepClone();
             else result[field.Key] = field.CreateDefault();
         }
         if (paired)
@@ -1394,14 +1397,25 @@ public static class MatchedLists
                 if (UnknownFields.IsUnknown(set, key)) result[key] = value?.DeepClone();
             }
         }
-        else if (currentFields is not null)
+        else
         {
-            foreach (var (key, value) in currentFields)
+            if (currentFields is not null)
             {
-                if (UnknownFields.IsUnknown(set, key) &&
-                    UnknownFields.AppliedFields(set, key).Any(f => !f.Retired && f.IsItemInvariant(context)))
+                foreach (var (key, value) in currentFields)
                 {
-                    result[key] = value?.DeepClone();
+                    if (UnknownFields.IsUnknown(set, key) &&
+                        UnknownFields.AppliedFields(set, key).Any(f => !f.Retired && f.IsItemInvariant(context)))
+                    {
+                        result[key] = value?.DeepClone();
+                    }
+                }
+            }
+            // Unknown fields of the version are part of the node it brings back, and a write refuses them.
+            if (restoreFields is not null)
+            {
+                foreach (var (key, value) in restoreFields)
+                {
+                    if (UnknownFields.IsUnknown(set, key)) result[key] = value?.DeepClone();
                 }
             }
         }
@@ -1424,8 +1438,8 @@ public static class MatchedLists
                 if (priorLocal is not null && SameSingleShape(current, priorLocal)) prior = priorLocal;
                 if (otherLocal is not null && SameSingleShape(current, otherLocal)) other = otherLocal;
             }
-            if (restoredLocal is not null && SameSingleShape(current, restoredLocal)) restored = restoredLocal;
-            other ??= restored;
+            if (restoredLocal is not null && SameSingleShape(current, restoredLocal) &&
+                (Text(current["key"]) is null || Text(current["key"]) == Text(restoredLocal["key"]))) restored = restoredLocal;
             return CarrySingleComponentNode(state, field, context, current, prior, other, restored);
         }
         if (priorLocal is not null) return null;
@@ -1466,11 +1480,14 @@ public static class MatchedLists
             return paired;
         }
         if (FindType(state.Schema, TypeOf(current)) is not { } type) return (JsonObject)current.DeepClone();
+        var matchingRestored = restored is not null && !Shared(restored) && TypeOf(restored) == type.Key &&
+            (Text(current["key"]) is null || Text(current["key"]) == Text(restored["key"]))
+            ? restored : null;
         var component = CopyItemExtras(current);
         component["key"] = current["key"]?.DeepClone();
         component["type"] = type.Key;
         component["fields"] = CarryFields(state, type, field.ChildContext(context), null,
-            current["fields"] as JsonObject ?? new JsonObject(), null, null, restored?["fields"] as JsonObject);
+            current["fields"] as JsonObject ?? new JsonObject(), null, null, matchingRestored?["fields"] as JsonObject);
         return component;
     }
     private static JsonObject? CarrySingleObjectField(CarryState state, FieldSchema field, ObjectSchema objectSchema, MatchedContext context,
@@ -1479,11 +1496,10 @@ public static class MatchedLists
         var childContext = field.ChildContext(context);
         if (current is not null)
         {
-            // A localized plain object the write brings back takes the version's texts when the other language lost it.
-            other ??= restored;
-            if (other is not null) return CarryFields(state, objectSchema, childContext, prior, current, other, other, restored);
-            if (prior is not null && parentHadPrior) return null;
-            return CarryFields(state, objectSchema, childContext, prior, current, null, null, restored);
+            // A localized plain object the write brings back takes the version's texts when the other language lost it,
+            // keeping the writer's structure.
+            if (other is null && prior is not null && parentHadPrior) return null;
+            return CarryFields(state, objectSchema, childContext, prior, current, other, other, restored);
         }
         if (prior is not null) return null;
         if (other is not null) return PruneField(state.Schema, field, context, other, state.DropsLeftoverKey) as JsonObject;

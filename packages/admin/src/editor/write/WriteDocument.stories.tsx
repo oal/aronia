@@ -84,3 +84,52 @@ export const Filled: Story = {};
 
 /** A new one: each place says what goes there (`[Display(Placeholder)]`), and the empty chips are dashed. */
 export const Empty: Story = { args: { scratch: empty }, parameters: { fakeHost: formHost(empty) } };
+
+const box: Json = {
+  key: "box",
+  kind: "component",
+  name: "Box",
+  label: "Box",
+  titleField: "title",
+  fields: [
+    { key: "title", kind: "text", label: "Title", constraints: { maxLength: 80 } },
+    { key: "text", kind: "richText", label: "Text" },
+  ],
+};
+const nested: Scratch = {
+  fields: [
+    { key: "heading", kind: "text", label: "Heading", placeholder: "Give it a heading", required: true, constraints: { maxLength: 120 } },
+    { key: "body", kind: "richText", label: "Text", placeholder: "Start writing", components: ["box"] },
+  ],
+  types: [box],
+  values: {
+    slug: "garden-talk-in-april",
+    heading: "Garden talk in April",
+    body: doc(
+      para("Press / for lists, quotes and boxes."),
+      {
+        type: "component",
+        attrs: {
+          key: "b1",
+          componentType: "box",
+          fields: {
+            title: "Before you glue a chair",
+            text: doc(
+              {
+                type: "bulletList",
+                content: [
+                  { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "Turn it upside down." }] }] },
+                  { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "Close the door." }] }] },
+                  { type: "listItem", content: [{ type: "paragraph", content: [{ type: "text", text: "C" }] }] },
+                ],
+              },
+            ),
+          },
+        },
+      },
+    ),
+  },
+};
+
+/** A component in write mode's text with a rich-text field of its own. */
+export const NestedRichText: Story = { args: { scratch: nested }, parameters: { fakeHost: formHost(nested) } };
