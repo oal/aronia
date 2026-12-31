@@ -16,6 +16,10 @@
 {
     <footer id="layout-footer-form"><FormView Value="layoutForm" /></footer>
 }
+@if (place.Contains("newsletter-footer", StringComparison.Ordinal))
+{
+    <footer><NewsletterFooter /></footer>
+}
 
 @code {
     protected override async Task OnParametersSetAsync()

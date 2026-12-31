@@ -2,6 +2,7 @@ using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
 using Aronia;
 using Aronia.Forms;
+using Aronia.Razor;
 
 namespace Aronia.Forms.Razor;
 
@@ -17,11 +18,13 @@ public sealed class FormContext
     private readonly Dictionary<string, string> _ids = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _labels = new(StringComparer.Ordinal);
     private readonly IReadOnlyDictionary<string, string> _problems;
+    private readonly TemplateMap _map;
 
     internal FormContext(FormEntry form, Guid formId, string instance, string locale, string page, bool preview,
         bool sent, string? sentMessage, bool notice, FormMessages messages,
-        IReadOnlyDictionary<string, FormAnswer> answers, IReadOnlyDictionary<string, string> problems)
+        IReadOnlyDictionary<string, FormAnswer> answers, IReadOnlyDictionary<string, string> problems, TemplateMap map)
     {
+        _map = map;
         FormId = formId;
         Instance = instance;
         Locale = locale;
@@ -89,10 +92,45 @@ public sealed class FormContext
     /// <summary>The form entry's id.</summary>
     public Guid FormId { get; }
 
-    /// <summary>The form's inputs, in order, for a site's own markup to loop over and render their views.</summary>
+    /// <summary>
+    /// The form's inputs, in order, for a site that writes the controls itself. Use <see cref="Fields"/> to draw them
+    /// with their views: a view alone has neither the wrapper the script looks for nor the error text.
+    /// </summary>
     public IReadOnlyList<Component<IFormInput>> Inputs { get; }
 
-    /// <summary>The form's place on the page: <c>0</c>, <c>1</c>, … when a page has several.</summary>
+    /// <summary>Every input with its view, its wrapper and its error text, ready to render: <c>@form.Fields</c>.</summary>
+    public RenderFragment Fields => builder =>
+    {
+        foreach (var component in Inputs)
+        {
+            if (component.Value is not { } input)
+            {
+                continue;
+            }
+            var key = component.Key ?? "";
+            builder.OpenRegion(0);
+            builder.OpenElement(1, "div");
+            builder.AddAttribute(2, "class", input is RichTextInput ? "aronia-form-field aronia-form-text" : "aronia-form-field");
+            foreach (var (name, value) in FieldAttributes(key))
+            {
+                builder.AddAttribute(3, name, value);
+            }
+            ViewOf.Render(builder, _map, input, component.Key, null);
+            if (input is not RichTextInput && ProblemOf(key) is { } problem)
+            {
+                builder.OpenElement(6, "p");
+                builder.AddAttribute(7, "id", ErrorIdOf(key));
+                builder.AddAttribute(8, "class", "aronia-form-error");
+                builder.AddAttribute(9, "data-aronia-error", key);
+                builder.AddContent(10, problem);
+                builder.CloseElement();
+            }
+            builder.CloseElement();
+            builder.CloseRegion();
+        }
+    };
+
+    /// <summary>Which copy of the form this is: <c>0</c>, or <c>1</c>, … when a page has the same form several times.</summary>
     public string Instance { get; }
 
     /// <summary>The visitor's locale.</summary>

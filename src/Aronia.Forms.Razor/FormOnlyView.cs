@@ -12,24 +12,13 @@ namespace Aronia.Forms.Razor;
 /// </summary>
 internal sealed class FormOnlyView : SiteComponent
 {
-    [Inject]
-    internal FormRenderSession Session { get; set; } = null!;
-
     [Parameter]
     public Guid FormId { get; set; }
-
-    [Parameter]
-    public string Instance { get; set; } = "0";
 
     private string? _title;
 
     protected override async Task OnParametersSetAsync()
     {
-        if (Session.WasDrawn(FormId, Instance))
-        {
-            return;
-        }
-        Session.NextInstance = Instance;
         var read = await Request.Site.EntryAsync<FormEntry>(FormId, cancellationToken: Request.CancellationToken).ConfigureAwait(false);
         _title = read is not null && string.Equals(read.Locale, Request.Locale, StringComparison.Ordinal) ? read.Entry.Title : null;
     }
@@ -37,7 +26,6 @@ internal sealed class FormOnlyView : SiteComponent
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        // A layout may draw the same form (header before the body, footer after it): keep exactly one copy and one set of ids.
         if (_title is null)
         {
             return;
@@ -48,6 +36,7 @@ internal sealed class FormOnlyView : SiteComponent
         builder.OpenElement(2, "h1");
         builder.AddContent(3, _title);
         builder.CloseElement();
+        // Draws nothing when the layout has drawn this form already (FormRenderSession).
         builder.OpenComponent<FormView>(4);
         builder.AddComponentParameter(5, nameof(FormView.Value), new Ref<FormEntry>(FormId));
         builder.CloseComponent();

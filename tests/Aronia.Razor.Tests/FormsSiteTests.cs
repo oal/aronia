@@ -894,6 +894,7 @@ public sealed class FormsSiteTests
         var refused = await PostJsonAsync(site, large);
         Assert.Equal((HttpStatusCode.TooManyRequests, "no-store"), (refused.Status, refused.Header("Cache-Control")));
         Assert.Equal("""{"status":"retry"}""", refused.Text);
+        Assert.NotNull(refused.Header("Retry-After"));
         Assert.Equal(1, cms.Requests);
     }
 
@@ -907,14 +908,45 @@ public sealed class FormsSiteTests
             var drawn = await host.GetAsync(page);
             Assert.Equal(HttpStatusCode.NotFound, drawn.Status);
             Assert.Single(Regex.Matches(drawn.Text, "data-aronia-form").Cast<System.Text.RegularExpressions.Match>());
-            var reply = await PostFormAsync(host, PlainFields("not an email", page: page));
-            Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
-            Assert.Single(Regex.Matches(reply.Text, "data-aronia-form").Cast<System.Text.RegularExpressions.Match>());
-            var ids = Regex.Matches(reply.Text, "(?:^|\\s)id=\"(aronia-form-[^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
-            Assert.NotEmpty(ids);
-            Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
-            Assert.Contains("Enter a valid email address.", reply.Text, StringComparison.Ordinal);
-            Assert.Contains("value=\"Ada\"", reply.Text, StringComparison.Ordinal);
+            // Several posts, since the layout's form and the page's are read at the same time and either may be first.
+            for (var post = 0; post < 25; post++)
+            {
+                var reply = await PostFormAsync(host, PlainFields("not an email", page: page));
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
+                Assert.Contains("<title>Contact us</title>", reply.Text, StringComparison.Ordinal);
+                Assert.Contains("<h1>Contact us</h1>", reply.Text, StringComparison.Ordinal);
+                Assert.Single(Regex.Matches(reply.Text, "data-aronia-form").Cast<System.Text.RegularExpressions.Match>());
+                var ids = Regex.Matches(reply.Text, "(?:^|\\s)id=\"(aronia-form-[^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+                Assert.NotEmpty(ids);
+                Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+                Assert.Contains("Enter a valid email address.", reply.Text, StringComparison.Ordinal);
+                Assert.Contains("value=\"Ada\"", reply.Text, StringComparison.Ordinal);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Another_form_in_the_layout_never_takes_the_posted_forms_answers()
+    {
+        await using var host = await StartAsync();
+        await host.SeedAsync("""
+            { "create": "form", "key": "newsletter-form", "site": "main", "locale": "en", "fields": {
+                "title": "Newsletter", "submitText": "Sign up", "successMessage": "Welcome.", "inputs": [
+                  { "type": "formEmailInput", "key": "email", "fields": { "label": "Newsletter address", "required": true, "name": "email" } } ] } }
+            """);
+        var newsletter = Id("newsletter-form").ToString("N");
+        foreach (var instance in new[] { "0", "1" })
+        {
+            for (var post = 0; post < 10; post++)
+            {
+                var reply = await PostFormAsync(host, PlainFields("not an email", instance: instance, page: "/en/newsletter-footer"));
+                Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
+                Assert.Contains("value=\"Ada\"", reply.Text, StringComparison.Ordinal);
+                Assert.Contains("Email: Enter a valid email address.", reply.Text, StringComparison.Ordinal);
+                Assert.Contains($" id=\"aronia-form-{FormId:N}-{instance}-errors\"", reply.Text, StringComparison.Ordinal);
+                Assert.Contains($" id=\"aronia-form-{newsletter}-0-0\"", reply.Text, StringComparison.Ordinal);
+                Assert.DoesNotContain($" id=\"aronia-form-{newsletter}-0-errors\"", reply.Text, StringComparison.Ordinal);
+            }
         }
     }
 
@@ -936,6 +968,11 @@ public sealed class FormsSiteTests
         var reply = await PostFormAsync(host, PlainFields("not an email", page: "/en/wrapper"));
         Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
         Assert.Contains("data-wrapper-form", reply.Text, StringComparison.Ordinal);
+        // form.Fields brings the wrapper the script looks for, and the error text that aria-describedby names.
+        Assert.Contains("data-aronia-input=\"email\"", reply.Text, StringComparison.Ordinal);
+        var described = Regex.Matches(reply.Text, "aria-describedby=\"([^\"]+)\"").SelectMany(m => m.Groups[1].Value.Split(' ')).ToList();
+        Assert.Contains(described, id => id.EndsWith("-error", StringComparison.Ordinal));
+        Assert.All(described, id => Assert.Contains($"id=\"{id}\"", reply.Text, StringComparison.Ordinal));
         Assert.Contains("value=\"not an email\"", reply.Text, StringComparison.Ordinal);
         Assert.Contains("Enter a valid email address.", reply.Text, StringComparison.Ordinal);
     }

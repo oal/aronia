@@ -36,8 +36,8 @@ namespace Aronia.Forms.Razor;
 ///     &lt;/form&gt;
 /// &lt;/FormView&gt;
 /// </code>
-/// A site that keeps the package's input views can render `&lt;ComponentList Items="form.Inputs" /&gt;` instead of writing
-/// each control: `ChildContent` is drawn inside the same cascading `FormContext` as the built-in markup.
+/// A site that keeps the package's input views writes <c>@form.Fields</c> instead of the controls. It draws each input
+/// with its wrapper and its error text.
 /// </summary>
 public sealed class FormView : SiteComponent
 {
@@ -74,12 +74,12 @@ public sealed class FormView : SiteComponent
     private string? _instance;
     private bool _sent;
     private string? _sentMessage;
-    private bool _reserved;
+    private bool _numbered;
 
     /// <summary>The form's entry id.</summary>
     public Guid FormId => _formId;
 
-    /// <summary>The form's place on this rendered page: <c>0</c>, <c>1</c>, ….</summary>
+    /// <summary>Which copy of the form this is on the rendered page: <c>0</c>, <c>1</c>, ….</summary>
     public string? Instance => _instance;
 
     private string PagePath => Request.RenderPath ?? (Request.Page?.Path is { Length: > 0 } path ? path
@@ -94,8 +94,16 @@ public sealed class FormView : SiteComponent
             return;
         }
         _formId = Value.Id;
-        // The number is taken before the first await so two forms keep the page's order.
-        _instance ??= Session.Next();
+        if (!_numbered)
+        {
+            // Taken before the first await, so that copies of one form keep the page's order.
+            _numbered = true;
+            _instance = Session.Take(_formId);
+        }
+        if (_instance is null)
+        {
+            return;
+        }
         FormEntry? form;
         try
         {
@@ -115,16 +123,6 @@ public sealed class FormView : SiteComponent
         if (_form is null)
         {
             return;
-        }
-        if (!_reserved)
-        {
-            // One copy of a form per form and instance, wherever a layout puts it (a header or a footer).
-            if (!Session.Reserve(_formId, _instance))
-            {
-                _form = null;
-                return;
-            }
-            _reserved = true;
         }
         var messages = Messages.For(Request.Locale);
         _sent = false;
@@ -157,7 +155,7 @@ public sealed class FormView : SiteComponent
         var answers = matched ? PostState.Answers : new Dictionary<string, FormAnswer>(StringComparer.Ordinal);
         var problems = matched ? PostState.Problems : new Dictionary<string, string>(StringComparer.Ordinal);
         var context = new FormContext(form, _formId, instance, Request.Locale, PagePath, Request.Preview is not null,
-            _sent, _sentMessage, matched && PostState.Notice, messages, answers, problems);
+            _sent, _sentMessage, matched && PostState.Notice, messages, answers, problems, Map);
 
         builder.OpenElement(0, "div");
         builder.AddAttribute(1, "class", string.IsNullOrEmpty(Class) ? "aronia-form" : $"aronia-form {Class}");
@@ -226,37 +224,7 @@ public sealed class FormView : SiteComponent
         builder.OpenComponent<CascadingValue<FormContext>>(40);
         builder.AddComponentParameter(41, nameof(CascadingValue<FormContext>.Value), context);
         builder.AddComponentParameter(42, nameof(CascadingValue<FormContext>.IsFixed), true);
-        builder.AddComponentParameter(43, nameof(CascadingValue<FormContext>.ChildContent), (RenderFragment)(content =>
-        {
-            foreach (var component in form.Inputs)
-            {
-                var input = component.Value;
-                if (input is null)
-                {
-                    continue;
-                }
-                var key = component.Key ?? "";
-                content.OpenRegion(0);
-                content.OpenElement(1, "div");
-                content.AddAttribute(2, "class", input is RichTextInput ? "aronia-form-field aronia-form-text" : "aronia-form-field");
-                foreach (var (name, value) in context.FieldAttributes(key))
-                {
-                    content.AddAttribute(3, name, value);
-                }
-                ViewOf.Render(content, Map, input, component.Key, null);
-                if (input is not RichTextInput && context.ProblemOf(key) is { } problem)
-                {
-                    content.OpenElement(6, "p");
-                    content.AddAttribute(7, "id", context.ErrorIdOf(key));
-                    content.AddAttribute(8, "class", "aronia-form-error");
-                    content.AddAttribute(9, "data-aronia-error", key);
-                    content.AddContent(10, problem);
-                    content.CloseElement();
-                }
-                content.CloseElement();
-                content.CloseRegion();
-            }
-        }));
+        builder.AddComponentParameter(43, nameof(CascadingValue<FormContext>.ChildContent), context.Fields);
         builder.CloseComponent();
 
         builder.OpenElement(44, "button");

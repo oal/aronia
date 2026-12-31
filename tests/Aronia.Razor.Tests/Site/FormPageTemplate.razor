@@ -76,7 +76,7 @@ else if (Entry.WrapperForm)
                 </div>
             }
             <div class="wrapper-inputs">
-                <ComponentList Items="form.Inputs" />
+                @form.Fields
             </div>
             <button type="submit" data-wrapper-button>Send it</button>
             <script type="module" src="@form.ScriptUrl"></script>

@@ -82,6 +82,10 @@ internal static partial class FormEndpoint
             RateLimiting.WriteHeaders(context.Response, pageDecision);
             if (!pageDecision.Allowed)
             {
+                if (FormSiteLimiter.RetryAfter(pageDecision) is { } wait)
+                {
+                    context.Response.Headers.RetryAfter = wait;
+                }
                 if (json)
                 {
                     await WriteRetryAsync(context, true, StatusCodes.Status429TooManyRequests, message: null).ConfigureAwait(false);
@@ -342,8 +346,8 @@ internal static partial class FormEndpoint
     /// </summary>
     private static Task RenderAgainAsync(HttpContext context, SitePages pages, FormSubmissionBody body, int status) =>
         pages.RenderPageAsync(context, body.Page, status, body.Locale, typeof(FormOnlyView),
-            new Dictionary<string, object?> { ["FormId"] = body.Form, ["Instance"] = body.Instance ?? "0" },
-            () => context.RequestServices.GetRequiredService<FormRenderSession>().NextInstance = body.Instance ?? "0");
+            new Dictionary<string, object?> { ["FormId"] = body.Form },
+            () => context.RequestServices.GetRequiredService<FormRenderSession>().DrawAlone(body.Form, body.Instance ?? "0"));
 
     private static Task WriteRetryAsync(HttpContext context, bool json, int status, string? message)
     {

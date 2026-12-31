@@ -1,28 +1,42 @@
+using System.Globalization;
+
 namespace Aronia.Forms.Razor;
 
-/// <summary>Numbers the forms of one rendered page, so two forms or the same one twice have unique ids and the post says which one.</summary>
+/// <summary>
+/// Numbers the copies of each form in one rendered page, so the same form twice has unique ids and a post says which
+/// copy it came from. Each form is counted for itself: another form on the page, or one that a layout draws, never
+/// changes a form's number. Views may render on several threads, so a number is taken under a lock.
+/// </summary>
 internal sealed class FormRenderSession
 {
-    private int _next;
-    private readonly HashSet<(Guid FormId, string Instance)> _drawn = [];
+    private readonly Lock _lock = new();
+    private readonly Dictionary<Guid, int> _taken = [];
+    private (Guid FormId, string Instance)? _alone;
 
-    /// <summary>A number the next call to <see cref="Next"/> takes, for a form drawn alone after a post.</summary>
-    public string? NextInstance { get; set; }
-
-    /// <summary>The next form's number, as a string: <c>0</c>, <c>1</c>, ….</summary>
-    public string Next()
+    /// <summary>
+    /// The page is drawn for this posted form alone. The first view of the form gets the posted number, whether the
+    /// layout or the page draws it, and later views of it draw nothing.
+    /// </summary>
+    public void DrawAlone(Guid formId, string instance)
     {
-        if (NextInstance is { } chosen)
+        lock (_lock)
         {
-            NextInstance = null;
-            return chosen;
+            _alone = (formId, instance);
         }
-        return (_next++).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
 
-    /// <summary>Whether this form and instance were drawn already in this request. False when drawn now.</summary>
-    public bool Reserve(Guid formId, string instance) => _drawn.Add((formId, instance));
-
-    /// <summary>Whether this form and instance were drawn already in this request.</summary>
-    public bool WasDrawn(Guid formId, string instance) => _drawn.Contains((formId, instance));
+    /// <summary>The number of this copy of the form (<c>0</c>, <c>1</c>, …), or null when the view should draw nothing.</summary>
+    public string? Take(Guid formId)
+    {
+        lock (_lock)
+        {
+            var before = _taken.GetValueOrDefault(formId);
+            _taken[formId] = before + 1;
+            if (_alone is { } alone && alone.FormId == formId)
+            {
+                return before == 0 ? alone.Instance : null;
+            }
+            return before.ToString(CultureInfo.InvariantCulture);
+        }
+    }
 }
