@@ -157,6 +157,12 @@ public sealed class OperationContext
     /// </summary>
     internal bool KeepsDeletedReferences { get; set; }
 
+    /// <summary>
+    /// Entries sync creates with no published language: the create keeps the invariant part alone and drafts no variant.
+    /// Only sync sets it, no input can, and it ends with the page's steps: anyone else's create drafts the default language.
+    /// </summary>
+    internal IReadOnlySet<Guid>? CreatedWithoutLanguage { get; set; }
+
     /// <summary>Whether a publish may carry a time already past (sync's carried time, which the worker takes down next).</summary>
     internal bool AllowsPastPublishUntil { get; set; }
 
