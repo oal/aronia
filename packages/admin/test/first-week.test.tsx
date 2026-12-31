@@ -236,6 +236,37 @@ describe("a picture's description", () => {
     await waitFor(() => expect(writes.map((w) => w.body)).toEqual([{ locale: null, set: { alt: "Apple trees in bloom" }, target: "shared", baseRevision: 2 }]));
     expect(await axeViolations()).toEqual([]);
   });
+
+  it("can be marked decorative beside its description, writing to the picture", async () => {
+    const image = "0195f3b0-0000-7000-8000-0000000003a1";
+    const base = editorHost();
+    const writes: Call[] = [];
+    let fields: Obj = { alt: "Apple trees", decorative: false };
+    const picture = (): Json => ({ id: image, type: "image", locale: null, sys: { site: null, version: null, revision: 2, status: "published", title: "Apple trees", url: null, locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-02T08:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: [] }, fields });
+    const fake = fakeHost((call) => {
+      const path = pathOf(call);
+      if (path === `${BASE}/entries/${image}` && call.method === "PATCH") {
+        writes.push(call);
+        fields = { ...fields, ...((call.body as Obj)["set"] as Obj) };
+        return { status: 200, body: { entry: picture(), warnings: [] } };
+      }
+      if (path === `${BASE}/entries/${image}`) return { status: 200, body: picture() };
+      if (path === `${BASE}/entries/${ids.gardenTalk}` && call.method === "GET") {
+        const body = bodyOf(base, call.path);
+        return { status: 200, body: { ...body, fields: { ...(body["fields"] as Obj), image: { id: image, type: "image", sys: { title: "Apple trees" } } } } };
+      }
+      return base(call);
+    });
+    renderAt(`/admin/entries/${ids.gardenTalk}?locale=en&mode=edit`, fake);
+    const box = await screen.findByTestId("picture-text");
+    const decorative = within(box).getByRole("checkbox", { name: "Decorative picture" }) as HTMLInputElement;
+    expect(decorative.checked).toBe(false);
+    fireEvent.click(decorative);
+    await waitFor(() => expect(writes.map((w) => w.body)).toEqual([{ locale: null, set: { decorative: true }, target: "shared", baseRevision: 2 }]));
+    expect(within(box).getByRole("textbox", { name: "Describe the picture for people who can't see it" })).toBeTruthy();
+    expect(decorative.checked).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+  });
 });
 
 describe("a picture's description is saved as the form's own text is", () => {

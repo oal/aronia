@@ -872,6 +872,8 @@ export const nb: Catalog = {
   "picture.text.many": "Bildet brukes mer enn {count} steder, og denne beskrivelsen følger med til alle.",
   "picture.text.everywhere": "Beskrivelsen følger bildet overalt der det brukes.",
   "picture.text": "Beskriv bildet for dem som ikke kan se det",
+  "picture.decorative": "Dekorativt bilde",
+  "picture.decorative.hint": "Det trenger ingen beskrivelse, hoppes over i publiseringspåminnelsen og vises med tom alternativ tekst.",
   "editor.asset.noPreview": "Ingen forhåndsvisning",
   "editor.asset.deletedPicture": "Dette bildet er slettet",
   "editor.asset.deletedFile": "Denne filen er slettet",

@@ -884,6 +884,8 @@ export const en = {
   "picture.text.many": "The picture is used in more than {count} places, and this description goes with it to all of them.",
   "picture.text.everywhere": "The description goes with the picture wherever it is used.",
   "picture.text": "Describe the picture for people who can't see it",
+  "picture.decorative": "Decorative picture",
+  "picture.decorative.hint": "It needs no description, is skipped in the publish reminder and is rendered with an empty alt text.",
   "editor.asset.noPreview": "No preview",
   "editor.asset.deletedPicture": "This picture was deleted",
   "editor.asset.deletedFile": "This file was deleted",

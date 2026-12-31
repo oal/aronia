@@ -108,6 +108,7 @@ export type RefStub<TType extends string = string, TLocale extends string = stri
 /**
  * An asset reference's value: a stub with what rendering a file needs. The URL, media type, dimensions and focal point
  * come from the asset's published blob, so they are `null` until it has one; `placeholder` (a ThumbHash) is v1.
+ * `decorative` marks a picture that is only decoration: front ends render it with `alt=""`.
  * Presets requested in `select` (`hero:card`) add `presets: { card: url }`.
  */
 export interface AssetStub<TType extends string = string, TLocale extends string = string> extends EntryStub<TType, TLocale> {
@@ -116,6 +117,7 @@ export interface AssetStub<TType extends string = string, TLocale extends string
   width: number | null;
   height: number | null;
   alt: string | null;
+  decorative: boolean;
   focalPoint: FocalPoint | null;
   placeholder: string | null;
 }

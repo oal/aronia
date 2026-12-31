@@ -85,7 +85,7 @@ internal static class ImageRules
         var bucket = preset is null ? Candidates(file with { Width = file.Width is > 0 and < ShareWidth ? file.Width : ShareWidth }, null, widths)[^1].Bucket : 0;
         var (width, height) = Size(file, preset ?? new Preset("", bucket, null, null, []));
         var transform = preset is null ? string.Create(CultureInfo.InvariantCulture, $"w={bucket}") : $"preset={Uri.EscapeDataString(preset.Name)}";
-        return new ShareImage($"{url}{Separator(url)}{transform}&fmt={format}", string.IsNullOrEmpty(file.Alt) ? null : file.Alt, width, height);
+        return new ShareImage($"{url}{Separator(url)}{transform}&fmt={format}", file.Decorative || string.IsNullOrEmpty(file.Alt) ? null : file.Alt, width, height);
     }
 
     public static Picture? Of(AssetFile? file, Options options)
@@ -98,7 +98,7 @@ internal static class ImageRules
         var (width, height) = Size(file, preset);
         var picture = new Picture
         {
-            Src = url, Alt = options.Alt ?? file.Alt ?? "", Width = width, Height = height, Loading = options.Priority ? "eager" : "lazy",
+            Src = url, Alt = options.Alt ?? (file.Decorative ? "" : (file.Alt ?? "")), Width = width, Height = height, Loading = options.Priority ? "eager" : "lazy",
             FetchPriority = options.Priority ? "high" : null, ObjectPosition = Position(file.FocalPoint),
         };
         if (!Transformable(file.MediaType))
