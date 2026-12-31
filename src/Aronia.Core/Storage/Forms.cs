@@ -20,6 +20,9 @@ public sealed record FormSubmissionAnswer(
 /// <summary>An option a submission chose: its item key and its label as it was.</summary>
 public sealed record FormSubmissionOption(string Key, string Label);
 
+/// <summary>One short line of a submission's summary for the inbox: the input's label and its text.</summary>
+public sealed record FormSubmissionSummaryItem(string Label, string Text);
+
 /// <summary>
 /// One submission as the package keeps it. The answers and their labels are kept as they were so a later change to
 /// the form never rewrites what a visitor saw.
@@ -56,6 +59,12 @@ public sealed record FormSubmissionRow(
 {
     /// <summary>Whether a person said it was dealt with.</summary>
     public bool Handled => HandledAt is not null;
+
+    /// <summary>
+    /// The first three answers that aren't empty, as the inbox list shows them: each label and its first line, cut
+    /// short. Kept with the row so listing submissions never reads the answers.
+    /// </summary>
+    public IReadOnlyList<FormSubmissionSummaryItem> Summary { get; init; } = [];
 }
 
 /// <summary>
@@ -257,6 +266,41 @@ public static class FormSubmissionJson
                 Text(item["agreedText"])));
         }
         return answers;
+    }
+
+    /// <summary>The submission's summary as the JSON the stores keep: a list of label and text pairs.</summary>
+    public static string SerializeSummary(IReadOnlyList<FormSubmissionSummaryItem> summary)
+    {
+        ArgumentNullException.ThrowIfNull(summary);
+        var array = new JsonArray();
+        foreach (var item in summary)
+        {
+            array.Add((JsonNode)new JsonObject { ["label"] = item.Label, ["text"] = item.Text });
+        }
+        return array.ToJsonString();
+    }
+
+    /// <summary>The summary from stored JSON. A malformed value is refused as a JSON exception, never echoed.</summary>
+    public static IReadOnlyList<FormSubmissionSummaryItem> DeserializeSummary(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return [];
+        }
+        if (StoredJson.Parse(json) is not JsonArray array)
+        {
+            throw new JsonException("Stored form summary isn't a list.");
+        }
+        var list = new List<FormSubmissionSummaryItem>(array.Count);
+        foreach (var node in array)
+        {
+            if (node is not JsonObject item)
+            {
+                throw new JsonException("A stored form summary line isn't an object.");
+            }
+            list.Add(new FormSubmissionSummaryItem(Text(item["label"]) ?? "", Text(item["text"]) ?? ""));
+        }
+        return list;
     }
 
     private static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

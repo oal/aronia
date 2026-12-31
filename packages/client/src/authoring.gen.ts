@@ -6375,6 +6375,10 @@ export interface FormsGetSubmissionResult {
   handledAt: string | null;
   successMessage: string;
   successPage: string | null;
+  summary: ({
+    label: string;
+    text: string;
+  })[];
 }
 
 export type FormsListInput = { [key: string]: JsonValue };
@@ -6419,6 +6423,10 @@ export interface FormsListSubmissionsResult {
       name: string | null;
     } | null;
     handledAt: string | null;
+    summary: ({
+      label: string;
+      text: string;
+    })[];
   })[];
   next: string | null;
 }

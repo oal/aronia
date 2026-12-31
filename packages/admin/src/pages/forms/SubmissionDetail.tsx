@@ -1,19 +1,23 @@
-// One submission, read in full (docs/spec/13-admin.md#forms): its answers with the labels they had, when it came and
-// will be deleted, and whether it is handled or spam. Answers are text from strangers: they are drawn as text, never
-// as HTML, and an address in them is never made into a link. No answer goes into the address, storage or a log.
+// One submission, read in full (docs/spec/13-admin.md#forms): its first answer as the heading with the short time
+// under it, the actions, then every answer with the labels they had, and the facts small under them. Answers are text
+// from strangers: they are drawn as text, never as HTML, and an address in them is never made into a link. No answer
+// goes into the address, storage or a log.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { answerLines, type SubmissionView } from "../../model/forms.js";
+import { answerLines, shortTime, type SubmissionView } from "../../model/forms.js";
 import { actorName } from "../../model/review.js";
 import { FORMS_KEY, isGoneSubmission, submissionKey, updateSubmissionLists } from "./queries.js";
 
 export interface SubmissionDetailProps {
   formId: string;
   submissionId: string;
+  prev: string | null;
+  next: string | null;
+  onOpen: (id: string) => void;
   onClose: () => void;
   onHandle: (view: SubmissionView, handled: boolean) => void;
   onDelete: (view: SubmissionView) => void;
@@ -21,8 +25,9 @@ export interface SubmissionDetailProps {
   busy?: boolean;
 }
 
-export function SubmissionDetail({ formId, submissionId, onClose, onHandle, onDelete, onNotSpam, busy = false }: SubmissionDetailProps) {
-  const { t, dateTime, relative, languageName } = useI18n();
+export function SubmissionDetail({ formId, submissionId, prev, next, onOpen, onClose, onHandle, onDelete, onNotSpam, busy = false }: SubmissionDetailProps) {
+  const i18n = useI18n();
+  const { t } = i18n;
   const { api } = useApp();
   const client = useQueryClient();
   const heading = useRef<HTMLHeadingElement>(null);
@@ -34,6 +39,24 @@ export function SubmissionDetail({ formId, submissionId, onClose, onHandle, onDe
   useEffect(() => {
     heading.current?.focus();
   }, [submissionId]);
+  // Next and previous by the keyboard too, as the buttons do it, unless something else is being typed in or handled.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (document.querySelector('[data-testid="delete-submission-dialog"]')) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      if (target?.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (event.key === "ArrowLeft" && prev !== null) {
+        event.preventDefault();
+        onOpen(prev);
+      } else if (event.key === "ArrowRight" && next !== null) {
+        event.preventDefault();
+        onOpen(next);
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [prev, next, onOpen]);
   // Gone meanwhile: the lists and counts are refreshed, and the page says so rather than showing an error.
   useEffect(() => {
     if (!query.isError || !isGoneSubmission(query.error)) return;
@@ -43,12 +66,20 @@ export function SubmissionDetail({ formId, submissionId, onClose, onHandle, onDe
   }, [client, formId, submissionId, query.isError, query.error]);
   const data = query.data;
   const gone = query.isError && isGoneSubmission(query.error);
+  const title = data ? (data.summary[0]?.text || t("forms.noText")) : t("forms.detail.title");
   return (
     <section className="panel forms-detail" aria-labelledby="forms-submission-title" data-testid="submission-detail">
-      <header className="panel-header">
-        <h2 ref={heading} id="forms-submission-title" className="panel-title" tabIndex={-1}>
-          {data ? t("forms.detail.from", { when: dateTime(data.receivedAt) }) : t("forms.detail.title")}
-        </h2>
+      <header className="panel-header forms-detail-head">
+        <div className="forms-detail-heading">
+          <h2 ref={heading} id="forms-submission-title" className="panel-title" tabIndex={-1}>
+            {title}
+          </h2>
+          {data ? (
+            <p className="forms-detail-time" data-testid="submission-time">
+              {shortTime(data.receivedAt, i18n)}
+            </p>
+          ) : null}
+        </div>
         <div className="panel-action">
           <Button size="sm" variant="quiet" icon="close" aria-label={t("forms.detail.close")} onPress={onClose} data-testid="submission-close" />
         </div>
@@ -63,121 +94,113 @@ export function SubmissionDetail({ formId, submissionId, onClose, onHandle, onDe
         ) : query.isError ? (
           <ProblemNotice error={query.error} />
         ) : data ? (
-          <SubmissionBody data={data} busy={busy} onHandle={onHandle} onDelete={onDelete} onNotSpam={onNotSpam} languageName={languageName} relative={relative} dateTime={dateTime} />
+          <>
+            <div className="forms-detail-actions" data-testid="submission-actions">
+              <Button
+                size="sm"
+                variant="quiet"
+                icon="chevronUp"
+                onPress={() => {
+                  if (prev !== null) onOpen(prev);
+                }}
+                isDisabled={prev === null || busy}
+                aria-keyshortcuts="ArrowLeft"
+                data-testid="submission-previous"
+              >
+                {t("forms.detail.previous")}
+              </Button>
+              <Button
+                size="sm"
+                variant="quiet"
+                icon="chevronDown"
+                onPress={() => {
+                  if (next !== null) onOpen(next);
+                }}
+                isDisabled={next === null || busy}
+                aria-keyshortcuts="ArrowRight"
+                data-testid="submission-next"
+              >
+                {t("forms.detail.next")}
+              </Button>
+              <span className="forms-detail-actions-end">
+                {data.handled ? (
+                  <Button size="sm" onPress={() => onHandle(data, false)} isDisabled={busy} data-testid="submission-unhandle">
+                    {t("forms.row.unhandle")}
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="primary" onPress={() => onHandle(data, true)} isDisabled={busy} data-testid="submission-handle">
+                    {t("forms.row.handle")}
+                  </Button>
+                )}
+                {data.spam && onNotSpam ? (
+                  <Button size="sm" onPress={() => onNotSpam(data)} isDisabled={busy} data-testid="submission-not-spam">
+                    {t("forms.row.notSpam")}
+                  </Button>
+                ) : null}
+                <Button size="sm" variant="danger" onPress={() => onDelete(data)} isDisabled={busy} data-testid="submission-delete">
+                  {t("forms.row.delete")}
+                </Button>
+              </span>
+            </div>
+            <h3 className="forms-detail-section">{t("forms.detail.answers")}</h3>
+            {data.answers.length === 0 ? (
+              <p className="muted">{t("forms.detail.noAnswers")}</p>
+            ) : (
+              <dl className="forms-answers" lang={data.locale} data-testid="submission-answers">
+                {data.answers.map((answer) => (
+                  <div key={answer.key} className="forms-answer" data-answer-key={answer.key}>
+                    <dt className="forms-answer-label">{answer.label || answer.name || answer.key}</dt>
+                    <dd className="forms-answer-value">
+                      {answerLines(answer).map((line, i) => (
+                        <p key={i} className="forms-answer-text" dir="auto">
+                          {line}
+                        </p>
+                      ))}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            )}
+            <dl className="forms-facts forms-facts-small" data-testid="submission-facts">
+              <div>
+                <dt>{t("forms.detail.state")}</dt>
+                <dd>
+                  {data.spam ? <Badge tone="danger">{t("forms.state.spam")}</Badge> : null}{" "}
+                  {data.handled ? <Badge tone="success">{t("forms.state.handled")}</Badge> : <Badge tone="warning">{t("forms.state.unhandled")}</Badge>}
+                </dd>
+              </div>
+              <div>
+                <dt>{t("forms.detail.received")}</dt>
+                <dd>{i18n.dateTime(data.receivedAt)}</dd>
+              </div>
+              <div>
+                <dt>{t("forms.detail.language")}</dt>
+                <dd>{i18n.languageName(data.locale)}</dd>
+              </div>
+              <div>
+                <dt>{t("forms.detail.deletes")}</dt>
+                <dd data-testid="submission-delete-at">
+                  {i18n.dateTime(data.deleteAt)} <span className="cell-detail">{i18n.relative(data.deleteAt)}</span>
+                </dd>
+              </div>
+              <div>
+                <dt>{t("forms.detail.handledBy")}</dt>
+                <dd data-testid="submission-fact-handled-by">
+                  {data.handled && data.handledAt ? (
+                    data.handledBy ? (
+                      t("forms.handledBy", { name: actorName(data.handledBy, i18n), when: i18n.dateTime(data.handledAt) })
+                    ) : (
+                      t("forms.handledByUnknown", { when: i18n.dateTime(data.handledAt) })
+                    )
+                  ) : (
+                    t("forms.detail.notHandled")
+                  )}
+                </dd>
+              </div>
+            </dl>
+          </>
         ) : null}
       </div>
     </section>
-  );
-}
-
-function SubmissionBody({
-  data,
-  busy,
-  onHandle,
-  onDelete,
-  onNotSpam,
-  languageName,
-  relative,
-  dateTime,
-}: {
-  data: SubmissionView;
-  busy: boolean;
-  onHandle: (view: SubmissionView, handled: boolean) => void;
-  onDelete: (view: SubmissionView) => void;
-  onNotSpam?: ((view: SubmissionView) => void) | undefined;
-  languageName: (code: string) => string;
-  relative: (value: string) => string;
-  dateTime: (value: string | null | undefined) => string;
-}) {
-  const i18n = useI18n();
-  const { t } = i18n;
-  return (
-    <>
-      <div className="forms-detail-actions" data-testid="submission-actions">
-        {data.handled ? (
-          <Button size="sm" onPress={() => onHandle(data, false)} isDisabled={busy} data-testid="submission-unhandle">
-            {t("forms.row.unhandle")}
-          </Button>
-        ) : (
-          <Button size="sm" variant="primary" onPress={() => onHandle(data, true)} isDisabled={busy} data-testid="submission-handle">
-            {t("forms.row.handle")}
-          </Button>
-        )}
-        {data.spam && onNotSpam ? (
-          <Button size="sm" onPress={() => onNotSpam(data)} isDisabled={busy} data-testid="submission-not-spam">
-            {t("forms.row.notSpam")}
-          </Button>
-        ) : null}
-        <Button size="sm" variant="danger" onPress={() => onDelete(data)} isDisabled={busy} data-testid="submission-delete">
-          {t("forms.row.delete")}
-        </Button>
-      </div>
-      <dl className="forms-facts">
-        <div>
-          <dt>{t("forms.detail.state")}</dt>
-          <dd>
-            {data.spam ? <Badge tone="danger">{t("forms.state.spam")}</Badge> : null}{" "}
-            {data.handled ? <Badge tone="success">{t("forms.state.handled")}</Badge> : <Badge tone="warning">{t("forms.state.unhandled")}</Badge>}
-            {data.handled && data.handledBy ? (
-              <span className="cell-detail" data-testid="submission-handled-by">
-                {t("forms.handledBy", { name: actorName(data.handledBy, i18n), when: dateTime(data.handledAt) })}
-              </span>
-            ) : null}
-          </dd>
-        </div>
-        <div>
-          <dt>{t("forms.detail.received")}</dt>
-          <dd>
-            {dateTime(data.receivedAt)} <span className="cell-detail">{relative(data.receivedAt)}</span>
-          </dd>
-        </div>
-        <div>
-          <dt>{t("forms.detail.language")}</dt>
-          <dd>{languageName(data.locale)}</dd>
-        </div>
-        <div>
-          <dt>{t("forms.detail.deletes")}</dt>
-          <dd data-testid="submission-delete-at">
-            {dateTime(data.deleteAt)} <span className="cell-detail">{relative(data.deleteAt)}</span>
-          </dd>
-        </div>
-      </dl>
-      <h3 className="forms-detail-section">{t("forms.detail.answers")}</h3>
-      {data.answers.length === 0 ? (
-        <p className="muted">{t("forms.detail.noAnswers")}</p>
-      ) : (
-        <dl className="forms-answers" lang={data.locale}>
-          {data.answers.map((answer) => (
-            <div key={answer.key} className="forms-answer" data-answer-key={answer.key}>
-              <dt className="forms-answer-label">{answer.label || answer.name || answer.key}</dt>
-              <dd className="forms-answer-value">
-                {answerLines(answer).map((line, i) => (
-                  <p key={i} className="forms-answer-text" dir="auto">
-                    {line}
-                  </p>
-                ))}
-              </dd>
-            </div>
-          ))}
-        </dl>
-      )}
-      <h3 className="forms-detail-section">{t("forms.detail.afterSending")}</h3>
-      <dl className="forms-facts">
-        <div>
-          <dt>{t("forms.detail.successMessage")}</dt>
-          <dd className="forms-answer-text" dir="auto">
-            {data.successMessage || "—"}
-          </dd>
-        </div>
-        {data.successPage ? (
-          <div>
-            <dt>{t("forms.detail.successPage")}</dt>
-            <dd>
-              <code className="forms-page-path">{data.successPage}</code>
-            </dd>
-          </div>
-        ) : null}
-      </dl>
-    </>
   );
 }

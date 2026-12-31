@@ -15,6 +15,7 @@ export const formIds = {
   volunteer: "0195f3b0-3000-7000-8000-000000000002",
   deleted: "0195f3b0-3000-7000-8000-000000000003",
   docs: "0195f3b0-3000-7000-8000-000000000004",
+  feedback: "0195f3b0-3000-7000-8000-000000000005",
 } as const;
 
 export const submissionIds = {
@@ -26,6 +27,9 @@ export const submissionIds = {
   volunteer: "0195f3b0-4000-7000-8000-000000000006",
   old: "0195f3b0-4000-7000-8000-000000000007",
   docs: "0195f3b0-4000-7000-8000-000000000008",
+  empty: "0195f3b0-4000-7000-8000-000000000009",
+  soon: "0195f3b0-4000-7000-8000-00000000000a",
+  short: "0195f3b0-4000-7000-8000-00000000000b",
 } as const;
 
 export const formsOperations = [
@@ -157,7 +161,10 @@ function seedForms(options: FormsOptions): FormData[] {
         locale: "en",
         minutesAgo: 5,
         deleteInDays: 30,
-        answers: contactAnswers("Ada Lovelace", "ada@example.com", "Hello! Is the reading room open on Sunday?\nWe would like to visit."),
+        answers: [
+          ...contactAnswers("Ada Lovelace", "ada@example.com", "Hello! Is the reading room open on Sunday?\nWe would like to visit."),
+          answer("agree", "I agree to the terms", ["on"], { agreedText: "I agree to the terms" }),
+        ],
         successMessage: "Thank you for your message. We answer by email.",
       },
       {
@@ -182,21 +189,45 @@ function seedForms(options: FormsOptions): FormData[] {
         successMessage: "Thank you for your message.",
       },
       {
+        id: submissionIds.empty,
+        locale: "en",
+        minutesAgo: 60 * 26 + 30,
+        deleteInDays: 2,
+        answers: [],
+        successMessage: "Thank you for your message.",
+      },
+      {
+        id: submissionIds.soon,
+        locale: "en",
+        minutesAgo: 60 * 50,
+        deleteInDays: 4,
+        answers: contactAnswers("Mina Sørensen", "mina@example.com", "Can you send the spring programme by post?"),
+        successMessage: "Thank you for your message.",
+      },
+      {
+        id: submissionIds.short,
+        locale: "en",
+        minutesAgo: 60 * 72,
+        deleteInDays: 30,
+        answers: contactAnswers("Tobias Lind", "tobias@example.com", "Please call me back.\nI am free after 15:00."),
+        successMessage: "Thank you for your message.",
+      },
+      {
         id: submissionIds.handled,
         locale: "en",
-        minutesAgo: 60 * 48,
+        minutesAgo: 60 * 96,
         deleteInDays: 30,
         handled: true,
         handledBy: people.nora as unknown as ActorView,
-        handledMinutesAgo: 60 * 30,
+        handledMinutesAgo: 60 * 60,
         answers: contactAnswers("Kari Nilsen", "kari@example.com", "Please send the spring programme."),
         successMessage: "Thank you for your message.",
       },
       {
         id: submissionIds.spam,
         locale: "en",
-        minutesAgo: 60 * 72,
-        deleteInDays: 4,
+        minutesAgo: 60 * 96,
+        deleteInDays: 30,
         spam: true,
         answers: contactAnswers("Promo", "promo@example.com", "Buy cheap tickets now!"),
         successMessage: "Thank you for your message.",
@@ -239,6 +270,15 @@ function seedForms(options: FormsOptions): FormData[] {
       },
     ],
   };
+  const feedback: FormData = {
+    id: formIds.feedback,
+    site: "main",
+    title: "Feedback",
+    live: true,
+    deleted: false,
+    recipients: [],
+    submissions: [],
+  };
   const docs: FormData = {
     id: formIds.docs,
     site: "docs",
@@ -269,9 +309,24 @@ function seedForms(options: FormsOptions): FormData[] {
       });
     }
   }
-  const list = [contact, volunteer, deleted];
+  const list = [contact, volunteer, deleted, feedback];
   if (options.otherSite === true && options.siteLimited !== true) list.push(docs);
   return list;
+}
+
+/** The summary the core stores for a submission: the first three non-empty answers, no checkboxes, first line, 120 characters. */
+export function summaryOfAnswers(answers: readonly AnswerSeed[]): { label: string; text: string }[] {
+  const out: { label: string; text: string }[] = [];
+  for (const a of answers) {
+    if (out.length === 3) break;
+    if (a.agreedText !== undefined && a.agreedText !== null) continue;
+    const value = a.options && a.options.length > 0 ? a.options.map((o) => o.label || o.key).join("; ") : a.values.join("; ");
+    if (value.length === 0) continue;
+    const line = value.split(/[\r\n]/, 1)[0] ?? "";
+    if (line.length === 0) continue;
+    out.push({ label: a.label, text: Array.from(line).slice(0, 120).join("") });
+  }
+  return out;
 }
 
 const ok = (body: Json, token?: string): Answer => ({ status: 200, body, ...(token === undefined ? {} : { headers: { "aronia-confirm-token": token } }) });
@@ -345,6 +400,7 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
     handled: row.handled,
     handledBy: row.handledBy as unknown as Json,
     handledAt: row.handledAt,
+    summary: summaryOfAnswers(row.answers) as unknown as Json,
   });
   const viewOf = (row: RowData): Json => ({
     ...(summaryOf(row) as { [key: string]: Json }),

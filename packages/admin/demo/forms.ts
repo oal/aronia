@@ -2,12 +2,12 @@
 // (testing/formsFixtures.ts), kept in memory for the life of the page. Reading, handling with Undo, deleting, spam and
 // recipients all work offline.
 import type { Handler, Json } from "../testing/fakeHost.js";
-import { createFormsHost, formIds, formTypeDef, formsOperations } from "../testing/formsFixtures.js";
+import { createFormsHost, formIds, formTypeDef, formsOperations, type FormsOptions } from "../testing/formsFixtures.js";
 
 export { formTypeDef, formsOperations };
 
-export function createDemoForms(): Handler {
-  return createFormsHost();
+export function createDemoForms(options: FormsOptions = {}): Handler {
+  return createFormsHost(options);
 }
 
 export function withFormType(manifest: Json): Json {

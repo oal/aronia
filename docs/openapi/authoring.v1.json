@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:2d4e03fa4553e2236ca555dccc261b8d17c25a21a52feb2b6089b3b63836accc"
+    "x-aronia-catalog-hash": "sha256:89aed83626123d50e0da64e7f3048aee9ec07200e3e09b8be1c4a2501bd23f57"
   },
   "servers": [
     {
@@ -47186,6 +47186,24 @@
               "string",
               "null"
             ]
+          },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "text"
+              ]
+            }
           }
         },
         "required": [
@@ -47202,7 +47220,8 @@
           "handledBy",
           "handledAt",
           "successMessage",
-          "successPage"
+          "successPage",
+          "summary"
         ]
       },
       "FormsListInput": {
@@ -47397,6 +47416,24 @@
                     "null"
                   ],
                   "format": "date-time"
+                },
+                "summary": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "text"
+                    ]
+                  }
                 }
               },
               "required": [
@@ -47410,7 +47447,8 @@
                 "spam",
                 "handled",
                 "handledBy",
-                "handledAt"
+                "handledAt",
+                "summary"
               ]
             }
           },

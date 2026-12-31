@@ -1261,7 +1261,8 @@ public sealed class FormsOperationsTests
         var list = await read.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, null, 10,
             FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct);
         Assert.Single(list);
-        Assert.Single(await read.Forms.GetManyAsync([id], now, Ct));
+        Assert.Equal([("Name", "Ada"), ("Email", "ada@example.com")], list[0].Summary.Select(s => (s.Label, s.Text)));
+        Assert.Equal([("Name", "Ada"), ("Email", "ada@example.com")], Assert.Single(await read.Forms.GetManyAsync([id], now, Ct)).Summary.Select(s => (s.Label, s.Text)));
         await Assert.ThrowsAsync<System.Text.Json.JsonException>(async () => await read.Forms.GetAsync(id, now, Ct));
     }
 

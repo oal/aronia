@@ -13,23 +13,29 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
     : PostgresStoreBase(connection, transaction, writes), IFormsStore
 {
     private const string Columns =
-        "id, site_id, locale, form_id, form_title, answers::text, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers::text, summary::text, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string LightColumns =
-        "id, site_id, locale, form_id, form_title, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, summary::text, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string InsertColumns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, summary, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private static FormSubmissionRow Map(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetBoolean(9),
-        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13));
+        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(7), r.GetTime(8), r.GetTime(9), r.GetBoolean(10),
+        r.GetText(11), r.GetTimeOrNull(12), r.GetString(13), r.GetText(14))
+    {
+        Summary = FormSubmissionJson.DeserializeSummary(r.GetString(6)),
+    };
 
     private static FormSubmissionRow MapLight(NpgsqlDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        [], r.GetTime(5), r.GetTime(6), r.GetTime(7), r.GetBoolean(8),
-        r.GetText(9), r.GetTimeOrNull(10), r.GetString(11), r.GetText(12));
+        [], r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetBoolean(9),
+        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13))
+    {
+        Summary = FormSubmissionJson.DeserializeSummary(r.GetString(5)),
+    };
 
     public async ValueTask EnsureAsync(CancellationToken ct) =>
         // Hosts start together, and CREATE TABLE IF NOT EXISTS fails when two make the same table at once.
@@ -43,6 +49,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 form_id uuid NOT NULL,
                 form_title text NOT NULL,
                 answers jsonb NOT NULL,
+                summary jsonb NOT NULL,
                 received_at timestamptz NOT NULL,
                 delete_at timestamptz NOT NULL,
                 normal_delete_at timestamptz NOT NULL,
@@ -80,10 +87,10 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
             var stored = await SingleAsync(
                 $"""
                 INSERT INTO forms_submissions AS s ({InsertColumns})
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 ON CONFLICT (id) DO UPDATE SET
                     site_id = EXCLUDED.site_id, locale = EXCLUDED.locale, form_id = EXCLUDED.form_id, form_title = EXCLUDED.form_title,
-                    answers = EXCLUDED.answers, received_at = EXCLUDED.received_at, delete_at = EXCLUDED.delete_at, normal_delete_at = EXCLUDED.normal_delete_at,
+                    answers = EXCLUDED.answers, summary = EXCLUDED.summary, received_at = EXCLUDED.received_at, delete_at = EXCLUDED.delete_at, normal_delete_at = EXCLUDED.normal_delete_at,
                     spam = EXCLUDED.spam, handled_by = EXCLUDED.handled_by, handled_at = EXCLUDED.handled_at, success_message = EXCLUDED.success_message,
                     success_page = EXCLUDED.success_page
                 WHERE s.delete_at <= EXCLUDED.received_at
@@ -91,7 +98,8 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 """,
                 Map, ct,
                 Sql.Uuid(submission.Id), Sql.Text(submission.Site), Sql.Text(submission.Locale), Sql.Uuid(submission.FormId), Sql.Text(submission.FormTitle),
-                Sql.Jsonb(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
+                Sql.Jsonb(FormSubmissionJson.Serialize(submission.Answers)), Sql.Jsonb(FormSubmissionJson.SerializeSummary(submission.Summary)),
+                Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
                 Sql.Bool(submission.Spam), Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage))
                 .ConfigureAwait(false);
             if (stored is not null)

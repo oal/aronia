@@ -6,6 +6,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import type { Answer, Call, Handler, Json } from "../testing/fakeHost.js";
+import type { FormsOptions } from "../testing/formsFixtures.js";
 import { accessOf } from "../testing/fakeHost.js";
 import {
   ago,
@@ -36,6 +37,7 @@ import { createSettingsHost, type SettingsState } from "./settings.js";
 import { createRedirectStore } from "../testing/redirectFixtures.js";
 import { createDemoStatistics, statisticsOperations, withRedirects } from "./statistics.js";
 import { createDemoForms, demoFormEntries, formTypeDef, formsOperations, withFormType } from "./forms.js";
+import { formIds } from "../testing/formsFixtures.js";
 import { createSystemHost } from "./system.js";
 import { comparePath, editorPath } from "./DemoSwitch.js";
 import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
@@ -54,7 +56,7 @@ const demoPhotos: { [sha: string]: string } = {
 
 const BASE = "/api/authoring/v1";
 
-export type World = "journal" | "library" | "assistant";
+export type World = "journal" | "library" | "library-closed" | "assistant";
 export interface Scene {
   world: World;
   /** The admin path it opens at, after /admin. */
@@ -79,6 +81,7 @@ export const scenes = {
   asset: library(`/entries/${assetIds.blossom}`),
   people: library("/people"),
   forms: library("/forms"),
+  "forms-closed": { world: "library-closed", path: `/forms/${formIds.contact}` },
   statistics: library("/statistics"),
   "statistics-pages": library("/statistics/pages"),
   handlers: library("/system/handlers"),
@@ -637,7 +640,7 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
  * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, deciding a changeset) and
  * are gone on the next load: every section answers from memory, as a real admin would.
  */
-export function libraryWorld(): Handler {
+export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
   const tree = libraryHost();
   const editor = editorHost();
   const assets = assetHost();
@@ -651,7 +654,7 @@ export function libraryWorld(): Handler {
     fields: ["title", "summary", "slug", "place", "starts", "seats", "body", "image", "speaker", "signUp", "alt"],
   });
   const statistics = createDemoStatistics("library");
-  const forms = createDemoForms();
+  const forms = createDemoForms(options.forms);
   const review = changesetHost(changesets.newsletter);
   const assetIdSet = new Set<string>(Object.values(assetIds));
   const directory = libraryDirectory();

@@ -95,7 +95,8 @@ public sealed record FormSubmissionSummary(
     bool Spam,
     bool Handled,
     ActorView? HandledBy,
-    DateTimeOffset? HandledAt);
+    DateTimeOffset? HandledAt,
+    IReadOnlyList<FormSubmissionSummaryItem> Summary);
 
 [Operation("forms.getSubmission", Effect = Effect.Read, Scope = Scopes.FormsRead, NoAgents = true,
     Summary = "Read one of a form's submissions: its answers with the labels they had, when it was received and will be deleted, and whether it is handled or spam. Agents may not run it.")]
@@ -127,7 +128,8 @@ public sealed record FormSubmissionView(
     ActorView? HandledBy,
     DateTimeOffset? HandledAt,
     string SuccessMessage,
-    string? SuccessPage);
+    string? SuccessPage,
+    IReadOnlyList<FormSubmissionSummaryItem> Summary);
 
 [Operation("forms.exportSubmissions", Effect = Effect.Read, Scope = Scopes.FormsRead, NoAgents = true,
     Summary = "Export a form's submissions as CSV: one row per submission, one column per input as it was, with an input's name as header or else its label. Cells a spreadsheet would read as a formula are made plain text. Agents may not run it.")]
@@ -272,5 +274,6 @@ public sealed record FormRecipientsChanged(Guid Form, int Count);
 [JsonSerializable(typeof(FormRecipientsChanged))]
 [JsonSerializable(typeof(FormRecipientsChangedPayload))]
 [JsonSerializable(typeof(FormSubmissionAnswer))]
+[JsonSerializable(typeof(FormSubmissionSummaryItem))]
 [JsonSerializable(typeof(FormSummaryAccess))]
 public sealed partial class FormsJsonContext : JsonSerializerContext;

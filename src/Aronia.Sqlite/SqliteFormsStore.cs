@@ -19,6 +19,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             form_id TEXT NOT NULL,
             form_title TEXT NOT NULL,
             answers TEXT NOT NULL,
+            summary TEXT NOT NULL,
             received_at TEXT NOT NULL,
             delete_at TEXT NOT NULL,
             normal_delete_at TEXT NOT NULL,
@@ -49,23 +50,29 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
     ];
 
     private const string Columns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, summary, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string LightColumns =
-        "id, site_id, locale, form_id, form_title, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, summary, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string InsertColumns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, summary, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private static FormSubmissionRow Map(SqliteDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetInt64(9) != 0,
-        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13));
+        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(7), r.GetTime(8), r.GetTime(9), r.GetInt64(10) != 0,
+        r.GetText(11), r.GetTimeOrNull(12), r.GetString(13), r.GetText(14))
+    {
+        Summary = FormSubmissionJson.DeserializeSummary(r.GetString(6)),
+    };
 
     private static FormSubmissionRow MapLight(SqliteDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        [], r.GetTime(5), r.GetTime(6), r.GetTime(7), r.GetInt64(8) != 0,
-        r.GetText(9), r.GetTimeOrNull(10), r.GetString(11), r.GetText(12));
+        [], r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetInt64(9) != 0,
+        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13))
+    {
+        Summary = FormSubmissionJson.DeserializeSummary(r.GetString(5)),
+    };
 
     public async ValueTask EnsureAsync(CancellationToken ct)
     {
@@ -105,10 +112,10 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             var stored = await WriteListAsync(
                 $"""
                 INSERT INTO forms_submissions AS s ({InsertColumns})
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 ON CONFLICT (id) DO UPDATE SET
                     site_id = excluded.site_id, locale = excluded.locale, form_id = excluded.form_id, form_title = excluded.form_title,
-                    answers = excluded.answers, received_at = excluded.received_at, delete_at = excluded.delete_at, normal_delete_at = excluded.normal_delete_at,
+                    answers = excluded.answers, summary = excluded.summary, received_at = excluded.received_at, delete_at = excluded.delete_at, normal_delete_at = excluded.normal_delete_at,
                     spam = excluded.spam, handled_by = excluded.handled_by, handled_at = excluded.handled_at, success_message = excluded.success_message,
                     success_page = excluded.success_page
                 WHERE s.delete_at <= excluded.received_at
@@ -116,7 +123,8 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
                 """,
                 Map, ct,
                 Sql.Uuid(submission.Id), Sql.Text(submission.Site), Sql.Text(submission.Locale), Sql.Uuid(submission.FormId), Sql.Text(submission.FormTitle),
-                Sql.Text(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
+                Sql.Text(FormSubmissionJson.Serialize(submission.Answers)), Sql.Text(FormSubmissionJson.SerializeSummary(submission.Summary)),
+                Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
                 Sql.Bool(submission.Spam), Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage))
                 .ConfigureAwait(false);
             if (stored.Count > 0)

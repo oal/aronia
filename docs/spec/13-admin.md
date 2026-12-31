@@ -960,16 +960,16 @@ the dry run answers.
 
 ## Forms
 
-Only on a host with the optional [forms package](10-platform.md#forms), which the admin sees by `forms.list` being among `access.mine`'s operations.
+Only on a host with the optional [forms package](10-platform.md#forms), seen by `forms.list` in `access`.
 
-- **The section** (`/admin/forms`) lists each form with how many submissions are not handled yet, how many it has and how many are in spam, or says counts are not shown with the person's access. A form opens in the ordinary editor from the list. A deleted form stays listed under the title its latest submission kept.
-- **The inbox** (`/admin/forms/{form}`) lists one form's submissions across languages, newest first: the time received, language, state, who handled it, when it is deleted and a short id. It opens on unhandled submissions (`handled: false`); a filter shows handled ones or all. One submission opens to read every answer with its label.
-- **Handling** takes a row out of the unhandled list and offers **Undo**. **Deleting** runs the dry run, says how many it will delete, and sends the dry run's confirm token. If a colleague handled or deleted it meanwhile, the page says so and refreshes rather than showing an error.
-- **Spam** is a folder of its own with **Not spam**, which sends its email and event then, also days later.
-- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's entry editor, since they aren't content.
-- **Access** comes from `forms.list`'s `access`: `none` closes the inbox and says that whoever runs the host adds `forms.readSubmissions` to a role in the configuration; `locales` reads the person's languages only and offers neither export nor recipients; `whole` reads all three. Exporting is a CSV file of the form's answers, downloaded with the session's token.
-- **Answers are strangers' text**: drawn as text, never as HTML, an address in them is never a link, long text and many lines wrap, and no answer goes in the address, browser storage, a log or the assistant's context.
-- **Deleting a form** that has submissions says how many there are and that they stay readable in this section until their time is out, from `forms.list`.
+- **The section** (`/admin/forms`) has one compact row per form: title, site when forms are on several sites, state, the unhandled number standing out, the total muted and spam only when there is some. A deleted form says Deleted only. A row opens the inbox; Edit form is its second action. Forms with something unhandled come first.
+- **The inbox** (`/admin/forms/{form}`) lists one form's submissions across languages, newest first, like an email inbox: the first stored summary answer in bold with the short time at the right, and the other answers muted on one line, cut with an ellipsis. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with more than one in the list, and deletion time only when three days away or less. Without answers a row says "No text". The whole row opens it; its only action is the handle icon, and Delete is in the opened submission. It opens on unhandled submissions (`handled: false`); a filter shows handled ones or all.
+- **The opened submission** heads with its first answer and the short time under it, then its buttons (previous, next, handle or unhandle, not spam, delete), every answer with its label, and the facts small below: state, received, language, deletion and who handled it. Next and previous also work by keyboard. Handling with the unhandled filter opens the next one and offers **Undo**. The list and submission are about equal width at 1440 px. Deleting runs the dry run, says how many it deletes, and sends its confirm token. A colleague's change gives a clear message and refreshes, not an error.
+- **Spam** is a folder with **Not spam**, which sends its email and event then, also days later.
+- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's entry editor. An empty list says nobody gets an email.
+- **Access** comes from `forms.list`'s `access`: `none` closes the inbox once at the top and says the person can see the number of submissions but not read them, and to ask whoever runs the site for `forms.readSubmissions` on their role; `locales` reads the person's languages only and offers neither export nor recipients; `whole` reads all three. Exporting is the answers as a CSV file, with the session's token.
+- **Answers are strangers' text**: text only, never HTML, an address never a link, long text and many lines wrap, and no answer goes in the address, browser storage, a log or the assistant's context.
+- **Deleting a form** with submissions says how many there are and that they stay readable here until their time is out, from `forms.list`.
 
 ## Statistics
 
@@ -1120,15 +1120,7 @@ What the admin needed beyond the operations that were there. Each is an ordinary
 
 ## Later
 
-The first cut keeps room for these; none of them is in it.
+The first cut keeps room for these; none is in it.
 
-- **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
-  the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
-  and loads into the editor registry. Built-in editors use the same registry, so a plugin is one more entry in it.
-  The same mechanism can later give modules pages and navigation entries, panels in the editor and actions in Find.
-  It needs a public, versioned API (`@aronia-cms/admin-extensions`: the registration, the session's typed client,
-  i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
-  CSP; that is an ADR of its own when it is built. The assistant (M22) doesn't wait for it: its UI is the admin's own.
-  Extensions are code deployed with the host, never written in the admin.
-- More UI languages, cropping per preset, asset folders, and real-time co-editing on top of patches (open question 1
-  in [12](12-roadmap.md#open-questions)).
+- **Admin extensions**, starting with plugin field editors (`[Editor("key")]`): code deployed with the host, registered under `/admin/static/ext/{name}/` (`'self'`), behind `@aronia-cms/admin-extensions` and one shared React through an import map whose hash the host adds to the CSP.
+- More UI languages, cropping per preset, asset folders, and real-time co-editing on top of patches (open question 1 in [12](12-roadmap.md#open-questions)).

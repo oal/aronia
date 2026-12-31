@@ -4,31 +4,30 @@
 import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Dialog, Modal, ModalOverlay } from "react-aria-components";
+import { Button as AriaButton, Dialog, Modal, ModalOverlay, Tooltip, TooltipTrigger } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { showsForms, useAccess, useAdminClient, useApp, useSessionInfo, useSite } from "../../app.js";
 import { useWidth } from "../../components/Charts.js";
-import { Icon } from "../../components/icons.js";
+import { useBreadcrumbs } from "../../components/frame.js";
+import { Icon, type IconName } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { NotFound } from "../../components/Shell.js";
 import { SiteMark } from "../../components/SiteMark.js";
 import { Toast, type ToastMessage } from "../../components/Toast.js";
-import { Badge, Button, EmptyState, Notice, PageHeader, RelativeTime, TextAreaField } from "../../components/ui.js";
-import { useBreadcrumbs } from "../../components/frame.js";
+import { Badge, Button, EmptyState, Notice, PageHeader, TextAreaField } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
-import { showOf, shortId, type FormRecipients, type InboxSearch, type InboxShow, type SubmissionSummary, type SubmissionView } from "../../model/forms.js";
+import { deletesSoon, showOf, shortTime, summaryOfRow, type FormRecipients, type InboxSearch, type InboxShow, type SubmissionSummary, type SubmissionView } from "../../model/forms.js";
 import { actorName } from "../../model/review.js";
 import { siteLabelOf } from "../../model/site.js";
 import { DeleteSubmissionDialog } from "./DeleteSubmissionDialog.js";
-import { FormCounts } from "./FormsList.js";
 import { adjustFormCounts, changeSubmission, FORMS_KEY, isGoneEntry, isGoneSubmission, recipientsKey, submissionKey, submissionsKey, useFormItem, type Folder } from "./queries.js";
 import { SubmissionDetail } from "./SubmissionDetail.js";
 
-/** From this width a submission opens beside the list; below it, over the list. */
+/** From this width a submission opens beside the list, at about equal width; below it, over the list. */
 const BESIDE = 860;
 
-/** Closes an inbox that the person's role doesn't let them read. */
+/** Says once, at the top, why an inbox can't be read. */
 export function ClosedInbox() {
   const { t } = useI18n();
   return (
@@ -70,7 +69,6 @@ export function FormLayout({ formId, children }: { formId: string; children?: Re
     <div className="forms-form-page">
       <PageHeader
         title={title}
-        lede={siteName !== null ? t("forms.form.site", { site: siteName }) : undefined}
         actions={
           item.deleted ? null : (
             <Link to="/entries/$id" params={{ id: item.id }} search={{}} className="button button-secondary button-sm" aria-label={t("forms.editFor", { title })} data-testid="forms-edit-form">
@@ -87,10 +85,8 @@ export function FormLayout({ formId, children }: { formId: string; children?: Re
               {siteName}
             </span>
           ) : null}
-          {item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>}
-          {item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : null}
+          {item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>}
         </div>
-        <FormCounts item={item} />
       </PageHeader>
       {item.deleted ? (
         <Notice tone="info" testId="form-deleted-note">
@@ -155,6 +151,20 @@ function saveFile(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+/** An icon-only row action with an accessible name and the same words as its tooltip. */
+function RowAction({ icon, label, onPress, disabled, testId }: { icon: IconName; label: string; onPress: () => void; disabled: boolean; testId: string }) {
+  return (
+    <TooltipTrigger delay={400}>
+      <AriaButton className="button button-quiet button-sm forms-row-action" aria-label={label} onPress={onPress} isDisabled={disabled} data-testid={testId}>
+        <Icon name={icon} />
+      </AriaButton>
+      <Tooltip className="forms-tip" placement="top">
+        {label}
+      </Tooltip>
+    </TooltipTrigger>
+  );
+}
+
 function SubmissionsView({ formId, folder, show }: { formId: string; folder: Folder; show: InboxShow }) {
   const i18n = useI18n();
   const { t, dateTime, languageName, relative } = i18n;
@@ -195,6 +205,10 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
   });
   const items = useMemo(() => query.data?.pages.flatMap((page) => page.items) ?? [], [query.data]);
   const count = items.length;
+  const showLanguage = useMemo(() => new Set(items.map((row) => row.locale)).size > 1, [items]);
+  const openedAt = opened === null ? -1 : items.findIndex((row) => row.id === opened);
+  const previousId = openedAt > 0 ? (items[openedAt - 1]?.id ?? null) : null;
+  const nextId = openedAt >= 0 ? (items[openedAt + 1]?.id ?? null) : null;
 
   useEffect(() => {
     if (focusAfter === null) return;
@@ -204,10 +218,14 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
   }, [focusAfter, count, headingId]);
 
   const say = (text: string, action?: ToastMessage["action"]) => setToast({ id: ++messages.current, text, action });
-  const neighbour = (id: string): string => {
+  const neighbourFocus = (id: string): string => {
     const at = items.findIndex((row) => row.id === id);
     const next = at < 0 ? undefined : (items[at + 1] ?? items[at - 1]);
     return next ? `forms-open-${next.id}` : headingId;
+  };
+  const nextAfter = (id: string): string | null => {
+    const at = items.findIndex((row) => row.id === id);
+    return at >= 0 ? (items[at + 1]?.id ?? null) : null;
   };
 
   const markHandled = async (row: Pick<SubmissionSummary, "id" | "spam">, handled: boolean) => {
@@ -227,10 +245,8 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
       }
       // Spam has its own count, apart from the non-spam submissions and the unhandled ones.
       const unhandledBy = row.spam ? 0 : handled ? -1 : 1;
-      // On a phone the detail is a modal, which makes the page behind it (the toast included) inert: when the row
-      // leaves the list, close the detail so the undo is reachable.
       const leaves = folder === "inbox" && ((show === "unhandled" && handled) || (show === "handled" && !handled));
-      const next = neighbour(id);
+      const next = leaves ? nextAfter(id) : null;
       if (handled) {
         const at = new Date().toISOString();
         const user = session?.user;
@@ -244,9 +260,13 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
         await client.invalidateQueries({ queryKey: ["forms", formId, "submissions"] });
         say(t("forms.unhandled"));
       }
-      if (leaves && !beside && opened === id) {
-        setOpened(null);
-        setFocusAfter(next);
+      // With a filter the row leaves, the next one opens (or the detail closes when it was the last).
+      if (leaves) {
+        if (next !== null) setOpened(next);
+        else {
+          setOpened(null);
+          setFocusAfter(headingId);
+        }
       }
     } catch (error) {
       if (isGoneSubmission(error)) {
@@ -265,7 +285,7 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
     }
   };
 
-  const notSpam = async (row: SubmissionSummary) => {
+  const notSpam = async (row: Pick<SubmissionSummary, "id" | "handled">) => {
     const id = row.id;
     if (pending.current.has(id)) return;
     pending.current.add(id);
@@ -281,13 +301,13 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
         return;
       }
       adjustFormCounts(client, formId, { spam: -1, submissions: 1, unhandled: row.handled ? 0 : 1 });
+      const focus = neighbourFocus(id);
       changeSubmission(client, formId, id, { spam: false });
       if (opened === id) void client.invalidateQueries({ queryKey: submissionKey(formId, id) });
       void client.invalidateQueries({ queryKey: ["forms", formId, "submissions"], refetchType: "none" });
       say(t("forms.spamMoved"));
-      const next = neighbour(id);
       setOpened((now) => (now === id ? null : now));
-      setFocusAfter(next);
+      setFocusAfter(focus);
     } catch (error) {
       if (isGoneSubmission(error)) {
         changeSubmission(client, formId, id, null);
@@ -326,12 +346,12 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
       if (row.spam) adjustFormCounts(client, formId, { spam: -1 });
       else adjustFormCounts(client, formId, { submissions: -1, unhandled: row.handled ? 0 : -1 });
     }
-    const next = neighbour(id);
+    const focus = neighbourFocus(id);
     changeSubmission(client, formId, id, null);
     setDeleting(null);
     setOpened((now) => (now === id ? null : now));
     say(t("forms.deletedToast"));
-    setFocusAfter(next);
+    setFocusAfter(focus);
   };
 
   const onGone = (id: string) => {
@@ -342,25 +362,6 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
     void client.invalidateQueries({ queryKey: ["forms", formId, "submissions"] });
     say(t("forms.deletedAlready"));
     setFocusAfter(headingId);
-  };
-
-  const rowGiven = (row: SubmissionSummary) => {
-    if (folder === "spam") {
-      return (
-        <Button size="sm" onPress={() => void notSpam(row)} isDisabled={busyId === row.id} aria-label={t("forms.notSpamFor", { when: dateTime(row.receivedAt) })} data-testid={`not-spam-${row.id}`}>
-          {t("forms.row.notSpam")}
-        </Button>
-      );
-    }
-    return row.handled ? (
-      <Button size="sm" variant="quiet" onPress={() => void markHandled(row, false)} isDisabled={busyId === row.id} aria-label={t("forms.unhandleFor", { when: dateTime(row.receivedAt) })} data-testid={`unhandle-${row.id}`}>
-        {t("forms.row.unhandle")}
-      </Button>
-    ) : (
-      <Button size="sm" onPress={() => void markHandled(row, true)} isDisabled={busyId === row.id} aria-label={t("forms.handleFor", { when: dateTime(row.receivedAt) })} data-testid={`handle-${row.id}`}>
-        {t("forms.row.handle")}
-      </Button>
-    );
   };
 
   const emptyTitle =
@@ -377,6 +378,9 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
       <SubmissionDetail
         formId={formId}
         submissionId={opened}
+        prev={previousId}
+        next={nextId}
+        onOpen={(id) => setOpened(id)}
         onClose={() => {
           const back = `forms-open-${opened}`;
           setOpened(null);
@@ -410,7 +414,6 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
                 data-testid={`forms-filter-${option}`}
               >
                 {t(`forms.filter.${option}`)}
-                {option === "unhandled" && item?.unhandled !== null && item?.unhandled !== undefined ? <span className="forms-filter-count"> {item.unhandled}</span> : null}
               </button>
             ))}
           </div>
@@ -439,75 +442,50 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
                 <EmptyState icon="inbox" title={emptyTitle} />
               </div>
             ) : (
-              <div className="table-card">
-                <table className="list forms-table" aria-labelledby={headingId} data-testid="forms-submission-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{t("forms.col.received")}</th>
-                      <th scope="col">{t("forms.col.language")}</th>
-                      <th scope="col">{t("forms.col.state")}</th>
-                      <th scope="col">{t("forms.col.deletes")}</th>
-                      <th scope="col">
-                        <span className="visually-hidden">{t("forms.col.actions")}</span>
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {items.map((row) => (
-                      <tr key={row.id} data-testid="submission-row" data-submission={row.id} data-handled={row.handled ? "true" : "false"}>
-                        <th scope="row" data-label={t("forms.col.received")}>
-                          <button
-                            type="button"
-                            id={`forms-open-${row.id}`}
-                            className="cell-title forms-open"
-                            onClick={() => setOpened(row.id)}
-                            aria-label={t("forms.row.openFor", { when: dateTime(row.receivedAt) })}
-                            data-testid={`open-${row.id}`}
-                          >
-                            {dateTime(row.receivedAt)}
-                          </button>
-                          <span className="cell-detail">
-                            <RelativeTime value={row.receivedAt} /> · <code>#{shortId(row.id)}</code>
-                          </span>
-                        </th>
-                        <td data-label={t("forms.col.language")}>{languageName(row.locale)}</td>
-                        <td data-label={t("forms.col.state")}>
-                          {row.spam ? <Badge tone="danger">{t("forms.state.spam")}</Badge> : null}{" "}
-                          {row.handled ? <Badge tone="success">{t("forms.state.handled")}</Badge> : <Badge tone="warning">{t("forms.state.unhandled")}</Badge>}
-                          {row.handled ? (
-                            <span className="cell-detail" data-testid="row-handled-by">
-                              {row.handledBy && row.handledAt
-                                ? t("forms.handledBy", { name: actorName(row.handledBy, i18n), when: dateTime(row.handledAt) })
-                                : row.handledAt
-                                  ? t("forms.handledByUnknown", { when: dateTime(row.handledAt) })
-                                  : null}
+              <ul className="history-list forms-inbox-list" aria-labelledby={headingId} data-testid="forms-submission-list">
+                {items.map((row) => {
+                  const { first, rest } = summaryOfRow(row);
+                  const unhandled = folder === "inbox" && !row.handled;
+                  const parts: ReactNode[] = [];
+                  const push = (node: ReactNode) => {
+                    if (parts.length > 0) parts.push(<span key={`sep-${parts.length}`} className="forms-row-sep" aria-hidden="true"> · </span>);
+                    parts.push(node);
+                  };
+                  if (row.handled) {
+                    push(
+                      <span key="handled" className="forms-row-handled" data-testid="row-handled-by">
+                        {row.handledBy ? t("forms.handledByShort", { name: actorName(row.handledBy, i18n) }) : t("forms.state.handled")}
+                      </span>,
+                    );
+                  }
+                  if (rest) push(<span key="rest" className="forms-row-rest">{rest}</span>);
+                  if (showLanguage) push(<span key="language" className="forms-row-lang">{languageName(row.locale)}</span>);
+                  if (deletesSoon(row.deleteAt)) push(<span key="deletes" className="forms-row-deletes">{t("forms.deletesAt", { when: relative(row.deleteAt) })}</span>);
+                  return (
+                    <li key={row.id} className="history-item forms-row" data-testid="submission-row" data-submission={row.id} data-handled={row.handled ? "true" : "false"}>
+                      <button type="button" id={`forms-open-${row.id}`} className="history-pick forms-row-open" onClick={() => setOpened(row.id)} data-testid={`open-${row.id}`}>
+                        <span className="forms-row-main">
+                          <span className="forms-row-head">
+                            {unhandled ? <span className="forms-row-dot" aria-hidden="true" /> : null}
+                            <span className={unhandled ? "forms-row-first forms-row-first-unhandled" : "forms-row-first"} data-testid="row-first">
+                              {first || t("forms.noText")}
                             </span>
-                          ) : null}
-                        </td>
-                        <td data-label={t("forms.col.deletes")}>
-                          <span>{t("forms.deletesAt", { when: dateTime(row.deleteAt) })}</span>
-                          <span className="cell-detail">{relative(row.deleteAt)}</span>
-                        </td>
-                        <td className="cell-actions">
-                          <div className="forms-row-actions">
-                            {rowGiven(row)}
-                            <Button
-                              size="sm"
-                              variant="danger"
-                              onPress={() => setDeleting(row)}
-                              isDisabled={busyId === row.id}
-                              aria-label={t("forms.deleteFor", { when: dateTime(row.receivedAt) })}
-                              data-testid={`delete-${row.id}`}
-                            >
-                              {t("forms.row.delete")}
-                            </Button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                            <span className="forms-row-time" data-testid="row-time">
+                              {shortTime(row.receivedAt, i18n)}
+                            </span>
+                          </span>
+                          {parts.length > 0 ? <span className="forms-row-second" data-testid="row-second">{parts}</span> : null}
+                        </span>
+                      </button>
+                      {folder === "spam" ? (
+                        <RowAction icon="restore" label={t("forms.row.notSpam")} onPress={() => void notSpam(row)} disabled={busyId === row.id} testId={`not-spam-${row.id}`} />
+                      ) : unhandled ? (
+                        <RowAction icon="check" label={t("forms.row.handle")} onPress={() => void markHandled(row, true)} disabled={busyId === row.id} testId={`handle-${row.id}`} />
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
             )}
             {query.hasNextPage ? (
               <div className="load-more">
@@ -525,6 +503,7 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
           <Modal className="drawer forms-drawer">
             <Dialog className="forms-drawer-dialog" aria-labelledby="forms-submission-title">
               {detail}
+              <Toast message={!beside && opened !== null ? toast : null} onClose={() => setToast(null)} />
             </Dialog>
           </Modal>
         </ModalOverlay>
@@ -536,14 +515,13 @@ function SubmissionsView({ formId, folder, show }: { formId: string; folder: Fol
         onDeleted={onDeleted}
         onGone={onGone}
       />
-      <Toast message={toast} onClose={() => setToast(null)} />
+      <Toast message={beside || opened === null ? toast : null} onClose={() => setToast(null)} />
     </div>
   );
 }
 
 export function FormRecipientsTab({ formId }: { formId: string }) {
-  const i18n = useI18n();
-  const { t } = i18n;
+  const { t } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
   const { item } = useFormItem(formId);
@@ -598,6 +576,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
     }
   };
   const fieldErrors = isAroniaError(problem) ? problem.fieldErrors : [];
+  const nobody = text !== null && text.trim().length === 0;
   return (
     <section className="forms-recipients" aria-labelledby="forms-recipients-title" data-testid="forms-recipients">
       <h2 id="forms-recipients-title" className="section-title">
@@ -610,6 +589,11 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
         <ProblemNotice error={query.error} />
       ) : (
         <div className="forms-recipients-form">
+          {nobody ? (
+            <Notice tone="info" testId="forms-recipients-empty">
+              <p>{t("forms.recipients.nobody")}</p>
+            </Notice>
+          ) : null}
           <TextAreaField
             label={t("forms.recipients.label")}
             value={text ?? ""}

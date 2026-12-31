@@ -99,7 +99,7 @@ const shots = {
   forms: {
     scene: "forms",
     alt: "Forms: the site's forms, with how many submissions are not handled yet, and the way into each inbox and the form's editor.",
-    pins: { list: '[data-testid="forms-list"]', count: '[data-testid="forms-list"] > li:first-child [data-testid="forms-unhandled"]', open: '[data-testid="forms-list"] > li:first-child a:has-text("Open inbox")', edit: '[data-testid="forms-list"] > li:first-child a:has-text("Edit form")' },
+    pins: { list: '[data-testid="forms-list"]', count: '[data-testid="forms-list"] > li:first-child [data-testid="forms-unhandled"]', open: '[data-testid="forms-list"] > li:first-child .forms-form-open', edit: '[data-testid="forms-list"] > li:first-child .forms-form-edit' },
   },
   statistics: {
     scene: "statistics",

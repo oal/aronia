@@ -1,6 +1,7 @@
 // The Forms section (docs/spec/13-admin.md#forms) against the fake host: when it is there at all, the forms and their
-// counts, who may open an inbox, export or change recipients, reading a submission safely, handling with Undo,
-// deleting through the dry run, spam, recipients and the note on deleting a form.
+// counts, who may open an inbox, export or change recipients, the inbox rows that say who and what, reading a
+// submission safely, handling with Undo and the next one opening, deleting through the dry run, spam, recipients and
+// the note on deleting a form.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
@@ -8,13 +9,15 @@ import { libraryHost } from "../testing/fixtures.js";
 import { formIds, formsHost, submissionIds, type FormsOptions } from "../testing/formsFixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { EntryActionDialog } from "../src/pages/content/EntryActions.js";
+import { createI18n } from "../src/i18n/i18n.js";
+import { deletesSoon, shortTime, summaryOfRow, unhandledFirst } from "../src/model/forms.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type FakeHost, type Handler } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 
-let width = 1000;
+let width = 1200;
 beforeEach(() => {
-  width = 1000;
+  width = 1200;
   sizeWindow();
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
 });
@@ -33,32 +36,64 @@ const openPage = (path: string, options: FormsOptions = {}, around: (inner: Hand
   return { host, ...renderAt(path, host) };
 };
 const rows = () => screen.queryAllByTestId("submission-row");
-const rowOf = (id: string) => screen.getByTestId(`open-${id}`).closest("tr")!;
+const rowOf = (id: string) => screen.getByTestId(`open-${id}`).closest("li")!;
+const formRowOf = (id: string) => screen.getAllByTestId("form-row").find((el) => el.getAttribute("data-form") === id)!;
 
-async function openInbox(_host: FakeHost) {
-  await screen.findByTestId("forms-submission-table");
+async function openInbox() {
+  await screen.findByTestId("forms-submission-list");
   expect(rows().length).toBeGreaterThan(0);
 }
 
+describe("the model", () => {
+  it("says a list's received time shortly, and when a submission is soon deleted", () => {
+    const en = createI18n("en");
+    const nb = createI18n("nb");
+    const now = Date.parse("2026-12-31T12:00:00Z");
+    expect(shortTime("2026-12-31T11:59:40Z", en, now)).toBe("Just now");
+    expect(shortTime("2026-12-31T11:55:00Z", en, now)).toBe("5 min ago");
+    expect(shortTime("2026-12-31T09:00:00Z", en, now)).toBe("3 h ago");
+    expect(shortTime("2026-12-30T15:00:00Z", en, now)).toBe("Yesterday");
+    expect(shortTime("2026-12-29T15:00:00Z", en, now)).toBe("Dec 29");
+    expect(shortTime("2026-12-30T15:00:00Z", nb, now)).toBe("I går");
+    expect(deletesSoon("2027-01-03T12:00:00Z", now)).toBe(true);
+    expect(deletesSoon("2027-01-04T12:00:01Z", now)).toBe(false);
+  });
+
+  it("summarises a row from its stored summary and puts forms with something unhandled first", () => {
+    expect(summaryOfRow({ summary: [{ label: "Name", text: "Ada" }, { label: "Email", text: "ada@example.com" }, { label: "Message", text: "Hello" }] })).toEqual({
+      first: "Ada",
+      rest: "ada@example.com · Hello",
+    });
+    expect(summaryOfRow({ summary: [] })).toEqual({ first: "", rest: "" });
+    expect(unhandledFirst([{ unhandled: 0, id: "a" }, { unhandled: 2, id: "b" }, { unhandled: null, id: "c" }]).map((x) => x.id)).toEqual(["b", "a", "c"]);
+  });
+});
+
 describe("whether Forms is there", () => {
-  it("shows the Forms section only on a host with the forms package, and the list with counts and links", async () => {
+  it("shows the Forms section only on a host with the forms package, and the compact forms list", async () => {
     const { host } = openPage("/forms");
     await screen.findByRole("heading", { level: 1, name: "Forms" });
-    expect(await screen.findByTestId("forms-list")).toBeTruthy();
+    await screen.findByTestId("forms-list");
     expect(screen.getAllByRole("link", { name: "Forms" }).length).toBeGreaterThan(0);
-    const contact = screen.getAllByTestId("form-row").find((el) => el.getAttribute("data-form") === formIds.contact)!;
-    const contactRow = within(contact as HTMLElement);
-    expect(contactRow.getByText("Contact us")).toBeTruthy();
-    expect(contactRow.getByTestId("forms-unhandled").textContent).toContain("3 not handled");
-    expect(contactRow.getByTestId("forms-submissions").textContent).toContain("4 submissions");
+    const contact = formRowOf(formIds.contact);
+    const contactRow = within(contact);
+    expect(contactRow.getByTestId("forms-unhandled").textContent).toContain("6 not handled");
+    expect(contactRow.getByTestId("forms-submissions").textContent).toContain("7 submissions");
     expect(contactRow.getByTestId("forms-spam").textContent).toContain("1 in spam");
-    expect(contactRow.getByRole("link", { name: "Contact us" }).getAttribute("href")).toBe(`/admin/forms/${formIds.contact}`);
-    expect(contactRow.getByRole("link", { name: "Edit form: Contact us" }).getAttribute("href")).toBe(`/admin/entries/${formIds.contact}`);
-    const deleted = screen.getAllByTestId("form-row").find((el) => el.getAttribute("data-form") === formIds.deleted);
-    expect(deleted!.textContent).toContain("Old contact form");
-    expect(deleted!.textContent).toContain("Deleted");
-    expect(deleted!.textContent).toContain("This form was deleted. Its submissions stay readable until their time is out.");
-    expect(within(deleted as HTMLElement).queryByRole("link", { name: /Edit form/ })).toBeNull();
+    expect(contactRow.getByTestId(`form-open-${formIds.contact}`).getAttribute("href")).toBe(`/admin/forms/${formIds.contact}`);
+    expect(contactRow.getByTestId(`form-edit-${formIds.contact}`).getAttribute("href")).toBe(`/admin/entries/${formIds.contact}`);
+    // Only one site here: no site name on the row.
+    expect(contact.textContent).not.toContain("Library");
+    // Spam shows only when there is some.
+    const volunteer = formRowOf(formIds.volunteer);
+    expect(within(volunteer).queryByTestId("forms-spam")).toBeNull();
+    expect(volunteer.textContent).toContain("1 not handled");
+    expect(volunteer.textContent).toContain("1 submission");
+    // Deleted says Deleted, never Not published too, and has no Edit form.
+    const deleted = formRowOf(formIds.deleted);
+    expect(deleted.textContent).toContain("Deleted");
+    expect(deleted.textContent).not.toContain("Not published");
+    expect(within(deleted).queryByTestId(`form-edit-${formIds.deleted}`)).toBeNull();
     expect(await axeViolations()).toEqual([]);
     expect(calls(host, "/forms")[0]?.path).toBe(`${BASE}/forms`);
   });
@@ -74,9 +109,14 @@ describe("whether Forms is there", () => {
     expect(calls(host, "/forms")).toEqual([]);
   });
 
-  it("shows an empty list and the list's refusal", async () => {
+  it("shows an empty list, a form with several sites, and the list's refusal", async () => {
     openPage("/forms", { empty: true });
     expect(await screen.findByText("No forms yet")).toBeTruthy();
+    cleanup();
+    openPage("/forms", { otherSite: true });
+    await screen.findByTestId("forms-list");
+    expect(formRowOf(formIds.contact).textContent).toContain("Library");
+    expect(formRowOf(formIds.docs).textContent).toContain("docs");
     cleanup();
     openPage("/forms", { listFails: true });
     expect(await screen.findByText(/The forms couldn't be read/)).toBeTruthy();
@@ -84,17 +124,18 @@ describe("whether Forms is there", () => {
 });
 
 describe("who may read submissions", () => {
-  it("keeps the forms and their numbers for someone without forms.readSubmissions, and says why the inbox is closed", async () => {
+  it("keeps the forms and their numbers for someone without forms.readSubmissions, and says once why the inbox is closed", async () => {
     const { host } = openPage("/forms", { noPermission: true });
     await screen.findByTestId("forms-list");
-    const contact = screen.getAllByTestId("form-row").find((el) => el.getAttribute("data-form") === formIds.contact)!;
-    expect(contact.textContent).toContain("3 not handled");
-    expect(contact.textContent).toContain("4 submissions");
-    expect(contact.textContent).toContain("Inbox closed.");
+    const contact = formRowOf(formIds.contact);
+    expect(contact.textContent).toContain("6 not handled");
+    expect(contact.textContent).toContain("7 submissions");
+    expect(contact.textContent).not.toContain("Inbox closed.");
     const note = screen.getByTestId("forms-closed-note");
-    expect(note.textContent).toContain("forms.readSubmissions");
-    expect(note.textContent).toContain("Whoever runs the host adds it to a role in the configuration.");
-    expect(within(contact).queryByRole("link", { name: "Open inbox: Contact us" })).toBeNull();
+    expect(note.textContent).toContain("You can see how many submissions there are, but not read them. Ask whoever runs this site to give your role the permission forms.readSubmissions.");
+    expect(screen.getAllByTestId("forms-closed-note")).toHaveLength(1);
+    expect(screen.getByTestId(`form-open-${formIds.contact}`).tagName).toBe("DIV");
+    expect(within(contact).getByTestId(`form-edit-${formIds.contact}`)).toBeTruthy();
     expect(under(host, "/forms/").filter((c) => c.path.includes("/submissions"))).toEqual([]);
     expect(await axeViolations()).toEqual([]);
     cleanup();
@@ -102,8 +143,7 @@ describe("who may read submissions", () => {
     const direct = openPage(`/forms/${formIds.contact}`, { noPermission: true });
     expect(await screen.findByTestId("forms-closed")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Contact us" })).toBeTruthy();
-    expect(screen.getByTestId("forms-unhandled").textContent).toContain("3 not handled");
-    expect(screen.queryByTestId("forms-submission-table")).toBeNull();
+    expect(screen.queryByTestId("forms-submission-list")).toBeNull();
     expect(under(direct.host, `/forms/${formIds.contact}/submissions`)).toEqual([]);
   });
 
@@ -119,27 +159,26 @@ describe("who may read submissions", () => {
     cleanup();
 
     const { host } = openPage(`/forms/${formIds.contact}`, { otherSite: true, siteLimited: true });
-    await openInbox(host);
-    expect(rows()).toHaveLength(3);
+    await openInbox();
+    expect(rows()).toHaveLength(6);
     expect(under(host, `/forms/${formIds.contact}/submissions`)[0]?.path).toContain("/forms/");
   });
 
-  it("keeps the form but hides its counts and the whole-form actions for a grant limited to one language", async () => {
-    const { host } = openPage("/forms", { localeLimited: true });
+  it("keeps the form but hides its counts and whole-form actions for a grant limited to one language", async () => {
+    openPage("/forms", { localeLimited: true });
     await screen.findByTestId("forms-list");
-    const contact = screen.getAllByTestId("form-row").find((el) => el.getAttribute("data-form") === formIds.contact)!;
+    const contact = formRowOf(formIds.contact);
     expect(contact.textContent).toContain("Counts are not shown with your access.");
-    expect(contact.textContent).not.toContain("0 not handled");
-    expect(contact.textContent).toContain("Your access covers some languages only.");
+    expect(contact.textContent).not.toContain("not handled");
     cleanup();
 
     const inbox = openPage(`/forms/${formIds.contact}`, { localeLimited: true });
-    await openInbox(inbox.host);
+    await openInbox();
     expect(screen.getByTestId("forms-locales-note").textContent).toContain("Export and recipients need access to the whole form.");
     expect(screen.queryByTestId("forms-export")).toBeNull();
     expect(screen.queryByTestId("forms-tab-recipients")).toBeNull();
-    // Only the unhandled English submissions: the Norwegian one, the handled one and spam aren't listed.
-    expect(rows()).toHaveLength(2);
+    // Only the unhandled English ones: no Norwegian submission, no handled one, no spam.
+    expect(rows()).toHaveLength(5);
     expect(screen.queryByTestId(`open-${submissionIds.norwegian}`)).toBeNull();
     expect(screen.queryByTestId(`open-${submissionIds.handled}`)).toBeNull();
     expect(under(inbox.host, `/forms/${formIds.contact}/submissions/export`)).toEqual([]);
@@ -153,19 +192,50 @@ describe("who may read submissions", () => {
 });
 
 describe("the inbox", () => {
-  it("opens on unhandled submissions newest first, filters handled and all through the address, and pages", async () => {
+  it("opens on unhandled submissions newest first, like an email inbox, with the filters and pages", async () => {
     const { host, router } = openPage(`/forms/${formIds.contact}`);
-    await openInbox(host);
-    expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.latest, submissionIds.norwegian, submissionIds.markup]);
-    const first = under(host, `/forms/${formIds.contact}/submissions`)[0]!;
-    expect(queryOf(first)).toMatchObject({ spam: "false", handled: "false" });
+    await openInbox();
+    expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([
+      submissionIds.latest,
+      submissionIds.norwegian,
+      submissionIds.markup,
+      submissionIds.empty,
+      submissionIds.soon,
+      submissionIds.short,
+    ]);
+    expect(queryOf(under(host, `/forms/${formIds.contact}/submissions`)[0]!)).toMatchObject({ spam: "false", handled: "false" });
+    // The filters carry no number of their own.
+    for (const id of ["unhandled", "handled", "all"]) expect(screen.getByTestId(`forms-filter-${id}`).textContent).toBe(id.charAt(0).toUpperCase() + id.slice(1));
     expect(screen.getByTestId("forms-filter-unhandled").getAttribute("aria-pressed")).toBe("true");
-    // The row says when it came, in which language, when it will be deleted, and its short id.
+
     const latest = rowOf(submissionIds.latest);
-    expect(latest.textContent).toContain("English");
-    expect(latest.textContent).toContain(`#${submissionIds.latest.slice(-8)}`);
-    expect(latest.textContent).toContain("Deletes");
-    expect(within(latest).getByTestId(`handle-${submissionIds.latest}`)).toBeTruthy();
+    expect(within(latest).getByTestId("row-first").textContent).toBe("Ada Lovelace");
+    expect(within(latest).getByTestId("row-first").className).toContain("forms-row-first-unhandled");
+    expect(latest.querySelector(".forms-row-dot")).not.toBeNull();
+    expect(within(latest).getByTestId("row-time").textContent).toContain("5 min ago");
+    expect(within(latest).getByTestId("row-second").textContent).toContain("ada@example.com");
+    expect(within(latest).getByTestId("row-second").textContent).toContain("Hello! Is the reading room open on Sunday?");
+    expect(within(latest).getByTestId("row-second").textContent).toContain("English");
+    expect(latest.textContent).not.toContain("#");
+    expect(latest.textContent).not.toContain(submissionIds.latest);
+    expect(latest.textContent).not.toContain("Unhandled");
+    expect(within(latest).getByRole("button", { name: "Mark as handled" })).toBeTruthy();
+    expect(within(latest).queryByRole("button", { name: /Delete/ })).toBeNull();
+    expect(within(latest).queryByRole("link")).toBeNull();
+
+    // An answer with markup stays text in the row too.
+    const markup = rowOf(submissionIds.markup);
+    expect(within(markup).getByTestId("row-first").textContent).toBe("Grace <b>Hopper</b>");
+    expect(markup.querySelector("b, img, script")).toBeNull();
+
+    // No answer text: No text and the time; a submission close to its deletion says so.
+    const empty = rowOf(submissionIds.empty);
+    expect(within(empty).getByTestId("row-first").textContent).toBe("No text");
+    expect(within(empty).getByTestId("row-time").textContent.length).toBeGreaterThan(0);
+    expect(within(empty).getByTestId("row-second").textContent).toContain("Deletes in");
+    expect(within(rowOf(submissionIds.latest)).getByTestId("row-second").textContent).not.toContain("Deletes");
+    // The Norwegian submission says its language.
+    expect(within(rowOf(submissionIds.norwegian)).getByTestId("row-second").textContent).toContain("Norwegian Bokmål");
     expect(await axeViolations()).toEqual([]);
 
     fireEvent.click(screen.getByTestId("forms-filter-handled"));
@@ -173,52 +243,86 @@ describe("the inbox", () => {
     expect(router.state.location.search).toMatchObject({ show: "handled" });
     expect(queryOf(under(host, `/forms/${formIds.contact}/submissions`).at(-1)!)).toMatchObject({ spam: "false", handled: "true" });
     const handled = rowOf(submissionIds.handled);
-    expect(handled.textContent).toContain("Handled by Nora Berg");
-    expect(within(handled).getByTestId(`unhandle-${submissionIds.handled}`)).toBeTruthy();
+    expect(within(handled).getByTestId("row-first").className).not.toContain("forms-row-first-unhandled");
+    expect(handled.querySelector(".forms-row-dot")).toBeNull();
+    expect(within(handled).getByTestId("row-second").textContent).toContain("Handled by Nora Berg");
+    expect(within(handled).queryByRole("button", { name: "Mark as handled" })).toBeNull();
 
     fireEvent.click(screen.getByTestId("forms-filter-all"));
-    await waitFor(() => expect(rows()).toHaveLength(4));
+    await waitFor(() => expect(rows()).toHaveLength(7));
     expect(queryOf(under(host, `/forms/${formIds.contact}/submissions`).at(-1)!)).not.toHaveProperty("handled");
     expect(screen.queryByTestId(`open-${submissionIds.spam}`)).toBeNull();
     cleanup();
 
     const paged = openPage(`/forms/${formIds.contact}`, { many: true });
-    await openInbox(paged.host);
+    await openInbox();
     expect(rows()).toHaveLength(20);
     fireEvent.click(screen.getByTestId("forms-more"));
-    await waitFor(() => expect(rows()).toHaveLength(23));
+    await waitFor(() => expect(rows()).toHaveLength(26));
     expect(queryOf(under(paged.host, `/forms/${formIds.contact}/submissions`).at(-1)!)).toHaveProperty("cursor");
     cleanup();
 
     openPage(`/forms/${formIds.contact}?show=handled`);
-    await screen.findByTestId("forms-submission-table");
+    await openInbox();
     expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.handled]);
   });
 
+  it("hides the language on a form with one language, and shows the deletion time only when it is three days away or less", async () => {
+    openPage(`/forms/${formIds.volunteer}`);
+    await openInbox();
+    expect(rows()).toHaveLength(1);
+    const row = rowOf(submissionIds.volunteer);
+    expect(row.textContent).not.toContain("English");
+    expect(row.textContent).not.toContain("Deletes");
+  });
+
+  it("shows an empty inbox for a form with no submissions", async () => {
+    openPage(`/forms/${formIds.feedback}`);
+    expect(await screen.findByRole("heading", { level: 1, name: "Feedback" })).toBeTruthy();
+    expect(await screen.findByText("No submissions are waiting")).toBeTruthy();
+    expect(screen.queryByTestId("forms-submission-list")).toBeNull();
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("0");
+  });
+
   it("keeps a deleted form's submissions listed under the title it kept", async () => {
-    const { host } = openPage(`/forms/${formIds.deleted}`);
-    await openInbox(host);
+    openPage(`/forms/${formIds.deleted}`);
+    await openInbox();
     expect(screen.getByRole("heading", { level: 1, name: "Old contact form" })).toBeTruthy();
     expect(screen.getByTestId("form-deleted-note").textContent).toContain("This form was deleted.");
     expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.old]);
-    expect(screen.getByTestId("forms-unhandled").textContent).toContain("1 not handled");
+    expect(within(rowOf(submissionIds.old)).getByTestId("row-first").textContent).toBe("Old visitor");
     expect(screen.queryByTestId("forms-tab-recipients")).toBeNull();
     fireEvent.click(screen.getByTestId(`open-${submissionIds.old}`));
     const detail = await screen.findByTestId("submission-detail");
     expect(await within(detail).findByText("Sent before the form was deleted.")).toBeTruthy();
   });
 
-  it("opens one submission, shows its answers as text and links, and keeps no answer in the address or storage", async () => {
+  it("opens one submission with answers first, safe text, facts after and no answer in the address or storage", async () => {
     const log = vi.spyOn(console, "log");
     const error = vi.spyOn(console, "error");
     openPage(`/forms/${formIds.contact}`);
-    fireEvent.click(await screen.findByTestId(`open-${submissionIds.latest}`));
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     const detail = await screen.findByTestId("submission-detail");
-    await within(detail).findByText("Hello! Is the reading room open on Sunday? We would like to visit.");
-    expect(detail.textContent).toContain("Ada Lovelace");
-    expect(detail.textContent).toContain("ada@example.com");
-    expect(detail.textContent).toContain("Deletes");
-    expect(within(detail).getByTestId("submission-delete-at").textContent).toMatch(/in \d+ (day|days|week|weeks)/);
+    expect(await within(detail).findByRole("heading", { level: 2, name: "Ada Lovelace" })).toBeTruthy();
+    expect(within(detail).getByTestId("submission-time").textContent).toContain("5 min ago");
+    expect(within(detail).getByTestId("submission-previous")).toBeTruthy();
+    expect(within(detail).getByTestId("submission-next")).toBeTruthy();
+    expect(within(detail).queryByText("After sending")).toBeNull();
+    expect(detail.textContent).not.toContain("Thank you for your message. We answer by email.");
+    // Buttons, then the answers, then the facts.
+    const html = detail.innerHTML;
+    expect(html.indexOf('data-testid="submission-actions"')).toBeLessThan(html.indexOf('data-testid="submission-answers"'));
+    expect(html.indexOf('data-testid="submission-answers"')).toBeLessThan(html.indexOf('data-testid="submission-facts"'));
+    expect(within(detail).getByTestId("submission-answers").textContent).toContain("Hello! Is the reading room open on Sunday?");
+    expect(within(detail).getByTestId("submission-answers").textContent).toContain("I agree to the terms");
+    const facts = within(detail).getByTestId("submission-facts");
+    expect(facts.textContent).toContain("Received");
+    expect(facts.textContent).toContain("Language");
+    expect(facts.textContent).toContain("Deletes");
+    expect(facts.textContent).toContain("Handled by");
+    expect(facts.textContent).toContain("Not handled");
+    expect(within(facts).getByTestId("submission-delete-at").textContent).toMatch(/in \d+ (day|days|week|weeks)/);
     expect(document.location.href).not.toContain("ada@example.com");
     expect(document.location.href).not.toContain("Ada");
     expect(JSON.stringify(localStorage)).not.toContain("ada@example.com");
@@ -228,8 +332,10 @@ describe("the inbox", () => {
     cleanup();
 
     openPage(`/forms/${formIds.contact}`);
-    fireEvent.click(await screen.findByTestId(`open-${submissionIds.markup}`));
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.markup}`));
     const markup = await screen.findByTestId("submission-detail");
+    expect(await within(markup).findByRole("heading", { level: 2, name: "Grace <b>Hopper</b>" })).toBeTruthy();
     await waitFor(() => expect(markup.textContent).toContain("<img src=x onerror=alert(1)> <b>not bold</b> <script>alert(1)</script>"));
     expect(markup.querySelector("img, b, script")).toBeNull();
     expect(within(markup).queryAllByRole("link")).toEqual([]);
@@ -238,18 +344,35 @@ describe("the inbox", () => {
     cleanup();
 
     openPage(`/forms/${formIds.contact}`);
-    fireEvent.click(await screen.findByTestId(`open-${submissionIds.norwegian}`));
-    const norwegian = await screen.findByTestId("submission-detail");
-    await within(norwegian).findByText("Norwegian Bokmål");
-    expect(norwegian.textContent).toContain("Hei! Når er biblioteket åpent i påsken?");
-    expect(norwegian.textContent).toContain("/tilbakemelding");
+    await openInbox();
+    fireEvent.click(screen.getByTestId("forms-filter-handled"));
+    fireEvent.click(await screen.findByTestId(`open-${submissionIds.handled}`));
+    const handledDetail = await screen.findByTestId("submission-detail");
+    expect((await within(handledDetail).findByTestId("submission-fact-handled-by")).textContent).toContain("Nora Berg");
+    expect(within(handledDetail).getByTestId("submission-fact-handled-by").textContent).not.toContain("Not handled");
   });
 
-  it("handles a submission with Undo in the unhandled list, and keeps the counts right without rereading the forms", async () => {
+  it("moves to the next submission with the buttons and the keyboard", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-previous");
+    expect((within(detail).getByTestId("submission-previous") as HTMLButtonElement).disabled).toBe(true);
+    expect((within(detail).getByTestId("submission-next") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(detail).getByTestId("submission-next"));
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Ola Nordmann" });
+    fireEvent.keyDown(window, { key: "ArrowRight" });
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Grace <b>Hopper</b>" });
+    fireEvent.keyDown(window, { key: "ArrowLeft" });
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Ola Nordmann" });
+  });
+
+  it("handles a submission, opens the next one and offers Undo, keeping counts right without rereading the forms", async () => {
     const { host } = openPage(`/forms/${formIds.contact}`);
-    await openInbox(host);
+    await openInbox();
     expect(calls(host, "/forms").length).toBe(1);
-    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("3");
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("6");
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     const detail = await screen.findByTestId("submission-detail");
     fireEvent.click(await within(detail).findByTestId("submission-handle"));
@@ -259,56 +382,57 @@ describe("the inbox", () => {
       submissions: [submissionIds.latest],
       handled: true,
     });
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("2");
+    // The next unhandled one opens, and the row leaves the unhandled list.
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Ola Nordmann" });
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("5");
     expect(calls(host, "/forms").length).toBe(1);
-    expect(within(detail).getByTestId("submission-unhandle")).toBeTruthy();
 
     fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(rows()).toHaveLength(3));
+    await waitFor(() => expect(rows()).toHaveLength(6));
     expect(under(host, `/forms/${formIds.contact}/submissions/handled`).at(-1)?.body).toMatchObject({ handled: false });
-    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("3");
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("6");
     expect(calls(host, "/forms").length).toBe(1);
     await screen.findByText("Marked as not handled.");
 
-    // Handling from a row works the same way, and All shows who handled it.
+    // Handling from the row's icon works too, and All shows who handled it.
     fireEvent.click(within(rowOf(submissionIds.latest)).getByTestId(`handle-${submissionIds.latest}`));
-    await waitFor(() => expect(rows()).toHaveLength(2));
+    await waitFor(() => expect(rows()).toHaveLength(5));
     fireEvent.click(screen.getByTestId("forms-filter-all"));
-    await waitFor(() => expect(rows()).toHaveLength(4));
+    await waitFor(() => expect(rows()).toHaveLength(7));
     expect(rowOf(submissionIds.latest).textContent).toContain("Handled by Ola Nordmann");
     expect(calls(host, "/forms").length).toBe(1);
 
     // Back on the list, the count followed the change from the cache, with no new list call.
     fireEvent.click(screen.getAllByRole("link", { name: "Forms" })[0]!);
     await screen.findByTestId("forms-list");
-    const contact = screen.getAllByTestId("form-row").find((el) => el.getAttribute("data-form") === formIds.contact)!;
-    expect(contact.textContent).toContain("2 not handled");
-    expect(contact.textContent).toContain("4 submissions");
+    expect(formRowOf(formIds.contact).textContent).toContain("5 not handled");
     expect(calls(host, "/forms").length).toBe(1);
   });
 
-  it("deletes through the dry run and its confirm token, says how many, keeps counts right and moves focus", async () => {
+  it("deletes through the dry run and its confirm token from the opened submission, says how many and moves focus", async () => {
     const { host } = openPage(`/forms/${formIds.contact}`);
-    await openInbox(host);
+    await openInbox();
     expect(calls(host, "/forms").length).toBe(1);
-    fireEvent.click(screen.getByTestId(`delete-${submissionIds.latest}`));
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    fireEvent.click(await within(detail).findByTestId("submission-delete"));
     const dialog = await screen.findByTestId("delete-submission-dialog");
     await within(dialog).findByText("This permanently deletes 1 submission. It can't be undone.");
     const dry = under(host, `/forms/${formIds.contact}/submissions/delete`).find((c) => c.path.includes("dryRun=true"));
     expect(dry?.body).toEqual({ submissions: [submissionIds.latest] });
     const confirm = within(dialog).getByTestId("delete-submission-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));
-    expect(confirm.textContent).toBe("Delete submission");
     fireEvent.click(confirm);
     await screen.findByText("Submission deleted.");
-    await waitFor(() => expect(rows()).toHaveLength(2));
+    await waitFor(() => expect(rows()).toHaveLength(5));
     const real = under(host, `/forms/${formIds.contact}/submissions/delete`).find((c) => !c.path.includes("dryRun=true"));
     expect(real?.confirmToken).toBe("ct_delete_1");
     expect(real?.body).toEqual({ submissions: [submissionIds.latest] });
-    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("2");
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("5");
     expect(calls(host, "/forms").length).toBe(1);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(`open-${submissionIds.norwegian}`)));
+    expect(screen.queryByTestId("submission-detail")).toBeNull();
     expect(screen.queryByTestId("delete-submission-dialog")).toBeNull();
   });
 
@@ -318,20 +442,19 @@ describe("the inbox", () => {
         ? { status: 200, body: { form: formIds.contact, submissions: [], changed: 0 } }
         : inner(call),
     );
-    await openInbox(first.host);
-    fireEvent.click(within(rowOf(submissionIds.latest)).getByTestId(`handle-${submissionIds.latest}`));
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    fireEvent.click(await within(detail).findByTestId("submission-handle"));
     await screen.findByText("Someone else has already handled it.");
-    expect(screen.queryByText("Something went wrong")).toBeNull();
-    expect(document.querySelector('[data-testid="toast"]')?.textContent).toContain("Someone else has already handled it.");
     expect(document.querySelector(".notice-danger")).toBeNull();
     cleanup();
 
     const gone = openPage(`/forms/${formIds.contact}`, { submissionGone: true });
-    await openInbox(gone.host);
+    await openInbox();
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
-    const detail = await screen.findByTestId("submission-detail");
-    await within(detail).findByTestId("submission-gone");
-    expect(detail.textContent).toContain("This submission is no longer there");
+    await waitFor(() => expect(screen.getByTestId("submission-gone")).toBeTruthy());
+    expect(screen.getByTestId("submission-gone").textContent).toContain("This submission is no longer there");
     expect(document.querySelector(".notice-danger")).toBeNull();
     cleanup();
 
@@ -348,30 +471,34 @@ describe("the inbox", () => {
       }
       return answer;
     });
-    await openInbox(deleted.host);
-    fireEvent.click(screen.getByTestId(`delete-${submissionIds.latest}`));
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const toDelete = await screen.findByTestId("submission-detail");
+    fireEvent.click(await within(toDelete).findByTestId("submission-delete"));
     await screen.findByText("Someone else has already deleted it.");
-    await waitFor(() => expect(rows()).toHaveLength(2));
-    expect(screen.queryByTestId("delete-submission-dialog")).toBeNull();
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    expect(screen.queryByTestId("submission-detail")).toBeNull();
     expect(document.querySelector(".notice-danger")).toBeNull();
   });
 
   it("lists spam in its own folder and moves a submission out of it with Not spam", async () => {
     const { host } = openPage(`/forms/${formIds.contact}/spam`);
-    const table = await screen.findByTestId("forms-submission-table");
-    expect(within(table).getAllByTestId("submission-row").map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.spam]);
+    await openInbox();
+    expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.spam]);
     expect(queryOf(under(host, `/forms/${formIds.contact}/submissions`)[0]!)).toMatchObject({ spam: "true" });
     expect(screen.getByTestId("forms-tab-spam-count").textContent).toBe("1");
     expect(calls(host, "/forms").length).toBe(1);
+    expect(within(rowOf(submissionIds.spam)).getByRole("button", { name: "Not spam" })).toBeTruthy();
     fireEvent.click(screen.getByTestId(`not-spam-${submissionIds.spam}`));
     await screen.findByText("Moved out of spam.");
-    await waitFor(() => expect(screen.queryByTestId("forms-submission-table")).toBeNull());
+    await waitFor(() => expect(rows()).toHaveLength(0));
     expect(under(host, `/forms/${formIds.contact}/submissions/spam`).at(-1)?.body).toEqual({ submissions: [submissionIds.spam], spam: false });
     expect(screen.getByTestId("forms-tab-spam-count").textContent).toBe("0");
     expect(calls(host, "/forms").length).toBe(1);
     fireEvent.click(screen.getByTestId("forms-tab-inbox"));
-    await screen.findByTestId("forms-submission-table");
-    await screen.findByTestId(`open-${submissionIds.spam}`);
+    await openInbox();
+    expect(rows()).toHaveLength(7);
+    expect(screen.getByTestId(`open-${submissionIds.spam}`)).toBeTruthy();
   });
 
   it("exports the list as a CSV file through the session's own call", async () => {
@@ -382,23 +509,22 @@ describe("the inbox", () => {
       return "blob:export";
     });
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
-    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
       saved.push(this.download);
     });
     const { host } = openPage(`/forms/${formIds.contact}`);
-    await openInbox(host);
+    await openInbox();
     fireEvent.click(screen.getByTestId("forms-export"));
     await screen.findByText("The export was downloaded.");
     expect(under(host, `/forms/${formIds.contact}/submissions/export`).at(-1)?.path).toContain("spam=false");
     expect(saved).toEqual([`form-${formIds.contact}.csv`]);
     expect(await created[0]!.text()).toContain("Ada Lovelace");
-    expect(click).toHaveBeenCalled();
     cleanup();
 
     vi.restoreAllMocks();
     vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
     const spam = openPage(`/forms/${formIds.contact}/spam`);
-    await screen.findByTestId("forms-submission-table");
+    await openInbox();
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:spam");
     vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
     vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
@@ -409,10 +535,13 @@ describe("the inbox", () => {
 });
 
 describe("recipients", () => {
-  it("reads, saves and clears the recipients, and shows the core's refusal", async () => {
+  it("says what recipients are for, what an empty list means, saves and clears them and shows the core's refusal", async () => {
     const { host } = openPage(`/forms/${formIds.contact}/recipients`);
+    expect(await screen.findByText("Each new submission is sent by email to these addresses.")).toBeTruthy();
     const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     expect(box.value).toBe("owner@example.com\nbackup@example.com");
+    expect(screen.queryByTestId("forms-recipients-empty")).toBeNull();
+
     fireEvent.change(box, { target: { value: "new@example.com\n\nsecond@example.com\n" } });
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
     await screen.findByText("Recipients saved: 2 addresses.");
@@ -427,14 +556,36 @@ describe("recipients", () => {
     expect(await axeViolations()).toEqual([]);
 
     fireEvent.change(box, { target: { value: "" } });
+    expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("Nobody gets an email.");
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
     await screen.findByText("Recipients saved: 0 addresses.");
     expect(under(host, `/forms/${formIds.contact}/recipients`).at(-1)?.body).toEqual({ recipients: [] });
+    expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("Nobody gets an email.");
+  });
+
+  it("says an empty list has nobody getting an email on open", async () => {
+    openPage(`/forms/${formIds.volunteer}/recipients`);
+    expect((await screen.findByTestId("forms-recipients-empty")).textContent).toContain("Nobody gets an email.");
   });
 });
 
-describe("deleting a form", () => {
-  it("says how many submissions there are and that they stay readable until their time is out", async () => {
+describe("the form page", () => {
+  it("says each thing once: the title, state, Edit form and the tabs with their numbers, without the row of chips", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    const header = document.querySelector(".page-header")!;
+    expect(within(header as HTMLElement).getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Contact us"]);
+    expect(within(header as HTMLElement).getAllByText("Library")).toHaveLength(1);
+    expect(within(header as HTMLElement).getAllByText("Live")).toHaveLength(1);
+    expect(within(header as HTMLElement).queryByTestId("forms-unhandled")).toBeNull();
+    expect(within(header as HTMLElement).queryByText("3 not handled")).toBeNull();
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("6");
+    expect(screen.getByTestId("forms-tab-spam-count").textContent).toBe("1");
+    expect(screen.getByTestId("forms-edit-form")).toBeTruthy();
+    expect(screen.getByTestId("forms-filter-unhandled").textContent).toBe("Unhandled");
+  });
+
+  it("deleting a form with submissions says how many there are and that they stay readable", async () => {
     const host = fakeHost((call) => {
       const url = new URL(call.path, "https://cms.example.com");
       if (url.pathname === `${BASE}/entries/${formIds.contact}/delete` && call.method === "POST") {
@@ -462,7 +613,7 @@ describe("deleting a form", () => {
       </FakeAdmin>,
     );
     const note = await screen.findByTestId("form-delete-submissions");
-    expect(note.textContent).toContain("This form has 5 submissions.");
+    expect(note.textContent).toContain("This form has 8 submissions.");
     expect(note.textContent).toContain("1 of them is in spam.");
     expect(note.textContent).toContain("They stay readable in the Forms section under the form's title until their time is out.");
     expect(calls(host, "/forms")[0]?.path).toBe(`${BASE}/forms`);
@@ -485,14 +636,18 @@ describe("deleting a form", () => {
 });
 
 describe("a phone's width", () => {
-  it("opens one submission in a dialog over the list", async () => {
+  it("opens one submission in a dialog and offers Undo there after handling", async () => {
     width = 600;
     openPage(`/forms/${formIds.contact}`);
-    await screen.findByTestId("forms-submission-table");
+    await openInbox();
     expect(screen.queryByTestId("submission-detail")).toBeNull();
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     const dialog = await screen.findByRole("dialog");
-    expect(within(dialog).getByTestId("submission-detail")).toBeTruthy();
+    const detail = within(dialog).getByTestId("submission-detail");
+    expect(await within(detail).findByTestId("submission-handle")).toBeTruthy();
+    fireEvent.click(within(detail).getByTestId("submission-handle"));
+    await within(dialog).findByText("Marked as handled.");
+    expect(within(dialog).getByRole("button", { name: "Undo" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 });

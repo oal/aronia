@@ -28,7 +28,16 @@ function Show({ view }: { view: View }) {
   if (view.kind === "detail")
     return (
       <StoryRouter path={`/forms/${formIds.contact}`}>
-        <SubmissionDetail formId={formIds.contact} submissionId={view.submission ?? submissionIds.latest} onClose={() => {}} onHandle={() => {}} onDelete={() => {}} />
+        <SubmissionDetail
+          formId={formIds.contact}
+          submissionId={view.submission ?? submissionIds.latest}
+          prev={null}
+          next={null}
+          onOpen={() => {}}
+          onClose={() => {}}
+          onHandle={() => {}}
+          onDelete={() => {}}
+        />
       </StoryRouter>
     );
   if (view.kind === "delete")

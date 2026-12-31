@@ -36,11 +36,11 @@ internal static class FormsOperationSupport
 
     public static FormSubmissionSummary Summary(FormSubmissionRow row, ActorNames names) =>
         new(row.Id, row.FormId, row.Site, row.FormTitle, row.Locale, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
-            ActorOf(row.HandledBy, names), row.HandledAt);
+            ActorOf(row.HandledBy, names), row.HandledAt, row.Summary);
 
     public static FormSubmissionView View(FormSubmissionRow row, ActorNames names) =>
         new(row.Id, row.FormId, row.Site, row.Locale, row.FormTitle, row.Answers, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
-            ActorOf(row.HandledBy, names), row.HandledAt, row.SuccessMessage, row.SuccessPage);
+            ActorOf(row.HandledBy, names), row.HandledAt, row.SuccessMessage, row.SuccessPage, row.Summary);
 
     /// <summary>The active forms of the sites the actor reads, read in pages from the content store.</summary>
     public static async ValueTask<List<EntryFindRow>> ActiveFormsAsync(OperationContext ctx, CancellationToken ct)

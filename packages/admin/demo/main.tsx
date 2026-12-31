@@ -23,7 +23,7 @@ import "../src/styles.css";
 import "./demo.css";
 
 const scene = sceneOf(window.location.search);
-const library = scene?.world === "library" || scene?.world === "assistant";
+const library = scene?.world === "library" || scene?.world === "library-closed" || scene?.world === "assistant";
 const withAssistant = scene?.world === "assistant";
 
 // Every load starts the same: working in Spring issue on the journal (in the shared draft in the library), with
@@ -42,7 +42,7 @@ try {
 const { handler, store } = demoHost();
 // A call no demonstration host answers (or a "Not found" from one of them) is a feature the demo doesn't carry: the
 // wrapper says so, instead of showing the real admin's "Not found".
-const host = fakeHost(offlineDemo(withAssistant ? assistantWorld() : library ? libraryWorld() : handler));
+const host = fakeHost(offlineDemo(withAssistant ? assistantWorld() : library ? libraryWorld(scene?.world === "library-closed" ? { forms: { noPermission: true } } : {}) : handler));
 const user = library ? { id: people.ola.id, name: people.ola.name } : { id: ingrid.id, name: ingrid.name };
 
 /**

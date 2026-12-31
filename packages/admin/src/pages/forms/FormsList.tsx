@@ -1,5 +1,5 @@
-// The Forms section's list (docs/spec/13-admin.md#forms): each form with how many submissions are not handled yet,
-// a link to its inbox for whoever may read submissions, and a link to the form in the ordinary editor. Only on a host
+// The Forms section's list (docs/spec/13-admin.md#forms): one compact row for each form, with the unhandled count
+// standing out and the total muted. A row opens the form's inbox, and Edit form is its second action. Only on a host
 // with the forms package (`showsForms`).
 import { Link } from "@tanstack/react-router";
 import { showsForms, useAccess, useSite } from "../../app.js";
@@ -9,7 +9,7 @@ import { NotFound } from "../../components/Shell.js";
 import { SiteMark } from "../../components/SiteMark.js";
 import { Badge, EmptyState, Notice, PageHeader } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
-import type { FormItem } from "../../model/forms.js";
+import { unhandledFirst } from "../../model/forms.js";
 import { siteLabelOf } from "../../model/site.js";
 import { useFormsList } from "./queries.js";
 
@@ -21,38 +21,14 @@ export function FormsListPage() {
   return <FormsList />;
 }
 
-/** How many submissions a form has: waiting, all not in spam, and in spam (null outside the person's access). */
-export function FormCounts({ item }: { item: FormItem }) {
-  const { t } = useI18n();
-  if (item.submissions === null || item.unhandled === null || item.spam === null) {
-    return (
-      <p className="forms-counts forms-counts-hidden" data-testid="forms-counts-hidden">
-        {t("forms.countsHidden")}
-      </p>
-    );
-  }
-  return (
-    <ul className="forms-counts" aria-label={t("forms.counts")}>
-      <li className="forms-count" data-testid="forms-unhandled">
-        {item.unhandled > 0 ? <span className="forms-count-waiting" aria-hidden="true" /> : null}
-        {t("forms.unhandledWord", { count: item.unhandled })}
-      </li>
-      <li className="forms-count" data-testid="forms-submissions">
-        {t("forms.submissionsWord", { count: item.submissions })}
-      </li>
-      <li className="forms-count" data-testid="forms-spam">
-        {t("forms.spamWord", { count: item.spam })}
-      </li>
-    </ul>
-  );
-}
-
 function FormsList() {
-  const { t, lang } = useI18n();
+  const { t, lang, number } = useI18n();
   useDocumentTitle(t("nav.forms"));
   const { sites, ready } = useSite();
   const list = useFormsList();
   const items = list.data?.items ?? [];
+  const sorted = unhandledFirst(items);
+  const severalSites = new Set(items.map((item) => item.site).filter((site) => site !== null)).size > 1;
   const anyClosed = items.some((item) => item.access === "none");
   return (
     <div className="forms-list-page">
@@ -73,66 +49,74 @@ function FormsList() {
           </EmptyState>
         </div>
       ) : (
-        <ul className="forms-list" data-testid="forms-list">
-          {items.map((item) => {
+        <ul className="history-list forms-list" data-testid="forms-list">
+          {sorted.map((item) => {
             const title = item.title || t("entry.untitled");
             const site = item.site !== null && ready ? sites.find((s) => s.id === item.site) : undefined;
             const siteName = item.site !== null && ready ? siteLabelOf(sites, item.site, lang) : null;
-            return (
-              <li key={item.id} className="card forms-form" data-testid="form-row" data-form={item.id}>
-                <div className="forms-form-head">
-                  <div className="forms-form-title-wrap">
-                    <h2 className="forms-form-title">
-                      {item.access === "none" ? <span>{title}</span> : (
-                        <Link to="/forms/$form" params={{ form: item.id }} className="cell-title">
-                          {title}
-                        </Link>
-                      )}
-                    </h2>
-                    <div className="forms-form-meta">
-                      {siteName !== null ? (
-                        <span className="forms-form-site">
-                          {site !== undefined ? <SiteMark site={site} label={siteName} size="chip" /> : null}
-                          {siteName}
+            const content = (
+              <>
+                <span className="forms-form-open-text">
+                  <span className="forms-form-titles">
+                    <span className="forms-form-title">{title}</span>
+                    {severalSites && siteName !== null ? (
+                      <span className="forms-form-site">
+                        {site !== undefined ? <SiteMark site={site} label={siteName} size="chip" /> : null}
+                        {siteName}
+                      </span>
+                    ) : null}
+                  </span>
+                  <span className="forms-form-counts">
+                    {item.submissions === null || item.unhandled === null || item.spam === null ? (
+                      <span className="muted" data-testid="forms-counts-hidden">
+                        {t("forms.countsHidden")}
+                      </span>
+                    ) : (
+                      <>
+                        <span className="forms-form-unhandled" data-testid="forms-unhandled">
+                          <strong className="forms-unhandled-number">{number(item.unhandled)}</strong> <span>{t("forms.unhandledLabel")}</span>
                         </span>
-                      ) : null}
-                      {item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>}
-                      {item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : null}
-                    </div>
-                  </div>
-                  {(item.access !== "none" || !item.deleted) && (
-                    <div className="forms-form-actions">
-                      {item.access === "none" ? null : (
-                        <Link to="/forms/$form" params={{ form: item.id }} className="button button-secondary button-sm" aria-label={t("forms.openFor", { title })}>
-                          <Icon name="inbox" />
-                          {t("forms.openInbox")}
-                        </Link>
-                      )}
-                      {item.deleted ? null : (
-                        <Link to="/entries/$id" params={{ id: item.id }} search={{}} className="button button-secondary button-sm" aria-label={t("forms.editFor", { title })}>
-                          <Icon name="pencil" />
-                          {t("forms.edit")}
-                        </Link>
-                      )}
-                    </div>
-                  )}
-                </div>
-                <FormCounts item={item} />
-                {item.deleted ? (
-                  <p className="forms-form-note" data-testid="form-deleted-note">
-                    {t("forms.deletedNote")}
-                  </p>
-                ) : null}
+                        <span className="forms-form-total muted" data-testid="forms-submissions">
+                          {t("forms.submissionsWord", { count: item.submissions })}
+                        </span>
+                        {item.spam > 0 ? (
+                          <span className="forms-form-spam muted" data-testid="forms-spam">
+                            {t("forms.spamWord", { count: item.spam })}
+                          </span>
+                        ) : null}
+                      </>
+                    )}
+                  </span>
+                </span>
+                <span className="forms-form-state">
+                  {item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>}
+                </span>
+              </>
+            );
+            return (
+              <li key={item.id} className="history-item forms-form-item" data-testid="form-row" data-form={item.id}>
                 {item.access === "none" ? (
-                  <p className="forms-form-note forms-form-closed" data-testid="form-inbox-closed">
-                    {t("forms.inboxClosed")}
-                  </p>
-                ) : null}
-                {item.access === "locales" ? (
-                  <p className="forms-form-note" data-testid="form-locales-limited">
-                    {t("forms.someLanguages")}
-                  </p>
-                ) : null}
+                  <div className="history-pick forms-form-open" data-testid={`form-open-${item.id}`}>
+                    {content}
+                  </div>
+                ) : (
+                  <Link to="/forms/$form" params={{ form: item.id }} className="history-pick forms-form-open" data-testid={`form-open-${item.id}`}>
+                    {content}
+                  </Link>
+                )}
+                {item.deleted ? null : (
+                  <Link
+                    to="/entries/$id"
+                    params={{ id: item.id }}
+                    search={{}}
+                    className="button button-secondary button-sm forms-form-edit"
+                    aria-label={t("forms.editFor", { title })}
+                    data-testid={`form-edit-${item.id}`}
+                  >
+                    <Icon name="pencil" />
+                    {t("forms.edit")}
+                  </Link>
+                )}
               </li>
             );
           })}
