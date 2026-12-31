@@ -129,7 +129,7 @@ public static partial class OpenApiDocument
             [http.SuccessStatus.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject
             {
                 ["description"] = "The result" + (write ? " (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)" : ""),
-                ["content"] = typeof(Aronia.Media.IFileResult).IsAssignableFrom(operation.ResultType)
+                ["content"] = operation.AnswersWithFile
                     // The file itself (uploads.file), in its own media type; the JSON shape is what other surfaces get.
                     ? new JsonObject { ["*/*"] = new JsonObject { ["schema"] = new JsonObject { ["type"] = "string", ["format"] = "binary" } } }
                     : Json(new JsonObject { ["$ref"] = $"#/components/schemas/{name}Result" }),

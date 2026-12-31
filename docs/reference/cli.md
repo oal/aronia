@@ -600,6 +600,7 @@ Run any operation in the host's catalog by name, with its input as JSON or prope
 | Option | Description |
 |---|---|
 | `--input`, `-i` `<json>` | The whole input as JSON: inline, @file, or - for stdin. property=value arguments go on top. |
+| `--output`, `-o` `<path>` | Save the file to this path, for an operation that answers with a file (uploads.file). It replaces a file that is there. Without it, the file goes to standard output, which must be redirected. |
 | `--no-wait` | Return the run (202) instead of following it to its end. |
 | `--full` | Return long rich-text fields whole in JSON output (they are shortened to a preview otherwise). |
 | `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |

@@ -50,6 +50,15 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
 
     public bool IsJson => Format != OutputFormat.Text;
 
+    /// <summary>Whether --json, --jsonl or --text chose the format (rather than a pipe or a terminal).</summary>
+    public bool ExplicitFormat { get; init; }
+
+    /// <summary>
+    /// Set once raw bytes (a file) have started on stdout: warnings and problems then go to stderr as text, so
+    /// nothing is appended to the bytes.
+    /// </summary>
+    public bool RawOutput { get; set; }
+
     /// <summary>Set once a command knows which environment it uses.</summary>
     public EnvironmentInfo? Environment { get; set; }
 
@@ -176,7 +185,7 @@ internal sealed class CliOutput(CliContext context, OutputFormat format)
 
     public void Problem(CliProblem problem)
     {
-        if (!IsJson)
+        if (!IsJson || RawOutput)
         {
             Banner();
             context.Say("error: " + problem.Message);
