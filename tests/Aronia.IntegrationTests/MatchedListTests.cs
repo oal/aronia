@@ -272,7 +272,7 @@ public sealed class MatchedListTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public async Task Rule_4_a_language_the_changeset_takes_down_or_one_only_in_the_shared_drafts_is_skipped()
+    public async Task Rule_4_a_language_the_changeset_takes_down_is_skipped_and_a_write_from_shared_brings_shared_draft_languages()
     {
         await using var host = await Hosts.StartAsync();
         // Taken down: a published nb with an unpublish recorded in the changeset.
