@@ -2427,14 +2427,24 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   const whileOlaTypes = async (typing, karisSave) => {
     let release;
     const saved = new Promise((resolve) => (release = resolve));
+    const inFlight = [];
     const held = async (route) => {
-      if (route.request().method() === "PATCH") await saved;
-      await route.continue();
+      if (route.request().method() === "PATCH") {
+        const work = (async () => {
+          await saved;
+          await route.continue();
+        })();
+        inFlight.push(work);
+        await work;
+      } else {
+        await route.continue();
+      }
     };
     await c.page.route("**/api/authoring/v1/entries/*", held);
     await typing();
     await karisSave();
     release();
+    await Promise.all(inFlight);
     await c.page.unroute("**/api/authoring/v1/entries/*", held);
   };
   const theirs = (await read(article)).body;
