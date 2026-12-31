@@ -904,7 +904,8 @@ Playwright fixtures:
     `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
     values with the invariant part's, a set per other published variant, an unpublish of each variant published here
     that isn't published there (variants aren't deleted: there is no such operation, and the values stay as a draft), a
-    move when a page's parent changed, an unpublish or delete for what isn't live there. An entry new to the target
+    move when a page's parent changed, an unpublish or delete for what isn't live there. A page may move under a
+    parent the same changeset creates: both publish together. An entry new to the target
     keeps when it was first published at the source as its [original publish time](03-content-model.md#original-publish-time)
     (capped at the target's now, since clocks may disagree) when the actor syncing holds `content.backdate` without grant
     limits (the local developer does), in a pull and a push alike: a pushed page is the caller's to write, so without the permission the
@@ -912,9 +913,9 @@ Playwright fixtures:
     deleted here that is live there is restored in the changeset (a changeset that records an entry's restore may draft
     it; publishing restores it and publishes those drafts in one step), and parts published there but unpublished here
     are forked into the changeset, so they publish even where their values here are already the same. The cursor moves
-    in the same transaction, so a page is applied once or not at all, and a failed step is simply repeated. An item's
-    end time is carried as the source has it even if it has passed at the target: the sync changeset publishes the entry
-    with that time and the worker takes it down on its next run. If the entry is already down here and the source's time
+    in the same transaction, so a page is applied once or not at all; a failed step repeats. An item's end time is
+    carried as the source has it even if it passed here: the sync changeset publishes the entry with it and the
+    worker takes it down next. If the entry is already down here and the source's time
     has passed here, the item settles as unchanged and records the entry's place here as its base, so repeating the sync
     neither brings it up nor takes it down again. Once read to
     its end, the next step publishes the changeset through the publishing pipeline, or, where the target's approval
@@ -947,7 +948,7 @@ Playwright fixtures:
     makes it a conflict and keeps it, while work sync wrote that only goes because of it is set aside and reported,
     except one already settled as unchanged here, which leaves unreported.
     A conflict keeps exactly what the changeset had. Pending bases keep only the state the comparison needs, not blob
-    metadata or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
+    metadata or signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
     publish step with a dry run's token.
   - **One bad entry doesn't stop a sync.** An incoming entry whose values wouldn't write here (they don't normalise)
     or break a publishing field rule (a required value, pattern or length) is left out and reported
@@ -956,7 +957,7 @@ Playwright fixtures:
     `null` (left out of lists), a required one sets the entry aside (`invalid`). Before the changeset publishes or is reviewed, it is validated as publishing would; an entry validation names (its route taken, a duplicate value, a
     computed value this code can't compute, a publish check that throws, a page deeper in its tree than one may be) is removed from the
     changeset and reported (`invalid`), with drafts referring to an entry it created, and the next step publishes the
-    rest. The cursor moves on: an entry set aside returns on its change or on `--reset` (not a
+    rest. The cursor moves on: an entry set aside returns on its change or `--reset` (not a
     conflict, so `--theirs` skips it).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded
@@ -970,7 +971,7 @@ Playwright fixtures:
     doesn't bring are reported (`missingReference`) and skipped; references are the declared reference fields
     (references, assets, links, links in rich text, shared components) and a page's parent.
   - **Refused:** a source running another schema (`conflict`/`schemaMismatch`: sync moves content, not schema; deploy
-    the same model), and a source that is now another environment than the one the cursor came from
+    the same model), and a source now another environment than the cursor's
     (`conflict`/`syncSourceChanged`; `--reset` reads its feed from the start).
   - **Blob fall-through.** A pulled asset's blob is recorded with `metadata.fallthrough` (the source, the asset, the
     file name), not copied. The first time its bytes are needed (the asset or a transform is served, a background

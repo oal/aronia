@@ -679,16 +679,16 @@ relations.
   abandoning removes every entry created in the changeset, whether or not a `create` change still names it, so no
   entry is ever left existing only in a published or abandoned changeset (the property suite checks it). Removing one
   with `changesets.removeEntry` is refused while other drafts in the changeset refer to it (`referenced`) or while pages
-  created in the changeset are under it there (`draftedChildren`, naming them in `children` and `errors`): those pages
-  would be left under nothing, so they are removed (or moved under another page) first, never along with it. A page
-  the changeset moved elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
+  are under it there (`draftedChildren`, naming them in `children` and `errors`): those pages would be left under
+  nothing, so they are removed (or moved under another page) first, never along with it. A page the changeset moved
+  elsewhere no longer counts, though its draft was written under it. The removal takes the placement lock under the
   page in the changeset first, as a create under it does before it reads its parent, so the two take turns: a create
-  that waited finds its parent gone (`not_found`). Only pages created in the
-  changeset can be under one, since moving an existing page there is refused (`notAllowedChild`). A page already under
-  it can be put in another order there (`after`, `before`), since its parent stays. In that changeset
-  the refusal says the new parent was created there and isn't published yet, and gives the way forward: publish it
-  first, or create the page under it in this changeset. A move in another changeset, or without one, answers as a
-  parent id that doesn't exist does, so it doesn't say which changeset holds the page.
+  that waited finds its parent gone (`not_found`). Only pages created in the changeset, or moved there by environment
+  sync, can be under one; any other move is refused (`notAllowedChild`). A page already under it can be put in another
+  order there (`after`, `before`), since its parent stays. In that changeset the refusal says the new parent was
+  created there and isn't published yet, and gives the way forward: publish it first, or create the page under it in
+  this changeset. A move in another changeset, or without one, answers as a parent id that doesn't exist does, so it
+  doesn't say which changeset holds the page.
 - **Structural changes** are recorded with `entries.unpublish`, `entries.delete` and `entries.restore` given a
   `changeset`, and take effect when it publishes (an unpublish may be scheduled with `publishAt`). With neither a
   changeset nor `target: "shared"`, the same `IChangesetPolicy` as for draft writes decides: an agent client's

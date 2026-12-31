@@ -338,8 +338,8 @@ public enum ValidationReason
     LiveChildren,
 
     /// <summary>
-    /// Pages created in the changeset are drafted under the entry being removed from it, so it can't go: their drafts name
-    /// it as their parent.
+    /// Pages created in the changeset or moved there by environment sync are drafted under the entry being removed from
+    /// it, so it can't go: their drafts name it as their parent.
     /// </summary>
     DraftedChildren,
 

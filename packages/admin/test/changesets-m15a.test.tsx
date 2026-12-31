@@ -547,7 +547,7 @@ describe("a request under review", () => {
     const fake = host("open", (call) => {
       if (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET") return { status: 200, body: withChild };
       if (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E2}/remove`) {
-        return problem(422, "validation", "draftedChildren", `1 page(s) created in the changeset sit under '${E2}' (${E3}).`, "Remove those pages from the request first.", { children: [E3] });
+        return problem(422, "validation", "draftedChildren", `1 page(s) sit under '${E2}' in the changeset (${E3}).`, "Remove those pages from the request first.", { children: [E3] });
       }
       if (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E3}/remove`) return { status: 200, body: view("open") };
       return undefined;

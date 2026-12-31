@@ -395,10 +395,11 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
                     [.. referrers.Select(r => (r.FromEntryId, r.FieldPath)).Distinct().Select((r, i) => new ProblemError($"/referrers/{i}", "referenced",
                         $"'{r.FieldPath}' of entry '{r.FromEntryId}' refers to it"))]);
             }
-            // Pages created in the changeset under it name it as their parent: they would be left under nothing. Refused, as
-            // references are, rather than removed along with it (#204); moving an existing page under it is refused already.
-            // A create or a recorded move under it takes the placement lock under it in the changeset first, so taking it
-            // here (after the entry's lock, before reading: ADR 0022) keeps one from landing between the check and the purge.
+            // Pages under it in the changeset (created there, or moved there by sync's own step) would be left under
+            // nothing. Refused, as references are, rather than removed along with it (#204); any other move under it is
+            // refused already. A create or a recorded move under it takes the placement lock under it in the changeset
+            // first, so taking it here (after the entry's lock, before reading: ADR 0022) keeps one from landing between
+            // the check and the purge.
             if (loaded.Type.IsTreePage && loaded.Entry.SiteId is { } siteId)
             {
                 await MoveEntryHandler.LockPlacementAsync(ctx, siteId, changeset.Id, entryId, ct).ConfigureAwait(false);
@@ -407,7 +408,7 @@ internal sealed class RemoveChangesetEntryHandler : IOperationHandler<RemoveChan
             if (children.Count > 0)
             {
                 throw Fail.Validation(ValidationReason.DraftedChildren, "Pages are drafted under the entry",
-                    $"{children.Count} page(s) created in the changeset sit under '{entryId}' ({string.Join(", ", children)}).",
+                    $"{children.Count} page(s) sit under '{entryId}' in the changeset ({string.Join(", ", children)}).",
                     "Remove those pages from the changeset first (changesets.removeEntry), or move them under another page.",
                     [.. children.Select((c, i) => new ProblemError($"/children/{i}", "draftedChildren", $"Entry '{c}' is drafted under it"))],
                     extensions: new JsonObject { ["children"] = new JsonArray([.. children.Select(c => (JsonNode)c.ToString())]) });
