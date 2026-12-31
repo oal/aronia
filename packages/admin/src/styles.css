@@ -12773,6 +12773,16 @@ table.redirect-table th:nth-child(2) {
   font-size: var(--text-sm);
   white-space: nowrap;
 }
+.forms-row-email {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--attn);
+}
+.forms-row-email .icon {
+  width: 14px;
+  height: 14px;
+}
 .forms-row-second {
   display: flex;
   align-items: baseline;

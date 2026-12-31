@@ -10,6 +10,7 @@ import { assistantChangeset } from "../testing/assistantFixtures.js";
 import { fakeHost, type Handler, type Json } from "../testing/fakeHost.js";
 import { publishingTogether } from "../testing/publishTogether.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
+import { formIds } from "../testing/formsFixtures.js";
 
 type Body = { [key: string]: Json };
 const BASE = "/api/authoring/v1";
@@ -327,6 +328,19 @@ describe("the demonstration's scenes", () => {
     expect(real?.status).toBe(200);
     const entry = await ask(host, "GET", `/entries/${formId}?locale=en`);
     expect((entry["fields"] as Body)["title"]).toBe("Contact us");
+  });
+
+  it("has scenes for a failed email and an inbox without an email sender", async () => {
+    expect(sceneOf("?scene=forms-email-failed")).toMatchObject({ world: "library", path: `/forms/${formIds.contact}` });
+    expect(sceneOf("?scene=forms-no-sender")).toMatchObject({ world: "library", path: `/forms/${formIds.contact}/recipients` });
+    const failed = libraryWorld({ forms: { emailFailure: "sendFailed", failedRecipients: 2 } });
+    const inbox = await ask(failed, "GET", `/forms/${formIds.contact}/submissions?spam=false&handled=false`);
+    const first = (inbox["items"] as Body[])[0]!;
+    expect(first["emailFailure"]).toEqual({ reason: "sendFailed", recipients: 2 });
+    const read = await ask(failed, "GET", `/forms/${formIds.contact}/submissions/${String(first["id"])}`);
+    expect(read["emailFailure"]).toEqual({ reason: "sendFailed", recipients: 2 });
+    const noSender = libraryWorld({ forms: { emailSender: false } });
+    expect((await ask(noSender, "GET", "/forms"))["emailSender"]).toBe(false);
   });
 
   it("shows the seeded media as the starter blog's real photos", async () => {

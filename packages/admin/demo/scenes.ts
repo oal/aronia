@@ -62,6 +62,8 @@ export interface Scene {
   world: World;
   /** The admin path it opens at, after /admin. */
   path: string;
+  /** Forms host options for a scene that shows one of the inbox's states. */
+  forms?: FormsOptions;
 }
 
 const library = (path: string): Scene => ({ world: "library", path });
@@ -83,6 +85,8 @@ export const scenes = {
   people: library("/people"),
   forms: library("/forms"),
   "forms-closed": { world: "library-closed", path: `/forms/${formIds.contact}` },
+  "forms-email-failed": { world: "library", path: `/forms/${formIds.contact}`, forms: { emailFailure: "sendFailed", failedRecipients: 2 } },
+  "forms-no-sender": { world: "library", path: `/forms/${formIds.contact}/recipients`, forms: { emailSender: false } },
   statistics: library("/statistics"),
   "statistics-pages": library("/statistics/pages"),
   handlers: library("/system/handlers"),

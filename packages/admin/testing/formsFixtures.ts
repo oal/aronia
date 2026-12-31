@@ -113,6 +113,7 @@ interface RowData {
   handled: boolean;
   handledBy: ActorView | null;
   handledAt: string | null;
+  emailFailure: { reason: string; recipients: number | null } | null;
   answers: AnswerSeed[];
   successMessage: string;
   successPage: string | null;
@@ -141,6 +142,12 @@ export interface FormsOptions extends LibraryOptions {
   listFails?: boolean;
   /** forms.getSubmission answers not found, as when somebody else deleted the submission. */
   submissionGone?: boolean;
+  /** The newest contact submission has a failed email with this reason. */
+  emailFailure?: string | null;
+  /** How many recipients missed the failed email; null hides the number. */
+  failedRecipients?: number | null;
+  /** Whether the host has an email sender (default true). */
+  emailSender?: boolean;
 }
 
 const answer = (key: string, label: string, values: string[], extra: Partial<AnswerSeed> = {}): AnswerSeed => ({ key, label, name: key, values, ...extra });
@@ -385,6 +392,10 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
         handled: sub.handled === true,
         handledBy: sub.handledBy ?? null,
         handledAt: sub.handled === true ? iso(now - (sub.handledMinutesAgo ?? 0) * MINUTE) : null,
+        emailFailure:
+          sub.id === submissionIds.latest && options.emailFailure
+            ? { reason: options.emailFailure, recipients: options.failedRecipients === undefined ? 1 : options.failedRecipients }
+            : null,
         answers: sub.answers,
         successMessage: sub.successMessage ?? "Thank you for your message.",
         successPage: sub.successPage ?? null,
@@ -420,6 +431,7 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
     handledBy: row.handledBy as unknown as Json,
     handledAt: row.handledAt,
     summary: summaryOfAnswers(row.answers) as unknown as Json,
+    emailFailure: row.emailFailure as unknown as Json,
   });
   const viewOf = (row: RowData): Json => ({
     ...(summaryOf(row) as { [key: string]: Json }),
@@ -465,9 +477,10 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
             submissions: hidden ? null : counts.submissions,
             unhandled: hidden ? null : counts.unhandled,
             spam: hidden ? null : counts.spam,
+            hasRecipients: accessOfForm() === "whole" && form.recipients.length > 0,
           };
         });
-      return ok({ items });
+      return ok({ items, emailSender: options.emailSender !== false });
     }
 
     const parts = path.split("/").filter((s) => s.length > 0);
@@ -501,7 +514,7 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
       const page = all.slice(0, limit);
       const last = page[page.length - 1];
       const next = all.length > limit && last !== undefined ? `${last.receivedAt}|${last.id}` : null;
-      return ok({ items: page.map(summaryOf), next });
+      return ok({ items: page.map(summaryOf), next, emailSender: options.emailSender !== false, hasRecipients: accessOfForm() === "whole" && form.recipients.length > 0 });
     }
 
     if (rest[0] === "submissions" && rest.length === 2 && rest[1] !== "export" && call.method === "GET") {

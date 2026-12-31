@@ -42,7 +42,8 @@ try {
 const { handler, store } = demoHost();
 // A call no demonstration host answers (or a "Not found" from one of them) is a feature the demo doesn't carry: the
 // wrapper says so, instead of showing the real admin's "Not found".
-const host = fakeHost(offlineDemo(withAssistant ? assistantWorld() : library ? libraryWorld(scene?.world === "library-closed" ? { forms: { noPermission: true } } : {}) : handler));
+const formOptions = scene?.forms ?? (scene?.world === "library-closed" ? { noPermission: true } : undefined);
+const host = fakeHost(offlineDemo(withAssistant ? assistantWorld() : library ? libraryWorld(formOptions ? { forms: formOptions } : {}) : handler));
 const user = library ? { id: people.ola.id, name: people.ola.name } : { id: ingrid.id, name: ingrid.name };
 
 /**

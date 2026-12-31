@@ -1957,3 +1957,56 @@ describe("the inbox's state", () => {
     expect(screen.queryByTestId("submission-handle")).toBeNull();
   });
 });
+
+describe("the email part of the inbox", () => {
+  it("shows a failed email in the list and the detail for each reason", async () => {
+    const cases = [
+      { reason: "noEmailSender", text: "This host has no email sender" },
+      { reason: "sendFailed", text: "The email could not be sent." },
+      { reason: "sendTimedOut", text: "Sending the email took too long." },
+    ];
+    for (const item of cases) {
+      openPage(`/forms/${formIds.contact}`, { emailFailure: item.reason, failedRecipients: item.reason === "sendFailed" ? 2 : null });
+      await openInbox();
+      const row = rowOf(submissionIds.latest);
+      expect(within(row).getByTestId("row-email-failed").textContent).toContain("Email not sent");
+      expect(within(row).getByTestId("row-email-failed").querySelector("svg")).not.toBeNull();
+      expect(within(rowOf(submissionIds.norwegian)).queryByTestId("row-email-failed")).toBeNull();
+      fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+      const detail = await screen.findByTestId("submission-detail");
+      const notice = await within(detail).findByTestId("submission-email-failure");
+      expect(notice.getAttribute("data-reason")).toBe(item.reason);
+      expect(notice.textContent).toContain(item.text);
+      expect(notice.textContent).toContain("The submission itself is safe");
+      if (item.reason === "sendFailed") expect(notice.textContent).toContain("It did not reach 2 recipients.");
+      else expect(notice.textContent).not.toContain("It did not reach");
+      cleanup();
+    }
+    const nb = createI18n("nb");
+    expect(nb.t("forms.email.failed.noEmailSender")).toContain("Innsendingen er trygg");
+    expect(nb.t("forms.row.emailFailed")).toBe("E-post ikke sendt");
+  });
+
+  it("shows a notice beside recipients when the host has no email sender, and no recipients to someone without whole-form access", async () => {
+    openPage(`/forms/${formIds.contact}/recipients`, { emailSender: false });
+    expect(await screen.findByRole("textbox", { name: "Email addresses" })).toBeTruthy();
+    expect(screen.getByTestId("forms-recipients-no-sender").textContent).toContain("Nobody gets an email until the host is set up to send.");
+    cleanup();
+
+    openPage(`/forms/${formIds.contact}/recipients`);
+    await screen.findByRole("textbox", { name: "Email addresses" });
+    expect(screen.queryByTestId("forms-recipients-no-sender")).toBeNull();
+    cleanup();
+
+    openPage(`/forms/${formIds.volunteer}/recipients`, { emailSender: false });
+    expect((await screen.findByTestId("forms-recipients-empty")).textContent).toContain("Nobody gets an email.");
+    expect(screen.queryByTestId("forms-recipients-no-sender")).toBeNull();
+    cleanup();
+
+    const closed = openPage(`/forms/${formIds.contact}/recipients`, { emailSender: false, localeLimited: true });
+    expect(await screen.findByTestId("forms-recipients-closed")).toBeTruthy();
+    expect(screen.queryByTestId("forms-recipients-no-sender")).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Email addresses" })).toBeNull();
+    expect(under(closed.host, `/forms/${formIds.contact}/recipients`)).toEqual([]);
+  });
+});

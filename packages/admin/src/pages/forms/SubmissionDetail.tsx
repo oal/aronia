@@ -8,9 +8,17 @@ import { useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { Badge, Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
+import type { PlainKey } from "../../i18n/types.js";
 import { answerLines, shortTime, type SubmissionView } from "../../model/forms.js";
 import { actorName } from "../../model/review.js";
 import { FORMS_KEY, isGoneSubmission, submissionKey, updateSubmissionLists } from "./queries.js";
+
+/** What each failure reason says, and what to do about it. */
+const EMAIL_FAILURES: { readonly [reason: string]: PlainKey } = {
+  noEmailSender: "forms.email.failed.noEmailSender",
+  sendFailed: "forms.email.failed.sendFailed",
+  sendTimedOut: "forms.email.failed.sendTimedOut",
+};
 
 export interface SubmissionDetailProps {
   formId: string;
@@ -137,6 +145,12 @@ export function SubmissionDetail({
               </Notice>
             ) : null}
             {refetchError !== null ? <ProblemNotice error={refetchError} /> : null}
+            {data.emailFailure !== null ? (
+              <Notice tone="warning" title={t("forms.email.failed.title")} testId="submission-email-failure" reason={data.emailFailure.reason}>
+                <p>{t(EMAIL_FAILURES[data.emailFailure.reason] ?? "forms.email.failed.unknown")}</p>
+                {data.emailFailure.recipients !== null ? <p>{t("forms.email.failed.recipients", { count: data.emailFailure.recipients })}</p> : null}
+              </Notice>
+            ) : null}
             <div className="forms-detail-actions" data-testid="submission-actions">
               <Button
                 size="sm"

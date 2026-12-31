@@ -91,6 +91,8 @@ export const LimitedToOneSite: Story = {
 };
 
 export const Inbox: Story = { args: { view: { kind: "inbox" } } };
+/** A failed email is marked quietly on the row, with words for a screen reader. */
+export const InboxWithFailedEmail: Story = { args: { view: { kind: "inbox" } }, parameters: { fakeHost: formsHost({ emailFailure: "noEmailSender" }) } };
 export const Handled: Story = { args: { view: { kind: "inbox", show: "handled" } } };
 export const All: Story = { args: { view: { kind: "inbox", show: "all" } } };
 export const EmptyInbox: Story = { args: { view: { kind: "inbox" } }, parameters: { fakeHost: formsHost({ emptyInbox: true }) } };
@@ -101,6 +103,8 @@ export const DeletedForm: Story = { args: { view: { kind: "inbox", form: formIds
 export const InboxPhone: Story = { args: { view: { kind: "inbox" } }, globals: { viewport: { value: "mobile2", isRotated: false } } };
 
 export const Detail: Story = { args: { view: { kind: "detail" } } };
+/** A submission whose email failed says why, what to do, and that the submission itself is safe. */
+export const DetailWithFailedEmail: Story = { args: { view: { kind: "detail" } }, parameters: { fakeHost: formsHost({ emailFailure: "sendFailed", failedRecipients: 2 }) } };
 /** Markup, a long line, an address and direction marks in answers stay text and wrap. */
 export const DetailWithMarkup: Story = { args: { view: { kind: "detail", submission: submissionIds.markup } } };
 export const DetailPhone: Story = { args: { view: { kind: "detail" } }, globals: { viewport: { value: "mobile2", isRotated: false } } };
@@ -111,6 +115,8 @@ export const Spam: Story = { args: { view: { kind: "spam" } } };
 export const SpamWithoutPermission: Story = { args: { view: { kind: "spam" } }, parameters: { fakeHost: formsHost({ noPermission: true }) } };
 
 export const Recipients: Story = { args: { view: { kind: "recipients" } } };
+/** Recipients on a host with no email sender: nobody gets an email until the host is set up to send. */
+export const RecipientsWithoutEmailSender: Story = { args: { view: { kind: "recipients" } }, parameters: { fakeHost: formsHost({ emailSender: false }) } };
 export const RecipientsPhone: Story = { args: { view: { kind: "recipients" } }, globals: { viewport: { value: "mobile2", isRotated: false } } };
 export const RecipientsLimitedToLanguage: Story = { args: { view: { kind: "recipients" } }, parameters: { fakeHost: formsHost({ localeLimited: true }) } };
 

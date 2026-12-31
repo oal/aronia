@@ -762,6 +762,12 @@ function SubmissionsView({
                               <span className="forms-row-time" data-testid="row-time">
                                 {shortTime(row.receivedAt, i18n)}
                               </span>
+                              {row.emailFailure !== null ? (
+                                <span className="forms-row-email" data-testid="row-email-failed" title={t("forms.row.emailFailed")}>
+                                  <Icon name="alert" />
+                                  <span className="visually-hidden">{t("forms.row.emailFailed")}</span>
+                                </span>
+                              ) : null}
                             </span>
                             {parts.length > 0 ? <span className="forms-row-second" data-testid="row-second">{parts}</span> : null}
                           </span>
@@ -838,7 +844,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
   const { t } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
-  const { item } = useFormItem(formId);
+  const { item, data: formsData } = useFormItem(formId);
   const allowed = item?.access === "whole" && !item.deleted;
   const query = useQuery({
     queryKey: recipientsKey(formId),
@@ -942,6 +948,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
   const fieldInvalid = lineErrors.length > 0;
   const nobody = text !== null && text.trim().length === 0;
   const conflictList = conflict ? (server ?? expected ?? []) : null;
+  const noSender = allowed && item?.hasRecipients === true && formsData?.emailSender === false;
   return (
     <>
       <DocumentPart id="forms-recipients-title" title={t("forms.tab.recipients")}>
@@ -959,6 +966,11 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
           {conflictList !== null ? (
             <Notice tone="warning" title={t("forms.recipients.conflict")} testId="forms-recipients-conflict">
               <p data-testid="forms-recipients-now">{conflictList.length === 0 ? t("forms.recipients.nobody") : conflictList.join(", ")}</p>
+            </Notice>
+          ) : null}
+          {noSender ? (
+            <Notice tone="warning" title={t("forms.recipients.noSender.title")} testId="forms-recipients-no-sender">
+              <p>{t("forms.recipients.noSender.text")}</p>
             </Notice>
           ) : null}
           {nobody ? (
