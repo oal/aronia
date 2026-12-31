@@ -104,6 +104,8 @@ public sealed class LiveStreamTests
 
     private static async Task<(HttpResponseMessage Response, Sse Sse)> OpenAsync(AroniaTestHost host, HttpClient client, CancellationToken ct, string path = "live", Action<HttpRequestMessage>? configure = null)
     {
+        // What the test wrote so far is on the log's readable side, so the stream starts after it.
+        await host.WaitForEventsAsync(ct);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
         request.Headers.Accept.ParseAdd("text/event-stream");
         configure?.Invoke(request);
