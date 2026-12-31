@@ -1648,13 +1648,12 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
   other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the expression their value indexes
   are built on. Both directions are served by the indexes.
-- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, with keys derived from `Aronia:Query:CursorKey`, the same on
-  every replica; unset, a random key made once and kept in the system schema's `system_keys`, which every replica
-  shares): it can be passed on in a page's link without saying anything of the row it stands at, which another reader may not see, and the same position is always the same cursor. It is bound to the site, locale, types, `where` and `sort` (`where` canonicalized: object keys sorted at
-  every level, arrays in order); when the sort uses language keys (system `title` or a `[Sortable]` text field) the
-  fingerprint also carries the key version, so another key version is `badCursor`. A cursor
-  sent with another query, altered, or carrying values that don't fit the sort keys (a title or text field key that
-  isn't one `SortKeys.IsKey` makes, or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
+- **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, keys derived from `Aronia:Query:CursorKey`, the same on
+  every replica; unset, a random key kept once in the system schema's `system_keys`, shared by every replica):
+  it can go in a page's link without saying anything of its row another reader may not see, and a position always gives the same cursor. It binds site, locale, types, `where`, `sort` (`where` canonicalized: object keys sorted at
+  each level, arrays in order, so one filter from a query string, a POST body, a GraphQL literal or GraphQL variables shares its cursors); a language-key sort (system `title` or a `[Sortable]` text field) adds the key version to the fingerprint, so another version is `badCursor`. A cursor
+  sent with another query, altered, or with values not fitting the sort keys (a title or text field key not made by
+  `SortKeys.IsKey`, or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500, default 50. `count=exact` adds `total`
   from the same snapshot.
 - **Caching.** Every JSON body carries `meta.cacheTags`, the same tags as the header (`Aronia:Cache:TagHeader`, default
   `Cache-Tag`). Entries whose fields or system data are returned (items, tree nodes, expanded references, shared
