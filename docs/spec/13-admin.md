@@ -326,7 +326,7 @@ assets never use the document, and a region of the page can't be edited in place
 | `json` | A code textarea that checks the JSON parses |
 | `blob` | An upload (asset types; [Assets](#assets)) |
 
-- **Every editor is registered by key in one registry**, looked up for each field by format then kind; a kind without one shows as read-only JSON ([04](04-schema.md#field-types)). **Placeholders** show in empty inputs and rich text's first paragraph.
+- **Every editor is registered by key in one registry**, looked up by format then kind; a kind without one shows as read-only JSON ([04](04-schema.md#field-types)). **Placeholders** show in empty inputs and rich text.
 - **Insert anywhere.** A new item in a list can go above or below any other, from the item's menu. The insert point between two items is for the
   pointer only, so a list gains no tab stop per gap.
 - **A value that can't be sent yet** (a half number, invalid JSON, an unsafe link) stays marked in the field and is sent once valid.
@@ -337,7 +337,7 @@ assets never use the document, and a region of the page can't be edited in place
 **The entry picker** searches entries of the allowed types in the current layer, showing title, type, status and locale. **Create new…** makes
 an entry of a type the field takes: title and slug first (and a page's parent), then its own form in the same dialog. Once it exists, only **Done** closes the dialog and picks it; it is written where
 the form's edits go. A create tried again after a lost answer makes no second entry.
-A `[RequiresTargetLanguage]` reference gives the new entry every language of the open entry, the edited one first, the others empty (`entries.addLocale`), named in the dialog. If one can't be added, the entry is still picked and the missing ones named. Made on its own, an entry chooses its languages, starting with the site's default.
+A `[RequiresTargetLanguage]` reference gives the new entry all the open entry's languages, the edited one first, the others empty (`entries.addLocale`), named in the dialog. If one fails, the entry is still picked and the missing ones named. On its own, an entry picks its languages, from the site's default.
 
 ### Rich text
 
@@ -395,12 +395,13 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 ### Locales and translation mode
 
 - **The language menu** lists the site's locales, each with its status in the layer. A missing one offers **Add {language}…**
-  (`entries.addLocale`), empty or copied from another locale.
+  (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
 - **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text there or can't be read. The menu marks missing texts. A language-limited grant edits texts only.
 - **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
   `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
 - **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
   Invariant fields aren't repeated. It starts at the site's default, until the person picks.
+- The stage follows the form's locale.
 
 ### Saving
 
@@ -493,7 +494,7 @@ problems show on their fields as they come back.
   - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
-- **A missing target language** (`targetLanguageMissing`) has a button for each target and language, such as **Add Norwegian to Contact form**. It adds it in the same layer (`entries.addLocale`) and offers to open the entry there. The entry's rights (`sys.rights`) decide; without the right it says why and shows no button.
+- **A missing target language** (`targetLanguageMissing`) has a button per target and language, such as **Add Norwegian to Contact form**, adding it in that layer (`entries.addLocale`) and offering to open it there. The entry's rights (`sys.rights`) decide; without them it says why, with no button.
 
 ### Visibility (M20)
 

@@ -164,13 +164,16 @@ const creates = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => 
 const localeAdds = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "POST" && pathOf(c) === `${BASE}/entries/${FORM_ID}/locales`);
 
 describe("creating a [RequiresTargetLanguage] target from a reference", () => {
-  it("says which language it gets with a one-language entry, and adds none", async () => {
-    const { fake, step } = await openCreate(pageScratch(["en"]));
+  it.each([
+    { name: "shared drafts", changeset: null, layer: { target: "shared" } },
+    { name: "a changeset", changeset: CS, layer: { changeset: CS } },
+  ])("says which language it gets with a one-language entry, and adds none, in $name", async ({ changeset, layer }) => {
+    const { fake, step } = await openCreate(pageScratch(["en"], changeset));
     expect(within(step).getByTestId("create-languages").textContent).toBe("It gets these languages: English.");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await screen.findByTestId("create-form");
-    expect(creates(fake)[0]!.body).toMatchObject({ type: "form", site: "main", locale: "en", target: "shared", fields: { title: "Contact form" } });
+    expect(creates(fake)[0]!.body).toMatchObject({ type: "form", site: "main", locale: "en", ...layer, fields: { title: "Contact form" } });
     expect(localeAdds(fake)).toHaveLength(0);
   });
 
@@ -204,7 +207,7 @@ describe("creating a [RequiresTargetLanguage] target from a reference", () => {
     { name: "shared drafts", changeset: null, layer: { target: "shared" } },
     { name: "a changeset", changeset: CS, layer: { changeset: CS } },
   ])("still picks the new entry when a language can't be added, naming it, in $name", async ({ changeset, layer }) => {
-    const { fake, picker, step } = await openCreate(pageScratch(["en", "nb"], changeset), { failLocales: ["nb"] });
+    const { fake, step } = await openCreate(pageScratch(["en", "nb"], changeset), { failLocales: ["nb"] });
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     const form = await screen.findByTestId("create-form");
@@ -215,7 +218,6 @@ describe("creating a [RequiresTargetLanguage] target from a reference", () => {
     const notice = await screen.findByTestId("ref-missing-languages");
     expect(notice.textContent).toContain("Norwegian Bokmål");
     await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/0195f3b0-0000-7000-8000-0000000005a1` && JSON.stringify(c.body).includes(FORM_ID))).toBe(true));
-    expect(picker).toBeTruthy();
   });
 });
 
@@ -271,7 +273,7 @@ const refusal = () =>
     errors: [{ pointer: "/fields/form", code: "targetLanguageMissing", message: `'/fields/form' points to '${FORM_ID}', which has no 'nb' variant`, entry: PAGE_ID, locale: "nb", target: FORM_ID }],
   });
 
-function refusalHost(options: { rights?: { variant: string[]; invariant: string[]; matchedItems?: boolean }; failAdd?: boolean } = {}) {
+function refusalHost(options: { rights?: { variant: string[]; invariant: string[]; matchedItems?: boolean } } = {}) {
   const fake = fakeHost((call): Answer | undefined => {
     const path = pathOf(call);
     const locale = queryOf(call).get("locale");
@@ -289,7 +291,6 @@ function refusalHost(options: { rights?: { variant: string[]; invariant: string[
     }
     if (path === `${BASE}/entries/${FORM_ID}`) return { status: 200, body: formEntry(["en"], locale ?? "en", options.rights) };
     if (path === `${BASE}/entries/${FORM_ID}/locales` && call.method === "POST") {
-      if (options.failAdd) return problem(403, "refused", "missingPermission", "You can't add this language.", "Ask for access.");
       return { status: 201, body: { entry: formEntry(["en", "nb"], "en", options.rights) } };
     }
     return undefined;
@@ -318,6 +319,8 @@ describe("adding a missing language from the publish refusal", () => {
     const fake = refusalHost();
     const { router } = renderProblems(fake);
     const button = await screen.findByRole("button", { name: "Add Norwegian Bokmål to Contact form" });
+    expect(screen.getByText("A language is missing")).toBeTruthy();
+    expect(screen.getByText("It uses an entry that has no text in this language yet.")).toBeTruthy();
     expect(screen.getByText("Needs Contact form in Norwegian Bokmål.")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(button);

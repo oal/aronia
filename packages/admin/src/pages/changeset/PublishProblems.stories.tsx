@@ -1,6 +1,6 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { AroniaError } from "@aronia-cms/client";
-import type { Call } from "../../../testing/fakeHost.js";
+import { accessOf, type Call } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, ids } from "../../../testing/fixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { PublishProblems } from "./PublishProblems.js";
@@ -130,6 +130,7 @@ export const TargetLanguageMissing: Story = {
   parameters: {
     fakeHost: (call: Call) => {
       const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (path === "/api/authoring/v1/access") return { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "entries.get", "entries.addLocale", "changesets.get", "changesets.list"] }) };
       if (path === `/api/authoring/v1/entries/${ids.gardenTalk}`) {
         return {
           status: 200,
