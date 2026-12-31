@@ -5335,7 +5335,11 @@ async function reviewAct(page, testId) {
     if (await button.count()) return button.click();
     if (!(await page.getByTestId("review-more").count())) continue;
     await page.getByTestId("review-more").click();
-    if (await item.waitFor({ timeout: 1_000 }).then(() => true, () => false)) return item.click();
+    if (await item.waitFor({ timeout: 1_000 }).then(() => true, () => false)) {
+      // The page may refresh while the menu is open (an approval just landed) and move the action to the bar:
+      // try a short click and go round again when the item went away.
+      if (await item.click({ timeout: 2_000 }).then(() => true, () => false)) return;
+    }
     await page.keyboard.press("Escape");
   }
   fail(`the review doesn't offer ${testId}; its bar says: ${await page.locator(".bar").innerText().catch(() => "")}`);
