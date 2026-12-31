@@ -480,11 +480,18 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
         PRAGMA synchronous = {(options.Durability == SqliteDurability.Full ? "FULL" : "NORMAL")};
         PRAGMA journal_size_limit = {options.LogLimit};
         PRAGMA cache_size = -{CacheKilobytes};
+        PRAGMA mmap_size = {MappedBytes};
         {(options.MaxPages is { } pages ? $"PRAGMA max_page_count = {pages};" : "")}
         """);
 
     /// <summary>Each connection's own pages in memory. Others come from the system's cache of the file, which it can take back.</summary>
     private const int CacheKilobytes = 2000;
+
+    /// <summary>
+    /// How much of the file a connection reads straight from the system's cache, not through a copy in its own pages. The system can take
+    /// these pages back too. What sorts and temporary tables spill still goes to files (<c>temp_store</c>), as it has no limit in memory.
+    /// </summary>
+    internal const int MappedBytes = 256 << 20;
 
     private readonly SemaphoreSlim _opening = new(1, 1);
     private ProcessLock? _process;
