@@ -116,11 +116,17 @@ public sealed class GraphQLRootTests
         Assert.Null(connection["pageInfo"]!["endCursor"]);
         Assert.Equal((long)rest["total"]!, (long?)connection["totalCount"]);
 
-        foreach (var arguments in new[] { "offset: -1", "offset: 10001" })
+        foreach (var arguments in new[] { "offset: -1", "offset: 10001", "offset: 300000" })
         {
             var refused = await gql.RunAsync($$"""{ articles(site: "main", {{arguments}}) { nodes { id } } }""");
             Assert.Null(refused["data"]?["articles"]);
-            Assert.Equal(("usage", "badInput"), ((string?)refused["errors"]![0]!["extensions"]!["code"], (string?)refused["errors"]![0]!["extensions"]!["reason"]));
+            var error = refused["errors"]![0]!;
+            Assert.Equal(("usage", "badInput"), ((string?)error["extensions"]!["code"], (string?)error["extensions"]!["reason"]));
+            Assert.Contains("offset", (string?)error["message"], StringComparison.OrdinalIgnoreCase);
+            if (arguments != "offset: -1")
+            {
+                Assert.Contains("cursor", (string?)error["extensions"]!["hint"], StringComparison.OrdinalIgnoreCase);
+            }
         }
         var cursor = (string)(await gql.RunAsync("""{ articles(site: "main", first: 1) { pageInfo { endCursor } } }"""))["data"]!["articles"]!["pageInfo"]!["endCursor"]!;
         var together = await gql.RunAsync($$"""{ articles(site: "main", offset: 0, after: "{{cursor}}") { nodes { id } } }""");

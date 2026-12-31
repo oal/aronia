@@ -184,6 +184,7 @@ public sealed class BatchAndSearchTests
             ["past"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["sort"] = "-publishedAt", ["limit"] = 2, ["offset"] = 100, ["count"] = "exact" } },
             ["negative"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = -1 } },
             ["over"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = 10001 } },
+            ["huge"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = 300000 } },
             ["together"] = new JsonObject { ["entries"] = new JsonObject { ["site"] = "main", ["type"] = "landingPage", ["offset"] = 0, ["cursor"] = "x" } },
             ["tree"] = new JsonObject { ["tree"] = new JsonObject { ["site"] = "main", ["offset"] = 0 } },
         };
@@ -192,12 +193,15 @@ public sealed class BatchAndSearchTests
         Assert.Equal(Canonical(rest), Canonical(page["list"]!.AsObject()));
         var restPast = (await host.Query.GetJson("entries?site=main&type=landingPage&sort=-publishedAt&limit=2&offset=100&count=exact")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(Canonical(restPast), Canonical(page["past"]!.AsObject()));
-        foreach (var key in new[] { "negative", "over", "together", "tree" })
+        foreach (var key in new[] { "negative", "over", "huge", "together", "tree" })
         {
             Assert.Equal(("usage", "badInput"), ((string?)page[key]!["code"], (string?)page[key]!["reason"]));
         }
-        Assert.Equal("/offset", (string?)page["over"]!["errors"]![0]!["pointer"]);
-        Assert.Contains("cursor", (string?)page["over"]!["hint"], StringComparison.OrdinalIgnoreCase);
+        foreach (var key in new[] { "over", "huge" })
+        {
+            Assert.Equal("/offset", (string?)page[key]!["errors"]![0]!["pointer"]);
+            Assert.Contains("cursor", (string?)page[key]!["hint"], StringComparison.OrdinalIgnoreCase);
+        }
         Assert.Equal("/offset", (string?)page["together"]!["errors"]![0]!["pointer"]);
         Assert.Equal("/tree/tree/offset", (string?)page["tree"]!["errors"]![0]!["pointer"]);
     }

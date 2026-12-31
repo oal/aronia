@@ -12,7 +12,7 @@
   limit)`).
 - A listing has two shapes ([05](../../../docs/spec/05-storage.md#read-model-query-api)): merged from index ranges (published,
   named types, sorted by something an index gives, within `MaxRanges` and `MaxRangeTerms`), or one statement over every match. `DocumentQuery.RangeTypes` chooses; each provider's `QuerySql` has one of each
-  (`Merged`, `ReadRanges`). A change to how listings read is a change to both shapes on both providers: `ListingProperties` holds them to each other and to
+  (`Merged`, `ReadRanges`); SQLite reads one type, one locale, site-scoped, with an offset as one statement (`QuerySql.Merges`). A change to how listings read is a change to both shapes on both providers: `ListingProperties` holds them to each other and to
   an in-memory reference, `ListingRangeTests` and the SQLite `ListingTests` count blocks and steps.
 - Reads that don't need each other's answers go in one round trip: `IQueryStore.TogetherAsync` (one batch on one connection on Postgres, in order on
   SQLite), or `DocumentShaper.Alongside` for one that can go with the shaper's next read. Don't start tasks for them inside the engine: a read never

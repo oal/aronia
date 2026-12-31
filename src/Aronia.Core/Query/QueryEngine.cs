@@ -468,6 +468,15 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
     }
 
     /// <summary>
+    /// What a valid offset costs beside a listing's page; 0 when the offset or cursor would be refused, so the cost budget never preempts the
+    /// <c>badInput</c> problem the engine answers with.
+    /// </summary>
+    public int OffsetCost(int? offset, string? cursor) =>
+        offset is { } value && (value < 0 || value > options.MaxOffset) ? 0
+        : offset is not null && cursor is { Length: > 0 } ? 0
+        : QueryCost.Offset(offset);
+
+    /// <summary>
     /// Refuses a read that would cost more than <see cref="QueryOptions.CostBudget"/>. The site's own code
     /// (<see cref="Reading.SiteReader"/>) isn't a request, and what its templates include is its own to say.
     /// </summary>
@@ -2070,7 +2079,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             long Cost(int items, int weight = 0) => QueryCost.Of(schema, SelectParser.Parse(Text(args, "select")), types, items, weight);
             return kind switch
             {
-                "entries" => Cost(page, (Counted(args) ? QueryCost.Count : 0) + QueryCost.Offset(Int(args, "offset"))),
+                "entries" => Cost(page, (Counted(args) ? QueryCost.Count : 0) + OffsetCost(Int(args, "offset"), Text(args, "cursor"))),
                 "counts" => QueryCost.Count + page,
                 "search" => Cost(page, QueryCost.Search),
                 "tree" => Cost(page, QueryCost.Tree),

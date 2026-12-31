@@ -86,9 +86,9 @@ public sealed class LatencyBenchmark(ITestOutputHelper output)
             ("listing in nb: offset 1 000", () => "entries?site=main&locale=nb&type=landingPage&limit=20&offset=1000&select=heading", null),
             ("listing in nb: offset 10 000", () => "entries?site=main&locale=nb&type=landingPage&limit=20&offset=10000&select=heading", null),
             ("listing over all types: newest 20", () => "entries?site=main&limit=20", null),
-            ("listing over all types: offset 0", () => "entries?site=main&limit=20&offset=0&select=heading", null),
-            ("listing over all types: offset 1 000", () => "entries?site=main&limit=20&offset=1000&select=heading", null),
-            ("listing over all types: offset 10 000", () => "entries?site=main&limit=20&offset=10000&select=heading", null),
+            ("listing over several types: offset 0", () => "entries?site=main&type=landingPage,article&limit=20&offset=0&select=heading", null),
+            ("listing over several types: offset 1 000", () => "entries?site=main&type=landingPage,article&limit=20&offset=1000&select=heading", null),
+            ("listing over several types: offset 10 000", () => "entries?site=main&type=landingPage,article&limit=20&offset=10000&select=heading", null),
             // No index gives this order.
             ("listing: recently updated 20", () => "entries?site=main&type=landingPage&sort=-updatedAt&limit=20&select=heading", null),
             ("tree: root, depth 1", () => "sites/main/tree?depth=1&select=heading", null),

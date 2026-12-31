@@ -284,6 +284,7 @@ public sealed record DocumentQuery(
     /// many of those it does), a preview stack, named entries, a sort no index gives, more ranges than <see cref="MaxRanges"/>, a filter beyond
     /// <see cref="MaxRangeTerms"/>, or one locale with a filter over both scopes. That one statement names both scopes in one condition, so no
     /// index gives it in order and the planner reads a filter's index where a filter matches little; ranges in order would be read through for it.
+    /// On SQLite a non-null list still takes one statement for one type, one locale, site-scoped, with an offset (`QuerySql.Merges`).
     /// </summary>
     public IReadOnlyList<string>? RangeTypes
     {
