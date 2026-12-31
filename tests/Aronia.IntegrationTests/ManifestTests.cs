@@ -72,7 +72,7 @@ public sealed class ManifestTests
 
         // The typed StartingContent property writes the same manifest value as this JSON form.
         Assert.Equal(
-            JsonNode.Parse("""{ "body": { "$markdown": "## Overview\nStart with what the reader will learn.\n\n## Details\nThen the details that back it up." } }""")!.ToJsonString(),
+            JsonNode.Parse("""{ "body": { "$markdown": "## Overview\n\n## Details" } }""")!.ToJsonString(),
             Content(Example.Model.ExampleModel.ManifestJson, "article"));
 
         var expected = JsonNode.Parse("""

@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:a32fd11b18d16a77f11ad2f820f39cdb731e7504da10d388a0e163a4060a0d36",
+  "hash": "sha256:6c67b674b3ed75d435bcba4a3f7feaa6ad2bb50c39b24b187c5d6613526dcd3b",
   "sites": [
     {
       "id": "docs",
@@ -34,7 +34,7 @@
       "writeMode": true,
       "startingContent": {
         "body": {
-          "$markdown": "## Overview\nStart with what the reader will learn.\n\n## Details\nThen the details that back it up."
+          "$markdown": "## Overview\n\n## Details"
         }
       },
       "fields": [
