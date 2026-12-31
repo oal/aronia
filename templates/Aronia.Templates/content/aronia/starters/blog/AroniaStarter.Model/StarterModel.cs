@@ -11,7 +11,7 @@ public sealed partial class StarterModel : IContentModel;
 
 /// <summary>
 /// The site. Add locales here (<c>[Site("main", "en", "nb")]</c>) and the pages' routes follow. The search page is the
-/// site's own and has one address, in English: give it one per locale too, and link to that from the layout.
+/// site's own and sits under each locale's front page, at the word each language gives it (/search, /nb/sok).
 /// </summary>
 [Site("main", "en")]
 public sealed partial class MainSite : ISite;

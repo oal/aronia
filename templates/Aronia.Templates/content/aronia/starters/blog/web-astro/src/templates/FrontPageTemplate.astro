@@ -8,7 +8,7 @@ import TagCloud from "../components/TagCloud.astro";
 
 type Props = PageProps<"frontPage">;
 
-const { entry } = Astro.props;
+const { entry, page } = Astro.props;
 const { name, heading, intro } = entry.fields;
 const editable = editableFor(Astro.locals.aronia.preview);
 ---
@@ -17,4 +17,4 @@ const editable = editableFor(Astro.locals.aronia.preview);
   {intro !== null && <p {...editable(entry, "intro")}>{intro}</p>}
 </header>
 <PostPages />
-<TagCloud />
+<TagCloud locale={page.route.locale} />

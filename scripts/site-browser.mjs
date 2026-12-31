@@ -29,8 +29,9 @@ export const LAUNCH = { args: ['--disable-features=LocalNetworkAccessChecks'] };
  * @param options.pager A list with numbered pages (`"/"`): at 320px wide the page doesn't scroll sideways, and Next moves [aria-current=page] to page 2.
  * @param options.preview The preview pane: `{ cms, token, path, h1 }`, the CMS's origin, a preview token, and the draft's heading.
  * @param options.edit Hot reload: `{ file, from, to, selector }`, a change to a source file that must show in the open page.
+ * @param options.move A move between two languages in the same document: `{ from, to, h1, before, expect }`; after history.pushState and popstate, waits for the h1 and checks the shell values.
  */
-export async function checkSite(browser, { label, site, pages, strict = true, images = true, react = false, click, pager, preview, edit }) {
+export async function checkSite(browser, { label, site, pages, strict = true, images = true, react = false, click, pager, preview, edit, move }) {
   const open = async (viewport = { width: 1280, height: 900 }) => {
     const context = await browser.newContext({ viewport });
     const errors = [];
@@ -128,6 +129,49 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
     quiet(phone.errors, 'the pager at 320px');
     await phone.context.close();
     ok(`${label}: at 320px the pager doesn't scroll sideways, and Next moves to page 2`);
+  }
+
+  if (move) {
+    const shell = () => page.evaluate(() => ({
+      lang: document.documentElement.lang,
+      brand: document.querySelector('header .brand')?.getAttribute('href') ?? null,
+      search: [...document.querySelectorAll('header nav a')].at(-1)?.getAttribute('href') ?? null,
+      feed: document.querySelector('footer a')?.getAttribute('href') ?? null,
+      headFeed: document.querySelector('link[type="application/rss+xml"]')?.getAttribute('href') ?? null,
+    }));
+    await page.goto(site + move.from, { waitUntil: 'networkidle' });
+    const before = await shell();
+    expect(JSON.stringify(before) === JSON.stringify(move.before), `${label}: before the move the shell is ${JSON.stringify(before)}`);
+    // The brand's link at the moment the new page shows: the shell must change with the page, not after it.
+    await page.evaluate(({ to, h1 }) => {
+      const seen = new MutationObserver(() => {
+        if (document.querySelector('h1')?.textContent !== h1) return;
+        seen.disconnect();
+        window.brandAtMove = document.querySelector('header .brand')?.getAttribute('href') ?? null;
+      });
+      seen.observe(document, { childList: true, subtree: true, characterData: true });
+      history.pushState({}, '', to);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, move);
+    await page.waitForFunction(
+      (expected) => {
+        if ((document.querySelector('h1')?.textContent ?? '') !== expected.h1) return false;
+        const state = {
+          lang: document.documentElement.lang,
+          brand: document.querySelector('header .brand')?.getAttribute('href') ?? null,
+          search: [...document.querySelectorAll('header nav a')].at(-1)?.getAttribute('href') ?? null,
+          feed: document.querySelector('footer a')?.getAttribute('href') ?? null,
+          headFeed: document.querySelector('link[type="application/rss+xml"]')?.getAttribute('href') ?? null,
+        };
+        return Object.entries(expected.expect).every(([key, value]) => state[key] === value);
+      },
+      { h1: move.h1, expect: move.expect },
+      { timeout: 15_000 },
+    );
+    const brandAtMove = await page.evaluate(() => window.brandAtMove);
+    expect(brandAtMove === move.expect.brand, `${label}: when the page changed language the shell still linked to ${brandAtMove}`);
+    quiet(errors, 'moving between languages');
+    ok(`${label}: a client move to another language updates the page and the shell`);
   }
 
   if (edit) {

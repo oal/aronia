@@ -2,6 +2,10 @@
 @inherits PageTemplate<Post>
 @attribute [Include(nameof(Post.Author))]
 
+@{
+    var words = Words.Of(Request.Locale);
+}
+
 <PageHead Description="@Entry.Summary" Image="@ShareImageOf(Entry.Hero, "photo")">
     <meta property="og:type" content="article" />
     <meta property="og:title" content="@Entry.Heading" />
@@ -15,7 +19,7 @@
             {
                 <text> · @Entry.Author.Title</text>
             }
-            · @Minutes min read
+            · @words.Minutes(Minutes)
         </p>
         <h1 @attributes="Edit(p => p.Heading)">@Entry.Heading@Hint(p => p.Heading)</h1>
         <p @attributes="Edit(p => p.Summary)">@Entry.Summary@Hint(p => p.Summary)</p>
@@ -26,7 +30,7 @@
             <Picture Source="Entry.Hero" Preset="photo" Sizes="(min-width: 60rem) 57.5rem, 100vw" Priority />
             @if (_credit is not null)
             {
-                <figcaption>Photo: @_credit</figcaption>
+                <figcaption>@words.PhotoCredit(_credit)</figcaption>
             }
         </figure>
     }
@@ -36,7 +40,7 @@
         @if (Entry.Tags.Count > 0)
         {
             <p class="row tags">
-                Tagged
+                @words.Tagged
                 @foreach (var tag in Entry.Tags)
                 {
                     <a href="@UrlOf(tag)">@tag.Title</a>
@@ -52,7 +56,7 @@
 @if (_next.Count > 0)
 {
     <section>
-        <h2 class="wrap next-title">Read next</h2>
+        <h2 class="wrap next-title">@words.ReadNext</h2>
         <PostList Posts="_next" />
     </section>
 }

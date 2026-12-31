@@ -3,7 +3,9 @@
 import { readShell, type AroniaHead } from "@aronia-cms/astro";
 import AroniaPreview from "@aronia-cms/astro/AroniaPreview.astro";
 import { isAroniaError, isProblem, unwrap } from "@aronia-cms/client";
+import { requestLocale } from "../blog";
 import { shell } from "../shell";
+import { endpointUrl, wordsOf } from "../words";
 import Document from "./Document.astro";
 
 interface Props {
@@ -14,7 +16,7 @@ interface Props {
 
 const { head, page } = Astro.props;
 const { preview } = Astro.locals.aronia;
-// No front page (or no site yet) gives "Blog"; any other failure fails the page.
+// No front page (or no site yet) gives the fallback name from words.ts; any other failure fails the page.
 const items = await readShell(Astro, shell).then(
   ({ front }) => {
     if (!isProblem(front)) return front.items;
@@ -27,22 +29,25 @@ const items = await readShell(Astro, shell).then(
   },
 );
 const [home, ...pages] = items;
-const name = home?.sys.title ?? "Blog";
+const words = wordsOf(await requestLocale(Astro, Astro.locals.aronia?.page));
+const name = home?.sys.title ?? words.blog;
+const searchUrl = endpointUrl(home?.sys.url, words.searchPath) ?? "/" + words.searchPath;
+const feedUrl = endpointUrl(home?.sys.url, "feed.xml") ?? "/feed.xml";
 ---
-<Document head={head}>
+<Document head={head} feedUrl={feedUrl}>
   <slot name="head" slot="head" />
   <header class="wrap row site-header">
-    <a class="brand" href="/">{name}</a>
-    <nav class="row" aria-label="Main">
+    <a class="brand" href={home?.sys.url ?? "/"}>{name}</a>
+    <nav class="row" aria-label={words.main}>
       {pages.map((item) => <a href={item.sys.url} aria-current={item.id === page ? "page" : undefined}>{item.sys.title}</a>)}
-      <a href="/search">Search</a>
+      <a href={searchUrl}>{words.search}</a>
     </nav>
   </header>
   <main>
     <slot />
   </main>
   <footer class="site-footer">
-    <p class="wrap row muted"><span>{name} is made with Aronia.</span> <a href="/feed.xml">Feed</a></p>
+    <p class="wrap row muted"><span>{words.madeWith(name)}</span> <a href={feedUrl}>{words.feed}</a></p>
   </footer>
   {/* In preview: the badge, the editing overlay, and a reload when a draft changes. Visitors don't get its script. */}
   {preview && <AroniaPreview session={preview} />}

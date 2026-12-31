@@ -1,15 +1,30 @@
 ---
 // The tags in use: the bigger the word, the more posts it has. One query counts them all.
-const { items } = await Astro.locals.aronia.client.counts("post", "tags");
+import { requestLocale } from "../blog";
+import { wordsOf, type Locale } from "../words";
+
+interface Props {
+  locale?: Locale;
+  /** Count only posts in this locale, as the search page does. */
+  onlyLocale?: boolean;
+}
+
+const locale = Astro.props.locale ?? (await requestLocale(Astro, Astro.locals.aronia?.page));
+const words = wordsOf(locale);
+const { items } = await Astro.locals.aronia.client.counts(
+  "post",
+  "tags",
+  Astro.props.onlyLocale ? { locale, where: { locale } } : { locale },
+);
 // The 50 most used, in alphabetical order.
 const tags = items.sort((a, b) => (a.value.sys.title ?? "").localeCompare(b.value.sys.title ?? ""));
 ---
 {tags.length > 0 && (
   <section class="wrap tag-cloud">
-    <h2>Tags</h2>
+    <h2>{words.tags}</h2>
     <ul class="row cloud">
       {tags.map(({ value: tag, count }) => (
-        <li><a class={`s${Math.min(count, 4)}`} href={tag.sys.url} title={count === 1 ? "1 post" : `${count} posts`}>{tag.sys.title}</a></li>
+        <li><a class={`s${Math.min(count, 4)}`} href={tag.sys.url} title={words.tagCount(count)}>{tag.sys.title}</a></li>
       ))}
     </ul>
   </section>
