@@ -1,9 +1,10 @@
 // The stored document in and out of the editor (docs/spec/13-admin.md#rich-text). The editor's schema is the format
 // (schema.ts), so this is no converter: on the way in, a node with attributes remembers which ones it had
-// (`storedAttrs`) and the empty document becomes one empty paragraph (an editor needs a text block); on the way out,
-// an attribute the stored node didn't have is left out while it holds its default, and an editor holding only an empty
-// paragraph is the empty document. ProseMirror itself puts a text node's marks in the schema's order and joins
-// neighbouring text nodes with the same marks; the round-trip test over tests/fixtures/richtext names both.
+// (`storedAttrs`), the empty document becomes one empty paragraph (an editor needs a text block), and a heading without
+// a paragraph after it gets an empty paragraph to write in; on the way out, an attribute the stored node didn't have is
+// left out while it holds its default, and empty paragraphs (the editor's writing space) are never stored: a document
+// with no other content is the empty document. ProseMirror itself puts a text node's marks in the schema's order and
+// joins neighbouring text nodes with the same marks; the round-trip test over tests/fixtures/richtext names both.
 //
 // `reduce` keeps what a field allows (a stored document older than the field's restriction, pasted Markdown); pasted
 // HTML is reduced by the schema itself. Nothing here decides a rule: the core checks every write.
@@ -36,10 +37,27 @@ function intoEditor(node: JsonValue): JsonValue {
   return out;
 }
 
+/**
+ * Empty paragraphs after a heading when what follows isn't a paragraph (another heading, a list, a quote, a code block,
+ * a rule, a table, a component, or the end), so a heading always has a paragraph to type under it; never stored.
+ */
+function withWritingSlots(content: JsonValue[]): JsonValue[] {
+  const out: JsonValue[] = [];
+  for (let index = 0; index < content.length; index++) {
+    const node = content[index];
+    if (node === undefined) continue;
+    out.push(node);
+    if (!isObject(node) || node["type"] !== "heading") continue;
+    const next = content[index + 1];
+    if (!isObject(next) || next["type"] !== "paragraph") out.push({ type: "paragraph" });
+  }
+  return out;
+}
+
 /** The stored document as the editor's content (JSON the schema reads). */
 export function toEditorJson(doc: JsonValue | undefined): JsonObject {
   const content = isObject(doc) ? nodesOf(doc["content"]) : [];
-  return { type: "doc", content: content.length > 0 ? content.map(intoEditor) : [{ type: "paragraph" }] };
+  return { type: "doc", content: content.length > 0 ? withWritingSlots(content.map(intoEditor)) : [{ type: "paragraph" }] };
 }
 
 /** The stored document, loaded into the schema (throws when it holds a node the schema doesn't have: reduce first). */
@@ -114,10 +132,12 @@ function nodeJson(node: PMNode): JsonObject {
 
 /** The editor's document as the stored format (`{ type: "doc", attrs: { schemaVersion: 1 }, content }`). */
 export function fromEditorNode(doc: PMNode): JsonObject {
-  const only = doc.childCount === 1 ? doc.firstChild : null;
-  if (only && only.type.name === "paragraph" && only.childCount === 0) return emptyDoc();
   const content: JsonValue[] = [];
-  doc.forEach((child) => content.push(nodeOut(child)));
+  doc.forEach((child) => {
+    // Empty paragraphs are the editor's writing space (under headings), not the stored document's.
+    if (child.type.name !== "paragraph" || child.childCount > 0) content.push(nodeOut(child));
+  });
+  if (content.length === 0) return emptyDoc();
   return { type: "doc", attrs: { schemaVersion: 1 }, content };
 }
 

@@ -2,12 +2,16 @@
 // order and groups, through the form's own rows. The layout model; the document on the stage in Edit, with the page in
 // Browse and the form while translating; Enter and ArrowUp between places; chips and their popover (Go to field opens
 // one); a component list's last line; and the `/` menu going elsewhere and Escape coming back.
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import type { Editor } from "@tiptap/core";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { accessOf, axeViolations, fakeHost, openDrawer, renderAt, type Call, type Json } from "./harness.js";
 import { REVEAL_EVENT } from "../src/editor/lists.js";
+import { focusInto } from "../src/editor/write/focus.js";
 import type { JsonValue } from "@aronia-cms/client";
 import type { JsonObject } from "../src/model/diff.js";
 import { readForm } from "../src/model/form.js";
@@ -185,6 +189,20 @@ const body = (): { dom: HTMLElement; editor: Editor } => {
   const dom = document.querySelector<HTMLElement & { editor?: Editor }>('.rt[data-path="body"] .ProseMirror')!;
   return { dom, editor: dom.editor! };
 };
+
+const headingNode = (level: number, text: string): Json => ({ type: "heading", attrs: { level }, content: [{ type: "text", text }] });
+const paragraphNode = (text: string): Json => ({ type: "paragraph", content: [{ type: "text", text }] });
+
+/** Opens the article with the starting body, then reaches the text by Enter from the summary. */
+async function enterBody(startingBody: Json) {
+  const fake = host({ fields: { heading: "Planting garlic", summary: "Cloves in by October.", body: startingBody } });
+  await open(fake);
+  const summary = screen.getByRole("textbox", { name: "Summary" });
+  summary.focus();
+  fireEvent.keyDown(summary, { key: "Enter" });
+  await waitFor(() => expect(document.activeElement?.closest('[data-path="body"]')).toBeTruthy());
+  return { fake, ...body() };
+}
 
 describe("text that isn't a value yet", () => {
   const withNumber = { ...(manifest as { [key: string]: Json }), types: (manifest as { types: { key: string; fields: Json[] }[] }).types.map((t) => (t.key === "article" ? { ...t, fields: [...t.fields, { key: "minutes", kind: "number", label: "Minutes", nullable: true }] } : t)) } as unknown as Json;
@@ -369,6 +387,93 @@ describe("write mode", () => {
     fireEvent.click(screen.getByTestId("editor-mode-browse"));
     await waitFor(() => expect(stageOf()).toBe("page"));
     expect(screen.getByTestId("preview-frame")).toBe(frame);
+  });
+
+  it("puts the caret in the paragraph under a leading heading when Enter reaches the text, and stores what is typed as a paragraph", async () => {
+    const startingBody = doc(
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Overview" }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Details" }] },
+    );
+    const fake = host({ fields: { heading: "Planting garlic", summary: "Cloves in by October.", body: startingBody } });
+    await open(fake);
+    const { editor, dom } = body();
+    // The editor has a paragraph to write in under each heading; none of them is stored yet.
+    expect([...Array(editor.state.doc.childCount)].map((_, index) => editor.state.doc.child(index).type.name)).toEqual(["heading", "paragraph", "heading", "paragraph"]);
+    const summary = screen.getByRole("textbox", { name: "Summary" });
+    summary.focus();
+    fireEvent.keyDown(summary, { key: "Enter" });
+    await waitFor(() => expect(document.activeElement?.closest('[data-path="body"]')).toBeTruthy());
+    const { $from } = editor.state.selection;
+    expect($from.parent.type.name).toBe("paragraph");
+    expect($from.parent.textContent).toBe("");
+    expect(editor.state.doc.child(0).textContent).toBe("Overview");
+    // The hint in the empty paragraph is the field's placeholder, not text.
+    expect(dom.querySelector(".is-empty")?.getAttribute("data-placeholder")).toBe("Start writing");
+    // What is typed goes into the paragraph under Overview, not into the heading's text.
+    act(() => editor.commands.insertContent("Garlic wants a cold spell to split into cloves."));
+    expect([...Array(editor.state.doc.childCount)].map((_, index) => [editor.state.doc.child(index).type.name, editor.state.doc.child(index).textContent])).toEqual([
+      ["heading", "Overview"],
+      ["paragraph", "Garlic wants a cold spell to split into cloves."],
+      ["heading", "Details"],
+      ["paragraph", ""],
+    ]);
+    fireEvent.blur(dom);
+    await waitFor(() => expect(patches(fake)).toHaveLength(1));
+    const stored = (patches(fake)[0]!.body as { set: { body: { content: Json[] } } }).set.body.content;
+    expect(stored.map((node) => (node as { type: string }).type)).toEqual(["heading", "paragraph", "heading"]);
+    expect(stored[1]).toEqual({ type: "paragraph", content: [{ type: "text", text: "Garlic wants a cold spell to split into cloves." }] });
+  });
+
+  it("focuses an existing paragraph right after a heading without adding a slot", async () => {
+    const { editor } = await enterBody(doc(headingNode(2, "Overview"), paragraphNode("The first sentence.")));
+    expect(editor.state.doc.childCount).toBe(2);
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor.state.selection.$from.parent.textContent).toBe("The first sentence.");
+    expect(editor.state.selection.$from.parentOffset).toBe(0);
+  });
+
+  it("puts a slot between headings and focuses the existing paragraph after them", async () => {
+    const { editor } = await enterBody(doc(headingNode(2, "Overview"), headingNode(2, "Details"), paragraphNode("The details.")));
+    expect([...Array(editor.state.doc.childCount)].map((_, index) => editor.state.doc.child(index).type.name)).toEqual(["heading", "paragraph", "heading", "paragraph"]);
+    expect(editor.state.doc.child(1).textContent).toBe("");
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor.state.selection.$from.parent.textContent).toBe("The details.");
+    expect(editor.state.selection.$from.parentOffset).toBe(0);
+  });
+
+  it.each([
+    ["blockquote", { type: "blockquote", content: [paragraphNode("Quoted.")] }],
+    ["bulletList", { type: "bulletList", content: [{ type: "listItem", content: [paragraphNode("One.")] }] }],
+    ["codeBlock", { type: "codeBlock", content: [{ type: "text", text: "const a = 1;" }] }],
+    ["horizontalRule", { type: "horizontalRule" }],
+  ] as [string, Json][])("puts a writing slot under a heading followed by %s and focuses it", async (_name, block) => {
+    const { editor } = await enterBody(doc(headingNode(2, "Overview"), block));
+    expect([...Array(editor.state.doc.childCount)].map((_, index) => editor.state.doc.child(index).type.name)).toEqual(["heading", "paragraph", editor.state.doc.child(2).type.name]);
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor.state.selection.$from.parent.textContent).toBe("");
+    expect(editor.state.selection.$from.parentOffset).toBe(0);
+  });
+
+  it.each([1, 3])("puts the caret in the slot under a level %i heading", async (level) => {
+    const { editor } = await enterBody(doc(headingNode(level, "Overview"), headingNode(level, "Details")));
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor.state.selection.$from.parent.textContent).toBe("");
+    expect(editor.state.selection.$from.parentOffset).toBe(0);
+  });
+
+  it("leaves the caret at the start of text without headings", async () => {
+    const { editor } = await enterBody(doc(paragraphNode("One."), paragraphNode("Two.")));
+    expect(editor.state.selection.$from.parent.type.name).toBe("paragraph");
+    expect(editor.state.selection.$from.parent.textContent).toBe("One.");
+    expect(editor.state.selection.$from.parentOffset).toBe(0);
+  });
+
+  it("leaves the caret at the end when asked there", async () => {
+    const { editor } = await enterBody(doc(headingNode(2, "Overview"), paragraphNode("The last words.")));
+    const row = document.querySelector('[data-path="body"]')!;
+    act(() => expect(focusInto(row, "end")).toBe(true));
+    expect(editor.state.selection.$from.parent.textContent).toBe("The last words.");
+    expect(editor.state.selection.$from.parentOffset).toBe("The last words.".length);
   });
 
   it("goes on with Enter from the title and the subtitle, and back with ArrowUp at a place's start", async () => {
@@ -701,6 +806,14 @@ describe("write mode", () => {
     expect(screen.getByRole("group", { name: "Om denne (artikkel)" })).toBeTruthy();
     expect(screen.getByRole("radiogroup", { name: "Sidemodus" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("the sample article's starting content", () => {
+  it("is its headings only, with no hint text that could be published", () => {
+    const root = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+    const manifest = JSON.parse(readFileSync(join(root, "samples/Example.Model/aronia.schema.json"), "utf8")) as { types: { key: string; startingContent?: unknown }[] };
+    expect(manifest.types.find((type) => type.key === "article")?.startingContent).toEqual({ body: { $markdown: "## Overview\n\n## Details" } });
   });
 });
 
