@@ -9779,6 +9779,176 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await c.context.close();
   ok("an input added in English came to the Norwegian form with the English label as a hint, and both were published");
 
+  // ---- Creating a form from a page in two languages, writing its texts and publishing both ----
+  const treeRoot = (await asDev("GET", "sites/main/tree?limit=1")).items[0]?.id;
+  if (!treeRoot) fail("the main site has no front page to put a page under");
+  const homeNow = await asDev("GET", `entries/${treeRoot}`);
+  if (!(homeNow.sys?.locales ?? []).includes("nb")) {
+    await asDev("POST", `entries/${treeRoot}/locales`, { locale: "nb", target: "shared", fields: { slug: "hjem", heading: "Velkommen" } });
+    await asDev("POST", `entries/${treeRoot}/publish`, { locales: ["nb"] });
+  }
+  const fromPage = (
+    await asDev("POST", "entries", {
+      type: "landingPage",
+      site,
+      parent: treeRoot,
+      locale: "en",
+      target: "shared",
+      fields: { slug: "from-a-page", heading: "Write to us" },
+    })
+  ).entry.id;
+  await asDev("POST", `entries/${fromPage}/locales`, {
+    locale: "nb",
+    target: "shared",
+    fields: { slug: "skriv-til-oss", heading: "Skriv til oss" },
+  });
+  const fromPageEditor = await openAsOla({ device: "desktop" });
+  await fromPageEditor.page.goto(`${host}/admin/entries/${fromPage}?locale=en&mode=edit`);
+  const formField = fromPageEditor.page.locator('[data-path="form"]');
+  await formField.waitFor({ timeout: 15_000 });
+  await formField.getByRole("button", { name: /Choose/ }).click();
+  const fromPagePicker = fromPageEditor.page.getByTestId("entry-picker");
+  await fromPagePicker.getByRole("button", { name: "Create new…" }).click();
+  const fromPageStep = fromPagePicker.getByTestId("create-step");
+  const namedLanguages = (await fromPageStep.getByTestId("create-languages").textContent()) ?? "";
+  if (!namedLanguages.includes("English") || !namedLanguages.includes("Norwegian Bokmål")) {
+    fail(`the create dialog doesn't name the new form's languages: ${namedLanguages}`);
+  }
+  await fromPageStep.getByRole("textbox", { name: "Title" }).fill("Contact us");
+  await check(fromPageEditor.page, fromPageEditor.errors, "creating a form from a page (en, light, desktop)", { strict: true });
+  await shoot(fromPageEditor.page, "form-from-page-create-en-light-desktop");
+  await fromPageStep.getByRole("button", { name: "Create" }).click();
+  const fromPageForm = fromPagePicker.getByTestId("create-form");
+  await fromPageForm.locator('[data-path="title"] input').waitFor({ timeout: 15_000 });
+  await fromPageForm.locator('[data-path="submitText"] input').fill("Send");
+  await fromPageForm.locator('[data-path="successMessage"] input').fill("Thank you. We will reply soon.");
+  await fromPageForm.getByRole("button", { name: "Add a component" }).click();
+  await fromPageEditor.page.getByRole("menuitem", { name: "Short text" }).click();
+  const fromPageInput = fromPageForm.locator('[data-path="inputs"] .item-card').last();
+  await fromPageInput.locator('[data-path$=".label"] input').waitFor({ timeout: 10_000 });
+  await fromPageInput.locator('[data-path$=".label"] input').fill("Your question");
+  await fromPageInput.locator('[data-path$=".label"] input').press("Tab");
+  await fromPageForm.getByRole("button", { name: "Done" }).click();
+  await fromPagePicker.waitFor({ state: "detached", timeout: 15_000 });
+  let fromPageFormId = null;
+  await until("the page didn't save its new form", async () => {
+    const read = await asDev("GET", `entries/${fromPage}?locale=en`);
+    fromPageFormId = read.fields?.form?.id ?? null;
+    return typeof fromPageFormId === "string";
+  });
+  await until("the form doesn't have both languages with the same question and an empty Norwegian text", async () => {
+    const [en, nb] = await Promise.all([asDev("GET", `entries/${fromPageFormId}?locale=en`), asDev("GET", `entries/${fromPageFormId}?locale=nb`)]);
+    const enInput = en.fields?.inputs?.[0];
+    const nbInput = nb.fields?.inputs?.[0];
+    return en.sys?.locales?.includes("nb") && enInput?.fields?.label === "Your question" && nbInput?.key === enInput.key && !nbInput?.fields?.label;
+  });
+  ok("creating a form from a two-language page gave it English and Norwegian, with the same question and an empty Norwegian text");
+
+  await fromPageEditor.page.goto(`${host}/admin/entries/${fromPageFormId}?locale=nb&mode=edit`);
+  const nbTitle = fromPageEditor.page.locator('[data-path="title"] input');
+  await nbTitle.waitFor({ timeout: 15_000 });
+  await nbTitle.fill("Kontakt oss");
+  await fromPageEditor.page.locator('[data-path="submitText"] input').fill("Send inn");
+  await fromPageEditor.page.locator('[data-path="successMessage"] input').fill("Takk. Vi svarer snart.");
+  const nbQuestion = fromPageEditor.page.locator('[data-path="inputs"] .item-card').first().locator('[data-path$=".label"] input');
+  await nbQuestion.waitFor({ timeout: 10_000 });
+  await nbQuestion.fill("Spørsmålet ditt");
+  await nbQuestion.press("Tab");
+  await until("the Norwegian texts weren't saved or changed the English ones", async () => {
+    const [en, nb] = await Promise.all([asDev("GET", `entries/${fromPageFormId}?locale=en`), asDev("GET", `entries/${fromPageFormId}?locale=nb`)]);
+    return (
+      nb.fields?.title === "Kontakt oss" &&
+      nb.fields?.submitText === "Send inn" &&
+      nb.fields?.successMessage === "Takk. Vi svarer snart." &&
+      nb.fields?.inputs?.[0]?.fields?.label === "Spørsmålet ditt" &&
+      en.fields?.inputs?.[0]?.fields?.label === "Your question"
+    );
+  });
+  await check(fromPageEditor.page, fromPageEditor.errors, "the form created from a page, in Norwegian (en, light, desktop)", { strict: true });
+  await shoot(fromPageEditor.page, "form-from-page-norwegian-en-light-desktop");
+  await asDev("POST", `entries/${fromPageFormId}/publish`, { locales: ["en", "nb"] });
+  await asDev("PATCH", `entries/${fromPage}`, { locale: "nb", target: "shared", set: { form: fromPageFormId } });
+  await asDev("POST", `entries/${fromPage}/publish`, {});
+  for (const locale of ["en", "nb"]) {
+    const live = await (await fetch(`${host}/api/query/v1/entries/${fromPage}?site=main&locale=${locale}`)).json();
+    if (live.fields?.form?.id !== fromPageFormId) fail(`the published page in ${locale} doesn't show the new form: ${JSON.stringify(live)}`);
+  }
+  await fromPageEditor.context.close();
+  ok("the form created from a page was written in both languages and published, and the page is live in both with it");
+
+  // ---- A publish refused for a missing language: add it from the refusal, keep the dialog open, and publish again ----
+  const addMissingLanguage = async ({ lang, title, slug }) => {
+    const missingForm = (
+      await asDev("POST", "entries", {
+        type: "form",
+        site,
+        locale: "en",
+        target: "shared",
+        fields: {
+          title,
+          submitText: "Send",
+          successMessage: "Thank you.",
+          inputs: [{ key: "name", type: "formShortTextInput", fields: { label: "Your name", name: "name" } }],
+        },
+      })
+    ).entry.id;
+    await asDev("POST", `entries/${missingForm}/publish`, { locales: ["en"] });
+    const blockedPage = (
+      await asDev("POST", "entries", {
+        type: "landingPage",
+        site,
+        parent: treeRoot,
+        locale: "en",
+        target: "shared",
+        fields: { slug, heading: `Ask a question (${lang})`, form: missingForm },
+      })
+    ).entry.id;
+    await asDev("POST", `entries/${blockedPage}/locales`, {
+      locale: "nb",
+      target: "shared",
+      fields: { slug: `${slug}-nb`, heading: "Still et spørsmål", form: missingForm },
+    });
+    const opened = await openAsOla({ device: "desktop", lang });
+    await opened.page.goto(`${host}/admin/entries/${blockedPage}?locale=en&mode=edit`);
+    await opened.page.getByTestId("editor-publish").click({ timeout: 20_000 });
+    const dialog = opened.page.getByTestId("publish-entry");
+    const addLanguage = dialog.getByTestId(`add-language-${missingForm}-nb`);
+    await addLanguage.waitFor({ timeout: 15_000 }).catch(async () => fail(`the refusal has no button to add Norwegian: ${await dialog.innerText().catch(() => "")}`));
+    await check(opened.page, opened.errors, `a publish refused for a missing form language (${lang}, light, desktop)`, { strict: true });
+    if (lang === "en") await shoot(opened.page, "form-missing-language-refusal-en-light-desktop");
+    await addLanguage.click();
+    const addedNotice = dialog.getByTestId(`language-added-${missingForm}-nb`);
+    await addedNotice.waitFor({ timeout: 15_000 });
+    // The dialog rechecks itself: the missing-language refusal goes, the added notice stays, and publish is available without closing it.
+    await until("the refusal is still shown after adding the form's language", async () => (await dialog.locator('[data-code="targetLanguageMissing"]').count()) === 0);
+    await dialog.getByTestId("publish-confirm").and(opened.page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the page still can't be published after adding the form's language: ${await dialog.innerText().catch(() => "")}`));
+    const openInLanguage = addedNotice.getByRole("button");
+    await openInLanguage.waitFor({ timeout: 10_000 });
+    if (!((await openInLanguage.textContent()) ?? "").includes(title)) fail(`the offer to open the form doesn't name it: ${await openInLanguage.textContent()}`);
+    await check(opened.page, opened.errors, `the publish dialog right after adding the form's language (${lang}, light, desktop)`, { strict: true });
+    await shoot(opened.page, `form-missing-language-added-${lang}-light-desktop`);
+    return { opened, dialog, missingForm, blockedPage, openInLanguage };
+  };
+
+  const enMissing = await addMissingLanguage({ lang: "en", title: "Question form", slug: "ask-a-question" });
+  await enMissing.dialog.getByTestId("publish-confirm").click();
+  await enMissing.opened.page.getByTestId("toast").waitFor({ timeout: 15_000 });
+  await until("the page with the form isn't live in both languages", async () => {
+    for (const locale of ["en", "nb"]) {
+      const response = await fetch(`${host}/api/query/v1/entries/${enMissing.blockedPage}?site=main&locale=${locale}`);
+      if (!response.ok) return false;
+      const live = await response.json();
+      if (!live.fields?.heading) return false;
+    }
+    return true;
+  });
+  await enMissing.opened.context.close();
+  ok("a refused publish offered Add Norwegian to the form, rechecked without closing the dialog, kept the added notice, and let the page publish");
+
+  const nbMissing = await addMissingLanguage({ lang: "nb", title: "Spørsmålsskjema", slug: "still-et-sporsmal-ny" });
+  await nbMissing.opened.context.close();
+  ok("the same refusal and the notice after adding the language are shown in Norwegian");
+
   ok(`Forms works on a desktop and a phone; ${written.length} screenshots in ${out}`);
   return written;
 }

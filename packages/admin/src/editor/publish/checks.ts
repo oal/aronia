@@ -553,6 +553,8 @@ export interface Checks {
   checking: boolean;
   /** Asks about what is ticked: one question at a time, and the newest set once an answer is here. */
   ask: (question: Question) => void;
+  /** The same, with everything read anew: something it was judged by was written. */
+  askAnew: (question: Question) => void;
   /** Reads everything anew, and answers with what the entries are now. */
   again: (question: Question) => Promise<Answer>;
   unsaved: () => void;
@@ -598,6 +600,13 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
     },
     [pump],
   );
+  const askAnew = useCallback(
+    (question: Question) => {
+      asker.current = null;
+      ask(question);
+    },
+    [ask],
+  );
   // Who the person is came after the first answer: asked again, since what goes along depends on it.
   const me = access?.actor.id ?? null;
   useEffect(() => {
@@ -620,5 +629,5 @@ export function useChecks(api: AuthoringClient, access: Access | undefined, befo
     setState({ answer: null, checking: false });
   }, []);
   useEffect(() => clear, [clear]);
-  return { ...state, ask, again, unsaved, clear };
+  return { ...state, ask, askAnew, again, unsaved, clear };
 }
