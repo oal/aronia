@@ -35,7 +35,7 @@ public sealed class NoteHandler(NoteProbe probe) : IEventHandler
     }
 }
 
-/// <summary>The parts of the storage contract SQLite has no counterpart for (docs/plans/sqlite.md).</summary>
+/// <summary>The parts of the storage contract SQLite has no counterpart for (docs/spec/02-architecture.md#sqlite-storage).</summary>
 public sealed class TransactionTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

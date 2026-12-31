@@ -3,8 +3,8 @@
 These notes cover `Aronia.Postgres` and `Aronia.Sqlite`.
 
 - **There are two storage providers** behind `IStorage` ([ADR 0036](../../docs/adr/0036-sqlite-as-a-second-storage-provider.md)): `Aronia.Postgres`, the
-  reference, and `Aronia.Sqlite`, for small sites in one process (how to run one: [02](../../docs/spec/02-architecture.md#sqlite-storage); its design:
-  [docs/plans/sqlite.md](../../docs/plans/sqlite.md)). **A storage change isn't done until both have it and the suites pass on both** (on Postgres and SQLite, in the batch's full gate; a branch runs its own tests on both).
+  reference, and `Aronia.Sqlite`, for small sites in one process (how to run one: [02](../../docs/spec/02-architecture.md#sqlite-storage); what differs in
+  its code: [Aronia.Sqlite](../Aronia.Sqlite/AGENTS.md)). **A storage change isn't done until both have it and the suites pass on both** (on Postgres and SQLite, in the batch's full gate; a branch runs its own tests on both).
   - `ARONIA_TEST_STORAGE=sqlite dotnet test tests/Aronia.IntegrationTests` (and `PropertyTests`, `Razor.Tests`, `Cli.IntegrationTests`) runs a suite on
     SQLite, with no container. `tests/Aronia.Sqlite.Tests` always does; it has its own entry point (`Program.cs`), since some tests start
     the test program as a second process.
