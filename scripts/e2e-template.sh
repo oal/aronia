@@ -692,7 +692,7 @@ pass_razor() {
   step "The Razor starter's dotnet publish output in Production"
   build_retry "$project" "$WORK/publish-razor.log" env PATH="$nodeless" dotnet publish Acme.Web.Cms -c Release -o "$WORK/razor-publish" -nologo \
     || { tail -40 "$WORK/publish-razor.log" >&2; fail "dotnet publish failed (Razor project)"; }
-  [[ -z "$(find "$WORK/razor-publish" -ipath '*/data/*' -print -quit)" ]] || fail "the Razor publish output has files from data/"
+  [[ -z "$(cd "$WORK/razor-publish" && find . -ipath '*/data/*' -print -quit)" ]] || fail "the Razor publish output has files from data/"
   local -a database=("ConnectionStrings__aronia=Host=127.0.0.1;Port=$((DASHBOARD_PORT + 10254));Username=postgres;Password=postgres;Database=aronia" "Blobs__Root=$WORK/razor-blobs")
   if [[ "$STORAGE" == sqlite ]]; then
     only_a_file "$project/Acme.Web.Cms"
