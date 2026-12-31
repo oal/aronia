@@ -405,7 +405,7 @@ internal static class MatchedWrites
     /// </summary>
     internal static async ValueTask<EnteringStep> EnterAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<ChangeRow> changes, IReadOnlyList<string> requested, bool bringCompanions, bool allowStayOut,
-        bool includeLiveTargets, long? revision, string? writerLocale, CancellationToken ct)
+        bool includeLiveTargets, long? revision, string? writerLocale, CancellationToken ct, IReadOnlyCollection<string>? leaseFields = null)
     {
         if (target.Changeset is not { } changeset)
         {
@@ -446,7 +446,7 @@ internal static class MatchedWrites
             (writerPart.Published is not null ||
              (companions.Count == 0 && writerPart is { LastPublished: not null, SharedDraft.ChangedFields.Count: 0 }));
 
-        await RequireEnteringAsync(ctx, loaded, changeset.Id, entering, sharedLayer: false, ct, leases: !mayStayOut).ConfigureAwait(false);
+        await RequireEnteringAsync(ctx, loaded, changeset.Id, entering, sharedLayer: false, ct, leases: !mayStayOut, fields: leaseFields).ConfigureAwait(false);
         if (companions.Count > 0)
         {
             var asked = candidates.Where(l => loaded.Variant(l) is { Published: null }).Order(StringComparer.Ordinal).ToList();
@@ -520,7 +520,7 @@ internal static class MatchedWrites
     /// the caller checks the leases later.
     /// </summary>
     public static async ValueTask RequireEnteringAsync(OperationContext ctx, LoadedEntry loaded, Guid changesetId,
-        IReadOnlyList<string> locales, bool sharedLayer, CancellationToken ct, bool leases = true)
+        IReadOnlyList<string> locales, bool sharedLayer, CancellationToken ct, bool leases = true, IReadOnlyCollection<string>? fields = null)
     {
         var ordered = locales.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
         if (ordered.Count == 0)
@@ -537,10 +537,10 @@ internal static class MatchedWrites
         }
         foreach (var locale in leases ? ordered : [])
         {
-            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, changesetId, ct).ConfigureAwait(false);
+            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, changesetId, ct, fields).ConfigureAwait(false);
             if (sharedLayer)
             {
-                await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, null, ct).ConfigureAwait(false);
+                await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, null, ct, fields).ConfigureAwait(false);
             }
         }
     }
@@ -663,7 +663,8 @@ internal static class MatchedWrites
     /// loaded entry has each changed draft's view updated in memory; nothing is saved.
     /// </summary>
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
-        IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true)
+        IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true,
+        IReadOnlyDictionary<string, JsonObject>? bases = null)
     {
         var type = loaded.Type;
         if (!type.HasMatchedList || !type.HasVariants || loaded.Layer is null || target.Layer is null || ctx.MatchedCarryDisabled)
@@ -743,9 +744,9 @@ internal static class MatchedWrites
                 pending[locale] = new ReconcileWrite(locale, loaded.Variant(locale)!, (JsonObject)before.DeepClone(), (JsonObject)current[locale].DeepClone(), changed, lostFields);
             }
         }
-        void CarryFrom(string sourceLocale, IEnumerable<string> toLocales)
+        void CarryFrom(string sourceLocale, IEnumerable<string> toLocales, JsonObject? sourceFrom = null)
         {
-            var sourceBase = baseFields[sourceLocale];
+            var sourceBase = sourceFrom ?? baseFields[sourceLocale];
             var sourceCurrent = current[sourceLocale];
             foreach (var locale in toLocales)
             {
@@ -786,10 +787,16 @@ internal static class MatchedWrites
             CarryFrom(source, enteringSet);
         }
         // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts
-        // and the live languages without a changeset draft.
+        // and the live languages without a changeset draft. A language merged by changesets.updateScheduled also
+        // carries what its merge brought back, dropped or reordered since its view before the merge.
         foreach (var source in enteringSet)
         {
-            CarryFrom(source, targets.Where(l => l != source));
+            var otherTargets = targets.Where(l => l != source).ToList();
+            CarryFrom(source, otherTargets);
+            if (bases is not null && bases.TryGetValue(source, out var mergeBase))
+            {
+                CarryFrom(source, otherTargets, mergeBase);
+            }
         }
         void AlignTo(string locale, string source, IReadOnlyCollection<FieldSchema> onlyFields)
         {
@@ -908,7 +915,8 @@ internal static class MatchedWrites
             l => [.. writes.Where(w => w.Locale == l).SelectMany(w => w.ChangedFields).Distinct(StringComparer.Ordinal)], ct).ConfigureAwait(false);
         foreach (var locale in writeLocales)
         {
-            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, target.Layer, ct).ConfigureAwait(false);
+            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, target.Layer, ct,
+                writes.Where(w => w.Locale == locale).SelectMany(w => w.ChangedFields).Distinct(StringComparer.Ordinal).ToList()).ConfigureAwait(false);
         }
         WarnLost(ctx, writes);
         var otherLocales = new List<OtherLocale>();
@@ -949,9 +957,9 @@ internal static class MatchedWrites
     /// </summary>
     public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> ReconcileEnteringAsync(
         OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, IReadOnlyList<string> entering, IReadOnlyList<string> existing,
-        long revision, Guid? parentId, CancellationToken ct)
+        long revision, Guid? parentId, CancellationToken ct, IReadOnlyDictionary<string, JsonObject>? bases = null)
     {
-        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct).ConfigureAwait(false);
+        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct, bases: bases).ConfigureAwait(false);
         return await SaveEnteringAsync(ctx, target, plan, revision, parentId, ct).ConfigureAwait(false);
     }
 
@@ -1121,7 +1129,7 @@ internal static class MatchedWrites
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
                     $"Carrying the matched list '{fieldKey}' into '{locale}' after publishing removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}.") { Locales = [locale] });
             }
-            await EditLeases.WarnCarryAsync(ctx, outcome.Before.Entry.Id, locale, ct).ConfigureAwait(false);
+            await EditLeases.WarnCarryAsync(ctx, outcome.Before.Entry.Id, locale, changed, ct).ConfigureAwait(false);
             var rev = await revision().ConfigureAwait(false);
             var saved = await DraftCompletion.SavePartAsync(ctx, ResolvedTarget.Shared, parentId, rev, new DraftCompletion.PartWrite(
                 sharedPart, afterFields, changed, changed)

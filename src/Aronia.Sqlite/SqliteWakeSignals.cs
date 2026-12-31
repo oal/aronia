@@ -9,6 +9,7 @@ public sealed class SqliteWakeSignals : IWakeSignals
     {
         [WakeChannels.Events] = NewSource(),
         [WakeChannels.Jobs] = NewSource(),
+        [WakeChannels.Presence] = NewSource(),
     };
 
     public Task WaitAsync(string channel, CancellationToken cancellationToken)

@@ -112,13 +112,13 @@ describe("To do", () => {
   it("lists the findings in groups, with the site's numbers beside them", async () => {
     open("/statistics");
     expect(await screen.findAllByTestId("finding")).toHaveLength(6);
-    expect(screen.getByTestId("stats-count").textContent).toBe("6 items to review from the last 28 days.");
-    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(expect.arrayContaining(["People can't find it", "AI may be out of date", "Popular, but not updated in a year", "Read by people", "Fetched by AI"]));
+    expect(screen.getByTestId("stats-count").textContent).toBe("6 findings from the last 28 days.");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(expect.arrayContaining(["Missing or hard to find", "AI may be out of date", "Popular, not updated in a year", "Views", "AI fetches"]));
     expect(await tabs()).toEqual(["To do", "Pages", "Searches", "Missing pages", "Sources"]);
     // It is always about 28 days.
     expect(screen.queryByRole("button", { name: /Period/ })).toBeNull();
-    expect(await screen.findByRole("heading", { name: "Most read" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: /How they are counted/ }).getAttribute("href")).toBe("https://getaronia.com/docs/topics/statistics");
+    expect(await screen.findByRole("heading", { name: "Most viewed" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: /How counting works/ }).getAttribute("href")).toBe("https://getaronia.com/docs/topics/statistics");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -134,7 +134,7 @@ describe("To do", () => {
       { site: "main", finding: "f1" },
       { site: "main", finding: "f1", undo: true },
     ]);
-    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("It is back on the list."));
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("Restored to the list."));
   });
 
   it("keeps the finding, and says why, when dismissing is refused", async () => {
@@ -158,7 +158,7 @@ describe("To do", () => {
 
   it("creates a page through Content's own step, titled with the search", async () => {
     open("/statistics");
-    fireEvent.click(await screen.findByRole("button", { name: "Create a page: interlibrary loan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create page: interlibrary loan" }));
     const dialog = await screen.findByRole("dialog", { name: "New page for “interlibrary loan”" });
     fireEvent.click(await within(dialog).findByText("Landing page"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
@@ -204,12 +204,12 @@ describe("To do", () => {
       if (path === `${BASE}/entries/${madeId}` && call.method === "GET") return { status: 200, body: entry };
       return inner(call);
     });
-    fireEvent.click(await screen.findByRole("button", { name: "Create a page: interlibrary loan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Create page: interlibrary loan" }));
     const dialog = await screen.findByRole("dialog", { name: "New page for “interlibrary loan”" });
     fireEvent.click(await within(dialog).findByText("Landing page"));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
     const step = await screen.findByTestId("create-step");
-    fireEvent.click(await within(step).findByRole("radio", { name: "No parent (the site's root)" }));
+    fireEvent.click(await within(step).findByRole("radio", { name: "No parent (site root)" }));
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await waitFor(() =>
       expect(host.calls.find((c) => c.method === "POST" && c.path === `${BASE}/entries`)?.body).toMatchObject({
@@ -275,12 +275,12 @@ describe("the redirect dialog", () => {
 describe("Pages", () => {
   it("filters and sorts by what is in the address, and keeps the period between tabs", async () => {
     const { host } = open("/statistics/pages?days=7");
-    await screen.findByRole("table", { name: "Pages by how much they are read" });
+    await screen.findByRole("table", { name: "Pages by views" });
     fireEvent.click(screen.getByRole("radio", { name: /Not updated in a year/ }));
     await waitFor(() => expect(within(screen.getByRole("table")).getAllByRole("row")).toHaveLength(3));
-    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "Fetched by AI" }));
+    fireEvent.click(within(screen.getByRole("table")).getByRole("button", { name: "AI fetches" }));
     await waitFor(() => expect(calls(host, "/statistics/pages").some((c) => /days=7/.test(c.path) && /filter=notUpdated/.test(c.path) && /sort=fetches/.test(c.path))).toBe(true));
-    await waitFor(() => expect(screen.getByRole("columnheader", { name: "Fetched by AI" }).getAttribute("aria-sort")).toBe("descending"));
+    await waitFor(() => expect(screen.getByRole("columnheader", { name: "AI fetches" }).getAttribute("aria-sort")).toBe("descending"));
     expect(screen.getByRole("link", { name: "Searches" }).getAttribute("href")).toContain("days=7");
     expect(await axeViolations()).toEqual([]);
   });
@@ -289,7 +289,7 @@ describe("Pages", () => {
     const { router } = open("/statistics/pages?days=7&filter=notUpdated&sort=fetches");
     const panel = within(await screen.findByTestId("list-panel"));
     expect(panel.getByRole("heading", { name: "Pages" })).toBeTruthy();
-    await waitFor(() => expect(panel.getByTestId("list-count").textContent).toBe("2 in the list"));
+    await waitFor(() => expect(panel.getByTestId("list-count").textContent).toBe("2 items"));
     expect(within(screen.getByRole("main")).queryByRole("radio")).toBeNull();
     expect(screen.getByTestId("stats-about").textContent).toMatch(/^.+, last 7 days$/);
     fireEvent.click(panel.getByRole("button", { name: "Clear filters" }));
@@ -310,7 +310,7 @@ describe("Pages", () => {
 
   it("doesn't offer over 90 days what the core can't tell then", async () => {
     open("/statistics/pages?days=90");
-    await screen.findByRole("table", { name: "Pages by how much they are read" });
+    await screen.findByRole("table", { name: "Pages by views" });
     expect(screen.queryByRole("radio", { name: /Fewer views/ })).toBeNull();
   });
 
@@ -329,10 +329,10 @@ describe("Pages", () => {
     width = 1000;
     open("/statistics/pages");
     const panel = await screen.findByTestId("stats-page-panel");
-    await within(panel).findByText("Before the change");
-    expect(within(panel).getByText("Since the change")).toBeTruthy();
+    await within(panel).findByText("Before update");
+    expect(within(panel).getByText("After update")).toBeTruthy();
     expect(within(panel).getByText("Never fetched")).toBeTruthy();
-    expect(within(panel).getByText("Fetches a CDN answers from its own cache aren't counted.")).toBeTruthy();
+    expect(within(panel).getByText("Requests served from a CDN cache aren't counted.")).toBeTruthy();
     expect(within(panel).getByText("141 clicks")).toBeTruthy();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
@@ -351,30 +351,30 @@ describe("Searches, Missing pages and Sources", () => {
 
   it("says how many searches it leaves out, and no result as None", async () => {
     open("/statistics/searches");
-    await screen.findByText(/143 more searches were for words typed only a few times/);
+    await screen.findByText(/143 low-frequency searches aren't shown/);
     expect(screen.getAllByText("None")).toHaveLength(2);
     expect(await axeViolations()).toEqual([]);
   });
 
   it("doesn't say nothing was counted, when what was isn't listed", async () => {
     open("/statistics/searches", { unlisted: true });
-    await screen.findByText("No search was made often enough to show");
-    await screen.findByText(/143 more searches/);
-    expect(screen.queryByText(/Nothing was counted|No counts/)).toBeNull();
+    await screen.findByText("No searches met the minimum threshold to display");
+    await screen.findByText(/143 low-frequency searches/);
+    expect(screen.queryByText(/No data for this period|No traffic was recorded/)).toBeNull();
     cleanup();
     open("/statistics/missing", { unlisted: true });
-    await screen.findByText("No address to show by itself");
-    await screen.findByText(/312 more tries/);
-    expect(screen.queryByText(/Nothing is missing/)).toBeNull();
+    await screen.findByText("No URLs met the threshold to display");
+    await screen.findByText(/312 additional requests/);
+    expect(screen.queryByText(/No missing pages/)).toBeNull();
     cleanup();
     open("/statistics/searches", { empty: true });
-    await screen.findByText("No counts in this period");
+    await screen.findByText("No data for this period");
   });
 
   it("keeps people and bots in lists of their own", async () => {
     const { host } = open("/statistics/missing");
     await screen.findByText("/summer-reading-2025");
-    fireEvent.click(screen.getByRole("radio", { name: "AI and other bots" }));
+    fireEvent.click(screen.getByRole("radio", { name: "AI and bots" }));
     await screen.findByText("GPTBot and OAI-SearchBot");
     expect(screen.queryByText("/summer-reading-2025")).toBeNull();
     expect(calls(host, "/statistics/missing").map((c) => /by=(\w+)/.exec(c.path)?.[1])).toEqual(["people", "bots"]);
@@ -383,8 +383,8 @@ describe("Searches, Missing pages and Sources", () => {
 
   it("says bots are counted by what they say they are", async () => {
     open("/statistics/sources");
-    await screen.findByText("Bots are counted by what they identify as.");
-    expect(screen.getByText("At least: their apps often don't say")).toBeTruthy();
+    await screen.findByText("Grouped by self-reported user agent.");
+    expect(screen.getByText("Minimum estimate — AI apps often omit referrers")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: "Show 2 more" }));
     expect(screen.getByText("Other sites (grouped)")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
@@ -419,7 +419,7 @@ describe("another site or period, while its numbers are read", () => {
 
   /** What each tab shows of the first site. */
   const shows = [
-    ["", "Most read"],
+    ["", "Most viewed"],
     ["/pages", "Contact"],
     ["/searches", "opening hours"],
     ["/missing", "/summer-reading-2025"],
@@ -453,7 +453,7 @@ describe("another site or period, while its numbers are read", () => {
     open("/statistics/searches");
     fireEvent.click(await screen.findByRole("button", { name: "meeting room" }));
     await screen.findByTestId("stats-opened");
-    fireEvent.click(screen.getByRole("radio", { name: "Few open a result" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Low clicks" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "open sunday" })).toBeNull());
     expect(screen.getByTestId("stats-opened")).toBeTruthy();
     await choosePeriod("Last 7 days");
@@ -479,13 +479,13 @@ describe("a grant that doesn't reach the whole site", () => {
     const { host } = open("/statistics", { limited: true });
     expect(await screen.findAllByTestId("finding")).toHaveLength(2);
     expect(await tabs()).toEqual(["To do", "Pages"]);
-    expect(screen.queryByRole("heading", { name: "Read by people" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Views" })).toBeNull();
     expect(calls(host, "/statistics/site")).toEqual([]);
   });
 
   it("offers more when a part of the list held nothing to see", async () => {
     open("/statistics/pages", { limited: true, reach: true });
-    await screen.findByText(/Choose Show more to keep looking/);
+    await screen.findByText(/Click Show more to load more/);
     expect(screen.getByRole("radio", { name: "All pages" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
     await screen.findByRole("link", { name: "Opening hours" });
@@ -507,8 +507,8 @@ describe("the states", () => {
   });
 
   it.each([
-    ["disabled", "Nothing is counted here"],
-    ["restored", "This is a copy, and nothing is counted here"],
+    ["disabled", "Statistics collection is disabled"],
+    ["restored", "Statistics paused (restored mode)"],
   ] as const)("says a host is %s, over what is stored", async (off, title) => {
     open("/statistics", { off });
     expect((await screen.findByTestId("stats-off")).textContent).toContain(title);
@@ -522,7 +522,7 @@ describe("the states", () => {
 
   it("says since when, and that it is too early to compare, where counting began within the period", async () => {
     open("/statistics", { since: 9 });
-    expect((await screen.findAllByText(/^Counted since/)).length).toBe(2);
+    expect((await screen.findAllByText(/^Tracking since/)).length).toBe(2);
     expect(screen.getAllByText("Too early to compare")).toHaveLength(2);
     expect(screen.queryByText("New")).toBeNull();
   });
@@ -555,7 +555,7 @@ describe("the states", () => {
   it("names no front end's component in what is left to do", async () => {
     open("/statistics", { neverCounted: true });
     const steps = await screen.findByTestId("stats-setup");
-    expect(steps.textContent).toContain("Put the statistics component on the site's pages");
+    expect(steps.textContent).toContain("Add the statistics component to your site's pages");
     expect(steps.textContent).not.toMatch(/<\w+/);
   });
 
@@ -570,14 +570,14 @@ describe("the states", () => {
 
   it("speaks Norwegian", async () => {
     renderAt("/statistics", fakeHost(statisticsHost()), { browserLanguages: ["nb"] });
-    expect((await screen.findByTestId("stats-count")).textContent).toBe("6 punkter å se over fra de siste 28 dagene.");
+    expect((await screen.findByTestId("stats-count")).textContent).toBe("6 funn fra de siste 28 dagene.");
   });
 });
 
 describe("a chart", () => {
   it("is read a day at a time with the arrow keys, and as a table", async () => {
     open("/statistics");
-    const chart = await screen.findByRole("application", { name: /^Views per day/ });
+    const chart = await screen.findByRole("application", { name: /^Daily views/ });
     const box = chart.closest<HTMLElement>("[data-testid=chart]")!;
     const said = () => within(box).getByRole("status").textContent ?? "";
     expect(said()).toBe("");

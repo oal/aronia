@@ -345,8 +345,9 @@ internal sealed class PostgresOperationStore(NpgsqlConnection connection, Npgsql
         await ExecuteAsync("DELETE FROM throttle_hits WHERE at <= $1", ct, Sql.Time(now.AddDays(-1))).ConfigureAwait(false) +
         // Recovery requests the job never got to (jobs off): a link mailed a day late is no use.
         await ExecuteAsync("DELETE FROM recovery_requests WHERE requested_at <= $1", ct, Sql.Time(now.AddDays(-1))).ConfigureAwait(false) +
-        // Edit leases that lapsed (reads ignore them already).
-        await ExecuteAsync("DELETE FROM draft_leases WHERE expires_at <= $1", ct, Sql.Time(now)).ConfigureAwait(false);
+        // Edit leases and presence that lapsed (reads ignore them already).
+        await ExecuteAsync("DELETE FROM draft_leases WHERE expires_at <= $1", ct, Sql.Time(now)).ConfigureAwait(false) +
+        await ExecuteAsync("DELETE FROM presence WHERE expires_at <= $1", ct, Sql.Time(now)).ConfigureAwait(false);
 
     public async ValueTask<int> CancelRunsOfAsync(string actorId, DateTimeOffset now, CancellationToken ct) =>
         await ExecuteAsync("""

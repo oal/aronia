@@ -1722,13 +1722,11 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   write `operation.refused`: the policy's, and the rules' in handlers (a grant's limit, four-eyes, a missing step-up; every `refused` problem), a run's chunks included,
   with the operation, the reason, and the entry and changeset the call names. They are limited so nobody can fill the log
   (`RefusalLimit`, per process): the same refusal once a minute, and 30 a minute for an actor; the `aronia.operation.executions` metric counts every one.
-  A call without a valid token is no refusal of an operation, and writes nothing. Connections write `authorization.created` and `authorization.revoked`, and an
-  OAuth client's writes carry it as the actor's client. An event's actor is the user, the client and the assistant's mark: the IP address, the token, the
-  session and the connection aren't recorded. `user.invited`,
+  A call without a valid token writes nothing. Connections write `authorization.created` and `authorization.revoked`, and an
+  OAuth client's writes carry it as the actor's client. An event's actor is the user, client and assistant's mark; IP address, token, session and connection aren't recorded. `user.invited`,
   `user.joined` (an invitation accepted), `user.provisioned` (just in time), `user.rolesChanged` (assigned or from a
-  provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (M11-A2 adds `user.preferencesChanged`, M15-B `user.invitationRevoked`, and
-  handed links `user.invited`'s `delivery` and `user.recoveryLinkMade`); a sign-in itself writes no event. M8-B1 adds
-  `client.registered`, `client.secretRotated` and `client.deleted` (never a secret).
+  provider), `user.disabled`, `user.enabled`, `user.recovered` and `user.deleted` (`user.preferencesChanged`, `user.invitationRevoked`, `user.recoveryLinkMade`, and `user.invited`'s `delivery`); a
+  sign-in writes no event. Also `client.registered`, `client.secretRotated` and `client.deleted` (never a secret).
 - **One entry's events** (`entries.events`, `GET /entries/{id}/events`, newest first, paged, which the admin's history
   uses): anyone who may read content (`content:read`, and the entry) sees its content events, the types `entry.*`,
   `changeset.*` and `draft.*` (`draft.leaseTakenOver`): they name nothing more than the entry and its changesets
@@ -1736,6 +1734,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   are left out before paging ([Changesets and sites](#changesets-and-sites)). Everything else the log records with the
   entry's id (an `operation.refused`, say) is the audit trail: it needs `audit.read`, except an actor's own events,
   which it always sees. Each event's actor carries its display name.
+- **The live stream** (`live.stream`) follows the rules of `entries.events`, carries no content and checks the actor again every 30 seconds.
 - **The whole log** (`events.list`, `GET /events`, `aronia events`, the admin's System › Events) needs `audit.read`
   and the `admin` scope; `events.types` needs the `admin` scope and labels every type (its names, labels and retention
   classes are documentation). Filters combine with AND: `type` (an exact name, `prefix.*` or `*`), `actor` (an id or
@@ -1751,7 +1750,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   those places. A `changeset.failed` event from an older version loses its `detail` text for every reader, since it may
   name field values.
 - The log is retained forever by default. An audit that is only a log category disappears at the Warning log level.
-- When a user is deleted, their name and email are redacted from events. A pseudonymous id stays. As built (M8-A):
+- When a user is deleted, their name and email are redacted from events. A pseudonymous id stays:
   `users.delete` removes the assistant's usage rows, and replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and
   wherever an actor's or a payload's `client` spells it, as a personal token named after them would), and removes
   `email`, `name` and `userName` from those payloads (by index). Since M12-A the actor references inside payloads get

@@ -46,9 +46,21 @@ type InputArgs<K extends AuthoringOperationName> = { [key: string]: never } exte
   ? [input?: AuthoringInput<K>, options?: AuthoringCallOptions]
   : [input: AuthoringInput<K>, options?: AuthoringCallOptions];
 
+export interface AuthoringStreamOptions {
+  /** Stops reading the stream. */
+  signal?: AbortSignal;
+  /** The last event id received, sent as Last-Event-ID so the host resumes after it. */
+  lastEventId?: string;
+}
+
 /** The Authoring API, one typed call per operation of the catalog (docs/spec/06-api.md). */
 export interface AuthoringClient {
   call<K extends AuthoringOperationName>(operation: K, ...args: InputArgs<K>): Promise<AuthoringResult<K>>;
+  /**
+   * Opens an operation that answers with a live server-sent event stream (live.stream) and returns the open
+   * Response, whose body is read event by event. Errors throw AroniaError with the problem.
+   */
+  stream<K extends AuthoringOperationName>(operation: K, input: AuthoringInput<K> | undefined, options?: AuthoringStreamOptions): Promise<Response>;
 }
 
 /** A call as an HTTP request: the method, the path under the API (with the query string) and the JSON body. */
@@ -97,8 +109,12 @@ export function createAuthoringClient(options: AuthoringClientOptions): Authorin
   const doFetch = options.fetch ?? globalThis.fetch.bind(globalThis);
   const base = (options.baseUrl ?? "").replace(/\/$/, "") + AUTHORING_API_PATH;
 
-  async function send(request: AuthoringRequest, call: AuthoringCallOptions | undefined, file: boolean): Promise<Response> {
-    const headers: Record<string, string> = { accept: file ? "*/*" : "application/json", ...options.headers };
+  async function send(request: AuthoringRequest, call: AuthoringCallOptions | undefined, accept: "json" | "file" | "stream", extra?: Record<string, string>): Promise<Response> {
+    const headers: Record<string, string> = {
+      accept: accept === "file" ? "*/*" : accept === "stream" ? "text/event-stream" : "application/json",
+      ...options.headers,
+      ...extra,
+    };
     const token = await options.token();
     if (token) headers["authorization"] = `Bearer ${token}`;
     if (request.body !== undefined) headers["content-type"] = "application/json";
@@ -112,13 +128,37 @@ export function createAuthoringClient(options: AuthoringClientOptions): Authorin
   }
 
   return {
+    async stream<K extends AuthoringOperationName>(operation: K, input: AuthoringInput<K> | undefined, streamOptions?: AuthoringStreamOptions): Promise<Response> {
+      const call: AuthoringCallOptions | undefined = streamOptions?.signal ? { signal: streamOptions.signal } : undefined;
+      const request = buildAuthoringRequest(operation, input, call);
+      const extra: Record<string, string> = {};
+      if (streamOptions?.lastEventId) extra["Last-Event-ID"] = streamOptions.lastEventId;
+      let response = await send(request, call, "stream", extra);
+      if (response.status === 401 && options.onUnauthorized && (await options.onUnauthorized())) {
+        response = await send(request, call, "stream", extra);
+      }
+      if (!response.ok) {
+        let body: unknown = null;
+        const text = await response.text();
+        if (text.length > 0) {
+          try {
+            body = JSON.parse(text);
+          } catch {
+            body = null;
+          }
+        }
+        throw new AroniaError(toProblem(response.status, body));
+      }
+      return response;
+    },
+
     async call<K extends AuthoringOperationName>(operation: K, ...args: InputArgs<K>): Promise<AuthoringResult<K>> {
       const [input, call] = args;
       const request = buildAuthoringRequest(operation, input, call);
       const file = AUTHORING_ROUTES[operation].file;
-      let response = await send(request, call, file);
+      let response = await send(request, call, file ? "file" : "json");
       if (response.status === 401 && options.onUnauthorized && (await options.onUnauthorized())) {
-        response = await send(request, call, file);
+        response = await send(request, call, file ? "file" : "json");
       }
       // A file (uploads.file): the body itself.
       if (file && response.ok) return (await response.blob()) as AuthoringResult<K>;

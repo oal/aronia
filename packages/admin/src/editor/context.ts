@@ -4,6 +4,7 @@ import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
 import type { JsonObject } from "../model/diff.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
 import type { Held, ListOp } from "../model/patch.js";
+import type { Claims } from "./claims.js";
 import type { FormSaving } from "./saving.js";
 import type { ConflictView, EditorSession, Marker, Warning } from "./session.js";
 
@@ -38,6 +39,13 @@ export interface EntryTitle {
 export interface EntryTitles {
   get(id: string): EntryTitle | undefined;
   remember(id: string, title: EntryTitle): void;
+}
+
+/** Someone else's claims keep the items of a list in their order: whose, and taking over from them, which moves the item. */
+export interface OrderHeld {
+  path: string;
+  names: string;
+  takeOver: () => void;
 }
 
 /** What every field of an open form shares. */
@@ -76,6 +84,10 @@ export interface FormContextValue {
   takenBy?: string | null;
   /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
   goesOn: string | null;
+  /** Top fields that are someone else's now, or wait for the person's choice (docs/spec/13-admin.md#field-claims), read-only. */
+  claims: Claims;
+  /** Takes such a field over, or back. */
+  takeOverField: (field: string) => void;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */
   readOnlyFields: ReadonlySet<string>;
   /** The value at a path, as the form shows it, read live from the session (a nested editor that writes its value whole reads its own). */
@@ -84,6 +96,10 @@ export interface FormContextValue {
   set: (path: string, value: JsonValue, unset?: boolean) => void;
   /** A list operation (insert, move, remove by item key) at a path. */
   op: (op: ListOp) => void;
+  /** Moves an item, which needs all of the form for the moment it takes; `done` runs once it moved, not where someone keeps it back. */
+  reorder: (op: ListOp, done: () => void) => void;
+  /** Who kept the last item from being moved, and where. */
+  orderHeld: OrderHeld | null;
   /** Writes what is waiting now (a control lost focus). */
   flush: () => void;
   /** The slug is still generated from the title (a new entry, its slug not edited by hand). */
@@ -183,6 +199,8 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.readOtherValues === b.readOtherValues &&
     a.onMatchedRemoved === b.onMatchedRemoved &&
     a.goesOn === b.goesOn &&
+    a.claims === b.claims &&
+    a.orderHeld === b.orderHeld &&
     sameSet(a.readOnlyFields, b.readOnlyFields) &&
     a.slugAuto === b.slugAuto &&
     a.services === b.services &&

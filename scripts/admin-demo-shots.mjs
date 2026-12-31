@@ -48,7 +48,7 @@ const shots = {
   editor: {
     scene: "editor",
     alt: "The article “A weekend in Bergen” in the request Spring issue: the page on the stage, every field in the drawer beside it, and the bar with the modes, the request and Publish.",
-    pins: { workingIn: "button:has-text('Edits go to')", modes: '[data-testid="editor-mode"]', preview: '[data-testid="editor-canvas"]', fields: '[role="tablist"][aria-label="Fields, problems and details"]', history: '[data-testid="editor-inspector-tab-history"]', publish: '[data-testid="editor-publish"]' },
+    pins: { workingIn: "button:has-text('Edits go to')", modes: '[data-testid="editor-mode"]', preview: '[data-testid="editor-canvas"]', fields: '[role="tablist"][aria-label="Fields, problems, and details"]', history: '[data-testid="editor-inspector-tab-history"]', publish: '[data-testid="editor-publish"]' },
   },
   write: {
     scene: "write",
@@ -83,7 +83,7 @@ const shots = {
   asset: {
     scene: "asset",
     alt: "An image large on the stage with its focal point set on it, and its alt text in the drawer.",
-    pins: { altText: "main input[type=text]", focal: '[aria-label="Part to keep in view"]', publish: '[data-testid="editor-nothing"]' },
+    pins: { altText: "main input[type=text]", focal: '[aria-label="Focal point"]', publish: '[data-testid="editor-nothing"]' },
   },
   redirects: {
     scene: "redirects",
@@ -104,7 +104,7 @@ const shots = {
   statistics: {
     scene: "statistics",
     alt: "Statistics › To do: what is worth a look on the site in the last 28 days, in groups, each finding with what to do about it, and the site's numbers beside them.",
-    pins: { tabs: 'nav[aria-label="Statistics sections"]', findings: '[data-testid="finding"] >> nth=0', act: '[aria-label="Create a page: interlibrary loan"]', dismiss: '[aria-label="Dismiss: interlibrary loan"]', numbers: "main aside.stats-side" },
+    pins: { tabs: 'nav[aria-label="Statistics sections"]', findings: '[data-testid="finding"] >> nth=0', act: '[aria-label="Create page: interlibrary loan"]', dismiss: '[aria-label="Dismiss: interlibrary loan"]', numbers: "main aside.stats-side" },
   },
   "statistics-pages": {
     scene: "statistics-pages",
@@ -114,7 +114,7 @@ const shots = {
   handlers: {
     scene: "handlers",
     alt: "System › Event handlers: each handler's place in the event log, with its parked events to replay or skip.",
-    pins: { tabs: 'nav[aria-label="System sections"]', parked: "text=2 parked events", replay: '[aria-label="Replay the entry.published event for search.mirror"]' },
+    pins: { tabs: 'nav[aria-label="System sections"]', parked: "text=2 parked events", replay: '[aria-label="Replay entry.published event for search.mirror"]' },
   },
   webhooks: {
     scene: "webhooks",

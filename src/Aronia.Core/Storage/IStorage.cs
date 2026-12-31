@@ -460,7 +460,7 @@ public interface IContentStore
     ValueTask<IReadOnlyList<DraftRow>> GetDraftsAsync(Guid entryId, CancellationToken cancellationToken, bool forUpdate = false);
 
     /// <summary>
-    /// The live edit leases on these entries (docs/spec/13-admin.md#edit-leases), in every layer: unexpired at
+    /// The live edit leases on these entries (docs/spec/13-admin.md#field-claims), in every layer: unexpired at
     /// <paramref name="now"/>, on the shared draft or a changeset that can still be written to. One read for any number of entries.
     /// </summary>
     ValueTask<IReadOnlyList<LeaseRow>> GetLeasesAsync(IReadOnlyCollection<Guid> entryIds, DateTimeOffset now, CancellationToken cancellationToken);
@@ -474,17 +474,40 @@ public interface IContentStore
     /// <summary>Whether any version names the changeset: a draft discarded in it is kept as a checkpoint, which an actor of some sites reaches only while they see the changeset.</summary>
     ValueTask<bool> AnyVersionOfChangesetAsync(Guid changesetId, CancellationToken cancellationToken);
 
-    /// <summary>A part's lease row in a layer, expired or not, locked for the rest of the transaction (<c>FOR UPDATE</c>); null when there is none.</summary>
-    ValueTask<LeaseRow?> LockLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken cancellationToken);
+    /// <summary>
+    /// Every lease row of an entry in a layer, expired or not, after serializing takes on that entry and layer for the
+    /// rest of the transaction: leases with different keys (a whole-part lease and a field claim) can exclude each other,
+    /// so the unique key alone is not enough to decide who wins.
+    /// </summary>
+    ValueTask<IReadOnlyList<LeaseRow>> LockLeasesAsync(Guid entryId, Guid? changesetId, CancellationToken cancellationToken);
 
-    /// <summary>Inserts a lease row unless the part has one in the layer already (a concurrent take): false then.</summary>
+    /// <summary>Inserts a lease row unless that part and field have one in the layer already (a concurrent take): false then.</summary>
     ValueTask<bool> InsertLeaseAsync(LeaseRow lease, CancellationToken cancellationToken);
 
-    /// <summary>Replaces a part's lease row in a layer (its holder, session, takeover and times).</summary>
+    /// <summary>Replaces a lease row in a layer (its holder, session, takeover and times).</summary>
     ValueTask UpdateLeaseAsync(LeaseRow lease, CancellationToken cancellationToken);
 
-    /// <summary>Removes a part's lease row in a layer.</summary>
-    ValueTask DeleteLeaseAsync(Guid entryId, string locale, Guid? changesetId, CancellationToken cancellationToken);
+    /// <summary>Removes a lease row of a part and field in a layer.</summary>
+    ValueTask DeleteLeaseAsync(Guid entryId, string locale, Guid? changesetId, string field, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records someone at an entry (a person's form or an agent's write), replacing their row's times.
+    /// <paramref name="now"/> is the comparing time; returns true when the holder was new or had lapsed.
+    /// </summary>
+    ValueTask<bool> ReportPresenceAsync(PresenceRow presence, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>Removes a holder's presence row; returns whether one was live at <paramref name="now"/>.</summary>
+    ValueTask<bool> LeavePresenceAsync(Guid entryId, string locale, Guid? changesetId, string holder, DateTimeOffset now, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Live presence rows at <paramref name="now"/> (not filtered by who may see them: the core does that), optionally
+    /// for one entry and one changeset, in a stable order, skipping <paramref name="offset"/> and taking at most
+    /// <paramref name="limit"/>.
+    /// </summary>
+    ValueTask<IReadOnlyList<PresenceRow>> GetPresenceAsync(DateTimeOffset now, Guid? entryId, Guid? changesetId, int offset, int limit, CancellationToken cancellationToken);
+
+    /// <summary>The live leases and presence now, as keys only, for the live follower to notice what came or went.</summary>
+    ValueTask<IReadOnlyList<LiveHold>> GetLiveHoldsAsync(DateTimeOffset now, CancellationToken cancellationToken);
 
     /// <summary>Every draft in a changeset, by entry and locale. <c>Data</c> has only the fields it changes (<c>ChangedFields</c>).</summary>
     ValueTask<IReadOnlyList<DraftRow>> GetChangesetDraftsAsync(Guid changesetId, CancellationToken cancellationToken);

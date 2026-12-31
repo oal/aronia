@@ -13,6 +13,7 @@ import { builtInLabel } from "../../components/fieldLabels.js";
 import { isMac } from "../../components/CommandPalette.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { fieldLabel, type FormModel, type TypeDef } from "../../model/form.js";
+import type { Claims } from "../claims.js";
 import type { EditorSession, EditorTarget } from "../session.js";
 import { editorRegistry } from "../useFormValue.js";
 import type { PageEdit, PageFields, PreviewChannel } from "./link.js";
@@ -26,6 +27,8 @@ export interface PageEditOptions {
   readOnly: boolean;
   /** Top fields whose permission the person lacks. */
   readOnlyFields: ReadonlySet<string>;
+  /** Top fields someone else has claimed. */
+  claims: Claims;
   /** Sets a value as typing in its field does (the form's `set`). */
   set: (path: string, value: JsonValue) => void;
   channel: PreviewChannel | null;
@@ -52,13 +55,14 @@ function textOf(value: JsonValue | undefined): string {
  * The fields to offer the page (`fields`, the same object while nothing about them changes), what an edit from the page
  * does (`onEdit`), whether one is open there (`editing`), and `endEdit` for a page that loaded again or a frame that went away (the open edit ends there).
  */
-export function usePageEdits({ session, model, type, target, readOnly, readOnlyFields, set, channel, onStart, onEnd }: PageEditOptions) {
+export function usePageEdits({ session, model, type, target, readOnly, readOnlyFields, claims, set, channel, onStart, onEnd }: PageEditOptions) {
   const { t } = useI18n();
   const pageLocale = type.localized ? target.locale : null;
   const list = onPageFields(model, type, session.values, editorRegistry(), {
     readOnly,
     goesOn: session.goesOn,
     readOnlyFields,
+    claims,
     label: (owner, field) => fieldLabel(model, owner, field, builtInLabel(t)),
   });
   const listKey = JSON.stringify(list.map((f) => [f.path, f.label, f.multiLine]));

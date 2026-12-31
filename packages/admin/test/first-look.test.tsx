@@ -79,7 +79,7 @@ describe("New content", () => {
     expect(within(dialog).queryByRole("radio", { name: "Article" })).toBeNull();
     fireEvent.click(within(dialog).getByRole("radio", { name: "News story" }));
     fireEvent.click(within(dialog).getByRole("button", { name: "Next" }));
-    const under = await within(dialog).findByRole("radiogroup", { name: "Place under" });
+    const under = await within(dialog).findByRole("radiogroup", { name: "Parent page" });
     await waitFor(() => expect(within(under).getAllByRole("radio").map((r) => [r.closest("label")?.textContent, (r as HTMLInputElement).checked])).toEqual([["News · News list", true]]));
     expect(within(dialog).queryByRole("radio", { name: "No parent" })).toBeNull();
     const asked = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries`).map((c) => new URL(c.path, "https://cms.example.com").searchParams).filter((q) => q.has("within"));
@@ -148,11 +148,11 @@ describe("New content", () => {
     const dialog = await screen.findByTestId("new-entry-dialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
     const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toBe("Nothing was addedYour role doesn't let you add this here.Choose another place, or ask an administrator.");
+    expect(alert.textContent).toBe("Couldn't add itemYour role doesn't allow adding this here.Choose another location, or ask an administrator.");
     // A field of it is refused wherever it goes.
     aField = true;
     fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("Nothing was addedYour role doesn't let you fill in everything this needs.Ask an administrator."));
+    await waitFor(() => expect(within(dialog).getByRole("alert").textContent).toBe("Couldn't add itemYour role doesn't allow editing all required fields.Ask an administrator for access."));
   });
 
   it("goes to the opened page's site, and a new tab begins there", async () => {

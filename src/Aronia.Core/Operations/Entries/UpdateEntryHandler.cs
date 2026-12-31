@@ -25,6 +25,7 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
         // The entry is checked in the write target's layer before the part or its field names are looked at.
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
+        ctx.WholePartWrites.Add(loaded.Entry.Id);
         var type = loaded.Type;
         var invariant = op.Locale == "invariant";
         if (!invariant && !type.HasVariants)
@@ -99,7 +100,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             (localized.Count == 0 ? $", since '{type.Key}' has no localized fields." : "."));
     }
 
-    public ValueTask<EntryWriteResult> Handle(UpdateEntry op, OperationContext ctx, CancellationToken ct) => ApplyAsync(op, ctx, ct, exactRevision: false);
+    public ValueTask<EntryWriteResult> Handle(UpdateEntry op, OperationContext ctx, CancellationToken ct)
+    {
+        if (op.Ops?.Any(o => o.Op == "move") == true)
+        {
+            ctx.WholePartWrites.Add(op.Entry.Id);
+        }
+        return ApplyAsync(op, ctx, ct, exactRevision: false);
+    }
 
     /// <summary>What an existing entry's new values are held to beyond the patch itself: a term isn't put under itself, and a keyed singleton keeps its key.</summary>
     internal static async ValueTask CheckValuesAsync(OperationContext ctx, LoadedEntry loaded, string? locale, PatchOutcome outcome, CancellationToken ct)
@@ -148,6 +156,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 : await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         }
         var touched = target.Changeset is not null ? TouchedParts(loaded, locale, op) : [];
+        var leaseFields = TouchedFields(type, op).Select(f => f.Key).Distinct(StringComparer.Ordinal).ToList();
 
         // An undo's restoreTexts decides once which languages the write may bring into the changeset: those with a
         // draft there, those it names, and those added since the write it undoes. Nothing else enters.
@@ -201,7 +210,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             var enteringStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], [locale],
                 bringCompanions: restored is null, allowStayOut: true, includeLiveTargets: restored is null,
-                revision: null, writerLocale: locale, ct).ConfigureAwait(false);
+                revision: null, writerLocale: locale, ct, leaseFields).ConfigureAwait(false);
             loaded = enteringStep.Loaded;
             companions = [.. enteringStep.Companions];
             mayStayOut = enteringStep.MayStayOut;
@@ -339,7 +348,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
         if (mayStayOut)
         {
-            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale!, target.Changeset!.Id, ct).ConfigureAwait(false);
+            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale!, target.Changeset!.Id, ct, outcome.ChangedFields).ConfigureAwait(false);
             enteringRevision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
         }
 
@@ -363,7 +372,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 {
                     var liveStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], live,
                         bringCompanions: false, allowStayOut: false, includeLiveTargets: restoreAllowed is null,
-                        revision: enteringRevision, writerLocale: locale, ct).ConfigureAwait(false);
+                        revision: enteringRevision, writerLocale: locale, ct, leaseFields).ConfigureAwait(false);
                     if (liveStep.Entering.Count > 0)
                     {
                         enteringRevision = liveStep.Revision;
@@ -504,7 +513,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 l => otherWrites.TryGetValue(l, out var other) ? other.ChangedFields : (carryPlan.CheckedFields ?? []), ct).ConfigureAwait(false);
             foreach (var other in otherWrites.Keys.Order(StringComparer.Ordinal))
             {
-                await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, other, target.Layer, ct).ConfigureAwait(false);
+                await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, other, target.Layer, ct, otherWrites.TryGetValue(other, out var written) ? written.ChangedFields : null).ConfigureAwait(false);
             }
         }
 

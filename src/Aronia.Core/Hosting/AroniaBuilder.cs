@@ -243,6 +243,7 @@ public sealed class AroniaBuilder
         Services.TryAddSingleton(new Jobs.RetentionOptions());
         Services.TryAddSingleton(new Operations.Entries.HistoryOptions());
         Services.TryAddSingleton(new Operations.Entries.LeaseOptions());
+        Services.TryAddSingleton(new Live.LiveOptions());
         Services.TryAddSingleton(new Content.RichTextOptions());
         Services.TryAddSingleton<Jobs.JobScheduler>();
         Services.TryAddSingleton(sp => new Jobs.JobQueue(sp.GetRequiredService<Jobs.JobScheduler>(), sp.GetRequiredService<IStorage>()));

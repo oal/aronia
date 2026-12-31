@@ -32,7 +32,7 @@ public sealed partial class Picture : ComponentBase
     [Parameter]
     public string Sizes { get; set; } = "100vw";
 
-    /// <summary>The text alternative. Default: the asset's own, or none (a decorative image) when it has none.</summary>
+    /// <summary>The text alternative. Default: the asset's own, or empty when it has none or is marked decorative.</summary>
     [Parameter]
     public string? Alt { get; set; }
 

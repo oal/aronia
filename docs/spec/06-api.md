@@ -182,14 +182,18 @@ The catalog today:
 | `sites.tree` | Read | `GET /sites/{site}/tree` (`root`, `depth`, `changeset`, `locale`, `limit` 1–200, default 50, `cursor`, `count`; the site's pages as the shared drafts or a changeset have them, depth first, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.search` | Read | `GET /entries/search` (`q`, `locale`, `type`, `site`, `changeset`, `limit` 1–50, default 20, `cursor`; full text over the layer's view, drafts included, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.duplicate` | Write | `POST /entries/{entry}/duplicate` (201; `id`, `changeset`, `target`; every part as the layer has it, into a new entry written as a draft, never published; a page's slug is the first of `{slug}-copy`, `{slug}-copy-2`, … no page's path holds, published or drafted in the shared drafts or the layer (after 50, `-copy-` and six hex digits); while a draft moves what the path hangs off, it is checked both as drafted and as it would publish now; the copy goes right after the original (in a changeset as a recorded place, in the shared drafts as its draft place,
-M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the slug are left empty in the copy, each named in a `uniqueCleared` warning: a unique value identifies one entry, so the copy's would be refused when it publishes, and a made-up variant (a suffixed code, email or ISBN) could publish unnoticed as wrong data or break the field's pattern, while empty is valid in a draft and never a duplicate; retired fields aren't copied, being read-only) |
-| `entries.diff` | Read | `GET /entries/{entry}/diff` (`from` and `to`, each a version id, `draft` or `published`, by default `published` to `draft`; since M24-B2 either may be `none`, nothing: from `none` every field the other side has is new; `changeset` (whose draft `draft` means), `locale`; per part, field by field as `changesets.diff` reports changes; two versions of different parts are `usage`/`badInput`) |
+M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the slug are left empty in the copy, each named in a `uniqueCleared` warning: the copy's would be refused when it publishes, and a made-up variant (a suffixed code, email or ISBN) could publish unnoticed as wrong data; retired fields aren't copied, being read-only) |
+| `entries.diff` | Read | `GET /entries/{entry}/diff` (`from` and `to`, each a version id, `draft` or `published`, by default `published` to `draft`; either may be `none`, nothing: from `none` every field the other side has is new; `changeset` (whose draft `draft` means), `locale`; per part, field by field as `changesets.diff` reports changes; two versions of different parts are `usage`/`badInput`) |
 | `entries.events` | Read | `GET /entries/{entry}/events` (`limit` 1–100, default 20, `cursor`; newest first, with each actor's display name; content events for anyone who reads content, the rest of what the log has about the entry with `audit.read` or to the actor who did it; events of changesets the actor doesn't see are left out before paging, [09](09-security.md#changesets-and-sites)) |
 | `events.list` | Read | `GET /events` (`type` an exact name, `prefix.*` or `*`; `actor` an id or `me`; `client`; `entry`; `changeset`; `since`; `limit` 1–100, default 20; `cursor`; newest first, with actor names and payloads; `audit.read` and the `admin` scope; limited readers get unseen changesets and other sites' entries left out in SQL before paging, [09](09-security.md#audit)) |
 | `drafts.list` | Read | `GET /entries/{entry}/drafts` (the shared draft's parts, then each open changeset's, most recently written first: changed fields, conflicts, revision, who wrote it last and when, and the changeset's title, kind, state and owner; `changes`: what unfinished changesets record without a draft, each with `changeset`, `locale` (null for the whole entry) and `kind` (`move`, `unpublish`, `delete`, `restore`, `visibility`, `publishUntil`; not `create`), the most recently written changeset first, then changeset id, kind and locale) |
 | `drafts.discard` | Write (destructive) | `POST /entries/{entry}/drafts/discard` (`changeset`, `target`, `locale` (`invariant` or a locale; every part with changes when left out); each part's draft becomes a checkpoint first (reason `discard`), so `entries.restoreVersion` brings it back; the shared draft goes back to what is published (an unpublished part keeps an empty draft); an entry the changeset created is `usage`/`badInput` (remove it with `changesets.removeEntry`); nothing to discard is `not_found`/`draft`; writes `entry.draftDiscarded`; an agent confirms the dry run) |
-| `drafts.lease` | Write | `POST /entries/{entry}/leases` (`locale`, `changeset`, `takeOver`; takes or renews the caller's edit lease on the variant (and the invariant part) in the layer, or answers who holds it (`held: false`, the holder's `lease`) instead of failing; `takeOver: true` takes it and writes `draft.leaseTakenOver`; `renewAfter` in seconds; the holder taken over from sees `takenOver: true` on its next call; `target` (`"shared"`), and without `changeset` or `target` the layer the caller's writes go to, an agent's per-client changeset for an agent; `target` pairs with `changeset` as a write's does, so `target: "changeset"` without `changeset` and `changeset` with `target: "shared"` are `usage`/`badInput` (`drafts.releaseLease` too); [13](13-admin.md#edit-leases)) |
-| `drafts.releaseLease` | Write | `POST /entries/{entry}/leases/release` (`locale`, `changeset`; `released` only for the caller's own live lease; someone else's is left alone) |
+| `drafts.lease` | Write | `POST /entries/{entry}/leases` (`field`, `locale`, `changeset`, `target`, `takeOver`; takes or renews the caller's [edit lease](13-admin.md#edit-leases) on a top-level `field`, or on the variant and invariant part without one; `held: false` names the holder in `lease` and all conflicts in `others`; `takeOver: true` takes them over and writes `draft.leaseTakenOver`; `renewAfter` seconds) |
+| `drafts.releaseLease` | Write | `POST /entries/{entry}/leases/release` (`field`, `locale`, `changeset`, `target`; `released` only for the caller's own live lease) |
+| `live.stream` | Read | `GET /live` (`since` or `Last-Event-ID`; [hints](13-admin.md#live-updates) as server-sent events, never content, [09](09-security.md#audit); `reset` for an unknown cursor or too much missed, `expired` when the token stops; at most `Aronia:Live:StreamsPerToken` (4) a token and `Aronia:Live:Streams` (200) a replica; `refused`/`liveOff` without `Aronia:Live:Enabled`) |
+| `presence.list` | Read | `GET /presence` (`entry`, `changeset`; [who is there](13-admin.md#presence), where readable) |
+| `presence.report` | Write | `POST /entries/{entry}/presence` (a form's, every 15 seconds; agents refused) |
+| `presence.leave` | Write | `POST /entries/{entry}/presence/leave` (form close) |
 | `uploads.file` | Read | `GET /uploads/{sha256}/file` (`w`, `fmt`, `preset`, `dpr`; a blob's file or an unsigned transform, with `content:read`: the file, `nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, attachment for active types, private cache; a width outside it is `refused`/`signatureRequired`) |
 | `uploads.link` | Read | `GET /uploads/{sha256}/link` (`content:read`; a signed URL for a blob, good without a token at `GET /uploads/{sha256}/content?access=…` until the next hour ends, with ranges) |
 | `forms.list` | Read | `GET /forms`: forms with non-spam `submissions`/`unhandled`, `spam`, `live`, `deleted`, `access` (`none`/`locales`/`whole`); deleted under last title; counts null outside; shared forms only without site limit, counts 0 |
@@ -209,7 +213,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `tokens.create` | Write | `POST /tokens` (201) |
 | `tokens.list` | Read | `GET /tokens` (`all`, `limit`) |
 | `tokens.revoke` | Write | `POST /tokens/{token}/revoke` |
-| `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview; `published` since M24-A1, `versions` since M24-B1 ([below](#comparing-a-changeset-m24)); optional `language` selects the language of the preview's field hints (one of the host's languages, else `usage`/`badInput`; default the creator's stored `users.language`, else the model's own) |
+| `preview.createToken` | Write | `POST /preview-tokens` (201): the token, its `secret`, and `url`, the site's preview template (`sites.list`'s `preview`, the default locale's with a host per locale) with the token in it, left out when the site has no preview; `published`, `versions` ([below](#comparing-a-changeset-m24)); optional `language` selects the language of the preview's field hints (one of the host's languages, else `usage`/`badInput`; default the creator's stored `users.language`, else the model's own) |
 | `runs.get` | Read | `GET /runs/{run}` (a stored result leaves out a changeset the actor doesn't see; when the run's own changeset is unseen, its problem keeps only code, reason, title and cause whatever it names, and its result keeps counts, booleans, codes and step outcomes with no changeset or entries; otherwise a stored problem about another unseen changeset keeps only code, reason, title and cause without its id, title, owner or time; an agent or the assistant is refused `refused`/`agentNotAllowed` for a run of an operation marked `NoAgents` or one the catalog no longer knows) |
 | `runs.list` | Read | `GET /runs` (the same for each run, with one read of the changesets for the whole list, each run's own included, and none for an actor who reads every site; an agent's or the assistant's list leaves out `NoAgents` operations and operations the catalog no longer knows in SQL before `limit`; people see every run as before) |
 | `runs.cancel` | Write | `POST /runs/{run}/cancel` (your own; its answer has the same stored result and problem limits, and an agent or the assistant is refused as for `runs.get`) |
@@ -268,9 +272,9 @@ visibility the changeset changes carries
 `visibility` in `changesets.diff` (`before` and `after`, its own names; `widens`; `pages`, the pages whose effective
 visibility changes with each one's `before`, `after` and `widens`; `count`), computed against what is published as
 `entries.setVisibility`'s dry run is. An entry with recorded `publishUntil` changes carries `publishUntil.parts` (`locale`, null for the whole entry; `before`, `after`). `changesets.publish` returns the changeset and, per entry, the versions written,
-the parts unpublished, its lifecycle and routes. Since M8-B2 a changeset read and `changesets.diff` carry its `review`
+the parts unpublished, its lifecycle and routes. A changeset read and `changesets.diff` carry its `review`
 (`requested`, `approvals` with `by`, `at`, `method`, `contentHash`, `current` and `comment`, `rejected`, `approved`,
-`approvalStale`, `approvalPath`; since M8-C also `history`, every review step oldest first with its `kind`
+`approvalStale`, `approvalPath`; also `history`, every review step oldest first with its `kind`
 (`requested`, `approved`, `rejected`, `dropped`), and `authors`, everyone who wrote to it with `agent`;
 [03](03-content-model.md#changeset-lifecycle)); `changesets.list` items carry `reviewRequestedAt` and `authors` (two
 queries for the page), and a refusal for want of an approval
@@ -310,8 +314,8 @@ Published-only tokens are built, and version overlays and `changesets.compare`.
   `changesets`/`shared` (`usage`/`badInput`); `versions` names a published changeset only, anything else is
   `conflict`/`changesetNotPublished`. Both need what a stack needs (`content.read`, the site, the changeset readable to the actor)
   and keep its expiry rules and lineage (`details.parent`, the token that made it). A `versions` token's overlay is the token's site's
-  (a changeset that touched two sites has one per site and side), and its `url` is that site's preview link. `GET /api/query/v1/preview` answers `published` (since M24-A1, always) and `versions` (since M24-B1:
-  `{ changeset, side }`, or null) beside `changesets` and `shared`; an adapter that doesn't know them previews as before.
+  (a changeset that touched two sites has one per site and side), and its `url` is that site's preview link. `GET /api/query/v1/preview` answers `published` (always) and `versions`
+  (`{ changeset, side }`, or null) beside `changesets` and `shared`; an adapter that doesn't know them previews as before.
 - **`changesets.compare`**: `GET /changesets/{changeset}/compare`, paged as `changesets.diff` is (`limit`, `cursor`,
   `next`, `total`; a cursor bound to the changeset). Per entry: its `kind` (`changed`, `created`, `deleted`, `unpublished`,
   `moved`), its parts (`locale`, with the `before`, `after` and `current` version ids of a published changeset, or the revision of
@@ -377,15 +381,15 @@ two can never collide:
 ```
 
 - A reference that isn't selected comes back as a **stub**: `id`, `type`, and `sys` with `title`, `url` and `locale`,
-  the locale the URL is in (`null` with the URL). That's enough to render a link. A selected reference comes back as the full object. The type follows from the selection,
+  the locale the URL is in (`null` with the URL). A selected reference comes back whole. The type follows from the selection,
   so there is never a `string | Asset` union (a `MediaRef`-style union).
 - `type` is always top-level, so TS discriminated unions narrow on it.
-- Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
-  type has no optional member.) As read (the Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
+- Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. As read (the
+  Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
   shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
   entry ([07](07-frontend.md#visual-editing)).
-- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `focalPoint` and `placeholder` to the stub.
-  They come from the asset's published `blob` field (`null` while it has none, or isn't published);
+- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `decorative`, `focalPoint` and `placeholder` to it.
+  The others come from the asset's published fields (`null` while it has none, or isn't published); `decorative` is always a boolean, `false` when unset or not live.
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
   `placeholder` (a ThumbHash) is v1. An asset read whole (or expanded by `select`) carries the same URL as its
   `fields.blob.url`. Authoring reads build the same stubs.
@@ -576,7 +580,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 |---|---|---|---|
 | `usage` | 400 | 1 | `badInput`, `unknownField`, `unknownType`, `notFilterable`, `notSortable`, `badRef`, `badPath`, `badSelect`, `badCursor`, `notSupported`, `readOnlyField`, `badConfirmToken`, `methodNotAllowed` (HTTP 405, with `Allow`) |
 | `unauthenticated` | 401 | 8 | `missingToken`, `invalidToken`, `tokenExpired`, `tokenRevoked` |
-| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `agentNotAllowed` (issue 833: an agent or the admin assistant on an operation marked `NoAgents`, and an agent or the assistant rotating a service client not marked as an agent's), `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove`, `serviceClient`, `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser`, `lastRoleManager`, `draftLeased` (only when leases are blocking), `outsideChangeset` (the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
+| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `agentNotAllowed` (issue 833: an agent or the admin assistant on an operation marked `NoAgents`, and an agent or the assistant rotating a service client not marked as an agent's), `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove`, `serviceClient`, `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser`, `lastRoleManager`, `draftLeased` (only when leases are blocking), `liveOff`, `outsideChangeset` (the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user`, `endpoint` (content the actor can't read is also `not_found`) |
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists`, `noRoomBetween`, `turnRunning` (the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)), `tooManyRuns` ([runs](#long-running-operations)), `syncChangesetWaiting` (a sync source's pending changeset in sites the actor doesn't read is still waiting, [09](09-security.md#changesets-and-sites)) |
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `targetLanguageMissing`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages under it there, created in it or moved there by environment sync, [03](03-content-model.md#as-built-m2-b)), `createdInChangeset` (moving an entry out of a changeset before what it needs there), `visibilityLeftOut` (moving one out that fewer may read there), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` ([03](03-content-model.md#reserved-addresses-m19)), `pathTooLong`, `treeTooDeep` ([03](03-content-model.md#routes)), `checkFailed` (a publish check of the content type, [04](04-schema.md#validation)) |
@@ -772,29 +776,30 @@ the first one's id and number at the top for single-part entries, the locales th
 - `draft.changedFields` lists the top-level fields the draft changes from its base, the unit of merging in v1.
   `otherLocales` lists each other language whose draft this write changed by carrying a matched list's change or
   entering with the shared drafts ([03](03-content-model.md#components)): its locale, the part's new revision (one
-  for all parts), and its changed fields, empty when a carry returns it to its published version and deletes the
-  draft. Every entry write carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report it empty; dry runs match. A carry warns `matchedListKeys` and `textsLost` naming each language whose texts it removed or replaced. A publish leaving out a non-live carried-only language
-  warns `languageNotLive`, and its carry `textsLost`.
-- `changes` lists exactly what this write changed, per component by key, from the same differ as `changesets.diff`:
-  list ops and a list set whole show the items inserted (`before` null), removed (`after` null) and changed inside,
-  and the order (`sections#order`) unless the list is the old one without removed items and new ones appended (so an
-  insert elsewhere, or a move, reports it).
-- `sideEffects` shows what hooks changed: always empty, since the hooks (`IBeforeSave<T>`,
-  [10](10-platform.md#modules)) aren't built yet.
-- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to the version holding its texts, or null if none was lost: carries no text. One `entries.update` restores texts in one revision. A gone version brings items back empty, warned `textsNotRestored`; `textsKept` names a language changed since, and its changes stay.
-- `leasedBy` comes on every result that carries `warnings` (entry writes, `ChangesetView` from
-  `changesets.addEntry` and `changesets.removeEntry`, `DraftDiscardResult` from `drafts.discard`, and `plans.apply`)
-  when the write touched a part someone else holds an edit lease on: the executor attaches what the core noted,
-  whichever handler wrote ([13](13-admin.md#edit-leases)). The CLI's envelope and both MCP servers pass `warnings` on.
-- A warning may carry `count` and `entries` (ids). `entries.delete` of a tree page with pages
-  under it that aren't placed (never published or unpublished: they live in its drafted children, [05](05-storage.md#drafted-places))
-  warns `unplacedChildren` with how many and the first 20 ids, in the shared draft and when the delete is recorded in a
-  changeset (the changeset's view of its children), on the dry run and the real call alike: deleted, it hides them
-  from the tree until it is restored or they are moved under another page. They stay drafts and aren't deleted.
-- A plan written into an existing open changeset warns `unnamedEntries` for entries created in
-  that changeset that no step of the plan names or touches, with `count` and the first 10 ids in `entries`, on the dry
-  run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
-  its type and id only.
+  for all parts it changes), and its changed fields, empty when a carry returns it to its published version and
+  deletes the draft. Every entry write carries it; creates, duplicates and `entries.addLocale`
+  with `from` report it empty; dry runs match. A carry warns `matchedListKeys`, and `textsLost` naming each language
+  whose texts it removed or replaced ([03](03-content-model.md#components)). A non-live
+  carried-only language left out warns `languageNotLive`; its carry `textsLost`.
+- `changes` lists exactly what this write changed, per component by key, from the same differ as
+  `changesets.diff`: list ops and a list set whole show the items inserted (`before` null), removed (`after` null)
+  and changed inside, and the list's order (`sections#order`) unless it is the old list with removed items dropped
+  and new ones appended (so an insert elsewhere, or a move, reports it).
+- `sideEffects` shows what hooks changed: always empty, since hooks (`IBeforeSave<T>`,
+  [10](10-platform.md#modules)) are not built yet.
+- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to the version holding its texts, or null if none was lost; it carries no text. A gone version brings items back empty, warned `textsNotRestored`; `textsKept` names a language changed since, keeping its changes.
+- `leasedBy` comes on every result that carries `warnings` (entry writes, `changesets.addEntry`,
+  `changesets.removeEntry`, `drafts.discard` and `plans.apply`) when the write met someone else's edit lease
+  ([13](13-admin.md#edit-leases)): one on the whole part, or a claim on a field it changes. `entries.replacePart` and a
+  move of a component list meet every claim on the part. The CLI's envelope and both MCP servers pass `warnings` on.
+- A warning may carry `count` and `entries` (ids). `entries.delete` of a tree page with unplaced pages under it
+  (never published or unpublished: they live in its drafted children, [05](05-storage.md#drafted-places)) warns
+  `unplacedChildren` with how many and the first 20 ids, in the shared draft and when recorded in a changeset (its
+  view of its children), on dry runs and real calls alike: deleting hides them from the tree until it is restored or
+  they are moved. They stay drafts and aren't deleted.
+- A plan written into an existing open changeset warns `unnamedEntries` for entries created there that no step names
+  or touches, with `count` and the first 10 ids in `entries`, on dry runs and real calls alike and once at the end of a
+  run ([08](08-agents.md#plans)); the message names each entry by its type and id only.
 - `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset` values set a field
   (the same field after renamed keys, except a computed value's whole key, and for a localized field only in the same
   locale with the default filled in; compared after `$key` is resolved) and a later value overrides it with a
@@ -914,7 +919,7 @@ authenticated, for MCP too):
   `429` `rate_limited`/`tooManyBytes` with `Retry-After`; one whose body alone is over the cap is `usage`/`tooComplex`, since waiting wouldn't help. Uploads and
   plans with files (multipart) go to disk and aren't counted. Like the other limits it is off in development unless turned on, and exempt networks are exempt.
 - **Not limited:** the health endpoints, the admin's static files, requests from loopback (`ExemptLoopback`; unset,
-  true in development only: outside it a proxy on the same machine would make every client loopback; since M10-B) and
+  true in development only: outside it a proxy on the same machine would make every client loopback) and
   from `Aronia:RateLimits:ExemptNetworks` (CIDR, say the front end's servers, which otherwise send anonymous requests
   from one address; or give them a read token; on `forms`, an exempt sender exempts itself only, and its visitors'
   keys are still counted). Limits off, and the loopback exemption in development, stay as before for every policy.
@@ -1147,8 +1152,8 @@ An optional reference to an entry that isn't live is `null` on the site; a publi
 - **It is judged as the site is after the publish.** A target going live in the same publish gives none. One whose end time has passed
   when the changeset publishes, or is scheduled to, does, with that time.
 - **Only what this publish puts live is asked**, never what was live before.
-- **`pictureWithoutText`** has the same fields: a part going live shows an image without `alt` or a text of its own.
-  Only dry runs and validations give it.
+- **`pictureWithoutText`** has the same fields: a part going live shows an image not marked decorative without `alt`
+  or a text of its own. Only dry runs and validations give it.
 - When the caller withholds personal data and the field holds it, the warning stays without its `target`.
 
 ### Publishing entries together

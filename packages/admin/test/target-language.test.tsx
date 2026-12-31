@@ -201,7 +201,7 @@ describe("creating a [RequiresTargetLanguage] target from a reference", () => {
     { name: "a changeset", changeset: CS, layer: { changeset: CS } },
   ])("says which language it gets with a one-language entry, and adds none, in $name", async ({ changeset, layer }) => {
     const { fake, step } = await openCreate(pageScratch(["en"], changeset));
-    expect(within(step).getByTestId("create-languages").textContent).toBe("It gets these languages: English.");
+    expect(within(step).getByTestId("create-languages").textContent).toBe("Languages: English.");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await screen.findByTestId("create-form");
@@ -214,7 +214,7 @@ describe("creating a [RequiresTargetLanguage] target from a reference", () => {
     { name: "a changeset", changeset: CS, layer: { changeset: CS } },
   ])("creates in the edited language, then adds the others empty, in $name", async ({ changeset, layer }) => {
     const { fake, step } = await openCreate(pageScratch(["en", "nb"], changeset));
-    expect(within(step).getByTestId("create-languages").textContent).toBe("It gets these languages: English and Norwegian Bokmål.");
+    expect(within(step).getByTestId("create-languages").textContent).toBe("Languages: English and Norwegian Bokmål.");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await screen.findByTestId("create-form");
@@ -227,7 +227,7 @@ describe("creating a [RequiresTargetLanguage] target from a reference", () => {
 
   it("makes the language being edited first, and adds the page's other languages after it", async () => {
     const { fake, step } = await openCreate(pageScratch(["en", "nb"], null, "nb"));
-    expect(within(step).getByTestId("create-languages").textContent).toBe("It gets these languages: Norwegian Bokmål and English.");
+    expect(within(step).getByTestId("create-languages").textContent).toBe("Languages: Norwegian Bokmål and English.");
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Kontaktskjema" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     await screen.findByTestId("create-form");
@@ -400,7 +400,7 @@ describe("the New entry dialog", () => {
     const warning = await within(dialog).findByTestId("create-missing-languages");
     expect(warning.textContent).toContain("Norwegian Bokmål");
     expect(pathname()).toBe("/content/types/form");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Open it" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open" }));
     await waitFor(() => expect(pathname()).toBe(`/entries/${FORM_ID}`));
   });
 });
@@ -463,8 +463,8 @@ describe("adding a missing language from the publish refusal", () => {
     const fake = refusalHost();
     const { router } = renderProblems(fake);
     const button = await screen.findByRole("button", { name: "Add Norwegian Bokmål to Contact form" });
-    expect(screen.getByText("A language is missing")).toBeTruthy();
-    expect(screen.getByText("Contact form has no text in Norwegian Bokmål yet.")).toBeTruthy();
+    expect(screen.getByText("Missing language")).toBeTruthy();
+    expect(screen.getByText("Contact form doesn't have content in Norwegian Bokmål yet.")).toBeTruthy();
     expect(screen.getByText("Add the language, then publish.")).toBeTruthy();
     expect(screen.queryByText("Needs Contact form in Norwegian Bokmål.")).toBeNull();
     expect(await axeViolations()).toEqual([]);
@@ -473,7 +473,7 @@ describe("adding a missing language from the publish refusal", () => {
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${FORM_ID}/locales`)!.body).toEqual({ locale: "nb", target: "shared" });
     const notice = await screen.findByTestId(`language-added-${FORM_ID}-nb`);
     expect(notice.getAttribute("role")).toBe("status");
-    expect(notice.textContent).toContain("Norwegian Bokmål was added to Contact form.");
+    expect(notice.textContent).toContain("Added Norwegian Bokmål to Contact form.");
     const open = within(notice).getByRole("button", { name: "Open Contact form in Norwegian Bokmål" });
     await waitFor(() => expect(document.activeElement).toBe(open));
     fireEvent.click(open);
@@ -538,16 +538,16 @@ describe("adding a missing language from the publish refusal", () => {
   it("names the target and the language in Norwegian too", async () => {
     renderProblems(refusalHost(), null, ["nb-NO"]);
     expect(await screen.findByRole("button", { name: "Legg til norsk bokmål i Contact form" })).toBeTruthy();
-    expect(screen.getByText("Det mangler et språk")).toBeTruthy();
-    expect(screen.getByText("Contact form har ikke tekst på norsk bokmål ennå.")).toBeTruthy();
-    expect(screen.getByText("Legg til språket, og publiser.")).toBeTruthy();
+    expect(screen.getByText("Mangler språk")).toBeTruthy();
+    expect(screen.getByText("Contact form har ikke innhold på norsk bokmål ennå.")).toBeTruthy();
+    expect(screen.getByText("Legg til språket og publiser.")).toBeTruthy();
   });
 
   it("shows why and no button when the entry's rights don't cover changing it in that language", async () => {
     const fake = refusalHost({ rights: { variant: [], invariant: [], matchedItems: false } });
     renderProblems(fake);
     const why = await screen.findByTestId(`add-language-no-permission-${FORM_ID}-nb`);
-    expect(why.textContent).toBe("You can't add Norwegian Bokmål to Contact form: your access doesn't cover it.");
+    expect(why.textContent).toBe("You don't have permission to add Norwegian Bokmål to Contact form.");
     expect(screen.queryByRole("button", { name: /Add Norwegian/ })).toBeNull();
     // The rule comes from the target entry's rights, read in the missing language.
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${FORM_ID}` && queryOf(c).get("locale") === "nb")).toBe(true);
@@ -583,7 +583,7 @@ describe("a target's languages at the edges", () => {
       return undefined;
     });
     renderProblems(fake);
-    await screen.findByText("Contact form has no text in Norwegian Bokmål yet.");
+    await screen.findByText("Contact form doesn't have content in Norwegian Bokmål yet.");
     await new Promise((r) => setTimeout(r, 200));
     expect(screen.queryByRole("button", { name: /Add Norwegian/ })).toBeNull();
     expect(screen.getByTestId(`add-language-not-on-site-${FORM_ID}-nb`)).toBeTruthy();
@@ -601,7 +601,7 @@ describe("a target's languages at the edges", () => {
     renderProblems(fake, CS);
     fireEvent.click(await screen.findByRole("button", { name: "Add Norwegian Bokmål to Contact form" }));
     const notice = await screen.findByTestId(`language-added-${FORM_ID}-nb`);
-    expect(notice.textContent).toContain("It has no text there yet.");
+    expect(notice.textContent).toContain("No content yet.");
     expect(localeAdds(fake).map((c) => c.body)).toEqual([{ locale: "nb", target: "shared" }]);
   });
 });

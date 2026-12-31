@@ -14,6 +14,7 @@ import { isObject, type JsonObject } from "../model/diff.js";
 import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
 import { languagesToAskAbout } from "../model/matched.js";
 import { childPath, getAt, itemPath, topOf } from "../model/patch.js";
+import { WholeHeld } from "./ClaimNote.js";
 import { FormContext, sameFieldOwner, sameFormShared, useForm, type FormContextValue } from "./context.js";
 import type { Appearance, FieldEditorProps } from "./registry.js";
 import { ListLine } from "./write/ListLine.js";
@@ -253,9 +254,10 @@ function KeyedList({
     const item = items[from]!;
     const others = items.filter((_, i) => i !== from);
     const anchor = to === 0 ? { before: others[0]!.key } : { after: others[to - 1]!.key };
-    ctx.op({ op: "move", path: p.path, key: item.key, ...anchor });
-    ctx.announce(t("editor.list.moved", { name: nameOf(item), position: to + 1, count: items.length }));
-    refocus(list.current, `${p.id}-${item.key}`, button);
+    ctx.reorder({ op: "move", path: p.path, key: item.key, ...anchor }, () => {
+      ctx.announce(t("editor.list.moved", { name: nameOf(item), position: to + 1, count: items.length }));
+      refocus(list.current, `${p.id}-${item.key}`, button);
+    });
   };
   // Focus goes to the next item (or the one before, or Add), not to the page.
   const removeItem = (key: string, name?: string) => {
@@ -309,6 +311,7 @@ function KeyedList({
   return (
     <div className={`keyed-list${p.appearance === "place" ? " keyed-list-place" : ""}`} id={p.id} ref={root}>
       {lockedHint(itemsLocked, limitId, t("matched.limited"), p.path === topOf(p.path))}
+      {ctx.orderHeld?.path === p.path ? <WholeHeld text={t("claim.order", { names: ctx.orderHeld.names })} onTakeOver={ctx.orderHeld.takeOver} /> : null}
       {items.length === 0 && emptyText ? <p className="muted">{emptyText}</p> : null}
       {items.length > 1 ? (
         <div className="keyed-list-tools">

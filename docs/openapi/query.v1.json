@@ -3110,6 +3110,7 @@
               "lastRoleManager",
               "lastSignInMethod",
               "liveChildren",
+              "liveOff",
               "localIdentityNotAllowed",
               "lockTableFull",
               "maintenance",
@@ -3553,6 +3554,12 @@
             "reason": "agentNotAllowed",
             "description": "Only people and the site's own code can run this operation; an agent token or the admin assistant can't.",
             "hint": "Do it yourself in the admin, or don't try to reach the same result through another operation."
+          },
+          {
+            "code": "refused",
+            "reason": "liveOff",
+            "description": "Presence and the live stream are turned off on this host (Aronia:Live:Enabled).",
+            "hint": "Turn them on in the host's configuration; field claims keep working without them."
           },
           {
             "code": "refused",
@@ -4247,8 +4254,8 @@
           {
             "code": "rate_limited",
             "reason": "tooManyStreams",
-            "description": "Too many preview streams are open for the token or on the replica.",
-            "hint": "Close another preview stream, or wait for one to end."
+            "description": "Too many long-lived streams are open for the token or on the replica.",
+            "hint": "Close another stream, or wait for one to end."
           },
           {
             "code": "rate_limited",

@@ -79,11 +79,11 @@ describe("the list in every language", () => {
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByTestId("matched-remove-question").textContent).toBe(
-      "The item goes from every language, with any text it has in Norwegian Bokmål. That text is in History or in the published version, so it can be brought back.",
+      "This removes the item and its text in Norwegian Bokmål. You can still restore it from History or the published version.",
     );
     expect(writes(fake)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(screen.getAllByRole("textbox", { name: /Text|Tekst/ })).toHaveLength(1));
     await waitFor(() => expect(writes(fake).length).toBeGreaterThan(0));
     const remove = writes(fake).flatMap((call) => ((call.body as { ops?: { op: string; key: string }[] }).ops ?? []));
@@ -96,10 +96,10 @@ describe("the list in every language", () => {
     const fake = await open(world);
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
     const dialog = await screen.findByRole("alertdialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
     const toast = await screen.findByTestId("toast");
-    expect(toast.textContent).toContain("Tickets removed.");
+    expect(toast.textContent).toContain("Removed Item: Tickets.");
     const before = writes(fake).length;
     fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
     await waitFor(() => {
@@ -117,7 +117,7 @@ describe("the list in every language", () => {
     const world = matchedWorld();
     const fake = await open(world);
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
     const first = screen.getByDisplayValue("Passport");
     fireEvent.change(first, { target: { value: "Passport later" } });
@@ -142,7 +142,7 @@ describe("the list in every language", () => {
     const world = matchedWorld();
     const fake = await open(world);
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     const toast = await screen.findByTestId("toast");
     fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
@@ -154,7 +154,7 @@ describe("the list in every language", () => {
     const world = matchedWorld();
     const fake = await open(world);
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
     const toast = await screen.findByTestId("toast");
     fireEvent.click(within(toast).getByRole("button", { name: "Close" }));
@@ -173,10 +173,10 @@ describe("the list in every language", () => {
     });
     await open(world);
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
     fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
-    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("The item is back without its text in Norwegian Bokmål."));
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("Restored without text in Norwegian Bokmål."));
     expect(screen.getByTestId("toast").textContent).not.toContain("Undo");
   });
 
@@ -187,7 +187,7 @@ describe("the list in every language", () => {
         ? problem(500, "internal", "internal", "It broke.", "Try again.")
         : undefined);
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
     fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
     await waitFor(() => {
@@ -210,7 +210,7 @@ describe("the list in every language", () => {
       return undefined;
     });
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(failed).toBe(true));
     await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
     const toast = await screen.findByTestId("toast");
@@ -233,12 +233,12 @@ describe("the list in every language", () => {
       return undefined;
     });
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(attempts).toBe(1));
     await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
     fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(attempts).toBe(2));
-    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("The removal couldn't be undone. Try again."));
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("Couldn't undo the removal. Try again."));
     expect(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 
@@ -265,7 +265,7 @@ describe("the list in every language", () => {
     await screen.findByTestId("entry-editor");
     await waitFor(() => expect(screen.getAllByRole("textbox", { name: /Text|Tekst/ }).length).toBeGreaterThan(0));
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(lost).not.toBeNull());
     await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
     fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
@@ -288,9 +288,9 @@ describe("the list in every language", () => {
     });
     await open(world);
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     const notice = await screen.findByTestId("matched-warnings");
-    expect(notice.textContent).toContain("Some of the content in Swedish is replaced or removed");
+    expect(notice.textContent).toContain("Some content in Swedish is replaced or removed");
     expect(notice.textContent).not.toContain("English");
     expect(notice.textContent).not.toContain("Norwegian Bokmål");
   });
@@ -359,8 +359,8 @@ describe("warnings about other languages", () => {
     await open(world, "en");
     fireEvent.click(await screen.findByRole("button", { name: /Add Item/ }));
     const notice = await screen.findByTestId("matched-warnings");
-    expect(notice.textContent).toContain("The request also gets the drafts in Norwegian Bokmål.");
-    expect(notice.textContent).toContain("Some of the content in Swedish is replaced or removed");
+    expect(notice.textContent).toContain("Drafts in Norwegian Bokmål will also move into this request.");
+    expect(notice.textContent).toContain("Some content in Swedish is replaced or removed");
   });
 
   it("shows the textsKept warning in Norwegian with the language's name", async () => {
@@ -424,19 +424,19 @@ describe("someone who may change only some languages", () => {
     const fake = await open(world);
     await waitFor(() => expect(screen.getByTestId("matched-limit")).toBeTruthy());
     const limit = screen.getByTestId("matched-limit");
-    expect(limit.textContent).toContain("Your permissions don't cover that");
+    expect(limit.textContent).toContain("requires broader permissions");
     const add = screen.getByRole("button", { name: /Add Item/ }) as HTMLButtonElement;
     expect(add.disabled).toBe(true);
     expect(add.getAttribute("aria-describedby")).toBe(limit.id);
     expect(within(cardOf("Tickets")).getByRole("button", { name: /up$/ })).toHaveProperty("disabled", true);
     expect(within(cardOf("Tickets")).getByRole("button", { name: /down$/ })).toHaveProperty("disabled", true);
     expect(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / })).toHaveProperty("disabled", true);
-    expect(within(cardOf("Tickets")).getByRole("button", { name: /^More for / })).toHaveProperty("disabled", true);
+    expect(within(cardOf("Tickets")).getByRole("button", { name: /^More actions for / })).toHaveProperty("disabled", true);
     expect(screen.getByDisplayValue("Tickets")).toHaveProperty("readOnly", false);
     // The invariant short name is read-only with the reason, and says so on its row.
     const invariant = screen.getByDisplayValue("second");
     expect(invariant).toHaveProperty("readOnly", true);
-    expect(invariant.closest("[data-path]")?.textContent).toContain("your permissions cover only some of them");
+    expect(invariant.closest("[data-path]")?.textContent).toContain("your permissions only cover some of them");
     expect(writes(fake)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
   });
@@ -456,7 +456,7 @@ describe("publishing some languages", () => {
     expect(nb.checked).toBe(false);
     expect(nb.disabled).toBe(true);
     const why = within(dialog).getByTestId("publish-language-left-out-nb");
-    expect(why.textContent).toBe("1 text is missing");
+    expect(why.textContent).toBe("1 missing text");
     expect(nb.getAttribute("aria-describedby")!.split(" ")).toContain(why.id);
     expect(within(why).getByRole("link").getAttribute("href")).toBe(`/admin/entries/${ID}?locale=nb&field=items`);
     // The languages are shown once: the list's heading, not the facts box above it.
@@ -468,7 +468,7 @@ describe("publishing some languages", () => {
     fireEvent.click(within(dialog).getByTestId("publish-confirm"));
     await waitFor(() => expect(realPublish(fake)).toHaveLength(1));
     expect(realPublish(fake)[0]!.body).toEqual({ with: [], locales: ["en"] });
-    expect((await screen.findByTestId("toast")).textContent).toContain("English is published. Norwegian Bokmål is still a draft.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published English. Norwegian Bokmål remains a draft.");
   });
 
   it("with three languages, ticks only the open one, leaves out the incomplete one and sends the ones chosen", async () => {
@@ -480,7 +480,7 @@ describe("publishing some languages", () => {
     await waitFor(() => expect(languageBox(dialog, "en").checked).toBe(true));
     expect(languageBox(dialog, "nb").checked).toBe(false);
     expect(languageBox(dialog, "sv").checked).toBe(false);
-    expect(within(dialog).getByTestId("publish-language-left-out-nb").textContent).toBe("1 text is missing");
+    expect(within(dialog).getByTestId("publish-language-left-out-nb").textContent).toBe("1 missing text");
     expect(within(dialog).queryByTestId("publish-language-left-out-sv")).toBeNull();
     fireEvent.click(languageBox(dialog, "sv"));
     await waitFor(() => expect(publishCalls(fake).filter((c) => (c.body as { with?: string[] }).with !== undefined).at(-1)!.body).toEqual({ with: [], locales: ["en", "sv"] }));
@@ -541,7 +541,7 @@ describe("publishing some languages", () => {
     });
     fireEvent.click(await screen.findByTestId("editor-publish"));
     let dialog = await screen.findByTestId("publish-entry");
-    await waitFor(() => expect(within(dialog).getByTestId("publish-language-left-out-nb").textContent).toBe("You don't have permission to publish it."));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-language-left-out-nb").textContent).toBe("You don't have permission to publish this."));
     cleanup();
     sessionStorage.clear();
     await open(world, "en", (call) => {
@@ -555,7 +555,7 @@ describe("publishing some languages", () => {
     fireEvent.click(await screen.findByTestId("editor-publish"));
     dialog = await screen.findByTestId("publish-entry");
     const why = await within(dialog).findByTestId("publish-language-left-out-nb");
-    expect(why.textContent).toBe("It refers to an entry that isn't live yet.");
+    expect(why.textContent).toBe("References an unpublished entry.");
     expect(within(why).getByRole("link").getAttribute("href")).toBe(`/admin/entries/${ID}?locale=nb&field=items`);
   });
 
@@ -564,7 +564,7 @@ describe("publishing some languages", () => {
     await open(world, "en");
     fireEvent.click(await screen.findByTestId("editor-publish"));
     const dialog = await screen.findByTestId("publish-entry");
-    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-none").textContent).toBe("No language is ready to publish yet."));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-none").textContent).toBe("No language is ready to publish."));
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-ask").disabled).toBe(false);
     expect(within(dialog).getByTestId<HTMLButtonElement>("publish-schedule").disabled).toBe(false);
@@ -577,12 +577,12 @@ describe("publishing some languages", () => {
     const dialog = await screen.findByTestId("publish-entry");
     await within(dialog).findByTestId("publish-languages");
     fireEvent.click(await within(dialog).findByTestId("publish-ask"));
-    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language with a draft goes along"));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("All languages with drafts will be included"));
     expect(within(dialog).queryByTestId("publish-languages")).toBeNull();
     fireEvent.click(within(dialog).getByTestId("publish-back"));
     await within(dialog).findByTestId("publish-languages");
     fireEvent.click(await within(dialog).findByTestId("publish-schedule"));
-    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language with a draft goes along"));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("All languages with drafts will be included"));
     expect(within(dialog).queryByTestId("publish-languages")).toBeNull();
   });
 
@@ -627,8 +627,8 @@ describe("publishing some languages", () => {
     fireEvent.click(await within(dialog).findByTestId("publish-ask"));
     fireEvent.click(await within(dialog).findByTestId("publish-request-confirm"));
     const notice = await within(dialog).findByTestId("publish-request-languages");
-    expect(notice.textContent).toContain("The request also gets the drafts in Norwegian Bokmål.");
-    expect(within(dialog).getByTestId("publish-request-anyway").textContent).toBe("Move it and ask for approval");
+    expect(notice.textContent).toContain("Drafts in Norwegian Bokmål will also move into this request.");
+    expect(within(dialog).getByTestId("publish-request-anyway").textContent).toBe("Move and request approval");
     fireEvent.click(within(dialog).getByTestId("publish-request-anyway"));
     await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/cs1/entries` && (c.body as { move?: boolean }).move === true && c.confirmToken === "ct_add")).toBe(true));
   });

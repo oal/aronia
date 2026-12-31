@@ -129,10 +129,17 @@ public static partial class OpenApiDocument
             [http.SuccessStatus.ToString(System.Globalization.CultureInfo.InvariantCulture)] = new JsonObject
             {
                 ["description"] = "The result" + (write ? " (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)" : ""),
-                ["content"] = operation.AnswersWithFile
+                ["content"] = operation.AnswersWithStream
+                    // The live event stream itself when the request accepts text/event-stream (live.stream); the JSON shape otherwise.
+                    ? new JsonObject
+                    {
+                        ["text/event-stream"] = new JsonObject { ["schema"] = new JsonObject { ["type"] = "string" } },
+                        ["application/json"] = Json(new JsonObject { ["$ref"] = $"#/components/schemas/{name}Result" }),
+                    }
                     // The file itself (uploads.file), in its own media type; the JSON shape is what other surfaces get.
-                    ? new JsonObject { ["*/*"] = new JsonObject { ["schema"] = new JsonObject { ["type"] = "string", ["format"] = "binary" } } }
-                    : Json(new JsonObject { ["$ref"] = $"#/components/schemas/{name}Result" }),
+                    : operation.AnswersWithFile
+                        ? new JsonObject { ["*/*"] = new JsonObject { ["schema"] = new JsonObject { ["type"] = "string", ["format"] = "binary" } } }
+                        : Json(new JsonObject { ["$ref"] = $"#/components/schemas/{name}Result" }),
             },
             ["default"] = new JsonObject
             {

@@ -29,7 +29,7 @@ const view = () => screen.getByTestId("compare").dataset["view"];
 it("is the new page alone where it was never live, though the changeset didn't make it", async () => {
   renderAt(`/admin/changesets/${changesets.newsletter}?entry=${ids.gardenTalk}`, host(true), { previewUrl: "https://preview.example.com/__aronia/preview?path=/#token={token}" });
   await waitFor(() => expect(view()).toBe("page"));
-  expect((await screen.findByTestId("compare-new-page")).textContent).toContain("This page is new");
+  expect((await screen.findByTestId("compare-new-page")).textContent).toContain("New page");
 });
 
 it("is before and after for a page that is live", async () => {

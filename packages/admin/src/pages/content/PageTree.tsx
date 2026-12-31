@@ -26,7 +26,8 @@ import { MoveDialog, type Moved, type Moving } from "./MoveDialog.js";
 import { MoveConfirmDialog, useMoveConfirmation, type MoveOutcome } from "./moveFlow.js";
 import { NewEntryDialog } from "./NewEntry.js";
 import { describeProblem } from "../../api.js";
-import { LeaseAvatars, LocaleStatuses } from "./parts.js";
+import { PresenceAvatars } from "../../components/PresenceAvatars.js";
+import { LocaleStatuses } from "./parts.js";
 import { useMounts } from "./mounts.js";
 import { childTypesFor, mayPlace, moveInput, type Placed, type Placement } from "./rules.js";
 import { TOP, treeStoreFor, type TreeNode, type TreeScope } from "./treeStore.js";
@@ -624,7 +625,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
                   {marks.map((m) => (
                     <Mark key={m.words} icon={m.icon} words={t(m.words)} tone={m.tone} testId={m.testId} />
                   ))}
-                  {panel ? <LeaseAvatars leases={node.leases} /> : null}
+                  {panel ? <PresenceAvatars entry={node.id} leases={node.leases} /> : null}
                 </span>
                 {panel ? null : (
                   <>
@@ -633,7 +634,7 @@ function TreeOf({ model, scope, variant, expansion, root = null, memory: given, 
                     </span>
                     <OnSite node={node} changeset={scope.changeset} />
                     <span className="tree-leases">
-                      <LeaseAvatars leases={node.leases} />
+                      <PresenceAvatars entry={node.id} leases={node.leases} />
                     </span>
                   </>
                 )}

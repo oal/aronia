@@ -215,7 +215,7 @@ describe("a conflict on a reference", () => {
       more: { kind: "internal", ref: ref(authors[0]!), anchor: null, query: null, url: authors[0]!.url },
     });
     let row = (await screen.findByText("Read more")).closest("[data-path]") as HTMLElement;
-    fireEvent.click(within(row).getByRole("radio", { name: "A page or entry" }));
+    fireEvent.click(within(row).getByRole("radio", { name: "Page or entry" }));
     row = screen.getByText("Read more").closest("[data-path]") as HTMLElement;
     await pickKariFrom(row);
     const box = await screen.findByTestId("field-conflict");

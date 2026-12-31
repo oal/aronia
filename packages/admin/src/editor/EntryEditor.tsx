@@ -18,6 +18,9 @@ import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, Notice, SelectField } from "../components/ui.js";
 import { useReadChangeset, useWorkingChangeset, useWorkingState } from "../components/WorkingIn.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
+import { useHints } from "../live/LiveProvider.js";
+import { useLivePoll } from "../live/poll.js";
+import { usePresence, usePresent, useReportPresence } from "../live/presence.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { isObject, topField, type JsonObject } from "../model/diff.js";
 import type { DrawerTab } from "../model/drawer.js";
@@ -51,8 +54,9 @@ import { FormSections } from "./Form.js";
 import { HistoryPanel } from "./History.js";
 import { EarlierVersion } from "./versions/EarlierVersion.js";
 import { useEarlier } from "./versions/useEarlier.js";
-import { holderName, othersLeases, useLease, type LeaseState } from "./lease.js";
-import { fieldPathAt, LeaseNotice, useLastWords, useLeased } from "./TakenOver.js";
+import { useFormHold } from "./claims.js";
+import { holderName, othersLeases } from "./lease.js";
+import { fieldPathAt, LeaseNotice, useLastWords } from "./TakenOver.js";
 import { AddLocaleDialog, LocaleItems, LocaleSwitcher, useLocaleStatuses, useSiteLocales } from "./locales.js";
 import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
@@ -92,7 +96,7 @@ import { Toast } from "../components/Toast.js";
 import { mayDuplicate, rightsFor, writes } from "../model/rights.js";
 import { RequestReviewDialog } from "../pages/changeset/ChangesetActions.js";
 import { isTransient, neverPublished, noEntry, whereIs, type Layer } from "../model/onlyIn.js";
-import { changesEntry, changesetTitle, takesEntry } from "../model/review.js";
+import { changesEntry, changesetTitle, sameId, takesEntry } from "../model/review.js";
 import { FINISHED_STATES } from "../model/workingIn.js";
 import { siteAddress } from "../model/site.js";
 import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
@@ -444,6 +448,9 @@ interface ShownEntry {
   locale: string | null;
 }
 
+/** The path of the entry's field an element is in: not one of a form made in the picker, which is over it. */
+const fieldOfForm = (at: Element) => (at.closest(".create-form") === null ? fieldPathAt(at) : null);
+
 const NO_FIELDS: readonly string[] = [];
 const EMPTY_MISSING_LOCALES: ReadonlyMap<string, number> = new Map();
 
@@ -571,13 +578,10 @@ function Editor({
   // In the fields its address needs, drawn where the page would show: a field, or a button beside one.
   const [atNeed, setAtNeed] = useState<"field" | "button" | null>(null);
   const editing = canWrite && (field !== null || atNeed !== null || (away === null && (mode !== "browse" || ownStage === "form" || ownStage === "document" || tookOver || (inFields && drawer.open && frame.tab === "fields"))));
-  const own = useLease(api, editing ? target : null, release);
-  // Who else edits is known without asking for the lease: the entry's reads say so.
-  const otherLeases = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient);
-  const holder = me === null ? undefined : otherLeases.find((l) => l.locale === target.locale);
-  const known: LeaseState = own.status === "pending" && canWrite && holder ? { status: "other", holder } : own;
+  // Its fields are claimed one by one as they are changed. (A form made in the picker is over this one, with a hold of its own.)
+  const hold = useFormHold({ api, session, editing, may: canWrite, otherwise: !canWrite || handing, release, fieldAt: fieldOfForm });
+  const { readOnly, lease, takeOverAll: take, forget } = hold;
   // What was typed is written as the person stops editing, and who edits now is read.
-  const { forget } = own;
   const edited = useRef(false);
   useEffect(() => {
     if (editing) {
@@ -599,8 +603,13 @@ function Editor({
       still = false;
     };
   }, [editing, session, forget]);
-  // (A form made in the picker is over this one, with a lease of its own.)
-  const { readOnly, lease, takeOver: take } = useLeased(session, { ...known, asks: own.asks, check: own.check, takeOver: own.takeOver }, !canWrite || handing, (at) => (at.closest(".create-form") === null ? fieldPathAt(at) : null));
+  const present = usePresence(target.entry);
+  // Who else is here: whoever has it open, and whoever holds something in it (an API client has no form to say so).
+  useReportPresence(target, editing);
+  const others = usePresent(useMemo(() => {
+    const leases = othersLeases(session.sys.leases, target, me?.user.id ?? null, adminClient).map((l) => ({ actor: l.actor, name: l.name ?? null, changeset: l.layer ?? null }));
+    return [...present, ...leases];
+  }, [present, session.sys.leases, target, me, adminClient]));
   const [checkpointOpen, setCheckpointOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
   const [adding, setAdding] = useState<string | null>(null);
@@ -611,17 +620,27 @@ function Editor({
 
   useLastWords(saving);
 
-  // Read again now and then: another editor's saved changes show (an answer older than what the form has is ignored). A
-  // save that didn't arrive is tried again, then and when the connection comes back.
+  // Read again as the stream says that something was written here, and now and then without it: another editor's saved changes
+  // show (an answer older than what the form has is ignored).
   const reread = useCallback(() => session.reread(), [session]);
+  useHints(
+    (hint) => hint.kind === "change" && sameId(hint.entry, target.entry) && sameId(hint.changeset, target.changeset) && (hint.locale === null || target.locale === null || hint.locale === target.locale),
+    () => void saving.refresh(),
+  );
+  const pollMs = useLivePoll(REFRESH_MS);
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (document.visibilityState !== "hidden") void saving.refresh();
+    }, pollMs);
+    return () => clearInterval(timer);
+  }, [saving, pollMs]);
+  // A save that didn't arrive is tried again now and then, and when the connection comes back.
   useEffect(() => {
     const retry = () => {
       if (saving.state === "unsaved") void saving.retry();
     };
     const timer = setInterval(() => {
-      if (document.visibilityState === "hidden") return;
-      retry();
-      void saving.refresh();
+      if (document.visibilityState !== "hidden") retry();
     }, REFRESH_MS);
     window.addEventListener("online", retry);
     return () => {
@@ -638,8 +657,8 @@ function Editor({
     return take().then(reread);
   }, [take, reread]);
   useEffect(() => {
-    if (tookOver && own.status === "mine") void reread();
-  }, [tookOver, own.status, reread]);
+    if (tookOver && lease.status === "mine") void reread();
+  }, [tookOver, lease.status, reread]);
 
   // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
   const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, handing, onCarried);
@@ -649,7 +668,7 @@ function Editor({
   }, [arrival]);
 
   // An earlier version of the entry has the stage, over its page or its form, until the person goes back to the draft.
-  const earlier = useEarlier({ session, target, type, model, title: session.sys.title ?? t("entry.untitled"), mayBringBack: !readOnly && mayRun(access.data, "entries.restoreVersion") });
+  const earlier = useEarlier({ session, target, type, model, withWhole: hold.withWhole, title: session.sys.title ?? t("entry.untitled"), mayBringBack: !readOnly && mayRun(access.data, "entries.restoreVersion") });
   const { close: closeEarlier } = earlier;
   useEffect(() => {
     if (away !== null) closeEarlier();
@@ -805,7 +824,7 @@ function Editor({
     queryKey: ["editor-other", target.entry, compare, target.changeset],
     enabled: translating && compare !== null,
     queryFn: () => api.call("entries.get", { entry: target.entry, locale: compare, changeset: target.changeset }),
-    refetchInterval: REFRESH_MS,
+    refetchInterval: pollMs,
   });
   const translation = useMemo((): TranslationView | null => {
     if (!translating || compare === null) return null;
@@ -838,6 +857,7 @@ function Editor({
     type,
     target,
     readOnly,
+    hold,
     takenBy: (lease.status === "takenOver" || lease.status === "other") && lease.holder ? holderName(lease.holder, t, adminClient) : null,
     announce,
     translation,
@@ -865,6 +885,7 @@ function Editor({
     target,
     readOnly,
     readOnlyFields: ctx.readOnlyFields,
+    claims: hold.claims,
     set: (path, value) => ctx.set(path, value),
     channel,
     onStart: ({ path }) => {
@@ -1391,7 +1412,6 @@ function Editor({
   const tools = useMemo(() => hasRichText(model, type), [model, type]) && mode !== "browse" && (!readOnly || session.goesOn !== null) && !covered;
   useLayoutEffect(() => setChrome({ stage: ownStage, mode, modes, pane, covered, tools, trouble }), [setChrome, ownStage, mode, modes, pane, covered, tools, trouble]);
 
-  const holders = otherLeases.map((l, i) => ({ key: `${l.actor.id}|${l.actor.client ?? ""}|${i}`, name: holderName(l, t, adminClient), agent: throughAgent(l.actor, adminClient) }));
   const tabs: readonly TabItem<DrawerTab>[] = [
     ...(frame.stage === "page" || frame.stage === "file" || frame.stage === null ? [{ id: "fields" as const, label: t("editor.tab.fields") }] : []),
     { id: "problems", label: t("problems.title"), count: problems.length > 0 ? i18n.number(problems.length) : null },
@@ -1511,7 +1531,7 @@ function Editor({
       ) : (
         <>
           <BarSlot place="state">
-            <Holders others={holders} />
+            <Holders others={others} />
             {canWrite ? (
               <SaveIndicator state={saving.state} savedAt={saving.savedAt} onRetry={compact === null && failing ? retry : null} />
             ) : access.isPending ? null : (
@@ -1551,7 +1571,7 @@ function Editor({
           {createPortal(
             <>
               {elsewhere !== null ? <OtherEntryNote region={elsewhere} changeset={target.changeset} onEdit={() => editThere(elsewhere)} onClose={() => setElsewhere(null)} /> : null}
-              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} carrying={carrying} covered={field !== null} mayWrite={canWrite} onSite={onSite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
+              <StripNotices lease={lease} onTakeOver={() => void takeOver()} session={session} saving={saving} model={model} type={type} from={carried ?? came} claimed={hold.claims.size > 0} carrying={carrying} covered={field !== null} mayWrite={canWrite} onSite={onSite} onDismissFrom={carried === null ? () => setCame(null) : dismissCarried} />
               {target.changeset === null ? <EndFailedNotes failures={endFailures} title={title} onEnd={onEnd} /> : null}
               {target.changeset === null ? <SentNotes work={sentWork} target={target} title={title} canWrite={canWrite} hasChanges={sys.status === "changed"} onUpdate={canWrite && mayPublishHere && mayRun(access.data, "changesets.updateScheduled") ? (request) => leaveField(() => setUpdating(request)) : null} /> : <><ApprovalSays changeset={target.changeset} /><ApprovalNote changeset={target.changeset} canWrite={canWrite} onTakeBack={canWrite && !readOnly && mayRun(access.data, "changesets.removeEntry") ? () => leaveField(() => onTakeBack({ changeset: target.changeset!, entry: target.entry, title, neverLive: neverPublished({ sys }), saved: () => saving.saved(), handOver: () => saving.handOver() })) : null} /></>}
             </>,
@@ -1641,7 +1661,7 @@ function Editor({
             <ProblemsPanel check={check} model={model} type={type} onGo={goTo} changeset={target.changeset} onCheck={runCheck} />
           </div>
           <div {...panel("details")}>
-            <EntryPanel entry={sys} target={target} statuses={statuses} others={otherLeases} ends={ends} failures={endFailures} sent={sentWork} onEnd={onEnd} />
+            <EntryPanel entry={sys} target={target} statuses={statuses} others={others} ends={ends} failures={endFailures} sent={sentWork} onEnd={onEnd} />
             <VisibilityPanel
               sys={sys}
               target={target}
@@ -1688,6 +1708,7 @@ function Editor({
           session={session}
           model={model}
           type={type}
+          withWhole={hold.withWhole}
           onDiscarded={() => {
             announce(t("discard.done"));
             void onReload();

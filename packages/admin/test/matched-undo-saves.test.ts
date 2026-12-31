@@ -6,7 +6,7 @@ import { sessionOptions } from "../src/editor/useFormValue.js";
 import { EditorSession } from "../src/editor/session.js";
 import type { JsonObject } from "../src/model/diff.js";
 import { readForm } from "../src/model/form.js";
-import { fakeHost, problem, servicesFor, type Answer, type Call } from "../testing/fakeHost.js";
+import { ADMIN_CLIENT, fakeHost, problem, servicesFor, type Answer, type Call } from "../testing/fakeHost.js";
 import { matchedHost, matchedIds, matchedManifest, matchedWorld } from "../testing/matchedFixtures.js";
 
 type Next = () => Promise<Answer>;
@@ -29,8 +29,18 @@ async function start(gate: (call: Call, next: Next) => Promise<Answer> = (_, nex
     ((world.fields[locale]!["items"] as JsonObject[]).find((i) => i["key"] === key)?.["fields"] as JsonObject | undefined)?.["text"];
   const both = (key: string) => [text("en", key), text("nb", key)];
   const writes = () => fake.calls.filter((c) => c.method === "PATCH");
-  return { session, remove, both, writes };
+  return { world, session, remove, both, writes };
 }
+
+const colleagueClaim = {
+  actor: { kind: "user" as const, id: "kari@example.com", client: ADMIN_CLIENT },
+  name: "Kari Nordmann",
+  locale: "en",
+  layer: null,
+  field: "items",
+  since: "2026-11-29T09:00:00Z",
+  expiresAt: "2099-12-01T10:00:00Z",
+};
 
 /** A gate that holds the next write once `hold` is called, until `go` is. */
 function slow() {
@@ -119,6 +129,43 @@ describe("Undo of a removal while saves are slow or fail", () => {
     answer = null;
     expect((await session.undoRemoval()).ok).toBe(true);
     expect(both("a2")).toEqual(["Tickets", "Billetter"]);
+    session.dispose();
+  });
+
+  it("holds an undo behind a claim on the list's field and writes it once when the claim ends", async () => {
+    const { session, remove, both, writes } = await start();
+    remove("a2");
+    await session.flush();
+    expect(both("a2")).toEqual([undefined, undefined]);
+    const restoreWrites = () => writes().filter((c) => c.body !== null && typeof c.body === "object" && "restoreTexts" in c.body);
+    session.setClaimed(new Map([["items", colleagueClaim]]));
+    const held = await session.undoRemoval();
+    expect(held).toEqual({ ok: false, missing: [] });
+    expect(restoreWrites()).toHaveLength(0);
+    // The item is shown again in this form, and nothing was written to another language yet.
+    expect(session.valueAt("items[k:a2].text")).toBe("Tickets");
+    expect(both("a2")).toEqual([undefined, undefined]);
+
+    session.setClaimed(new Map());
+    await session.reread();
+    await session.flush();
+    expect(both("a2")).toEqual(["Tickets", "Billetter"]);
+    expect(restoreWrites()).toHaveLength(1);
+    expect(session.canUndoRemoval).toBe(false);
+    session.dispose();
+  });
+
+  it("takes back a removal that is waiting for a retry because of a claim, without sending it", async () => {
+    const { session, remove, both, writes } = await start();
+    remove("a2");
+    session.setClaimed(new Map([["items", colleagueClaim]]));
+    // The removal is taken into the failed/hold path for the claimed field before Undo.
+    await session.flush();
+    expect(session.heldAt("items[k:a2]")).toHaveLength(1);
+    const outcome = await session.undoRemoval();
+    expect(outcome.ok).toBe(true);
+    expect(both("a2")).toEqual(["Tickets", "Billetter"]);
+    expect(writes()).toHaveLength(0);
     session.dispose();
   });
 

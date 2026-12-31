@@ -145,10 +145,24 @@ The admin's texts say **draft** (Norwegian: utkast).
 _Avoid_: Common draft, latest version, personal draft
 
 **Edit lease**:
-A short, renewed claim an open form in the admin holds on the parts it edits, in one layer (the shared draft or a
-changeset's drafts), so others see who is editing. Others' writes get a `leasedBy` warning, or are refused where leases
-are blocking; it can be taken over, which is recorded.
-_Avoid_: Lock, checkout, presence
+A short, renewed hold on an entry's part in one layer (the shared draft or a changeset's drafts), so others see who is
+editing. It covers the whole part or, as a **field claim**, one field. Others' writes get a `leasedBy` warning, or are
+refused where leases are blocking. It can be taken over, which is recorded.
+_Avoid_: Lock, checkout
+
+**Field claim**:
+An edit lease on one top-level field. A formatted text or a component list is one field. An open form takes it at the
+first change in the field and gives it up when the person leaves the field.
+_Avoid_: Field lock, reservation
+
+**Presence**:
+Who has an entry open in an editing form, or wrote to it through an agent within the last minute. It expires and is not
+kept.
+_Avoid_: Online status, activity
+
+**Live stream**:
+The feed of hints that tells an open admin what changed, where and by whom, without the content.
+_Avoid_: Notifications, push, real-time sync
 
 **Published version**:
 The version of a variant or invariant part that the Query API currently serves.

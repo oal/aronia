@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:60d1a65ae89dac7c6813614d8f5cfaa6e35d225610b27271d4337484204334f9",
+  "hash": "sha256:a32fd11b18d16a77f11ad2f820f39cdb731e7504da10d388a0e163a4060a0d36",
   "sites": [
     {
       "id": "docs",
@@ -1508,6 +1508,19 @@
           "label": "Alt text"
         },
         {
+          "key": "decorative",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Decorative",
+          "description": "The picture is only decoration, so it needs no alt text."
+        },
+        {
           "key": "caption",
           "kind": "text",
           "format": null,
@@ -2373,6 +2386,7 @@
       "image.alt": "Alternativ tekst",
       "image.blob": "Fil",
       "image.caption": "Bildetekst",
+      "image.decorative": "Dekorativt bilde",
       "landingPage": "Landingsside",
       "landingPage.body": "Tekst",
       "landingPage.form": "Skjema",

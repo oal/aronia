@@ -723,6 +723,34 @@ describe("references compared by identity", () => {
     expect(identityOf({ kind: "external", url: "a" })).not.toEqual(identityOf({ kind: "external", url: "b" }));
   });
 
+  it("compares { id, type } with a read stub only at reference and asset fields", () => {
+    const shape: Shape = {
+      root: { type: "article" },
+      field: (_, key) => ({ kind: key === "author" ? "ref" : key === "tags" ? "refs" : key === "data" ? "object" : "text", object: key === "data" ? "meta" : null }),
+    };
+    const picked = { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e09", type: "author" };
+    const read = { ...picked, sys: { title: "Ann", url: null } };
+    // A reference field: a picked { id, type } still applies on the read stub.
+    const ref = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[] }, 1, keys, shape);
+    ref.set("author", picked);
+    ref.take();
+    expect(ref.conflicted({ author: read, tags: [] }, 2)).toEqual([]);
+    // A list of references too.
+    const tags = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[] }, 1, keys, shape);
+    tags.set("tags", [picked]);
+    tags.take();
+    expect(tags.conflicted({ author: { id: "A1", type: "author" }, tags: [read] }, 2)).toEqual([]);
+    // A plain object field whose value has id and type is content: it applies while unchanged, and conflicts when the other writer changed it.
+    const data = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[], data: { id: "a", type: "x" } }, 1, keys, shape);
+    data.set("data", { id: "a", type: "mine" });
+    data.take();
+    expect(data.conflicted({ author: { id: "A1", type: "author" }, tags: [], data: { id: "a", type: "x" } }, 2)).toEqual([]);
+    const clash = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[], data: { id: "a", type: "x" } }, 1, keys, shape);
+    clash.set("data", { id: "a", type: "mine" });
+    clash.take();
+    expect(clash.conflicted({ author: { id: "A1", type: "author" }, tags: [], data: { id: "a", type: "karis" } }, 2).map((c) => c.path)).toEqual(["data"]);
+  });
+
   it("keeps a reference chosen while the referenced entry was published, and a removal of a shared component whose entry changed", () => {
     const start = { heading: "H", author: stub("Ann"), sections: [shared("Old")] };
     const buffer = new EditBuffer(start, 1, keys);

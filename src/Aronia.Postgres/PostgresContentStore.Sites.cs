@@ -109,6 +109,7 @@ internal sealed partial class PostgresContentStore
             $"DELETE FROM placements WHERE site_id = $1 OR entry_id IN {SiteEntries}",
             $"DELETE FROM draft_places WHERE entry_id IN {SiteEntries}",
             $"DELETE FROM draft_leases WHERE entry_id IN {SiteEntries}",
+            $"DELETE FROM presence WHERE entry_id IN {SiteEntries}",
             $"DELETE FROM entry_find_keys WHERE site_id = $1 OR entry_id IN {SiteEntries}",
             $"DELETE FROM changes WHERE entry_id IN {SiteEntries}",
             $"DELETE FROM drafts WHERE entry_id IN {SiteEntries}",

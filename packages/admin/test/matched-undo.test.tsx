@@ -9,7 +9,7 @@ import { I18nProvider } from "../src/i18n/i18n.js";
 import { FieldSurface, type SurfaceControl } from "../src/editor/surface/FieldSurface.js";
 import { PreviewChannel } from "../src/editor/preview/link.js";
 import { formHost, SAMPLE_ID, ScratchForm, type Scratch } from "../testing/editorStory.js";
-import { fakeHost, servicesFor, testQueryClient } from "../testing/fakeHost.js";
+import { ADMIN_CLIENT, fakeHost, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { EditorSession } from "../src/editor/session.js";
 import { sessionOptions } from "../src/editor/useFormValue.js";
 import { readForm } from "../src/model/form.js";
@@ -97,7 +97,7 @@ describe("Undo of a removed matched-list item", () => {
     fireEvent.click(remove);
     const question = await screen.findByRole("alertdialog");
     expect(question.textContent).toContain("Norwegian Bokmål");
-    fireEvent.click(screen.getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Remove Item: Tickets/ })).toBeNull());
     await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH")).toBe(true));
     // Nothing is refused or waiting.
@@ -118,7 +118,7 @@ describe("Undo of a removed matched-list item", () => {
   it("keeps text typed in another item after the removal when Undo runs", async () => {
     const fake = open();
     fireEvent.click(await screen.findByRole("button", { name: /Remove Item: Tickets/ }));
-    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH")).toBe(true));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Remove Item: Tickets/ })).toBeNull());
     const first = screen.getByDisplayValue("Your name");
@@ -197,9 +197,9 @@ describe("Undo in the form the picker creates", () => {
     const remove = await within(form).findByRole("button", { name: /Remove Item: Tickets/ });
     fireEvent.click(remove);
     const question = screen.queryByRole("alertdialog");
-    if (question !== null) fireEvent.click(within(question).getByRole("button", { name: "Remove from every language" }));
+    if (question !== null) fireEvent.click(within(question).getByRole("button", { name: "Remove from all languages" }));
     const toast = await screen.findByTestId("toast");
-    expect(toast.textContent).toContain("Tickets removed.");
+    expect(toast.textContent).toContain("Removed Item: Tickets.");
     await waitFor(() => expect(fake.calls.some((call) => call.method === "PATCH")).toBe(true));
     fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(within(form).getByDisplayValue("Tickets")).toBeTruthy());
@@ -249,9 +249,83 @@ describe("The removal toast follows its tracked removal", () => {
       </AppProvider>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "remove" }));
-    expect((await screen.findByTestId("toast")).textContent).toContain("Tickets removed.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Removed Tickets.");
     fireEvent.click(screen.getByRole("button", { name: "open field" }));
     await waitFor(() => expect(screen.queryByTestId("toast")).toBeNull());
+    session.dispose();
+  });
+});
+
+function ClaimedRemovalHarness({ session }: { session: EditorSession }) {
+  const matched = useMatchedRemovalUndo(session);
+  const claim = {
+    actor: { kind: "user" as const, id: "kari@example.com", client: ADMIN_CLIENT },
+    name: "Kari Nordmann",
+    locale: "en",
+    layer: null,
+    field: "items",
+    since: "2026-11-29T09:00:00Z",
+    expiresAt: "2099-12-01T10:00:00Z",
+  };
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          const item = session.valueAt("items[k:a2]")!;
+          session.trackRemoval("items[k:a2]", item, "items", "a2");
+          session.op({ op: "remove", path: "items", key: "a2" });
+          matched.onMatchedRemoved("Tickets");
+        }}
+      >
+        remove
+      </button>
+      <button type="button" onClick={() => session.setClaimed(new Map([["items", claim]]), null)}>claim</button>
+      <button type="button" onClick={() => session.setClaimed(new Map(), null)}>free</button>
+      <Toast message={matched.message} onClose={matched.onClose} />
+    </div>
+  );
+}
+
+describe("Undo beside a field claim", () => {
+  it("says it couldn't undo the removal and keeps the toast open while the field is claimed, then restores once", async () => {
+    const world = matchedWorld();
+    const fake = fakeHost(matchedHost(world));
+    const services = servicesFor(fake);
+    const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
+    const type = model.types.get("checklist")!;
+    const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
+    const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
+    render(
+      <AppProvider services={services}>
+        <QueryClientProvider client={testQueryClient()}>
+          <I18nProvider lang="en">
+            <StoryRouter path="/">
+              <ClaimedRemovalHarness session={session} />
+            </StoryRouter>
+          </I18nProvider>
+        </QueryClientProvider>
+      </AppProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "remove" }));
+    await session.flush();
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH")).toBe(true));
+    await waitFor(() => expect(world.fields["en"]!["items"]).toHaveLength(1));
+    fireEvent.click(screen.getByRole("button", { name: "claim" }));
+    const toast = await screen.findByTestId("toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("Couldn't undo the removal. Try again."));
+    expect(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" })).toBeTruthy();
+    expect((session.valueAt("items[k:a2]") as { fields?: { text?: string } } | undefined)?.fields?.text).toBe("Tickets");
+    expect(world.fields["nb"]!["items"]).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "free" }));
+    await session.reread();
+    await session.flush();
+    const nb = world.fields["nb"]!["items"] as { key: string; fields: { text?: string } }[];
+    expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+    const restoreWrites = fake.calls.filter((c) => c.method === "PATCH" && c.body !== null && typeof c.body === "object" && "restoreTexts" in c.body);
+    expect(restoreWrites).toHaveLength(1);
     session.dispose();
   });
 });
@@ -329,7 +403,7 @@ describe("Undo of a removed matched single component", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
     const question = await screen.findByRole("alertdialog");
     expect(question.textContent).toContain("Norwegian Bokmål");
-    fireEvent.click(screen.getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Remove" })).toBeNull());
     const undo = await screen.findByTestId<HTMLButtonElement>("field-surface-undo");
     await waitFor(() => expect(undo.disabled).toBe(false));

@@ -480,8 +480,8 @@ public sealed record ReferencedRow(Guid Id, string Type, string? Locale, string?
     /// Whether the document was read as the entry's document rather than as a stub: with no selection cut,
     /// <see cref="DocumentJson"/> is the whole document; when the read passed a <see cref="Query.DocumentFieldCut"/> for
     /// it, it is that cut document (still the entry's fields, not a stub). A stub has <c>Whole = false</c> and carries
-    /// only the fields a stub shows: <c>sys.title</c>, <c>sys.url</c>, and the fields <c>blob</c> and <c>alt</c> (an
-    /// asset's), each null where the document has none.
+    /// only the fields a stub shows: <c>sys.title</c>, <c>sys.url</c>, and the fields <c>blob</c>, <c>alt</c> and
+    /// <c>decorative</c> (an asset's), each null where the document has none.
     /// </summary>
     public bool Whole { get; init; } = true;
 
@@ -872,25 +872,51 @@ public sealed record PublishInputs(
     IReadOnlyDictionary<Guid, string?> ReferrerSites);
 
 /// <summary>
-/// An edit lease (<c>draft_leases</c>, docs/spec/13-admin.md#edit-leases): who holds a part in a layer and until when.
-/// <see cref="Locale"/> is the variant's (<c>""</c> for a type without variants, whose only part is the invariant one);
-/// a lease covers the entry's invariant part in its layer too. <see cref="ChangesetId"/> is null for the shared draft.
+/// An edit lease (<c>draft_leases</c>, docs/spec/13-admin.md#field-claims): who holds a part, or one of its fields, in a
+/// layer and until when. <see cref="Locale"/> is the variant's (<c>""</c> for a type without variants, whose only part is
+/// the invariant one); a whole-part lease covers the entry's invariant part in its layer too. <see cref="ChangesetId"/> is
+/// null for the shared draft. <see cref="Field"/> is a top-level field key, or <c>""</c> for the whole part.
 /// The holder is <see cref="Actor"/> and, for an agent (<see cref="Agent"/>), its client.
 /// </summary>
 public sealed record LeaseRow(
     Guid EntryId,
     string Locale,
     Guid? ChangesetId,
+    string Field,
     Operations.ActorRef Actor,
     bool Agent,
     Guid? Session,
-    LeaseHolder? TakenOverFrom,
+    IReadOnlyList<LeaseHolder>? TakenOverFrom,
     DateTimeOffset AcquiredAt,
     DateTimeOffset RenewedAt,
     DateTimeOffset ExpiresAt);
 
-/// <summary>A lease's holder as a takeover keeps it (<see cref="LeaseRow.TakenOverFrom"/>): the actor, and whether it held the lease as an agent.</summary>
-public sealed record LeaseHolder(Operations.ActorRef Actor, bool Agent);
+/// <summary>
+/// A lease's holder as a takeover keeps it (<see cref="LeaseRow.TakenOverFrom"/>): the actor, whether it held the lease
+/// as an agent, and the locale and field of the lease it held (<c>""</c> for the invariant part and the whole part).
+/// </summary>
+public sealed record LeaseHolder(Operations.ActorRef Actor, bool Agent, string Locale = "", string Field = "");
+
+/// <summary>
+/// Someone at an entry: a person with it open in an editing form (<c>holder</c> names one tab or one session of theirs),
+/// or an agent that wrote to it recently. Expires; not an event. <see cref="Locale"/> is the variant's, <c>""</c> for the
+/// invariant part; <see cref="ChangesetId"/> is null for the shared draft.
+/// </summary>
+public sealed record PresenceRow(
+    Guid EntryId,
+    string Locale,
+    Guid? ChangesetId,
+    string Holder,
+    Operations.ActorRef Actor,
+    bool Agent,
+    DateTimeOffset Since,
+    DateTimeOffset ExpiresAt);
+
+/// <summary>
+/// What the live follower compares between passes to notice a claim or a presence that came or went without an event:
+/// a live lease (with its field, or null for a whole-part lease) or a live presence.
+/// </summary>
+public sealed record LiveHold(Guid EntryId, string Locale, Guid? ChangesetId, string? Field, bool Presence, string Holder);
 
 /// <summary>
 /// What a site holds, read before it is removed (<see cref="IContentStore.GetSiteFootprintAsync"/>): what would go, and

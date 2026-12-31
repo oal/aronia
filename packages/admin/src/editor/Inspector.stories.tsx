@@ -1,13 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.js";
-import { ago, ids, inHours, people } from "../../testing/fixtures.js";
+import { ids } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { Check, FoundProblem } from "./check.js";
 import { EntryPanel } from "./EntryPanel.js";
 import { ProblemsPanel } from "./ProblemsPanel.js";
-import type { Lease } from "./lease.js";
 import { TabBar, tabIds, type TabItem } from "./preview/layout.js";
 
 const scratch: Scratch = {
@@ -44,8 +43,6 @@ interface Props {
   mayEnd?: boolean;
 }
 
-const claude: Lease = { locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) } as Lease;
-
 function Inspector({ tab: initial, check: state, others = false, ends, mayEnd = true }: Props) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -78,7 +75,7 @@ function Inspector({ tab: initial, check: state, others = false, ends, mayEnd = 
                   { locale: "en", status: "changed" },
                   { locale: "nb", status: "published" },
                 ]}
-                others={others ? [claude] : []}
+                others={others ? [{ key: "claude", name: "Kari Hansen, through an agent (Claude)", agent: true }] : []}
                 ends={ends === undefined ? [] : [...(ends === "later" ? [{ locale: "en", at: "2027-04-25T16:00:00Z" }] : []), { locale: null, at: "2027-05-01T16:00:00Z" }]}
                 failures={ends === undefined || ends === "later" ? [] : [{ locale: null, at: "2027-05-01T16:00:00Z", problem: { title: "The entry is still used" } }]}
                 onEnd={mayEnd ? () => undefined : null}
