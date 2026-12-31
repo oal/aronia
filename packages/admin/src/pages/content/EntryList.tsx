@@ -17,7 +17,8 @@ import { useI18n } from "../../i18n/i18n.js";
 import { typeLabel, type FormModel, type TypeDef } from "../../model/form.js";
 import { actorName } from "../../model/review.js";
 import { EntryActionDialog } from "./EntryActions.js";
-import { LeaseAvatars, LocaleStatuses } from "./parts.js";
+import { PresenceAvatars } from "../../components/PresenceAvatars.js";
+import { LocaleStatuses } from "./parts.js";
 
 export const LIST_SORTS = ["-updatedAt", "updatedAt", "title", "-title"] as const;
 export type ListSort = (typeof LIST_SORTS)[number];
@@ -289,7 +290,7 @@ export function EntryList({
                     )}
                   </td>
                   <td data-label={t("content.col.leases")}>
-                    <LeaseAvatars leases={item.leases} />
+                    <PresenceAvatars entry={item.id} leases={item.leases} />
                   </td>
                 </tr>
               ))}

@@ -2182,19 +2182,25 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     public async ValueTask BumpRevisionAsync(Guid id, CancellationToken ct) =>
         await WriteAsync("UPDATE entries SET revision = revision + 1 WHERE id = $1", ct, Sql.Uuid(id)).ConfigureAwait(false);
 
-    private const string LeaseColumns = "entry_id, locale, changeset_id, actor, agent, session, taken_over_from, acquired_at, renewed_at, expires_at";
+    private const string LeaseColumns = "entry_id, locale, changeset_id, field, actor, agent, session, taken_over_from, acquired_at, renewed_at, expires_at";
 
     private static LeaseRow MapLease(SqliteDataReader r) =>
-        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetActor(3), r.GetBoolean(4), r.GetUuid(5),
-            r.IsDBNull(6) ? null : ReadHolder(r.GetString(6)), r.GetTime(7), r.GetTime(8), r.GetTime(9));
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetString(3), r.GetActor(4), r.GetBoolean(5), r.GetUuid(6),
+            r.IsDBNull(7) ? null : ReadHolders(r.GetString(7)), r.GetTime(8), r.GetTime(9), r.GetTime(10));
 
-    private static LeaseHolder ReadHolder(string json)
+    private static IReadOnlyList<LeaseHolder> ReadHolders(string json)
     {
         using var document = JsonDocument.Parse(json, StoredJson.Options);
-        var root = document.RootElement;
-        var actor = root.Deserialize(AroniaJson.Context.ActorRef)!;
-        var agent = root.TryGetProperty("agent", out var value) && value.ValueKind == JsonValueKind.True;
-        return new LeaseHolder(actor, agent);
+        var holders = new List<LeaseHolder>();
+        foreach (var element in document.RootElement.EnumerateArray())
+        {
+            var actor = element.Deserialize(AroniaJson.Context.ActorRef)!;
+            var agent = element.TryGetProperty("agent", out var value) && value.ValueKind == JsonValueKind.True;
+            var locale = element.TryGetProperty("locale", out var l) && l.ValueKind == JsonValueKind.String ? l.GetString() ?? "" : "";
+            var field = element.TryGetProperty("field", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() ?? "" : "";
+            holders.Add(new LeaseHolder(actor, agent, locale, field));
+        }
+        return holders;
     }
 
     public async ValueTask<IReadOnlyList<LeaseRow>> GetLeasesAsync(IReadOnlyCollection<Guid> entryIds, DateTimeOffset now, CancellationToken ct)
@@ -2208,7 +2214,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             SELECT {string.Join(", ", LeaseColumns.Split(", ").Select(c => "l." + c))} FROM draft_leases l
             LEFT JOIN changesets s ON s.id = l.changeset_id
             WHERE l.entry_id IN (SELECT value FROM json_each($1)) AND l.expires_at > $2 AND (l.changeset_id IS NULL OR s.state IN ('open', 'in_review', 'approved'))
-            ORDER BY l.entry_id, l.changeset_id NULLS FIRST, l.locale
+            ORDER BY l.entry_id, l.changeset_id NULLS FIRST, l.locale, l.field
             """, MapLease, ct, Sql.UuidArray(entryIds), Sql.Time(now)).ConfigureAwait(false);
     }
 
@@ -2221,4 +2227,57 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask<bool> AnyVersionOfChangesetAsync(Guid changesetId, CancellationToken ct) =>
         (await ListAsync("SELECT EXISTS (SELECT 1 FROM versions WHERE changeset_id = $1)", r => r.GetBoolean(0), ct, Sql.Uuid(changesetId)).ConfigureAwait(false))[0];
+
+    public async ValueTask<bool> ReportPresenceAsync(PresenceRow presence, DateTimeOffset now, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            """
+            INSERT INTO presence (entry_id, locale, changeset_id, holder, actor, agent, since, expires_at)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (entry_id, locale, coalesce(changeset_id, ''), holder) DO UPDATE SET
+                actor = excluded.actor, agent = excluded.agent,
+                since = CASE WHEN presence.expires_at <= $9 THEN excluded.since ELSE presence.since END,
+                expires_at = excluded.expires_at
+            RETURNING since
+            """,
+            r => r.GetTime(0), ct,
+            Sql.Uuid(presence.EntryId), Sql.Text(presence.Locale), Sql.Uuid(presence.ChangesetId), Sql.Text(presence.Holder), Sql.Actor(presence.Actor),
+            Sql.Bool(presence.Agent), Sql.Time(presence.Since), Sql.Time(presence.ExpiresAt), Sql.Time(now)).ConfigureAwait(false);
+        return rows.Count > 0 && rows[0] == presence.Since;
+    }
+
+    public async ValueTask<bool> LeavePresenceAsync(Guid entryId, string locale, Guid? changesetId, string holder, DateTimeOffset now, CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            "DELETE FROM presence WHERE entry_id = $1 AND locale = $2 AND changeset_id IS $3 AND holder = $4 RETURNING expires_at > $5",
+            r => r.GetBoolean(0), ct, Sql.Uuid(entryId), Sql.Text(locale), Sql.Uuid(changesetId), Sql.Text(holder), Sql.Time(now)).ConfigureAwait(false);
+        return rows.Count > 0 && rows[0];
+    }
+
+    public async ValueTask<IReadOnlyList<PresenceRow>> GetPresenceAsync(DateTimeOffset now, Guid? entryId, Guid? changesetId, int offset, int limit, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT p.entry_id, p.locale, p.changeset_id, p.holder, p.actor, p.agent, p.since, p.expires_at
+            FROM presence p
+            JOIN entries e ON e.id = p.entry_id
+            LEFT JOIN changesets s ON s.id = p.changeset_id
+            WHERE p.expires_at > $1
+              AND ($2 IS NULL OR p.entry_id = $2)
+              AND ($3 IS NULL OR p.changeset_id = $3)
+              AND (p.changeset_id IS NULL OR s.state IN ('open', 'in_review', 'approved'))
+            ORDER BY p.entry_id, p.changeset_id NULLS FIRST, p.locale, p.holder
+            LIMIT $4 OFFSET $5
+            """, MapPresence, ct, Sql.Time(now), Sql.Uuid(entryId), Sql.Uuid(changesetId), Sql.Int(Math.Clamp(limit, 1, 10_000)), Sql.Int(Math.Max(0, offset))).ConfigureAwait(false);
+
+    private static PresenceRow MapPresence(SqliteDataReader r) =>
+        new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetString(3), r.GetActor(4), r.GetBoolean(5), r.GetTime(6), r.GetTime(7));
+
+    public async ValueTask<IReadOnlyList<LiveHold>> GetLiveHoldsAsync(DateTimeOffset now, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT entry_id, locale, changeset_id, field, 0 AS presence, actor AS holder FROM draft_leases WHERE expires_at > $1
+            UNION ALL
+            SELECT entry_id, locale, changeset_id, NULL AS field, 1 AS presence, holder FROM presence WHERE expires_at > $1
+            ORDER BY 1, 3, 2, 4, 5, 6
+            """, r => new LiveHold(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.IsDBNull(3) ? null : r.GetString(3), r.GetBoolean(4), r.GetString(5)), ct, Sql.Time(now)).ConfigureAwait(false);
 }

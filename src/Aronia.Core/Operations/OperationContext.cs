@@ -232,6 +232,7 @@ public sealed class OperationContext
         SharedAddresses = services.GetService(typeof(Entries.ISharedAddresses)) as Entries.ISharedAddresses;
         History = services.GetService(typeof(Entries.HistoryOptions)) as Entries.HistoryOptions ?? new();
         Leases = services.GetService(typeof(Entries.LeaseOptions)) as Entries.LeaseOptions ?? new();
+        Live = services.GetService(typeof(Live.LiveOptions)) as Live.LiveOptions ?? new();
         RichText = services.GetService(typeof(Content.RichTextOptions)) as Content.RichTextOptions ?? new();
         JobQueue = services.GetService(typeof(Jobs.JobQueue)) as Jobs.JobQueue;
         EventCatalog = services.GetService(typeof(EventCatalog)) as EventCatalog ?? global::Aronia.Events.EventCatalog.Core;
@@ -255,6 +256,9 @@ public sealed class OperationContext
 
     /// <summary>How draft history is kept: the autosave bucket (<c>Aronia:History</c>).</summary>
     public Entries.HistoryOptions History { get; private set; } = new();
+
+    /// <summary>Presence and the live stream (<c>Aronia:Live</c>).</summary>
+    public Live.LiveOptions Live { get; private set; } = new();
 
     /// <summary>The host's job queue (the executor sets it), which <see cref="Jobs"/> joins to the operation's transaction.</summary>
     internal Jobs.JobQueue? JobQueue { get; private set; }
@@ -290,6 +294,9 @@ public sealed class OperationContext
 
     /// <summary>The leases this operation's writes checked (<see cref="Entries.EditLeases.CheckWriteAsync"/>).</summary>
     internal Entries.LeaseCache LeaseCache { get; } = new();
+
+    /// <summary>Entries whose whole part this operation writes (a full replacement or a list move), so every claim on the part meets it.</summary>
+    internal HashSet<Guid> WholePartWrites { get; } = [];
 
     /// <summary>
     /// The operation's writes don't meet edit leases (no <c>leasedBy</c>, never <c>draftLeased</c>): environment sync, which

@@ -256,6 +256,8 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             return ($"entries/{page}/drafts/discard", null);
         }),
         ("drafts.lease", async () => ($"entries/{await PageAsync()}/leases", new JsonObject { ["takeOver"] = true })),
+        ("presence.report", async () => ($"entries/{await PageAsync()}/presence", new JsonObject { ["locale"] = "en" })),
+        ("presence.leave", async () => ($"entries/{await PageAsync()}/presence/leave", new JsonObject { ["locale"] = "en" })),
         ("drafts.releaseLease", async () =>
         {
             var page = await PageAsync();

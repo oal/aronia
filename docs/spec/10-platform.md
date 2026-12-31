@@ -98,8 +98,8 @@ id, name). `client.registered` (a dynamic
     forward).
   - Every append also runs `pg_notify('aronia_events')` in its transaction, so the notification
     arrives when it commits. `PostgresWakeSignals` listens on one dedicated connection (`aronia_events`,
-    `aronia_jobs`), reconnects with backoff after a failure, and wakes the worker loops (the search indexer, the
-    webhook dispatcher, the jobs scheduler); each loop still polls on its interval, so a lost listener only slows it.
+    `aronia_jobs`, and `aronia_presence` for presence, which has no events), reconnects with backoff after a failure, and wakes
+    the live streams and the worker loops (search, webhooks, jobs); each loop still polls on its interval, so a lost listener only slows it.
 - **Retention classes.** Every event type declares one:
   - `audit` events (publishes, structural changes, schema, access, tokens and refusals) are kept forever, because
     they are the audit trail;
@@ -317,7 +317,7 @@ As built (M18-B):
   event, and its labels in English and Norwegian. A new core event type needs a row there (the catalog throws at startup
   without one). Module types have no document and are not entry events yet; saving
   a webhook with `include: document` on a pattern matching one is refused `badInput` for the same reason as any event
-  that isn't an entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
+  that isn't an entry event. `entry.checkpointSaved` is a *draft* event too, and
   `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, the `admin` scope) returns them all,
   and `aronia webhooks events` prints them; `aronia events` reads the log.
 - **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
@@ -470,9 +470,9 @@ A small scheduler kept in the database, with no external dependency.
   `Aronia:Approvals:StepUpWindow`, as approving does (`stepUpRequired`, with `stepUp` naming the step-up page that
   returns to `/admin/system/jobs`); a token without a session isn't asked, and a session can't mint one to get past it
   (`tokens.create`, `clients.create` and `clients.rotateSecret` from a session need the step-up too, [09](09-security.md#approvals)). `jobs.list` says whether a restored database
-  holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). Since M10-B a restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
+  holds jobs back (`restored`), beside `schedulerOn` ([13](13-admin.md#system)). A restored database is detected ([11](11-dx-testing.md#environment-sync)): its scheduler queues and runs
   only jobs that set `RunsWhenRestored = true` until `aronia env adopt` (outside production), and `Aronia:Jobs:Enabled` still turns jobs off by hand.
-  Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, and since M11-D lapsed edit leases), `retention.prune` (03:30:
+  Built-in jobs: `retention.expired` (5 m: expired idempotency keys and confirm tokens, sign-in leftovers, lapsed edit leases and presence), `retention.prune` (03:30:
   the retention table, 05), `versions.prune` (03:15, destructive: draft checkpoints past
   `Aronia:Retention:DraftCheckpoints`, keeping the ones published versions name as parents), `runs.prune` (03:20, destructive: runs that finished more than
   `Aronia:Retention:Runs` ago, 30 days, with their plans), `blobs.collect` (04:00,

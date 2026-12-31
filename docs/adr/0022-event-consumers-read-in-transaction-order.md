@@ -233,12 +233,13 @@ Every transaction takes its locks in one order, so two can't each hold what the 
    held the lock shared and waited for one of them. (`entries.find` refreshes the keys of what its transaction wrote
    before reading; a read writes nothing, so it takes no lock.)
 
-6. Edit lease rows (`draft_leases`, M11-D; placed here in M12-A): `drafts.lease` and `drafts.releaseLease` lock the
-   part's row (`FOR UPDATE`) after the user's access lock and, for an agent's default layer, its changeset's lock, and
-   take nothing after it but the key share a new row's foreign keys take on its entry and changeset. Writes read leases
+6. Edit lease rows (`draft_leases`): `drafts.lease` and `drafts.releaseLease` take an advisory lock on the entry and layer,
+   since leases with different keys can exclude each other, then its rows. Both come after the user's access lock and,
+   for an agent's default layer, its changeset's lock, and nothing comes after them but the key share a new row's
+   foreign keys take on its entry and changeset, the takeover's event and the presence notification. Writes read leases
    without locking them, `retention.expired` deletes lapsed rows on their own, and an entry purge reaches them only
    through the cascade, after its entry lock. A take whose entry was purged meanwhile (the foreign key fails) answers
-   `not_found`, never a 500.
+   `not_found`, never a 500. Presence rows of an agent's write come after its events, in entry id order.
 
 7. Blob rows, then their cached transforms' rows, then `removed_files` ([10](../spec/10-platform.md#removing-files)). A write that references a blob locks its row
    (`FOR KEY SHARE`) after its entry locks; an upload of bytes that are there updates it, which the first doesn't wait for. `blobs.collect` takes one blob

@@ -10,6 +10,7 @@ import { useBreadcrumbs } from "../components/frame.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { NotFound } from "../components/Shell.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
+import { useLivePoll } from "../live/poll.js";
 import { readForm } from "../model/form.js";
 import { changesetTitle } from "../model/review.js";
 import { useChangesetDecision, useChangesetDiff } from "./changeset/decision.js";
@@ -32,12 +33,13 @@ export function ChangesetReview({ id, search }: { id: string; search: CompareSea
   searchRef.current = search;
   const replace = useCallback((next: CompareSearch) => void navigate({ to: "/changesets/$id", params: { id }, search: next, replace: true }), [navigate, id]);
 
-  // Read again every 30 seconds and when the tab comes back: someone may edit, approve, schedule or publish it meanwhile.
+  const refetchInterval = useLivePoll(REFRESH_MS);
+  // Read again every 30 seconds (seldom while the live stream says what changed) and when the tab comes back: someone may edit, approve, schedule or publish it meanwhile.
   const changeset = useQuery({
     queryKey: ["changeset", id, "get"],
     queryFn: () => api.call("changesets.get", { changeset: id }),
     staleTime: REFRESH_MS,
-    refetchInterval: REFRESH_MS,
+    refetchInterval,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });

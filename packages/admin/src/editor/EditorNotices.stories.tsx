@@ -10,7 +10,7 @@ const scratch: Scratch = { fields: [{ key: "title", kind: "text", label: "Title"
 
 const held: LeaseState = {
   status: "other",
-  holder: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nilsen", locale: "en", layer: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
+  holder: { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari Nilsen", locale: "en", layer: null, field: null, since: "2026-11-30T08:00:00Z", expiresAt: "2026-11-30T08:02:00Z" },
 };
 
 function Notices({ which }: { which: "held" | "shared" | "outside" | "none" | "noPreview" | "other" | "offline" | "carried" | "carriedUnsaved" | "carriedNotAllowed" | "carriedLeased" | "live" }) {

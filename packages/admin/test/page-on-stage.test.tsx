@@ -491,6 +491,7 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     expect(writes(fake)).toHaveLength(0);
     // Hers ends: it is the person's.
     cms.lease = null;
+    cms.setLeases(ID, []);
     await offered(iframe);
     type(iframe, "Hello", "Mine now");
     await waitFor(() => expect(cms.heading(ID)).toBe("Mine now"));

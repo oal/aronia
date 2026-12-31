@@ -1,15 +1,15 @@
 // The drawer's Details tab: the entry's languages and their status, who has it open, its last edit, when it comes off the site, and its address.
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { useAdminClient, useApp } from "../app.js";
+import { useApp } from "../app.js";
 import { EntryStatusBadge, RelativeTime } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
+import type { Present } from "../live/presence.js";
 import { actorName } from "../model/review.js";
 import type { Failed } from "../model/endTime.js";
 import type { EndTime } from "../model/publishUntil.js";
 import type { EndAsk } from "./endTime/EndTimeDialog.js";
 import { EndTimes } from "./endTime/EndTimes.js";
-import { holderName, type Lease } from "./lease.js";
 import type { LocaleStatus } from "./locales.js";
 import type { EditorTarget, Entry } from "./session.js";
 import type { SentWork } from "./WaitingForApproval.js";
@@ -18,11 +18,10 @@ import type { SentWork } from "./WaitingForApproval.js";
  * `ends`: when it is taken off the site, `failures` the times that passed without it, `sent` the requests on their way, which may
  * change it; `onEnd` changes it here, null where the person may not.
  */
-export function EntryPanel({ entry, target, statuses, others, ends, failures = [], sent = [], onEnd }: { entry: Entry["sys"]; target: EditorTarget; statuses: readonly LocaleStatus[]; others: readonly Lease[]; ends: readonly EndTime[]; failures?: readonly Failed[]; sent?: readonly SentWork[]; onEnd: ((ask: EndAsk) => void) | null }) {
+export function EntryPanel({ entry, target, statuses, others, ends, failures = [], sent = [], onEnd }: { entry: Entry["sys"]; target: EditorTarget; statuses: readonly LocaleStatus[]; others: readonly Present[]; ends: readonly EndTime[]; failures?: readonly Failed[]; sent?: readonly SentWork[]; onEnd: ((ask: EndAsk) => void) | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
-  const adminClient = useAdminClient();
   const present = statuses.filter((s) => s.status !== null);
   const events = useQuery({
     queryKey: ["editor-last-edit", target.entry, entry.revision],
@@ -73,7 +72,7 @@ export function EntryPanel({ entry, target, statuses, others, ends, failures = [
           )}
           <div>
             <dt>{t("editor.openNow")}</dt>
-            <dd data-testid="open-now">{others.length > 0 ? i18n.list(others.map((l) => holderName(l, t, adminClient))) : t("editor.onlyYou")}</dd>
+            <dd data-testid="open-now">{others.length > 0 ? i18n.list(others.map((o) => o.name)) : t("editor.onlyYou")}</dd>
           </div>
           <div>
             <dt>{t("editor.lastEdit")}</dt>

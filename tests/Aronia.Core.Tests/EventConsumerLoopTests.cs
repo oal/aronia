@@ -495,6 +495,8 @@ public sealed class EventConsumerLoopTests
 
         public ValueTask<IReadOnlyList<EventTags>> ReadTagsAsync(EventCursor after, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public ValueTask<IReadOnlyList<EventHint>> ReadHintsAsync(EventCursor after, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public ValueTask<EventCursor?> GetCursorAsync(string consumer, CancellationToken cancellationToken)

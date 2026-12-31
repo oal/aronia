@@ -6,12 +6,15 @@ import { useEffect, useState } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup, Text } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useApp } from "../app.js";
+import { useAdminClient, useApp } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { captureDryRun, confirmed } from "../confirmation.js";
 import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, type FormModel, type TypeDef } from "../model/form.js";
+import type { FormClaims } from "./claims.js";
+import { WholeHeld } from "./ClaimNote.js";
+import { namesOf } from "./lease.js";
 import type { EditorSession, EditorTarget } from "./session.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 
@@ -25,6 +28,7 @@ export function DiscardDialog({
   session,
   model,
   type,
+  withWhole,
   onDiscarded,
 }: {
   isOpen: boolean;
@@ -33,6 +37,8 @@ export function DiscardDialog({
   session: EditorSession;
   model: FormModel;
   type: TypeDef;
+  /** Takes the lease on all of the form for the write: it discards what others may be writing in. */
+  withWhole: FormClaims["withWhole"];
   onDiscarded: (scope: Scope) => void;
 }) {
   const i18n = useI18n();
@@ -43,6 +49,9 @@ export function DiscardDialog({
   const [dry, setDry] = useState<{ result: Dry | null; token: string | null } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  // Who has fields of it, which keeps it from being discarded.
+  const [held, setHeld] = useState<string | null>(null);
+  const adminClient = useAdminClient();
   const input = {
     entry: target.entry,
     ...(target.changeset ? { changeset: target.changeset } : { target: "shared" }),
@@ -53,6 +62,7 @@ export function DiscardDialog({
     let live = true;
     setDry(null);
     setError(null);
+    setHeld(null);
     // What was typed is written first, so the dry run (and the checkpoint the real call keeps) has it.
     void session
       .flush()
@@ -75,12 +85,13 @@ export function DiscardDialog({
     return def ? fieldLabel(model, { type: type.key }, def, builtInLabel(t)) : key;
   };
   const unsaved = session.heldAt().length + session.conflictList().length;
-  const discard = (close: () => void) => {
+  const discard = (close: () => void, takeOver = false) => {
     setBusy(true);
     setError(null);
-    api
-      .call("drafts.discard", input, confirmed(dry?.token))
-      .then(() => {
+    setHeld(null);
+    withWhole(() => api.call("drafts.discard", input, confirmed(dry?.token)), takeOver)
+      .then((result) => {
+        if (!result.done) return setHeld(namesOf(result.others, i18n, adminClient));
         close();
         onDiscarded(scope);
       })
@@ -140,6 +151,7 @@ export function DiscardDialog({
                   </>
                 ) : null}
                 {unsaved > 0 ? <p className="discard-unsaved">{t("discard.unsaved", { count: unsaved })}</p> : null}
+                {held !== null ? <WholeHeld text={t("claim.whole", { names: held })} onTakeOver={() => discard(close, true)} /> : null}
                 {error ? <ProblemNotice error={error} /> : null}
               </div>
               <div className="dialog-actions">
