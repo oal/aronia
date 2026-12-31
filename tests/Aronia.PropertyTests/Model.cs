@@ -296,7 +296,12 @@ public sealed class NoteModel
         trial._writes = [];
         var reason = write(trial);
         Saved = trial._writes.Count > 0;
-        if (reason is null && trial._writes.Any(w => Foreign.Contains(w.Entry)))
+        if (reason is not null)
+        {
+            leasedBy = false;
+            return reason;
+        }
+        if (trial._writes.Any(w => Foreign.Contains(w.Entry)))
         {
             leasedBy = false;
             return Limited;

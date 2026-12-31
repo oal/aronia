@@ -196,6 +196,28 @@ public sealed class BlockingLeaseProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The reduced program for seed dinHbVgMotc8: updateScheduled takes a shared invariant draft into a scheduled
+    /// changeset's invariant part and discards the shared one, which is a write to the invariant part and meets every
+    /// whole-part lease on that entry in the layer (docs/spec/13-admin.md#edit-leases); a lease on the shared nb variant
+    /// therefore refuses it under blocking leases.
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_handle_seed_dinHbVgMotc8()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+        Command[] program =
+        [
+            new Set(1, 0, 0, "tagline", "Later"),
+            new Schedule(1),
+            new Set(null, 0, 0, "tagline", "Shared"),
+            new TakeLease(1, null, 0, 2, false),
+            new UpdateScheduled(1, 0),
+        ];
+        await runner.RunAsync(program);
+    }
 }
 
 /// <summary>
