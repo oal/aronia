@@ -24,9 +24,9 @@ internal sealed class FormsStartup(IStorage storage) : IAroniaStartupTask
 }
 
 /// <summary>
-/// <c>forms.prune</c> (destructive, daily): removes form submissions past their time. It runs on a restored database
-/// too, since removing what is past its time is maintenance that sends nothing out. Its result holds only a count,
-/// never an answer.
+/// <c>forms.prune</c> (destructive, daily): removes form submissions past their time, and the recipients of a deleted
+/// form that has no submissions left. It runs on a restored database too, since removing what is past its time is
+/// maintenance that sends nothing out. Its result holds only counts, never an answer or an address.
 /// </summary>
 internal sealed class FormsPruneJob : IJob
 {
@@ -60,14 +60,16 @@ internal sealed class FormsPruneJob : IJob
                 break;
             }
         }
-        // Recipients of a form whose entry is gone for good go too; a deleted form that can be restored keeps them.
+        // Recipients of a form whose entry is gone for good go too, and so do those of a deleted form with no
+        // submissions left; a form that was never deleted, and a deleted form with submissions, keep theirs.
+        int recipients;
         await using (var session = await context.Storage.BeginAsync(cancellationToken).ConfigureAwait(false))
         {
-            await session.Forms.DeleteRecipientsWithoutFormAsync(cancellationToken).ConfigureAwait(false);
+            recipients = await session.Forms.DeleteRecipientsWithoutFormAsync(cancellationToken).ConfigureAwait(false);
             await session.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
-        // Only a count: a job run's result is readable by anyone who may read job runs.
-        return new JsonObject { ["submissions"] = removed };
+        // Only counts: a job run's result is readable by anyone who may read job runs.
+        return new JsonObject { ["submissions"] = removed, ["recipients"] = recipients };
     }
 }
 

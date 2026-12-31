@@ -438,9 +438,15 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         });
     }
 
+    // One writer: the delete is one statement, so a restore or a new submission is either before it or after it.
     public async ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken ct) =>
         await ExecuteAsync(
-            "DELETE FROM forms_recipients WHERE form_id NOT IN (SELECT id FROM entries)",
+            """
+            DELETE FROM forms_recipients
+            WHERE NOT EXISTS (SELECT 1 FROM entries e WHERE e.id = forms_recipients.form_id)
+               OR (EXISTS (SELECT 1 FROM entries e WHERE e.id = forms_recipients.form_id AND e.lifecycle = 'deleted')
+                   AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = forms_recipients.form_id))
+            """,
             ct).ConfigureAwait(false);
 
     public async ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken ct)

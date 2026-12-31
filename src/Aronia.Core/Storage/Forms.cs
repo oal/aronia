@@ -247,7 +247,10 @@ public interface IFormsStore
     /// </summary>
     ValueTask<bool> ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, IReadOnlyList<string>? expected, CancellationToken cancellationToken);
 
-    /// <summary>Removes recipients whose form entry no longer exists. Returns how many rows were removed.</summary>
+    /// <summary>
+    /// Removes recipients whose form entry no longer exists, and those of a deleted form that has no submissions left.
+    /// Returns how many rows were removed.
+    /// </summary>
     ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken cancellationToken);
 
     /// <summary>Removes at most <paramref name="batch"/> submissions that are past their time. Returns how many were removed.</summary>
