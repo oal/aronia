@@ -35,17 +35,17 @@ describe("the redirects view", () => {
     expect(within(talks).getByText("Changed")).toBeTruthy();
     expect(within(talks).getByRole("link", { name: "/talks/*" }).getAttribute("href")).toBe(`/admin/entries/${redirectIds.talks}`);
     const catalogue = await rowOf("/catalogue");
-    expect(within(catalogue).getByText("Another site")).toBeTruthy();
+    expect(within(catalogue).getByText("External URL")).toBeTruthy();
     // A moved page's is read-only: nothing to open, publish or delete.
     const moved = await rowOf("/visit/opening-hours");
     expect(within(moved).getByText("Page moved")).toBeTruthy();
     expect(within(moved).queryByRole("button")).toBeNull();
     expect(within(moved).queryByRole("link")).toBeNull();
     const gone = await rowOf("/board");
-    expect(within(gone).getByText("The page isn't published")).toBeTruthy();
+    expect(within(gone).getByText("Page isn't published")).toBeTruthy();
     const manualGone = await rowOf("/old-promo");
     expect(within(manualGone).getByText("410")).toBeTruthy();
-    expect(within(manualGone).getByText("Gone (410), no target")).toBeTruthy();
+    expect(within(manualGone).getByText("Gone (410), no destination")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -100,7 +100,7 @@ describe("the redirects view", () => {
 
   it("offers nothing to someone who only reads", async () => {
     open("?q=%2Fhours", { readsOnly: true });
-    await screen.findByText("Nothing answers here");
+    await screen.findByText("No page at this address");
     expect(screen.queryByRole("button", { name: /(new|create) redirect/i })).toBeNull();
     cleanup();
     open("", { readsOnly: true });
@@ -120,8 +120,8 @@ describe("looking an address up", () => {
         : inner(call),
     );
     const trace = await screen.findByTestId("address-trace");
-    expect(within(trace).getByRole("heading").textContent).toBe("Leads to About us");
-    expect(trace.textContent).toContain("The same address as /about-us in another letter case, 301.");
+    expect(within(trace).getByRole("heading").textContent).toBe("Redirects to About us");
+    expect(trace.textContent).toContain("Normalized letter case from /about-us (301).");
     expect(within(trace).getAllByRole("listitem").map((li) => li.querySelector("code")?.textContent)).toEqual(["/ABOUT-US", "/about-us"]);
   });
 
@@ -136,23 +136,23 @@ describe("looking an address up", () => {
   it("shows each step, how it ends, and that a chain could be shorter", async () => {
     const { host } = open("?q=%2Fwhen-open");
     const trace = await screen.findByTestId("address-trace");
-    expect(within(trace).getByRole("heading").textContent).toBe("Leads to Opening hours");
+    expect(within(trace).getByRole("heading").textContent).toBe("Redirects to Opening hours");
     const steps = within(trace).getAllByRole("listitem").map((li) => li.querySelector("code")?.textContent);
     expect(steps).toEqual(["/when-open", "/visit/opening-hours", "/opening-hours"]);
-    expect(within(trace).getByText(/The page moved, 301\./)).toBeTruthy();
-    expect(within(trace).getByTestId("redirect-chain").textContent).toContain("Visitors are sent on 2 times. You could lead /when-open straight to Opening hours.");
+    expect(within(trace).getByText(/Page moved \(301\)\./)).toBeTruthy();
+    expect(within(trace).getByTestId("redirect-chain").textContent).toContain("Redirects 2 times. Consider pointing /when-open directly to Opening hours.");
     expect(within(trace).queryByTestId("redirect-offer")).toBeNull();
-    expect(screen.getByTestId("address-verdict").textContent).toBe("/when-open: Leads to Opening hours");
+    expect(screen.getByTestId("address-verdict").textContent).toBe("/when-open: Redirects to Opening hours");
     expect(asked(host.calls, "/redirects/check")).toEqual([{ address: "/when-open", site: "main" }]);
     expect(await axeViolations()).toEqual([]);
   });
 
   it.each([
-    ["/contact", "A page answers here", "page"],
-    ["/catalogue", "Leads to another site", "elsewhere"],
-    ["/fair", "Goes round in a loop", "loop"],
-    ["/board", "What was here isn't published any more", "gone"],
-    ["/hours", "Nothing answers here", "nothing"],
+    ["/contact", "Matches a live page", "page"],
+    ["/catalogue", "Redirects to an external site", "elsewhere"],
+    ["/fair", "Redirect loop", "loop"],
+    ["/board", "Previously published page (now unpublished)", "gone"],
+    ["/hours", "No page at this address", "nothing"],
   ])("says how %s ends", async (address, verdict, outcome) => {
     open(`?q=${encodeURIComponent(address)}`);
     const trace = await screen.findByTestId("address-trace");
@@ -165,41 +165,41 @@ describe("looking an address up", () => {
   it("says an address ends at a 410 gone redirect, with no offer to replace it", async () => {
     open("?q=%2Fold-promo");
     const trace = await screen.findByTestId("address-trace");
-    expect(within(trace).getByRole("heading").textContent).toBe("Gone for good (410)");
+    expect(within(trace).getByRole("heading").textContent).toBe("Gone (410)");
     expect(trace.getAttribute("data-outcome")).toBe("gone");
-    expect(trace.textContent).toContain("Answers 410 Gone with no target.");
-    expect(trace.textContent).toContain("Visitors get the site's not-found page with status 410.");
+    expect(trace.textContent).toContain("Returns 410 Gone with no destination.");
+    expect(trace.textContent).toContain("Visitors see the 404 page with HTTP 410.");
     expect(within(trace).queryByTestId("redirect-offer")).toBeNull();
   });
 
   it("says a redirect chain ending at a 410 ends at a gone redirect", async () => {
     open("?q=%2Fa-gone");
     const trace = await screen.findByTestId("address-trace");
-    expect(within(trace).getByRole("heading").textContent).toBe("Ends at a 410 gone redirect");
+    expect(within(trace).getByRole("heading").textContent).toBe("Ends at a 410 Gone redirect");
     expect(trace.getAttribute("data-outcome")).toBe("gone");
-    expect(trace.textContent).toContain("Answers 410 Gone with no target.");
+    expect(trace.textContent).toContain("Returns 410 Gone with no destination.");
     expect(within(trace).queryByTestId("redirect-offer")).toBeNull();
   });
 
   it("shows a drafted 410 waiting to be published", async () => {
     open("?q=%2Fdraft-gone");
     const waiting = await screen.findByTestId("redirect-waiting");
-    expect(waiting.textContent).toContain("A redirect that answers 410 Gone at /draft-gone is waiting to be published.");
+    expect(waiting.textContent).toContain("A draft 410 Gone redirect for /draft-gone is waiting to be published.");
     expect(waiting.querySelector("code")?.textContent).toBe("/draft-gone");
   });
 
   it("offers the redirect that waits to be published in place of a new one, and publishes it", async () => {
     const { host } = open("?q=%2Fsummer-reading-2025");
     const waiting = await screen.findByTestId("redirect-waiting");
-    expect(waiting.textContent).toContain("A redirect from /summer-reading-2025 to News is waiting to be published.");
+    expect(waiting.textContent).toContain("A draft redirect from /summer-reading-2025 to News is waiting to be published.");
     expect(screen.queryByTestId("redirect-offer")).toBeNull();
-    fireEvent.click(within(waiting).getByRole("button", { name: "Publish the redirect from /summer-reading-2025" }));
+    fireEvent.click(within(waiting).getByRole("button", { name: "Publish redirect from /summer-reading-2025" }));
     const dialog = await screen.findByRole("dialog");
-    const publish = await within(dialog).findByRole<HTMLButtonElement>("button", { name: "Publish this entry" });
+    const publish = await within(dialog).findByRole<HTMLButtonElement>("button", { name: "Publish entry" });
     await waitFor(() => expect(publish.disabled).toBe(false));
     fireEvent.click(publish);
     await waitFor(() => expect(host.calls.filter((c) => c.path.startsWith(`${BASE}/entries/${redirectIds.summer}/publish`) && !c.path.includes("dryRun") && c.confirmToken === "ct_publish")).toHaveLength(1));
-    await waitFor(() => expect(within(screen.getByTestId("address-trace")).getByRole("heading").textContent).toBe("Leads to News"));
+    await waitFor(() => expect(within(screen.getByTestId("address-trace")).getByRole("heading").textContent).toBe("Redirects to News"));
   });
 
   it("in a type with languages, publishes the language of its row and leaves the others as drafts", async () => {
@@ -225,7 +225,7 @@ describe("looking an address up", () => {
       }
       return answer;
     });
-    fireEvent.click(within(await rowOf("/summer-reading-2025")).getByRole("button", { name: "Publish the redirect from /summer-reading-2025" }));
+    fireEvent.click(within(await rowOf("/summer-reading-2025")).getByRole("button", { name: "Publish redirect from /summer-reading-2025" }));
     const dialog = await screen.findByRole("dialog");
     const ticked = (locale: string) => within(within(dialog).getByTestId(`publish-language-${locale}`)).getByRole<HTMLInputElement>("checkbox").checked;
     await waitFor(() => expect(["en", "nb"].map(ticked)).toEqual([false, true]));
@@ -241,10 +241,10 @@ describe("looking an address up", () => {
       call.path.startsWith(`${BASE}/redirects/check`) ? { status: 400, body: { code: "badInput", reason: "badInput", title: "Refused", status: 400, detail: "other.example.net is none of the sites here.", hint: null } } : inner(call),
     );
     expect(await screen.findByText(/other\.example\.net is none of the sites here/)).toBeTruthy();
-    expect(await screen.findByText("No redirects match.")).toBeTruthy();
+    expect(await screen.findByText("No matching redirects.")).toBeTruthy();
     // Cleared from there as well as from the panel.
     fireEvent.click(within(screen.getByRole("main")).getByRole("button", { name: "Clear filters" }));
-    await waitFor(() => expect(screen.queryByText("No redirects match.")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("No matching redirects.")).toBeNull());
   });
 });
 
@@ -265,11 +265,11 @@ describe("a new redirect", () => {
     expect(made.idempotencyKey).toBeTruthy();
     expect(made.body).toEqual({ type: "redirect", site: "main", target: "shared", fields: { from: "/hours", to: { kind: "internal", ref: { id: expect.any(String), type: "landingPage" }, anchor: null, query: null } } });
     const notice = await screen.findByTestId("redirect-made");
-    expect(notice.textContent).toContain("The redirect from /hours is created");
+    expect(notice.textContent).toContain("Created redirect from /hours");
     expect(screen.queryByTestId("redirect-add")).toBeNull();
     // The address is looked up again: the draft waits there now, and is offered once.
     const waiting = await screen.findByTestId("redirect-waiting");
-    expect(within(waiting).getByRole("button", { name: "Publish the redirect from /hours" })).toBeTruthy();
+    expect(within(waiting).getByRole("button", { name: "Publish redirect from /hours" })).toBeTruthy();
     await waitFor(() => expect(within(notice).queryByRole("button")).toBeNull());
   });
 
@@ -279,7 +279,7 @@ describe("a new redirect", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New redirect" }));
     const form = await screen.findByTestId("redirect-add");
     fireEvent.change(within(form).getByLabelText("From"), { target: { value: "https://library.example.com/old%20page" } });
-    fireEvent.change(within(form).getByLabelText("Leads to"), { target: { value: "https://example.org/new" } });
+    fireEvent.change(within(form).getByLabelText("Destination"), { target: { value: "https://example.org/new" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
     expect(within(await screen.findByTestId("redirect-made")).getByRole("link", { name: "Open /old%20page" })).toBeTruthy();
     const body = host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!.body as { [key: string]: Json };
@@ -292,9 +292,9 @@ describe("a new redirect", () => {
     const form = await screen.findByTestId("redirect-add");
     fireEvent.change(within(form).getByLabelText("From"), { target: { value: "/old-promo-2" } });
     fireEvent.click(within(form).getByRole("button", { name: /301 Permanent/ }));
-    fireEvent.click(await screen.findByRole("option", { name: "410 Gone, no target" }));
+    fireEvent.click(await screen.findByRole("option", { name: "410 Gone (no destination)" }));
     expect(within(form).getByTestId("redirect-gone")).toBeTruthy();
-    expect(within(form).queryByLabelText("Leads to")).toBeNull();
+    expect(within(form).queryByLabelText("Destination")).toBeNull();
     fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
     await waitFor(() => expect(host.calls.some((c) => c.path === `${BASE}/entries` && c.method === "POST")).toBe(true));
     const made = host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!;
@@ -308,7 +308,7 @@ describe("a new redirect", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New redirect" }));
     const form = await screen.findByTestId("redirect-add");
     fireEvent.change(within(form).getByLabelText("From"), { target: { value: "https://other.example.net/a" } });
-    fireEvent.change(within(form).getByLabelText("Leads to"), { target: { value: "/b" } });
+    fireEvent.change(within(form).getByLabelText("Destination"), { target: { value: "/b" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
     await within(form).findByText(/No site served here has the host/);
     expect(asked(host.calls, "/redirects/check")).toEqual([{ address: "https://other.example.net/a", site: "main" }]);
@@ -337,7 +337,7 @@ describe("a new redirect", () => {
     );
     const form = await screen.findByTestId("redirect-add");
     fireEvent.change(within(form).getByLabelText("From"), { target: { value: "https://example.se/a" } });
-    fireEvent.change(within(form).getByLabelText("Leads to"), { target: { value: "/b" } });
+    fireEvent.change(within(form).getByLabelText("Destination"), { target: { value: "/b" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
     await waitFor(() => expect(made).toHaveBeenCalled());
     expect(host.calls.find((c) => c.path === `${BASE}/entries` && c.method === "POST")!.body).toMatchObject({ site: "journal", fields: { from: "/a", fromLocale: "sv" } });
@@ -365,10 +365,10 @@ describe("a new redirect", () => {
     fireEvent.click(await screen.findByRole("button", { name: "New redirect" }));
     const form = await screen.findByTestId("redirect-add");
     fireEvent.change(within(form).getByLabelText("From"), { target: { value: "/a" } });
-    fireEvent.change(within(form).getByLabelText("Leads to"), { target: { value: "/b" } });
+    fireEvent.change(within(form).getByLabelText("Destination"), { target: { value: "/b" } });
     fireEvent.click(within(form).getByRole("button", { name: "Create redirect" }));
     await within(form).findByText(/A redirect from \/a exists already/);
-    expect(within(form).getByLabelText<HTMLInputElement>("Leads to").value).toBe("/b");
+    expect(within(form).getByLabelText<HTMLInputElement>("Destination").value).toBe("/b");
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(within(form).getByLabelText("From"), { key: "Escape" });
     await waitFor(() => expect(screen.queryByTestId("redirect-add")).toBeNull());
@@ -378,7 +378,7 @@ describe("a new redirect", () => {
   it("deletes one after what deleting would do", async () => {
     const { host } = open();
     const row = await rowOf("/catalogue");
-    fireEvent.click(within(row).getByRole("button", { name: "Delete the redirect from /catalogue" }));
+    fireEvent.click(within(row).getByRole("button", { name: "Delete redirect from /catalogue" }));
     const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
     const confirm = within(dialog).getByRole<HTMLButtonElement>("button", { name: /^Delete/ });
     await waitFor(() => expect(confirm.disabled).toBe(false));

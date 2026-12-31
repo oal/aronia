@@ -127,7 +127,7 @@ describe("what goes along", () => {
     fireEvent.click(confirm());
     await waitFor(() => expect(done).toEqual([PICTURE, ARTICLE, "abandon"]));
     await waitFor(() => expect(layer()).toBeUndefined());
-    expect(await toast()).toContain("Five knots is back in the draft.");
+    expect(await toast()).toContain("Five knots moved back to the draft.");
   });
 
   it("offers no tick for what the person can't see, and names it so where it uses what goes", async () => {
@@ -136,7 +136,7 @@ describe("what goes along", () => {
     await box("Bread at sea");
     await ready();
     expect(within(dialog).getAllByRole("checkbox")).toHaveLength(1);
-    expect((await within(dialog).findByTestId("take-back-still-use")).textContent).toContain("Something you can't see");
+    expect((await within(dialog).findByTestId("take-back-still-use")).textContent).toContain("Hidden entry");
     expect(dialog.textContent).not.toContain("Untitled");
     expect(fake.calls.some((c) => c.path.includes(`/entries/${LATE}`))).toBe(false);
   });
@@ -191,14 +191,14 @@ describe("a step that fails", () => {
     await ready();
     fireEvent.click(confirm());
     const stopped = await screen.findByTestId("take-back-stopped");
-    expect(stopped.textContent).toContain("Back in the draft: Five knots.");
-    expect(stopped.textContent).toContain("Still in the request: knot.png.");
+    expect(stopped.textContent).toContain("Moved back to draft: Five knots.");
+    expect(stopped.textContent).toContain("Still in request: knot.png.");
     expect(layer()).toBeUndefined();
     expect(screen.queryByTestId("approval-note")).toBeNull();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(confirm());
     await waitFor(() => expect(done).toEqual([ARTICLE, PICTURE, "abandon"]));
-    expect(await toast()).toContain("Five knots is back in the draft.");
+    expect(await toast()).toContain("Five knots moved back to the draft.");
   });
 
   it("leaves the page saying what is where, when the person closes it", async () => {
@@ -208,7 +208,7 @@ describe("a step that fails", () => {
     fireEvent.click(confirm());
     await screen.findByTestId("take-back-stopped");
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    expect(await toast()).toBe("Back in the draft: Five knots. Still in the request: knot.png.");
+    expect(await toast()).toBe("Moved back to draft: Five knots. Still in request: knot.png.");
     expect(layer()).toBeUndefined();
   });
 
@@ -217,7 +217,7 @@ describe("a step that fails", () => {
     await open();
     await ready();
     fireEvent.click(confirm());
-    expect((await screen.findByTestId("take-back-stopped")).textContent).toContain("Back in the draft: Five knots.");
+    expect((await screen.findByTestId("take-back-stopped")).textContent).toContain("Moved back to draft: Five knots.");
     expect(layer()).toBeUndefined();
     fireEvent.click(confirm());
     await waitFor(() => expect(done).toEqual([ARTICLE, "abandon"]));
@@ -229,7 +229,7 @@ describe("a step that fails", () => {
     await open();
     await ready();
     fireEvent.click(confirm());
-    expect((await screen.findByTestId("take-back-stopped")).textContent).toContain("The request is empty");
+    expect((await screen.findByTestId("take-back-stopped")).textContent).toContain("The request is now empty");
     fireEvent.click(confirm());
     await waitFor(() => expect(done).toEqual([ARTICLE, "abandon"]));
   });
@@ -246,10 +246,10 @@ describe("what changes while the dialog is open", () => {
   };
 
   it.each<[string, (w: World) => void, string]>([
-    ["it is approved", (w) => (w.state = "approved"), "The request was approved."],
-    ["a colleague edits it", (w) => (w.revision = 5), "Edited in the request: Five knots."],
-    ["an entry is added", (w) => w.entries.push(LATE), "Added to the request: Added late."],
-    ["the shared draft gets a text of its own", (w) => w.shared.push("heading"), "What happens in the draft has changed for Five knots."],
+    ["it is approved", (w) => (w.state = "approved"), "This request was approved."],
+    ["a colleague edits it", (w) => (w.revision = 5), "Edited in request: Five knots."],
+    ["an entry is added", (w) => w.entries.push(LATE), "Added to request: Added late."],
+    ["the shared draft gets a text of its own", (w) => w.shared.push("heading"), "Draft status changed for Five knots."],
   ])("moves nothing and says so when %s", async (_, change, says) => {
     const { done } = await press({}, change);
     const changed = await screen.findByTestId("take-back-changed");
@@ -264,7 +264,7 @@ describe("what changes while the dialog is open", () => {
 
   it.each(["scheduled", "published"])("can't go on once it is %s", async (state) => {
     const { done } = await press({}, (w) => (w.state = state));
-    expect((await screen.findByTestId("take-back-closed")).textContent).toContain("takes no more changes");
+    expect((await screen.findByTestId("take-back-closed")).textContent).toContain("Nothing else can be withdrawn.");
     expect(screen.queryByTestId("take-back-confirm")).toBeNull();
     expect(done).toEqual([]);
   });
@@ -275,8 +275,8 @@ describe("what changes while the dialog is open", () => {
       if (!dry && call.path.includes(`${PICTURE}/remove`)) w.revision = 7;
     };
     const changed = await screen.findByTestId("take-back-changed");
-    expect(changed.textContent).toContain("Edited in the request: Five knots.");
-    expect(changed.textContent).toContain("Back in the draft: knot.png.");
+    expect(changed.textContent).toContain("Edited in request: Five knots.");
+    expect(changed.textContent).toContain("Moved back to draft: knot.png.");
     expect(done).toEqual([PICTURE]);
   });
 });
@@ -289,7 +289,7 @@ it("never throws away an entry added as the empty request goes", async () => {
     if (dry && call.path.includes("/abandon")) w.entries.push(LATE);
   };
   fireEvent.click(confirm());
-  expect(await toast()).toContain("Five knots is back in the draft.");
+  expect(await toast()).toContain("Five knots moved back to the draft.");
   expect(done).toEqual([ARTICLE]);
   expect(w.state).toBe("in_review");
 });

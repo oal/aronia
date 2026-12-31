@@ -332,6 +332,7 @@ public sealed class FixtureTests
     private static AssetFile AssetFile(JsonNode file) => new()
     {
         Url = (string?)file["url"], MediaType = (string?)file["mediaType"], Width = (int?)file["width"], Height = (int?)file["height"], Alt = (string?)file["alt"],
+        Decorative = (bool?)file["decorative"] ?? false,
         FocalPoint = file["focalPoint"] is JsonObject point ? new FocalPoint((double)point["x"]!, (double)point["y"]!) : null,
     };
 

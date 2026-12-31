@@ -1134,12 +1134,13 @@ value doesn't declare the same.
 
 - An asset is an entry whose content type derives from a built-in asset type (`Image`, `Video`, `Audio`, `File`).
   Projects can derive their own (`ProductImage : Image` with extra fields).
-- An asset version references one **blob**, which is content-addressed (SHA-256) and immutable. Replacing the file
-  creates a new version with a new blob. The old blob stays while any version references it.
-- Typical split: the blob, focal point and dimensions are invariant; alt text and caption are localized.
+- An asset version references one **blob**, content-addressed (SHA-256) and immutable: replacing the file makes a new
+  version and blob, and the old blob stays while any version references it.
+- Typical split: the blob, focal point, dimensions and decorative mark are invariant; alt text and caption are
+  localized. A decorative picture has no text alternative: the publish reminder skips it and front ends render
+  `alt=""`.
 - Assets are drafted and published like everything else. An uploaded image isn't public until it is published.
-- Asset types (built-in `Image`, `Video`, `Audio`, `File`, or a project's `[Asset("…")]` type) are
-  entries with editorial fields and an invariant `blob` field that names an uploaded blob by its SHA-256, with
+- An asset type's editorial fields surround an invariant `blob` field naming an uploaded blob by its SHA-256, with
   the file name its URL uses and a focal point; dimensions and media type come from the blob. A project's asset type
   declares the same `[Invariant] public AssetBlob? Blob { get; init; }` (ARN0011 otherwise). An unpublished asset's file
   isn't served.

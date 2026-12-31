@@ -128,7 +128,7 @@ describe("a page whose script is gone", () => {
     vi.stubGlobal("fetch", serves("old"));
     renderAt("/admin/people", fakeHost(assistantHost()));
     const notice = await screen.findByTestId("page-not-loaded");
-    expect(notice.textContent).toContain("This page couldn't load");
+    expect(notice.textContent).toContain("Couldn't load this page");
     // The frame stays around it, so the rest of the admin is a click away.
     expect(notice.closest("main")).not.toBeNull();
     expect(await axeViolations()).toEqual([]);

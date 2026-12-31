@@ -33,9 +33,9 @@ describe("an end time in a review", () => {
     const row = await waitFor(() => within(screen.getByTestId("compare-diff")).getByTestId("review-publish-until"));
     const i18n = createI18n("en");
     const [whole, norwegian] = [...row.querySelectorAll("p")].map((p) => p.textContent);
-    expect(whole).toContain(`It is taken off the site ${i18n.dateTime(LATE)}, not ${i18n.dateTime("2027-04-20T16:00:00Z")}.`);
+    expect(whole).toContain(`Unpublishes ${i18n.dateTime(LATE)} (was ${i18n.dateTime("2027-04-20T16:00:00Z")}).`);
     expect(norwegian).toContain("(Norwegian");
-    expect(norwegian).toContain(`It is taken off the site ${i18n.dateTime(EARLY)}.`);
+    expect(norwegian).toContain(`Unpublishes ${i18n.dateTime(EARLY)}.`);
     const rail = screen.getByTestId("compare-rail");
     expect(within(rail).getAllByTestId("review-change").filter((c) => c.textContent === "End time changed")).toHaveLength(1);
     expect(document.body.textContent).not.toContain("publishUntil");
@@ -53,8 +53,8 @@ describe("an end time in a review", () => {
     const diff = await screen.findByTestId("compare-diff");
     fireEvent.click((await within(diff).findAllByTestId("end-take-out"))[0]!);
     const dialog = await screen.findByRole("alertdialog");
-    expect(dialog.textContent).toContain("as planned before");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Take it out" }));
+    expect(dialog.textContent).toContain("keep its previous end time");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(fake.calls.filter((c) => c.path.includes("/publish-until")).map((c) => c.body)).toEqual([1, 2].map(() => ({ publishUntil: "2027-04-20T16:00:00Z", changeset: changesets.newsletter }))));
   });
 

@@ -121,7 +121,7 @@ describe("the editor's visibility panel", () => {
   it("shows its own visibility, what it inherits and from where, and who reads it", async () => {
     renderPanel();
     expect((await screen.findByTestId("visibility-own")).textContent).toBe("Everyone");
-    await waitFor(() => expect(screen.getByTestId("visibility-inherits").textContent).toBe("Members, from /members"));
+    await waitFor(() => expect(screen.getByTestId("visibility-inherits").textContent).toBe("Members (from /members)"));
     expect(screen.getByTestId("visibility-readers").textContent).toBe("Members");
     expect(screen.queryByTestId("visibility-changed")).toBeNull();
   });
@@ -136,7 +136,7 @@ describe("the editor's visibility panel", () => {
     const host = renderPanel();
     fireEvent.click(await screen.findByTestId("visibility-change"));
     const dialog = await screen.findByTestId("visibility-dialog");
-    fireEvent.click(within(dialog).getByRole("radio", { name: /Members of some groups/ }));
+    fireEvent.click(within(dialog).getByRole("radio", { name: /Specific groups/ }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Staff/ }));
     fireEvent.click(within(dialog).getByTestId("visibility-save"));
     await waitFor(() => expect(setCalls(host).length).toBe(2));
@@ -144,7 +144,7 @@ describe("the editor's visibility panel", () => {
     expect(dryRun(dry!)).toBe(true);
     expect(dry!.body).toEqual({ visibility: ["staff"], target: "shared" });
     expect(dryRun(real!)).toBe(false);
-    await waitFor(() => expect(document.body.getAttribute("data-announced")).toBe("Saved: Staff."));
+    await waitFor(() => expect(document.body.getAttribute("data-announced")).toBe("Visibility saved: Staff."));
   });
 
   it("asks before a widening, naming how many pages become readable by whom, and confirms with the dry run's token", async () => {
@@ -154,7 +154,7 @@ describe("the editor's visibility panel", () => {
     fireEvent.click(within(dialog).getByRole("radio", { name: /Everyone/ }));
     fireEvent.click(within(dialog).getByTestId("visibility-save"));
     const confirm = await screen.findByTestId("visibility-confirm");
-    expect(screen.getByRole("alertdialog").textContent).toContain("This makes 14 pages readable by everyone.");
+    expect(screen.getByRole("alertdialog").textContent).toContain("Makes 14 pages visible to everyone.");
     expect(setCalls(host).length).toBe(1);
     expect(setCalls(host)[0]!.body).toEqual({ visibility: ["public"], changeset: changesets.april });
     fireEvent.click(confirm);
@@ -189,7 +189,7 @@ describe("the editor's visibility panel", () => {
       const { host, send, save } = await openInChangeset(/Signed-in/);
       send();
       save();
-      expect((await screen.findByTestId("visibility-moved")).textContent).toContain("on the site at once");
+      expect((await screen.findByTestId("visibility-moved")).textContent).toContain("live site immediately");
       expect(setCalls(host)).toEqual([]);
       save();
       await waitFor(() => expect(real(host).map((c) => c.body)).toEqual([{ visibility: ["signedIn"], target: "shared" }]));
@@ -204,7 +204,7 @@ describe("the editor's visibility panel", () => {
       await screen.findByTestId("visibility-moved");
       expect(real(host)).toEqual([]);
       save();
-      expect((await screen.findByRole("alertdialog")).textContent).toContain("It applies on the site at once.");
+      expect((await screen.findByRole("alertdialog")).textContent).toContain("Applies to the live site immediately.");
       expect(real(host)).toEqual([]);
       fireEvent.click(screen.getByTestId("visibility-confirm"));
       await waitFor(() => expect(real(host).map((c) => c.body)).toEqual([{ visibility: ["public"], target: "shared" }]));
@@ -236,9 +236,9 @@ describe("the changeset review's visibility row", () => {
     });
     renderAt(`/admin/changesets/${changesets.april}?entry=${ids.board}`, host);
     const row = await screen.findByTestId("review-visibility");
-    expect(row.textContent).toContain("Its new place changes who may read it");
+    expect(row.textContent).toContain("New location changes visibility");
     expect(row.textContent).not.toContain("→");
     expect(row.hasAttribute("data-widens")).toBe(true);
-    expect(row.textContent).toContain("Makes 2 pages readable by");
+    expect(row.textContent).toContain("Makes 2 pages visible to");
   });
 });

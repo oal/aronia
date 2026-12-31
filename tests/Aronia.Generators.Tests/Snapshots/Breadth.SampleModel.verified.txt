@@ -124,6 +124,7 @@ partial class SampleModel
     {
         ["blob"] = global::Aronia.Serialization.FieldJson.FromBlob(value.Blob),
         ["alt"] = global::Aronia.Serialization.FieldJson.FromString(value.Alt),
+        ["decorative"] = global::Aronia.Serialization.FieldJson.FromBoolean(value.Decorative),
         ["caption"] = global::Aronia.Serialization.FieldJson.FromString(value.Caption),
     };
 
@@ -131,6 +132,7 @@ partial class SampleModel
     {
         Blob = global::Aronia.Serialization.FieldJson.ToBlob(fields, "blob"),
         Alt = global::Aronia.Serialization.FieldJson.ToString(fields, "alt"),
+        Decorative = global::Aronia.Serialization.FieldJson.ToBoolean(fields, "decorative") ?? false,
         Caption = global::Aronia.Serialization.FieldJson.ToString(fields, "caption"),
     };
 

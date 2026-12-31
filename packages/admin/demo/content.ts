@@ -53,6 +53,7 @@ export const manifest: Json = {
       titleField: "alt",
       fields: [
         { key: "alt", kind: "text", label: "Alt text", description: "What the picture shows, for those who can't see it.", nullable: true, constraints: { maxLength: 200 } },
+        { key: "decorative", kind: "boolean", label: "Decorative", description: "The picture is only decoration, so it needs no alt text." },
         { key: "blob", kind: "blob", label: "File", required: true },
       ],
     },
@@ -80,6 +81,7 @@ export const manifest: Json = {
       image: "Bilde",
       document: "Dokument",
       "image.alt": "Alternativ tekst",
+      "image.decorative": "Dekorativt bilde",
     },
   },
 };

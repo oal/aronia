@@ -94,7 +94,7 @@ describe("Undo of a removed matched-list item", () => {
     fireEvent.click(remove);
     const question = await screen.findByRole("alertdialog");
     expect(question.textContent).toContain("Norwegian Bokmål");
-    fireEvent.click(screen.getByRole("button", { name: "Remove from every language" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove from all languages" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /Remove Item: Tickets/ })).toBeNull());
     await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH")).toBe(true));
     // Nothing is refused or waiting.
@@ -105,7 +105,7 @@ describe("Undo of a removed matched-list item", () => {
     fireEvent.click(undo);
     await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
     const message = await screen.findByTestId("matched-undo-texts");
-    expect(message.textContent).toBe("The item is back with empty text in Norwegian Bokmål. The text is in History or in the published version, so it can be brought back.");
+    expect(message.textContent).toBe("Restored with empty text in Norwegian Bokmål. Previous text can be recovered from History or the published version.");
     expect(screen.queryByTestId("field-refused")).toBeNull();
     // The undo write inserted the item back, as an ordinary update.
     const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { ops?: { op: string; path: string }[] });

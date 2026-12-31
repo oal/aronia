@@ -196,7 +196,7 @@ describe("marks where sites are named", () => {
     renderAt("/admin/changesets", fakeHost(libraryHost({ twoSites: true })), { favicons });
     const row = (await screen.findByText("April programme")).closest("tr")!;
     const chips = within(row).getByTestId("changeset-sites");
-    expect(chips.textContent).toContain("Touches Events and Library");
+    expect(chips.textContent).toContain("Affects Events and Library");
     await waitFor(() => expect(chips.querySelector("img")?.getAttribute("src")).toBe("https://library.example.com/favicon.svg"));
     const marks = [...chips.querySelectorAll<HTMLElement>(".site-mark")];
     expect(marks.map((m) => m.dataset["mark"])).toEqual(["letters", "favicon"]);

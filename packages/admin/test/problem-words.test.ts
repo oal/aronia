@@ -10,8 +10,8 @@ const refusal = (extra: Parameters<typeof problem>[5]) => new AroniaError(toProb
 
 describe("a call that got no answer", () => {
   it.each(["Failed to fetch", "NetworkError when attempting to fetch resource.", "network error", "Load failed", "The network connection was lost.", "The Internet connection appears to be offline."])("is told in the reader's language: %s", (message) => {
-    expect(describeProblem(new TypeError(message), en)).toMatchObject({ title: "No connection", message: "The CMS didn't answer. Check your connection, and try again." });
-    expect(describeProblem(new TypeError(message), nb)).toMatchObject({ title: "Ingen forbindelse", message: "CMS-et svarte ikke. Sjekk nettforbindelsen, og prøv igjen." });
+    expect(describeProblem(new TypeError(message), en)).toMatchObject({ title: "Offline", message: "Couldn't reach the CMS. Check your connection and try again." });
+    expect(describeProblem(new TypeError(message), nb)).toMatchObject({ title: "Frakoblet", message: "Kunne ikke kontakte CMS-et. Sjekk nettforbindelsen og prøv igjen." });
   });
 
   it("isn't taken for a fault in the page, or a page that couldn't be loaded", () => {
@@ -24,7 +24,7 @@ describe("a change that would break a scheduled request", () => {
   it("names the request and its time, without ids or UTC times", () => {
     const error = refusal({ changeset: { id: "0195f3b0", title: "Summer", publishAt: "2026-06-01T08:00:00Z" } });
     const said = describeProblem(error, nb);
-    expect(said.title).toBe("En planlagt forespørsel står i veien");
+    expect(said.title).toBe("Blokkert av en planlagt forespørsel");
     expect(said.message).toMatch(/^Summer er planlagt til .*juni 2026/);
     expect(`${said.message} ${said.hint}`).not.toContain("0195f3b0");
     expect(said.request).toMatchObject({ id: "0195f3b0", title: "Summer" });
@@ -32,15 +32,15 @@ describe("a change that would break a scheduled request", () => {
 
   it("names nothing of one the person has no access to", () => {
     const said = describeProblem(refusal({ cause: { code: "validation", reason: "requiredMissing" } }), en);
-    expect(said.message).toBe("A scheduled request that you don't have access to couldn't be published after this change.");
+    expect(said.message).toBe("A scheduled request you don't have access to couldn't be published after this change.");
     expect(said.request).toBeNull();
   });
 
   it("says why when only its approval wouldn't count any more", () => {
     const facts = { changeset: { id: "0195f3b0", title: "Summer", publishAt: "2026-06-01T08:00:00Z" }, cause: { code: "conflict", reason: "approvalStale" }, errors: [{ pointer: "/scheduled/0195f3b0", code: "approvalStale", message: "Its approval would be stale." }] };
-    expect(describeProblem(refusal(facts), en).message).toMatch(/After this change it couldn't be published\. It goes live after an end time, so its approval wouldn't count any more\.$/);
-    expect(describeProblem(refusal(facts), nb)).toMatchObject({ message: expect.stringMatching(/så godkjenningen ville ikke lenger gjelde\.$/), hint: "Gi innholdet en senere sluttid, eller fjern planleggingen av den forespørselen." });
-    expect(describeProblem(refusal({ cause: facts.cause }), en).message).toContain("its approval wouldn't count any more");
+    expect(describeProblem(refusal(facts), en).message).toMatch(/and couldn't be published after this change\. It goes live after an end time, which would invalidate its approval\.$/);
+    expect(describeProblem(refusal(facts), nb)).toMatchObject({ message: expect.stringMatching(/noe som gjør godkjenningen ugyldig\.$/), hint: "Sett en senere sluttid, eller fjern planleggingen for forespørselen." });
+    expect(describeProblem(refusal({ cause: facts.cause }), en).message).toContain("which would invalidate its approval");
   });
 
   it("names an address that is taken in the reader's language", () => {
@@ -52,6 +52,6 @@ describe("a change that would break a scheduled request", () => {
   it("is told in words among other errors too", () => {
     const error = { pointer: "/scheduled/0195f3b0", code: "requiredMissing", message: "The changeset 'Summer' (0195f3b0) would fail." };
     expect(errorText({ pointer: "/fields/slug", code: "fieldConflict", message: "Changed on both sides" }, nb)).toBe("Endret begge steder");
-    expect(errorText(error, en)).toBe("A scheduled request couldn't be published after this change.");
+    expect(errorText(error, en)).toBe("This change would break a scheduled request.");
   });
 });

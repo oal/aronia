@@ -17,7 +17,7 @@ public sealed class DocumentHeadTests
     /// <summary>What a head must be, written with functions a generated column can't use.</summary>
     private const string Expected = """
         CASE WHEN jsonb_typeof(doc -> 'fields') = 'object'
-             THEN (doc - 'fields') || jsonb_build_object('fields', jsonb_build_object('blob', doc -> 'fields' -> 'blob', 'alt', doc -> 'fields' -> 'alt'))
+             THEN (doc - 'fields') || jsonb_build_object('fields', jsonb_build_object('blob', doc -> 'fields' -> 'blob', 'alt', doc -> 'fields' -> 'alt', 'decorative', doc -> 'fields' -> 'decorative'))
              ELSE doc END
         """;
 
@@ -62,7 +62,7 @@ public sealed class DocumentHeadTests
             SELECT 'main', id, 'en', 'article',
                    CASE n WHEN 3 THEN '{"id": "3", "sys": {"title": "None"}}'::jsonb
                    ELSE jsonb_build_object('id', id, 'type', 'article', 'sys', jsonb_build_object('title', 'Title ' || n, 'url', '/' || n, 'parent', CASE WHEN n > 5 THEN n::text END),
-                        'fields', CASE n WHEN 1 THEN '{"blob": {"mediaType": "image/png", "width": null}, "alt": "A lake", "n": 1}'::jsonb WHEN 2 THEN '{"n": 2}'::jsonb
+                        'fields', CASE n WHEN 1 THEN '{"blob": {"mediaType": "image/png", "width": null}, "alt": "A lake", "decorative": true, "n": 1}'::jsonb WHEN 2 THEN '{"n": 2}'::jsonb
                                   WHEN 4 THEN '{"blob": null, "alt": null}'::jsonb
                                   ELSE jsonb_build_object('n', n, 'body', (SELECT string_agg(md5(n::text || i) || ' the same words', ' ') FROM generate_series(1, 400) i)) END) END,
                    'x', now(), 'tag ' || n
@@ -177,7 +177,7 @@ public sealed class DocumentHeadTests
         }
         Assert.Equal(40, stubs.Count);
         var asset = stubs.Single(s => (string?)s["fields"]?["alt"] == "A lake");
-        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "sys": { "title": "Title 1", "url": "/1" }, "fields": { "blob": { "mediaType": "image/png", "width": null }, "alt": "A lake" } }"""), asset));
+        Assert.True(JsonNode.DeepEquals(JsonNode.Parse("""{ "sys": { "title": "Title 1", "url": "/1" }, "fields": { "blob": { "mediaType": "image/png", "width": null }, "alt": "A lake", "decorative": true } }"""), asset));
 
         var plan = new System.Text.StringBuilder();
         await using var explain = database.CreateCommand("EXPLAIN (VERBOSE) " + stub);

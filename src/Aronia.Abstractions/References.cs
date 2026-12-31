@@ -158,6 +158,9 @@ public sealed record AssetFile
     /// <summary>The text alternative in the locale read.</summary>
     public string? Alt { get; init; }
 
+    /// <summary>Whether the picture is only decoration: no text alternative, and front ends render <c>alt=""</c>.</summary>
+    public bool Decorative { get; init; }
+
     /// <summary>Where the image's subject is, when an editor said.</summary>
     public FocalPoint? FocalPoint { get; init; }
 

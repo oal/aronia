@@ -107,6 +107,7 @@ const hero: AssetStub<"image"> = {
   width: 800,
   height: 600,
   alt: "A lake at dawn",
+  decorative: false,
   focalPoint: { x: 0.2, y: 0.5 },
   placeholder: null,
 };
@@ -122,6 +123,14 @@ describe("Image", () => {
         `<img alt="A lake at dawn" width="800" height="600" loading="lazy" decoding="async" style="object-position:20% 50%" src="${url}&amp;w=640&amp;fmt=jpeg" ` +
         `srcSet="${url}&amp;w=256&amp;fmt=jpeg 256w, ${url}&amp;w=640&amp;fmt=jpeg 640w" sizes="50vw"/></picture>`,
     );
+  });
+
+  it("renders a decorative picture with an empty alt, even when the asset has alt text; an explicit alt still wins", () => {
+    const decorative = renderToStaticMarkup(<Image asset={{ ...hero, decorative: true }} widths={[640]} />);
+    expect(decorative).toContain('<img alt=""');
+    expect(renderToStaticMarkup(<Image asset={{ ...hero, decorative: true }} alt="Shown" widths={[640]} />)).toContain('<img alt="Shown"');
+    const svg = renderToStaticMarkup(<Image asset={{ ...hero, decorative: true, mediaType: "image/svg+xml" }} />);
+    expect(svg).toContain('alt=""');
   });
 
   it("puts pictureClassName on the <picture> and className on the <img>; a plain <img> has no <picture>", () => {
