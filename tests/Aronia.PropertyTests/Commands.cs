@@ -50,6 +50,12 @@ public sealed record Unpublish(int Entry) : Command;
 /// <summary>entries.unpublish of the whole entry recorded in a changeset (a structural change, applied when it publishes).</summary>
 public sealed record UnpublishIn(int Slot, int Entry) : Command;
 
+/// <summary>entries.unpublish of one language variant (Part 1: en, 2: nb), applied now.</summary>
+public sealed record UnpublishPart(int Entry, int Part) : Command;
+
+/// <summary>entries.unpublish of one language variant (Part 1: en, 2: nb) recorded in a changeset (applied when it publishes).</summary>
+public sealed record UnpublishPartIn(int Slot, int Entry, int Part) : Command;
+
 /// <summary>entries.delete, applied now.</summary>
 public sealed record Delete(int Entry) : Command;
 
@@ -246,6 +252,8 @@ public static class Programs
         (2, Slot.Select(c => (Command)new AbandonChangeset(c))),
         (1, Entry.Select(e => (Command)new Unpublish(e))),
         (1, Gen.Select(Slot, Entry, (c, e) => (Command)new UnpublishIn(c, e))),
+        (1, Gen.Select(Entry, Variant, (e, p) => (Command)new UnpublishPart(e, p))),
+        (1, Gen.Select(Slot, Entry, Variant, (c, e, p) => (Command)new UnpublishPartIn(c, e, p))),
         (1, Entry.Select(e => (Command)new Delete(e))),
         (1, Entry.Select(e => (Command)new Restore(e))),
         (1, Gen.Select(Slot, Entry, (c, e) => (Command)new DeleteIn(c, e))),
@@ -325,6 +333,20 @@ public static class Programs
             new SetPublishUntil(null, 0, 0, 600),
             new Tick(),
             new Tick(),
+        ])),
+        // Ending both entries' English at the same time, then unpublishing one language of the required entry, directly
+        // or in a changeset: the other's fallback would outlive it.
+        (3, Gen.Const((Command[])
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new PublishEntry(1),
+            new SetPublishUntil(null, 1, 1, 600),
+            new SetPublishUntil(null, 0, 1, 600),
+            new UnpublishPart(0, 2),
+            new UnpublishPartIn(1, 0, 2),
+            new PublishChangeset(1),
         ])),
         (3, Gen.Const((Command[])
         [
@@ -552,6 +574,8 @@ public static class Programs
         (1, Slot.Select(c => (Command)new AbandonChangeset(c))),
         (1, Entry.Select(e => (Command)new Unpublish(e))),
         (1, Gen.Select(Slot, Entry, (c, e) => (Command)new UnpublishIn(c, e))),
+        (1, Gen.Select(Entry, Variant, (e, p) => (Command)new UnpublishPart(e, p))),
+        (1, Gen.Select(Slot, Entry, Variant, (c, e, p) => (Command)new UnpublishPartIn(c, e, p))),
         (1, Entry.Select(e => (Command)new Delete(e))),
         (1, Entry.Select(e => (Command)new Restore(e))),
         (1, Gen.Select(Slot, Entry, (c, e) => (Command)new DeleteIn(c, e))),

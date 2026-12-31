@@ -415,6 +415,6 @@ public sealed class VectorIndexService(VectorIndexer indexer, VectorSearchOption
         {
             Enabled = host is null || host.Roles.Contains("worker"),
             Interval = () => options.IndexInterval,
-            Wake = (signals, WakeChannels.Events),
+            Wakes = [(signals, WakeChannels.Events)],
         }.RunAsync(indexer.RunAsync, stoppingToken);
 }

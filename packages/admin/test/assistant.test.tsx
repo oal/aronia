@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { conversations, assistantChangeset, assistantConfig, assistantHost, deleteTurn, shortenTurn, type AssistantHostOptions } from "../testing/assistantFixtures.js";
+import { conversations, assistantChangeset, assistantChangesetView, assistantConfig, assistantHost, assistantTitle, deleteTurn, shortenTurn, type AssistantHostOptions } from "../testing/assistantFixtures.js";
 import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { forgetConversations, liveAfter, readConversation, startLive, storageKey, transcript, writeConversation } from "../src/assistant/conversation.js";
@@ -82,7 +82,7 @@ describe("whether the assistant shows", () => {
     await waitFor(() => expect(document.activeElement).toBe(box));
     expect(screen.getByTestId("panel-tab-assistant").getAttribute("aria-selected")).toBe("true");
     expect(within(panel).getByRole("log", { name: "Conversation" })).toBeTruthy();
-    await screen.findByText("72% of today's budget left");
+    await screen.findByText("72% of daily budget remaining");
     expect(await axeViolations()).toEqual([]);
     fireEvent.keyDown(box, { key: "Escape" });
     await waitFor(() => expect(screen.getByTestId("panel").hidden).toBe(true));
@@ -93,7 +93,7 @@ describe("whether the assistant shows", () => {
     setup();
     fireEvent.click(await screen.findByRole("tab", { name: "Site" }));
     fireEvent.click(screen.getByTestId("palette-input"));
-    const option = await screen.findByRole("option", { name: "Ask the assistant" });
+    const option = await screen.findByRole("option", { name: "Ask assistant" });
     fireEvent.click(option);
     await screen.findByTestId("assistant-panel");
   });
@@ -102,7 +102,7 @@ describe("whether the assistant shows", () => {
     setup({ off: "no model is configured (Aronia:Assistant:Models)." });
     await openPanel();
     const notice = await screen.findByTestId("assistant-off");
-    expect(notice.textContent).toContain("The assistant is off");
+    expect(notice.textContent).toContain("Assistant is disabled");
     expect(notice.textContent).toContain("no model is configured");
     expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).disabled).toBe(true);
   });
@@ -110,7 +110,7 @@ describe("whether the assistant shows", () => {
   it("says when today's budget is spent", async () => {
     setup({ remaining: 0 });
     await openPanel();
-    expect((await screen.findByTestId("assistant-spent")).textContent).toContain("Today's budget is spent");
+    expect((await screen.findByTestId("assistant-spent")).textContent).toContain("Daily limit reached");
     expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).disabled).toBe(true);
   });
 
@@ -129,9 +129,9 @@ describe("a turn that ends out of sight", () => {
   const toggle = () => screen.getByTestId("panel-toggle");
   const tab = () => screen.getByTestId("panel-tab-assistant");
   const ends = {
-    answer: { turn: scriptTurn([], shortenTurn), says: "The assistant answered." },
-    question: { turn: scriptTurn([], deleteTurn), says: "The assistant is waiting for your answer." },
-    failure: { turn: scriptTurn([], { person: "Shorten it.", parts: [], stop: "failed", reason: "providerError" }), says: "The assistant didn't finish." },
+    answer: { turn: scriptTurn([], shortenTurn), says: "Assistant replied." },
+    question: { turn: scriptTurn([], deleteTurn), says: "Waiting for your answer." },
+    failure: { turn: scriptTurn([], { person: "Shorten it.", parts: [], stop: "failed", reason: "providerError" }), says: "Assistant didn't finish." },
   } as const;
 
   /** A press as a browser makes it: the control takes the focus. */
@@ -188,13 +188,13 @@ describe("a turn that ends out of sight", () => {
   it.each([1440, 390])("marks the panel's button while the panel is closed, at %s px", async (width) => {
     sizeWindow(width);
     await endsAway("question", () => fireEvent.click(toggle()));
-    expect(screen.getByRole("button", { name: "Panel. 1 waiting for you. The assistant is waiting for your answer." })).toBe(toggle());
+    expect(screen.getByRole("button", { name: "Panel. 1 waiting for you. Waiting for your answer." })).toBe(toggle());
     fireEvent.click(toggle());
     await waitFor(() => expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you"));
     await waitFor(() => expect(document.activeElement).toBe(within(screen.getByTestId("assistant-confirm")).getByRole("heading")));
     // Looked at, not answered: the button says so again once the panel is closed.
     fireEvent.click(toggle());
-    expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you. The assistant is waiting for your answer.");
+    expect(toggle().getAttribute("aria-label")).toBe("Panel. 1 waiting for you. Waiting for your answer.");
   });
 
   it("takes no focus when its tab is passed with the arrow keys", async () => {
@@ -210,7 +210,7 @@ describe("a turn that ends out of sight", () => {
   it("marks a question the tab still had when the page loads", async () => {
     sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["asking"]));
     setup();
-    expect(await screen.findByRole("tab", { name: "Assistant The assistant is waiting for your answer." })).toBeTruthy();
+    expect(await screen.findByRole("tab", { name: "Assistant Waiting for your answer." })).toBeTruthy();
   });
 });
 
@@ -247,7 +247,7 @@ describe("a turn", () => {
     const rows = within(log).getAllByTestId("assistant-tool");
     expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining("Searched for “spring hours”"), expect.stringContaining("Read Spring opening hours"), expect.stringContaining("Updated Spring opening hours (en)")]);
     expect(within(rows[2]!).getByRole("link").getAttribute("href")).toBe(`/admin/entries/${ids.springHours}?locale=en&changeset=${assistantChangeset}`);
-    expect(screen.getByTestId("assistant-switch").textContent).toContain("Work in it");
+    expect(screen.getByTestId("assistant-switch").textContent).toContain("Switch to request");
     // The request: the message, no changeset yet, the context as structured data.
     const sent = turns(host)[0]!.body as { [key: string]: Json };
     expect(sent["message"]).toBe(shortenTurn.person);
@@ -265,6 +265,134 @@ describe("a turn", () => {
     const kept = readConversation(USER);
     expect(kept.changeset?.id).toBe(assistantChangeset);
     expect(kept.model).toBe("default");
+  });
+
+  it("shows the written entry even when a changeset read begun before the write answers last", async () => {
+    const stale = gate();
+    const afterWrite = gate();
+    let reads = 0;
+    const script = scriptTurn([], {
+      person: "Translate this post to Norwegian.",
+      changeset: { id: assistantChangeset, title: assistantTitle, made: true },
+      parts: [
+        {
+          call: {
+            id: "t1",
+            tool: "add_locale",
+            input: { entry: ids.springHours, locale: "nb" },
+            result: { entry: { id: ids.springHours, locale: "nb", sys: { title: "Spring opening hours" } }, changes: [{ path: "heading" }] },
+            wrote: { entry: ids.springHours, locale: "nb" },
+          },
+        },
+        { say: "Translated it." },
+      ],
+    });
+    const wroteAt = script.events.findIndex((step) => "event" in step && step.event === "wrote");
+    const events = [...script.events.slice(0, wroteAt + 1), { wait: afterWrite.until }, ...script.events.slice(wroteAt + 1)];
+    const base = assistantHost({ turn: () => ({ status: 200, events }) });
+    const host = fakeHost(async (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (call.method === "GET" && path === `${BASE}/changesets/${assistantChangeset}`) {
+        reads++;
+        if (reads === 1) {
+          await stale.until;
+          return { status: 200, body: assistantChangesetView(0) };
+        }
+        return { status: 200, body: assistantChangesetView(1) };
+      }
+      const answer = await base(call);
+      if (path !== `${BASE}/access` || !answer || !("body" in answer) || typeof answer.body !== "object" || answer.body === null || Array.isArray(answer.body)) return answer;
+      const body = answer.body;
+      const operations = Array.isArray(body["operations"]) ? body["operations"] : [];
+      return { ...answer, body: { ...body, operations: [...operations, "preview.createToken"] } };
+    });
+    renderAt("/settings", host, { assistant: assistantConfig, previewUrl: "https://preview.example.com/__aronia/preview?path=/#token={token}" });
+    await openPanel();
+    fireEvent.keyDown(await type("Translate this post to Norwegian."), { key: "Enter" });
+    // The card reads the changeset while the turn is still writing: this read sees no entries and answers after the write.
+    await waitFor(() => expect(reads).toBe(1));
+    const card = await screen.findByTestId("assistant-changeset");
+    // The `wrote` event alone refreshes the card, while the stream is held before the turn settles and the old read is held.
+    await waitFor(() => expect(card.textContent).toContain("Changes 1 entry"));
+    expect(within(card).getByTestId("assistant-changeset-preview")).toBeTruthy();
+    // The old read now answers with no entries: it must not overwrite the fresh one.
+    stale.release();
+    afterWrite.release();
+    await waitFor(() => expect(screen.getByRole("log").getAttribute("aria-busy")).toBe("false"));
+    await waitFor(() => expect(screen.getByTestId("assistant-changeset").textContent).toContain("Changes 1 entry"));
+    expect(within(screen.getByTestId("assistant-changeset")).getByTestId("assistant-changeset-preview")).toBeTruthy();
+  });
+
+  it("reads the changeset again when a turn settles, with no write event", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    let reviewed = false;
+    const base = assistantHost({
+      turn: () => {
+        reviewed = true;
+        return turnAnswer(
+          scriptTurn(conversations["edited"]!.messages, {
+            person: "Thanks",
+            changeset: { id: assistantChangeset, title: assistantTitle },
+            parts: [{ say: "You're welcome." }],
+          }),
+        );
+      },
+    });
+    const host = fakeHost(async (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (call.method === "GET" && path === `${BASE}/changesets/${assistantChangeset}`) return { status: 200, body: assistantChangesetView(1, reviewed ? "in_review" : "open") };
+      return base(call);
+    });
+    renderAt("/settings", host, { assistant: assistantConfig });
+    await openPanel();
+    const card = await screen.findByTestId("assistant-changeset");
+    await waitFor(() => expect(card.textContent).toContain("Changes 1 entry"));
+    expect(card.textContent).not.toContain("In review");
+    fireEvent.keyDown(await type("Thanks"), { key: "Enter" });
+    await screen.findByText("You're welcome.");
+    await waitFor(() => expect(screen.getByRole("log").getAttribute("aria-busy")).toBe("false"));
+    await waitFor(() => expect(screen.getByTestId("assistant-changeset").textContent).toContain("In review"));
+  });
+
+  it("reads the changeset again when request_review succeeds, before the turn ends", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    let reviewed = false;
+    const afterReview = gate();
+    const script = scriptTurn(conversations["edited"]!.messages, {
+      person: "Ask for review.",
+      changeset: { id: assistantChangeset, title: assistantTitle },
+      parts: [
+        {
+          call: {
+            id: "r1",
+            tool: "request_review",
+            input: { changeset: assistantChangeset, comment: "Ready" },
+            result: { id: assistantChangeset, state: "in_review" },
+          },
+        },
+        { say: "Asked for review." },
+      ],
+    });
+    const callAt = script.events.findIndex(
+      (step) => "event" in step && step.event === "tool" && typeof step.data === "object" && step.data !== null && !Array.isArray(step.data) && step.data["outcome"] === "ok",
+    );
+    const events = [...script.events.slice(0, callAt + 1), { wait: afterReview.until }, ...script.events.slice(callAt + 1)];
+    const base = assistantHost({ turn: () => ({ status: 200, events }) });
+    const host = fakeHost(async (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (path === `${BASE}/assistant/turns`) reviewed = true;
+      if (call.method === "GET" && path === `${BASE}/changesets/${assistantChangeset}`) return { status: 200, body: assistantChangesetView(1, reviewed ? "in_review" : "open") };
+      return base(call);
+    });
+    renderAt("/settings", host, { assistant: assistantConfig });
+    await openPanel();
+    const card = await screen.findByTestId("assistant-changeset");
+    await waitFor(() => expect(card.textContent).toContain("Changes 1 entry"));
+    fireEvent.keyDown(await type("Ask for review."), { key: "Enter" });
+    // The stream is held right after request_review's success, before the turn's `messages` and `done`.
+    await waitFor(() => expect(screen.getByTestId("assistant-changeset").textContent).toContain("In review"));
+    afterReview.release();
+    await screen.findByText("Asked for review.");
   });
 
   it("sends the conversation back as it was kept, with its changeset", async () => {
@@ -334,7 +462,7 @@ describe("a turn", () => {
     expect(screen.queryByTestId("assistant-confirm")).toBeNull();
     const row = screen.getAllByTestId("assistant-tool").at(-1)!;
     expect(row.getAttribute("data-outcome")).toBe("declined");
-    expect(row.textContent).toContain("Declined — no changes were made");
+    expect(row.textContent).toContain("Declined — no changes made.");
   });
 
   it("applies a confirmation", async () => {
@@ -372,8 +500,8 @@ describe("a turn", () => {
     await waitFor(() => expect(screen.getAllByTestId("assistant-tool")).toHaveLength(3));
     fireEvent.click(await screen.findByTestId("assistant-stop"));
     const notice = await screen.findByTestId("assistant-stopped");
-    expect(notice.textContent).toContain("These changes were made and stay in the request");
-    expect(notice.textContent).toContain("won't remember this turn");
+    expect(notice.textContent).toContain("Changes saved to the request:");
+    expect(notice.textContent).toContain("This turn wasn't saved");
     // Only the write, not the search and the read.
     const changed = within(notice).getAllByTestId("assistant-tool");
     expect(changed.map((r) => r.textContent)).toEqual([expect.stringContaining("Updated")]);
@@ -393,7 +521,7 @@ describe("a turn", () => {
     const box = await type(shortenTurn.person!);
     fireEvent.keyDown(box, { key: "Enter" });
     fireEvent.click(await screen.findByTestId("assistant-stop"));
-    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("Your message has been restored to the input box");
+    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("Your message has been restored.");
     expect((box as HTMLTextAreaElement).value).toBe(shortenTurn.person);
     hold.release();
   });
@@ -543,7 +671,7 @@ describe("a turn", () => {
     await openPanel();
     await type("Fix every page");
     fireEvent.click(screen.getByTestId("assistant-send"));
-    expect((await screen.findByTestId("assistant-end")).textContent).toContain("step limit for a single turn");
+    expect((await screen.findByTestId("assistant-end")).textContent).toContain("step limit for one turn");
     await type("Go on");
     fireEvent.click(screen.getByTestId("assistant-send"));
     await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("failed"));
@@ -557,7 +685,7 @@ describe("a turn", () => {
     fireEvent.click(screen.getByTestId("assistant-send"));
     const alert = await screen.findByRole("alert");
     expect(alert.getAttribute("data-reason")).toBe("turnRunning");
-    expect(alert.textContent).toContain("It answers one message at a time");
+    expect(alert.textContent).toContain("It handles one message at a time");
     expect((screen.getByTestId("assistant-box") as HTMLTextAreaElement).value).toBe("One more thing");
   });
 
@@ -570,14 +698,14 @@ describe("a turn", () => {
     await openPanel();
     await type("Fix the title");
     fireEvent.click(screen.getByTestId("assistant-send"));
-    expect((await screen.findByTestId("assistant-end")).textContent).toBe("Another answer took over, so this one ended. What it did stays in the request.");
+    expect((await screen.findByTestId("assistant-end")).textContent).toBe("Superseded by another turn. Completed changes are saved in the request.");
     const row = screen.getByTestId("assistant-tool");
     expect(row.getAttribute("data-outcome")).toBe("unknown");
     expect(row.textContent).toContain("Interrupted before completing");
     await type("Go on");
     fireEvent.click(screen.getByTestId("assistant-send"));
     await waitFor(() => expect(screen.getByTestId("assistant-end").getAttribute("data-reason")).toBe("notPermitted"));
-    expect(screen.getByTestId("assistant-end").textContent).toContain("You can no longer use the assistant");
+    expect(screen.getByTestId("assistant-end").textContent).toContain("Assistant access was revoked");
   });
 });
 
@@ -654,11 +782,11 @@ describe("a turn cut short", () => {
     await openPanel();
     fireEvent.keyDown(await type(shortenTurn.person!), { key: "Enter" });
     const notice = await screen.findByTestId("assistant-stopped");
-    expect(notice.textContent).toContain("The connection broke. These changes were made and stay in the request");
+    expect(notice.textContent).toContain("Connection lost. Changes saved to the request:");
     expect(within(notice).getAllByTestId("assistant-tool")).toHaveLength(1);
     expect(screen.getByTestId("assistant-person").textContent).toContain(shortenTurn.person!);
     expect(boxText()).toBe("");
-    expect(screen.getByTestId("assistant-status").textContent).not.toContain("The assistant answered");
+    expect(screen.getByTestId("assistant-status").textContent).not.toContain("Assistant replied");
   });
 
   it("keeps the host's question when the stream ends without its done", async () => {
@@ -705,7 +833,7 @@ describe("a turn cut short", () => {
     setup();
     await openPanel();
     const notice = await screen.findByTestId("assistant-stopped");
-    expect(notice.textContent).toContain("The page was reloaded before it was done. These changes were made");
+    expect(notice.textContent).toContain("Page reloaded before completion. Changes saved to the request:");
     expect(screen.getByTestId("assistant-person").textContent).toContain(shortenTurn.person!);
     cleanup();
     setup();
@@ -721,7 +849,7 @@ describe("a turn cut short", () => {
     await openPanel();
     await screen.findByTestId("assistant-end");
     fireEvent.keyDown(await type("Go on"), { key: "Enter" });
-    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("may still have made some. Your message has been restored to the input box");
+    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("server may have applied changes. Your message has been restored.");
     expect(screen.queryByTestId("assistant-end")).toBeNull();
     expect(boxText()).toBe("Go on");
   });

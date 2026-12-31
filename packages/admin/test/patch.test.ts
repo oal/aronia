@@ -440,6 +440,62 @@ describe("Undo in a component on its way (#937)", () => {
   });
 });
 
+describe("Undo in a field open over changes from before (#1089)", () => {
+  const shape: Shape = {
+    root: { type: "article" },
+    field: (_, key) => ({ kind: key === "sections" ? "components" : "text", object: null }),
+  };
+  const sections = [
+    { key: "s1", type: "hero", fields: { headline: "H1" } },
+    { key: "s2", type: "hero", fields: { headline: "Q1" } },
+    { key: "s3", type: "hero", fields: { headline: "H3" } },
+  ];
+
+  it("doesn't offer to take back a move made before the field opened", () => {
+    const buffer = new EditBuffer({ heading: "Hello", sections }, 1, keys, shape);
+    buffer.op({ op: "move", path: "sections", key: "s2", before: "s1" });
+    const move = buffer.pending[0]!;
+    const was = buffer.local();
+    const before = new Set([pathOf(move)]);
+    expect(buffer.takesBack([pathOf(move)], was, before)).toBe(false);
+    expect(buffer.takesBack(["sections"], was, before)).toBe(false);
+  });
+
+  it("offers to take back a change on its way, and not again after Undo took it back (#1120)", () => {
+    const buffer = new EditBuffer({ heading: "A" }, 5, keys, shape);
+    buffer.set("heading", "A");
+    buffer.take();
+    const was = { heading: "A" };
+    expect(buffer.takesBack(["heading"], was, new Set())).toBe(true);
+    buffer.undo(["heading"], was, new Set(), () => []);
+    expect(buffer.takesBack(["heading"], was, new Set())).toBe(false);
+    buffer.set("heading", "B");
+    expect(buffer.takesBack(["heading"], was, new Set())).toBe(true);
+  });
+
+  it("asks nothing about a taken-back write when the draft holds a colleague's newer value (#1120)", () => {
+    const buffer = new EditBuffer({ heading: "A" }, 5, keys, shape);
+    buffer.set("heading", "A");
+    buffer.take();
+    buffer.undo(["heading"], { heading: "A" }, new Set(), () => []);
+    expect(buffer.conflicted({ heading: "K1" }, 7)).toEqual([]);
+    expect(buffer.local()["heading"]).toBe("K1");
+    expect(buffer.unsaved).toBe(false);
+  });
+
+  it("leaves the undo record of an in-flight batch alone when Undo has nothing at its path", () => {
+    const start = { heading: "Hello", sections };
+    const buffer = new EditBuffer(start, 4, keys, shape);
+    buffer.op({ op: "remove", path: "sections", key: "s2" });
+    buffer.take();
+    buffer.undo(["sections"], start, new Set(), () => [{ kind: "op", op: { op: "insert", path: "sections", value: sections[1]!, after: "s1" } }]);
+    buffer.set("sections[k:s2].headline", "A");
+    buffer.undo(["heading"], { heading: "Hello" }, new Set(["sections[k:s2]"]), () => []);
+    const theirs = { heading: "Hello", sections: sections.map((s) => (s.key === "s2" ? { ...s, fields: { headline: "K1" } } : s)) };
+    expect(buffer.conflicted(theirs, 6)).toEqual([{ path: "sections[k:s2].headline", mine: "A", theirs: "K1" }]);
+  });
+});
+
 describe("a single component", () => {
   const shape: Shape = {
     root: { type: "article" },
@@ -687,6 +743,34 @@ describe("references compared by identity", () => {
     // A plain object whose keys happen to be a link's isn't one: its url is content.
     expect(identityOf({ kind: "internal", url: "a" })).not.toEqual(identityOf({ kind: "internal", url: "b" }));
     expect(identityOf({ kind: "external", url: "a" })).not.toEqual(identityOf({ kind: "external", url: "b" }));
+  });
+
+  it("compares { id, type } with a read stub only at reference and asset fields", () => {
+    const shape: Shape = {
+      root: { type: "article" },
+      field: (_, key) => ({ kind: key === "author" ? "ref" : key === "tags" ? "refs" : key === "data" ? "object" : "text", object: key === "data" ? "meta" : null }),
+    };
+    const picked = { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e09", type: "author" };
+    const read = { ...picked, sys: { title: "Ann", url: null } };
+    // A reference field: a picked { id, type } still applies on the read stub.
+    const ref = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[] }, 1, keys, shape);
+    ref.set("author", picked);
+    ref.take();
+    expect(ref.conflicted({ author: read, tags: [] }, 2)).toEqual([]);
+    // A list of references too.
+    const tags = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[] }, 1, keys, shape);
+    tags.set("tags", [picked]);
+    tags.take();
+    expect(tags.conflicted({ author: { id: "A1", type: "author" }, tags: [read] }, 2)).toEqual([]);
+    // A plain object field whose value has id and type is content: it applies while unchanged, and conflicts when the other writer changed it.
+    const data = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[], data: { id: "a", type: "x" } }, 1, keys, shape);
+    data.set("data", { id: "a", type: "mine" });
+    data.take();
+    expect(data.conflicted({ author: { id: "A1", type: "author" }, tags: [], data: { id: "a", type: "x" } }, 2)).toEqual([]);
+    const clash = new EditBuffer({ author: { id: "A1", type: "author" }, tags: [] as JsonValue[], data: { id: "a", type: "x" } }, 1, keys, shape);
+    clash.set("data", { id: "a", type: "mine" });
+    clash.take();
+    expect(clash.conflicted({ author: { id: "A1", type: "author" }, tags: [], data: { id: "a", type: "karis" } }, 2).map((c) => c.path)).toEqual(["data"]);
   });
 
   it("keeps a reference chosen while the referenced entry was published, and a removal of a shared component whose entry changed", () => {

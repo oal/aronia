@@ -259,7 +259,7 @@ public sealed class MigrationTests : IDisposable
             SELECT 'main', id, 'en', 'article',
                    CASE n WHEN 3 THEN '{"id":"3","sys":{"title":"None"}}'
                    ELSE json_object('id', id, 'type', 'article', 'sys', json_object('title', 'Title ' || n, 'url', '/' || n, 'parent', iif(n > 5, 'p', NULL)), 'fields',
-                        json(CASE n WHEN 1 THEN '{"alt":"A lake","blob":{"mediaType":"image/png","width":null},"n":1}' WHEN 2 THEN '{"n":2}' WHEN 4 THEN '{"alt":null,"blob":null}'
+                        json(CASE n WHEN 1 THEN '{"alt":"A lake","decorative":true,"blob":{"mediaType":"image/png","width":null},"n":1}' WHEN 2 THEN '{"n":2}' WHEN 4 THEN '{"alt":null,"blob":null}'
                              ELSE json_object('n', n, 'body', replace(hex(zeroblob(8000)), '00', 'word ')) END)) END,
                    'x', '2027-01-01T00:00:00.000000Z', 'tag ' || n, 'k' || n
             FROM made;
@@ -271,14 +271,14 @@ public sealed class MigrationTests : IDisposable
         // As a script that makes the table anew takes them away.
         await MigrateAsync("DROP INDEX aronia_f_article_n;");
 
-        const string expected = "CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'blob', doc -> '$.fields.blob')) ELSE doc END";
+        const string expected = "CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'decorative', doc -> '$.fields.decorative', 'blob', doc -> '$.fields.blob')) ELSE doc END";
         Assert.Equal(expected, DocumentHead.Sql);
         foreach (var table in new[] { "published_documents", "draft_documents", "overlay_documents" })
         {
             Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM {table} WHERE head IS NOT ({expected})"));
             Assert.Contains($"({DocumentHead.Sql}) STORED", (string)Tool(Database, $"SELECT sql FROM sqlite_schema WHERE name = '{table}'")!, StringComparison.Ordinal);
         }
-        Assert.Equal("""{"alt":"A lake","blob":{"mediaType":"image/png","width":null}}""", Tool(Database, "SELECT head -> 'fields' FROM published_documents WHERE etag = 'tag 1'"));
+        Assert.Equal("""{"alt":"A lake","decorative":true,"blob":{"mediaType":"image/png","width":null}}""", Tool(Database, "SELECT head -> 'fields' FROM published_documents WHERE etag = 'tag 1'"));
         Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM published_documents WHERE length(head) > 250"));
         Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
         // The content model's indexes came along, and every index has the planner's numbers.
@@ -291,6 +291,41 @@ public sealed class MigrationTests : IDisposable
         // A write that leaves the document alone and one that changes it both leave the head right.
         Tool(Database, "UPDATE published_documents SET visibility = 'members'; UPDATE published_documents SET doc = json_set(doc, '$.sys.title', 'New')");
         Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM published_documents WHERE head IS NOT ({expected}) OR head -> 'sys' ->> 'title' <> 'New'"));
+    }
+
+    [Fact]
+    public async Task An_upgrade_keeps_sort_keys_in_every_document_table()
+    {
+        var head = Migration.All.Single(m => m.Name.EndsWith("_document_head_decorative", StringComparison.Ordinal));
+        using (var old = new SqliteStorage(new SqliteStorageOptions
+        {
+            Path = Database, LockTimeout = TimeSpan.Zero, Migrations = [.. Migration.All.Where(m => m.Version < head.Version)],
+        }))
+        {
+            await old.MigrateAsync(Ct);
+        }
+        Tool(Database, """
+            INSERT INTO sites (id, config_hash, updated_at) VALUES ('main', 'x', '2027-01-01T00:00:00.000000Z');
+            INSERT INTO entries (id, type, created_at, created_by) VALUES ('kept', 'article', '2027-01-01T00:00:00.000000Z', '{}');
+            INSERT INTO changesets (id, title, kind, owner, state, created_at, updated_at)
+                VALUES ('cs', 'Kept', 'named', '{}', 'open', '2027-01-01T00:00:00.000000Z', '2027-01-01T00:00:00.000000Z');
+            INSERT INTO version_overlays (layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at)
+                VALUES ('layer', 'cs', 'before', 'main', 'x', '2027-01-01T00:00:00.000000Z', '2027-01-01T00:00:00.000000Z');
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
+                VALUES ('main', 'kept', 'en', 'article', '{"fields":{}}', 'x', '2027-01-01T00:00:00.000000Z', 't', '{"published":["p"]}');
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, doc, schema_hash, etag, sort_keys)
+                VALUES ('00000000-0000-0000-0000-000000000000', 'main', 'kept', 'en', 'article', '{"fields":{}}', 'x', 't', '{"draft":["d"]}');
+            INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, type, doc, sort_key, sort_keys)
+                VALUES ('layer', 'main', 'kept', 'en', 'article', '{"fields":{}}', 'k', '{"overlay":["o"]}');
+            """);
+
+        await MigrateAsync();
+
+        foreach (var (table, expected) in new[] { ("published_documents", """{"published":["p"]}"""), ("draft_documents", """{"draft":["d"]}"""), ("overlay_documents", """{"overlay":["o"]}""") })
+        {
+            Assert.Equal(expected, Tool(Database, $"SELECT sort_keys FROM {table}"));
+        }
+        Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
     }
 
     [Fact]

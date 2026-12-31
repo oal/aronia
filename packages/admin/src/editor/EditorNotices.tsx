@@ -27,6 +27,7 @@ export function StripNotices({
   model,
   type,
   from,
+  claimed = false,
   carrying = false,
   covered = false,
   mayWrite = true,
@@ -41,6 +42,8 @@ export function StripNotices({
   type: TypeDef;
   /** The changeset that closed before what was typed here was saved, and whether the draft it went on in is a new one. */
   from: Carried | null;
+  /** Some of its fields are someone else's, which those say. */
+  claimed?: boolean;
   /** It is on its way there: nothing the person has to fix. */
   carrying?: boolean;
   /** A field open over the page says who has the lease too. */
@@ -71,7 +74,7 @@ export function StripNotices({
           ))}
         </Notice>
       ) : null}
-      {leasedBy.length > 0 && lease.status === "mine" ? (
+      {leasedBy.length > 0 && !claimed && !isElsewhere(lease) && lease.status !== "arriving" ? (
         <Notice tone="warning" testId="leased-by">
           <WhoEdits entries={[{ id: session.target.entry, title: session.sys.title ?? t("entry.untitled") }]} layers={[session.target.changeset]} />
           <p>{t("lease.alongside")}</p>

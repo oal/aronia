@@ -151,16 +151,16 @@ describe("the entry editor's form", () => {
     // Sections by group, in the order of each group's first field.
     const titles = screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent);
     expect(titles.slice(0, 3)).toEqual(["Content", "Details", "SEO"]);
-    expect(screen.getByText("At most 120 characters")).toBeTruthy();
+    expect(screen.getByText("Max 120 characters")).toBeTruthy();
     // Invariant fields of a localized type say they are shared.
     // A shared field shows a globe (its words for screen readers), a required one an asterisk; a legend explains both.
     const publishedOn = screen.getByLabelText("Published on");
     const publishedRow = publishedOn.closest("[data-path]") as HTMLElement;
-    expect(within(publishedRow).getByTestId("field-shared").getAttribute("title")).toBe("Shared by all languages");
-    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain("Shared by all languages");
+    expect(within(publishedRow).getByTestId("field-shared").getAttribute("title")).toBe("Shared across languages");
+    expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain("Shared across languages");
     expect(screen.getByRole("textbox", { name: "Heading" }).getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain("Required");
     expect(within(screen.getByRole("textbox", { name: "Heading" }).closest("[data-path]") as HTMLElement).getByText("*")).toBeTruthy();
-    expect(document.querySelector(".form-legend")?.textContent).toBe("* Required Shared by all languages");
+    expect(document.querySelector(".form-legend")?.textContent).toBe("* Required Shared across languages");
     expect(screen.queryByText("Optional")).toBeNull();
     // In the site's first language, a shared field has no focus hint.
     expect(publishedRow.querySelector(".field-shared-text")).toBeNull();
@@ -198,7 +198,7 @@ describe("the entry editor's form", () => {
     await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
     expect(screen.getByRole("heading", { level: 2, name: "Detaljer" })).toBeTruthy();
     expect(screen.getByRole("radio", { name: "Veiledning" })).toBeTruthy();
-    expect(screen.getAllByText("Felles for alle språk", { selector: ".field-shared .visually-hidden" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Delt på tvers av språk", { selector: ".field-shared .visually-hidden" }).length).toBeGreaterThan(0);
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -251,8 +251,8 @@ describe("the entry editor's form", () => {
     // Once the site's languages are read (its first is English): the short words sit beside the globe in the field's
     // head, and the full sentence is the globe's title and the field's description. The layout is held by
     // firstClickFlow in the browser.
-    const shared = "Shared by all languages: a change here changes every language.";
-    await waitFor(() => expect(row.querySelector(".field-shared-text")?.textContent).toBe("Shared by all languages"));
+    const shared = "Shared across languages — edits here update every language.";
+    await waitFor(() => expect(row.querySelector(".field-shared-text")?.textContent).toBe("Shared across languages"));
     expect(within(row).getByTestId("field-shared").getAttribute("title")).toBe(shared);
     expect(row.querySelector(".field-shared .visually-hidden")?.textContent).toBe(shared);
     expect(publishedOn.getAttribute("aria-describedby")?.split(" ").map((id) => document.getElementById(id)?.textContent)).toContain(shared);
@@ -282,7 +282,7 @@ describe("the entry editor's form", () => {
     const fake = host({ access: { sites: [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write"], publishDirectly: true, publishApproval: null, readOnlyFields: ["heading"] }] }], operations: editorOperations } });
     const heading = await open(fake);
     await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
-    expect(screen.getByText("You can't change this field")).toBeTruthy();
+    expect(screen.getByText("You don't have permission to edit this field")).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Summary" })).toHaveProperty("readOnly", false);
   });
 
@@ -299,11 +299,10 @@ describe("the entry editor's form", () => {
   it("keeps the shared fields read-only for a grant limited to locales (M21-B)", async () => {
     const fake = host({ read: () => entryBody(startFields(), 3, { rights: { variant: ["content.write"], invariant: [] } }) });
     const heading = await open(fake);
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(true));
     expect(heading).toHaveProperty("readOnly", false);
     expect(screen.queryByTestId("editor-outside-limits")).toBeNull();
     // Published on is shared by every language: the translator's grant doesn't cover it.
-    await waitFor(() => expect((screen.getByLabelText("Published on").closest("[data-path]") as HTMLElement).textContent).toContain("You can't change this field"));
+    await waitFor(() => expect((screen.getByLabelText("Published on").closest("[data-path]") as HTMLElement).textContent).toContain("You don't have permission to edit this field"));
   });
 });
 
@@ -336,7 +335,7 @@ describe("autosave", () => {
     const fields = { ...startFields(), slug: "hello" };
     const fake = host({ read: () => entryBody(fields, 3, { firstPublishedAt: null, publishedAt: null, status: "unpublished" }) });
     const heading = await open(fake);
-    expect(screen.getByText("Made from the title until you change it.")).toBeTruthy();
+    expect(screen.getByText("Generated from the title until you edit it.")).toBeTruthy();
     fireEvent.change(heading, { target: { value: "Blåbær på søndag" } });
     fireEvent.blur(heading);
     await waitFor(() => expect(updates(fake)).toHaveLength(1));
@@ -346,9 +345,9 @@ describe("autosave", () => {
   it("accepts underscores and repeated hyphens in a slug, and tells the author about a dot or upper case before saving it", async () => {
     const fake = host();
     await open(fake);
-    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Address name" });
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
     fireEvent.change(slug, { target: { value: "Spring.garden" } });
-    expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters, digits, hyphens (-) and underscores (_), starting and ending with a letter or digit. Changes save once valid.");
+    expect(screen.getByRole("alert").textContent).toContain("Use lowercase letters, digits, hyphens (-), and underscores (_), starting and ending with a letter or digit. Changes save once valid.");
     fireEvent.blur(slug);
     expect(updates(fake)).toHaveLength(0);
     fireEvent.change(slug, { target: { value: "reports_2023--q4" } });
@@ -361,7 +360,7 @@ describe("autosave", () => {
   it("says nothing about a slug that is only half typed until the author leaves it", async () => {
     const fake = host();
     await open(fake);
-    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Address name" });
+    const slug = screen.getByRole<HTMLInputElement>("textbox", { name: "Slug" });
     fireEvent.focus(slug);
     fireEvent.change(slug, { target: { value: "hello-" } });
     expect(screen.queryByRole("alert")).toBeNull();
@@ -375,7 +374,7 @@ describe("autosave", () => {
   it("says a bad slug in Norwegian too", async () => {
     const fake = host();
     await open(fake, `/admin/entries/${ID}?locale=en`, ["nb-NO"]);
-    const slug = await screen.findByRole("textbox", { name: "Adressenavn" });
+    const slug = await screen.findByRole("textbox", { name: "Slug" });
     fireEvent.change(slug, { target: { value: "Spring.garden" } });
     expect(screen.getByRole("alert").textContent).toContain("Bruk små bokstaver, tall, bindestreker (-) og understreker (_), og start og slutt med en bokstav eller et tall. Endringer lagres når verdien er gyldig.");
   });
@@ -385,7 +384,7 @@ describe("autosave", () => {
     const heading = await open(fake);
     fireEvent.change(heading, { target: { value: "Again" } });
     fireEvent.blur(heading);
-    await screen.findByText("Not saved");
+    await screen.findByText("Unsaved");
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
     await waitFor(() => expect(updates(fake)).toHaveLength(2));
     const [first, second] = updates(fake);
@@ -429,7 +428,7 @@ describe("conflicts", () => {
     fireEvent.change(heading, { target: { value: "My heading" } });
     fireEvent.blur(heading);
     const box = await screen.findByTestId("field-conflict");
-    expect(within(box).getByText("Kari Nordmann changed this while you were editing.")).toBeTruthy();
+    expect(within(box).getByText("Kari Nordmann edited this while you were working.")).toBeTruthy();
     expect(within(box).getByText("Kari's heading")).toBeTruthy();
     expect(within(box).getByText("My heading")).toBeTruthy();
     expect(updates(fake)).toHaveLength(1);
@@ -448,8 +447,8 @@ describe("conflicts", () => {
     fireEvent.change(heading, { target: { value: "My heading" } });
     fireEvent.blur(heading);
     const box = await screen.findByTestId("field-conflict");
-    expect(within(box).getByText("Someone else changed this while you were editing.")).toBeTruthy();
-    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
+    expect(within(box).getByText("Someone else edited this while you were working.")).toBeTruthy();
+    fireEvent.click(within(box).getByRole("button", { name: "Use theirs" }));
     await waitFor(() => expect(screen.queryByTestId("field-conflict")).toBeNull());
     expect(heading).toHaveProperty("value", "Kari's heading");
     expect(updates(fake)).toHaveLength(1);
@@ -458,9 +457,11 @@ describe("conflicts", () => {
 
 describe("edit leases", () => {
   it("someone else's lease: the form is read-only, says who, and Take over takes it", async () => {
+    let taken = false;
     const fake = host({
+      read: () => entryBody(startFields(), 3, { leases: [leaseOf(taken ? mine : kari, "Kari Nordmann")] }),
       lease: (call) =>
-        (call.body as { takeOver?: boolean }).takeOver
+        (taken ||= (call.body as { takeOver?: boolean }).takeOver === true)
           ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: leaseOf(mine, "Ola Nordmann"), takenOver: false, renewAfter: 30 } }
           : { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: false, renewAfter: 30 } },
     });
@@ -473,31 +474,47 @@ describe("edit leases", () => {
     await waitFor(() => expect(screen.queryByTestId("lease-other")).toBeNull());
     await waitFor(() => expect(heading).toHaveProperty("readOnly", false), { timeout: 9000 });
     const takes = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`);
-    expect(takes.at(-1)!.body).toEqual({ locale: "en", target: "shared", takeOver: true });
+    expect(takes.map((c) => c.body)).toContainEqual({ locale: "en", target: "shared", takeOver: true });
+    // It is given up once it is taken: from here on each field is claimed as it is written in.
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/leases/release`).map((c) => c.body)).toEqual([{ locale: "en", target: "shared" }]));
   });
 
   it("taken over: read-only until taken back", async () => {
-    const fake = host({ lease: () => ({ status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: true, renewAfter: 30 } }) });
+    let taken = false;
+    const fake = host({ lease: () => (taken ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: true, renewAfter: 30 } } : undefined) });
     const heading = await open(fake);
+    act(() => heading.focus());
+    fireEvent.change(heading, { target: { value: "Mine" } });
+    await waitFor(() => expect(updates(fake)).toHaveLength(1), { timeout: 3000 });
+    taken = true;
+    act(() => void window.dispatchEvent(new Event("online")));
     const notice = await screen.findByTestId("lease-taken");
     expect(within(notice).getByText("Kari Nordmann took over editing")).toBeTruthy();
     expect(within(notice).getByRole("button", { name: "Take back" })).toBeTruthy();
-    expect(heading).toHaveProperty("readOnly", true);
+    // The field the person is in takes text until they leave it.
+    expect(heading).toHaveProperty("readOnly", false);
+    act(() => heading.blur());
+    await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
   });
 
-  it("releases the lease when the form closes", async () => {
+  it("asks for nothing until something is written, and gives the field up when the form closes", async () => {
     const fake = host();
-    await open(fake);
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(true));
+    const heading = await open(fake);
+    const sent = (end: string) => fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/${end}`).map((c) => c.body);
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(sent("leases")).toEqual([]);
+    act(() => heading.focus());
+    fireEvent.change(heading, { target: { value: "Mine" } });
+    await waitFor(() => expect(sent("leases")).toEqual([{ locale: "en", target: "shared", field: "heading" }]));
     cleanup();
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases/release`)).toBe(true));
+    await waitFor(() => expect(sent("leases/release")).toEqual([{ locale: "en", target: "shared", field: "heading" }]));
   });
 
   it("names the others who have it open", async () => {
     const fake = host({ read: () => entryBody(startFields(), 3, { leases: [leaseOf(mine, "Ola Nordmann"), leaseOf({ kind: "user", id: "kari@example.com", client: "claude" }, "Kari Nordmann")] }) });
     await open(fake);
-    expect(screen.getByTestId("editor-others").textContent).toContain("Kari Nordmann (through an agent)");
-    expect(screen.getByTestId("open-now").textContent).toBe("Kari Nordmann (through an agent)");
+    expect(screen.getByTestId("editor-others").textContent).toContain("Kari Nordmann, through an agent (claude)");
+    expect(screen.getByTestId("open-now").textContent).toBe("Kari Nordmann, through an agent (claude)");
   });
 });
 
@@ -526,13 +543,13 @@ describe("the problems panel", () => {
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
     expect(screen.getByRole("tab", { name: /Problems/ }).getAttribute("aria-selected")).toBe("true");
-    await within(panel).findByText("“Headline” must be filled in before this can be published.");
+    await within(panel).findByText("“Headline” is required before publishing.");
     expect(within(panel).queryByText("Another entry's problem")).toBeNull();
     expect(within(panel).getByText("Norwegian Bokmål")).toBeTruthy();
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/publish`)).toBe(false);
     // On its field, in this locale only.
     const row = document.querySelector('[data-path="sections[k:a1].headline"]') as HTMLElement;
-    expect(within(row).getByText("“Headline” must be filled in before this can be published.")).toBeTruthy();
+    expect(within(row).getByText("“Headline” is required before publishing.")).toBeTruthy();
     expect(document.querySelector('[data-path="heading"] .field-problem')).toBeNull();
     // The bar's action counts them, and goes back to the Problems tab.
     fireEvent.click(screen.getByTestId("editor-drawer-close"));
@@ -563,7 +580,7 @@ describe("a problem once its field is changed", () => {
     const heading = await open(fake);
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
-    const says = "“Heading” must be filled in before this can be published.";
+    const says = "“Heading” is required before publishing.";
     const row = () => document.querySelector('[data-path="heading"]') as HTMLElement;
     await within(row()).findByText(says);
     expect(asked).toBe(1);
@@ -582,7 +599,7 @@ describe("a problem once its field is changed", () => {
   });
 
   const missingHeading = () => invalidEntry(ID, { type: "about:blank", title: "Not valid", status: 422, code: "validation", reason: "requiredMissing", errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish", entry: ID }] });
-  const says = "“Heading” must be filled in before this can be published.";
+  const says = "“Heading” is required before publishing.";
   const rowText = () => document.querySelector('[data-path="heading"]')!.textContent ?? "";
 
   /** The editor with an empty heading, checked once; `answer` gives what each check says, from the first. */
@@ -621,7 +638,7 @@ describe("a problem once its field is changed", () => {
     fireEvent.change(heading, { target: { value: " " } });
     fireEvent.blur(heading);
     const failed = await within(panel).findByTestId("problems-recheck-failed");
-    expect(failed.textContent).toContain("Your change couldn't be checked.");
+    expect(failed.textContent).toContain("Couldn't check your change.");
     expect(within(panel).queryByText("No problems found.")).toBeNull();
     expect(within(panel).queryByText("Checking…")).toBeNull();
     const before = asked();
@@ -738,7 +755,7 @@ describe("a problem with a list item itself", () => {
 
     it("when another is put in before it", async () => {
       await warned(never);
-      fireEvent.click(screen.getByRole("button", { name: "More for Hero: One" }));
+      fireEvent.click(screen.getByRole("button", { name: "More actions for Hero: One" }));
       const above = await screen.findByRole("menuitem", { name: "Add above" });
       fireEvent.keyDown(above, { key: "ArrowRight" });
       fireEvent.click(above);
@@ -752,7 +769,7 @@ describe("a problem with a list item itself", () => {
       fireEvent.click(screen.getByRole("button", { name: "Move Hero: One down" }));
       fireEvent.blur(screen.getByRole("textbox", { name: /Heading/ }));
       await waitFor(() => expect(saves()).toBeGreaterThan(1));
-      await screen.findByText("Not saved");
+      await screen.findByText("Unsaved");
       expect(invalid()).toEqual(["sections[k:a1]"]);
       fireEvent.click(screen.getByRole("button", { name: "Remove Hero: One" }));
       await waitFor(() => expect(cardAt("a1")).toBeNull());
@@ -787,12 +804,12 @@ describe("component lists", () => {
   it("adds from the allowed types, moves and removes items as list operations by key", async () => {
     const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
     await open(fake);
-    fireEvent.click(screen.getByRole("button", { name: "Add a component" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add component" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
     const quotation = await screen.findByRole("textbox", { name: "Quotation" });
     fireEvent.change(quotation, { target: { value: "To be." } });
     fireEvent.click(screen.getByRole("button", { name: "Move Quote: To be. up" }));
-    expect(await screen.findByText("Quote: To be. moved to position 1 of 2.")).toBeTruthy();
+    expect(await screen.findByText("Moved Quote: To be. to position 1 of 2.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Remove Hero: Welcome" }));
     fireEvent.blur(quotation);
     // The timer may have sent the first operations already: what matters is every one, in order.
@@ -812,7 +829,7 @@ describe("component lists", () => {
   it("adds an item above or below any other, from the item's menu (by type) and from the insert point above it", async () => {
     const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
     await open(fake);
-    fireEvent.click(screen.getByRole("button", { name: "More for Hero: Welcome" }));
+    fireEvent.click(screen.getByRole("button", { name: "More actions for Hero: Welcome" }));
     const above = await screen.findByRole("menuitem", { name: "Add above" });
     expect(screen.getByRole("menuitem", { name: "Add below" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
@@ -857,14 +874,14 @@ describe("component lists", () => {
     const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
     await open(fake);
     expect(screen.queryByRole("button", { name: "Collapse all" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add a component" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add component" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
     await screen.findByRole("textbox", { name: "Quotation" });
 
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
     expect(screen.queryByRole("textbox", { name: "Headline" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Quotation" })).toBeNull();
-    expect(await screen.findByText("All 2 items collapsed.")).toBeTruthy();
+    expect(await screen.findByText("Collapsed all 2 items.")).toBeTruthy();
 
     // One item opened by hand: the control still expands the rest.
     fireEvent.click(screen.getByRole("button", { name: "Expand Hero: Welcome" }));
@@ -947,7 +964,7 @@ describe("saving alongside someone else (M12-A2)", () => {
           ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: leaseOf(mine, "Ola Nordmann"), takenOver: false, renewAfter: 30 } }
           : { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: false, renewAfter: 30 } };
       },
-      read: () => entryBody(taken ? { ...startFields(), heading: "Kari's last words" } : startFields(), taken ? 8 : 3),
+      read: () => entryBody(taken ? { ...startFields(), heading: "Kari's last words" } : startFields(), taken ? 8 : 3, { leases: taken ? [] : [leaseOf(kari, "Kari Nordmann")] }),
     });
     const heading = await open(fake);
     const notice = await screen.findByTestId("lease-other");
@@ -961,12 +978,12 @@ describe("removing a list item", () => {
     // The save stays out, so the form shows only what was typed.
     const fake = host({ update: () => new Promise<Answer>(() => {}) });
     await open(fake);
-    fireEvent.click(screen.getByRole("button", { name: "Add a component" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add component" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
     await screen.findByRole("textbox", { name: "Quotation" });
     fireEvent.click(screen.getByRole("button", { name: "Remove Hero: Welcome" }));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Collapse Quote/ })));
     fireEvent.click(screen.getByRole("button", { name: /^Remove Quote/ }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add a component" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add component" })));
   });
 });

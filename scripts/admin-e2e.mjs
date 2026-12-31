@@ -271,7 +271,7 @@ try {
     if ((await text('[data-field="body"] .rich-diff .block-added strong')) !== "words") fail("the Markdown's bold isn't rendered as rich text");
     await expectText('[data-field="body"] .rich-diff .block-removed', "The old text.");
     await expectText('[data-testid="state"]', "In review");
-    await expectText(".history", "Asked for approval");
+    await expectText(".history", "Requested approval");
     await page.screenshot({ path: join(shots, "review.png"), fullPage: true });
     ok("the approval page shows the diff: the heading before and after, the body rendered with the removed and added blocks marked");
 
@@ -295,7 +295,7 @@ try {
     await page.reload();
     await expectText('[data-testid="state"]', "In review");
     await expectText(".badge-stale", "Approval invalidated by newer edits");
-    await expectText(".history", "Approval dropped (the content changed)");
+    await expectText(".history", "Approval cleared (content changed)");
     await expectText('[data-field="heading"] .side-after', "Welcome from Claude, edited");
     await page.screenshot({ path: join(shots, "dropped.png"), fullPage: true });
     const stale = await api("POST", `changesets/${changeset}/publish`, userToken, {});
@@ -316,7 +316,7 @@ try {
     await page.screenshot({ path: join(shots, "connections.png"), fullPage: true });
     await page.getByRole("button", { name: "Revoke Claude" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
-    await expectText("main", "No live connections.");
+    await expectText("main", "No active connections.");
     ok("People's connected apps listed Claude's connection and revoked it");
 
     // 8. Passkeys: add one (a second authenticator, as on a phone) within a fresh step-up, then remove it once that is too old.

@@ -121,8 +121,9 @@ export function generate(doc) {
         status: Number(success ?? 200),
         summary: op.summary ?? "",
         dryRun: op["x-aronia-dry-run"] === true,
-        // A success that isn't JSON (uploads.file): the file itself, which the client returns as a Blob.
-        file: success !== undefined && op.responses[success].content !== undefined && op.responses[success].content["application/json"] === undefined,
+        // A success that isn't JSON: a live event stream (live.stream), or the file itself (uploads.file), which the client returns as a Blob.
+        stream: success !== undefined && op.responses[success].content !== undefined && op.responses[success].content["text/event-stream"] !== undefined,
+        file: success !== undefined && op.responses[success].content !== undefined && op.responses[success].content["application/json"] === undefined && op.responses[success].content["text/event-stream"] === undefined,
       });
     }
   }
@@ -146,7 +147,7 @@ export function generate(doc) {
   out.push("export interface AuthoringOperations {");
   for (const op of operations) {
     out.push(`  /** ${op.summary.replaceAll("*/", "* /")} */`);
-    out.push(`  ${literal(op.id)}: { input: ${op.name}Input; result: ${op.file ? "Blob" : `${op.name}Result`} };`);
+    out.push(`  ${literal(op.id)}: { input: ${op.name}Input; result: ${op.stream ? "Response" : op.file ? "Blob" : `${op.name}Result`} };`);
   }
   out.push("}");
   out.push("");
@@ -156,7 +157,7 @@ export function generate(doc) {
   out.push("/** How each operation is called over HTTP (relative to /api/authoring/v1): method, path, path parameters, success status. */");
   out.push("export const AUTHORING_ROUTES = {");
   for (const op of operations) {
-    out.push(`  ${literal(op.id)}: { method: ${literal(op.method)}, path: ${literal(op.path)}, params: [${op.params.map(literal).join(", ")}], status: ${op.status}, dryRun: ${op.dryRun}, file: ${op.file} },`);
+    out.push(`  ${literal(op.id)}: { method: ${literal(op.method)}, path: ${literal(op.path)}, params: [${op.params.map(literal).join(", ")}], status: ${op.status}, dryRun: ${op.dryRun}, file: ${op.file}, stream: ${op.stream} },`);
   }
   out.push("} as const satisfies { [K in AuthoringOperationName]: AuthoringRoute };");
   out.push("");
@@ -169,6 +170,8 @@ export function generate(doc) {
   out.push("  dryRun: boolean;");
   out.push("  /** The response is a file (returned as a Blob), not JSON. */");
   out.push("  file: boolean;");
+  out.push("  /** The response is a live server-sent event stream, read with the client's stream method. */");
+  out.push("  stream: boolean;");
   out.push("}");
   out.push("");
   return out.join("\n");

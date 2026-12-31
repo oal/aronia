@@ -454,7 +454,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
     changesets: { en: "Autumn newsletter", nb: "Autumn newsletter" },
     filters: { en: "Team page update", nb: "Team page update" },
     settings: { en: "Browser default", nb: "Nettleserens språk" },
-    passkeys: { en: "Add a passkey", nb: "Legg til passnøkkel" },
+    passkeys: { en: "Add passkey", nb: "Legg til passnøkkel" },
     tree: { en: "Page tree", nb: "Sidetre" },
     treecs: { en: "Holiday opening hours", nb: "Holiday opening hours" },
     typelist: { en: "Planning a spring garden", nb: "Planning a spring garden" },
@@ -621,7 +621,7 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
   const shots = [
     { name: "cs-schedule", path: `/admin/changesets/${open}`, act: "manage-schedule", dialog: true },
     { name: "cs-publish", path: `/admin/changesets/${open}`, act: "manage-publish", dialog: true },
-    { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Changes to the content model", nb: "Endringer i innholdsmodellen" } },
+    { name: "schema-plan", path: `/admin/schema/plans/${plan}`, ready: { en: "Content model changes", nb: "Endringer i innholdsmodellen" } },
     { name: "assets", path: "/admin/assets", ready: { en: "Media", nb: "Filer" } },
     { name: "uploads", path: "/admin/assets", ready: { en: "Media", nb: "Filer" }, upload: true },
     { name: "asset", path: `/admin/entries/${image}`, slider: true },
@@ -1054,12 +1054,12 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   ok("typing in a text field autosaved it as a patch");
 
   // 3. A component added and moved: a quote added at the end, moved up one place.
-  await a.page.getByRole("button", { name: "Add a component" }).click();
+  await a.page.getByRole("button", { name: "Add component" }).click();
   await a.page.getByRole("menuitem", { name: "Quote" }).click();
   const added = a.page.locator('[data-path="sections"] .item-card').last();
   await added.locator("textarea").first().fill("Prune for light and air.");
   await added.getByRole("button", { name: /up$/ }).click();
-  await a.page.locator('[data-testid="announcer"]').filter({ hasText: "moved to position 2 of 3" }).waitFor({ timeout: 5_000 });
+  await a.page.locator('[data-testid="announcer"]').filter({ hasText: /Moved .* to position 2 of 3/ }).waitFor({ timeout: 5_000 });
   await a.page.locator('[data-path="summary"] textarea').focus();
   await saved(a.page, "the new component");
   const sections = (await read(article)).sections;
@@ -1130,7 +1130,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await a.page.locator('[data-path="summary"]').scrollIntoViewIfNeeded();
   await check(a.page, a.errors, "conflict (en, light, desktop)");
   await shoot(a.page, "conflict-en-light-desktop", a.page.locator('[data-path="summary"]'));
-  await conflictSummary.getByRole("button", { name: "Take theirs" }).click();
+  await conflictSummary.getByRole("button", { name: "Use theirs" }).click();
   await conflictSummary.waitFor({ state: "detached", timeout: 5_000 });
   ok("a field changed by Kari meanwhile showed both values; Take theirs kept hers");
 
@@ -1184,7 +1184,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await a.page.unroute(`**/api/authoring/v1/entries/${article}*`);
   await a.page.locator('[data-path="seo.title"]').scrollIntoViewIfNeeded();
   await shoot(a.page, "conflict-while-saving-en-light-desktop", a.page.locator('[data-path="seo.title"]'));
-  await conflictTitle.getByRole("button", { name: "Take theirs" }).click();
+  await conflictTitle.getByRole("button", { name: "Use theirs" }).click();
   await conflictTitle.waitFor({ state: "detached", timeout: 5_000 });
   if ((await seoTitle.inputValue()) !== "Kari's title") fail("Take theirs didn't show Kari's title");
   ok("a value typed while a batch was out, over Kari's save of the same field, became a conflict, not an overwrite");
@@ -1199,7 +1199,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await a.page.locator('[data-path="factBox.title"] input').fill("Pruning at a glance");
   await a.page.locator('[data-path="summary"] textarea').focus();
   await saved(a.page, "the new fact box");
-  await a.page.locator('[data-path="factBox.facts"]').getByRole("button", { name: "Add an item" }).click();
+  await a.page.locator('[data-path="factBox.facts"]').getByRole("button", { name: "Add item" }).click();
   // The editor moves focus into the new item a moment later: typing before that would have it take the next field's text.
   await a.page.waitForFunction(() => [...document.querySelectorAll('[data-path="factBox.facts"] .item-card')].at(-1)?.contains(document.activeElement), null, { timeout: 5_000 });
   await a.page.locator('[data-path="factBox.facts"] .item-card').last().locator("input").first().fill("Apples and pears: November to March");
@@ -1240,7 +1240,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await d.page.evaluate(() => window.scrollTo(0, 0));
   await check(d.page, d.errors, "refused (en, light, desktop)");
   await shoot(d.page, "refused-en-light-desktop", null, { fullPage: false });
-  await unsaved.getByRole("button", { name: "Discard these changes" }).click();
+  await unsaved.getByRole("button", { name: "Discard changes" }).click();
   await unsaved.waitFor({ state: "detached", timeout: 5_000 });
   await d.context.close();
   ok("a change the core refused for good stayed in the form with its reason; Discard dropped it");
@@ -1266,19 +1266,30 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   if (await c.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly)) fail("taking over didn't make the form editable");
   if ((await c.page.locator('[data-path="summary"] :is(textarea, input)').first().inputValue({ timeout: 10_000 })) !== "Kari's last words.") fail("Kari's last words aren't in the form Ola writes in");
   await asOla("PATCH", `entries/${about}`, { locale: "en", ...(before === null ? { unset: ["summary"] } : { set: { summary: before } }) });
-  const kariLease = await asKari("POST", `entries/${about}/leases`, { locale: "en" });
-  if (!kariLease.takenOver) fail(`Kari wasn't told the lease was taken over: ${JSON.stringify(kariLease)}`);
+  // Once the takeover's last words are in and nothing is unsaved, the form gives the whole-part lease up and claims fields as they are edited.
+  for (let i = 0; ; i++) {
+    const lease = await asKari("POST", `entries/${about}/leases`, { locale: "en" });
+    if (lease.held) {
+      await asKari("POST", `entries/${about}/leases/release`, { locale: "en" });
+      break;
+    }
+    if (i >= 100) fail("Ola's form never gave the whole-part lease up");
+    await c.page.waitForTimeout(100);
+  }
   // Leaving the page gives the lease up (closing the context doesn't), so the page isn't read-only in a later flow.
   await c.page.goto(`${host}/admin/settings`);
   await c.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
   await c.context.close();
-  ok("under Kari's lease the form was read-only with Take over; taking over made it editable and Kari was told");
+  ok("under Kari's lease the form was read-only with Take over; taking over made it editable and then claims fields");
 
   // 10. Kari takes the article over while Ola writes: Ola's form says so and turns read-only, but not under her words,
   // which stay and are saved when she takes it back.
   const writing = a.page.locator('[data-path="summary"] textarea');
   await writing.focus();
   await a.page.keyboard.press("Control+End");
+  // Ola's edit claims the field, so Kari's whole-part takeover is aimed at her claim.
+  await a.page.keyboard.type(" Ola's claim.", { delay: 15 });
+  await saved(a.page, "Ola's edit before the takeover");
   await asKari("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
   await a.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const taken = a.page.getByTestId("lease-taken");
@@ -1298,7 +1309,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   const nb = await open({ lang: "nb", theme: "dark" });
   await nb.page.goto(editorUrl(article));
   await ready(nb.page);
-  await nb.page.getByText("Felles for alle språk").first().waitFor({ timeout: 15_000 });
+  await nb.page.getByText("Delt på tvers av språk").first().waitFor({ timeout: 15_000 });
   await check(nb.page, nb.errors, "editor (nb, dark, desktop)");
   await shoot(nb.page, "editor-nb-dark-desktop");
   await nb.context.close();
@@ -1415,7 +1426,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
   const checkMark = (state, label, words = true) => {
     if (state.missing) fail(`${label}: the shared field has no short hint beside the globe`);
     if (state.shown !== words) fail(`${label}: the shared field should show ${words ? "the short hint beside the globe" : "the globe alone"}`);
-    if (state.text !== "Shared by all languages") fail(`${label}: the shared field's short hint says ${JSON.stringify(state.text)}`);
+    if (state.text !== "Shared across languages") fail(`${label}: the shared field's short hint says ${JSON.stringify(state.text)}`);
     if (!state.withinHead || state.headHeight > 30) {
       fail(`${label}: the shared field's head wrapped or the mark overflowed it (head ${state.headHeight} px, within ${state.withinHead})`);
     }
@@ -1769,7 +1780,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const rows = await versions.locator("li[data-kind]").count();
   if (rows !== Math.min(20, together.items.length)) fail(`the history has ${rows} rows for ${together.items.length} saves and publishes`);
   if (new Set(together.items.filter((v) => v.kind === "published").map((v) => v.createdAt)).size !== together.items.filter((v) => v.kind === "published").length) fail("a publish is in the history more than once");
-  await oldest.getByText(/^(The first version|Changed )/).waitFor({ timeout: 5_000 }).catch(() => fail("a row of the history doesn't say what changed"));
+  await oldest.getByText(/^(Initial version|Changed )/).waitFor({ timeout: 5_000 }).catch(() => fail("a row of the history doesn't say what changed"));
   await oldest.getByTestId("history-pick").click();
   await h.page.getByTestId("version-stage").waitFor({ timeout: 15_000 });
   await h.page.getByTestId("version-note").getByText("Published").waitFor({ timeout: 5_000 });
@@ -1787,14 +1798,14 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   // One field first, undone, and then all of it.
   const draftSummary = (await read(article)).summary;
   if (draftSummary === wanted) fail("the draft's summary is the published version's already, so bringing it back shows nothing");
-  await differs.getByRole("button", { name: "Bring back Summary" }).click();
+  await differs.getByRole("button", { name: "Restore Summary" }).click();
   await until("the summary alone wasn't brought back", async () => (await read(article)).summary === wanted);
   await h.page.getByRole("button", { name: "Undo", exact: true }).click();
   await until("undoing didn't put the draft's summary back", async () => (await read(article)).summary === draftSummary);
   await h.page.getByTestId("version-bring-back").and(h.page.locator(":enabled")).click();
   // The text and the shared fields differ, and the shared ones change Norwegian too: which, is asked. Both come back in one write.
   const parts = h.page.getByTestId("bring-back-dialog");
-  await parts.getByText(/this also changes Norwegian/).waitFor({ timeout: 10_000 }).catch(() => fail("bringing back the shared fields doesn't say that Norwegian changes too"));
+  await parts.getByText(/this also affects Norwegian/).waitFor({ timeout: 10_000 }).catch(() => fail("bringing back the shared fields doesn't say that Norwegian changes too"));
   await check(h.page, h.errors, "which parts to bring back (en, light, desktop)");
   await shoot(h.page, "bring-back-parts-en-light-desktop");
   const revision = (await asDev("GET", `entries/${article}?locale=en`)).sys.revision;
@@ -1853,7 +1864,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const markerShot = join(out, "marker-en-light-desktop.png");
   await m.page.locator('[data-path="summary"]').screenshot({ path: markerShot });
   written.push(markerShot);
-  await marker.getByRole("button", { name: "Take theirs" }).click();
+  await marker.getByRole("button", { name: "Use published" }).click();
   await marker.waitFor({ state: "detached", timeout: 15_000 });
   await until("the resolved summary isn't the published one", async () => (await read(article, "en", markerSet)).summary === "Kari's published summary.");
   const conflicts = (await asDev("GET", `entries/${article}?locale=en&changeset=${markerSet}`)).sys.conflicts ?? [];
@@ -1875,7 +1886,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const create = w.page.getByTestId("new-changeset");
   await create.getByLabel("Title").fill("Spring copy");
   await create.getByLabel(/^Description/).fill("New words for the pruning guide.");
-  await create.getByRole("button", { name: "Create and work in it" }).click();
+  await create.getByRole("button", { name: "Create and switch" }).click();
   await framed(w.page, true).getByText("Spring copy").waitFor({ timeout: 10_000 });
   const spring = (await asOla("GET", "changesets?state=open&limit=50")).items.find((c) => c.title === "Spring copy")?.id ?? fail("the new changeset isn't open");
   await w.page.goto(editorUrl(article));
@@ -2070,7 +2081,7 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   const typed = "Typed after the changeset closed";
   const carried = d.page.getByTestId("editor-carried");
   await d.page.locator('[data-testid="editor-carried"][data-saved="true"]').waitFor({ timeout: 15_000 }).catch(async () => fail(`nothing says that the changeset closed and the words were saved elsewhere: ${JSON.stringify(await d.page.locator('.editor-note, [data-testid="unsaved-changes"], [data-testid="field-conflict"], [data-testid="working-closed"]').allInnerTexts())}`));
-  if (!(await carried.innerText()).includes("“Short-lived copy” was discarded before your last words were saved")) fail(`the notice reads ${JSON.stringify(await carried.innerText())}`);
+  if (!(await carried.innerText()).includes("“Short-lived copy” was abandoned before your latest edits were saved")) fail(`the notice reads ${JSON.stringify(await carried.innerText())}`);
   await d.page.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
   await framed(d.page, null).waitFor({ timeout: 10_000 });
   if (!(await heading.evaluate((el) => el === document.activeElement))) fail("the field being typed in lost the focus");
@@ -2137,7 +2148,7 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await step.locator(".select-field", { has: c.page.getByText("Type", { exact: true }) }).locator(".select-button").click();
   await c.page.getByRole("option", { name: "Landing page", exact: true }).click();
   await step.getByLabel("Heading").fill("Pruning course");
-  await step.getByLabel("Find the page to put it under").fill("About");
+  await step.getByLabel("Find parent page").fill("About");
   const parents = step.getByTestId("create-parent");
   await parents.getByText("About us", { exact: false }).first().waitFor({ timeout: 15_000 }).catch(() => fail("the parent search didn't find the about page"));
   // The list follows the search once its answer is in (the first page of recent pages shows until then).
@@ -2254,7 +2265,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await picker.waitFor({ timeout: 10_000 }).catch(() => fail("Ctrl+K didn't open the link picker"));
   await picker.locator("summary").click();
   await picker.getByLabel("Title (optional)").fill("Who we are");
-  await picker.getByRole("checkbox", { name: "Open in a new tab" }).check();
+  await picker.getByRole("checkbox", { name: "Open in new tab" }).check();
   await picker.getByRole("combobox").fill("About");
   await picker.getByRole("option", { name: /About us/ }).first().waitFor({ timeout: 15_000 });
   await check(a.page, a.errors, "link picker (en, light, desktop)");
@@ -2414,7 +2425,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await box.scrollIntoViewIfNeeded();
   await check(c.page, c.errors, "rich-text conflict (en, light, desktop)");
   await shoot(c.page.locator('[data-path="body"]').first(), "rich-text-conflict-en-light-desktop");
-  await box.getByRole("button", { name: "Take theirs" }).click();
+  await box.getByRole("button", { name: "Use theirs" }).click();
   await box.waitFor({ state: "detached", timeout: 10_000 });
   await until("Take theirs didn't put Kari's text in the editor", async () => {
     const shown = await cBody.innerText();
@@ -3673,7 +3684,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
     await tree(page).waitFor({ timeout: 15_000 });
     await row(page, home.title).waitFor({ timeout: 15_000 });
     if ((await row(page, home.title).getAttribute("aria-expanded")) !== "true") {
-      await row(page, home.title).getByRole("button", { name: lang === "nb" ? /^Vis sidene under/ : /^Show the pages under/ }).click();
+      await row(page, home.title).getByRole("button", { name: lang === "nb" ? /^Vis undersider/ : /^Expand child pages/ }).click();
     }
     await row(page, "About us").waitFor({ timeout: 15_000 });
   };
@@ -3685,7 +3696,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   if (sections.join("|") !== "Forms|Statistics|People|System") fail(`the panel's sections aren't Forms, Statistics, People, System: ${sections.join(", ")}`);
   const also = (await a.page.getByTestId("also-on-site").locator(".nav-list").first().locator(".nav-link").allInnerTexts()).map((s) => s.trim());
   for (const name of ["Article", "Author", "Media", "Site settings"]) if (!also.includes(name)) fail(`Also on the site doesn't list ${name}: ${also.join(", ")}`);
-  await row(a.page, "Opening hours").getByText("Currently being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
+  await row(a.page, "Opening hours").getByText("Being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
   await row(a.page, "About us").getByText(/Norwegian Bokmål: Not published/).waitFor({ timeout: 10_000 }).catch(() => fail("About us doesn't show its Norwegian draft"));
   await check(a.page, a.errors, "page tree (en, light, desktop)");
   await shoot(a.page, "tree-en-light-desktop", { fullPage: true });
@@ -3792,7 +3803,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await a.page.getByRole("button", { name: "New page" }).click();
   await a.page.getByRole("dialog", { name: `New under ${home.title}` }).waitFor({ timeout: 10_000 });
   await a.page.keyboard.press("Escape");
-  await a.page.getByRole("link", { name: "Change the order" }).click();
+  await a.page.getByRole("link", { name: "Reorder" }).click();
   await a.page.waitForURL(/order=/, { timeout: 10_000 });
   await a.page.goBack();
   await sectionRows.first().waitFor({ timeout: 15_000 });
@@ -3837,7 +3848,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const nb = await open({ lang: "nb", theme: "dark" });
   await openTree(nb.page, "nb");
   await nb.page.getByRole("treegrid", { name: "Sidetre", exact: true }).waitFor({ timeout: 10_000 });
-  await nb.page.getByRole("treegrid", { name: "Sidene på nettstedet" }).waitFor({ timeout: 10_000 });
+  await nb.page.getByRole("treegrid", { name: "Sider på nettstedet" }).waitFor({ timeout: 10_000 });
   await check(nb.page, nb.errors, "page tree (nb, dark, desktop)");
   await shoot(nb.page, "tree-nb-dark-desktop", { fullPage: true });
   await nb.context.close();
@@ -4037,7 +4048,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   await openTree(long.page);
   // An article isn't in the tree, so the panel keeps the tree and doesn't scroll to the page on the stage.
   await long.page.goto(editorUrl(article));
-  await panelRow(long.page, "Plant stories").getByRole("button", { name: /^Show the pages under/ }).click();
+  await panelRow(long.page, "Plant stories").getByRole("button", { name: /^Expand child pages/ }).click();
   await panelRow(long.page, "Story 30").focus();
   await long.page.keyboard.press("Control+x");
   await panelRow(long.page, "Story archive").focus();
@@ -4062,7 +4073,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   if (!seen.rowClear) fail(`the refused move's notice covers the row with the focus: ${JSON.stringify(seen)}`);
   const why = (await refusal.locator(".notice p").allInnerTexts()).slice(1);
   const spoken = await long.page.getByTestId("panel-tree-announcer").textContent();
-  if (!spoken.startsWith("Story 30 wasn't moved") || !why[0] || !spoken.includes(why[0].replace(/[.\s]+$/, ""))) fail(`the live region doesn't say why the move was refused: "${spoken}", the notice says ${JSON.stringify(why)}`);
+  if (!spoken.startsWith("Couldn't move Story 30") || !why[0] || !spoken.includes(why[0].replace(/[.\s]+$/, ""))) fail(`the live region doesn't say why the move was refused: "${spoken}", the notice says ${JSON.stringify(why)}`);
   await check(long.page, long.errors.filter((e) => !/status of 4\d\d/.test(e)), "a refused move in the scrolled panel (en, light, desktop)");
   await shoot(long.page, "tree-refused-panel-en-light-desktop");
   await refusal.getByRole("button", { name: "Close" }).click();
@@ -4191,7 +4202,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const a = await open();
   await library(a.page);
   // The library's filters have the place of the site's pages, where Media is marked.
-  await a.page.getByRole("button", { name: "The site's pages" }).click();
+  await a.page.getByRole("button", { name: "Site pages" }).click();
   const also = a.page.getByTestId("also-on-site");
   if ((await also.getByRole("link", { name: "Media" }).getAttribute("aria-current")) !== "page") fail("Media isn't marked in the panel in the library");
   await a.page.getByTestId("list-filters-back").click();
@@ -4232,7 +4243,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const zone = '[data-testid="asset-library"]';
   await a.page.dispatchEvent(zone, "dragenter", { dataTransfer: transfer });
   await a.page.dispatchEvent(zone, "dragover", { dataTransfer: transfer });
-  await a.page.getByText("Drop the files to upload them").waitFor({ timeout: 5_000 }).catch(() => fail("dragging files over the library didn't show the drop target"));
+  await a.page.getByText("Drop files to upload").waitFor({ timeout: 5_000 }).catch(() => fail("dragging files over the library didn't show the drop target"));
   await shoot(a.page, "library-drop-en-light-desktop");
   await a.page.dispatchEvent(zone, "drop", { dataTransfer: transfer });
   const list = a.page.getByTestId("upload-list");
@@ -4280,7 +4291,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const csDetails = c.page.getByRole("tab", { name: "Details" });
   if (await csDetails.count()) await csDetails.click();
   const csUsed = c.page.getByTestId("where-used");
-  await csUsed.getByText("Nothing uses it in this request or on the site.").waitFor({ timeout: 15_000 }).catch(async () => fail(`where used for an asset made in the changeset doesn't load: ${await csUsed.textContent().catch(() => "")}`));
+  await csUsed.getByText("Not used in published content or this request.").waitFor({ timeout: 15_000 }).catch(async () => fail(`where used for an asset made in the changeset doesn't load: ${await csUsed.textContent().catch(() => "")}`));
   if (await csUsed.locator(".notice-danger, [role=alert]").count()) fail(`where used shows an error: ${await csUsed.textContent()}`);
   // The changeset's view of the article: its title there is the published one (the shared draft's edits aren't in it).
   const csArticleTitle = (await asDev("GET", `entries/${article}?locale=en&changeset=${csId}`)).sys.title;
@@ -4314,13 +4325,13 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const articleTitle = (await asDev("GET", `entries/${article}?locale=en`)).sys.title;
   const f = await open();
   await f.page.goto(`${host}/admin/entries/${heroId}?locale=en&mode=edit`);
-  const marker = f.page.getByRole("slider", { name: "Part to keep in view" });
+  const marker = f.page.getByRole("slider", { name: "Focal point" });
   await marker.waitFor({ timeout: 20_000 }).catch(() => fail("the image's form has no focal point picker"));
   await marker.focus();
   await f.page.keyboard.press("Shift+ArrowRight");
   await f.page.keyboard.press("Shift+ArrowRight");
   for (let i = 0; i < 3; i++) await f.page.keyboard.press("ArrowUp");
-  await f.page.getByTestId("focal-text").filter({ hasText: "70% from the left, 47% from the top" }).waitFor({ timeout: 5_000 }).catch(() => fail("the arrow keys didn't move the focal point"));
+  await f.page.getByTestId("focal-text").filter({ hasText: "70% from left, 47% from top" }).waitFor({ timeout: 5_000 }).catch(() => fail("the arrow keys didn't move the focal point"));
   await f.page.keyboard.press("Tab");
   await f.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail("the focal point wasn't saved"));
   await until("the focal point isn't stored as the keyboard set it", async () => {
@@ -4461,7 +4472,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   if (await picker.getByTestId("picker-create").count()) fail("the asset picker offers Create new");
   await check(f.page, f.errors, "asset picker (en, light, desktop)");
   // Use picture waits for a choice, and the bar says what is chosen. The form behind keeps what it has.
-  const usePicture = picker.getByRole("button", { name: "Use picture" });
+  const usePicture = picker.getByRole("button", { name: "Use image" });
   if (await usePicture.isEnabled()) fail("Use picture can be pressed with nothing chosen");
   await picker.getByTestId("asset-search").fill("blossom");
   await until("searching in the picker didn't narrow it to the apple blossom", async () => (await picker.getByTestId("asset-card").count()) === 1);
@@ -4552,7 +4563,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await action.getByRole("heading", { name: "Delete this page?" }).waitFor({ timeout: 10_000 }).catch(() => fail("the delete dialog doesn't call the page a page"));
   const warning = action.getByTestId("unplaced-children");
   await warning.waitFor({ timeout: 10_000 }).catch(() => fail("the delete dialog doesn't warn about the pages under Seasonal guides"));
-  if (!(await warning.textContent()).includes("2 pages under it aren't published")) fail(`the warning doesn't count the pages: ${await warning.textContent()}`);
+  if (!(await warning.textContent()).includes("2 unpublished child pages")) fail(`the warning doesn't count the pages: ${await warning.textContent()}`);
   await check(d.page, d.errors, "delete warning (en, light, desktop)");
   await shoot(d.page, "delete-warning-en-light-desktop");
   await action.getByTestId("entry-action-confirm").and(d.page.locator(":not([disabled])")).waitFor({ timeout: 10_000 });
@@ -4560,7 +4571,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await row("Seasonal guides").waitFor({ state: "detached", timeout: 15_000 });
   await d.page.locator("label.checkbox", { hasText: "Show deleted pages" }).click();
   const deleted = d.page.getByTestId("deleted-pages");
-  await deleted.getByRole("row").filter({ hasText: "Seasonal guides" }).getByTestId("deleted-children").filter({ hasText: "2 pages under it" }).waitFor({ timeout: 15_000 }).catch(() => fail("the deleted list doesn't say how many pages Seasonal guides hides"));
+  await deleted.getByRole("row").filter({ hasText: "Seasonal guides" }).getByTestId("deleted-children").filter({ hasText: "2 child pages" }).waitFor({ timeout: 15_000 }).catch(() => fail("the deleted list doesn't say how many pages Seasonal guides hides"));
   await check(d.page, d.errors, "deleted pages with hidden children (en, light, desktop)");
   await shoot(d.page, "deleted-children-en-light-desktop");
   await d.context.close();
@@ -4592,7 +4603,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await inRequest.page.goto(`${host}/admin/entries/${crates}?changeset=${swapped}`);
   await inRequest.page.getByRole("button", { name: "More actions" }).first().click({ timeout: 15_000 });
   await inRequest.page.getByRole("menuitem", { name: "Delete" }).click();
-  await inRequest.page.getByTestId("uses-none").filter({ hasText: "in this request" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't know that the request took the picture away: ${await inRequest.page.getByTestId("entry-action-dialog").textContent().catch(() => "")}`));
+  await inRequest.page.getByTestId("uses-none").filter({ hasText: "request content" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't know that the request took the picture away: ${await inRequest.page.getByTestId("entry-action-dialog").textContent().catch(() => "")}`));
   await inRequest.page.goto(`${host}/admin/settings`);
   await inRequest.context.close();
   await asOla("POST", `changesets/${swapped}/abandon`, {});
@@ -4604,7 +4615,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await gone.page.waitForURL(/\/admin\/assets/, { timeout: 15_000 }).catch(() => fail(`deleting a picture went to ${gone.page.url()}, not to Media`));
   await gone.page.goto(`${host}/admin/entries/${harvest}?locale=en`);
   await formReady(gone.page);
-  await gone.page.getByTestId("asset-gone").filter({ hasText: "This picture was deleted" }).waitFor({ timeout: 15_000 }).catch(() => fail("the article doesn't say that its picture was deleted"));
+  await gone.page.getByTestId("asset-gone").filter({ hasText: "Image deleted" }).waitFor({ timeout: 15_000 }).catch(() => fail("the article doesn't say that its picture was deleted"));
   await gone.page.getByTestId("asset-gone").scrollIntoViewIfNeeded();
   await shoot(gone.page, "picture-deleted-en-light-desktop");
   await gone.page.goto(`${host}/admin/settings`);
@@ -4733,7 +4744,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await axeCheck(a.page, "matched removal question (en, light, desktop)");
   await cspCheck(a.page, "matched removal question (en, light, desktop)", a.errors);
   await shoot(a.page, "remove-question-en-light-desktop");
-  await question.getByRole("button", { name: "Remove from every language" }).click();
+  await question.getByRole("button", { name: "Remove from all languages" }).click();
   await until("the removed item is still in one language", async () => (await keysOf("en")).join() === `i1,${newKey}` && (await keysOf("nb")).join() === `i1,${newKey}`);
   await waitSaved(a.page);
   ok("removing an item Norwegian had text in asked first, naming Norwegian and History, and removed it in both");
@@ -4746,7 +4757,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   if (await dialog.getByTestId("publish-language-nb").locator("input").isChecked()) fail("Norwegian was ticked to publish though its new item has no text");
   if (!(await dialog.getByTestId("publish-language-nb").locator("input").isDisabled())) fail("Norwegian is not disabled in the publish dialog");
   const leftOut = (await dialog.getByTestId("publish-language-left-out-nb").textContent()) ?? "";
-  if (!leftOut.includes("1 text is missing")) fail(`the publish dialog doesn't say why Norwegian is left out: ${leftOut}`);
+  if (!leftOut.includes("1 missing text")) fail(`the publish dialog doesn't say why Norwegian is left out: ${leftOut}`);
   await axeCheck(a.page, "matched publish dialog (en, light, desktop)");
   await cspCheck(a.page, "matched publish dialog (en, light, desktop)", a.errors);
   await shoot(dialog, "publish-languages-en-light-desktop");
@@ -5083,7 +5094,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await create.getByRole("textbox", { name: "Description (optional)" }).fill("New pages for the spring season, and the opening hours.");
   await check(a.page, a.errors, "new changeset dialog");
   await shoot(a.page, "create-changeset-en-light-desktop");
-  await create.getByRole("button", { name: "Create and work in it" }).click();
+  await create.getByRole("button", { name: "Create and switch" }).click();
   await a.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
   const spring = a.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
   if ((await changesetOf(spring)).title !== "Spring pages") fail("the new changeset isn't titled Spring pages");
@@ -5114,7 +5125,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await add.getByTestId("add-entry-confirm").click();
   await until("the opening hours aren't in the changeset", async () => (await changesetOf(spring)).entries.some((e) => e.id === hours));
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "Spring opening hours" }).click();
-  await a.page.getByRole("button", { name: "Remove Spring opening hours from the request" }).click();
+  await a.page.getByRole("button", { name: "Remove Spring opening hours from request" }).click();
   const remove = a.page.getByTestId("remove-entry");
   await remove.getByTestId("remove-entry-confirm").and(a.page.locator(":enabled")).waitFor({ timeout: 15_000 });
   await remove.getByTestId("remove-entry-confirm").click();
@@ -5145,7 +5156,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
 
   // One entry taken out while it is scheduled: what will happen first, then off the schedule, out, and scheduled for the same time.
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "Spring opening hours, extended" }).click();
-  await a.page.getByRole("button", { name: "Take out of the schedule: Spring opening hours, extended" }).click();
+  await a.page.getByRole("button", { name: "Remove Spring opening hours, extended from schedule" }).click();
   const takeOut = a.page.getByTestId("take-out-dialog");
   await takeOut.getByTestId("take-out-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out: ${await takeOut.innerText()}`));
   await check(a.page, a.errors, "take out of the schedule");
@@ -5162,9 +5173,9 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   });
   await takeOut.getByTestId("take-out-confirm").click();
   const stopped = takeOut.getByTestId("take-out-stopped");
-  await stopped.getByText("is still in it").waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say what the changeset is after a lost answer: ${await takeOut.innerText()}`));
+  await stopped.getByText("is still included").waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say what the changeset is after a lost answer: ${await takeOut.innerText()}`));
   await takeOut.getByTestId("take-out-go-on").click();
-  await stopped.getByText("is out of it").waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say that the entry is out after a lost answer: ${await takeOut.innerText()}`));
+  await stopped.getByText("has been removed").waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say that the entry is out after a lost answer: ${await takeOut.innerText()}`));
   await check(a.page, a.errors.filter((e) => !/Failed to load resource|ERR_FAILED/.test(String(e))), "take out, stopped");
   await shoot(a.page, "take-out-stopped-en-light-desktop");
   await takeOut.getByTestId("take-out-go-on").click();
@@ -5236,7 +5247,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const c = await open({ authenticator: true });
   await c.page.goto(`${host}/admin/entries/${tag}?locale=en&mode=edit`);
   const request = c.page.getByTestId("editor-publish");
-  await request.filter({ hasText: "Ask for approval" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the tag's editor doesn't offer Ask for approval: ${await request.textContent().catch(() => "none")}`));
+  await request.filter({ hasText: "Request approval" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the tag's editor doesn't offer Ask for approval: ${await request.textContent().catch(() => "none")}`));
   await request.click();
   const dialog = c.page.getByTestId("publish-entry");
   await dialog.getByTestId("publish-needs-approval").waitFor({ timeout: 10_000 });
@@ -5279,12 +5290,12 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const e = await open();
   const several = await openDialog(e.page, paths);
   await several.locator(`[data-testid="publish-here"] [data-entry="${paths}"][data-state="ready"]`).waitFor({ timeout: 15_000 });
-  await several.getByRole("button", { name: "Publish this page", exact: true }).waitFor({ timeout: 5_000 }).catch(() => fail("the button doesn't say Publish this page"));
+  await several.getByRole("button", { name: "Publish page", exact: true }).waitFor({ timeout: 5_000 }).catch(() => fail("the button doesn't say Publish this page"));
   await tick(several, orchardPage, "ready");
   await tick(several, taken, "stopped");
   if ((await rowOf(several, taken).getByTestId("publish-problems").getByRole("link").count()) === 0) fail("the refused page's problem has no link");
   if (!(await rowOf(several, taken).locator("input").isChecked())) fail("the dialog unticked a page by itself");
-  await rowOf(several, taken).getByText("Untick it to publish the rest.").waitFor({ timeout: 5_000 });
+  await rowOf(several, taken).getByText("Uncheck to publish the rest.").waitFor({ timeout: 5_000 });
   if (await several.getByTestId("publish-confirm").isEnabled()) fail("the main button is on while a ticked page can't go out");
   await check(e.page, e.errors, "publish dialog, one page stops the rest");
   await shoot(e.page, "publish-stopped-en-light-desktop");
@@ -5295,7 +5306,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await shoot(e.page, "publish-several-en-light-desktop");
   await several.getByRole("button", { name: "Publish 2 pages", exact: true }).waitFor({ timeout: 5_000 }).catch(() => fail("the button doesn't say Publish 2 pages"));
   await e.page.keyboard.press("Control+Enter");
-  await e.page.getByTestId("toast").filter({ hasText: "2 pages are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the two pages weren't published: ${await several.innerText().catch(() => "")}`));
+  await e.page.getByTestId("toast").filter({ hasText: "Published 2 pages." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the two pages weren't published: ${await several.innerText().catch(() => "")}`));
   if ((await states(paths, orchardPage, taken)).join() !== "published,published,unpublished") fail(`after publishing two pages: ${await states(paths, orchardPage, taken)}`);
   const together = (await asDev("GET", "changesets?state=published&limit=100")).items.filter((x) => !before.includes(x.id));
   if (together.length !== 0) fail(`the two pages went out through ${JSON.stringify(together.map((x) => x.title))}, not in one publish`);
@@ -5335,7 +5346,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await rowOf(pair, leaving).getByTestId("publish-away").getByRole("link", { name: "Frost", exact: true }).waitFor({ timeout: 5_000 });
   await rowOf(pair, leaving).locator("label").click();
   await pair.getByRole("button", { name: "Publish 3 pages", exact: true }).click();
-  await g.page.getByTestId("toast").filter({ hasText: "3 pages are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the page and its sections weren't published: ${await pair.innerText().catch(() => "")}`));
+  await g.page.getByTestId("toast").filter({ hasText: "Published 3 pages." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the page and its sections weren't published: ${await pair.innerText().catch(() => "")}`));
   if ((await states(section, course, lesson)).join() !== "published,published,published") fail(`the page and its sections are ${await states(section, course, lesson)}`);
   const linked = await openDialog(g.page, taken);
   await linked.getByTestId("publish-mine").or(linked.getByTestId("publish-others")).first().waitFor({ timeout: 15_000 });
@@ -5360,7 +5371,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await wants.filter({ hasText: "The garden journal" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the settings don't name the journal they need: ${await needy.innerText()}`));
   await wants.getByTestId("publish-tick-with").click();
   await needy.getByRole("button", { name: "Publish 2 entries", exact: true }).click({ timeout: 15_000 });
-  await h.page.getByTestId("toast").filter({ hasText: "2 entries are published." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the settings and the journal weren't published: ${await needy.innerText().catch(() => "")}`));
+  await h.page.getByTestId("toast").filter({ hasText: "Published 2 entries." }).waitFor({ timeout: 20_000 }).catch(async () => fail(`the settings and the journal weren't published: ${await needy.innerText().catch(() => "")}`));
   if ((await states(settings, journal)).join() !== "published,published") fail(`the settings and the journal are ${await states(settings, journal)}`);
 
   const child = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: paths, locale: "en", target: "shared", fields: { slug: "gravel", heading: "Gravel paths", summary: "Dry in all weathers.", body: md("Dry in all weathers.") } })).entry.id;
@@ -5368,7 +5379,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await asOla("POST", `entries/${child}/locales`, { locale: "nb", from: "en", target: "shared", fields: { heading: "Grusstier" } });
   const english = await openDialog(h.page, child);
   const lacks = rowOf(english, child).getByTestId("publish-needs");
-  await lacks.filter({ hasText: "Garden paths, which isn't on the site in Norwegian Bokmål yet. It has no unpublished edits that would put it there." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
+  await lacks.filter({ hasText: "Requires Garden paths, which isn't published in Norwegian Bokmål yet. No unpublished edits would make it live." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
   if ((await lacks.getByRole("button").count()) > 0) fail("the dialog offers to tick a parent that has nothing in the language");
   await check(h.page, h.errors, "publish dialog, a parent in English only");
   await shoot(h.page, "publish-needs-language-en-light-desktop");
@@ -5378,7 +5389,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   const seedlings = (await asOla("POST", "entries", { type: "landingPage", site: "main", parent: held, locale: "en", target: "shared", fields: { slug: "seedlings", heading: "Seedlings for sale", summary: "From April.", body: md("From April.") } })).entry.id;
   await asOla("POST", `changesets/${nursery}/entries`, { entry: held, move: true });
   const waiting = await openDialog(h.page, seedlings);
-  await rowOf(waiting, seedlings).getByTestId("publish-needs").filter({ hasText: /The nursery, .* is in the request Nursery launch/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which changeset has the section: ${await waiting.innerText()}`));
+  await rowOf(waiting, seedlings).getByTestId("publish-needs").filter({ hasText: /The nursery.*in request Nursery launch/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which changeset has the section: ${await waiting.innerText()}`));
   await shoot(h.page, "publish-needs-changeset-en-light-desktop");
 
   // An edit saved right before the press isn't published unseen: the dialog says so, and the next press takes it.
@@ -5389,7 +5400,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await pressed.getByTestId("publish-confirm").click();
   await pressed.getByTestId("publish-changed").filter({ hasText: "The pond" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`an edit saved right before the press didn't stop the publish: ${await pressed.innerText().catch(() => "")}`));
   if ((await states(pond)).join() !== "unpublished") fail(`the page went live with an edit nobody had seen: ${await states(pond)}`);
-  await pressed.getByRole("button", { name: "Publish this page", exact: true }).click();
+  await pressed.getByRole("button", { name: "Publish page", exact: true }).click();
   await until("the page wasn't published at the second press", async () => (await states(pond)).join() === "published");
 
   // Nor does a page go live at an address nobody saw: moved while the dialog is open, it is shown with its new one.
@@ -5401,7 +5412,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await moving.getByTestId("schedule-date").fill("2030-12-02");
   await moving.getByTestId("schedule-time").fill("09:00");
   await moving.getByTestId("publish-schedule-confirm").click();
-  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade gets another address than when you ticked it: ${address}. It was moved` });
+  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade now has a different URL: ${address}. It or a parent page was moved or renamed.` });
   await movedNotice("/pond/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved before it was scheduled didn't stop that: ${await moving.innerText().catch(() => "")}`));
   await asDev("POST", `entries/${bench}/move`, { parent: homeId, target: "shared" });
   await moving.getByTestId("publish-confirm").click();
@@ -5409,7 +5420,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   if ((await states(bench)).join() !== "unpublished") fail(`the page went live at an address nobody had seen: ${await states(bench)}`);
   await check(h.page, h.errors, "publish dialog, a page moved meanwhile");
   await shoot(h.page, "publish-moved-en-light-desktop");
-  await moving.getByRole("button", { name: "Publish this page", exact: true }).click();
+  await moving.getByRole("button", { name: "Publish page", exact: true }).click();
   await until("the moved page wasn't published at the second press", async () => (await states(bench)).join() === "published");
   await h.context.close();
   // As they were, for the flows after this one.
@@ -5476,7 +5487,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await check(d.page, d.errors, "tree in a changeset with a shared-draft-only page");
   await shoot(d.page, "tree-shared-only-en-light-desktop", { fullPage: true });
   await row.getByRole("button", { name: "Actions for Garden tours" }).click();
-  await d.page.getByRole("menuitem", { name: "Add to the request" }).click();
+  await d.page.getByRole("menuitem", { name: "Add to request" }).click();
   await until("the page isn't in the changeset", async () => (await changesetOf(picks)).entries.some((e) => e.id === tours));
   await row.getByTestId("shared-only").waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("the tree still marks the page after it was added"));
   ok("the library and the tree marked entries only in the shared draft, and added them to the changeset");
@@ -5771,7 +5782,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   const invite = a.page.getByTestId("invite-dialog");
   await invite.getByRole("textbox", { name: "Email" }).fill("nora@example.com");
   await invite.getByRole("textbox", { name: "Name (optional)" }).fill("Nora Berg");
-  await invite.getByRole("button", { name: /Language of the email/ }).click();
+  await invite.getByRole("button", { name: /Email language/ }).click();
   await a.page.getByRole("option", { name: "Norwegian Bokmål" }).click();
   await invite.locator('.role-choice[data-role="editor"] .checkbox').click();
   await check(a.page, a.errors, "Invite dialog", { strict: true });
@@ -5786,7 +5797,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
       const back = {
         email: await dialog.getByRole("textbox", { name: "Email" }).inputValue(),
         name: await dialog.getByRole("textbox", { name: "Name (optional)" }).inputValue(),
-        language: await dialog.getByRole("button", { name: /Language of the email/ }).innerText(),
+        language: await dialog.getByRole("button", { name: /Email language/ }).innerText(),
         editor: await dialog.locator('.role-choice[data-role="editor"] input[type="checkbox"]').isChecked(),
       };
       if (back.email !== "nora@example.com" || back.name !== "Nora Berg" || !back.language.includes("Norwegian Bokmål") || !back.editor) fail(`the invitation didn't come back as it was filled in: ${JSON.stringify(back)}`);
@@ -5822,7 +5833,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
       if (!(await dialog.locator('.role-choice[data-role="author"] input[type="checkbox"]').isChecked())) fail("Kari's roles didn't come back as they were chosen");
     },
   });
-  await a.page.getByTestId("document-said").filter({ hasText: /Roles saved for/ }).waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("document-said").filter({ hasText: /Saved roles for/ }).waitFor({ timeout: 15_000 });
   const kari = await user("kari@example.com");
   if (!kari.roles.some((r) => r.role === "author" && r.source === "assigned") || !kari.roles.some((r) => r.role === "editor" && r.source === "configuration")) fail(`Kari's roles: ${JSON.stringify(kari.roles)}`);
   ok("Kari's roles: Author stored here, her editor role from configuration kept and shown read-only");
@@ -5832,7 +5843,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await a.page.getByTestId("person-roles").click();
   await roles.locator('.role-choice[data-role="admin"] .checkbox').click();
   await roles.getByTestId("roles-save").click();
-  await roles.getByText("You can't do that to yourself").waitFor({ timeout: 15_000 }).catch(async () => fail(`removing Ola's own administrator role wasn't refused: ${await roles.innerText()}`));
+  await roles.getByText("You can't do that to your own account").waitFor({ timeout: 15_000 }).catch(async () => fail(`removing Ola's own administrator role wasn't refused: ${await roles.innerText()}`));
   // The admin's own words for it, not the core's English naming the permission.
   if ((await roles.innerText()).includes("roles.manage")) fail(`the own-role refusal names the permission instead of saying what it means: ${await roles.innerText()}`);
   await check(a.page, a.errors, "Own administrator role refused", { strict: true });
@@ -5882,13 +5893,13 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await openPerson(nbDark.page, "nora@example.com");
   await check(nbDark.page, nbDark.errors, "A person's page (nb, dark)", { strict: true });
   await shoot(nbDark.page, "person-nb-dark-desktop", { fullPage: true });
-  await nbDark.page.getByRole("button", { name: "Velg roller …" }).click();
+  await nbDark.page.getByRole("button", { name: "Rediger roller …" }).click();
   const nbRoles = nbDark.page.getByTestId("roles-dialog");
   await nbRoles.locator('.role-choice[data-role="author"] .checkbox').click();
   await nbRoles.getByTestId("roles-save").click();
   await nbDark.page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 });
   await nbDark.page.getByRole("button", { name: "Bekreft med passnøkkelen din" }).click();
-  await nbRoles.getByTestId("people-resumed").filter({ hasText: "Ingenting er gjort ennå" }).waitFor({ timeout: 15_000 });
+  await nbRoles.getByTestId("people-resumed").filter({ hasText: "Ikke fullført ennå" }).waitFor({ timeout: 15_000 });
   if (!(await nbRoles.locator('.role-choice[data-role="author"] input[type="checkbox"]').isChecked())) fail("Nora's roles didn't come back as they were chosen (nb)");
   await check(nbDark.page, nbDark.errors, "Set roles after confirming it's you (nb, dark)", { strict: true });
   await shoot(nbDark.page, "set-roles-resumed-nb-dark-desktop");
@@ -5923,7 +5934,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   const create = n.page.getByTestId("new-changeset");
   await create.getByRole("textbox", { name: "Tittel" }).fill("Hageprat i april");
   await create.getByRole("textbox", { name: "Beskrivelse (valgfri)" }).fill("En ny side og et bilde til vårens hageprat.");
-  await create.getByRole("button", { name: "Opprett og jobb i den" }).click();
+  await create.getByRole("button", { name: "Opprett og bytt" }).click();
   await n.page.waitForURL(/\/admin\/changesets\/[0-9a-f-]{36}/, { timeout: 15_000 });
   const talk = n.page.url().match(/changesets\/([0-9a-f-]{36})/)[1];
   await framed(n.page, talk).waitFor({ timeout: 15_000 });
@@ -5987,7 +5998,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
   await check(o.page, o.errors, "changeset page after the clean-ups (en)", { strict: true });
   await shoot(o.page, "changeset-page-en-light-desktop", { fullPage: true });
   await o.page.getByTestId("content-hash").locator("summary").click();
-  await o.page.getByTestId("content-hash").getByRole("button", { name: "Copy the whole fingerprint" }).waitFor({ timeout: 5_000 });
+  await o.page.getByTestId("content-hash").getByRole("button", { name: "Copy full fingerprint" }).waitFor({ timeout: 5_000 });
   await shoot(o.page.getByTestId("review-panel"), "changeset-fingerprint-en-light-desktop");
   await approve(o.page, talk);
   await publish(o.page, talk);
@@ -6264,14 +6275,14 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     // A checkbox is its label (the input is drawn over by its box).
     const tick = (name) => form.locator(".checkbox", { hasText: name }).first().click();
     await form.getByRole("textbox", { name: "Name" }).fill("search-index");
-    await form.getByRole("textbox", { name: "Address" }).fill(hookUrl);
+    await form.getByRole("textbox", { name: "URL" }).fill(hookUrl);
     await tick(/Request created/);
     if ((await form.getByTestId("webhook-documents").count()) !== 0) fail("the form offers documents for a changeset event");
     await tick(/Request created/);
     await tick(/Entry published/);
     await form.getByText("Filters").click();
     await form.getByRole("textbox", { name: "Content types" }).fill("article");
-    await tick(/Send each entry/);
+    await tick(/Include entry document/);
     const where = form.getByRole("textbox", { name: /where/ });
     await where.fill('{"rating": {"gte": 3}}');
     await form.locator(".field-error").filter({ hasText: /rating/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dry run didn't refuse an unknown field under the filter: ${await form.innerText()}`));
@@ -6461,7 +6472,7 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   if ((await panel.getByTestId("visibility-own").innerText()).trim() !== "Everyone") fail(`the section's own visibility: ${await panel.innerText()}`);
   await panel.getByTestId("visibility-change").click();
   const dialog = a.page.getByTestId("visibility-dialog");
-  await dialog.locator(".radio-card", { hasText: "Members of some groups" }).click();
+  await dialog.locator(".radio-card", { hasText: "Specific groups" }).click();
   await dialog.locator(".checkbox", { hasText: "Members" }).first().click();
   await check(a.page, a.errors, "visibility dialog (en, light, desktop)", { strict: true });
   await shoot(a.page, "visibility-dialog-en-light-desktop");
@@ -6484,13 +6495,13 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   await row("Members' corner").waitFor({ timeout: 15_000 });
   await row("Members' corner").getByText("Visibility changed", { exact: true }).waitFor({ timeout: 15_000 }).catch(() => fail("the tree doesn't mark the section's drafted visibility change"));
   await row("Members' corner").getByTestId("tree-restricted").waitFor({ timeout: 15_000 }).catch(() => fail("the tree has no lock on the section"));
-  await row("Members' corner").getByRole("button", { name: /^Show the pages under/ }).click();
+  await row("Members' corner").getByRole("button", { name: /^Expand child pages/ }).click();
   for (const title of ["Reading circle", "Seed swap", "Pruning class"]) {
     await row(title).getByTestId("tree-restricted").waitFor({ timeout: 15_000 }).catch(() => fail(`the tree has no lock on ${title}, under the members-only section`));
   }
   if ((await row(home.title).getByTestId("tree-restricted").count()) !== 0) fail("the tree locks the front page");
   const lockText = await row("Reading circle").getByTestId("tree-restricted").innerText();
-  if (!lockText.includes("Readable by Members")) fail(`the lock's words: ${lockText}`);
+  if (!lockText.includes("Visible to Members")) fail(`the lock's words: ${lockText}`);
   await check(a.page, a.errors, "tree with a members-only section (en, light, desktop)");
   await shoot(a.page, "tree-members-only-en-light-desktop");
   ok("the tree in the changeset locks the section and the three pages under it, and marks the section's change");
@@ -6501,7 +6512,7 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   const narrowRow = a.page.getByTestId("review-visibility");
   await narrowRow.filter({ hasText: /Everyone → Members/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the changeset's page has no visibility row naming the group: ${await narrowRow.innerText().catch(() => "")}`));
   const narrowText = await narrowRow.innerText();
-  if (!narrowText.includes("Everyone → Members") || !narrowText.includes("4 pages become readable only by Members")) fail(`the narrowing row: ${narrowText}`);
+  if (!narrowText.includes("Everyone → Members") || !narrowText.includes("Restricts 4 pages to Members")) fail(`the narrowing row: ${narrowText}`);
   if ((await narrowRow.getAttribute("data-widens")) !== null) fail("a narrowing is highlighted as a widening");
   await check(a.page, a.errors, "changeset with a narrowing (en, light, desktop)");
   await shoot(a.page, "changeset-narrowing-en-light-desktop", { fullPage: true });
@@ -6526,7 +6537,7 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   const confirm = widen.getByTestId("visibility-confirm");
   await confirm.waitFor({ timeout: 15_000 }).catch(async () => fail(`making it public didn't ask first: ${await widen.innerText().catch(() => "")}`));
   const asked = await widen.innerText();
-  if (!asked.includes("This makes 4 pages readable by everyone.")) fail(`the widening's question: ${asked}`);
+  if (!asked.includes("Makes 4 pages visible to everyone.")) fail(`the widening's question: ${asked}`);
   await check(b.page, b.errors, "widening confirmation (en, light, desktop)", { strict: true });
   await shoot(b.page, "visibility-widen-en-light-desktop");
   await confirm.click();
@@ -6541,7 +6552,7 @@ export async function m20dFlow({ browser, host, storageState, out, dev }) {
   await wideRow.filter({ hasText: "Members → Everyone" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the reviewer sees no visibility row: ${await wideRow.innerText().catch(() => "")}`));
   if ((await wideRow.getAttribute("data-widens")) === null) fail("the widening isn't highlighted");
   const wideText = await wideRow.innerText();
-  if (!wideText.includes("Makes 4 pages readable by everyone")) fail(`the widening row: ${wideText}`);
+  if (!wideText.includes("Makes 4 pages visible to everyone")) fail(`the widening row: ${wideText}`);
   await check(r.page, r.errors, "changeset with a widening (en, light, desktop)");
   await shoot(r.page, "changeset-widening-en-light-desktop", { fullPage: true });
   await r.context.close();
@@ -6615,7 +6626,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await a.page.getByRole("option", { name: "Author", exact: true }).click();
   await grants.getByRole("button", { name: /\bSite\b/ }).click();
   await a.page.getByRole("option", { name: site, exact: true }).click();
-  await grants.getByRole("button", { name: /Under the page/ }).click();
+  await grants.getByRole("button", { name: /Under page/ }).click();
   await a.page.getByRole("option", { name: new RegExp(`^\\s*${section.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }).click();
   await grants.getByTestId("grant-add").click();
   const item = grants.getByTestId("grant-item");
@@ -6683,7 +6694,7 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await l.page.getByTestId("new-page").click();
   const making = l.page.getByTestId("new-entry-dialog");
   await making.getByRole("radio").first().waitFor({ timeout: 15_000 });
-  const under = making.getByRole("radiogroup", { name: "Place under" });
+  const under = making.getByRole("radiogroup", { name: "Parent page" });
   await making.getByRole("button", { name: "Next" }).click();
   await under.getByRole("radio").first().waitFor({ timeout: 15_000 });
   const places = (await under.locator(".radio-label").allInnerTexts()).map((s) => s.trim());
@@ -6748,10 +6759,10 @@ export async function m21bFlow({ browser, host, storageState, out, dev, mailDir,
   await e.page.goto(`${host}/admin/changesets/${both}`);
   await e.page.getByTestId("compare-entry").nth(1).waitFor({ timeout: 15_000 });
   const hidden = e.page.locator(`[data-testid="compare-entry"][data-entry="${away}"]`);
-  await until(async () => `the page Liv can't read is said to be: ${await hidden.innerText()}`, async () => (await hidden.innerText()).includes("A page you can't see"));
+  await until(async () => `the page Liv can't read is said to be: ${await hidden.innerText()}`, async () => (await hidden.innerText()).includes("Hidden page"));
   if ((await hidden.getByRole("checkbox").count()) !== 0) fail("the page Liv can't read has a tick");
   if ((await e.page.getByTestId("compare-approve").count()) !== 0) fail("Approve is offered to someone who can't read all of the request");
-  await until("the bar doesn't say who can approve", async () => /can approve this|Nobody can approve/.test(await e.page.getByTestId("review-says").innerText()));
+  await until("the bar doesn't say who can approve", async () => /can approve this|No one has permission to approve|No one can approve/.test(await e.page.getByTestId("review-says").innerText()));
   await check(e.page, e.errors, "A request with a page she can't read", { strict: true });
   await e.page.waitForTimeout(1000);
   if (unread.length > 0) fail(`the review asks for the page Liv can't read: ${[...new Set(unread)].join(", ")}`);
@@ -7533,7 +7544,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     await d.page.goto(`${host}/admin/entries/${article}?locale=en&changeset=${rewrite}&mode=browse`);
     await d.page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 });
     const decide = d.page.getByTestId("editor-decide");
-    await decide.getByText("2 to decide").first().waitFor({ timeout: 15_000 }).catch(() => fail(`the bar doesn't say that two fields wait to be decided (${name})`));
+    await decide.getByText("2 to resolve").first().waitFor({ timeout: 15_000 }).catch(() => fail(`the bar doesn't say that two fields wait to be decided (${name})`));
     await decide.click();
     const marker = d.surface.getByTestId("field-marker");
     await marker.waitFor({ timeout: 15_000 }).catch(() => fail(`the first field to decide didn't open over the page (${name})`));
@@ -7542,7 +7553,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     await shoot(d.page, `decide-en-light-${name}`);
     await check(d.page, d.errors, `a decision over the page (${name}, en, light)`, { strict: true });
     if (name === "phone") {
-      await marker.getByRole("button", { name: "Take theirs" }).click();
+      await marker.getByRole("button", { name: "Use published" }).click();
       await until("Take theirs didn't write the published heading", async () => (await inIt()).heading === "Layers for a hike in autumn");
       await marker.getByText("What to wear when the day starts with frost.").waitFor({ timeout: 15_000 }).catch(() => fail("the next field to decide didn't follow"));
       // A key decides nothing. A third text does, once it is Done.
@@ -7570,7 +7581,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     const stage = v.page.getByTestId("version-stage");
     const old = stage.frameLocator("iframe");
     await old.getByText("What to wear when the day starts with frost.").first().waitFor({ timeout: 30_000 }).catch(() => fail(`the earlier version's page isn't on the stage (${name})`));
-    await until("what differs isn't marked on the version's page", async () => (await v.page.getByTestId("version-note").innerText()).includes("What differs from what you are editing is marked."), 40);
+    await until("what differs isn't marked on the version's page", async () => (await v.page.getByTestId("version-note").innerText()).includes("Differences from your current draft are highlighted."), 40);
     await v.page.waitForTimeout(700);
     await shoot(v.page, `version-page-en-light-${name}`);
     await check(v.page, v.errors, `an earlier version's page (${name}, en, light)`, { strict: true });
@@ -7615,7 +7626,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     for (const v of items) if (plain((await asDev("GET", `entries/${article}/versions/${v.id}`)).fields.body).includes(all)) return true;
     return false;
   });
-  await lease.getByText("They are in History", { exact: false }).waitFor({ timeout: 5_000 }).catch(() => fail("the field doesn't say its words are in the history"));
+  await lease.getByText("backed up in History", { exact: false }).waitFor({ timeout: 5_000 }).catch(() => fail("the field doesn't say its words are in the history"));
   await lease.getByRole("button", { name: /^Copy/ }).waitFor({ timeout: 5_000 });
   await h.page.waitForTimeout(400);
   await shoot(h.page, "taken-over-en-dark-desktop");
@@ -7733,7 +7744,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
   await box.fill(live ? "Delete the page “Old winter exhibition”; it is out of date." : `Delete the entry ${old}`);
   await box.press("Enter");
   if (!live) {
-    const waits = "The assistant is waiting for your answer.";
+    const waits = "Waiting for your answer.";
     await a.page.getByTestId("panel-tab-site").click();
     go();
     await a.page.getByRole("tab", { name: `Assistant ${waits}`, exact: true }).waitFor().catch(() => fail("the Assistant tab doesn't say that a question waits"));
@@ -9038,7 +9049,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   // 6. Norwegian and dark: the docs site by its Norwegian label.
   const nb = await open({ storageState, lang: "nb", theme: "dark", viewport: { width: 1280, height: 800 }, site: null });
   await nb.page.goto(`${host}/admin/content`);
-  await nb.page.getByRole("heading", { level: 1, name: "Velg et nettsted" }).waitFor({ timeout: 15_000 }).catch(() => fail("in Norwegian Content under All sites doesn't show the sites to choose from"));
+  await nb.page.getByRole("heading", { level: 1, name: "Velg nettsted" }).waitFor({ timeout: 15_000 }).catch(() => fail("in Norwegian Content under All sites doesn't show the sites to choose from"));
   await nb.page.getByTestId("site-card-docs").getByTestId("site-card-root").filter({ hasText: "Help centre" }).waitFor({ timeout: 15_000 });
   await check(nb.page, nb.errors, "Content under All sites (nb, dark, desktop)");
   await shoot(nb.page, "overview-nb-dark-desktop");
@@ -9147,7 +9158,7 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
 
   // 4. `/ban` in the text: a banner in Sections, written there, and Escape back into the text.
   await a.page.keyboard.type("/ban");
-  const elsewhere = menu.getByRole("group", { name: "Elsewhere in this article" });
+  const elsewhere = menu.getByRole("group", { name: "Other fields in this article" });
   await elsewhere.getByRole("option", { name: /Banner/ }).waitFor({ timeout: 5_000 }).catch(async () => fail(`/ban didn't offer a banner elsewhere: ${await menu.innerText().catch(() => "")}`));
   await shoot(a.page, "slash-elsewhere-en-light-desktop");
   await a.page.keyboard.press("Enter");
@@ -9272,7 +9283,7 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
   await a.page.keyboard.press("Escape");
   await a.page.locator('[data-path="body"] .ProseMirror p').first().click();
   await a.page.getByRole("button", { name: /^Insert/ }).click();
-  const picture = a.page.getByTestId("rt-insert-menu").getByRole("menuitem", { name: /^Picture/ });
+  const picture = a.page.getByTestId("rt-insert-menu").getByRole("menuitem", { name: /^Image/ });
   await picture.waitFor({ timeout: 5_000 }).catch(() => fail("Insert doesn't say where a picture goes"));
   await check(a.page, a.errors, "Insert in write mode (en, light, desktop)");
   await shoot(a.page, "insert-en-light-desktop");
@@ -9282,7 +9293,7 @@ export async function writemodeFlow({ browser, host, storageState, out, dev }) {
 
   // 7b. Text that isn't a value yet (a web address with nothing in it): Back asks before the document goes, and so does the
   // browser before a reload. Going on keeps it.
-  const external = doc.getByRole("radio", { name: "A web address" }).first();
+  const external = doc.getByRole("radio", { name: "External URL" }).first();
   const banner = doc.locator('[data-item-path^="sections"]').first().locator("button[aria-expanded=false]").first();
   if (!(await external.isVisible())) await banner.click({ timeout: 5_000 }).catch(() => fail("the banner in the document didn't open"));
   await external.check({ timeout: 5_000 });
@@ -9483,7 +9494,7 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   const rows = a.page.getByTestId("finding");
   await rows.first().waitFor({ timeout: 15_000 });
   if ((await rows.count()) !== counted.length) fail(`To do lists ${await rows.count()} findings, the core has ${counted.length}`);
-  for (const heading of ["People can't find it", "AI may be out of date", "Read by people", "Fetched by AI", "Most read"]) await a.page.getByRole("heading", { name: heading, exact: true }).waitFor({ timeout: 10_000 });
+  for (const heading of ["Missing or hard to find", "AI may be out of date", "Views", "AI fetches", "Most viewed"]) await a.page.getByRole("heading", { name: heading, exact: true }).waitFor({ timeout: 10_000 });
   if ((await a.page.locator("main b, main script").count()) > 0) fail("a term somebody typed became markup");
   await check(a.page, a.errors, "Statistics, To do (en, light, desktop)", { strict: true });
   await shoot(a.page, "todo-en-light-desktop", { fullPage: true });
@@ -9500,7 +9511,7 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
   ok("To do lists the core's findings; Dismiss takes one off for everyone and Undo brings it back");
 
   // 4. A page for a search that finds nothing: Content's own step, titled with the search.
-  await a.page.getByRole("button", { name: "Create a page: gift card" }).click();
+  await a.page.getByRole("button", { name: "Create page: gift card" }).click();
   await a.page.getByTestId("new-entry-types").getByText("Landing page", { exact: true }).click();
   await a.page.getByTestId("new-entry-types").locator("button[type=submit]").click();
   const step = a.page.getByTestId("create-step");
@@ -9811,7 +9822,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await toDelete.getByTestId("submission-delete").waitFor({ timeout: 15_000 });
   await toDelete.getByTestId("submission-delete").click();
   const deleteDialog = a.page.getByTestId("delete-submission-dialog");
-  await deleteDialog.getByText("This permanently deletes 1 submission. It can't be undone.").waitFor({ timeout: 15_000 });
+  await deleteDialog.getByText("Permanently deletes 1 submission. This can't be undone.").waitFor({ timeout: 15_000 });
   await deleteDialog.getByTestId("delete-submission-confirm").click();
   await a.page.getByText("Submission deleted.").waitFor({ timeout: 10_000 });
   await until("the deleted submission stayed in the inbox", async () => (await a.page.getByTestId(`open-${firstId}`).count()) === 0);
@@ -9906,7 +9917,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await phoneToDelete.getByTestId("submission-delete").waitFor({ timeout: 15_000 });
   await phoneToDelete.getByTestId("submission-delete").click();
   const phoneDelete = b.page.getByTestId("delete-submission-dialog");
-  await phoneDelete.getByText("This permanently deletes 1 submission. It can't be undone.").waitFor({ timeout: 15_000 });
+  await phoneDelete.getByText("Permanently deletes 1 submission. This can't be undone.").waitFor({ timeout: 15_000 });
   await phoneDelete.getByTestId("delete-submission-confirm").click();
   await b.page.getByText("Submission deleted.").waitFor({ timeout: 10_000 });
   await until("the phone's deleted submission stayed in the inbox", async () => (await b.page.getByTestId(`open-${phoneFirst}`).count()) === 0);
@@ -9936,7 +9947,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=en&mode=edit`);
   const inputList = c.page.locator('[data-path="inputs"]');
   await inputList.waitFor({ timeout: 15_000 });
-  await inputList.getByRole("button", { name: "Add a component" }).last().click();
+  await inputList.getByRole("button", { name: "Add component" }).last().click();
   await c.page.getByRole("menuitem", { name: "Phone" }).click();
   // The last card: an input's options are cards of their own, inside its card.
   const added = inputList.locator(".item-card").last();
@@ -10006,7 +10017,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await fromPageForm.locator('[data-path="title"] input').waitFor({ timeout: 15_000 });
   await fromPageForm.locator('[data-path="submitText"] input').fill("Send");
   await fromPageForm.locator('[data-path="successMessage"] input').fill("Thank you. We will reply soon.");
-  await fromPageForm.getByRole("button", { name: "Add a component" }).click();
+  await fromPageForm.getByRole("button", { name: "Add component" }).click();
   await fromPageEditor.page.getByRole("menuitem", { name: "Short text" }).click();
   const fromPageInput = fromPageForm.locator('[data-path="inputs"] .item-card').last();
   await fromPageInput.locator('[data-path$=".label"] input').waitFor({ timeout: 10_000 });
@@ -10187,7 +10198,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
     await a.page.locator(`[data-testid="address-trace"][data-outcome="${outcome}"]`).filter({ hasText: address }).waitFor({ timeout: 15_000 }).catch(async () => fail(`${address} doesn't end as ${outcome}: ${await a.page.locator("main").innerText()}`));
   };
   await lookUp("/fitting", "page");
-  await trace.getByRole("heading", { name: "Leads to Which size fits you" }).waitFor({ timeout: 5_000 });
+  await trace.getByRole("heading", { name: "Redirects to Which size fits you" }).waitFor({ timeout: 5_000 });
   if ((await trace.getByRole("listitem").count()) !== 3) fail(`the way from /fitting is ${await trace.innerText()}`);
   await trace.getByTestId("redirect-chain").waitFor({ timeout: 5_000 });
   await check(a.page, a.errors, "an address looked up, a chain (en, light, desktop)", { strict: true });
@@ -10216,7 +10227,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
   await check(a.page, a.errors, "a redirect waiting to be published (en, light, desktop)", { strict: true });
   await shoot(a.page, "waiting-en-light-desktop");
   if ((await resolve("/old-size-chart")).kind === "redirect") fail("the redirect works before it is published");
-  await trace.getByRole("button", { name: "Publish the redirect from /old-size-chart" }).click();
+  await trace.getByRole("button", { name: "Publish redirect from /old-size-chart" }).click();
   const dialog = a.page.getByRole("dialog");
   await dialog.getByTestId("publish-confirm").and(a.page.locator(":enabled")).click({ timeout: 15_000 });
   await a.page.locator('[data-testid="address-trace"][data-outcome="page"]').waitFor({ timeout: 15_000 });
@@ -10229,7 +10240,7 @@ export async function redirectsFlow({ browser, host, storageState, out, dev }) {
   await row("/sizing").waitFor({ timeout: 15_000 });
   if ((await row("/fitting").count()) > 0) fail("From moved pages lists one somebody made");
   await a.page.goto(`${host}/admin/content/types/redirect?origin=manual&q=map`);
-  await row("/shop-map").getByRole("button", { name: "Delete the redirect from /shop-map" }).click({ timeout: 15_000 });
+  await row("/shop-map").getByRole("button", { name: "Delete redirect from /shop-map" }).click({ timeout: 15_000 });
   const confirm = a.page.getByRole("alertdialog");
   await confirm.getByRole("button", { name: /^Delete/ }).and(a.page.locator(":enabled")).click({ timeout: 15_000 });
   await row("/shop-map").waitFor({ state: "detached", timeout: 15_000 });
@@ -10564,7 +10575,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   const none = i.getByTestId("rt-no-pictures");
-  await seen(none.filter({ hasText: "This text takes no pictures." }), "a pasted picture does nothing, without a word");
+  await seen(none.filter({ hasText: "Images aren't allowed in this text field." }), "a pasted picture does nothing, without a word");
   await none.scrollIntoViewIfNeeded();
   await check(i, ingrid.errors, "a picture pasted into a text", { strict: true });
   await shoot(i, "pasted-picture-en-light-desktop");
@@ -10601,8 +10612,8 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await dialog.waitFor({ state: "detached", timeout: 15_000 }).catch(async () => fail(`asking for approval stopped: ${await dialog.innerText()}`));
   // She stays on the article, in its changeset, which says that it waits, with her message.
   const waiting = i.getByTestId("approval-note");
-  await seen(waiting.filter({ hasText: /Sent for approval .*can approve this\. You can go on editing meanwhile/ }), "nothing says who can approve the article");
-  if (/Nobody can approve/.test(await waiting.innerText())) fail(`the article has nobody to approve it: ${await waiting.innerText()}`);
+  await seen(waiting.filter({ hasText: /Sent for approval .*can approve this\. You can continue editing in the meantime/ }), "nothing says who can approve the article");
+  if (/No one has permission to approve|No one can approve/.test(await waiting.innerText())) fail(`the article has nobody to approve it: ${await waiting.innerText()}`);
   await seen(waiting.getByTestId("approval-comment").filter({ hasText: say }), "her message isn't there");
   if (!new URL(i.url()).pathname.endsWith(article)) fail(`after asking, she isn't on the article: ${i.url()}`);
   const changeset = new URL(i.url()).searchParams.get("changeset") ?? fail(`after asking, the article isn't open in its changeset: ${i.url()}`);
@@ -10620,10 +10631,10 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   }
   await i.setViewportSize({ width: 1440, height: 900 });
   // What was sent: the new page alone, and words about what she can do there.
-  await waiting.getByRole("link", { name: "See what was sent" }).click();
+  await waiting.getByRole("link", { name: "View submitted changes" }).click();
   await i.waitForURL(new RegExp(`/admin/changesets/${changeset}`), { timeout: 15_000 });
   await seen(i.locator('[data-testid="compare"][data-view="page"]'), "a page that was never on the site doesn't open on its new page");
-  await seen(i.getByText("This waits for an editor to approve it.").first(), "the review doesn't say that it waits for an editor");
+  await seen(i.getByText("Waiting for an editor to approve.").first(), "the review doesn't say that it waits for an editor");
   if (/permission/.test(await i.locator("body").innerText())) fail("the review speaks of a permission");
   await check(i, ingrid.errors, "the review of her own request", { strict: true });
   await shoot(i, "review-own-request-en-light-desktop");
@@ -10688,7 +10699,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   const summary = i.locator('[data-path="summary"] textarea').first();
   await summary.fill("The first is for the tent, the second for the boat.");
   await saved(i);
-  const again = i.getByTestId("editor-publish").filter({ hasText: "Ask for approval again" });
+  const again = i.getByTestId("editor-publish").filter({ hasText: "Request approval again" });
   await seen(again, "the main action doesn't ask again");
   await check(i, ingrid.errors, "sent back, in the editor", { strict: true });
   await shoot(i, "sent-back-editor-en-light-desktop");
@@ -10754,7 +10765,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await check(i, ingrid.errors, "taking a request back", { strict: true });
   await shoot(i, "take-back-en-light-desktop");
   await takeBack.getByTestId("take-back-confirm").click();
-  await seen(i.getByTestId("toast").filter({ hasText: "is back in the draft." }), "nothing says that it was taken back");
+  await seen(i.getByTestId("toast").filter({ hasText: "moved back to the draft." }), "nothing says that it was taken back");
   if ((await summaryOf(hours)) !== "Monday to Saturday, 10 to 18.") fail("what was taken back isn't in the shared draft");
   if ((await asDev("GET", `changesets/${taken}`)).state !== "abandoned") fail("the empty request is still there");
   if (new URL(i.url()).searchParams.has("changeset") || (await worksIn()) !== null) fail(`she isn't in the shared draft: ${i.url()}`);
@@ -10832,7 +10843,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     await types.getByText("Landing page", { exact: true }).first().click();
     await types.locator("button[type=submit]").click();
   }
-  await seen(step.filter({ hasText: "It starts as a draft." }), "New under a page of the request doesn't say that it goes to the shared draft");
+  await seen(step.filter({ hasText: "Created as an unpublished draft." }), "New under a page of the request doesn't say that it goes to the shared draft");
   await step.locator("input").first().fill("Holidays");
   await step.locator("button[type=submit]").click();
   await madeAt("a page made under one of the request");
@@ -10840,7 +10851,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await seen(i.getByTestId("approval-note"), "the page doesn't open in the request");
   await i.getByTestId("editor-more").click();
   await i.getByTestId("editor-menu-duplicate").click();
-  await seen(copying.filter({ hasText: "This happens at once, outside any request." }), "Duplicate doesn't say that the copy goes to the shared draft");
+  await seen(copying.filter({ hasText: "Takes effect immediately, outside any request." }), "Duplicate doesn't say that the copy goes to the shared draft");
   await copying.getByTestId("entry-action-confirm").click({ timeout: 15_000 });
   await madeAt("a copy of a page of the request");
   await i.goto(`${host}/admin/entries/${hours}?locale=en&mode=edit&changeset=${request}`);
@@ -10868,7 +10879,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await asDev("POST", `changesets/${winter}/request-review`, {});
   await typing.fill("Boots in all sizes, for a month.");
   const carried = i.locator('[data-testid="editor-carried"][data-saved="true"]');
-  await seen(carried.filter({ hasText: "was sent for approval before your last words were saved" }), "nothing says where the text went");
+  await seen(carried.filter({ hasText: "was sent for approval before your latest edits were saved" }), "nothing says where the text went");
   if ((await typing.inputValue()) !== "Boots in all sizes, for a month.") fail("the text is gone from the field");
   if ((await summaryOf(loan)) !== "Boots in all sizes, for a month.") fail("what she typed isn't in the shared draft");
   if ((await asDev("GET", `changesets/${winter}`)).entries.some((e) => e.id === loan)) fail("a page joined a request that was sent while it was open");
@@ -10885,7 +10896,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await i.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
   const isLive = i.getByTestId("editor-carried").filter({ hasText: "“Borrow boots” is live" });
   await seen(isLive, "nothing says that the page is live once its changeset is published");
-  if (!((await isLive.getByRole("link", { name: "See it on the site" }).getAttribute("href")) ?? "").includes("boots")) fail("the page that is live has no link to it on the site");
+  if (!((await isLive.getByRole("link", { name: "View live" }).getAttribute("href")) ?? "").includes("boots")) fail("the page that is live has no link to it on the site");
   if ((await i.getByTestId("working-closed").count()) !== 0) fail("a published changeset shows as a warning");
   await i.waitForURL((u) => !u.searchParams.has("changeset"), { timeout: 10_000 });
   if ((await worksIn()) !== null) fail("the tab still works in the published changeset");
@@ -10919,7 +10930,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await asDev("POST", `entries/${loan}/unpublish`, { changeset: down });
   await asDev("POST", `changesets/${down}/schedule`, { publishAt: "2031-03-01T08:00:00Z" });
   await i.goto(`${host}/admin/entries/${loan}?locale=en`);
-  await seen(sent.filter({ hasText: /Borrow boots will be taken down .*2031/ }), "nothing says when the page is taken off the site");
+  await seen(sent.filter({ hasText: /Borrow boots will be unpublished .*2031/ }), "nothing says when the page is taken off the site");
   await check(i, ingrid.errors, "a page that will be taken down", { strict: true });
   await shoot(i, "taken-down-later-en-light-desktop");
   await asDev("POST", `changesets/${down}/unschedule`, {});
@@ -10928,7 +10939,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await asDev("POST", `entries/${loan}/unpublish`, { changeset: askedDown });
   await asDev("POST", `changesets/${askedDown}/request-review`, {});
   await i.goto(`${host}/admin/entries/${loan}?locale=en&mode=edit`);
-  await seen(sent.filter({ hasText: "A request to take down Borrow boots is waiting for approval." }), "nothing says that taking the page down waits for approval");
+  await seen(sent.filter({ hasText: "A request to unpublish Borrow boots is waiting for approval." }), "nothing says that taking the page down waits for approval");
   await check(i, ingrid.errors, "a page whose takedown waits for approval", { strict: true });
   await shoot(i, "taken-down-waits-en-light-desktop");
   for (const id of [request, winter, down, askedDown]) await asDev("POST", `changesets/${id}/abandon`, {});
@@ -10983,9 +10994,9 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   const workshop = await newPage("boot-workshop", "Learn to mend boots", { changeset: mending });
   const polish = await newPage("boot-polish", "Polish your boots");
   for (const [id, heading, layer, says] of [
-    [repairs, "We mend boots", mending, "This page is only in “Mending week”"],
-    [workshop, "Learn to mend boots", mending, "This page is only in “Mending week”"],
-    [polish, "Polish your boots", null, "This page is only in the draft"],
+    [repairs, "We mend boots", mending, "Only exists in “Mending week”"],
+    [workshop, "Learn to mend boots", mending, "Only exists in “Mending week”"],
+    [polish, "Polish your boots", null, "Only exists in the draft"],
   ]) {
     await i.goto(`${host}/admin/entries/${id}?locale=en&mode=edit&changeset=${other}`);
     await seen(carried.filter({ hasText: says }), `nothing says that ${heading} opened where it is`);
@@ -11029,7 +11040,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     await a.goto(`${host}/admin/changesets/${sentIn}`);
     await approve(a, sentIn);
     await go.click();
-    await seen(back.getByTestId("take-back-changed").filter({ hasText: "The request was approved." }), "the dialog doesn't say that it was approved meanwhile");
+    await seen(back.getByTestId("take-back-changed").filter({ hasText: "This request was approved." }), "the dialog doesn't say that it was approved meanwhile");
     if ((await inIt(sentIn)).length !== 2) fail("something moved before she read that it was approved");
     await check(i, ingrid.errors, "taking back what was approved meanwhile", { strict: true });
     await shoot(i, "take-back-approved-en-light-desktop");
@@ -11061,7 +11072,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     for (const box of await back.getByRole("checkbox").all()) if (await box.isChecked()) fail("what only the other article uses is ticked");
     await asDev("PATCH", `entries/${rope}`, { changeset: two, locale: "en", set: { summary: "Two ropes made one, for good." } });
     await go.click();
-    await seen(back.getByTestId("take-back-changed").filter({ hasText: "Edited in the request: Splicing rope." }), "the dialog doesn't say that the article was edited meanwhile");
+    await seen(back.getByTestId("take-back-changed").filter({ hasText: "Edited in request: Splicing rope." }), "the dialog doesn't say that the article was edited meanwhile");
     await go.and(i.locator(":enabled")).click({ timeout: 15_000 });
     await seen(i.getByTestId("toast").filter({ hasText: "Splicing rope is back in the draft." }), "nothing says that one of two was taken back");
     const rest = await asDev("GET", `changesets/${two}`);
@@ -11103,7 +11114,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await i.goto(`${host}/admin/entries/${article}?locale=en`);
   await seen(i.getByTestId("editor-more"), "the published article doesn't open");
   await i.getByTestId("editor-more").click();
-  const inMenu = i.getByRole("menuitem", { name: "See it on the site" });
+  const inMenu = i.getByRole("menuitem", { name: "View live" });
   await seen(inMenu, "the live article's menu has no way to the site");
   if ((await inMenu.getAttribute("href")) !== address) fail(`the menu goes to ${await inMenu.getAttribute("href")}, not ${address}`);
   await shoot(i, "live-menu-en-light-desktop");
@@ -11124,16 +11135,16 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await publishing.getByTestId("publish-schedule-confirm").and(a.locator(":enabled")).click({ timeout: 15_000 });
   await publishing.waitFor({ state: "detached", timeout: 20_000 }).catch(async () => fail(`scheduling stopped: ${await publishing.innerText()}`));
   await seen(a.getByTestId("toast").filter({ hasText: /draft/ }), "nothing says where the next edits go");
-  if ((await a.getByTestId("toast").getByRole("button", { name: "Open the request" }).count()) !== 1) fail("the line has no way to the scheduled changeset");
+  if ((await a.getByTestId("toast").getByRole("button", { name: "Open request" }).count()) !== 1) fail("the line has no way to the scheduled changeset");
   await until("the message about scheduling covers what the page says of its changes", async () => {
     const [toast, note] = await Promise.all([a.getByTestId("toast").boundingBox(), a.getByTestId("sent-note").boundingBox()]);
     return toast !== null && note !== null && toast.y + toast.height <= note.y;
   });
   await check(a, anna.errors, "scheduled, back in the shared draft", { strict: true });
   await shoot(a, "scheduled-en-light-desktop");
-  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours go live .*2030/ }), "the page doesn't say when its changes go live");
+  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours publish .*2030/ }), "the page doesn't say when its changes go live");
   await a.reload();
-  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours go live .*2030/ }), "opened again, the page doesn't say when its changes go live");
+  await seen(a.getByTestId("sent-note").filter({ hasText: /Changes to Winter tours publish .*2030/ }), "opened again, the page doesn't say when its changes go live");
   if (/Nothing to publish/.test(await a.getByTestId("editor-nothing").innerText())) fail("a page with scheduled changes says that there is nothing to publish");
   await a.waitForTimeout(500);
   await check(a, anna.errors, "a page with scheduled changes", { strict: true });
@@ -11830,9 +11841,9 @@ export async function endTimesFlow({ browser, host, storageState, out, dev }) {
   await seen(dialog.getByTestId("schedule-date-unreadable"), "nothing says why 31 April isn't a date");
   await pick(dialog, "schedule", "2030-12-02", "09:00");
   if ((await dialog.getByTestId("schedule-date-unreadable").count()) !== 0) fail("the unreadable date's message stays after a date is picked");
-  await dialog.getByTestId("end-fields").getByText("Take it off the site at a set time").click();
+  await dialog.getByTestId("end-fields").getByText("Unpublish automatically at a set time").click();
   await pick(dialog, "end", "2030-12-01", "17:00");
-  await seen(dialog.getByTestId("end-problem").filter({ hasText: "before it goes live" }), "nothing says that the page would be taken off before it goes live");
+  await seen(dialog.getByTestId("end-problem").filter({ hasText: "publish time" }), "nothing says that the page would be taken off before it goes live");
   await pick(dialog, "end", "2030-12-20", "17:00");
   await dialog.getByTestId("end-problem").waitFor({ state: "detached", timeout: 5_000 });
   await settled(dialog.getByTestId("publish-schedule-confirm"), page).waitFor({ timeout: 15_000 });
@@ -11855,16 +11866,16 @@ export async function endTimesFlow({ browser, host, storageState, out, dev }) {
   };
   await text();
   const words = page.getByTestId("review-publish-until").filter({ visible: true });
-  await seen(words.filter({ hasText: /taken off the site .*2030/i }), "the review doesn't say when the page is taken off the site");
+  await seen(words.filter({ hasText: /Unpublishes .*2030/i }), "the review doesn't say when the page is taken off the site");
   if ((await words.getByTestId("end-take-out").count()) !== 0) fail("the end time can be taken out of a scheduled request, which takes no changes");
   await reviewAct(page, "manage-unschedule");
   await waitState(cs, "open", "after unscheduling");
   await text();
   await words.getByTestId("end-take-out").click({ timeout: 15_000 });
-  await seen(page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: "until someone unpublishes it" }), "taking the end time out doesn't say what happens then");
+  await seen(page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: "until manually unpublished" }), "taking the end time out doesn't say what happens then");
   await check(page, a.errors, "taking the end time out of a request", { strict: true });
   await shoot(page, "take-out-of-request-en-light-desktop");
-  await page.getByRole("button", { name: "Take it out", exact: true }).click();
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
   await until("the end time is still in the request", async () => (await endIn()) === null);
   await words.waitFor({ state: "detached", timeout: 15_000 }).catch(() => fail("the review still shows the end time that was taken out"));
   await reviewAct(page, "manage-schedule");
@@ -11971,7 +11982,7 @@ export async function endTimesFlow({ browser, host, storageState, out, dev }) {
   const low = b.page.getByTestId("publish-entry");
   await low.getByTestId("publish-schedule").tap({ timeout: 20_000 });
   await pick(low, "schedule", "2030-12-02", "09:00");
-  await low.getByTestId("end-fields").getByText("Ta den av nettstedet").first().tap();
+  await low.getByTestId("end-fields").getByText("Avpubliser automatisk").first().tap();
   await pick(low, "end", "2030-12-20", "17:00");
   await low.getByTestId("end-fields").scrollIntoViewIfNeeded();
   await check(b.page, b.errors, "both times (nb, dark, phone)", { strict: true });
@@ -12047,7 +12058,7 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
     await box(first).waitFor({ timeout: 10_000 }).catch(() => fail(`the new picture isn't in the publish dialog (${device})`));
     if (!(await ticked(first))) fail(`the new picture isn't ticked with its article (${device})`);
     if ((await dialog.locator(`[data-entry="${a.id}"] [data-entry="${first}"]`).count()) !== 1) fail(`the new picture doesn't stand under its article (${device})`);
-    if (!(await dialog.locator(`[data-entry="${first}"]`).textContent()).includes(`Picture in ${a.title}`)) fail(`the picture's row doesn't say whose it is (${device})`);
+    if (!(await dialog.locator(`[data-entry="${first}"]`).textContent()).includes(`Image in ${a.title}`)) fail(`the picture's row doesn't say whose it is (${device})`);
     await check(page, p.errors, `the publish dialog with a new picture (${device})`, { strict: true });
     await shoot(page, `publish-with-picture-${device}`);
 
@@ -12158,14 +12169,14 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
       if (device === "phone") await press(page.getByTestId("review-open-panel"));
       await press(page.getByTestId("compare-entry-pick").filter({ hasText: title }).first());
       if (device === "phone" && !(await page.getByTestId("review-take-out").first().isVisible())) await press(page.getByTestId("review-open-panel"));
-      await press(page.getByRole("button", { name: `Take out of the schedule: ${title}` }));
+      await press(page.getByRole("button", { name: `Remove ${title} from schedule` }));
       await takeOut.getByTestId("take-out-confirm").and(page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out (${device}): ${await takeOut.innerText()}`));
       if (!(await takeOut.getByTestId("edits-keep").locator("input").isChecked())) fail(`keeping the edits isn't what is chosen (${device})`);
       if (entry === kept.id) {
         await check(page, p.errors, `taking an entry out, its edits kept (${device})`, { strict: true });
         await shoot(page, `take-out-keep-${device}`);
         await press(takeOut.getByTestId("edits-discard"));
-        await takeOut.getByTestId("take-out-confirm").filter({ hasText: "throw away" }).waitFor({ timeout: 5_000 });
+        await takeOut.getByTestId("take-out-confirm").filter({ hasText: "Remove and discard" }).waitFor({ timeout: 5_000 });
         await page.waitForTimeout(400);
         await shoot(page, `take-out-throw-away-${device}`);
         await press(takeOut.getByTestId("edits-keep"));
@@ -12501,7 +12512,7 @@ export async function phoneFlow({ browser, host, storageState, out, dev, passkey
   await page.getByTestId("assistant-send").tap();
   await keyboard(page, 0);
   await page.getByTestId("panel-close").tap();
-  await until("the panel's button doesn't say that the assistant waits", async () => ((await page.getByTestId("panel-toggle").getAttribute("aria-label")) ?? "").endsWith("The assistant is waiting for your answer."), 120);
+  await until("the panel's button doesn't say that the assistant waits", async () => ((await page.getByTestId("panel-toggle").getAttribute("aria-label")) ?? "").endsWith("Waiting for your answer."), 120);
   await shoot(page, "assistant-waits-en-light");
   await page.getByTestId("panel-toggle").tap();
   const decline = page.getByTestId("assistant-confirm").getByTestId("assistant-decline");

@@ -65,11 +65,11 @@ describe("the System section", () => {
 
   it("says so, on the page itself, when a page isn't for the person", async () => {
     renderAt("/system/jobs", fakeHost(systemHost({ permissions: ["handlers.manage"] })));
-    expect((await screen.findByTestId("document-empty")).textContent).toContain("You don't have access to this part of System.");
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("You don't have access to this section.");
     expect(screen.getByRole("heading", { level: 1, name: "Jobs" })).toBeTruthy();
     cleanup();
     renderAt("/system", fakeHost(systemHost({ permissions: [] })));
-    expect((await screen.findByTestId("document-empty")).textContent).toContain("You can't manage");
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("You don't have permission to manage");
   });
 
   it("lists webhooks with their state and passes axe", async () => {
@@ -105,7 +105,7 @@ describe("the System section", () => {
     expect(within(dialog).queryByTestId("webhook-documents")).toBeNull();
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Request created/ }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Entry published/ }));
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Send each entry/ }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Include entry document/ }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: /where/ }), { target: { value: '{"nosuchfield": 1}' } });
     await waitFor(() => expect(within(dialog).getByText(/No type the webhook gets has the field 'nosuchfield'/)).toBeTruthy(), { timeout: 3000 });
     const dry = host.calls.filter((c) => c.method === "POST" && c.path.startsWith(`${BASE}/webhooks?dryRun=true`));
@@ -119,9 +119,9 @@ describe("the System section", () => {
     fireEvent.click(await screen.findByTestId("webhook-new"));
     const dialog = await screen.findByTestId("webhook-dialog");
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Entry published/ }));
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Send each entry/ }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Include entry document/ }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: /where/ }), { target: { value: "{nope" } });
-    expect(await within(dialog).findByText("This isn't valid JSON yet.")).toBeTruthy();
+    expect(await within(dialog).findByText("Invalid JSON.")).toBeTruthy();
     expect((within(dialog).getByTestId("webhook-save") as HTMLButtonElement).disabled).toBe(true);
   });
 
@@ -131,7 +131,7 @@ describe("the System section", () => {
     fireEvent.click(await screen.findByTestId("webhook-new"));
     const dialog = await screen.findByTestId("webhook-dialog");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name" }), { target: { value: "crm" } });
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Address" }), { target: { value: "https://crm.example.com/in" } });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "URL" }), { target: { value: "https://crm.example.com/in" } });
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Entry published/ }));
     fireEvent.click(within(dialog).getByTestId("webhook-save"));
     const secret = (await screen.findByTestId("webhook-secret-value")) as HTMLInputElement;
@@ -160,13 +160,13 @@ describe("the System section", () => {
     renderAt(`/system/webhooks/${webhooks.slack.id}`, host);
     fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
     const dialog = await screen.findByTestId("webhook-dialog");
-    fireEvent.change(within(dialog).getByRole("textbox", { name: "Address" }), { target: { value: "https://other.example.org/hooks" } });
-    await waitFor(() => expect(within(dialog).getByText(/The new address is on another server, so the values of X-Channel-Key don't go along/)).toBeTruthy(), { timeout: 3000 });
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "URL" }), { target: { value: "https://other.example.org/hooks" } });
+    await waitFor(() => expect(within(dialog).getByText(/The URL points to a different host, so X-Channel-Key won't be carried over/)).toBeTruthy(), { timeout: 3000 });
     // The headers are in the folded part, which opens to show it.
     expect(within(dialog).getByRole("textbox", { name: "Headers" }).closest("details")?.open).toBe(true);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByRole("checkbox", { name: "Send no headers" }));
-    await waitFor(() => expect(within(dialog).queryByText(/The new address is on another server/)).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(within(dialog).queryByText(/The URL points to a different host/)).toBeNull(), { timeout: 3000 });
     fireEvent.click(within(dialog).getByTestId("webhook-save"));
     await waitFor(() => expect(host.calls.find((c) => c.method === "PATCH" && !c.path.includes("dryRun"))?.body).toMatchObject({ url: "https://other.example.org/hooks", headers: {} }));
   });
@@ -217,7 +217,7 @@ describe("jobs", () => {
 
     const stepped = fakeHost(systemHost());
     renderAt(back.replace("/admin", ""), stepped);
-    expect(await screen.findByText(/Identity verified\. versions\.prune is queued/)).toBeTruthy();
+    expect(await screen.findByText(/Identity verified\. Queued versions\.prune/)).toBeTruthy();
     expect(stepped.calls.filter((c) => c.path === `${BASE}/jobs/versions.prune/run`).map((c) => c.body)).toEqual([{ allowDestructive: true }]);
   });
 
@@ -237,7 +237,7 @@ describe("jobs", () => {
     const intent = saveRunIntent(OLA, "versions.prune", "", Date.now() - 16 * 60_000);
     const host = fakeHost(systemHost());
     renderAt(`/system/jobs?resume=${intent.nonce}`, host);
-    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Action canceled. Start again.");
     expect(host.calls.filter((c) => c.path.endsWith("/run"))).toEqual([]);
   });
 
@@ -249,7 +249,7 @@ describe("jobs", () => {
     await new Promise((r) => setTimeout(r, 50));
     expect(sessionStorage.getItem("aronia:job-intent")).not.toBeNull();
     signIn();
-    expect(await screen.findByText(/Identity verified. versions.prune is queued/)).toBeTruthy();
+    expect(await screen.findByText(/Identity verified\. Queued versions\.prune/)).toBeTruthy();
     expect(host.calls.filter((c) => c.path.endsWith("/run"))).toHaveLength(1);
   });
 
@@ -284,7 +284,7 @@ describe("event handlers", () => {
     const ledger = list.querySelector('[data-handler="audit.ledger"]') as HTMLElement;
     fireEvent.click(within(ledger).getByTestId("handler-skip"));
     const dialog = await screen.findByTestId("handler-dialog");
-    expect(await within(dialog).findByText(/It failed on this changeset.published event 6 times/)).toBeTruthy();
+    expect(await within(dialog).findByText(/Failed on this changeset.published event 6 times/)).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("handler-confirm"));
     await waitFor(() => expect(host.calls.filter((c) => c.path.startsWith(`${BASE}/handlers/audit.ledger/skip`)).map((c) => c.confirmToken)).toEqual([null, "ct_skip"]));
@@ -317,15 +317,15 @@ describe("an event handler that waits for another operation", () => {
     renderAt("/system/handlers", fakeHost(systemHost({ waiting: true })));
     const list = await screen.findByTestId("handler-list");
     const ledger = list.querySelector('[data-handler="audit.ledger"]') as HTMLElement;
-    expect(within(ledger).getByText("Waiting for another operation")).toBeTruthy();
-    expect(within(ledger).getByTestId("handler-waiting").textContent).toContain("Waited for another operation");
+    expect(within(ledger).getByText("Waiting on another operation")).toBeTruthy();
+    expect(within(ledger).getByTestId("handler-waiting").textContent).toContain("Waited on another operation");
     expect(ledger.textContent).not.toContain("0 attempts");
     expect(ledger.textContent).not.toContain("failing");
     const mirror = list.querySelector('[data-handler="search.mirror"]') as HTMLElement;
-    await waitFor(() => expect(within(mirror).getByText(/Waited for another operation · failed 5 times/)).toBeTruthy());
+    await waitFor(() => expect(within(mirror).getByText(/Waited on another operation · failed 5 times/)).toBeTruthy());
     fireEvent.click(within(ledger).getByTestId("handler-skip"));
     const dialog = await screen.findByTestId("handler-dialog");
-    expect(await within(dialog).findByText("Handling this changeset.published event waits for another operation.")).toBeTruthy();
+    expect(await within(dialog).findByText("This changeset.published event is waiting on another operation.")).toBeTruthy();
   });
 });
 
@@ -338,7 +338,7 @@ describe("the event log", () => {
     cleanup();
 
     renderAt("/system/events", fakeHost(systemHost({ permissions: ["webhooks.manage"] })));
-    expect(await screen.findByText("You don't have access to this part of System.")).toBeTruthy();
+    expect(await screen.findByText("You don't have access to this section.")).toBeTruthy();
     expect(screen.queryByTestId("event-list")).toBeNull();
   });
 
@@ -390,7 +390,7 @@ describe("the event log", () => {
     expect(within(list).getByText("Entry published")).toBeTruthy();
     expect(host.calls.some((c) => c.method === "GET" && c.path.startsWith(`${BASE}/events?`) && c.path.includes("type=entry.published"))).toBe(true);
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Who" }), { target: { value: "ola@example.com" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "ola@example.com" } });
     fireEvent.click(screen.getByTestId("events-apply"));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ type: "entry.published", actor: "ola@example.com" }));
     await waitFor(() => expect(host.calls.some((c) => c.method === "GET" && c.path.includes("actor=ola%40example.com"))).toBe(true));
@@ -400,7 +400,7 @@ describe("the event log", () => {
     const host = fakeHost(systemHost());
     const { router } = renderAt("/system/events", host);
     await screen.findByTestId("event-list");
-    fireEvent.change(screen.getByRole("textbox", { name: "Who" }), { target: { value: "ola@example.com" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "ola@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: /Type/ }));
     const listbox = await screen.findByRole("listbox");
     expect(within(listbox).getByRole("option", { name: "Entries: entry.*" })).toBeTruthy();
@@ -438,7 +438,7 @@ describe("the event log", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     fireEvent.blur(input);
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toBe("Enter a date that exists, with day, month and year.");
+    expect(alert.textContent).toBe("Enter a valid date (day, month, and year).");
     expect(input.getAttribute("aria-invalid")).toBe("true");
     expect(input.getAttribute("aria-describedby")).toBe(alert.id);
     expect(await axeViolations()).toEqual([]);
@@ -452,8 +452,8 @@ describe("the event log", () => {
     const { router } = renderAt(`/system/events?since=${encodeURIComponent(since)}`, fakeHost(systemHost({ empty: true })));
     const field = await screen.findByLabelText<HTMLInputElement>("From");
     expect(field.value).toBe("2026-12-05");
-    expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toMatch(/^From .*30.*not the start of the day/);
-    fireEvent.change(screen.getByRole("textbox", { name: "Who" }), { target: { value: "me" } });
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toMatch(/^From .*30.*\(exact time\)/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "me" } });
     fireEvent.click(screen.getByTestId("events-apply"));
     await waitFor(() => expect(router.state.location.search).toEqual({ since, actor: "me" }));
   });
@@ -469,12 +469,12 @@ describe("the event log", () => {
   it("shows the filtered empty text only when there are filters", async () => {
     renderAt("/system/events", fakeHost(systemHost({ empty: true })));
     expect(await screen.findByText("No events")).toBeTruthy();
-    expect(screen.queryByText("Nothing matches these filters.")).toBeNull();
+    expect(screen.queryByText("No events match these filters.")).toBeNull();
     cleanup();
 
     renderAt("/system/events?type=entry.published", fakeHost(systemHost({ empty: true })));
     expect(await screen.findByText("No events match these filters")).toBeTruthy();
-    expect(screen.getByText("Nothing matches these filters.")).toBeTruthy();
+    expect(screen.getByText("No events match these filters.")).toBeTruthy();
   });
 
   it("loads the next page of events, the button keeping the focus while it loads", async () => {

@@ -135,9 +135,9 @@ function EditorCase({ kind, initial, lang = "en", describedBy, onBlur }: { kind:
 }
 
 const MESSAGES: readonly (readonly ["date" | "time" | "instant", string, string])[] = [
-  ["date", "Enter a date that exists, with day, month and year.", "Skriv en dato som finnes, med dag, måned og år."],
-  ["time", "Enter a time with hours and minutes.", "Skriv et klokkeslett med timer og minutter."],
-  ["instant", "Enter a date that exists, with day, month and year, and a time.", "Skriv en dato som finnes, med dag, måned og år, og et klokkeslett."],
+  ["date", "Enter a valid date (day, month, and year).", "Skriv en gyldig dato (dag, måned og år)."],
+  ["time", "Enter a valid time (hours and minutes).", "Skriv et gyldig klokkeslett (timer og minutter)."],
+  ["instant", "Enter a valid date and time.", "Skriv en gyldig dato og et klokkeslett."],
 ];
 
 describe("the date, time and instant editors", () => {
@@ -180,7 +180,7 @@ describe("the date, time and instant editors", () => {
     const input = container.querySelector("input")!;
     withValidity(input, true);
     fireEvent.blur(input);
-    expect(screen.getByRole("alert").textContent).toContain("Enter a date");
+    expect(screen.getByRole("alert").textContent).toContain("Enter a valid date");
     fireEvent.change(input, { target: { value: "2031-04-14" } });
     withValidity(input, false);
     fireEvent.input(input);

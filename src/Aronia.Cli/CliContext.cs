@@ -103,15 +103,31 @@ internal sealed class CliContext
     /// </summary>
     public TimeSpan DevHostNotOursWait { get; init; } = TimeSpan.FromSeconds(10);
 
-    public static CliContext FromConsole() => new()
+    public static CliContext FromConsole()
     {
-        Out = Console.Out,
-        Error = Console.Error,
-        IsTerminal = !Console.IsOutputRedirected,
-        IsInteractive = !Console.IsOutputRedirected && !Console.IsInputRedirected,
-        In = Console.In,
-        WorkingDirectory = Directory.GetCurrentDirectory(),
-    };
+        var inputRedirected = Console.IsInputRedirected;
+        var outputRedirected = Console.IsOutputRedirected;
+        var errorRedirected = Console.IsErrorRedirected;
+        var streams = ConsoleStreams.Open(
+            inputRedirected,
+            outputRedirected,
+            errorRedirected,
+            () => Console.In,
+            () => Console.Out,
+            () => Console.Error,
+            Console.OpenStandardInput,
+            Console.OpenStandardOutput,
+            Console.OpenStandardError);
+        return new()
+        {
+            Out = streams.Out,
+            Error = streams.Error,
+            IsTerminal = !outputRedirected,
+            IsInteractive = !outputRedirected && !inputRedirected,
+            In = streams.In,
+            WorkingDirectory = Directory.GetCurrentDirectory(),
+        };
+    }
 
     /// <summary>Creates the config folder (or a folder in it) readable by the user only (mode 0700 on Unix), and returns its path.</summary>
     public string EnsureConfigDirectory(string? sub = null)

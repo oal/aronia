@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:7551ac8a6cf509d31b390b61030e91e1c87acffb82ff0bd145278aea66c9cfd8). The model build writes it; don't edit it by hand.
+# manifest (sha256:839655ba1815dcd0cd6f031b4d16c5bc972d445814b667eb47653c2c6a8af2ce). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -254,6 +254,7 @@ interface IImage implements Entry {
   presets: ImagePresets
   blob: JSON
   alt: String
+  decorative: Boolean
   caption: String
 }
 
@@ -720,6 +721,7 @@ type Image implements Entry & IImage {
   "The image presets' URLs, by preset (each one asked for is returned)."
   presets: ImagePresets
   alt: String
+  decorative: Boolean
   caption: String
 }
 

@@ -126,9 +126,9 @@ describe("the changeset review page", () => {
     expect(body.querySelector(".block-edited del")?.textContent).toBe("Old");
     expect(body.querySelector(".block-edited ins")?.textContent).toBe("New");
     expect(body.querySelector(".block-edited")?.textContent).toBe("OldNew sentence");
-    expect(within(body).getByText("… 1 paragraph unchanged")).toBeTruthy();
+    expect(within(body).getByText("… 1 unchanged paragraph")).toBeTruthy();
     expect(await screen.findByText("Ada Lovelace")).toBeTruthy();
-    expect(screen.getAllByText("Moved in the tree").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("Moved in tree").length).toBeGreaterThan(0);
     expect(screen.getByText("No problems found.")).toBeTruthy();
     expect(screen.getByText(/Written by kari@example.com \(through an agent\)/)).toBeTruthy();
     // Every call carried the session-bound token.
@@ -186,10 +186,10 @@ describe("the changeset review page", () => {
     const firstLink = within(list).getByRole("link", { name: "Hello world" });
     expect(firstLink.getAttribute("href")).toBe(`/admin/entries/${first}?changeset=${ID}`);
     expect(within(list).getByRole("link", { name: second }).getAttribute("href")).toBe(`/admin/entries/${second}?changeset=${ID}`);
-    expect(within(list).getByText("“Heading” must be filled in before this can be published.")).toBeTruthy();
+    expect(within(list).getByText("“Heading” is required before publishing.")).toBeTruthy();
     expect(within(list).getByText("“Summary” is too long")).toBeTruthy();
-    expect(within(list).getByText("“Slug” must be filled in before this can be published.")).toBeTruthy();
-    expect(screen.getByText("4 problems in all; showing the first 3.")).toBeTruthy();
+    expect(within(list).getByText("“Slug” is required before publishing.")).toBeTruthy();
+    expect(screen.getByText("4 problems total; showing the first 3.")).toBeTruthy();
   });
 
   it("names what won't show on the site beside what can publish as it is", async () => {
@@ -203,8 +203,8 @@ describe("the changeset review page", () => {
     const notice = await screen.findByTestId("not-live");
     await waitFor(() => expect(notice.textContent).toContain("cairn.png"));
     expect(screen.queryByText("No problems found.")).toBeNull();
-    expect(notice.textContent).toContain("This won't show on the site");
-    expect(notice.textContent).toContain("Add it to this request, or publish it first.");
+    expect(notice.textContent).toContain("Won't appear on the live site");
+    expect(notice.textContent).toContain("Add to this request or publish it first.");
   });
 
   it("lists the pages of a loop as links, in the page's words, wherever a refusal names them", async () => {
@@ -225,7 +225,7 @@ describe("the changeset review page", () => {
     expect(pages.getByRole("link", { name: "Page c" }).getAttribute("href")).toBe(`/admin/entries/${c}?changeset=${ID}`);
     expect(pages.getByRole("link", { name: "Untitled" }).getAttribute("href")).toBe(`/admin/entries/${d}?changeset=${ID}`);
     expect(within(list).getByText("Circular page hierarchy")).toBeTruthy();
-    expect(within(list).getByText(/^In this request, move one of them/)).toBeTruthy();
+    expect(within(list).getByText(/^Move one of these pages under a parent outside the loop/)).toBeTruthy();
     expect(list.textContent).not.toContain("/parent");
     expect(list.textContent).not.toContain("The request puts");
     cleanup();
@@ -248,7 +248,7 @@ describe("the changeset review page", () => {
     expect(errorText(check, createI18n("en"))).toBe("The bio has a forbidden word");
     expect(errorText(check, createI18n("nb"))).toBe("Bioen har et forbudt ord");
     expect(errorText({ code: "checkFailed", message: "The English message" }, createI18n("nb"))).toBe("The English message");
-    expect(errorText({ ...check, code: "addressReserved" }, createI18n("nb"))).toBe("Denne adressen tilhører CMS-et eller nettstedet selv. Velg en annen.");
+    expect(errorText({ ...check, code: "addressReserved" }, createI18n("nb"))).toBe("Adressen er reservert av CMS-et eller nettstedet. Velg en annen.");
     expect(errorHint({ hint: "Rewrite the bio." })).toBe("Rewrite the bio.");
     expect(errorHint({ hint: "One line\nTwo lines" })).toBe("One line\nTwo lines");
     expect(errorHint({ hint: "One\nTwo\nThree" })).toBeNull();
@@ -346,7 +346,7 @@ describe("the changeset review page", () => {
     const fake = host();
     renderAt(`/admin/changesets/${ID}?resume=${other.nonce}`, fake);
     expect(await screen.findByTestId("compare-approve")).toBeTruthy();
-    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Action canceled. Start again.");
     expect(fake.calls.filter((c) => c.path.endsWith("/approve"))).toHaveLength(0);
 
     const stale = saveIntent(OLA, ID, "sha256:one", "", Date.now() - INTENT_LIFETIME_MS - 1);
@@ -390,7 +390,7 @@ describe("the changeset review page", () => {
     const submit = await openApprove();
     expect(submit.disabled).toBe(true);
     const dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).toContain("You can approve once you have said that you looked at them.");
+    expect(dialog.textContent).toContain("Confirm that you've reviewed the latest changes before approving.");
     fireEvent.click(within(dialog).getByTestId("approve-reviewed"));
     await waitFor(() => expect(submit.disabled).toBe(false));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -424,7 +424,7 @@ describe("the changeset review page", () => {
   it("hides Approve and Send back from someone access.mine says can't approve, and says why", async () => {
     const fake = host({ access: { approve: false, operations: ["changesets.get", "changesets.list"] } });
     renderAt(`/admin/changesets/${ID}`, fake);
-    expect(await screen.findByText(/waits for an editor to approve it. You can look through what was sent/)).toBeTruthy();
+    expect(await screen.findByText(/Waiting for an editor to approve\. You can review what was submitted/)).toBeTruthy();
     expect(screen.queryByText(/permission/)).toBeNull();
     expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Send back…" })).toBeNull();

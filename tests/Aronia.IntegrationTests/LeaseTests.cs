@@ -34,7 +34,7 @@ public sealed class LeaseTests
     private static async Task<HttpClient> ClientAsync(AroniaTestHost host, string user) =>
         host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(user, user, ["content:read", "content:write"], Ct));
 
-    private static Task<Reply> LeaseAsync(HttpClient client, string entry, string? locale = "en", string? changeset = null, bool takeOver = false)
+    private static Task<Reply> LeaseAsync(HttpClient client, string entry, string? locale = "en", string? changeset = null, bool takeOver = false, string? field = null)
     {
         var body = new JsonObject { ["locale"] = locale };
         if (changeset is not null)
@@ -44,6 +44,10 @@ public sealed class LeaseTests
         if (takeOver)
         {
             body["takeOver"] = true;
+        }
+        if (field is not null)
+        {
+            body["field"] = field;
         }
         return client.PostJson($"entries/{entry}/leases", body);
     }
@@ -289,5 +293,141 @@ public sealed class LeaseTests
         // A lapsed lease blocks nobody.
         host.Clock.Advance(TimeSpan.FromMinutes(3));
         (await kari.PatchJson($"entries/{article}", new JsonObject { ["set"] = new JsonObject { ["heading"] = "Kari's again" }, ["locale"] = "en" })).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Field_claims_let_two_people_edit_different_fields_and_a_claim_meets_only_writes_to_its_field()
+    {
+        await using var host = await StartAsync();
+        var article = await ArticleAsync(host);
+        using var kari = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+
+        var kariHeading = (await LeaseAsync(kari, article, field: "heading")).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)kariHeading["held"]!);
+        Assert.Equal("heading", (string?)kariHeading["field"]);
+        Assert.Equal("heading", (string?)kariHeading["lease"]!["field"]);
+        var olaSummary = (await LeaseAsync(ola, article, field: "summary")).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)olaSummary["held"]!);
+
+        // A claim on the same field meets the other's, and the answer names the holder.
+        var clash = (await LeaseAsync(ola, article, field: "heading")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)clash["held"]!);
+        Assert.Equal(Kari, (string?)clash["lease"]!["actor"]!["id"]);
+        Assert.Equal("heading", (string?)clash["lease"]!["field"]);
+        Assert.Single(clash["others"]!.AsArray());
+
+        // Ola writes her own field with no warning; Kari's field warns.
+        var summary = (await ola.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["summary"] = "Ola's summary" } })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(Warnings(summary));
+        var heading = (await ola.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Ola's heading" } })).Expect(HttpStatusCode.OK).Json;
+        Assert.StartsWith($"{Kari} is editing the field 'heading' of this entry ('en')", Assert.Single(Warnings(heading)));
+
+        // A field every language shares is claimed once: a claim in nb meets Kari's in en.
+        var kariInvariant = (await LeaseAsync(kari, article, "en", field: "publishedOn")).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)kariInvariant["held"]!);
+        var olaInvariant = (await LeaseAsync(ola, article, "nb", field: "publishedOn")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)olaInvariant["held"]!);
+        var invariantWrite = (await ola.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "nb", ["set"] = new JsonObject { ["publishedOn"] = "2027-04-02" } })).Expect(HttpStatusCode.OK).Json;
+        Assert.Single(Warnings(invariantWrite));
+
+        // Taking over a field tells its holder; releasing a field leaves the other claims.
+        var over = (await LeaseAsync(ola, article, field: "heading", takeOver: true)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)over["held"]!);
+        var lost = (await LeaseAsync(kari, article, field: "heading")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)lost["held"]!);
+        Assert.True((bool)lost["takenOver"]!);
+        var released = (await kari.PostJson($"entries/{article}/leases/release", new JsonObject { ["locale"] = "en", ["field"] = "publishedOn" })).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)released["released"]!);
+        Assert.Equal("publishedOn", (string?)released["field"]);
+        var notMine = (await kari.PostJson($"entries/{article}/leases/release", new JsonObject { ["locale"] = "en", ["field"] = "heading" })).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)notMine["released"]!);
+    }
+
+    [Fact]
+    public async Task A_whole_part_lease_meets_every_claim_and_a_takeover_replaces_all_of_them()
+    {
+        await using var host = await StartAsync();
+        var article = await ArticleAsync(host);
+        using var kari = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+        (await LeaseAsync(kari, article, field: "heading")).Expect(HttpStatusCode.OK);
+        (await LeaseAsync(kari, article, field: "summary")).Expect(HttpStatusCode.OK);
+
+        // A claim meets a whole-part lease held by someone else.
+        var whole = (await LeaseAsync(ola, article)).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)whole["held"]!);
+        Assert.Equal("heading", (string?)whole["field"]);
+        Assert.Equal("heading", (string?)whole["lease"]!["field"]);
+        Assert.Equal(2, whole["others"]!.AsArray().Count);
+
+        // Ola takes the whole part over: every claim is replaced and Kari's next claim hears of it.
+        var taken = (await LeaseAsync(ola, article, takeOver: true)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)taken["held"]!);
+        Assert.Null(taken["field"]);
+        Assert.Equal(1, await Database.CountEventsAsync(host, "draft.leaseTakenOver"));
+        var heard = (await LeaseAsync(kari, article, field: "summary")).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)heard["held"]!);
+        Assert.True((bool)heard["takenOver"]!);
+
+        // A whole part write (replacePart) meets every claim, even on a field it does not name.
+        host.Clock.Advance(TimeSpan.FromMinutes(3));
+        (await LeaseAsync(kari, article, field: "heading")).Expect(HttpStatusCode.OK);
+        (await LeaseAsync(kari, article, field: "summary")).Expect(HttpStatusCode.OK);
+        var part = (await ola.GetJson($"entries/{article}?locale=en")).Expect(HttpStatusCode.OK).Json;
+        var replaced = (await ola.PutJson($"entries/{article}/parts/en",
+                new JsonObject { ["fields"] = new JsonObject { ["heading"] = "Replaced" }, ["baseRevision"] = (long)part["sys"]!["revision"]! }))
+            .Expect(HttpStatusCode.OK).Json;
+        Assert.NotEmpty(Warnings(replaced));
+    }
+
+    [Fact]
+    public async Task Concurrent_whole_part_and_field_takes_give_one_holder()
+    {
+        await using var host = await StartAsync();
+        var article = await ArticleAsync(host);
+        using var kari = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+        var answers = await Task.WhenAll(LeaseAsync(kari, article), LeaseAsync(ola, article, field: "heading"));
+        Assert.Equal(1, answers.Count(a => (bool)a.Expect(HttpStatusCode.OK).Json["held"]!));
+    }
+
+    [Fact]
+    public async Task A_list_move_meets_claims_on_other_fields()
+    {
+        await using var host = await StartAsync();
+        var article = await ArticleAsync(host);
+        using var kari = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+        (await LeaseAsync(kari, article, field: "summary")).Expect(HttpStatusCode.OK);
+        var inserted = (await ola.PatchJson($"entries/{article}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["ops"] = new JsonArray(
+                new JsonObject { ["op"] = "insert", ["path"] = "sections", ["value"] = new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "One" } } },
+                new JsonObject { ["op"] = "insert", ["path"] = "sections", ["value"] = new JsonObject { ["type"] = "hero", ["fields"] = new JsonObject { ["headline"] = "Two" } } }),
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(Warnings(inserted));
+        var keys = inserted["entry"]!["fields"]!["sections"]!.AsArray().Select(s => (string)s!["key"]!).ToList();
+        var moved = (await ola.PatchJson($"entries/{article}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "move", ["path"] = "sections", ["key"] = keys[1], ["before"] = keys[0] }),
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.StartsWith($"{Kari} is editing", Assert.Single(Warnings(moved)));
+    }
+
+    [Fact]
+    public async Task With_blocking_leases_a_field_claim_refuses_only_writes_to_that_field()
+    {
+        await using var host = await StartAsync(blocking: true);
+        var article = await ArticleAsync(host);
+        using var kari = await ClientAsync(host, Kari);
+        using var ola = await ClientAsync(host, Ola);
+        (await LeaseAsync(kari, article, field: "heading")).Expect(HttpStatusCode.OK);
+        (await ola.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Ola's" } }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "draftLeased");
+        (await ola.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["summary"] = "Ola's" } }))
+            .Expect(HttpStatusCode.OK);
     }
 }

@@ -103,6 +103,9 @@ internal sealed record CatalogSummary
     /// <summary>Answers with a file instead of JSON (<c>uploads.file</c>).</summary>
     public bool File { get; init; }
 
+    /// <summary>Answers with a live event stream instead of JSON (<c>live.stream</c>).</summary>
+    public bool Stream { get; init; }
+
     public CatalogOperation ToOperation() => new()
     {
         Name = Name,
@@ -117,6 +120,7 @@ internal sealed record CatalogSummary
         LongRunning = LongRunning,
         NoAgents = NoAgents,
         File = File,
+        Stream = Stream,
     };
 }
 
@@ -153,6 +157,9 @@ internal sealed record CatalogOperation
 
     /// <summary>Answers with a file instead of JSON, so its bytes need a path or redirected standard output.</summary>
     public bool File { get; init; }
+
+    /// <summary>Answers with a live event stream instead of JSON, which the CLI does not read.</summary>
+    public bool Stream { get; init; }
 
     public List<CatalogExample> Examples { get; init; } = [];
 

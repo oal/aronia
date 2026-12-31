@@ -469,6 +469,7 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
         RequestReview r => r.Slot,
         DeleteIn d => d.Slot,
         UnpublishIn u => u.Slot,
+        UnpublishPartIn u => u.Slot,
         RestoreIn r => r.Slot,
         Discard d => d.Slot,
         MoveIn m => m.Slot,
@@ -544,6 +545,14 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             AbandonChangeset a => (HttpMethod.Post, $"changesets/{changesets[a.Slot]}/abandon", null),
             Unpublish u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", null),
             UnpublishIn u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject { ["changeset"] = changesets[u.Slot].ToString() }),
+            UnpublishPart u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject
+            {
+                ["target"] = "shared", ["locales"] = new JsonArray(NoteModel.PartLocales[u.Part]),
+            }),
+            UnpublishPartIn u => (HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject
+            {
+                ["changeset"] = changesets[u.Slot].ToString(), ["locales"] = new JsonArray(NoteModel.PartLocales[u.Part]),
+            }),
             Delete d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", null),
             Restore r => (HttpMethod.Post, $"entries/{entries[r.Entry]}/restore", null),
             DeleteIn d => (HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", new JsonObject { ["changeset"] = changesets[d.Slot].ToString() }),
@@ -596,6 +605,10 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 return model.Unpublish(u.Entry);
             case UnpublishIn u:
                 return model.UnpublishIn(u.Slot, u.Entry);
+            case UnpublishPart u:
+                return model.UnpublishPart(u.Entry, u.Part);
+            case UnpublishPartIn u:
+                return model.UnpublishPartIn(u.Slot, u.Entry, u.Part);
             case Delete d:
                 return model.Delete(d.Entry);
             case Restore r:
@@ -731,6 +744,18 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
             case UnpublishIn u:
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject { ["changeset"] = changesets[u.Slot].ToString() },
                     model.UnpublishIn(u.Slot, u.Entry));
+                break;
+            case UnpublishPart u:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject
+                {
+                    ["target"] = "shared", ["locales"] = new JsonArray(NoteModel.PartLocales[u.Part]),
+                }, model.UnpublishPart(u.Entry, u.Part));
+                break;
+            case UnpublishPartIn u:
+                await ExpectAsync(HttpMethod.Post, $"entries/{entries[u.Entry]}/unpublish", new JsonObject
+                {
+                    ["changeset"] = changesets[u.Slot].ToString(), ["locales"] = new JsonArray(NoteModel.PartLocales[u.Part]),
+                }, model.UnpublishPartIn(u.Slot, u.Entry, u.Part));
                 break;
             case Delete d:
                 await ExpectAsync(HttpMethod.Post, $"entries/{entries[d.Entry]}/delete", null, model.Delete(d.Entry));

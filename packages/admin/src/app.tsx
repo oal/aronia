@@ -8,6 +8,7 @@ import { AssistantProvider } from "./assistant/AssistantProvider.js";
 import type { AdminConfig } from "./config.js";
 import { I18nProvider, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 import { pickLanguage } from "./i18n/language.js";
+import { LiveProvider } from "./live/LiveProvider.js";
 import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
 import { isPerson, sameId, type ActorRef, type ChosenChangeset } from "./model/review.js";
@@ -456,7 +457,7 @@ function WorkingInProvider({ children }: { children: ReactNode }) {
   // decision is made on an answer from now, never on one kept from before.
   const check = useQuery({
     queryKey: ["changeset", unchecked, "get"],
-    queryFn: () => api.call("changesets.get", { changeset: unchecked! }),
+    queryFn: ({ signal }) => api.call("changesets.get", { changeset: unchecked! }, { signal }),
     enabled: checking,
     staleTime: 0,
   });
@@ -489,15 +490,17 @@ export function useWorkingIn(): WorkingIn {
   return useContext(WorkingInContext);
 }
 
-/** Everything the pages share below the query client: the UI language, the chosen site, where edits go and the assistant. */
+/** Everything the pages share below the query client: the UI language, the chosen site, live updates, where edits go and the assistant. */
 export function AppRoot({ children }: { children: ReactNode }) {
   const lang = useUiLanguage();
   return (
     <I18nProvider lang={lang}>
       <SiteProvider>
-        <WorkingInProvider>
-          <AssistantProvider>{children}</AssistantProvider>
-        </WorkingInProvider>
+        <LiveProvider>
+          <WorkingInProvider>
+            <AssistantProvider>{children}</AssistantProvider>
+          </WorkingInProvider>
+        </LiveProvider>
       </SiteProvider>
     </I18nProvider>
   );

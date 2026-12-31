@@ -37,6 +37,7 @@ import { describe, expect, it } from "vitest";
 import { canonical, isObject, type JsonObject } from "../src/model/diff.js";
 import { isWithin, parsePath, pathOf, topOf, type Change, type EditBuffer, type KeptChange, type ListOp, type Patch, type Segment, type Shape } from "../src/model/patch.js";
 import { EditorSession, type Choice, type Entry } from "../src/editor/session.js";
+import type { Lease } from "../src/editor/lease.js";
 import { sessionOptions } from "../src/editor/useFormValue.js";
 import { readForm } from "../src/model/form.js";
 import { matchedHost, matchedIds, matchedManifest, matchedWorld } from "../testing/matchedFixtures.js";
@@ -276,6 +277,8 @@ class Host {
   lastOwn: { refused: "bad" | "other" | null; bad: string[] } = { refused: null, bad: [] };
   /** Whether the form has shown this value at this path (in a field, or as theirs in a conflict). */
   seen: (path: string, value: JsonValue | undefined) => boolean = () => true;
+  /** Told what the form sends, as it does. */
+  sends: (changes: readonly Change[]) => void = () => {};
   /** For places last typed on the page: the values the page has shown there (it doesn't follow the draft while edited). */
   onPage = new Map<string, Set<string>>();
 
@@ -661,6 +664,8 @@ function fakeApi(host: Host, sessionRef: { current: EditorSession | null }) {
   const queue: Outstanding[] = [];
   const call = (operation: string, input?: { [key: string]: JsonValue }, options?: { idempotencyKey?: string }): Promise<unknown> => {
     if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
+    if (operation === "drafts.checkpoint") return Promise.resolve({ versions: [], dryRun: false });
+    if (operation === "entries.update") host.sends(sessionRef.current?.buffer.inflight?.changes ?? []);
     return new Promise((resolve, reject) => {
       queue.push({ operation, input: input ?? {}, key: options?.idempotencyKey ?? null, batch: sessionRef.current?.buffer.inflight?.changes ?? [], resolve, reject });
     });
@@ -702,7 +707,15 @@ type Command =
   | { c: "fieldOpen"; pick: number; widen: boolean }
   | { c: "fieldUndo" }
   | { c: "fieldClose" }
-  | { c: "saved" };
+  | { c: "saved" }
+  /** Kari claims a top field, while the person writes in it (`writing`) or not; and the person gets it back. */
+  | { c: "claim"; pick: number; writing: boolean }
+  | { c: "getBack"; pick: number }
+  | { c: "leaveField" };
+
+/** What Kari may claim. */
+const CLAIMABLE = ["heading", "summary", "sections", "box", "seo", "author"];
+const KARIS: Lease = { locale: "en", layer: null, field: null, actor: { kind: "user", id: "kari", client: "aronia-admin" }, name: "Kari", since: "2026-12-01T10:00:00Z", expiresAt: "2026-12-01T10:02:00Z" };
 
 const OLA = ["A", "B", "C", "", "BAD", "Kx"];
 const KARI = ["K1", "K2", "A"];
@@ -768,6 +781,26 @@ const inField: fc.Arbitrary<Command> = fc.oneof(
   { weight: 1, arbitrary: fc.record({ c: fc.constantFrom("keep" as const, "theirs" as const, "discardHeld" as const), pick: fc.nat(5) }) },
   { weight: 1, arbitrary: fc.record({ c: fc.constant("fieldOpen" as const), pick: fc.nat(40), widen: fc.constant(true) }) },
   { weight: 4, arbitrary: fc.constant({ c: "fieldUndo" as const }) },
+);
+/** Someone else claims fields, writes in them and gives them up, while the person writes in those and the others. */
+const withClaims: fc.Arbitrary<Command> = fc.oneof(
+  { weight: 20, arbitrary: command.filter((c) => !["pageStart", "pageType", "pageEnd", "fieldOpen", "fieldUndo", "fieldClose"].includes(c.c)) },
+  { weight: 4, arbitrary: fc.record({ c: fc.constant("claim" as const), pick: fc.nat(5), writing: fc.boolean() }) },
+  { weight: 3, arbitrary: fc.record({ c: fc.constant("getBack" as const), pick: fc.nat(5) }) },
+  { weight: 2, arbitrary: fc.constant({ c: "leaveField" as const }) },
+);
+/** The same two fields for both, so that they meet there. */
+const inClaimed: fc.Arbitrary<Command> = fc.oneof(
+  { weight: 6, arbitrary: fc.record({ c: fc.constant("type" as const), pick: fc.nat(1), value: fc.constantFrom(...OLA) }) },
+  { weight: 5, arbitrary: fc.record({ c: fc.constant("kari" as const), what: fc.constant(0), pick: fc.nat(1), value: fc.constantFrom(...KARI) }) },
+  { weight: 4, arbitrary: fc.record({ c: fc.constant("claim" as const), pick: fc.nat(1), writing: fc.boolean() }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("getBack" as const), pick: fc.nat(1) }) },
+  { weight: 2, arbitrary: fc.constant({ c: "leaveField" as const }) },
+  { weight: 4, arbitrary: fc.record({ c: fc.constant("refresh" as const), back: fc.nat(1) }) },
+  { weight: 5, arbitrary: fc.constant({ c: "send" as const }) },
+  { weight: 7, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
+  { weight: 1, arbitrary: fc.constant({ c: "retryHeld" as const }) },
+  { weight: 1, arbitrary: fc.constant({ c: "retry" as const }) },
 );
 /** A few steps, then a field opened and worked on. */
 const onField = fc.tuple(fc.array(command, { maxLength: 6 }), fc.nat(40), fc.array(inField, { minLength: 6, maxLength: 30 })).map(([before, pick, then]): Command[] => [...before, { c: "fieldClose" }, { c: "fieldOpen", pick, widen: false }, ...then]);
@@ -845,6 +878,12 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
     newKey: () => `k${++keys}`,
   });
   ref.current = session;
+  /** Whose fields are Kari's now. */
+  const claimed = new Map<string, Lease>();
+  /** Nothing in a field someone else has claimed is ever sent. */
+  host.sends = (changes) => {
+    for (const c of changes) if (claimed.has(topOf(pathOf(c)))) host.violations.push({ kind: "sentUnderClaim", detail: `${pathOf(c)} was sent while Kari has ${topOf(pathOf(c))}` });
+  };
   if (limits) session.buffer.limits = limits;
   // The person is in the field a conflict comes in (`stays`).
   if (stays) session.buffer.writingAt = () => true;
@@ -872,7 +911,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
   const refuse = session.buffer.refuse.bind(session.buffer);
   session.buffer.refuse = (named, refusalOf) => {
     const sent = session.buffer.inflight?.changes ?? [];
-    if (host.lastOwn.refused === "bad") {
+    if (host.lastOwn.refused === "bad" && !sent.some((c, i) => (named.size === 0 || named.has(i)) && refusalOf(c, i).reason === "draftLeased")) {
       const related = (c: Change, place: string) => isWithin(place, pathOf(c)) || isWithin(pathOf(c), place);
       const held = sent.filter((_, i) => named.size === 0 || named.has(i));
       sent.forEach((c, i) => {
@@ -994,7 +1033,10 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
     session.trackUndo(null);
   };
   /** The places the person can get to: those in the open field, while one is. */
-  const reach = (places: string[]): string[] => (field === null ? places : places.filter((p) => isWithin(p, field!.path)));
+  const reach = (places: string[]): string[] => {
+    const free = places.filter((p) => !claimed.has(topOf(p)) || (session.goesOn !== null && isWithin(p, session.goesOn)));
+    return field === null ? free : free.filter((p) => isWithin(p, field!.path));
+  };
   /** Notes whose the changes are between two states of what the form shows. */
   const note = (was: JsonObject, now: JsonObject, own: boolean) => {
     if (field === null) return;
@@ -1448,7 +1490,10 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
       }
       case "refresh": {
         const h = host.history[Math.max(0, host.history.length - 1 - cmd.back)]!;
+        const asked = new Set(session.conflictList().map((c) => c.path));
         session.refreshed(host.entry(h.fields, h.revision));
+        // What waits in a field Kari has stays as it was typed: nobody is asked about it before the field is the person's again.
+        for (const c of session.conflictList()) if (claimed.has(topOf(c.path)) && !asked.has(c.path)) host.violations.push({ kind: "askedUnderClaim", detail: c.path });
         break;
       }
       case "close":
@@ -1458,7 +1503,7 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
       case "keep": {
         const c = pickOf(session.conflictList(), cmd.pick);
         if (!c) break;
-        if (reach([c.path]).length === 0) break;
+        if (reach([c.path]).length === 0 || claimed.has(topOf(c.path))) break;
         // What was typed over it since is the third choice, and only this sends it.
         if (c.typed && !c.gone && cmd.pick % 2 === 0) {
           session.keepTyped(c.path);
@@ -1480,6 +1525,31 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
       }
       case "retryHeld":
         session.retryHeld();
+        break;
+      case "claim": {
+        const top = pickOf(CLAIMABLE, cmd.pick)!;
+        if (claimed.has(top)) break;
+        const at = cmd.writing ? (pickOf(textPaths(values).filter((p) => topOf(p) === top), cmd.pick) ?? null) : null;
+        claimed.set(top, KARIS);
+        session.setClaimed(new Map(claimed), at);
+        // It takes text where the person is, and nowhere else in the field.
+        const other = textPaths(values).find((p) => topOf(p) === top && !(session.goesOn !== null && isWithin(p, session.goesOn)));
+        if (other !== undefined) {
+          const before = session.valueAt(other);
+          session.set(other, "typed in Kari's field");
+          if (!same(session.valueAt(other) ?? null, before ?? null)) host.violations.push({ kind: "typedUnderClaim", detail: other });
+        }
+        break;
+      }
+      case "getBack": {
+        const top = pickOf([...claimed.keys()], cmd.pick);
+        if (top === undefined) break;
+        claimed.delete(top);
+        session.setClaimed(new Map(claimed));
+        break;
+      }
+      case "leaveField":
+        session.leaveField();
         break;
       case "own": {
         // A write of the person's own through another operation (a restore, a conflict resolved): typed values go
@@ -1517,6 +1587,11 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
     noneStale();
     check();
   }
+
+  // The person has every field again, so what waited for one goes.
+  claimed.clear();
+  session.setClaimed(new Map());
+  await settle();
 
   // Quiet: the host stays open and answers everything, until nothing is waiting.
   host.closed = false;
@@ -1575,6 +1650,17 @@ describe("saving under concurrent edits (property)", () => {
     async () => {
       await fc.assert(
         fc.asyncProperty(fc.oneof(fc.array(command, { minLength: 1, maxLength: 40 }), fc.array(inComponents, { minLength: 4, maxLength: 40 })), (commands) => run(commands, undefined, true)),
+        { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
+      );
+    },
+    Math.max(120_000, iterations * 5),
+  );
+
+  it(
+    "never sends a word in a field someone else has claimed, and loses none of them, while the other fields save",
+    async () => {
+      await fc.assert(
+        fc.asyncProperty(fc.oneof(fc.array(withClaims, { minLength: 1, maxLength: 40 }), fc.array(inClaimed, { minLength: 4, maxLength: 40 })), (commands) => run(commands)),
         { numRuns: iterations, ...(seed !== undefined ? { seed } : {}) },
       );
     },
@@ -1747,6 +1833,54 @@ describe("saving under concurrent edits (property)", () => {
       { c: "fieldOpen", pick: 0, widen: true },
       { c: "move", list: 0, pick: 0, to: 3 },
       { c: "type", pick: 1, value: "Kx" },
+    ]);
+  });
+
+  it("takes back a write on its way when the person typed the colleague's value (#1120)", async () => {
+    await run([
+      { c: "fieldClose" },
+      { c: "fieldOpen", pick: 0, widen: false },
+      { c: "kari", what: 0, pick: 0, value: "A", here: true },
+      { c: "saved" },
+      { c: "type", pick: 0, value: "A" },
+      { c: "send" },
+      { c: "fieldUndo" },
+      { c: "kari", what: 0, pick: 0, value: "K1", here: true },
+      { c: "saved" },
+    ]);
+  });
+
+  it("keeps a text typed after Undo when Undo is pressed again in a field with nothing of the person's to take back (#1089)", async () => {
+    await run([
+      { c: "fieldClose" },
+      { c: "fieldOpen", pick: 3, widen: false },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "remove", list: 0, pick: 1 },
+      { c: "send" },
+      { c: "kari", what: 0, pick: 31, value: "K1", here: true },
+      { c: "move", list: 0, pick: 0, to: 0 },
+      { c: "fieldUndo" },
+      { c: "type", pick: 3, value: "A" },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "fieldUndo" },
+      { c: "fieldUndo" },
+    ]);
+  });
+
+  it("keeps a text typed after Undo when another field's Undo is offered while the first is still on its way (#1089)", async () => {
+    await run([
+      { c: "fieldClose" },
+      { c: "fieldOpen", pick: 3, widen: false },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "remove", list: 0, pick: 1 },
+      { c: "send" },
+      { c: "kari", what: 0, pick: 31, value: "K1", here: true },
+      { c: "move", list: 0, pick: 0, to: 0 },
+      { c: "fieldUndo" },
+      { c: "type", pick: 3, value: "A" },
+      { c: "fieldOpen", pick: 0, widen: true },
+      { c: "type", pick: 0, value: "B" },
+      { c: "fieldUndo" },
     ]);
   });
 

@@ -1148,7 +1148,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     /// <summary>The fields a reference stub carries (an asset's adds what an image needs): asking for no others keeps the reference a stub, as REST does.</summary>
     private static readonly HashSet<string> StubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys" };
 
-    private static readonly HashSet<string> AssetStubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys", "url", "mediaType", "width", "height", "alt", "focalPoint", "presets" };
+    private static readonly HashSet<string> AssetStubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys", "url", "mediaType", "width", "height", "alt", "decorative", "focalPoint", "presets" };
 
     private static readonly HashSet<string> StubSysFields = new(StringComparer.Ordinal) { "__typename", "title", "url", "locale" };
 
@@ -1409,6 +1409,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "url" or "mediaType" or "width" or "height" or "focalPoint" when type?.Manifest.AssetKind is not null =>
                     entry.TryGetPropertyValue(name, out var top) ? top?.DeepClone() : blob?[name]?.DeepClone(),
                 "alt" when type?.Manifest.AssetKind is not null && entry.ContainsKey("alt") => entry["alt"]?.DeepClone(),
+                "decorative" when type?.Manifest.AssetKind is not null && entry.ContainsKey("decorative") => entry["decorative"]?.DeepClone(),
                 "presets" when type?.Manifest.AssetKind is not null => entry["presets"] is JsonObject presets ? ProjectPlain(operation, fields, presets, "ImagePresets") : null,
                 _ when type is not null && FindField(type, name) is { } field => ProjectValue(operation, type, field, fields, values?[field.Key]),
                 _ => null,

@@ -47,13 +47,11 @@
   and a `baseRevision` of another layer is refused. So a write to a draft takes a revision for one layer only and emits `entry.draftSaved` (or
   `changeset.entryAdded`) with it, in the order of the entry's revisions; a number every view may show (a publish's, a schema plan's) has no such event.
   The property suite's `RevisionModel` holds it.
-- Edit leases (M11-D, `EditLeases`, [13](../../../../docs/spec/13-admin.md#edit-leases)): every draft write to a part checks its live
-  leases with `EditLeases.CheckWriteAsync`, called from the core's draft-writing helpers only (`EntryWrites.SaveDraftAsync`,
-  `DraftDiscards`, `Forking.WriteForkAsync`), never from handlers; a new way to write, discard or fork drafts goes
-  through them or calls it. Others' leases become `ctx.Warn` (`leasedBy`), which the executor attaches to results that
-  implement `IWarningResult`: give a new write result `Warnings` and that interface. With `Aronia:Leases:Blocking` the
-  check refuses (`draftLeased`). `NoteModel` predicts both (`ProgramRunner(host, blockingLeases)`); extend it for a new
-  draft write path.
+- Edit leases (`EditLeases`, [13](../../../../docs/spec/13-admin.md#edit-leases)): only the draft-writing helpers
+  (`EntryWrites.SaveDraftAsync`, `DraftDiscards`, `Forking.WriteForkAsync`) call `EditLeases.CheckWriteAsync`, never handlers.
+  A new caller passes the fields it changes, null for the whole part. Field claims are rows of the same table with a field key.
+  The warning (`leasedBy`) reaches results that implement `IWarningResult`: give a new write result that interface.
+  `NoteModel` predicts it and the refusal (`ProgramRunner(host, blockingLeases)`); extend it for a new draft write path.
 - `entries.find`'s sort keys (`entry_find_keys`, M11-A2) are derived: `refresh_entry_find_keys` is
   their definition on Postgres, `SqliteContentStore.FindKeyEntries`/`InsertFindKeys` on SQLite, and the content store calls it at commit for the entries a transaction wrote. A new writer of
   entries, parts, drafts, versions or documents must reach that bookkeeping (go through the store's write paths); the

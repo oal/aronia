@@ -8,7 +8,7 @@ const read = <T>(path: string) => JSON.parse(readFileSync(new URL(`../../../test
 
 interface ImageCase {
   name: string;
-  file: { url?: string; mediaType?: string; width?: number; height?: number; alt?: string; focalPoint?: { x: number; y: number } };
+  file: { url?: string; mediaType?: string; width?: number; height?: number; alt?: string; decorative?: boolean; focalPoint?: { x: number; y: number } };
   options: { sizes?: string; preset?: NamedPreset; widths: number[]; alt?: string; priority?: boolean };
   picture: unknown;
 }

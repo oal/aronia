@@ -11,6 +11,7 @@ import { useEarlier } from "./versions/useEarlier.js";
 import type { EditorSession, EditorTarget } from "./session.js";
 import type { FormModel, TypeDef } from "../model/form.js";
 import { LeaveDialog, UnfinishedDialog } from "./leave.js";
+import { atOnce } from "../../testing/editorStory.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -70,7 +71,7 @@ function dialogHost(): Handler {
 }
 
 function HistoryOf({ target, session, model, type }: { target: EditorTarget; session: EditorSession; model: FormModel; type: TypeDef }) {
-  const earlier = useEarlier({ session, target, type, model, title: "Garden talk in April", mayBringBack: true });
+  const earlier = useEarlier({ session, target, type, model, title: "Garden talk in April", mayBringBack: true, withWhole: atOnce });
   return <HistoryPanel target={target} entryType="sample" model={model} session={session} earlier={earlier} onChoose={earlier.choose} />;
 }
 
@@ -83,7 +84,7 @@ function Dialog({ which }: { which: Which }) {
       <ScratchForm scratch={scratch}>
         {({ session, model, type, target }) =>
           which === "discard" ? (
-            <DiscardDialog isOpen={open} onOpenChange={setOpen} target={target} session={session} model={model} type={type} onDiscarded={() => setOpen(false)} />
+            <DiscardDialog isOpen={open} onOpenChange={setOpen} target={target} session={session} model={model} type={type} withWhole={atOnce} onDiscarded={() => setOpen(false)} />
           ) : which === "leave" ? (
             <LeaveDialog isOpen={open} kind="leave" forms={[{ session, model, type }]} onKeep={() => setOpen(false)} onDiscard={() => setOpen(false)} />
           ) : which === "unfinished" ? (

@@ -4,6 +4,7 @@
 // the fake host, which takes them. Never imported by the app.
 import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useApp } from "../src/app.js";
+import type { FormClaims } from "../src/editor/claims.js";
 import { FormContext } from "../src/editor/context.js";
 import { FormSections } from "../src/editor/Form.js";
 import { EditorSession, type EditorTarget, type Entry, type PlacedProblem } from "../src/editor/session.js";
@@ -14,11 +15,18 @@ import type { JsonValue } from "@aronia-cms/client";
 import { type JsonObject } from "../src/model/diff.js";
 import { readForm, type FormModel, type TypeDef } from "../src/model/form.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import { leaseAnswer } from "./live.js";
 import type { Answer, Call, Handler, Json } from "./fakeHost.js";
 import { libraryHost } from "./fixtures.js";
 
 const BASE = "/api/authoring/v1";
 export const SAMPLE_ID = "0195f3b0-0000-7000-8000-0000000005a1";
+
+/** A write that needs all of the form, where nobody else is in it. */
+export const atOnce: FormClaims["withWhole"] = async (action) => {
+  await action();
+  return { done: true };
+};
 
 /** A scratch entry of a one-off type ("sample"), open in a form as the entry editor opens one. */
 export interface Scratch {
@@ -39,6 +47,8 @@ export interface Scratch {
   /** Problems a check found, by top field. */
   checked?: readonly { field: string; message: string }[];
   changeset?: string | null;
+  /** Fields someone else has. */
+  claims?: FormClaims["claims"];
   /** Other languages of the entry, in the site's order, and what they hold (for matched lists' hints and questions). */
   otherLanguages?: string[];
   otherValues?: { [locale: string]: JsonObject };
@@ -106,6 +116,7 @@ export function ScratchForm({ scratch, children }: { scratch: Scratch; children?
     type,
     target,
     readOnly: false,
+    hold: scratch.claims ? { claims: scratch.claims, takeOver: async () => undefined, withWhole: atOnce } : null,
     announce: () => undefined,
     checked,
     otherLanguages: scratch.otherLanguages ?? [],
@@ -150,7 +161,7 @@ export function formHost(scratch: Scratch, more?: Handler): Handler {
       return { status: 200, body: { entry: { ...entry, sys: { ...entry.sys, revision }, fields }, draft: null, warnings: [] } as unknown as Json };
     }
     if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "GET") return { status: 200, body: { ...entry, sys: { ...entry.sys, revision }, fields } as unknown as Json };
-    if (path.endsWith("/leases")) return { status: 200, body: { entry: SAMPLE_ID, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
+    if (/\/leases(\/release)?$/.test(path)) return { status: 200, body: leaseAnswer(SAMPLE_ID, call) };
     if (path.endsWith("/events")) return { status: 200, body: { items: [], next: null } };
     return library(call);
   };

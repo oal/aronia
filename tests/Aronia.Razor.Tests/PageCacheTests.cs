@@ -689,6 +689,8 @@ public sealed class PageCacheTests
 
         public ValueTask<IReadOnlyList<LoggedEvent>> ReadAsync(EventCursor after, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
 
+        public ValueTask<IReadOnlyList<EventHint>> ReadHintsAsync(EventCursor after, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();
+
         public ValueTask<bool> KnowsAsync(EventCursor cursor, CancellationToken cancellationToken) => throw new NotSupportedException();
 
         public ValueTask<IEventBatch?> ClaimAsync(string consumer, int limit, CancellationToken cancellationToken) => throw new NotSupportedException();

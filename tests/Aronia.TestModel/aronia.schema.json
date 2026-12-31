@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:7551ac8a6cf509d31b390b61030e91e1c87acffb82ff0bd145278aea66c9cfd8",
+  "hash": "sha256:839655ba1815dcd0cd6f031b4d16c5bc972d445814b667eb47653c2c6a8af2ce",
   "sites": [
     {
       "id": "canonical",
@@ -1136,6 +1136,19 @@
           "constraints": {},
           "builtIn": false,
           "label": "Alt text"
+        },
+        {
+          "key": "decorative",
+          "kind": "boolean",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": false,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Decorative",
+          "description": "The picture is only decoration, so it needs no alt text."
         },
         {
           "key": "caption",
@@ -2382,7 +2395,7 @@
       "name": "IImage",
       "kind": "entry",
       "types": ["image"],
-      "fields": ["blob", "alt", "caption"]
+      "fields": ["blob", "alt", "decorative", "caption"]
     },
     {
       "name": "IPage",

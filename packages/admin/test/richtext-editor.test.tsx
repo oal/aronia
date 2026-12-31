@@ -91,6 +91,8 @@ function entryBody(locale: string, fields: Fields, revision: number): Json {
 const operations = ["access.mine", "changesets.addEntry", "entries.find", "entries.get", "entries.search", "entries.update", "entries.create", "drafts.lease", "schema.get", "sites.list"];
 
 interface Options {
+  /** Once it resolves, the live stream says that someone claimed the note. */
+  claimed?: Promise<void>;
   update?: (call: Call, n: number) => Answer | Promise<Answer> | undefined;
   read?: (locale: string, n: number) => Json | undefined;
   manifest?: Json;
@@ -126,8 +128,10 @@ function host(options: Options = {}) {
       const sites = options.readOnlyFields
         ? [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields: options.readOnlyFields }] }]
         : [{ site: "main", types: [] }];
-      return { status: 200, body: accessOf({ operations, sites }) };
+      return { status: 200, body: accessOf({ operations: options.claimed ? [...operations, "live.stream"] : operations, sites }) };
     }
+    if (options.claimed && path === `${BASE}/live`)
+      return { status: 200, events: [{ event: "ready", data: { changed: false } }, { wait: options.claimed }, { event: "claim", data: { entry: ID, locale: "en", changeset: null, field: "note" } }, { wait: new Promise(() => undefined) }] };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifest ?? manifest } };
     if (options.changeset && path === `${BASE}/changesets/${options.changeset}` && call.method === "GET") {
       return { status: 200, body: { id: options.changeset, title: "Spring", description: null, kind: "named", state: "open", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, entries: [] } };
@@ -295,7 +299,7 @@ describe("the rich-text editor", () => {
     });
     fireEvent.click(within(toolbarOf(/Text/)).getByRole("button", { name: /^Insert/ }));
     const menu = await screen.findByRole("menu", { name: /Insert/ });
-    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Quote", "Table", "Horizontal line"]);
+    expect(within(menu).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Quote", "Table", "Divider"]);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(menu).getByRole("menuitem", { name: "Quote" }));
     await waitFor(() => expect(within(dom).getAllByRole("textbox", { name: "Quotation" })).toHaveLength(2));
@@ -317,7 +321,7 @@ describe("the rich-text editor", () => {
     // Inserted after the paragraph the cursor was in, before the quote that was there: Move down puts it after that one.
     const group = within(dom).getByRole("group", { name: /Quote: Second/ });
     fireEvent.click(within(group).getByRole("button", { name: /Move .* down/ }));
-    await waitFor(() => expect(screen.getByText(/moved to place/i)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/moved .* to position/i)).toBeTruthy());
     const order = () => {
       const keys: string[] = [];
       editor.state.doc.forEach((n) => {
@@ -437,7 +441,7 @@ describe("the rich-text editor", () => {
     });
     const picker = await pressLink();
     fireEvent.change(picker.getByRole("combobox"), { target: { value: "Node.j" } });
-    await waitFor(() => expect(picker.getByRole("status").textContent).toBe("No entries match."));
+    await waitFor(() => expect(picker.getByRole("status").textContent).toBe("No matching entries."));
     fireEvent.change(picker.getByRole("combobox"), { target: { value: "Node.js" } });
     fireEvent.submit(picker.getByRole("combobox"));
     answer();
@@ -503,7 +507,7 @@ describe("the rich-text editor", () => {
       editor.commands.setTextSelection(3);
     });
     let picker = await pressLink();
-    expect(picker.getByText(/No words are chosen/)).toBeTruthy();
+    expect(picker.getByText(/No text selected/)).toBeTruthy();
     fireEvent.click(await picker.findByRole("option", { name: /Another article/ }));
     await gone();
     expect(editor.getText()).toBe("A Another articlenote.");
@@ -546,7 +550,7 @@ describe("the rich-text editor", () => {
       editor.commands.setTextSelection(4);
     });
     let picker = await pressLink();
-    expect(picker.getByRole("heading").textContent).toBe("“note” leads to Another article?tab=news");
+    expect(picker.getByRole("heading").textContent).toBe("“note” links to Another article?tab=news");
     // The whole link, whatever other marks its words have.
     expect(marked(dom)).toBe("note");
     expect(picker.queryByRole("textbox", { name: /query/i, hidden: true })).toBeNull();
@@ -593,7 +597,7 @@ describe("the rich-text editor", () => {
     await gone();
     act(() => void editor.commands.setTextSelection(5));
     picker = await pressLink();
-    expect(picker.getByRole("heading").textContent).toBe("“note” leads to https://example.com/more");
+    expect(picker.getByRole("heading").textContent).toBe("“note” links to https://example.com/more");
     // Its address is in the box, to correct.
     expect(picker.getByRole("combobox")).toHaveProperty("value", "https://example.com/more");
     fireEvent.click(picker.getByRole("button", { name: /Remove link/ }));
@@ -611,7 +615,7 @@ describe("the rich-text editor", () => {
       editor.commands.setTextSelection({ from: 3, to: 7 });
     });
     let picker = await pressLink();
-    const check = picker.getByRole("checkbox", { name: "Open in a new tab", hidden: true });
+    const check = picker.getByRole("checkbox", { name: "Open in new tab", hidden: true });
     expect(check).toHaveProperty("checked", false);
     fireEvent.click(check);
     fireEvent.change(picker.getByRole("combobox"), { target: { value: "https://example.com/more" } });
@@ -622,7 +626,7 @@ describe("the rich-text editor", () => {
     expect(linkMarks(fake, 0)[1]!.marks![0]!.attrs).toMatchObject({ kind: "external", href: "https://example.com/more", newTab: true });
     act(() => void editor.commands.setTextSelection(5));
     picker = await pressLink();
-    const again = picker.getByRole("checkbox", { name: "Open in a new tab" });
+    const again = picker.getByRole("checkbox", { name: "Open in new tab" });
     expect(again).toHaveProperty("checked", true);
     fireEvent.click(again);
     fireEvent.click(picker.getByRole("button", { name: "Save options" }));
@@ -644,7 +648,7 @@ describe("the rich-text editor", () => {
     const choice = await picker.findByRole("option", { name: /Another article/ });
     act(() => editor.view.dispatch(editor.state.tr.replaceWith(0, editor.state.doc.content.size, editor.schema.nodes["paragraph"]!.create(null, editor.schema.text("Theirs."))).setMeta(EXTERNAL_CHANGE, true)));
     fireEvent.click(choice);
-    expect(picker.getByRole("alert").textContent).toMatch(/nothing was linked/);
+    expect(picker.getByRole("alert").textContent).toMatch(/link wasn't added/);
     fireEvent.click(picker.getByRole("button", { name: "Close" }));
     await gone();
     expect(editor.getText()).toBe("Theirs.");
@@ -706,7 +710,7 @@ describe("the rich-text editor", () => {
     const picker = await pressLink();
     await picker.findByRole("option", { name: /Another article/ });
     await arrive();
-    expect((await picker.findByRole("alert", {}, { timeout: 4000 })).textContent).toMatch(/Someone else changed the text here/);
+    expect((await picker.findByRole("alert", {}, { timeout: 4000 })).textContent).toMatch(/Someone else edited this text/);
     expect(picker.queryByRole("combobox")).toBeNull();
     expect(picker.queryAllByRole("option")).toEqual([]);
     expect(marked(dom)).toBe("");
@@ -734,7 +738,7 @@ describe("the rich-text editor", () => {
     });
     const picker = await pressLink();
     await arrive();
-    expect((await picker.findByRole("alert", {}, { timeout: 4000 })).textContent).toMatch(/Someone else changed the text here/);
+    expect((await picker.findByRole("alert", {}, { timeout: 4000 })).textContent).toMatch(/Someone else edited this text/);
     expect(picker.queryByRole("button", { name: "Save options", hidden: true })).toBeNull();
     fireEvent.click(picker.getByRole("button", { name: "Close" }));
     await gone();
@@ -813,8 +817,15 @@ describe("the rich-text editor", () => {
 
   it("closes when the field turns read-only, and a pick after that writes nothing", async () => {
     let occupied = false;
-    const other = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
-    const fake = host({ lease: () => ({ entry: ID, locale: "en", changeset: null, held: !occupied, lease: occupied ? other : null, takenOver: false, renewAfter: 0.05 }) });
+    const other = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, field: "note", since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
+    let claims: () => void = () => undefined;
+    const fake = host({
+      claimed: new Promise((resolve) => (claims = resolve)),
+      read: (locale) => {
+        const body = entryBody(locale, locale === "en" ? start() : startNb(), 3) as { [key: string]: Json };
+        return { ...body, sys: { ...(body["sys"] as { [key: string]: Json }), leases: occupied ? [other] : [] } };
+      },
+    });
     await open(fake);
     const { editor, dom } = editorOf("note");
     act(() => {
@@ -823,6 +834,7 @@ describe("the rich-text editor", () => {
     });
     const choice = await (await pressLink()).findByRole("option", { name: /Another article/ });
     occupied = true;
+    claims();
     await waitFor(() => expect(screen.queryByTestId("link-picker")).toBeNull(), { timeout: 3000 });
     expect(dom.getAttribute("contenteditable")).toBe("false");
     fireEvent.click(choice);
@@ -888,7 +900,7 @@ describe("the rich-text editor", () => {
       editor.commands.setTextSelection({ from: 2, to: 3 });
     });
     const picker = await pressLink();
-    expect(picker.getByText(/No words are chosen/)).toBeTruthy();
+    expect(picker.getByText(/No text selected/)).toBeTruthy();
     fireEvent.click(await picker.findByRole("option", { name: /Another article/ }));
     await gone();
     expect(editor.getText()).toBe("A Another articlenote.");
@@ -904,7 +916,7 @@ describe("the rich-text editor", () => {
       editor.commands.setTextSelection({ from: 3, to: 8 });
     });
     const picker = await pressLink();
-    expect(picker.getByRole("heading").textContent).toBe("“note” leads to Another article");
+    expect(picker.getByRole("heading").textContent).toBe("“note” links to Another article");
     expect(marked(dom)).toBe("note");
     fireEvent.click(picker.getByRole("button", { name: /Remove link/ }));
     await gone();
@@ -957,7 +969,7 @@ describe("the rich-text editor", () => {
       const before = JSON.stringify(body.editor.getJSON());
       act(() => void body.dom.dispatchEvent(new ClipboardEvent("paste", { clipboardData: holding(), bubbles: true, cancelable: true })));
       const said = await screen.findByTestId("rt-no-pictures");
-      expect(said.textContent).toContain("This text takes no pictures. The picture goes in the field “Lead image”.");
+      expect(said.textContent).toContain("Images aren't allowed in this text field. Add images in the “Lead image” field.");
       expect(JSON.stringify(body.editor.getJSON())).toBe(before);
       expect(await axeViolations()).toEqual([]);
       fireEvent.click(within(said).getByRole("button", { name: "Go to Lead image" }));
@@ -974,14 +986,14 @@ describe("the rich-text editor", () => {
         fireEvent.click(within(toolbarOf(/Text/)).getByRole("button", { name: /^Insert/ }));
         return screen.findByRole("menu", { name: /Insert/ });
       };
-      const item = within(await menu()).getByRole("menuitem", { name: /^Picture/ });
-      expect(item.textContent).toContain("Goes in the field “Lead image”");
+      const item = within(await menu()).getByRole("menuitem", { name: /^Image/ });
+      expect(item.textContent).toContain("Goes in “Lead image”");
       fireEvent.click(item);
       await waitFor(() => expect(document.activeElement?.closest('[data-path="hero"]')).toBeTruthy());
       cleanup();
       await open(host({ manifest: withPictures(false, true) }));
       act(() => editorOf("body").editor.commands.focus());
-      expect(within(await menu()).queryByRole("menuitem", { name: /^Picture/ })).toBeNull();
+      expect(within(await menu()).queryByRole("menuitem", { name: /^Image/ })).toBeNull();
     });
 
     it("offers a component with a picture, and doesn't let a dropped file open in the browser", async () => {
@@ -994,7 +1006,7 @@ describe("the rich-text editor", () => {
       expect(drop.defaultPrevented).toBe(true);
       const said = await screen.findByTestId("rt-no-pictures");
       expect(within(said).queryByTestId("rt-picture-field")).toBeNull();
-      fireEvent.click(within(said).getByRole("button", { name: "Insert Figure with a picture" }));
+      fireEvent.click(within(said).getByRole("button", { name: "Insert Figure with image" }));
       await waitFor(() => expect(JSON.stringify(body.editor.getJSON())).toContain('"componentType":"figure"'));
     });
   });
@@ -1092,7 +1104,7 @@ describe("the rich-text editor", () => {
     expect(within(box).getByText("A note. Mine.")).toBeTruthy();
     expect(within(box).getByText("note", { selector: "strong" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Use theirs" }));
     await waitFor(() => expect(screen.queryByTestId("field-conflict")).toBeNull());
     await waitFor(() => expect(editor.state.doc.textContent).toBe("Their note."));
     expect(patches(fake)).toHaveLength(1);
@@ -1142,13 +1154,13 @@ describe("the / menu", () => {
     typeSlash(editor);
     const listbox = await screen.findByRole("listbox", { name: "Insert into Text" });
     const labels = within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent);
-    expect(labels).toEqual(["Paragraph", "Heading 2", "Heading 3", "Heading 4", "Bulleted list", "Numbered list", "Quote", "Code block", "Horizontal line", "Table", "Quote"]);
+    expect(labels).toEqual(["Paragraph", "Heading 2", "Heading 3", "Heading 4", "Bulleted list", "Numbered list", "Quote", "Code block", "Divider", "Table", "Quote"]);
     // The text box keeps focus and names the menu and its active option; the first is active.
     expect(dom.getAttribute("aria-controls")).toBe(listbox.id);
     await waitFor(() => expect(dom.getAttribute("aria-activedescendant")).toBe(within(listbox).getAllByRole("option")[0]!.id));
     expect(within(listbox).getAllByRole("option")[0]!.getAttribute("aria-selected")).toBe("true");
     // Each option says what typing it as Markdown would do.
-    expect(within(listbox).getByRole("option", { name: /Heading 2/ }).textContent).toContain("## and a space");
+    expect(within(listbox).getByRole("option", { name: /Heading 2/ }).textContent).toContain("## and space");
     expect(await axeViolations()).toEqual([]);
 
     act(() => {
@@ -1196,9 +1208,9 @@ describe("the / menu", () => {
     const listbox = await screen.findByRole("listbox", { name: "Insert into Note" });
     expect(within(listbox).getAllByRole("option").map((o) => o.querySelector(".slash-label")!.textContent)).toEqual(["Paragraph"]);
     const hint = document.querySelector('.rt[data-path="note"] .rt-hint')!;
-    expect(hint.textContent).toBe("Type / to insert, or @ to link. Alt+F10 goes to the tools.");
+    expect(hint.textContent).toBe("Type / to insert, or @ to link. Press Alt+F10 for formatting tools.");
     const body = document.querySelector('.rt[data-path="body"] .rt-hint')!;
-    expect(body.textContent).toMatch(/^Type \/ to insert, or @ to link, # for a heading, - for a list/);
+    expect(body.textContent).toMatch(/^Type \/ to insert, or @ to link, # for heading, - for list/);
   });
 
   it("puts the caret at the end of the text when the room under it is clicked", async () => {
@@ -1313,7 +1325,7 @@ describe("the @ menu", () => {
     await waitFor(() => expect(announcer()).toBe("Searching entries…"));
     first.resolve(findAnswer(summary(OTHER, "article", TITLE, "/another-article")));
     await screen.findByRole("listbox", { name: "Link to an entry in Text" });
-    await waitFor(() => expect(announcer()).toBe("1 suggestion. Use the up and down arrows to choose."));
+    await waitFor(() => expect(announcer()).toBe("1 suggestion. Use arrow keys to choose."));
 
     // A space in the query works, and the search is sent with the field's types and site, after a pause.
     type(editor, "berg");
@@ -1337,8 +1349,8 @@ describe("the @ menu", () => {
     type(editor, " x");
     await waitFor(() => expect(asked).toContain("berg guide x"));
     waiting.get("berg guide x")!.resolve(searchAnswer());
-    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByText("No entries match.")).toBeTruthy());
-    await waitFor(() => expect(announcer()).toBe("No entries match."));
+    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByText("No matching entries.")).toBeTruthy());
+    await waitFor(() => expect(announcer()).toBe("No matching entries."));
     type(editor, "y");
     await waitFor(() => expect(screen.queryByTestId("slash-menu")).toBeNull());
     expect(editor.state.doc.lastChild!.textContent).toBe("@berg guide xy");
@@ -1421,7 +1433,7 @@ describe("the @ menu", () => {
     await new Promise((r) => setTimeout(r, 400));
     expect(screen.queryByTestId("slash-menu")).toBeNull();
     expect(findCalls(noLinksHost).length + searchCalls(noLinksHost).length).toBe(0);
-    expect(document.querySelector('.rt[data-path="note"] .rt-hint')!.textContent).toBe("Type / to insert. Alt+F10 goes to the tools.");
+    expect(document.querySelector('.rt[data-path="note"] .rt-hint')!.textContent).toBe("Type / to insert. Press Alt+F10 for formatting tools.");
     cleanup();
 
     const fake = host();
@@ -1523,7 +1535,7 @@ describe("the @ menu", () => {
     startParagraph(editor);
     type(editor, "@zzz");
     await waitFor(() => expect(asked).toContain("zzz"));
-    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByText("No entries match.")).toBeTruthy());
+    await waitFor(() => expect(within(screen.getByTestId("slash-menu")).getByText("No matching entries.")).toBeTruthy());
     const searches = asked.length;
     for (const ch of [" ", "a", "b", "c"]) {
       type(editor, ch);
@@ -1714,8 +1726,8 @@ describe("the @ menu", () => {
     type(editor, "@fresh");
     const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Text" });
     const option = within(listbox).getByRole("option");
-    expect(option.querySelector('[data-testid="shared-only"]')!.textContent).toBe("Only in the draft");
-    expect(option.textContent).toContain("Choosing it adds it to the request");
+    expect(option.querySelector('[data-testid="shared-only"]')!.textContent).toBe("Draft only");
+    expect(option.textContent).toContain("Selecting this adds it to the request");
     fireEvent.click(option);
     await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/${CS}/entries`)).toBe(true));
     const posted = fake.calls.find((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/${CS}/entries`)!;
@@ -1918,7 +1930,7 @@ describe("the @ menu", () => {
       editor.view.dispatch(tr);
     });
     read.resolve({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: TITLE, url: "/another-article" }, fields: {} } });
-    await waitFor(() => expect(announcer()).toBe("The link was not inserted because the text changed."));
+    await waitFor(() => expect(announcer()).toBe("Couldn't insert link because the text changed."));
     expect(editor.state.doc.textContent).toBe("Changed elsewhere.");
     expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"');
   });
@@ -1941,7 +1953,7 @@ describe("the @ menu", () => {
       editor.commands.deleteRange({ from: to - 3, to });
     });
     read.resolve({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: TITLE, url: "/another-article" }, fields: {} } });
-    await waitFor(() => expect(announcer()).toBe("The link was not inserted because the text changed."));
+    await waitFor(() => expect(announcer()).toBe("Couldn't insert link because the text changed."));
     expect(editor.state.doc.lastChild!.textContent).toBe("See ");
     expect(JSON.stringify(editor.getJSON())).not.toContain('"type":"link"');
   });
@@ -1967,7 +1979,7 @@ describe("the @ menu", () => {
     // Past the search's debounce: nothing searches again by itself once the choice is gone.
     await act(() => new Promise((r) => setTimeout(r, 400)));
     read.resolve({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: TITLE, url: "/another-article" }, fields: {} } });
-    await waitFor(() => expect(announcer()).toBe("The link was not inserted because the text changed."));
+    await waitFor(() => expect(announcer()).toBe("Couldn't insert link because the text changed."));
     expect(screen.queryByTestId("slash-menu")).toBeNull();
     fireEvent.keyDown(dom, { key: "Enter" });
     expect(editor.state.doc.textContent).toContain("See @guide");

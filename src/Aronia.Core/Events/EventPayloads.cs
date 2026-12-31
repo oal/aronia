@@ -40,7 +40,7 @@ public sealed record DraftDiscardedPayload(string? Locale, IReadOnlyList<string>
 /// <c>draft.leaseTakenOver</c>: someone took the edit lease on a part (<c>Locale</c>, null for a type without variants; in
 /// the event's changeset, or the shared draft) from <c>From</c>, who had held it since <c>Since</c>. The event's actor is the new holder.
 /// </summary>
-public sealed record LeaseTakenOverPayload(string? Locale, Operations.ActorRef From, DateTimeOffset Since);
+public sealed record LeaseTakenOverPayload(string? Locale, string? Field, Operations.ActorRef From, DateTimeOffset Since);
 
 /// <summary><c>entry.variantCreated</c>: a variant was added, empty or copied from another locale.</summary>
 public sealed record VariantCreatedPayload(string Locale, string? From);

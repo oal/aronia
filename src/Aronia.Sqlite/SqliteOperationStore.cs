@@ -353,8 +353,9 @@ internal sealed partial class SqliteOperationStore(SqliteSession session) : Sqli
             ("DELETE FROM throttle_hits WHERE at <= $1", dayAgo),
             // Recovery requests the job never got to (jobs off): a link mailed a day late is no use.
             ("DELETE FROM recovery_requests WHERE requested_at <= $1", dayAgo),
-            // Edit leases that lapsed (reads ignore them already).
+            // Edit leases and presence that lapsed (reads ignore them already).
             ("DELETE FROM draft_leases WHERE expires_at <= $1", now),
+            ("DELETE FROM presence WHERE expires_at <= $1", now),
         ])
         {
             pruned += await ExecuteAsync(sql, ct, Sql.Time(at)).ConfigureAwait(false);

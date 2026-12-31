@@ -54,13 +54,13 @@ describe("updating what is scheduled", () => {
         : undefined,
     );
     await press("update-confirm");
-    await waitFor(() => expect(screen.getByTestId("update-leased").textContent).toMatch(/Kari Hansen is editing .+ now\./));
+    await waitFor(() => expect(screen.getByTestId("update-leased").textContent).toMatch(/Kari Hansen is currently editing .+\./));
     expect(sent(fake, `/changesets/${CS}/update-scheduled`)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(at).getByRole("button", { name: "Back" }));
     expect(screen.queryByTestId("update-leased")).toBeNull();
     await press("update-confirm");
-    fireEvent.click(within(at).getByRole("button", { name: "Take it in anyway" }));
+    fireEvent.click(within(at).getByRole("button", { name: "Update anyway" }));
     await waitFor(() => expect(sent(fake, `/changesets/${CS}/update-scheduled`)).toHaveLength(1));
   });
 
@@ -72,7 +72,7 @@ describe("updating what is scheduled", () => {
       (call) => (pathOf(call) === `/changesets/${OTHER}` ? { status: 200, body: { ...earlier, kind: "named", owner: ola, version: 1, contentHash: "h", entries: [], authors: [], warnings: [], review: null } } : undefined),
     );
     const clash = await screen.findByTestId("update-clash");
-    await waitFor(() => expect(clash.textContent).toContain("Opening week goes live first and changes the same: Summary. Update that one first."));
+    await waitFor(() => expect(clash.textContent).toContain("Opening week publishes first and also modifies Summary. Update that request first."));
     expect(at.textContent).not.toContain("drafts.resolveConflicts");
     expect(at.textContent).not.toContain(HERE);
     fireEvent.click(within(clash).getByRole("link", { name: "Opening week" }));
@@ -84,14 +84,14 @@ describe("updating what is scheduled", () => {
       fake.changeset.state = "published";
       return problem(409, "conflict", "changesetNotOpen", "The changeset is published.", "", { changeset: CS });
     });
-    expect((await screen.findByTestId("update-over")).textContent).toBe("It is already live. Publish the newer changes instead.");
+    expect((await screen.findByTestId("update-over")).textContent).toBe("Already live. Publish your newer changes instead.");
     expect(within(at).getAllByRole("button").map((b) => b.textContent)).toEqual(["Close"]);
   });
 
   it("doesn't promise a time where somebody has to approve it first", async () => {
     const { at } = await dialog(() => takes({ approvalRequired: true }));
     await screen.findByTestId("update-approval");
-    expect(at.textContent).toContain("someone has to approve it again");
+    expect(at.textContent).toContain("Requires re-approval and rescheduling");
     expect(at.textContent).not.toContain("as before");
   });
 });
@@ -110,8 +110,8 @@ describe("a takedown that failed", () => {
     const fake = host({ status: "published", locales: ["en", "nb"], first: inNorwegian({ publishUntilLocale: PASSED, publishUntilFailed: failure }) });
     renderAt(edit, fake);
     const note = await screen.findByTestId("end-failed");
-    expect(note.textContent).toContain("Spring sale in Norwegian Bokmål was to be taken off the site");
-    expect(note.textContent).toContain("Try to unpublish it yourself, or pick another time.");
+    expect(note.textContent).toContain("Spring sale (Norwegian Bokmål) was scheduled to unpublish");
+    expect(note.textContent).toContain("Try unpublishing manually or choosing another time");
     for (const raw of ["Object reference", "Internal"]) expect(note.textContent).not.toContain(raw);
     fireEvent.click(within(note).getByTestId("end-failed-cancel"));
     await press("end-confirm");
@@ -132,7 +132,7 @@ describe("a takedown that failed", () => {
     fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
     const link = await screen.findByTestId("today-takedown");
     await waitFor(() => expect(link.getAttribute("href")).toBe(`/admin/entries/${ids.oldExhibition}?locale=nb`));
-    expect(link.textContent).toContain("Winter exhibition in Norwegian Bokmål");
+    expect(link.textContent).toContain("Winter exhibition (Norwegian Bokmål)");
     expect(link.textContent).toContain(formatHere(PASSED, "en"));
     expect(link.textContent).not.toMatch(/why|Object reference/);
   });
@@ -149,8 +149,8 @@ describe("a refusal, by what the person did", () => {
     await press("editor-publish");
     const refused = await screen.findByTestId("end-refused");
     await waitFor(() => expect(refused.textContent).toContain("Seeds for spring"));
-    expect(refused.textContent).toContain("It can't be published without an end time");
-    expect(refused.textContent).toContain("Tick that it is taken off the site at a set time");
+    expect(refused.textContent).toContain("End time required");
+    expect(refused.textContent).toContain("Set an end time that isn't later than the dependency's.");
     expect(refused.textContent).not.toContain("can't be taken off");
   });
 
@@ -159,7 +159,7 @@ describe("a refusal, by what the person did", () => {
     await details(fake);
     await press("end-cancel");
     const refused = await screen.findByTestId("end-refused");
-    await waitFor(() => expect(refused.textContent).toContain("It can't stay longer than Seeds for spring"));
+    await waitFor(() => expect(refused.textContent).toContain("Can't stay live longer than Seeds for spring"));
     expect(refused.textContent).toContain("Keep the end time");
     expect(screen.getByTestId<HTMLButtonElement>("end-confirm").disabled).toBe(true);
   });
@@ -178,7 +178,7 @@ describe("a refusal, by what the person did", () => {
 
   it("names nothing the person can't read, and links nowhere", async () => {
     const refused = await refusedBy(problem(404, "notFound", "entry", "There is no entry.", ""));
-    await waitFor(() => expect(refused.textContent).toContain("Pages under Spring sale stay on the site: content you don't have access to."));
+    await waitFor(() => expect(refused.textContent).toContain("Child pages of Spring sale stay live longer: content you don't have access to."));
     expect(within(refused).queryByRole("link")).toBeNull();
   });
 });
@@ -188,16 +188,16 @@ describe("an end time that needs approval", () => {
   const inRequest = (call: Call): Answer | undefined =>
     pathOf(call) === `/entries/${HERE}` && urlOf(call).searchParams.get("changeset") === CS ? { status: 200, body: { id: HERE, type: "article", locale: "en", sys: { site: "main", status: "published", title: "Spring sale", revision: 3, locales: ["en"], leases: [], publishUntilEntry: LATE, publishUntilChanged: true }, fields: {} } } : undefined;
 
-  it.each([["in_review", "is waiting for approval", "is approved and published"], ["approved", "is approved, and doesn't count yet", "It is approved."]])("is on the page while it is %s, with its time and the request", async (state, over, inDetails) => {
+  it.each([["in_review", "is waiting for approval", "is approved and published"], ["approved", "is approved (not active yet)", "is published (approved)"]])("is on the page while it is %s, with its time and the request", async (state, over, inDetails) => {
     const fake = host({ status: "published", drafts: [], changes: publishUntilIn(state), made: { title: "End time for Spring sale", state }, first: inRequest });
     await details(fake);
     const when = formatHere(LATE, "en");
     const waits = await screen.findByTestId("end-waits");
-    expect(waits.textContent).toContain(`Taken off ${when}, once End time for Spring sale`);
+    expect(waits.textContent).toContain(`Unpublishes ${when} once End time for Spring sale`);
     expect(waits.textContent).toContain(inDetails);
     expect(within(waits).getByRole("link").getAttribute("href")).toContain(CS);
     const note = screen.getByTestId("sent-note");
-    expect(note.textContent).toContain(`Taking Spring sale off the site ${when} ${over}`);
+    expect(note.textContent).toContain(`Unpublishing Spring sale at ${when} ${over}`);
     expect(note.textContent).not.toContain("Changes to");
     expect(await axeViolations()).toEqual([]);
   });
@@ -239,10 +239,10 @@ describe("an end time that needs approval", () => {
     await details(fake);
     await press("end-cancel");
     await press("end-confirm");
-    await waitFor(() => expect(screen.getByTestId("end-refused").textContent).toContain("It can't stay longer than Seeds for spring"));
+    await waitFor(() => expect(screen.getByTestId("end-refused").textContent).toContain("Can't stay live longer than Seeds for spring"));
     await waitFor(() => expect(abandoned).toBe(1));
-    expect(screen.queryByText(/nobody is asked to approve it yet/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Keep the end time" }));
+    expect(screen.queryByText(/approval hasn't been requested yet/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Keep end time" }));
     await waitFor(() => expect(screen.queryByTestId("end-dialog")).toBeNull());
     expect(abandoned).toBe(1);
   });
@@ -274,7 +274,7 @@ describe("an end time that needs approval", () => {
     await waitFor(() => expect(read).toBeGreaterThan(0));
     const before = read;
     fireEvent.click(await waitFor(() => {
-      const keep = screen.getByRole<HTMLButtonElement>("button", { name: "Keep the end time" });
+      const keep = screen.getByRole<HTMLButtonElement>("button", { name: "Keep end time" });
       expect(keep.disabled).toBe(false);
       return keep;
     }));
@@ -300,7 +300,7 @@ describe("the publish dialog", () => {
     day("schedule", "2031-06-01");
     const said = (await screen.findByTestId("publish-ends-first")).textContent;
     expect(said).toContain(formatHere(EARLY, "en"));
-    expect(said).toContain("It has no end time then.");
+    expect(said).toContain("with no end time.");
   });
 
   it("says the end time with what was published", async () => {
@@ -309,7 +309,7 @@ describe("the publish dialog", () => {
     day("end", "2031-05-01");
     await waitFor(() => expect(screen.getByTestId("publish-until").textContent).toBe(formatHere(iso("2031-05-01"), "en")));
     await press("publish-confirm");
-    expect((await screen.findByTestId("toast")).textContent).toContain(`Spring sale is taken off the site ${formatHere(iso("2031-05-01"), "en")}.`);
+    expect((await screen.findByTestId("toast")).textContent).toContain(`Spring sale will unpublish ${formatHere(iso("2031-05-01"), "en")}.`);
   });
 });
 
