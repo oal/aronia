@@ -317,10 +317,11 @@ try {
     await expectText("main", "No live connections.");
     ok("People's connected apps listed Claude's connection and revoked it");
 
-    // 8. Passkeys: add one (a second authenticator, as on a phone) within a fresh step-up, then remove it.
+    // 8. Passkeys: add one (a second authenticator, as on a phone) within a fresh step-up, then remove it once that is too old.
     await page.goto(`${host}/auth/step-up?return=${encodeURIComponent("/admin/settings/passkeys")}`);
     await page.getByRole("button", { name: "Confirm with your passkey" }).click();
     await page.waitForURL(/\/admin\/settings\/passkeys/, { timeout: 15_000 });
+    const steppedUpAt = Date.now();
     await page.locator(".passkey").first().waitFor({ timeout: 15_000 });
     if ((await page.locator(".passkey").count()) !== 1) fail("the passkeys page doesn't list Ola's passkey");
     // Ola's first passkey is kept aside (its private key), for signing in again at the end.
@@ -333,11 +334,23 @@ try {
     await expectText("main", "Added Phone.");
     await page.waitForFunction(() => document.querySelectorAll(".passkey").length === 2, null, { timeout: 15_000 });
     await page.screenshot({ path: join(shots, "passkeys.png"), fullPage: true });
+    // Removed after the step-up window: Ola confirms with her first passkey, comes back to the same question, and only her press removes it.
+    await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: second });
+    second = await authenticator();
+    for (const credential of olaPasskeys) await cdp.send("WebAuthn.addCredential", { authenticatorId: second, credential });
+    await sleep(Math.max(0, steppedUpAt + (stepUpSeconds + 1) * 1000 - Date.now()));
     await page.getByRole("button", { name: "Remove Phone" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).catch(() => fail("removing a passkey didn't ask for a step-up after the window"));
+    await page.getByRole("button", { name: "Confirm with your passkey" }).click();
+    await page.getByTestId("passkeys-resumed").waitFor({ timeout: 15_000 }).catch(() => fail("back from the step-up page, the passkey's question didn't open again"));
+    if ((await page.locator(".passkey").count()) !== 2) fail("coming back from the step-up page removed the passkey without a press");
+    await page.screenshot({ path: join(shots, "passkey-resumed.png") });
     await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
     await expectText("main", "Removed.");
     await page.waitForFunction(() => document.querySelectorAll(".passkey").length === 1, null, { timeout: 15_000 });
-    ok("the passkeys page added a passkey and removed it");
+    olaPasskeys = (await cdp.send("WebAuthn.getCredentials", { authenticatorId: second })).credentials;
+    ok("the passkeys page added a passkey, and removed it after confirming it's her");
   } else {
     // The front page as the story leaves it, without the review it is about: Claude's changeset abandoned, its heading published.
     const home = (await api("GET", `changesets/${changeset}`, devToken)).json.entries[0].id;

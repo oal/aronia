@@ -1,10 +1,15 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { accessOf, fakeHost, renderAt, sizeWindow, type Json } from "./harness.js";
+import { INTENT_LIFETIME_MS, keepIntent } from "../src/model/intents.js";
+import { planHash, schemaHost } from "../testing/fixtures.js";
+import { accessOf, axeViolations, fakeHost, problem, renderAt, sizeWindow, type Json } from "./harness.js";
 
 // The panel stands open beside the page.
 beforeEach(() => sizeWindow());
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+});
 
 describe("the passkeys page", () => {
   function host(signIn: { passkeys: number; password: boolean; providers: string[] }) {
@@ -240,5 +245,127 @@ describe("roles that don't count in this session", () => {
     const notice = await screen.findByTestId("roles-not-counting");
     expect(notice.textContent).toContain("old doesn't give those roles here any more");
     expect(within(notice).queryByRole("button")).toBeNull();
+  });
+});
+
+/** Where the page went to confirm it's them, and the address it comes back to: `path` with a nonce and nothing else. */
+async function sentToStepUp(host: ReturnType<typeof fakeHost>, path: string): Promise<string> {
+  await waitFor(() => expect(host.navigated.length).toBe(1));
+  const target = new URL(host.navigated[0]!, "https://cms.example.com");
+  expect(target.pathname).toBe("/auth/step-up");
+  const back = target.searchParams.get("return") ?? "";
+  expect(back.replace(/[0-9a-f]{32}$/, "")).toBe(`${path}?resume=`);
+  cleanup();
+  return back;
+}
+
+const stepUpRequired = (path: string) => problem(403, "refused", "stepUpRequired", "This needs a fresh sign-in.", "Confirm it's you.", { stepUp: `/auth/step-up?return=${encodeURIComponent(path)}` });
+
+describe("back from confirming it's you", () => {
+  const PASSKEYS = "/admin/settings/passkeys";
+  function passkeys(count: number, needsStepUp: boolean) {
+    const items: Json[] = ["Laptop", "Phone"].slice(0, count).map((name, i) => ({ id: `k${i}`, name, createdAt: "2026-11-01T10:00:00Z", lastUsedAt: null, backedUp: true, transports: [] }));
+    const signIn = { passkeys: count, password: false, providers: [] };
+    return fakeHost((call) => {
+      if (call.path === "/api/authoring/v1/passkeys") return { status: 200, body: { items, signIn } };
+      if (call.method === "POST" && call.path.startsWith("/api/authoring/v1/passkeys/")) return needsStepUp ? stepUpRequired(PASSKEYS) : { status: 200, body: { items: [], signIn } };
+      return undefined;
+    });
+  }
+  const removals = (host: ReturnType<typeof fakeHost>) => host.calls.filter((c) => c.path.endsWith("/delete"));
+
+  it("asks again about the passkey that was being removed, and removes it on a press", async () => {
+    const plain = passkeys(2, true);
+    renderAt(PASSKEYS, plain);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Phone" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+    const back = await sentToStepUp(plain, PASSKEYS);
+
+    const stepped = passkeys(2, false);
+    const { router } = renderAt(back, stepped);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Phone");
+    expect(within(dialog).getByTestId("passkeys-resumed").textContent).toContain("Nothing has been done yet");
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(router.state.location.search).toEqual({});
+    expect(sessionStorage.getItem("aronia:passkeys-intent")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+    expect(removals(stepped)).toEqual([]);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(removals(stepped).map((c) => c.path)).toEqual(["/api/authoring/v1/passkeys/k1/delete"]));
+  });
+
+  it("asks again about the last way to sign in, with the focus on keeping it", async () => {
+    const plain = passkeys(1, true);
+    renderAt(PASSKEYS, plain);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove Laptop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove it anyway" }));
+    const back = await sentToStepUp(plain, PASSKEYS);
+
+    const stepped = passkeys(1, false);
+    renderAt(back, stepped);
+    expect(await screen.findByText("This is your last way to sign in")).toBeTruthy();
+    expect(screen.getByTestId("passkeys-resumed")).toBeTruthy();
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Keep it"));
+    expect(removals(stepped)).toEqual([]);
+  });
+
+  it("opens nothing for an address with a nonce this tab didn't keep", async () => {
+    renderAt(`${PASSKEYS}?resume=${"0".repeat(32)}`, passkeys(2, false));
+    await screen.findByRole("button", { name: "Remove Phone" });
+    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  /** The plan's page, whose approval counts from when it is given. */
+  function planned(needsStepUp: boolean) {
+    let approved = false;
+    return fakeHost((call) => {
+      if (call.path === "/api/authoring/v1/schema/plan/approve") {
+        if (needsStepUp) return stepUpRequired(PLAN);
+        approved = true;
+      }
+      return schemaHost({ approved })(call);
+    });
+  }
+  const PLAN = `/admin/schema/plans/${planHash}`;
+  const approvals = (host: ReturnType<typeof fakeHost>) => host.calls.filter((c) => c.path.endsWith("/schema/plan/approve"));
+
+  it("approves the plan that was being approved, once, and then has no more to approve", async () => {
+    const plain = planned(true);
+    renderAt(PLAN, plain);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve this plan" }));
+    const back = await sentToStepUp(plain, PLAN);
+
+    const stepped = planned(false);
+    renderAt(back, stepped);
+    await screen.findByText("This plan is approved. The changes happen when it is applied.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Approve this plan" })).toBeNull());
+    expect(approvals(stepped).map((c) => c.body)).toEqual([{ planHash }]);
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says that nothing was done when it was too long ago, or somebody else's (nb)", async () => {
+    for (const [owner, at] of [["ola@example.com", Date.now() - INTENT_LIFETIME_MS - 1000], ["kari@example.com", Date.now()]] as const) {
+      const { nonce } = keepIntent("plan", owner, { hash: planHash }, at);
+      const host = planned(false);
+      renderAt(`${PLAN}?resume=${nonce}`, host, { browserLanguages: ["nb-NO"] });
+      expect((await screen.findByTestId("toast")).textContent).toContain("Ingenting ble gjort. Start på nytt.");
+      expect(approvals(host)).toEqual([]);
+      cleanup();
+    }
+  });
+
+  it("doesn't approve another plan than the one that was asked about", async () => {
+    const plain = planned(true);
+    renderAt(PLAN, plain);
+    fireEvent.click(await screen.findByRole("button", { name: "Approve this plan" }));
+    const back = await sentToStepUp(plain, PLAN);
+    const stepped = planned(false);
+    renderAt(back.replace(planHash, "another"), stepped);
+    await waitFor(() => expect(stepped.calls.some((c) => c.path.endsWith("/schema/plan"))).toBe(true));
+    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect(approvals(stepped)).toEqual([]);
   });
 });

@@ -23,6 +23,28 @@ export function assetTypes(model: FormModel): TypeDef[] {
   return [...model.types.values()].filter((type) => type.assetKind !== null);
 }
 
+/** What asset types take: pictures, video, audio, or any file (a type of kind `file`). */
+export const ASSET_KINDS = ["image", "video", "audio", "file"] as const;
+export type AssetKind = (typeof ASSET_KINDS)[number];
+
+/** The kinds `types` (type keys) take, each once, in ASSET_KINDS' order. */
+export function kindsTaken(model: FormModel, types: readonly string[]): AssetKind[] {
+  const kinds = new Set(types.map((key) => model.types.get(key)?.assetKind));
+  return ASSET_KINDS.filter((kind) => kinds.has(kind));
+}
+
+/** The media filters that can find something among `types`: every one where a type takes any file. */
+export function mediaKindsOf(model: FormModel, types: readonly string[]): readonly MediaKind[] {
+  const kinds = kindsTaken(model, types);
+  return kinds.includes("file") ? MEDIA_KINDS : MEDIA_KINDS.filter((kind) => (kinds as readonly string[]).includes(kind));
+}
+
+/** A file input's `accept` for `types`; nothing where any file goes. */
+export function acceptOf(model: FormModel, types: readonly string[]): { accept?: string } {
+  const kinds = kindsTaken(model, types);
+  return kinds.length === 0 || kinds.includes("file") ? {} : { accept: kinds.map((kind) => `${kind}/*`).join(",") };
+}
+
 /**
  * The asset type a new file goes into, among `candidates` (type keys): the one whose kind matches the file's media
  * type, else a `file` type, else the first. Undefined when there is none.

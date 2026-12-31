@@ -93,7 +93,7 @@ export function JobsPage({ resume }: { resume: string | null }) {
   useResume(resume, true, (nonce, user) => {
     void navigate({ to: "/system/jobs", search: {}, replace: true });
     const intent = takeRunIntent(user, nonce);
-    if (intent === null) return;
+    if (intent === null) return false;
     setResumed(intent);
     const parsed = parseInput(intent.input);
     api
@@ -103,6 +103,7 @@ export function JobsPage({ resume }: { resume: string | null }) {
         await client.invalidateQueries({ queryKey: ["jobs"] });
       })
       .catch((err: unknown) => setProblem(err));
+    return true;
   });
   if (access.data !== undefined && !access.data.permissions.includes("jobs.run")) return <NoTabAccess page="jobs" />;
   return (

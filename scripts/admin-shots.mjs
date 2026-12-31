@@ -4372,6 +4372,52 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await d.context.close();
   ok("deleting a section with two unpublished pages under it warned with the count, and the deleted list says 2 pages under it");
 
+  // 7b. A picture in use: the dialog says where before it is deleted, Media is where the page goes after, and the article says that it is gone.
+  const crates = (await asDev("GET", "entries?type=image&limit=50")).items.find((i) => i.title === "Crates from the harvest")?.id ?? fail("no picture of the crates");
+  const harvest = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", target: "shared", fields: { slug: "harvest-in-numbers", heading: "The harvest in numbers", publishedOn: "2026-11-02", hero: { id: crates } } })).entry.id;
+  await asDev("POST", `entries/${harvest}/publish`, { locales: ["en"] });
+  const askToDelete = async (page, more, item) => {
+    await page.goto(`${host}/admin/entries/${crates}`);
+    await page.getByRole("button", { name: more }).first().click({ timeout: 15_000 });
+    await page.getByRole("menuitem", { name: item }).click();
+    await page.getByTestId("uses").getByRole("link", { name: "The harvest in numbers" }).waitFor({ timeout: 15_000 }).catch(() => fail("the delete dialog doesn't link the article that uses the picture"));
+  };
+  const narrow = await open({ lang: "nb", theme: "dark", device: "phone", viewport: { width: 320, height: 700 } });
+  await askToDelete(narrow.page, "Flere handlinger", "Slett");
+  if (!(await narrow.page.getByTestId("uses").textContent()).includes("Brukt på 1 side")) fail(`the dialog doesn't say it is used on one page: ${await narrow.page.getByTestId("uses").textContent()}`);
+  if (await narrow.page.getByTestId("entry-action-dialog").evaluate((el) => el.scrollWidth > el.clientWidth)) fail("the delete dialog scrolls sideways at 320 px");
+  await check(narrow.page, narrow.errors, "delete a picture in use (nb, dark, 320 px)");
+  await shoot(narrow.page, "delete-in-use-nb-dark-320");
+  await narrow.page.goto(`${host}/admin/settings`);
+  await narrow.context.close();
+  // A request that gives the article another picture first: nothing in it needs this one, and the dialog says so.
+  const swapped = (await asOla("POST", "changesets", { title: "Another harvest picture" })).id;
+  const blossom = (await asDev("GET", "entries?type=image&limit=50")).items.find((i) => i.title === "Apple blossom along the fence")?.id ?? fail("no picture of the blossom");
+  await asOla("PATCH", `entries/${harvest}`, { locale: "en", changeset: swapped, set: { hero: { id: blossom } } });
+  const inRequest = await open({ working: swapped });
+  await inRequest.page.goto(`${host}/admin/entries/${crates}?changeset=${swapped}`);
+  await inRequest.page.getByRole("button", { name: "More actions" }).first().click({ timeout: 15_000 });
+  await inRequest.page.getByRole("menuitem", { name: "Delete" }).click();
+  await inRequest.page.getByTestId("uses-none").filter({ hasText: "in this request" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't know that the request took the picture away: ${await inRequest.page.getByTestId("entry-action-dialog").textContent().catch(() => "")}`));
+  await inRequest.page.goto(`${host}/admin/settings`);
+  await inRequest.context.close();
+  await asOla("POST", `changesets/${swapped}/abandon`, {});
+  const gone = await open();
+  await askToDelete(gone.page, "More actions", "Delete");
+  await check(gone.page, gone.errors, "delete a picture in use (en, light, desktop)");
+  await shoot(gone.page, "delete-in-use-en-light-desktop");
+  await gone.page.getByTestId("entry-action-confirm").and(gone.page.locator(":not([disabled])")).click({ timeout: 10_000 });
+  await gone.page.waitForURL(/\/admin\/assets/, { timeout: 15_000 }).catch(() => fail(`deleting a picture went to ${gone.page.url()}, not to Media`));
+  await gone.page.goto(`${host}/admin/entries/${harvest}?locale=en`);
+  await formReady(gone.page);
+  await gone.page.getByTestId("asset-gone").filter({ hasText: "This picture was deleted" }).waitFor({ timeout: 15_000 }).catch(() => fail("the article doesn't say that its picture was deleted"));
+  await gone.page.getByTestId("asset-gone").scrollIntoViewIfNeeded();
+  await shoot(gone.page, "picture-deleted-en-light-desktop");
+  await gone.page.goto(`${host}/admin/settings`);
+  await gone.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
+  await gone.context.close();
+  ok("deleting a picture in use named the article first, went back to Media, and the article says that it was deleted");
+
   // 8. Phone width: the library (two columns, filters folded) and Find in the panel.
   const ph = await open({ device: "phone" });
   await library(ph.page);

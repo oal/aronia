@@ -5,10 +5,11 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
-import type { UploadResult } from "../api.js";
+import { isAroniaError } from "@aronia-cms/client";
+import { describeProblem, type ProblemView, type UploadResult } from "../api.js";
 import { useApp } from "../app.js";
-import { useI18n } from "../i18n/i18n.js";
-import { blobFieldOf, extensionOf, kindOf } from "../model/assets.js";
+import { useI18n, type I18n } from "../i18n/i18n.js";
+import { blobFieldOf, extensionOf, kindOf, kindsTaken } from "../model/assets.js";
 import type { UploadTarget } from "../model/create.js";
 import type { FormModel } from "../model/form.js";
 import { Icon, type IconName } from "./icons.js";
@@ -75,6 +76,19 @@ export function AssetThumb({ file, alt, width = 384, className }: { file: ThumbF
       )}
     </span>
   );
+}
+
+/** The kinds of files `types` take, in words, to stand in a sentence ("images and video"). */
+export function kindsText(model: FormModel, types: readonly string[], i18n: Pick<I18n, "t" | "list">): string {
+  return i18n.list(kindsTaken(model, types).map((kind) => i18n.t(`assets.kinds.${kind}`)));
+}
+
+/** Why an upload into one of `types` failed: a file of the wrong kind in the page's words, naming the kinds that fit. */
+export function describeUpload(error: unknown, model: FormModel, types: readonly string[], i18n: Pick<I18n, "t" | "list">): ProblemView {
+  const view = describeProblem(error, i18n);
+  if (!isAroniaError(error) || !error.fieldErrors.some((e) => e.code === "badUpload")) return view;
+  const kinds = kindsText(model, types, i18n);
+  return { ...view, ...(kinds ? { message: i18n.t("reason.badUpload.kinds", { kinds }) } : {}), hint: i18n.t("reason.badUpload.hint") };
 }
 
 export type CreatedEntry = AuthoringResult<"entries.create">;

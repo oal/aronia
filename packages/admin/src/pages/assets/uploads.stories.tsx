@@ -7,6 +7,7 @@ const items: UploadItem[] = [
   { key: "1", name: "courtyard-oak.jpg", size: 3_481_600, loaded: 3_481_600, state: "done", problem: null, entry: { id: assetIds.courtyard, type: "image", title: null } },
   { key: "2", name: "spring-programme-final-version-for-print.pdf", size: 1_204_224, loaded: 530_000, state: "uploading", problem: null, entry: null },
   { key: "3", name: "reading-room-panorama.tif", size: 96_468_992, loaded: 0, state: "refused", problem: { message: "The file is larger than the 50 MB this site takes.", hint: "Save it smaller, or as a JPEG." }, entry: null },
+  { key: "5", name: "opening-hours.pdf", size: 81_000, loaded: 81_000, state: "refused", problem: { message: "This kind of file can't be used here. These can: images and video.", hint: "Choose another file." }, entry: null },
   { key: "4", name: "childrens-corner.png", size: 812_000, loaded: 0, state: "waiting", problem: null, entry: null },
 ];
 

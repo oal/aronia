@@ -1,4 +1,4 @@
-// What a person was doing when the core asked them to step up (an approval, a destructive run, a form in People), kept in this
+// What a person was doing when the core asked them to step up (an approval, a destructive run, a form in People or for a passkey), kept in this
 // tab's sessionStorage until they come back (../stepUp.ts has the round trip). It is that person's own: it names them, whoever
 // else signs in on the tab gets nothing, and signing out forgets it all. Never keep a secret or a confirm token here.
 
@@ -7,6 +7,8 @@ const KEYS = {
   approve: "aronia:approve-intent",
   run: "aronia:job-intent",
   people: "aronia:people-intent",
+  passkeys: "aronia:passkeys-intent",
+  plan: "aronia:plan-intent",
 } as const;
 
 export type IntentKind = keyof typeof KEYS;

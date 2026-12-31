@@ -1,9 +1,11 @@
 // The Content section's entry actions (docs/spec/13-admin.md#content): unpublish, delete, restore and duplicate, each
 // in the tab's layer (the shared draft, or recorded in the working changeset). A dry run first says what the call would
 // do (its changes, side effects and warnings, as the core reports them); the real call carries the confirm token when
-// the dry run gave one. Nothing here decides whether the action is allowed: the core's refusal shows as it comes.
+// the dry run gave one. Before an unpublish or a delete it says where the entry is used (UsedBy.tsx). Nothing here decides whether the action is allowed: the core's refusal shows as it comes.
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringCallOptions, AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -14,6 +16,7 @@ import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { RecentUse } from "../statistics/WorthALook.js";
 import type { PlainKey } from "../../i18n/types.js";
+import { UsedBy, useUses } from "./UsedBy.js";
 
 export type EntryAction = "unpublish" | "delete" | "restore" | "duplicate";
 
@@ -53,6 +56,8 @@ function effectsOf(result: Result): string[] {
   return (result.sideEffects ?? []).map((e) => e.path);
 }
 
+const isReferenced = (error: unknown) => isAroniaError(error) && error.reason === "referenced";
+
 export function EntryActionDialog({
   action,
   entry,
@@ -82,6 +87,12 @@ export function EntryActionDialog({
   const [dry, setDry] = useState<{ result: Result; token: string | null; into: NewLayer } | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const client = useQueryClient();
+  // The one that takes the entry off the site, when it is one.
+  const takes = action === "unpublish" || action === "delete" ? action : null;
+  // Where the act goes, once that is known: the uses are read there. A request that was sent takes only what changes it already.
+  const [into, setInto] = useState<{ changeset: string | null } | null>(null);
+  const uses = useUses(entry, into?.changeset ?? null, takes !== null && into !== null);
   const layerOf = async (act: EntryAction): Promise<NewLayer> => (act === "duplicate" ? newLayer(changeset, entry) : { changeset: await layerFor(changeset, entry), joins: null });
   const run = (act: EntryAction, { changeset: into }: NewLayer, options: AuthoringCallOptions): Promise<Result> => {
     const input = { entry, ...(into ? { changeset: into } : { target: "shared" }) };
@@ -101,10 +112,14 @@ export function EntryActionDialog({
     if (action === null) return;
     let live = true;
     setDry(null);
+    setInto(null);
     setError(null);
     setBusy(false);
     layerOf(action)
-      .then((into) => tryOut(action, into))
+      .then((to) => {
+        if (live) setInto(to);
+        return tryOut(action, to);
+      })
       .then((tried) => {
         if (live) setDry(tried);
       })
@@ -124,19 +139,27 @@ export function EntryActionDialog({
       .then(async (into) => {
         // The changeset was sent since the dialog said where this goes: it says so again first.
         if (into.changeset !== dry.into.changeset || (into.joins === null) !== (dry.into.joins === null)) {
+          setInto(into);
           setDry(await tryOut(action, into));
           setBusy(false);
           return;
         }
         const result = await run(action, into, confirmed(dry.token));
+        // What the fields that point at it have read of it, its file and its name, says it is still there.
+        for (const queryKey of [["asset-file", entry], ["entry-title", entry], ["entry-gone", entry]]) void client.invalidateQueries({ queryKey });
         onClose();
         onDone(action, result, into.changeset);
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
+        // What must have it may have come since the dialog opened.
+        if (takes !== null && isReferenced(err)) await uses.refetch();
         setError(err);
         setBusy(false);
       });
   };
+  // Published content must have it: said with the uses, in the page's words, once they are read.
+  const referenced = takes !== null && isReferenced(error);
+  const explained = referenced && !uses.isError && uses.data !== undefined && (uses.data.complete || uses.data.users.some((u) => u.required));
   const effects = dry ? effectsOf(dry.result) : [];
   const warnings = dry?.result.warnings ?? [];
   // A delete that hides pages under it (never published, or taken down) says so in the UI language, with the count.
@@ -163,7 +186,8 @@ export function EntryActionDialog({
                 ) : (
                   <p className="muted">{(dry ? dry.into.changeset : changeset) ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
                 )}
-                {action === "unpublish" || action === "delete" ? <RecentUse entry={entry} /> : null}
+                {takes ? <UsedBy uses={uses} act={takes} request={(into ? into.changeset : changeset) !== null} changeset={into ? into.changeset : changeset} refused={referenced} failed={error !== null} onLeave={onClose} /> : null}
+                {takes ? <RecentUse entry={entry} /> : null}
                 {dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {effects.length > 0 ? (
                   <p data-testid="entry-action-effects">{t("content.action.effects", { count: effects.length })}</p>
@@ -180,11 +204,11 @@ export function EntryActionDialog({
                     ))}
                   </ul>
                 ) : null}
-                {error ? <ProblemNotice error={error} /> : null}
+                {error && !explained ? <ProblemNotice error={error} /> : null}
               </div>
               <div className="dialog-actions">
                 <Button onPress={onClose}>{t("common.cancel")}</Button>
-                <Button variant={action === "delete" || action === "unpublish" ? "danger" : "primary"} isDisabled={busy || dry === null} onPress={confirm} data-testid="entry-action-confirm">
+                <Button variant={action === "delete" || action === "unpublish" ? "danger" : "primary"} isDisabled={busy || dry === null || uses.isFetching} onPress={confirm} data-testid="entry-action-confirm">
                   {t(CONFIRMS[action])}
                 </Button>
               </div>
