@@ -138,6 +138,10 @@ describe("the demonstration's scenes", () => {
         await ask(host, "POST", `/changesets/${id}/entries`, { entry, move: true });
       }
       expect(((await ask(host, "GET", `/changesets/${id}`))["entries"] as Body[]).map((e) => e["id"]).sort()).toEqual([...entries].sort());
+      // Who could approve it, before it is asked and in the changeset.
+      const who = (await ask(host, "POST", "/entries/approvers", { entries }))["approvers"];
+      expect(who).toMatchObject({ names: expect.arrayContaining(["Nora Berg"]) });
+      expect(((await ask(host, "GET", `/changesets/${id}`))["review"] as Body)["approvers"]).toEqual(who);
       return id;
     };
     const asked = await make([first!]);
@@ -368,7 +372,7 @@ describe("the demonstration's unsupported features", () => {
 });
 
 describe("the assistant world", () => {
-  it("has the assistant on, grants its use, and answers a turn with a changeset", async () => {
+  it("has the assistant on, grants its use, and answers a turn with a request", async () => {
     const host = assistantWorld();
     const state = await ask(host, "GET", "/assistant");
     expect(state["on"]).toBe(true);

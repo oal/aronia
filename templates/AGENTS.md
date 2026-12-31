@@ -12,7 +12,8 @@
 - The blog starter (`--starter blog`, with any front end) is the template's `starters/blog/`, laid over the rest by a second source in `template.json`:
   it holds only files that differ, and a base file it replaces must be in the base source's `(blog)` excludes. Shared files differ by `//#if (blog)`.
   The same site is written three times (`AroniaStarter.Cms`, `web`, `web-astro`): a change to what it shows is a change to all three. `web-shared/` (the
-  generated types) goes to both JavaScript front ends, and the stylesheet and font they use are the Razor host's (`wwwroot/`), copied to `web/src/styles/`.
+  generated types and the numbered-paging rules, `paging.ts`) goes to both JavaScript front ends, and `AroniaStarter.Cms/Paging.cs` holds the same paging rules for
+  Razor. The stylesheet and font they use are the Razor host's (`wwwroot/`), copied to `web/src/styles/`.
   Its model is `AroniaStarter.Model` with a manifest, GraphQL schema and skill of its own. After a change there, `ARONIA_E2E_UPDATE=1
   ARONIA_E2E_TPL_ONLY=blog scripts/e2e-template.sh` writes them back; without `ARONIA_E2E_UPDATE` it is the proof, and
   `ARONIA_E2E_TPL_ONLY=blog-razor` (`-tanstack`, `-astro`, `-none`) runs one front end, and `ARONIA_E2E_TPL_HOLD=<file>` keeps

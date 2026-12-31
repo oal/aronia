@@ -23,7 +23,13 @@ export const MARGIN_MS = 2 * 60_000;
 export interface Named {
   id: string;
   title: string | null;
+  type: string;
+  /** On a site the person doesn't read. */
+  unreadable?: boolean;
 }
+
+/** What of a changeset's entry names it. */
+export const named = ({ id, title, type, unreadable }: Named): Named => ({ id, title, type, ...(unreadable ? { unreadable } : {}) });
 
 /** Why it can't start, as far as that can be known. */
 export type Blocked =
@@ -103,7 +109,7 @@ export async function referring(api: AuthoringClient, changeset: string, entry: 
 
 /** The parent, in the changeset, of each page it creates or moves. */
 export async function parentsIn(api: AuthoringClient, changeset: string, entries: readonly Held[]): Promise<Map<string, string | null>> {
-  const placed = entries.filter((e) => e.created || e.changes.some((c) => c.kind === "move"));
+  const placed = entries.filter((e) => !e.unreadable && (e.created || e.changes.some((c) => c.kind === "move")));
   const parents = await fewAtATime(placed, async (e) => (await api.call("entries.get", { entry: e.id, changeset })).sys.parent ?? null);
   return new Map(placed.map((e, i) => [e.id, parents[i]!]));
 }
@@ -322,7 +328,7 @@ export class TakeOut {
   /** The changeset's other entries whose drafts in it refer to the entry. */
   async #usedBy(view: View): Promise<Named[]> {
     const found = await referring(this.#api, this.#changeset, this.#entry);
-    return view.entries.filter((e) => e.id !== this.#entry && found.has(e.id)).map(({ id, title }) => ({ id, title }));
+    return view.entries.filter((e) => e.id !== this.#entry && found.has(e.id)).map(named);
   }
 
   /** What the changeset created that the entry refers to or is under. */
@@ -331,13 +337,13 @@ export class TakeOut {
     if (created.length === 0) return [];
     const parent = (await this.#api.call("entries.get", { entry: this.#entry, changeset: this.#changeset })).sys.parent;
     const needed = await fewAtATime(created, async (e) => e.id === parent || (await referring(this.#api, this.#changeset, e.id)).has(this.#entry));
-    return created.filter((_, i) => needed[i]).map(({ id, title }) => ({ id, title }));
+    return created.filter((_, i) => needed[i]).map(named);
   }
 
   /** The pages the changeset creates or moves under the entry. */
   async #children(view: View): Promise<Named[]> {
     const parents = await parentsIn(this.#api, this.#changeset, view.entries.filter((e) => e.id !== this.#entry));
-    return view.entries.filter((e) => parents.get(e.id) === this.#entry).map(({ id, title }) => ({ id, title }));
+    return view.entries.filter((e) => parents.get(e.id) === this.#entry).map(named);
   }
 
   async #write<R>(operation: string, input: unknown, token: string | null, send: (options: AuthoringCallOptions) => Promise<R>): Promise<R> {

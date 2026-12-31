@@ -1,6 +1,7 @@
-@* A query's posts, newest first, a page at a time: ?after= holds the cursor of the page before. Cursors stay right while posts are
-   published; one that isn't valid is the site's 404 page. *@
+@* A query's posts, newest first, a page at a time: ?page= is the page number, absent for page 1. A value that isn't a positive
+   number without leading zeros, or a page past the end, is the site's 404 page. *@
 @inherits SiteComponent
+@inject NavigationManager Navigation
 
 @if (_page.Items.Count == 0)
 {
@@ -9,23 +10,43 @@
 else
 {
     <PostList Posts="_page.Items" Lead="IsLead" />
-    @if (_after is not null || _page.Next is not null)
+    @if (_pages > 1)
     {
-        <nav class="wrap row pager" aria-label="Pages">
-            @if (_after is not null)
+        <nav class="wrap pager" aria-label="Pages">
+            @if (_pageNumber > 1)
             {
-                <a href="@Request.HttpContext.Request.Path">Newest posts</a>
+                <a class="prev" rel="prev" href="@Href(_pageNumber - 1)">Previous</a>
             }
-            @if (_page.Next is not null)
+            <ol>
+                @foreach (var link in Paging.PageLinks(_pageNumber, _pages))
+                {
+                    <li>
+                        @if (link is null)
+                        {
+                            <text>…</text>
+                        }
+                        else if (link == _pageNumber)
+                        {
+                            <span aria-current="page">@link</span>
+                        }
+                        else
+                        {
+                            <a href="@Href(link.Value)">@link</a>
+                        }
+                    </li>
+                }
+            </ol>
+            @if (_pageNumber < _pages)
             {
-                <a class="next" href="?after=@Uri.EscapeDataString(_page.Next)">Older posts</a>
+                <a class="next" rel="next" href="@Href(_pageNumber + 1)">Next</a>
             }
         </nav>
     }
 }
 
 @code {
-    private string? _after;
+    private int _pageNumber;
+    private int _pages;
     private EntryPage<Post> _page = new([], null);
 
     /// <summary>Which posts: <c>Site.Query&lt;Post&gt;().Where(…)</c>.</summary>
@@ -37,15 +58,49 @@ else
     public bool Lead { get; set; }
 
     /// <summary>The canonical URL of the page of the list a request is for, for its template's PageHead: an older page is no copy of the first.</summary>
-    public static string? Canonical(SiteRequest request) => After(request) is { Length: > 0 } after ? $"?after={Uri.EscapeDataString(after)}" : null;
+    public static string? Canonical(SiteRequest request)
+    {
+        var page = PageOf(request);
+        return page is > 1 ? Paging.PageQuery(page.Value) : null;
+    }
 
-    private static string? After(SiteRequest request) => request.HttpContext.Request.Query["after"];
+    /// <summary>The title of the page of the list a request is for: "Kitchen, page 2", or null on page 1, which keeps the template's own.</summary>
+    public static string? Title(SiteRequest request, string title)
+    {
+        var page = PageOf(request);
+        return page is > 1 ? $"{title}, page {page.Value}" : null;
+    }
 
-    private bool IsLead => Lead && _after is null;
+    private static int? PageOf(SiteRequest request) => Paging.PageNumber(PageValue(request));
+
+    private static string? PageValue(SiteRequest request) =>
+        request.HttpContext.Request.Query.TryGetValue("page", out var values) && values.Count > 0 ? values[^1] : null;
+
+    private bool IsLead => Lead && _pageNumber == 1;
+
+    private string? Href(int page) => Request.UrlOf(Page!.Page) is { } path ? $"{path}{Paging.PageQuery(page)}" : null;
 
     protected override async Task OnInitializedAsync()
     {
-        _after = After(Request);
-        _page = await Query.OrderByDescending(p => p.PublishedOn).After(_after).Take(IsLead ? 7 : 9).ToPageAsync();
+        var asked = PageOf(Request);
+        if (asked is null)
+        {
+            Navigation.NotFound();
+            return;
+        }
+        _pageNumber = asked.Value;
+        // Over the offset limit before any read: the Query API would refuse the offset (usage/badInput).
+        if (_pageNumber > Paging.MaxPages(Lead))
+        {
+            Navigation.NotFound();
+            return;
+        }
+        var (offset, limit) = Paging.SliceOf(_pageNumber, Lead);
+        _page = await Query.OrderByDescending(p => p.PublishedOn).Skip(offset).Take(limit).WithTotal().ToPageAsync();
+        _pages = Paging.PageCount(_page.Total ?? 0, Lead);
+        if (_pageNumber > _pages)
+        {
+            Navigation.NotFound();
+        }
     }
 }

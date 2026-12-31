@@ -18,6 +18,13 @@ internal sealed record CallOptions
 
     /// <summary>Called with each state of a run being followed.</summary>
     public Action<JsonObject>? Progress { get; init; }
+
+    /// <summary>
+    /// Takes an operation's file response (for an operation the catalog marks <c>file: true</c>, not a dry run) and
+    /// returns the result node for the envelope. Null: the caller can't take a file, and the call is refused before
+    /// it is sent.
+    /// </summary>
+    public Func<HttpResponseMessage, CancellationToken, Task<JsonNode?>>? File { get; init; }
 }
 
 /// <summary>An operation's result: exactly the API's, with the confirm token a dry run returned.</summary>
@@ -89,6 +96,21 @@ internal static class OperationCaller
         if (options.IdempotencyKey is { } key)
         {
             headers["Idempotency-Key"] = key;
+        }
+        if (operation.File && !options.DryRun)
+        {
+            if (options.File is null)
+            {
+                throw new CliProblemException(new CliProblem("usage", "notSupported", $"'{operation.Name}' answers with a file, which this caller can't take."));
+            }
+            using var fileResponse = await connection.Client.OpenFileAsync(method, path.ToString(), body, headers, cancellationToken).ConfigureAwait(false);
+            var fileData = await options.File(fileResponse, cancellationToken).ConfigureAwait(false);
+            var fileHeaders = fileResponse.Headers;
+            return new CallResult(
+                fileData,
+                options.DryRun || (fileHeaders.TryGetValues("Aronia-Dry-Run", out var dry) && dry.FirstOrDefault() == "true"),
+                fileHeaders.TryGetValues("Aronia-Confirm-Token", out var confirm) ? confirm.FirstOrDefault() : null,
+                (int)fileResponse.StatusCode);
         }
         var response = await connection.Client.SendAsync(method, path.ToString(), body, headers, cancellationToken).ConfigureAwait(false);
         if (response.Status == 202 && options.Wait && response.Header("Location") is { } location)

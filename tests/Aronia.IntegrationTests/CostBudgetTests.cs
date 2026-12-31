@@ -40,6 +40,12 @@ public sealed class CostBudgetTests
         static JsonObject Repeat(JsonObject query) => new(Enumerable.Range(0, 10).Select(i => KeyValuePair.Create($"q{i}", (JsonNode?)query.DeepClone())));
         Refused(await host.Query.PostJson("batch", Repeat(Listing(limit: 100, count: true))), "32000");
         Refused(await host.Query.PostJson("batch", Repeat(new() { ["search"] = new JsonObject { ["site"] = "main", ["q"] = "layers", ["type"] = "article", ["limit"] = 100, ["select"] = Expanding } })), "22000");
+        // A counted search costs 1 000 more: 50 entries, 1 000 for the search and 1 000 for the count; nine fit, ten don't.
+        var countedSearch = new JsonObject { ["search"] = new JsonObject { ["site"] = "main", ["q"] = "layers", ["type"] = "article", ["count"] = "exact" } };
+        Refused(await host.Query.PostJson("batch", Repeat(countedSearch)), "20500");
+        var nineSearches = Repeat(countedSearch);
+        nineSearches.Remove("q9");
+        (await host.Query.PostJson("batch", nineSearches)).Expect(HttpStatusCode.OK);
         // A listing with its total and a few facets beside it is an ordinary page; ten counts aren't.
         var counts = Repeat(new() { ["counts"] = new JsonObject { ["site"] = "main", ["type"] = "article", ["by"] = "tags" } });
         Refused(await host.Query.PostJson("batch", (JsonObject)counts.DeepClone()), "20500");
@@ -96,6 +102,15 @@ public sealed class CostBudgetTests
         {
             ["query"] = "{ articles(site: \"main\", first: 500, offset: 5000) { nodes { heading } } }",
         })).Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task A_search_offset_costs_nothing_because_every_match_is_ranked_anyway()
+    {
+        await using var host = await SampleContent.StartAsync(new Dictionary<string, string?> { ["Aronia:Query:CostBudget"] = "1050" });
+        (await host.Query.GetJson("search?site=main&type=article&q=layers&limit=50&offset=10000")).Expect(HttpStatusCode.OK);
+        // Counting costs 1 000 more, so the same search with count=exact is over the budget.
+        Refused(await host.Query.GetJson("search?site=main&type=article&q=layers&limit=50&offset=10000&count=exact"), "2050");
     }
 
     [Fact]

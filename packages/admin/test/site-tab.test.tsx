@@ -84,8 +84,8 @@ describe("the panel's page tree", () => {
     sessionStorage.setItem("aronia:working-in", changesets.april);
     show(libraryHost(), "/");
     await findRow("Garden talk in April");
-    expect(row("Garden talk in April").getAttribute("aria-label")).toBe("Garden talk in April, Changed in this changeset");
-    expect(row("Board members").getAttribute("aria-label")).toContain("Moved in this changeset, Visibility changed");
+    expect(row("Garden talk in April").getAttribute("aria-label")).toBe("Garden talk in April, Changed in this request");
+    expect(row("Board members").getAttribute("aria-label")).toContain("Moved in this request, Visibility changed");
   });
 
   it("opens a page in the layer the tab works in, in the language of the one on the stage", async () => {
@@ -293,20 +293,20 @@ describe("what the panel's tree says after a change", () => {
     await waitFor(() => expect(document.activeElement).toBe(row("About us")));
   });
 
-  it("shows a failed Add to changeset in the same place, with the reason said", async () => {
+  it("shows a failed Add to the request in the same place, with the reason said", async () => {
     sessionStorage.setItem("aronia:working-in", changesets.april);
     const site = changingSite();
     site.add("Fresh", site.home, "unpublished");
-    const base = site.handler((call) => (/\/changesets\/[^/]+\/entries/.test(url(call).pathname) && call.method === "POST" ? { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "notOpen", detail: "The changeset is published." } } : undefined));
+    const base = site.handler((call) => (/\/changesets\/[^/]+\/entries/.test(url(call).pathname) && call.method === "POST" ? { status: 409, body: { type: "about:blank", title: "Not open", status: 409, code: "conflict", reason: "notOpen", detail: "The request is published." } } : undefined));
     show((call) => {
       const answer = base(call) as { body?: { items?: { [key: string]: unknown }[] } };
       if (url(call).pathname.endsWith("/sites/main/tree")) answer.body?.items?.forEach((n) => (n["title"] === "Fresh" ? (n["layer"] = "shared") : undefined));
       return answer as never;
     }, "/");
     fireEvent.click(within(await findRow("Fresh")).getByRole("button", { name: "Actions for Fresh" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Add to changeset" }));
-    expect((await screen.findByTestId("tree-notice")).textContent).toContain("The changeset is published.");
-    expect(said()).toContain("The changeset is published.");
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add to the request" }));
+    expect((await screen.findByTestId("tree-notice")).textContent).toContain("The request is published.");
+    expect(said()).toContain("The request is published.");
   });
 
   it("keeps a page never published and a new copy in a long section", async () => {
@@ -418,7 +418,7 @@ describe("Also on the site", () => {
     expect(within(also).getByRole("button", { name: "Site settings" })).toBeTruthy();
     expect(within(also).queryAllByRole("link").filter((l) => l.hasAttribute("aria-current"))).toHaveLength(1);
     // All changesets are in Today.
-    expect(screen.queryByRole("link", { name: "Changesets" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Requests" })).toBeNull();
   });
 
   it("doesn't look among the pages for an article that is open, before or after it is read", async () => {
@@ -438,15 +438,20 @@ describe("Also on the site", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("leaves out the types a person may not see", async () => {
-    const library = libraryHost();
-    const none = { permissions: [], publishDirectly: false, publishApproval: null, readOnlyFields: [] };
-    show((call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "sites.tree", "entries.find", "entries.create"], sites: [{ site: "main", types: ["author", "image", "menu", "siteSettings"].map((type) => ({ type, ...none })) }] }) } : library(call)), "/");
+  it("lists every type of a site the person reads, whatever they may change", async () => {
+    show(libraryHost({ limitedTo: { type: "article" } }), "/content/types/article");
     await tree();
+    expect(screen.queryByTestId("tree-no-rights")).toBeNull();
     const also = screen.getByRole("navigation", { name: "Also on the site" });
-    expect(within(also).queryByRole("link", { name: "Author" })).toBeNull();
-    expect(within(also).queryByRole("link", { name: "Media" })).toBeNull();
-    expect(within(also).queryByRole("button", { name: "Site settings" })).toBeNull();
-    expect(within(also).getByRole("link", { name: "Article" })).toBeTruthy();
+    expect(within(also).getByRole("link", { name: "Author" })).toBeTruthy();
+    expect(within(also).getByRole("link", { name: "Media" })).toBeTruthy();
+  });
+
+  it("leaves out what a person who reads nothing here can't see", async () => {
+    const library = libraryHost();
+    show((call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "sites.tree", "entries.find"], permissions: ["people.manage"], sites: [] }) } : library(call)), "/settings");
+    expect((await screen.findByTestId("tree-no-rights")).textContent).toContain("You can't see this site's pages.");
+    expect(screen.queryByRole("link", { name: "Author" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Media" })).toBeNull();
   });
 });

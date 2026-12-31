@@ -3,7 +3,7 @@
 // with its virtual WebAuthn authenticator. A person registers a passkey from an invitation; the host gets realistic
 // work (scripts/admin-shots.mjs seed); she opens the approval URL an assistant got from request_review, sees the
 // rendered diff, is asked to step up, approves; publishing then works; an edit after the approval shows it dropped;
-// Settings lists and revokes connections and adds and removes passkeys; the screenshot tour checks every page with
+// People lists and revokes connections, and Settings adds and removes passkeys; the screenshot tour checks every page with
 // axe and for CSP violations in both languages and themes; the host's sign-in, invitation and step-up pages and the
 // invitation email in their languages; the entry editor (M12-A: autosave, components, an upload, conflicts between two
 // browsers and with another person, leases taken over, the problems panel; M12-B: Add locale, translation mode, history
@@ -21,7 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { caller, crossSiteFlow, editorFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, matchedFlow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
+import { caller, crossSiteFlow, editorFlow, endTimesFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, matchedFlow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -59,6 +59,7 @@ const reviewAgainOut = join(repo, "artifacts/admin-shots/review-again");
 const stageOut = join(repo, "artifacts/admin-shots/stage");
 const keptOut = join(repo, "artifacts/admin-shots/kept");
 const matchedOut = join(repo, "artifacts/827");
+const endTimesOut = join(repo, "artifacts/admin-shots/end-times");
 const weekOut = join(repo, "artifacts/admin-shots/week");
 const redirectsOut = join(repo, "artifacts/admin-shots/redirects");
 const statisticsOut = join(repo, "artifacts/admin-shots/statistics");
@@ -75,7 +76,7 @@ const phoneOut = join(repo, "artifacts/admin-shots/phone");
 // E2E_PHASE=cross-site: only the preview on another site, with the session and article a main pass saved (e2e-admin.sh
 // runs it after restarting the host with its preview site on 127.0.0.1). E2E_ONLY=m14a skips the earlier milestones'
 // tours and flows (the sign-in, approval, seed and entry editor still run): a quicker loop while working on M14-A
-// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, phone, m23, m24, multisite, writemode, stage, week, kept, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
+// (E2E_ONLY=m14b, m15a, m15b, m17a, m17b, m17c, m18c, m20d, m21b, m22a, m22b, m22, phone, m23, m24, multisite, writemode, stage, week, kept, end-times, statistics, redirects and hints likewise). E2E_PHASE=four-eyes: M15-B's four-eyes flow, after e2e-admin.sh restarts the
 // host with Aronia:Approvals:FourEyes, with the session and Ola's passkeys the main pass saved.
 const phase = process.env.E2E_PHASE ?? "main";
 const only = process.env.E2E_ONLY ?? null;
@@ -224,13 +225,13 @@ try {
     await page.getByTestId("compare-approve-submit").and(page.locator(":enabled")).click({ timeout: 15_000 });
     const outcome = await Promise.race([
       page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).then(() => "step-up"),
-      page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
+      page.getByText("Approved. This request is ready to publish").waitFor({ timeout: 15_000 }).then(() => "approved"),
     ]);
     if (outcome === "step-up") {
       await page.screenshot({ path: join(shots, "step-up.png"), fullPage: true });
       await page.getByRole("button", { name: "Confirm with your passkey" }).click();
       await page.waitForURL(new RegExp(`/admin/changesets/${changeset}`), { timeout: 15_000 });
-      await page.getByText("Approved. This changeset is ready to publish").waitFor({ timeout: 15_000 });
+      await page.getByText("Approved. This request is ready to publish").waitFor({ timeout: 15_000 });
     }
     return outcome;
   };
@@ -309,35 +310,48 @@ try {
     ok("approved again, the changeset published; the Query API serves it");
 
     // 7. Connections: everyone's (Ola is an admin), and revoking Claude's.
-    await page.goto(`${host}/admin/settings/connections`);
-    await page.getByText("Everyone's connections").click();
+    await page.goto(`${host}/admin/people/connections`);
     await expectText("table.list", "Claude");
     await page.screenshot({ path: join(shots, "connections.png"), fullPage: true });
     await page.getByRole("button", { name: "Revoke Claude" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
     await expectText("main", "No live connections.");
-    ok("the connections page listed Claude's connection and revoked it");
+    ok("People's connected apps listed Claude's connection and revoked it");
 
-    // 8. Passkeys: add one (a second authenticator, as on a phone) within a fresh step-up, then remove it.
+    // 8. Passkeys: add one (a second authenticator, as on a phone) within a fresh step-up, then remove it once that is too old.
     await page.goto(`${host}/auth/step-up?return=${encodeURIComponent("/admin/settings/passkeys")}`);
     await page.getByRole("button", { name: "Confirm with your passkey" }).click();
     await page.waitForURL(/\/admin\/settings\/passkeys/, { timeout: 15_000 });
+    const steppedUpAt = Date.now();
     await page.locator(".passkey").first().waitFor({ timeout: 15_000 });
     if ((await page.locator(".passkey").count()) !== 1) fail("the passkeys page doesn't list Ola's passkey");
     // Ola's first passkey is kept aside (its private key), for signing in again at the end.
     olaPasskeys = (await cdp.send("WebAuthn.getCredentials", { authenticatorId: first })).credentials;
     await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: first });
     second = await authenticator();
+    await page.getByTestId("passkey-add").click();
     await page.getByLabel(/^Name/).fill("Phone");
-    await page.getByRole("button", { name: "Add a passkey" }).click();
+    await page.getByTestId("passkey-add-confirm").click();
     await expectText("main", "Added Phone.");
     await page.waitForFunction(() => document.querySelectorAll(".passkey").length === 2, null, { timeout: 15_000 });
     await page.screenshot({ path: join(shots, "passkeys.png"), fullPage: true });
+    // Removed after the step-up window: Ola confirms with her first passkey, comes back to the same question, and only her press removes it.
+    await cdp.send("WebAuthn.removeVirtualAuthenticator", { authenticatorId: second });
+    second = await authenticator();
+    for (const credential of olaPasskeys) await cdp.send("WebAuthn.addCredential", { authenticatorId: second, credential });
+    await sleep(Math.max(0, steppedUpAt + (stepUpSeconds + 1) * 1000 - Date.now()));
     await page.getByRole("button", { name: "Remove Phone" }).click();
+    await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
+    await page.waitForURL(/\/auth\/step-up/, { timeout: 15_000 }).catch(() => fail("removing a passkey didn't ask for a step-up after the window"));
+    await page.getByRole("button", { name: "Confirm with your passkey" }).click();
+    await page.getByTestId("passkeys-resumed").waitFor({ timeout: 15_000 }).catch(() => fail("back from the step-up page, the passkey's question didn't open again"));
+    if ((await page.locator(".passkey").count()) !== 2) fail("coming back from the step-up page removed the passkey without a press");
+    await page.screenshot({ path: join(shots, "passkey-resumed.png") });
     await page.getByRole("alertdialog").getByRole("button", { name: "Remove" }).click();
     await expectText("main", "Removed.");
     await page.waitForFunction(() => document.querySelectorAll(".passkey").length === 1, null, { timeout: 15_000 });
-    ok("the passkeys page added a passkey and removed it");
+    olaPasskeys = (await cdp.send("WebAuthn.getCredentials", { authenticatorId: second })).credentials;
+    ok("the passkeys page added a passkey, and removed it after confirming it's her");
   } else {
     // The front page as the story leaves it, without the review it is about: Claude's changeset abandoned, its heading published.
     const home = (await api("GET", `changesets/${changeset}`, devToken)).json.entries[0].id;
@@ -468,6 +482,8 @@ try {
   if (runs("kept")) files.push(...(await keptFlow({ browser, host, storageState: state, out: keptOut, dev: devToken })));
   // Matched lists (#827): add, move and remove an item with two languages, publish one, see the hint and the marks.
   if (runs("matched")) files.push(...(await matchedFlow({ browser, host, storageState: state, out: matchedOut, dev: devToken })));
+  // When a page goes live and when it is taken off the site (endTimesFlow).
+  if (runs("end-times")) files.push(...(await endTimesFlow({ browser, host, storageState: state, out: endTimesOut, dev: devToken })));
   // A writer's and her editor's first week, from their invitations to a scheduled page (weekFlow).
   if (runs("week")) files.push(...(await weekFlow({ browser, host, out: weekOut, dev: devToken, mailDir: join(work, "mail") })));
   // 9w. Statistics on counts posted through the collect endpoint: how to begin, To do with Dismiss and Undo, a page and a

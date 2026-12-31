@@ -25,13 +25,46 @@ describe("the System section", () => {
   it("shows a tab for each permission held, and its link in the panel only with one", async () => {
     renderAt("/system/handlers", fakeHost(systemHost({ permissions: ["handlers.manage"] })));
     const tabs = await screen.findByRole("navigation", { name: /System sections/ });
-    await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Event handlers"]));
+    await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Event handlers", "Sites"]));
     expect(screen.getAllByRole("link", { name: "System" }).length).toBeGreaterThan(0);
     cleanup();
     renderAt("/", fakeHost(systemHost({ permissions: [] })));
     await screen.findByRole("tab", { name: "Today" });
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
     expect(screen.queryByRole("link", { name: "System" })).toBeNull();
+  });
+
+  it("names each page once, with its place and its main action in the bar", async () => {
+    renderAt(`/system/webhooks/${webhooks.search.id}`, fakeHost(systemHost()));
+    await screen.findByTestId("webhook-facts");
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    // System's own step would lead to the same list, so it is no link.
+    const bar = document.querySelector<HTMLElement>(".bar")!;
+    expect(within(within(bar).getByRole("navigation", { name: "Breadcrumb" })).getAllByRole("link").map((a) => a.getAttribute("href"))).toEqual(["/admin/system/webhooks"]);
+    expect(within(bar).getByTestId("webhook-test")).toBeTruthy();
+    expect(within(screen.getByRole("navigation", { name: /System sections/ })).getByRole("link", { name: "Webhooks" }).getAttribute("aria-current")).toBe("page");
+    cleanup();
+    renderAt("/system/jobs/versions.prune", fakeHost(systemHost()));
+    await screen.findByTestId("run-list");
+    // It removes data.
+    expect(within(document.querySelector<HTMLElement>(".bar")!).getByTestId("job-run").className).toContain("button-danger");
+    expect(screen.queryByTestId("working-in")).toBeNull();
+  });
+
+  it("has the sites, for everybody, and their address from before", async () => {
+    const { router } = renderAt("/settings/sites", fakeHost(systemHost({ permissions: [] })));
+    expect(await screen.findByRole("heading", { level: 1, name: "Sites" })).toBeTruthy();
+    expect(router.state.location.pathname).toMatch(/\/system\/sites$/);
+    expect(screen.queryByRole("navigation", { name: /System sections/ })).toBeNull();
+  });
+
+  it("says so, on the page itself, when a page isn't for the person", async () => {
+    renderAt("/system/jobs", fakeHost(systemHost({ permissions: ["handlers.manage"] })));
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("You don't have access to this part of System.");
+    expect(screen.getByRole("heading", { level: 1, name: "Jobs" })).toBeTruthy();
+    cleanup();
+    renderAt("/system", fakeHost(systemHost({ permissions: [] })));
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("You can't manage");
   });
 
   it("lists webhooks with their state and passes axe", async () => {
@@ -138,7 +171,7 @@ describe("the System section", () => {
     renderAt(`/system/webhooks/${webhooks.search.id}`, host);
     const table = await screen.findByTestId("delivery-list");
     fireEvent.click(within(table).getAllByTestId("delivery-redeliver")[2]!);
-    expect(await screen.findByTestId("webhook-done")).toBeTruthy();
+    expect(await screen.findByTestId("document-said")).toBeTruthy();
     expect(host.calls.some((c) => c.path === `${BASE}/webhooks/deliveries/0195f3a2-1111-7000-8000-000000000003/redeliver`)).toBe(true);
     expect(await axeViolations()).toEqual([]);
   });
@@ -195,6 +228,14 @@ describe("jobs", () => {
     expect(screen.queryByTestId("job-queued")).toBeNull();
   });
 
+  it("says that nothing was run when what it kept is too old", async () => {
+    const intent = saveRunIntent(OLA, "versions.prune", "", Date.now() - 16 * 60_000);
+    const host = fakeHost(systemHost());
+    renderAt(`/system/jobs?resume=${intent.nonce}`, host);
+    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect(host.calls.filter((c) => c.path.endsWith("/run"))).toEqual([]);
+  });
+
   it("waits for a session that loads late, then runs it for its own person", async () => {
     const intent = saveRunIntent(OLA, "versions.prune", "");
     let signIn = () => {};
@@ -232,7 +273,7 @@ describe("event handlers", () => {
     const mirror = list.querySelector('[data-handler="search.mirror"]') as HTMLElement;
     await waitFor(() => expect(within(mirror).getAllByTestId("handler-replay").length).toBe(2));
     fireEvent.click(within(mirror).getAllByTestId("handler-replay")[0]!);
-    expect(await screen.findByTestId("handlers-done")).toBeTruthy();
+    expect(await screen.findByTestId("document-said")).toBeTruthy();
     expect(host.calls.find((c) => c.path === `${BASE}/handlers/search.mirror/replay`)?.body).toEqual({ event: "0195f3a2-3333-7000-8000-000000000001" });
 
     const ledger = list.querySelector('[data-handler="audit.ledger"]') as HTMLElement;
@@ -287,7 +328,7 @@ describe("the event log", () => {
   it("shows the Events tab only with audit.read, and no access without it", async () => {
     renderAt("/system/events", fakeHost(systemHost({ permissions: ["audit.read"] })));
     const tabs = await screen.findByRole("navigation", { name: /System sections/ });
-    await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Events"]));
+    await waitFor(() => expect(within(tabs).getAllByRole("link").map((a) => a.textContent)).toEqual(["Events", "Sites"]));
     expect(await screen.findByTestId("event-list")).toBeTruthy();
     cleanup();
 
@@ -322,7 +363,7 @@ describe("the event log", () => {
     const list = await screen.findByTestId("event-list");
     const entry = within(list).getAllByRole("link", { name: `Entry ${ids.hours.slice(-8)} (${ids.hours})` })[0]!;
     expect(entry.textContent).toBe(ids.hours.slice(-8));
-    const changeset = within(list).getAllByRole("link", { name: `Changeset ${changesets.april.slice(-8)} (${changesets.april})` })[0]!;
+    const changeset = within(list).getAllByRole("link", { name: `Request ${changesets.april.slice(-8)} (${changesets.april})` })[0]!;
     expect(changeset.textContent).toBe(changesets.april.slice(-8));
     expect(entry.textContent).not.toBe(changeset.textContent);
     // One link text per distinct target, and two entries never share a short id.
@@ -394,7 +435,7 @@ describe("the event log", () => {
     const list = await screen.findByTestId("event-list");
     expect(within(list).getAllByText("Oppføring publisert").length).toBeGreaterThan(0);
     expect(screen.getByTestId("event-list").textContent).toContain("Revisjon");
-    expect(screen.getByRole("heading", { level: 2, name: "Hendelser" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Hendelser" })).toBeTruthy();
   });
 
   it("reads only text filters from the address", () => {

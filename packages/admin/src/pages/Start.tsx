@@ -3,27 +3,30 @@
 import { useQuery } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
-import { mayRun, useAccess, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
+import { mayRun, useAccessIn, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
-import type { FormModel } from "../model/form.js";
+import type { FormModel, TypeDef } from "../model/form.js";
 import { wellKnownName } from "../model/review.js";
-import { mayRead } from "../model/rights.js";
+import { mayRead, ownPlace, rightsFor, writes } from "../model/rights.js";
 import { siteLabelOf } from "../model/site.js";
 import { useContentModel, useSiteLocale } from "./content/ContentLayout.js";
 import { NewPage, useNewPage } from "./content/NewPage.js";
-import { hasTree } from "./content/rules.js";
+import { hasTree, newTypesFor } from "./content/rules.js";
 
-/** How many of the site's top pages are read to find one the person may open. */
-const TOP_PAGES = 20;
+/** The types a person may have all their work in: pages and entries, not files, settings or redirects. */
+function startTypes(model: FormModel, site: string): TypeDef[] {
+  const { pages, entries } = newTypesFor(model, site, () => true);
+  return [...pages, ...entries];
+}
 
 export function Start() {
   const { t } = useI18n();
   const { api } = useApp();
-  const access = useAccess();
   const navigate = useNavigate();
   const { site, ready } = useSite();
   const { changeset, checking } = useWorkingIn();
+  const access = useAccessIn(changeset);
   const { model, error } = useContentModel();
   const locale = useSiteLocale();
   useDocumentTitle(t("start.title"));
@@ -34,12 +37,16 @@ export function Start() {
     enabled: reads,
     // The page there was last time may be gone.
     gcTime: 0,
-    queryFn: () => api.call("sites.tree", { site: site!, depth: 0, limit: TOP_PAGES, ...(changeset ? { changeset } : {}), ...(locale ? { locale } : {}) }),
+    queryFn: () => api.call("sites.tree", { site: site!, depth: 0, limit: 1, ...(changeset ? { changeset } : {}), ...(locale ? { locale } : {}) }),
   });
-  const first = top.isFetching ? undefined : top.data?.items.find((node) => mayRead(access.data, site, node.type));
+  const first = top.isFetching || !mayRead(access.data, site) ? undefined : top.data?.items[0];
+  // Someone who can't change that page begins where their own work is, if that is one place.
+  const own = first === undefined || writes(rightsFor(access.data, site, first.type, first.rights)) ? null : ownPlace(access.data, site!, startTypes(model!, site!));
   useEffect(() => {
-    if (first) void navigate({ to: "/entries/$id", params: { id: first.id }, search: { ...(first.locale ? { locale: first.locale } : {}), ...(changeset ? { changeset } : {}) }, replace: true });
-  }, [first, changeset, navigate]);
+    if (own && "type" in own) void navigate({ to: "/content/types/$type", params: { type: own.type }, search: {}, replace: true });
+    else if (own) void navigate({ to: "/entries/$id", params: { id: own.page }, search: { ...(locale ? { locale } : {}), ...(changeset ? { changeset } : {}) }, replace: true });
+    else if (first) void navigate({ to: "/entries/$id", params: { id: first.id }, search: { ...(first.locale ? { locale: first.locale } : {}), ...(changeset ? { changeset } : {}) }, replace: true });
+  }, [first, own === null, changeset, navigate]);
   if (error) return <Welcome model={null} site={null} problem={error} empty={false} />;
   if (!known ? access.error === null || access.isPending : reads && (top.isFetching || first !== undefined)) return <Loading label={t("common.loading")} />;
   return <Welcome model={model} site={site} problem={top.error} empty={top.data?.items.length === 0} />;

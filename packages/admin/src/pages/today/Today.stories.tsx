@@ -55,3 +55,6 @@ export const WithCompare: Story = { parameters: { fakeHost: libraryHost({ previe
 
 /** On a host that counts: what the statistics found. */
 export const WithFindings: Story = { parameters: { fakeHost: statisticsHost() } };
+
+/** A page that should have been taken off the site, and why it is still there. */
+export const StillOnTheSite: Story = { parameters: { fakeHost: libraryHost({ stillLive: true }) } };

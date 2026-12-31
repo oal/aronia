@@ -10,6 +10,7 @@ import { AroniaError, isAroniaError, type ProblemError } from "@aronia-cms/clien
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, type Access } from "../../app.js";
 import { notLiveIn, type NotLive } from "../../model/notLive.js";
+import { refusesEnd } from "../../model/endTime.js";
 import { endTimes, type EndTimed } from "../../model/publishUntil.js";
 import { mayChangeSomewhere, rightsFor, writes } from "../../model/rights.js";
 import { captureDryRun } from "../../confirmation.js";
@@ -21,6 +22,8 @@ export interface PublishInput {
   with: string[];
   /** The languages of the entry to publish; left out when all of its pending ones go. */
   locales?: string[];
+  /** When the whole of `entry` is taken off the site again. */
+  publishUntil?: string;
 }
 
 /** What a language's own dry run said: ready, whether it has something to publish, or the core's refusal. */
@@ -170,6 +173,8 @@ export interface Question {
   languages?: readonly string[];
   /** The languages chosen to publish; left out: every one the dry runs find ready. */
   locales?: readonly string[];
+  /** When the first of the entries is taken off the site again, all of it. */
+  until?: string | null;
 }
 /** The pictures an open form has a session for, as its entry uses them now. */
 export interface Used {
@@ -197,10 +202,10 @@ class Asker {
   }
 
   /** Asks about these entries and the media that goes along with them, which may need more of it. */
-  async ask({ entries, leftOut, languages, locales }: Question): Promise<Answer> {
+  async ask({ entries, leftOut, languages, locales, until = null }: Question): Promise<Answer> {
     const brought = new Map<string, { target: string; type: string | null; by: string[] }>();
     for (;;) {
-      const answer = await this.#askAbout([...entries, ...brought.keys()], { languages, locales });
+      const answer = await this.#askAbout([...entries, ...brought.keys()], { languages, locales, until });
       if (answer.kind !== "answered") return answer;
       const known = brought.size;
       for (const [entry, part] of answer.parts) {
@@ -241,12 +246,13 @@ class Asker {
     return check;
   }
 
-  async #askAbout(entries: readonly string[], asked: { languages?: readonly string[] | undefined; locales?: readonly string[] | undefined }): Promise<Answer> {
+  async #askAbout(entries: readonly string[], asked: { languages?: readonly string[] | undefined; locales?: readonly string[] | undefined; until?: string | null | undefined }): Promise<Answer> {
     try {
       // Before the dry run: an edit saved between them makes the revision too old, never too new.
       const drafts = new Map(await fewAtATime(entries, async (e) => [e, await this.#drafts(e)] as const));
       const revisions = new Map([...drafts].map(([e, items]) => [e, revisionOf(items)]));
-      let input: PublishInput = { entry: entries[0]!, with: entries.slice(1) };
+      const until = asked.until ?? null;
+      let input: PublishInput = inputOf(entries, until);
       let languages: Map<string, LanguageCheck> | undefined;
       if (asked.languages !== undefined && asked.languages.length > 1) {
         const first = entries[0]!;
@@ -280,7 +286,7 @@ class Asker {
         input = { ...input, locales: [...chosen] };
       }
       const kept = languages === undefined ? {} : { languages };
-      const probeKey = (input.locales ?? []).join(",");
+      const probeKey = `${(input.locales ?? []).join(",")}|${until ?? ""}`;
       const known = this.#probe?.entries === entries.join() && this.#probe.locales === probeKey ? this.#probe.tried : null;
       this.#probe = null;
       const { result, token, error } = known ?? (await this.#try(input));
@@ -290,6 +296,12 @@ class Asker {
         const { lacks } = await this.#missing(entries, [], refs, edited, input);
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
         return { kind: "answered", input, parts, brought: [], token, refused: null, revisions, ...kept };
+      }
+      // Its end time, or another entry's, is in the way: nothing is wrong with the writing. That somebody has to approve it is known all the same.
+      if (refusesEnd(error, until !== null)) {
+        const asks = entries.filter((entry) => error.fieldErrors.some((e) => e.code === "approvalRequired" && (e.entry ?? entry) === entry));
+        const parts = new Map(asks.map((entry): [string, Part] => [entry, { publishes: null, nothing: false, approval: true, problems: [], refusal: null, needs: [], lacks: [], away: [], gone: false }]));
+        return { kind: "answered", input, parts, brought: [], token: null, refused: error, revisions, ...kept };
       }
       const only = entries.length === 1 ? { entry: entries[0]! } : {};
       const errors = error.fieldErrors.map((e) => ({ ...only, ...e })).filter((e) => e.entry !== undefined);
@@ -430,8 +442,11 @@ class Asker {
     let probed: readonly ProblemError[] = [];
     let absent = notLive;
     if (extra.length > 0) {
-      const tried = await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra], ...(input.locales === undefined ? {} : { locales: [...input.locales] }) });
-      this.#probe = { entries: [...entries, ...extra].join(), locales: "", tried };
+      const tried = await this.#try({
+        ...inputOf([...entries, ...extra], input.publishUntil ?? null),
+        ...(input.locales === undefined ? {} : { locales: [...input.locales] }),
+      });
+      this.#probe = { entries: [...entries, ...extra].join(), locales: `${(input.locales ?? []).join(",")}|${input.publishUntil ?? ""}`, tried };
       probed = tried.error?.fieldErrors ?? [];
       absent = notLiveIn(tried.result === null ? tried.error.extensions?.["warnings"] : tried.result.warnings).items;
     }
@@ -485,6 +500,8 @@ export function problemsFound({ valid, problem, problems }: Pick<AuthoringResult
     return errors.length > 0 ? errors.map((e) => ({ ...named, ...e })) : [{ ...named, pointer: "/entry", code: p.reason ?? "problem", message: p.detail ?? p.title }];
   });
 }
+
+const inputOf = (entries: readonly string[], until: string | null): PublishInput => ({ entry: entries[0]!, with: entries.slice(1), ...(until === null ? {} : { publishUntil: until }) });
 
 /** The changesets that hold an entry's edits, when the shared draft holds none (what `hasDraftChanges` says of an entry). */
 function awayIn(items: Drafts): { id: string; title: string }[] {

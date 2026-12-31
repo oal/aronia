@@ -104,6 +104,9 @@ public sealed class OperationDescriptor
 
     public Type ResultType { get; }
 
+    /// <summary>Answers with a file instead of JSON (<see cref="Media.IFileResult"/>).</summary>
+    public bool AnswersWithFile => typeof(Media.IFileResult).IsAssignableFrom(ResultType);
+
     public static OperationDescriptor Create<TOperation, TResult, THandler>(OperationMetadata metadata, HttpEndpointMetadata? http)
         where TOperation : IOperation<TResult>
         where THandler : IOperationHandler<TOperation, TResult> =>

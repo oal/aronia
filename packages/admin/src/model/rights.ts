@@ -3,7 +3,7 @@
 // with a limited grant), else access.mine's row for the entry's site and type. The admin holds no rule here: it reads
 // what the core decided, to leave out or disable what would be refused. The core still checks every call.
 import type { Access } from "../app.js";
-import type { TypeDef } from "./form.js";
+import { needsSite, type TypeDef } from "./form.js";
 
 /** The content permissions for an entry's variant read and for its invariant part (shared fields, place, deleting, moving). */
 export interface Rights {
@@ -11,6 +11,8 @@ export interface Rights {
   invariant: readonly string[];
   /** The core says whether the actor may change the items of a matched list here (its `sys.rights`). */
   matchedItems?: boolean;
+  /** Whether a copy of the entry may be made, beside it. */
+  duplicate?: boolean;
 }
 
 /** Everything: while access.mine is unknown (the core decides). */
@@ -49,6 +51,36 @@ export function mayChangeSomewhere(access: Access | undefined, site: string | nu
   return row.permissions.includes(permission) || (row.limited ?? []).some((l) => l.permissions.includes(permission));
 }
 
+/** Where a new entry of a type may be made: anywhere in its site, or only under some pages of it (right under one, or further down). */
+export interface CreatePlace {
+  anywhere: boolean;
+  under: readonly string[];
+}
+
+/** Where the actor may make an entry of the type in a site, as the core says (access.mine's `create`, given to an actor with a limited grant). */
+export function createPlace(access: Access | undefined, site: string | null, type: TypeDef): CreatePlace {
+  const at = needsSite(type) ? site : null;
+  const given = access === undefined ? undefined : typeRow(access, at, type.key)?.create;
+  return given ?? { anywhere: mayChangeSomewhere(access, at, type.key), under: [] };
+}
+
+/** Whether New may be offered for the type there. Only a page of the tree is given a place, so any other type needs all of the site. */
+export function mayCreate(access: Access | undefined, site: string | null, type: TypeDef): boolean {
+  const place = createPlace(access, site, type);
+  return place.anywhere || (type.tree && place.under.length > 0);
+}
+
+/** Whether an entry of the type may be made under a page: `path` is the page and those above it. */
+export function mayCreateUnder(access: Access | undefined, site: string | null, type: TypeDef, path: readonly string[]): boolean {
+  const place = createPlace(access, site, type);
+  return place.anywhere || place.under.some((id) => path.includes(id));
+}
+
+/** Whether Duplicate may be offered: the core's answer for the entry when given, else whether its invariant part may be written. */
+export function mayDuplicate(rights: Rights): boolean {
+  return rights.duplicate ?? writesShared(rights);
+}
+
 /** Whether the rights say the variant may be written (the form, discarding, saving a version). */
 export function writes(rights: Rights): boolean {
   return rights.variant.includes("content.write");
@@ -82,7 +114,23 @@ export function limitedIn(access: Access | undefined, site: string | null): bool
   return access.sites.filter((s) => s.site === site).some((s) => s.types.some((r) => (r.limited ?? []).length > 0));
 }
 
-/** Whether the actor may see entries of a type in a site (null: the shared ones), somewhere in it. For leaving out a link; the core decides. */
-export function mayRead(access: Access | undefined, site: string | null, type: string): boolean {
-  return mayChangeSomewhere(access, site, type, "content.read");
+/**
+ * Whether the actor reads what is in a site (null: what belongs to none). A grant's site narrows reading and its other limits don't
+ * (docs/spec/09-security.md#grant-limits-m21), so every type is read in each site access.mine lists. For leaving out a link; the core decides.
+ */
+export function mayRead(access: Access | undefined, site: string | null): boolean {
+  if (access === undefined) return true;
+  return access.permissions.includes("content.read") && (site === null || access.sites.some((s) => s.site === site));
+}
+
+/**
+ * Where a person with a limited grant has their own work in a site, for a first page: a section, else the first type (`types`) they may write
+ * every entry of. Null: no such place, or no limits.
+ */
+export function ownPlace(access: Access | undefined, site: string, types: readonly TypeDef[]): { page: string } | { type: string } | null {
+  if (access === undefined) return null;
+  const page = types.flatMap((type) => createPlace(access, site, type).under)[0];
+  if (page !== undefined) return { page };
+  const type = types.find((ty) => typeRow(access, needsSite(ty) ? site : null, ty.key)?.permissions.includes("content.write"));
+  return type === undefined ? null : { type: type.key };
 }

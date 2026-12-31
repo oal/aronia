@@ -7,7 +7,7 @@ import type { AuthoringCallOptions, AuthoringClient } from "@aronia-cms/client/a
 import { captureDryRun, confirmed, dryRunOutdated } from "../confirmation.js";
 import { returnedOf } from "../model/review.js";
 import { notAsItIs, sameReaders, widerReaders, type NotAsItIs, type WiderReaders } from "../pages/changeset/EditsGo.js";
-import { holds, isOffSchedule, notKept, parentsIn, printOf, referring, type Held, type Named, type View } from "../pages/changeset/takeOut.js";
+import { holds, isOffSchedule, named, notKept, parentsIn, printOf, referring, type Held, type Named, type View } from "../pages/changeset/takeOut.js";
 import { CallKeys, fewAtATime, mayPass } from "./publish/sharedMove.js";
 
 /** An entry that goes, and what there is to say about it. */
@@ -51,7 +51,6 @@ export type Outcome =
   /** `look`: as it is now; null where it couldn't be read. */
   | { kind: "stopped"; look: Look | null; error: unknown };
 
-const named = ({ id, title }: Named): Named => ({ id, title });
 const NONE: NotAsItIs = { leftOut: [], fields: [] };
 
 /** A state as the person knows it: one that was sent back is open again. */
@@ -256,7 +255,7 @@ export class TakeBack {
     const reach = async (from: Held): Promise<void> => {
       const uses = await this.#uses(view, from);
       for (const e of view.entries) {
-        if (e.id === this.#entry || own.has(e.id) || !uses.has(e.id) || !(e.created || this.#isMedia(e.type))) continue;
+        if (e.id === this.#entry || e.unreadable || own.has(e.id) || !uses.has(e.id) || !(e.created || this.#isMedia(e.type))) continue;
         own.add(e.id);
         await reach(e);
       }

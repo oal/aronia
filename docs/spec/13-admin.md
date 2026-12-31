@@ -52,8 +52,8 @@ and the person's menu with [Settings](#settings) and Sign out.
   Site, or on Today when the first address is `/admin`. What is kept names no content, so signing out leaves it.
 - **A tab out of sight is kept**, scrolled to where it was. It takes no focus, says nothing and reads nothing, except the number of
   reviews.
-- **A page can lend a tab its content** while it shows. A review puts its entries there. The person's own choice of tab isn't forgotten,
-  and the assistant is never pushed away.
+- **A page can lend a tab its content** while it shows: a review its entries, a list its filters. The person's own choice of tab isn't
+  forgotten, and the assistant is never pushed away.
 
 **The bar**, from the left: the button for the panel, the address as steps, the modes, the save state, the
 [Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button always shows how many reviews wait,
@@ -68,11 +68,11 @@ and while the panel is closed also that the assistant waits.
 
 ### Today
 
-What needs the person now, and what they were doing. The sections come in this order, and an empty one isn't drawn:
+What needs the person now, and what they were doing. The sections come in this order, and an empty one isn't drawn. Before them all comes what [couldn't be taken off the site](#publishing).
 
 1. **Sent back to you**: their own work with the editor's comment, until they ask again. It opens in Edit.
 2. **Waiting for you**: reviews this person can give, as the core says (`awaitingMyReview`), without those they asked for themselves.
-3. **With an editor**: their own work that waits for someone or is approved. It follows the editor without a reload.
+3. **With an editor**: their own work that waits, by the names of who can approve it, or is approved. It follows the editor without a reload.
 4. **Carry on writing**: their own unpublished edits in the shared draft and their own open changesets, newest first. A file nobody described isn't writing.
 5. **In progress**, **Scheduled** (soonest first) and **Published lately**.
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
@@ -178,20 +178,21 @@ read can only go back to the shared draft.
 
 **A changeset that someone else closes never moves a person who works in it, and a finished one is never taken up on load.**
 
-- An alert over the bar names one that stops taking edits, and its state, with **Back to the shared draft**.
+- An alert over the bar names one that stops taking edits, and its state, with **Back to the draft**.
 - **Scheduling or publishing the changeset one works in** goes back to the shared draft, and a line says so with a link to it.
 - **Asking for approval keeps the person on the entry**, in the changeset, which says that it waits ([Notes](#notes)). **Take it back** moves
   its edits to the shared draft again, with the media only it uses and what else the person ticks. What changed meanwhile is shown first. An empty changeset is abandoned.
 - **An entry never joins a changeset that was sent** (waiting, approved, scheduled or sent back) by being opened or typed in. The changeset is read
   before the first write: once it is sent, the text goes to the shared draft ([Saving](#saving)), and while it can't be read, nothing is written.
-  Adding one takes a choice: the switch, or **Add to changeset**.
+  Adding one takes a choice: the switch, or **Add to the request**.
 - **New content goes there too**, unless its parent or original is only in the changeset. The dialog says so.
 - **A never published entry opens, and is written, only in the layer that has it.** When it moves to another, the open form follows with
   what is typed, and says so.
-- **In the shared draft, an entry says that changes of its, or its taking down, wait or go live later.**
+- **In the shared draft, an entry says that changes of its, or its taking down, wait or go live later.** When the draft is newer than what is scheduled it says so too, with
+  **Update what is scheduled…** (`changesets.updateScheduled`): what is taken in, what it replaces, and whether somebody must approve it again.
 - The admin reads a changeset before it starts in one or follows an address into it. From a finished one the tab goes to the shared draft, and a line says so once.
 
-**An entry that exists only as a shared draft** is marked **Shared draft only** in a changeset's view, with **Add to changeset**. A picker adds
+**An entry that exists only as a shared draft** is marked **Only in the draft** in a changeset's view, with **Add to the request**. A picker adds
 it first, so that the reference publishes too.
 
 ## The entry editor
@@ -263,7 +264,7 @@ Where the bar has no room for another button, a failed save makes it **Try again
 ### Notes
 
 A strip over the bar says what the person must know now, whatever has the stage: who else is editing, with **Take over**, and
-changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who decides, and what
+changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who [can approve it](09-security.md#who-can-approve), and what
 editing does: the request goes on waiting, but an approval has to be given again. It leads to the review, and to taking one's own request back. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
 site has no preview.
 
@@ -398,7 +399,6 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 - **The language menu** lists the site's locales, each with its variant's status in the form's layer. A missing one offers **Add {language}…**
   (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
-- **A matched list** ([03](03-content-model.md#components)) is one list in every language, each with its own texts. An empty field hints another language's text; removal asks first only when another language has text in it, naming it and History; the menu marks missing texts; a language-limited grant edits texts only.
 - **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
   `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
 - **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
@@ -407,15 +407,17 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 ### Saving
 
-- **Autosave.** A change is written a second after typing stops, at once on leaving the field, going elsewhere or hiding the tab,
-  and while typing after half a second then every five. Each write has the changed paths, the revision last seen and an idempotency
-  key. One that didn't arrive retries every 30 seconds in a visible tab and when back online. Leaving with unsaved changes asks.
-- **Concurrent changes.** Every unsent change remembers its base and value. On a newer draft it is kept if the place still holds its
-  base, dropped if it holds its value already, else it is a conflict. Rich-text changes in different blocks join. Nobody's save is overwritten unseen.
+- **Autosave.** A change is written a second after typing stops, and at once when the person leaves the field, goes elsewhere or hides
+  the tab. While they go on typing, the first words go after half a second and then a write every five. Each write has the paths that
+  changed, the revision the form last saw and an idempotency key. One that didn't arrive is tried again every 30 seconds in a
+  visible tab, and when the connection is back. Leaving with something unsaved asks.
+- **Concurrent changes.** Every unsent change remembers the value it was based on. When the form takes a newer draft, the change is kept
+  if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join.
+  Nobody's save is overwritten unseen.
 - **A value is compared by what it refers to**, so publishing a referenced entry is no conflict.
-- **A refused change is held.** The draft is read again first; if it moved, the change is rebased as after a conflict. Else the changes
-  the refusal names are held in their fields with the core's reason, and the rest sent. One that names none (a blocking lease, say) holds all.
-  Each can be tried again, changed or discarded.
+- **A refused change is held.** The draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
+  are held in their fields with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all. Each can be
+  tried again, changed or discarded.
 - **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
   and a notice says so. The browser keeps it till then. Once published, the form goes there by itself and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
@@ -438,9 +440,8 @@ history, so a language's text and the shared fields are never two rows.
 
 - **A version picked shows on the stage**, with what differs from the draft marked. Only what is published now and both sides
   of a published changeset have a page. The others show the differences as text, and say why.
-- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and shared fields in one
-  write. Where one isn't known as it was then, the stage says so and shows and brings back the other alone. It asks which when both differ, or when shared fields
-  change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
+- **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and the shared fields in one write. Where one of them isn't known as it was then, the stage says so and shows and brings back the other alone. It asks which of them when both differ, or when the
+  shared fields change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
 - **What the marks show is the restore's own dry run.** If someone saved meanwhile, nothing is written and the new differences show.
 - **In a changeset** the history is asked for the entry alone, and with the changeset only when the entry exists nowhere else, since
   its filter hides the shared versions.
@@ -465,26 +466,34 @@ problems show on their fields as they come back.
 
 ### Publishing
 
-- **From the shared draft**, Publish… opens a dialog about the entry it was opened from, ticked. The person's other unpublished edits and then
-  others', with their names, are listed under it, unticked. It has the site's edits and unsited entries, but none whose shared draft moved into a
-  changeset. One dry run of `entries.publish` for everything ticked says what each would publish or its problems, each linked to its field.
-- **A ticked entry with a problem stops the publish** until unticked; other rows stay quiet, since a refused dry run doesn't tell.
-- **A matched list publishes the ready languages**: each is dry run, ready ones ticked, others named as left out with its reason, ticked ones sent as `locales`. An incomplete language in a request is taken out with the core's fix; a carry rereads tabs.
+- **From the shared draft**, Publish… opens a dialog about the entry it was opened from, which is ticked. The person's other unpublished edits and then
+  others', with their names, are listed under it, unticked. The list has the site's own edits and those of entries that belong to no site, but no entry
+  whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each
+  would publish or its problems, each linked to its field.
+- **A ticked entry with a problem stops the publish** until the person unticks it. The
+  other rows say nothing meanwhile, since a refused dry run doesn't tell.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
-- **A picture or file a ticked entry needs that isn't live is ticked with it** and stands under it, following when the entry is unticked,
-  as does a published picture described anew in the open form even with no edits. Any other entry it refers to is named, to tick or with what to do.
-- **What will be missing on the site is said above the buttons**: each reference that won't be live, also in a changeset's review, publish dialog and Check for problems.
-- **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or deleted since the dry run, nothing goes out and the dialog shows it now.
-- **Schedule…** and **Ask for approval…** are in the same dialog: they move what is ticked into a changeset of its own, named after the entry, then
-  schedule it or ask for its review. Others' edit leases and what would stop it (`entries.validate`) show first, also to those who may not publish.
+- **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
+  So does a published picture described anew in the open form, also when the entry has no edits of its own.
+  Any other entry it refers to is named, for the person to tick, or with what to do.
+- **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review, its
+  publish dialog and Check for problems say the same.
+- **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or
+  deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
+- **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
+  schedule it or ask for its review, with the names of who can approve it. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
 - **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. A changeset that nothing moved into is abandoned.
-- **Where direct publishing needs approval**, asking for it is the dialog's main action and the bar's button says so.
-- **Afterwards** a message says what went live, or which changeset it waits in; what went live links to its page, as the entry's "…" menu does while live.
+- **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
+- **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
+  while it is live.
 - **In a changeset**, publishing is the changeset's ([Changesets](#changesets)).
-- **Publish until** is beside Publish: the end time of the entry or chosen languages, set or cancelled now or in a changeset
-  ([03](03-content-model.md#publish-until)). When refused at the time, Details shows why; the publish dialog, Details and reviews show end times, and
-  `entries.find` lists refused ones with `publishUntilFailed`.
+- **When it is taken off the site** ([03](03-content-model.md#publish-until)) is chosen in the same dialog, beside when it goes live, and is off by default. It is for the whole entry or for
+  chosen languages. Before the first publish both times are one scheduled changeset. The words say that the page is taken off the site, not deleted.
+  - Details say the end time, with **Change…** and **Cancel the end time…**. Where that needs approval, it goes into a changeset as publishing does, and they say so.
+  - A review says it as a change of its own, which can be taken out. A list says it in the row.
+  - A refusal names what is in the way, with links, and what to do.
+  - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
 
@@ -633,7 +642,7 @@ A person picks content in the panel's **Site** tab, and it opens on the stage.
 - **The open page is marked and brought into view**, whichever way it was opened, and the pages above it open. That never happens under a
   person who is on another row, drags or has a menu open. A page the person folded stays folded, and says that the open page is under it.
 - **A long level** shows its first 40 pages, those with edits and the open one, and a last row with the number of them all (`sites.tree`'s `count`). It
-  opens the whole level on the stage. While some of the level isn't read, a line says that pages further down may have edits.
+  opens the level [as a list](#lists). While some of it isn't read, a line says that pages further down may have edits.
 - **What is read follows what is open**, never the site's size. Levels page and expand lazily ([06](06-api.md#trees)).
 - **Organise** opens the same tree on the stage (`/admin/content`), with columns for languages, whether the page is on the site and who has it open. It has room for
   moves over a whole site, and holds the deleted pages.
@@ -653,22 +662,27 @@ address begins at that page through the site's settings (articles under the jour
 - **In a changeset** the move, and every other action in the tree, is recorded there.
 
 **Unpublish, delete, restore and duplicate** show their dry run first: the side effects, the warnings, how much the page was read, and how many unpublished pages under a
-deleted one the tree would hide.
+deleted one the tree would hide. Unpublish and delete first say where the entry is used (`entries.whereUsed`), with links, and what happens there. The core leaves out uses in
+places the person can't read without saying so, so the dialog never says that nothing uses the entry, only that nothing they can see does.
 
-**Lists for each type** (`entries.find`) have the title, the status in each language, who edited last and when, and who has the entry open. They sort by title or last
-edit, and filter by status, language, who edited and deleted. The filters are in the address.
+### Lists
 
-- **The title order follows the language's alphabet**, as `entries.find` does ([plan](../plans/sorting.md)). With a locale chosen it is that locale's rules for types with variants
-  and the entry's default locale's for the others. Without one it is each entry's title in the language it is shown in. Untitled entries come last both ways.
-- The tree keeps its recorded order, the library shows the newest edit first, and Find and the pickers use search rank or the last edit.
+A type's entries and one long level of the tree (`/admin/content?under=<page>`) are the same list on the stage (`entries.find`).
+
+- **The filters are in the panel**, under Find in the place of the site's pages, which are one press away. They are a search in titles, status, language, who edited and the sort,
+  with deleted for a type and the type for a level. They are in the address, so Back, a reload and a link keep them. How many are set is said right under the list's name, with **Clear filters**.
+- **Where nothing matches**, the filters can be cleared, and the words searched for with Find.
+- **Below 1180 px the list comes first**, with **Search and filter** over it and the number that are set. The panel then has **Show the list**.
+- **A level's order** is the tree's. **Change the order** shows it as a tree to move pages in, and the way back keeps the filters.
+- **The title order follows the language's alphabet**, as `entries.find` does ([06](06-api.md#finding-entries)).
 - **Singletons and menus** open their entry directly (`entries.singleton`). A singleton not made yet is made when it is opened, by a person who may.
 
 ### Redirects
 
 The list of a type with `redirects` shows a site's redirects from `redirects.list` ([06](06-api.md#redirects)): those people made and, read-only, those that moved pages
-left. What an address does, what may be made and what may be published are the core's answers. The view has no rule about redirects.
+left. What an address does, what may be made and what may be published are the core's answers.
 
-- **One search box** filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, then each step on the way. Two redirects
+- **The search and filters are in the panel**, as in every [list](#lists). The search filters by address and target. What reads as an address is also looked up with `redirects.check`: how it ends, under the box, and each step on the way over the list. Two redirects
   or more on the way to a page get a hint that the first could lead straight there. Where nothing answers, **Create redirect** opens the form with the address filled in,
   unless one from there waits to be published. An address that ends at a 410 (gone) isn't offered one.
 - **New redirect** takes the address, where it leads (an address or a page) and the type. A 410 has no target. The locale is asked for on a site with a host per locale. A full
@@ -678,20 +692,20 @@ left. What an address does, what may be made and what may be published are the c
 
 ## Assets
 
-The library is **Media** under Also on the site (`/admin/assets`).
+The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or a list of asset entries, newest edit first. It is filtered by type, kind of file, status, who edited and deleted, and searched by title, which is an
-  image's alt text. The filters are in the address. Thumbnails come through the Authoring API (`uploads.file`), for published and unpublished files alike.
+- **The library** is a grid or a list of asset entries on the stage, newest edit first. Its search and filters are in the panel and the address, as in every [list](#lists). Unpublished files have thumbnails too (`uploads.file`).
 - **Upload** by choosing files or dropping them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
-  `assetKind` matches the file. The admin decides nothing about what is allowed: a refusal shows on its file with the core's reason, and the rest go on. An upload can be
-  cancelled, and then no asset is made. Leaving while files upload asks first.
+  `assetKind` matches the file. A refusal shows on its file with the core's reason; the rest go on. An upload can be
+  cancelled, and then no asset is made. Leaving meanwhile asks first.
 - **An asset type with `[AllowedIn]` needs a site**, by the rule for [new entries](#the-admin-follows-the-chosen-site). The library asks once for all the files that could go to the same sites.
-  In a field, the question belongs to the value the field had when it asked. If the value changes meanwhile, whoever changed it, the waiting file is dropped, so an answer never replaces what the
-  person didn't see.
-- **An asset is edited** in its entry form, with the file shown large and a **focal point picker** for an image, by pointer or keys.
+  In a field, the waiting file is dropped if the field's value changes meanwhile, so an answer never replaces what the person didn't see.
+- **An asset opens** with its file large on the stage, an image with its **focal point picker**, by pointer or keys. Its fields are in the drawer, open beside the file; on a phone the file comes first.
 - **Where used** lists the entries that use it (`entries.whereUsed`), in the form's layer.
-- **The picker** in a field shows thumbnails, and takes an upload. The picture's `alt` is written beside it there, with how many places it goes to,
+- **The picker** in a field is the library over the editor, which stays as it was. A press chooses an asset, and **Use picture** in its bar, a double press or Enter puts it in the field. A single file uploaded there is
+  used at once, unless another is chosen. Nothing is written after Cancel, Escape or Back, which close it. The picture's `alt` is written beside it there, with how many places it goes to,
   and is part of the form's saving. A use's own text field comes first.
+- **A chosen asset or entry that was deleted** is said to be, in its field, with choosing another as the way on. The core answers one the person can't read alike, so the field says "deleted" only when the entry's events do.
 - **An asset without a title goes by its file's name** everywhere.
 
 ## Changesets
@@ -701,10 +715,10 @@ by "waiting for my review", which the core computes. It follows the site switche
 to an unknown id, shows the ordinary not-found page.
 
 - **An agent's changeset has no title of its own.** The admin names it from its owner and client ("Claude's changes for Kari Nordmann").
-- **New changeset…** makes one with a title and a description, and the tab works in it.
+- **New request…** makes one with a title and a description, and the tab works in it.
 
 **One page for one changeset**: `/admin/changesets/{id}` is [the review](#comparing-on-the-pages-m24), whatever its state. `/admin/schema/plans/{hash}` stays the approval page of
-a schema plan.
+a schema plan, a [document](#documents) under System with *Approve* in the bar.
 
 **The main action** goes by the state and the person, with at most one other action beside it. The rest are in the "…" menu.
 
@@ -713,23 +727,22 @@ a schema plan.
 | Is empty | Add an entry… | |
 | Waits for a review this person can give | Approve… | Send back… |
 | Has something that stops it | See what stops it | |
-| Waits for someone else's review | none: it says so | Publish…, where the person may |
+| Waits for someone else's review | none: it says who can approve it | Publish…, where the person may |
 | Can be published | Publish… | Schedule… when it is approved, else Ask for approval… |
 | Can be published, by someone else | Ask for approval…, where the person may | |
 | Is scheduled | none: it says when | Unschedule |
 | Failed to publish | Unschedule | |
 | Is published or abandoned | none: it says so | |
 
-- **Approve sends the content hash the person opened.** If it changed since, the review and dialog say so, and approving waits until they say they looked at what is new.
-  The dialog names unticked entries, apart from those unchanged since that person's earlier review. **Send back** needs a comment, which stays over the bar
-  while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
+- **Approve sends the content hash the person opened.** If it has changed since, the review and the dialog say so, and approving waits until they say in either that they have looked at what is new. The dialog names the entries
+  they haven't ticked, those unchanged since their own earlier review apart. **Send back** needs a comment, which stays over the bar while the work is written again. Approving may ask for a step-up, and comes back to the same place ([09](09-security.md#approvals)).
 - **Publishing** lists what each entry publishes, from a dry run, and publishes that and nothing newer.
-- **Scheduling** asks for a date, time and time zone, shows the instant in the browser's zone too, and its dry run says what would refuse it. A time
-  a clock change skips moves forward by the gap, one that happens twice is the first. A time past what identity-provider roles last give is a notice, not a stop.
-- **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its
-  edits in the shared draft; throwing them away is its own choice. The dialog says what isn't kept as it is, and names entries that must go first.
+- **Scheduling** asks for a date, a time and a time zone, and shows the instant in the browser's zone too. The dry run says what would refuse it. A time that a clock
+  change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
+- **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits: they go
+  to the shared draft, and throwing them away is a choice of its own. The dialog says what isn't kept as it is, and names the entries that must go first.
 - **Abandon** shows its dry run first.
-- **The page reads the changeset again** every 30 seconds and when the tab comes back; a changed hash rereads changes and problems too.
+- **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too.
 
 **Taking one entry out of a scheduled changeset.** A scheduled changeset takes no writes, so this is three steps: `changesets.unschedule`, `changesets.removeEntry` and `changesets.schedule` with the same time.
 
@@ -800,38 +813,42 @@ A link's text can say anything, so whoever reviews or follows it is told where i
 - **The assistant's answers** show an external link's host.
 - A link whose text is its address says nothing more.
 
+## Documents
+
+People, Statistics, System, the person's own settings and a schema plan's approval page are plain documents on the stage, and each works the same way:
+
+- One heading, which names the page, and one width. A section with several pages has them as tabs over the heading; with one page there are none.
+- The bar's steps are the one way back, to a list as it was left. The bar has the page's main action, and no [switch](#where-edits-go): changes here are made at once. Quieter actions are on the page, what takes something away last, and it asks first.
+- A list's search and filters are in the panel, as for a type's entries, and in the address.
+- While a page is read, when that fails (with *Try again*, unless the answer would be the same), when there is nothing and when it isn't for the person, every page looks alike. What was just done is said under the heading, in a live region.
+
 ## People
 
-For actors with `users.manage`: the user list (state, roles and their source, sign-in methods, last
-sign-in), **Invite** (an email, roles, and the language of the invitation), set roles from the roles configuration
-defines (`roles.list`; roles aren't edited here), disable, enable and delete (destructive, confirmed). Every rule (a
-role needing every permission it grants, the target-permissions rule) stays the core's
-([09](09-security.md#effective-rights)).
+For actors with `users.manage`: who can sign in, a page for each person, and **Invite…**. Every rule (a role needing
+every permission it grants, the target-permissions rule) stays the core's ([09](09-security.md#effective-rights)). Roles
+themselves aren't edited here. With `tokens.manage` the section also has **Connected apps** (`/admin/people/connections`): everyone's
+connections, each with whom it acts for, and Revoke. The section shows in the panel's foot and in Find with either permission, and opens on what the person may see.
+`roles.manage` alone sets roles through the API and the CLI, not here.
 
-`/admin/people`. The section shows in the panel's foot and in
-Find when `access.mine`'s `permissions` hold `users.manage` (`users.list` needs it, so `roles.manage`
-alone sets roles through the API and the CLI, not here). The page lists `users.list` 50 at a time
-with Show more. It searches with `q` (the id, email or name, case-insensitive) and filters by state. Each row has the
-person (a row header), the state, the roles with where each comes from ("from configuration", "from
-login.example.com"; built-in roles by their names in the UI language), how they sign in ("2 passkeys, a password and
-login.example.com"), and the last sign-in or, for someone invited, until when the invitation is open. A row's menu
-offers what `access.mine`'s operations allow:
+`/admin/people` lists `users.list` 50 at a time with Show more, `?q=` searching the id, email or name and `?state=` filtering. Each row has the
+person, a link to their page, the state, the roles with where each comes from ("from configuration", "from
+login.example.com"; built-in roles by their names in the UI language), how they sign in, and the last sign-in or, for someone invited, until when the invitation is open.
+
+`/admin/people/{id}` is one person: the same facts, and what may be done. Set roles…, or for someone disabled Enable…, is in the bar.
 
 - **Set roles…** (not for someone disabled): the roles `roles.list` gives, with their permissions. A role held through configuration or an
   identity provider shows checked and read-only (a disabled checkbox), with where it comes from as its accessible
   description. Saving sends only the roles stored here; an assigned role that is also held otherwise stays as it is.
 - **Recovery link…** (active users): `users.recover`, by email or as a link to share (below).
-- **Send the invitation again…**: `users.invite` with the email, with an idempotency key; or a link to share instead.
+- **Send the invitation again…**: `users.invite` with the email, or a link to share instead.
 - **Revoke the invitation…**: `users.revokeInvitation`.
 - **Disable…**: its dry run counts the sessions, tokens and app connections it would end (only the counts that aren't
   zero are named), and the real call carries the dry run's token.
-- **Enable…**.
 - **Delete…**: its dry run, then a danger confirmation that says what goes and that the history keeps an anonymous id.
   It carries the dry run's token.
 
 **Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
-share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. It sends an
-idempotency key. Done messages are announced in a live region. Every refusal comes from the core and shows as it comes,
+share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. Every refusal comes from the core and shows as it comes,
 for example `ownUser` ("You can't do that to yourself") when an administrator removes their own roles.manage. The
 admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
 the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
@@ -848,12 +865,11 @@ words and switches the invitation to the link.
 the session, which is the core's rule ([09](09-security.md#approvals)); revoking an invitation and disabling don't. Each of
 those dialogs says the person may be asked. Refused with `stepUpRequired`, the admin keeps the form as filled in (what was
 typed and chosen; never a link or a confirm token) in the tab's `sessionStorage` under a nonce, and follows the problem's
-`stepUp` link, returning to `/admin/people?resume=<nonce>`. There it opens the same dialog, filled in, with a notice that nothing
+`stepUp` link, returning to `/admin/people?resume=<nonce>`. From there it opens the same dialog, filled in, over the page it belongs to, with a notice that nothing
 has been done yet: the person finishes it. A deletion's dry run can already be refused so; the dialog then still says what
 goes, and Delete leads to the step-up page. The nonce works once, in this tab, for 15 minutes, and leaves the address at once.
-The round trip is shared with approving and destructive jobs, which act on the way back; People doesn't. For
-all three, what is kept is the person's own: it names their user, so somebody else who signs in on the tab
-gets nothing (no form filled in, nothing approved or run) and it is dropped, and signing out forgets it.
+Adding and removing a passkey reopen their dialog the same way. Approving a request or a schema plan and running a
+destructive job act on the way back. What is kept names its user, so somebody else who signs in on the tab gets nothing, and signing out forgets it.
 
 `roles.manage` is never taken from the last person who can give roles back (`refused`/`lastRoleManager`, [09](09-security.md#effective-rights)).
 
@@ -864,20 +880,16 @@ assigned one with Remove, those held through configuration or a provider without
 then a site or every site, a page whose subtree it covers, content types, languages and own entries; every limit
 optional, at least one set). **Invite…** has the same form. Saving sends `roles` and `grants`; the core decides what may
 be given, and a grant wider than the caller's own comes back as its refusal in the dialog. The page to limit
-to is chosen from the first three levels of the site's tree (200 pages), not a search over the whole tree; a deeper
+to is chosen from the first three levels of the site's tree, and a deeper
 page is limited through the API or the CLI.
 
 ## Settings
 
-The person's own **language** ([Languages](#languages)), **passkeys** and **connections**, and
-sign-out.
-
-`/admin/settings` (General: the language, who is signed in and how, sign-out),
-`/admin/settings/passkeys` and `/admin/settings/connections`. The language is a radio group:
+The person's own things, reached from their picture at the panel's foot: `/admin/settings` (General: the language, who is signed in and how, sign-out),
+`/admin/settings/passkeys` (Add a passkey is in the bar) and `/admin/settings/connections`. The language ([Languages](#languages)) is a radio group:
 "Browser default" (saved as null) and each shipped language by its own name. Choosing one saves it with
 `users.setPreferences` and switches the page at once (the answer replaces the cached `access.mine`). For an actor
-without a stored user (`preferences: null`) the group is disabled with a sentence saying why. The connections page
-offers "Everyone's connections" only with `tokens.manage`.
+without a stored user (`preferences: null`) the group is disabled with a sentence saying why.
 
 *Removing a passkey* ends the browser sessions that were started, or last stepped up, with it, and its question says so ([09](09-security.md#identity)): that
 other browsers are signed out and this one isn't, or, where this session was started with it (`current`), that it is signed out here too; the page
@@ -885,64 +897,35 @@ then goes to the sign-in. *Roles from an identity provider* (`access.mine`'s `pr
 tokens. When they don't count in this session either (it was started with a passkey, say), a notice above the page says so on every page, and scrolls away with the page, with *Sign out to sign in
 again* (`signInAgain`; the refusal of `access.mine` itself when the person has nothing else); for a provider that doesn't give those roles here any more it says to ask for a role given here ([09](09-security.md#mapped-roles-and-connections)).
 
-*Sites*: `/admin/settings/sites` shows each served site from `sites.list`, read only: its id, its name (the model's
-label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
-aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
-an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
-by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from the host's configuration in this environment, not from
-content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
-without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
-aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
-`Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the host of the form's locale's origin.
-
 ## System
 
-A section of its own, not part of Settings, shown when the actor holds any of `webhooks.manage`, `jobs.run`,
-`handlers.manage` or `audit.read`, with a tab for each it holds:
-
-- **Webhooks**: the list (kind, URL, events, enabled, failing since), creating and editing, the deliveries (status,
-  attempts, the start of the response, redeliver), and "Send test" with the receiver's answer. The secret is shown
-  once, when it is made, with a copy button; header values never (the API returns their names). When the address moves to another server the core
-  asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
-  configuration are read only, saying so; a disabled one says why and offers to enable it again. The event picker
-  comes from `events.types` (grouped: entries, changesets, schema, people; labels in en and nb); `where` and `select`
-  show only when every chosen event is an entry event and are validated by `webhooks.create`'s dry run as the person
-  types, as the editor validates fields ([10](10-platform.md#documents-in-deliveries-m18-b)). A webhook whose creator
-  can no longer read its documents shows the warning.
-
-`/admin/system` goes to the first tab the actor holds; the panel's System entry
-shows with any of them, and a tab opened
-by hand without its permission says so. Every check is the core's: the forms send what the person wrote and show what
-the dry run answers.
+Shown when the actor holds any of `webhooks.manage`, `jobs.run`, `handlers.manage` or `audit.read`, with a tab for each it holds, and Sites. `/admin/system` goes to the
+first of them. A page opened by hand without its permission says so. The forms show what the core's dry run answers. *New webhook…*, *Send test* and a job's *Run now* are in the bar.
 
 - **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page (its facts,
   its filters, its documents and as whom they are read, its warnings, Edit…, Send test, Delete…, Enable again, and the
   newest 50 deliveries, each with Redeliver). The form (create and edit in one dialog) runs
-  `webhooks.create` or `webhooks.update` as a dry run 400 ms after each change and shows the core's refusals under the
+  `webhooks.create` or `webhooks.update` as a dry run after each change and shows the core's refusals under the
   field their pointer names (`/where`, `/select`, `/events`, `/url`, …), or as a notice when none does; a `where` that
-  isn't a JSON object, or a header line without `Name: value`, is said before asking. The
+  isn't a JSON object is said before asking. The
   event picker groups `events.types` by first word (entries with `draft.*`, changesets, schema, people and access, the
   rest under Other), offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
-  API) as checked boxes. Module event types from `events.types` appear under Other with their labels, and a stored
-  webhook whose module is no longer installed keeps its type's name as a checked box. Documents, `where` and `select` show only while every chosen pattern matches entry events
+  API) as checked boxes. A type of a module
+  that is no longer installed keeps its name as a checked box. Documents, `where` and `select` show only while every chosen pattern matches entry events
   alone, as the core requires. Editing sends the lists as they are, header values only
   when written again (their names are listed), and `include: none` when documents are turned off. The secret shows
-  once.
+  once, after creating, in a dialog with Copy; closing it opens the new webhook's page.
+  When the address moves to another server the core
+  asks for the headers again ([10](10-platform.md#webhooks)), and the form says so by the field, where "Send no headers" drops them. Webhooks from
+  configuration are read only, saying so. A disabled one says why. A webhook whose creator
+  can no longer read its documents shows the warning ([10](10-platform.md#documents-in-deliveries-m18-b)).
 - **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list (schedule or "When run", next run, the last
-  run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens one dialog for every job: a job with an input schema gets a JSON editor
-  (prefilled `{}` when input is required) checked by `jobs.run`'s dry run as the person types; a destructive job's
-  dialog says it removes what can't be brought back, and sends
-  `allowDestructive: true`. Restored mode and a host without the scheduler (`schedulerOn`, the worker role) are notices
-  from `jobs.list`'s `restored` and `schedulerOn`.
-- **Step-up for a destructive run is the core's rule, not the admin's**: `jobs.run` of a destructive job from a
-  session-bound token (`Actor.SessionId`: the admin's) needs a step-up within `Aronia:Approvals:StepUpWindow`, as
-  approving does, and refuses with `stepUpRequired` and `stepUp` (the step-up page, returning to
-  `/admin/system/jobs`). A token without a session (the CLI's, a service's, an agent's) isn't asked: it has no session
-  to step up, and `allowDestructive` stays its confirmation; a session can't mint one to get past this (`tokens.create`,
-  `clients.create` and `clients.rotateSecret` from a session need the step-up). The admin keeps what to run (job and input) in the tab's
+  run's state), and a job's page with its runs (state, trigger and who, input, result or error). "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by `jobs.run`'s dry run as the person types, with the schema below
+  it; a destructive job's says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and a host without the scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
+- **Step-up for a destructive run is the core's rule, not the admin's** ([09](09-security.md#approvals)). A token without a session
+  (the CLI's, a service's, an agent's) isn't asked: it has none to step up, and `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
   `sessionStorage` under a nonce, sends the person to the step-up page with `?resume=<nonce>` on the way back, and runs
-  it once, if the nonce is this tab's, the same person's and under 15 minutes old; the address loses the
-  nonce at once. Signing out forgets it.
+  it once, if the nonce is this tab's, the same person's and under 15 minutes old. Signing out forgets it.
 - **Event handlers** (`/admin/system/handlers`): a card per handler (declared or not) with its state (up to date,
   catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
   failure, the event it waits on with its error and next attempt (a wait for another operation, the failure's `reason`, is
@@ -950,10 +933,16 @@ the dry run answers.
   `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
   moves past from the dry run's answer, and skips with that confirm token; Forget… (only for a handler no longer
   declared) runs `handlers.forget`.
-- **Events** (`/admin/system/events`): the event log (`events.list`), newest first, 20 at a time with Load more; the
-  type picker comes from `events.types`, and the filters (type, actor, client, entry, changeset, since) stay in the
-  address. Each row names the type, retention, actor with client, short-id links to entry and changeset, and its payload
-  under details. With `audit.read`.
+- **Events** (`/admin/system/events`, `audit.read`): the event log (`events.list`), newest first, 20 at a time. Its filters (type from `events.types`, actor, client,
+  entry, changeset, since) are in the panel and the address. Each names its type, retention and actor, links its entry and changeset, and opens its payload.
+- **Sites** (`/admin/system/sites`; `/admin/settings/sites` leads there) asks for no permission. It shows each served site from `sites.list`, read only: its id, its name (the model's
+  label in the UI language), its locales (the default marked), how its addresses carry the locale, its origin, its
+  aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
+  an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
+  by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from the host's configuration, not from content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
+  without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
+  aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
+  `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the host of the form's locale's origin.
 
 ## Statistics
 
@@ -979,27 +968,28 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
 - **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Terms and addresses are typed by
   strangers: they are shown as text, and wrap wherever they are long.
 
-The filter, sorting, period and opened page are in the address.
+The filters, period and sorting are in the panel, and with the opened page in the address. To do is always about the last 28 days, so it has none.
 
 ## Permissions in the admin
 
 `access.mine` returns the actor's effective permissions, asked of the same policy that decides each call, per site and content type. The admin uses it to hide or disable what would be
-refused. Field permissions come from the manifest's `requiresPermission`. It is a convenience: the core checks every call, and publish
-and approval decisions still come from dry runs. The CLI and agents can use it to explain what they can't do.
+refused. The core checks every call, and publish
+and approval decisions still come from dry runs.
 
 - **`operations`** lists the operations the policy allows without looking at an input. An input can need more, such as a field's permission. **`permissions`** is concrete, never `*`.
 - **Each site's types** have their content permissions, whether the actor may publish directly and, when not, the approval policy's reason, and the fields the actor can't change. Sites a
   limit leaves out aren't listed. `unsited` has the same for the types whose entries can stand outside any site. The top level leaves out what only a limited grant gives.
-- **`limited`** lists a type's narrower grants: permissions, subtree, locales and own entries only ([09](09-security.md#grant-limits-m21)).
+- **`limited`** lists a type's limited grants: permissions, subtree, locales and own entries only ([09](09-security.md#grant-limits-m21)).
+- **`create`** says where a limited actor may add the type (anywhere, below some pages, nowhere) in the shared drafts, or in `changeset`.
 - **`approve`** is true for a person, never an agent, whom the policy lets approve. Approving also takes a recent step-up and, with four-eyes, somebody other than the author.
 
-**The admin holds no rule about limits.** The core reports what the actor may change, per entry (`entries.get`'s `sys.rights` and the `rights` of each `sites.tree` item).
+**The admin holds no rule about limits.** The core reports what the actor may change, per entry (`entries.get`'s `sys.rights` and the `rights` of each `sites.tree` item, with whether it may be copied).
 
-- **The tree** says once why part of it is read-only. A page outside the actor's limits is marked *Read-only*, can't be dragged or moved, and its menu offers only Open and Duplicate. New
-  page at the top level is offered only for types the actor changes everywhere.
+- **The tree** says once why part of it is read-only. A page outside the actor's limits is marked *Read-only*, can't be dragged or moved, and its menu offers only Open.
+- **New and Duplicate** show only where the entry can be made, and *Place under* lists only pages it may go under, their own section first.
 - **The editor** opens such an entry read-only with the reason, takes no lease, and offers no publish, unpublish, request for approval or delete. With a locale limit, the shared fields are read-only, and
   the page can't be moved.
-- **Type lists** don't carry rights per entry, so an entry opened from one is judged in the editor.
+- **Type lists** carry no rights per entry: the editor judges one opened from there.
 
 ## Languages
 
@@ -1028,8 +1018,8 @@ and approval decisions still come from dry runs. The CLI and agents can use it t
 
 ### The admin's own text
 
-- Every string the admin shows is in a typed TypeScript catalog: `en` defines the keys, `nb` must give every one (a
-  test fails otherwise). Plurals use `Intl.PluralRules`; dates, times, numbers and lists use `Intl` in the UI language.
+- Every string the admin shows is in both languages. Plurals, dates, times, numbers and lists follow the UI language.
+- **The admin says request (forespørsel) for a changeset and draft (utkast) for the shared draft**: new writers understood neither.
 - The host's own pages (sign-in, invitations, recovery, step-up, consent) and its emails come in the same languages,
   from .NET resources.
 
@@ -1089,13 +1079,10 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 - The page is configured through the `aronia-config` meta tag (the shipped languages and the assistant). Each site's preview address is `sites.list`'s. The admin's origin in a preview link is the page's
   own, which the host confirms to the site from `Aronia:Admin:Origin` or its issuer.
 - Heavy parts load when first opened ([above](#pages-that-load-when-opened)), and the script that every page waits for holds none of them.
-- **The tests hold three things** that a review wouldn't notice: every string is in every language, every component has stories that pass axe, and the editor session keeps its promises ([Saving](#saving)) against a
-  second writer in random orders.
-- What only a browser can show (focus, contrast, the preview in its frame, two people at once) is checked by `scripts/e2e-admin.sh`.
 
 ## New operations and model attributes
 
-What the admin needed beyond the operations that were there. Each is an ordinary catalog operation, so the CLI and MCP have it too, or a model attribute.
+Each is an ordinary catalog operation, so the CLI and MCP have it too, or a model attribute.
 
 | What | Purpose |
 |---|---|
@@ -1104,36 +1091,28 @@ What the admin needed beyond the operations that were there. Each is an ordinary
 | `redirects.list`, `redirects.check` | A site's redirects, and where an address leads ([06](06-api.md#redirects)) |
 | `entries.search` | Full-text search over drafts and published content in a layer, filtered by what the actor can read |
 | `entries.find` additions | Sorting, status, locale, `editedBy` and media-type filters; rows with status, locales, last edit and leases |
-| `entries.duplicate`, `entries.diff`, `entries.events` | Duplicate an entry; diff two versions; an entry's events |
-| `drafts.list`, `drafts.discard` | An entry's drafts across layers; discard one |
-| `drafts.lease`, `drafts.releaseLease` | Edit leases ([Edit leases](#edit-leases)) |
 | `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, in one transaction |
 | `changesets.list` additions | Kind, owner and author filters; `awaitingMyReview` |
 | `uploads.file` | A blob's file, or a transform within the unsigned policy, for unpublished assets |
-| `access.mine` | The actor's effective permissions ([Permissions in the admin](#permissions-in-the-admin)) |
 | `users.setPreferences`, `users.invite` `language` | The person's language; an invitation's language |
 
 - **`awaitingMyReview`** asks the approve gate's own rules, and leaves out changesets the caller wrote to, whether four-eyes is on or not.
 - **Duplicating** copies every part as the layer has it into a new draft, validated like any new entry and never published. The copy goes right after the original. A page's slug is the first of `{slug}-copy`,
   `{slug}-copy-2`, … whose path no page holds, published or drafted. While a draft moves what the path hangs off, it is checked both as drafted and as it would publish now, so the copy and the move can publish in either order. Its `[Unique]` fields are left
   empty. A singleton isn't duplicated.
-- **Discarding** writes a checkpoint of each part's draft first, because it is the one draft write that loses work. A person who discards by mistake gets it back with `entries.restoreVersion`. Agents confirm a discard, and people aren't asked
+- **Discarding** writes a checkpoint of each part's draft first, because it is the one draft write that loses work. `entries.restoreVersion` gets it back. Agents confirm a discard, and people aren't asked
   twice. `changesets.addEntry`'s `move` writes the same checkpoint of the shared draft it moves.
 - **Events** (`entries.events`): content events for anyone who reads content, the rest with `audit.read` or to the actor who did it ([09](09-security.md#audit)).
 - **`uploads.file`** serves with `content:read`, sandboxed and as an attachment for active types, and a transform only within the unsigned policy.
 
 ## Later
 
-The first cut keeps room for these; none of them is in it.
-
 - **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
   the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
-  and loads into the editor registry. Built-in editors use the same registry, so a plugin is one more entry in it.
-  The same mechanism can later give modules pages and navigation entries, panels in the editor and actions in Find.
+  and loads into the editor registry.
   It needs a public, versioned API (`@aronia-cms/admin-extensions`: the registration, the session's typed client,
   i18n, the tokens and a few components) and one React shared through an import map, whose hash the host adds to the
-  CSP; that is an ADR of its own when it is built. The assistant (M22) doesn't wait for it: its UI is the admin's own.
-  Extensions are code deployed with the host, never written in the admin.
+  CSP; that is an ADR of its own when it is built.
 - More UI languages, cropping per preset, asset folders, and real-time co-editing on top of
   patches (a CRDT per rich-text field while a session is open; TipTap's Yjs binding is the likely path; open question 1
   in [12](12-roadmap.md#open-questions)).

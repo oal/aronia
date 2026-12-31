@@ -3938,6 +3938,50 @@ public sealed class SyncModelChangeTests : IDisposable
             "SELECT count(*) FROM aronia.reference_index WHERE from_entry_id = $1 AND to_entry_id = $2", Guid.Parse(entry), Guid.Parse(root)));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_entry_the_source_has_cleared_leaves_with_the_page_it_referred_to_without_a_conflict(bool push)
+    {
+        await using var pair = await Pair.StartAsync(push, _sourceBlobs, _targetBlobs);
+        var (author, root) = await DocsBaseAsync(pair);
+        var entry = await PublishArticleAsync(pair, "entry", author, root);
+        await WaitForChangeAsync(pair.Source, entry, i => i.Live, pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+
+        // The source publishes a page the entry refers to, and the sync leaves the changeset open with both.
+        var gone = await PublishArticleAsync(pair, "gone", author, root);
+        await EditAsync(pair.Source, entry, "related", gone, "en");
+        await WaitForChangeAsync(pair.Source, entry, i => SyncItemRefersTo(i, gone), pair.Target);
+        Assert.NotNull((await ApplyOneAsync(pair, push)).Changeset);
+        var pending = await pair.PendingChangesetAsync();
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.drafts WHERE changeset_id = $1 AND entry_id = $2", pending, Guid.Parse(entry)));
+        Assert.Equal(1, await Database.ScalarAsync(pair.Target,
+            "SELECT count(*) FROM aronia.entries WHERE id = $1 AND created_in = $2", Guid.Parse(gone), pending));
+
+        // The source clears the entry's reference and deletes the page: the entry is as published here already.
+        (await pair.Source.Authoring.PatchJson($"entries/{entry}", new JsonObject { ["set"] = new JsonObject { ["related"] = null } })).Expect(HttpStatusCode.OK);
+        (await pair.Source.Authoring.PostJson($"entries/{entry}/publish")).Expect(HttpStatusCode.OK);
+        (await pair.Source.Authoring.PostJson($"entries/{gone}/delete")).Expect(HttpStatusCode.OK);
+        await WaitForChangeAsync(pair.Source, entry, i => !SyncItemRefersTo(i, gone), pair.Target);
+        await WaitForChangeAsync(pair.Source, gone, i => !i.Live, pair.Target);
+
+        // Both leave the open changeset without the entry being reported as a conflict.
+        Assert.Empty(await ApplyAllIntoOpenAsync(pair, push));
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Null((await pair.Target.ExecuteAsync(new ListSyncSources())).Items.Single().PendingChangeset);
+        Assert.Null(await FieldAsync(pair.Target, entry, "related", site: "docs", locale: "en"));
+        Assert.Equal("Heading", await FieldAsync(pair.Target, entry, "heading", site: "docs", locale: "en"));
+        Assert.Equal(0, await Database.ScalarAsync(pair.Target, "SELECT count(*) FROM aronia.entries WHERE id = $1", Guid.Parse(gone)));
+
+        // The entry's next change arrives as usual.
+        await EditAsync(pair.Source, entry, "summary", "After", "en");
+        await WaitForChangeAsync(pair.Source, entry, i => ItemField(i, "summary") == "After", pair.Target);
+        Assert.Empty(await pair.SyncAsync());
+        Assert.Equal("After", await FieldAsync(pair.Target, entry, "summary", site: "docs", locale: "en"));
+    }
+
     private static bool SyncItemRefersTo(SyncItem item, string entry) =>
         System.Text.Json.JsonSerializer.Serialize(item).Contains(entry, StringComparison.OrdinalIgnoreCase);
 

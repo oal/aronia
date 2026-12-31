@@ -4,11 +4,15 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { mayRun, useAccess, useAdminClient, useApp, useIsMe, useWorkingIn, type ChangesetRecord } from "../app.js";
+import { approversText, type Approvers } from "../components/Approvers.js";
 import { Icon } from "../components/icons.js";
+import { useMovedOn } from "../components/refresh.js";
 import { Button, RelativeTime } from "../components/ui.js";
 import { useWorkingChangeset } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
 import { actorWithClient, changesetTitle, returnedOf, type ActorLike } from "../model/review.js";
+import { formatHere } from "../pages/changeset/zones.js";
+import { endsText } from "./endTime/words.js";
 import type { EditorTarget } from "./session.js";
 
 export interface Approval {
@@ -20,6 +24,8 @@ export interface Approval {
   mine: boolean;
   /** What they said as they asked or sent it back. */
   comment: string | null;
+  /** Who can approve it, while it waits and the core says. */
+  approvers: Approvers | null;
 }
 
 /** The changeset's approval, for the entry open in it; null while nobody was asked, once it is scheduled or finished, or outside a changeset. */
@@ -31,11 +37,11 @@ export function useApproval(changeset: string | null): Approval | null {
   const asked = data.review?.requested ?? null;
   const mine = asked !== null && isMe(asked.by);
   const returned = returnedOf(data);
-  if (returned) return { state: "returned", by: returned.by, at: returned.at, mine, comment: returned.comment };
-  if (data.state === "in_review") return asked ? { state: "waiting", by: asked.by, at: asked.at, mine, comment: asked.comment ?? null } : null;
+  if (returned) return { state: "returned", by: returned.by, at: returned.at, mine, comment: returned.comment, approvers: null };
+  if (data.state === "in_review") return asked ? { state: "waiting", by: asked.by, at: asked.at, mine, comment: asked.comment ?? null, approvers: data.review.approvers ?? null } : null;
   if (data.state !== "approved") return null;
   const approved = data.review?.approvals?.filter((a) => a.current).at(-1);
-  return approved ? { state: "approved", by: approved.by, at: approved.at, mine, comment: null } : null;
+  return approved ? { state: "approved", by: approved.by, at: approved.at, mine, comment: null, approvers: null } : null;
 }
 
 /** Said by a screen reader when the approval changes. The note beside it has a time that is written anew each minute, so it isn't said. */
@@ -67,7 +73,7 @@ export function ApprovalNote({ changeset, canWrite, onTakeBack = null }: { chang
           <strong className="editor-note-title">
             {state === "waiting" && mine ? rich("approval.asked", { when }) : rich(state === "approved" ? "approval.approved" : state === "returned" ? "approval.returned" : "approval.askedBy", { who: actorWithClient(approval.by, i18n, adminClient), when })}
           </strong>{" "}
-          {state === "waiting" && mine && !reviews ? t(canWrite ? "approval.editorDecides.edit" : "approval.editorDecides") : canWrite && state !== "returned" ? t(state === "approved" ? "approval.editDrops" : "approval.editGoesOn") : null}
+          {state === "waiting" && mine && (approval.approvers ? !approval.approvers.you : !reviews) ? approval.approvers ? `${approversText(approval.approvers, i18n)}${canWrite ? ` ${t("approvers.goOn")}` : ""}` : t(canWrite ? "approval.editorDecides.edit" : "approval.editorDecides") : canWrite && state !== "returned" ? t(state === "approved" ? "approval.editDrops" : "approval.editGoesOn") : null}
         </span>
         {approval.comment ? (
           <q className="approval-comment" data-testid="approval-comment">
@@ -81,7 +87,7 @@ export function ApprovalNote({ changeset, canWrite, onTakeBack = null }: { chang
         </Button>
       ) : null}
       <Link to="/changesets/$id" params={{ id: changeset }} className="button button-secondary button-sm" data-testid="approval-review">
-        {t(state === "returned" ? "approval.open" : mine ? "approval.seeSent" : reviews && state === "waiting" ? "approval.review" : "approval.open")}
+        {t(state === "returned" ? "approval.open" : mine ? "approval.seeSent" : reviews && state === "waiting" && approval.approvers?.you !== false ? "approval.review" : "approval.open")}
       </Link>
     </div>
   );
@@ -99,6 +105,14 @@ export interface SentWork {
   takenDown: boolean;
   /** The languages it changes, where it changes nothing in the one that is open. */
   elsewhere: readonly string[];
+  /** The shared draft has changes that are newer than what is scheduled. */
+  newer: boolean;
+  /** The parts of the entry it has a draft of, with the fields they change. */
+  drafts: readonly { locale: string | null; fields: readonly string[] }[];
+  /** The end times it sets, for all of the entry (`locale` null) or a language, once they are read: null cancels the one there is. */
+  ends: readonly { locale: string | null; at: string | null }[];
+  /** An end time is all it changes. */
+  onlyEnd: boolean;
 }
 
 /** What the bar says in place of "Nothing to publish" while work is on its way. */
@@ -133,15 +147,15 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
         ? REFRESH_MS
         : false),
   });
-  const layers = new Map<string, SentWork["layer"] & { state: string; locales: (string | null)[]; changes: { kind: string; locale: string | null }[] }>();
+  const layers = new Map<string, SentWork["layer"] & { state: string; drafted: SentWork["drafts"][number][]; changes: { kind: string; locale: string | null }[] }>();
   const layerOf = (changeset: SentWork["layer"] & { id: string; state: string }) => {
-    const layer = layers.get(changeset.id) ?? { ...changeset, locales: [], changes: [] };
+    const layer = layers.get(changeset.id) ?? { ...changeset, drafted: [], changes: [] };
     layers.set(changeset.id, layer);
     return layer;
   };
   for (const d of enabled ? (drafts.data?.items ?? []) : []) {
     if (d.changeset === null || !(d.changeset.state in SENT_WORDS)) continue;
-    layerOf(d.changeset).locales.push(d.locale);
+    layerOf(d.changeset).drafted.push({ locale: d.locale, fields: d.changedFields });
   }
   for (const c of enabled ? (drafts.data?.changes ?? []) : []) {
     // A recorded restore does nothing here: `drafts.list` only answers for an entry that isn't deleted.
@@ -157,10 +171,33 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
       retry: false,
     })),
   });
-  return [...layers].flatMap(([id, { locales, changes, ...layer }], i): SentWork[] => {
+  useMovedOn(!enabled || drafts.isPending || records.some((r) => r.isPending) ? null : [...layers].map(([id, { state }], i) => ({ id, state: records[i]?.data?.state ?? state })), target.entry);
+  // When an end time is, only the entry as the changeset has it says: one read for each language it is set for.
+  const ending = [...layers].flatMap(([id, { changes }]) => {
+    const locales = [...new Set(changes.filter((c) => c.kind === "publishUntil").map((c) => c.locale))];
+    return locales.length === 0 ? [] : [{ id, locales }];
+  });
+  const endReads = useQueries({
+    queries: ending.map(({ id, locales }) => ({
+      queryKey: ["changeset", id, "ends", target.entry, locales.join()],
+      queryFn: () =>
+        Promise.all(
+          locales.map(async (locale) => {
+            const { sys } = await api.call("entries.get", { entry: target.entry, changeset: id, ...(locale === null ? {} : { locale }) });
+            return { locale, at: (locale === null ? sys.publishUntilEntry : sys.publishUntilLocale) ?? null };
+          }),
+        ),
+      staleTime: REFRESH_MS,
+      refetchInterval: REFRESH_MS,
+      retry: false,
+    })),
+  });
+  const newer = drafts.data?.items.some((d) => d.changeset === null && d.changedFields.length > 0) === true;
+  return [...layers].flatMap(([id, { drafted, changes, ...layer }], i): SentWork[] => {
     const changeset = records[i]?.data ?? null;
     const state = changeset?.state ?? layer.state;
     if (!(state in SENT_WORDS)) return [];
+    const locales = drafted.map((d) => d.locale);
     const here = [...locales.filter((l) => l === null || l === target.locale), ...changes.filter((c) => c.locale === null || c.locale === target.locale)].length > 0;
     const elsewhere = here
       ? []
@@ -169,12 +206,21 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
     const takenDown = here
       ? changes.some((c) => (c.locale === null || c.locale === target.locale) && takesDown(c.kind))
       : elsewhere.every((l) => changes.some((c) => c.locale === l && takesDown(c.kind)));
-    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown, elsewhere }];
+    return [{ id, state: state as SentWork["state"], changeset, layer, takenDown, newer: newer && state === "scheduled" && locales.length > 0 && !takenDown, elsewhere, drafts: drafted, ends: endReads[ending.findIndex((e) => e.id === id)]?.data ?? [], onlyEnd: drafted.length === 0 && changes.every((c) => c.kind === "publishUntil") }];
   });
 }
 
 /** Over the bar, in the shared draft: the entry's changes that aren't seen here because they wait or are scheduled, and the way to them. */
-export function SentNotes({ work, target, title: name, canWrite }: { work: readonly SentWork[]; target: EditorTarget; title: string; canWrite: boolean }) {
+export function SentNotes({ work, target, title: name, canWrite, hasChanges = false, onUpdate = null }: {
+  work: readonly SentWork[];
+  target: EditorTarget;
+  title: string;
+  canWrite: boolean;
+  /** The open form has changes that aren't on the site. */
+  hasChanges?: boolean;
+  /** Takes the newer changes into what is scheduled; null where the person can't. */
+  onUpdate?: ((request: { id: string; title: string }) => void) | null;
+}) {
   const i18n = useI18n();
   const { t, rich } = i18n;
   const isMe = useIsMe();
@@ -188,7 +234,7 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
   }, [saidHere, dismissLeft]);
   return (
     <div role="status" className="sent-notes">
-      {work.map(({ id, state, changeset, layer, takenDown, elsewhere }) => {
+      {work.map(({ id, state, changeset, layer, takenDown, elsewhere, newer, ends, onlyEnd }) => {
         const title = elsewhere.length > 0 ? t("sent.titleIn", { title: name, language: i18n.list(elsewhere.map((l) => i18n.languageName(l, true))) }) : name;
         const asked = changeset?.review?.requested ?? null;
         const mine = asked !== null && isMe(asked.by);
@@ -198,15 +244,18 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
             {changesetTitle(changeset ?? layer, i18n)}
           </Link>
         );
-        const goesOn = state !== "scheduled" && !takenDown && canWrite && (mine || !reviews);
-        const says = takenDown
+        const isBehind = state === "scheduled" && !takenDown && (newer || (hasChanges && elsewhere.length === 0));
+        const goesOn = state !== "scheduled" && !takenDown && !onlyEnd && canWrite && (mine || !reviews);
+        const says = onlyEnd
+          ? t(ends.length === 0 ? `sent.end.${state}` : ends.every((e) => e.at === null) ? `sent.end.none.${state}` : `sent.end.set.${state}`, { title: name, when: endsText(ends.filter((e) => e.at !== null), i18n) })
+          : takenDown
           ? state === "scheduled"
-            ? (at ? t("sent.takenDown", { title, when: i18n.dateTime(at) }) : t("sent.takenDownPlain", { title }))
+            ? (at ? t("sent.takenDown", { title, when: formatHere(at, i18n.lang) }) : t("sent.takenDownPlain", { title }))
             : state === "approved"
               ? t("sent.takenDown.approved", { title })
               : t(mine ? "sent.takenDown.waiting.mine" : "sent.takenDown.waiting", { title })
           : state === "scheduled"
-            ? (at ? t("sent.scheduled", { title, when: i18n.dateTime(at) }) : t("sent.scheduledPlain", { title }))
+            ? (at ? t("sent.scheduled", { title, when: formatHere(at, i18n.lang) }) : t("sent.scheduledPlain", { title }))
             : t(state === "approved" ? "sent.approved" : mine ? "sent.waiting.mine" : "sent.waiting", { title });
         return (
           <div key={id} className="editor-note approval-note" data-testid="sent-note" data-state={state}>
@@ -216,17 +265,23 @@ export function SentNotes({ work, target, title: name, canWrite }: { work: reado
                 <strong className="editor-note-title">{says}</strong>{" "}
                 {state === "in_review" && asked
                   ? rich(mine ? "sent.asked.mine" : "sent.asked", { who: actorWithClient(asked.by, i18n, adminClient), when: <RelativeTime value={asked.at} />, changeset: link })
-                  : rich(takenDown ? (state === "approved" ? "sent.takenDownApprovedIn" : "sent.takenDownIn") : "sent.in", { changeset: link })}{" "}
-                {takenDown || elsewhere.length > 0 ? null : t("sent.without", { title })}
+                  : rich(onlyEnd || (takenDown && state === "approved") ? "sent.takenDownApprovedIn" : takenDown ? "sent.takenDownIn" : "sent.in", { changeset: link })}{" "}
+                {state === "in_review" && mine && changeset?.review.approvers && !changeset.review.approvers.you ? `${approversText(changeset.review.approvers, i18n)} ` : null}
+                {takenDown || onlyEnd || elsewhere.length > 0 ? null : isBehind ? t("sent.newer") : t("sent.without", { title })}
               </span>
             </p>
+            {isBehind && onUpdate !== null ? (
+              <Button size="sm" onPress={() => onUpdate({ id, title: changesetTitle(changeset ?? layer, i18n) })} data-testid="sent-update">
+                {t("sent.update")}
+              </Button>
+            ) : null}
             {goesOn ? (
               <Link to="/entries/$id" params={{ id: target.entry }} search={{ ...((elsewhere[0] ?? target.locale) ? { locale: elsewhere[0] ?? target.locale! } : {}), changeset: id, mode: "edit" }} className="button button-secondary button-sm" data-testid="sent-go-on">
                 {t("sent.goOn")}
               </Link>
             ) : (
               <Link to="/changesets/$id" params={{ id }} search={{}} className="button button-secondary button-sm" data-testid="sent-see">
-                {t(state === "in_review" && reviews ? "approval.review" : "sent.see")}
+                {t(state === "in_review" && reviews && changeset?.review.approvers?.you !== false ? "approval.review" : "sent.see")}
               </Link>
             )}
           </div>

@@ -927,13 +927,13 @@ describe("saving alongside someone else (M12-A2)", () => {
   });
 
   it("holds the whole batch when the refusal names no field (a closed changeset), and says so", async () => {
-    const closed: Answer = { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The changeset takes no writes.", errors: [] } };
+    const closed: Answer = { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "changesetNotOpen", detail: "The request takes no writes.", errors: [] } };
     const fake = host({ update: () => closed });
     const heading = await open(fake);
     fireEvent.change(heading, { target: { value: "Typed" } });
     fireEvent.blur(heading);
     const notice = await screen.findByTestId("unsaved-changes");
-    expect(within(notice).getByText(/The changeset takes no writes\./)).toBeTruthy();
+    expect(within(notice).getByText(/The request takes no writes\./)).toBeTruthy();
     expect(heading).toHaveProperty("value", "Typed");
     expect(updates(fake)).toHaveLength(1);
   });

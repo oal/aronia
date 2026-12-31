@@ -372,11 +372,14 @@ internal static partial class EntryLoader
 
     /// <summary>
     /// The entries as the shared draft has them, as <see cref="LoadAsync"/> loads each, locked together and read in bulk. One that
-    /// isn't there for the actor (as there) is left out.
+    /// isn't there for the actor (as there) is left out. A read leaves them unlocked.
     /// </summary>
-    public static async ValueTask<IReadOnlyDictionary<Guid, LoadedEntry>> LoadSharedAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    public static async ValueTask<IReadOnlyDictionary<Guid, LoadedEntry>> LoadSharedAsync(OperationContext ctx, IReadOnlyCollection<Guid> ids, CancellationToken ct, bool lockEntries = true)
     {
-        await ctx.Content.LockEntriesAsync([.. ids.Order()], ct).ConfigureAwait(false);
+        if (lockEntries)
+        {
+            await ctx.Content.LockEntriesAsync([.. ids.Order()], ct).ConfigureAwait(false);
+        }
         var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
         return inputs.Values
             .Where(i => i.Entry.CreatedIn is null && i.Entry.Lifecycle == "active" && (ctx.ReadsEverySite || ctx.Actor.ReadsSite(i.Entry.SiteId)))

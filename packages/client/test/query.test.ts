@@ -434,6 +434,34 @@ describe("the wire forms", () => {
     expect([first.searchParams.get("offset"), first.searchParams.get("cursor")]).toEqual(["1", null]);
     expect([second.searchParams.get("offset"), second.searchParams.get("cursor")]).toEqual([null, "c1"]);
   });
+
+  it("sends a search's offset and count, types its total, and drops offset on the next page", async () => {
+    const { impl, calls } = fakeFetch([() => json({ items: [], next: null, total: 1000, totalKind: "moreThan", meta: { cacheTags: [] } })]);
+    const client = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: impl });
+    const query = client.q.search("bike", { offset: 10, count: "exact", limit: 5 });
+    expect(query.args).toMatchObject({ site: "main", q: "bike", offset: 10, count: "exact", limit: 5 });
+    const page = await client.run(query);
+    expectTypeOf(page.total).toEqualTypeOf<number | undefined>();
+    expectTypeOf(page.totalKind).toEqualTypeOf<"exact" | "moreThan" | "ranked" | undefined>();
+    expect([page.total, page.totalKind]).toEqual([1000, "moreThan"]);
+    const first = new URL(calls[0]!.url);
+    expect(Object.fromEntries(first.searchParams)).toMatchObject({ site: "main", q: "bike", limit: "5", offset: "10", count: "exact" });
+
+    const paged = fakeFetch([
+      () => json({ items: [], next: "c1", total: 1000, totalKind: "moreThan", meta: { cacheTags: [] } }),
+      () => json({ items: [], next: null, total: 1000, totalKind: "moreThan", meta: { cacheTags: [] } }),
+    ]);
+    const pagedClient = createClient<Schema>({ baseUrl: "http://cms.example.com", schema, fetch: paged.impl });
+    for await (const _ of pagedClient.pages(query)) {
+      // two pages
+    }
+    expect(paged.calls).toHaveLength(2);
+    const pagedFirst = new URL(paged.calls[0]!.url);
+    const pagedSecond = new URL(paged.calls[1]!.url);
+    expect([pagedFirst.searchParams.get("offset"), pagedFirst.searchParams.get("cursor")]).toEqual(["10", null]);
+    expect([pagedSecond.searchParams.get("offset"), pagedSecond.searchParams.get("cursor")]).toEqual([null, "c1"]);
+    expect(pagedSecond.searchParams.get("count")).toBe("exact");
+  });
 });
 
 describe("batch", () => {

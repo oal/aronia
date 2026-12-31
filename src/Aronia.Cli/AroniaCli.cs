@@ -49,6 +49,7 @@ internal static class AroniaCli
         output = new CliOutput(context, CliOutput.Choose(parse.GetValue(json), parse.GetValue(jsonl), parse.GetValue(text), context.IsTerminal))
         {
             CommandLine = string.Join(' ', args.Select(Quote)),
+            ExplicitFormat = parse.GetValue(json) || parse.GetValue(jsonl) || parse.GetValue(text),
         };
 
         var formats = new[] { parse.GetValue(json), parse.GetValue(jsonl), parse.GetValue(text) }.Count(f => f);

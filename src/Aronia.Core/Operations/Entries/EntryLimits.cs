@@ -266,7 +266,7 @@ internal static class EntryLimits
     private static bool Deletes(EntryOutcome outcome) => outcome.Plan.Lifecycle == "deleted";
 
     /// <summary>Whether a publish changes nothing its actor is asked about: an entry with nothing to publish, or whose routes alone are computed again.</summary>
-    private static bool Unasked(EntryPlan plan) =>
+    internal static bool Unasked(EntryPlan plan) =>
         plan.IsEmpty || (plan.Reroute && plan.Publish.Count == 0 && plan.Unpublish.Count == 0 && plan.Lifecycle is null && !plan.Create && plan.Move is null);
 
     /// <summary>
@@ -405,7 +405,68 @@ internal static class EntryLimits
         IReadOnlyList<string> Allowed(EntryPlace place) =>
             [.. Reported.Where(p => ctx.Actor.HasPermission(p) && ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [p], [place]) is null)];
         var matchedItems = await MatchedWrites.MayChangeItemsAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
-        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems);
+        // A copy hangs where the original does, and is the actor's own (DuplicateEntryHandler); the invariant part asks the most.
+        var copy = new EntryPlace(Guid.Empty, loaded.Entry.SiteId, loaded.Type.Key, [null], ctx.Actor.Id, [Guid.Empty, .. chain.Skip(1)]);
+        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems) { Duplicate = !loaded.Type.IsSingleton && Allowed(copy).Contains(Permissions.ContentWrite) };
+    }
+
+    /// <summary>
+    /// Where the actor may make a new entry of a type in a site (null: of no site), by the place and policy a create asks
+    /// (<see cref="RequireCreateAsync"/>), in a layer (null: the shared drafts): a page of the tree under some pages, a mounted one where its mount page is, one whose
+    /// address begins at an entry it names under some of those. Null for an actor without a limited grant. A convenience, as <see cref="RightsAsync"/> is.
+    /// </summary>
+    public static async ValueTask<CreatePlace?> CreatePlaceAsync(OperationContext ctx, ContentTypeSchema type, string? site, Guid? layer, ChainReads reads, CancellationToken ct)
+    {
+        if (ctx.Actor.Grants is not { } grants)
+        {
+            return null;
+        }
+        // The invariant part asks the most: a grant that covers it covers every locale.
+        bool May(IReadOnlyList<Guid> above) => ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [Permissions.ContentWrite],
+            [new EntryPlace(Guid.Empty, site, type.Key, [null], ctx.Actor.Id, [Guid.Empty, .. above])]) is null;
+        if (May([]))
+        {
+            return new CreatePlace(true, []);
+        }
+        var subtrees = grants.Select(g => g.Limits.Subtree).OfType<Guid>().Distinct().Where(id => May([id])).ToList();
+        if (subtrees.Count == 0 || site is null || type.Route is not { } route)
+        {
+            return new CreatePlace(false, []);
+        }
+        if (!route.IsTree && route.Reference is null)
+        {
+            var mounted = await AnchorAsync(ctx, type, site, [], layer, reads, ct).ConfigureAwait(false) is { } page &&
+                May(await ChainAsync(ctx, page, layer, ct, reads: reads).ConfigureAwait(false));
+            return new CreatePlace(mounted, []);
+        }
+        var under = new List<Guid>();
+        foreach (var id in subtrees)
+        {
+            if (await reads.FindAsync(id, layer, ct).ConfigureAwait(false) is { Entry.Lifecycle: "active" } page && page.Entry.SiteId == site && (!route.IsTree || TakesBelow(ctx.Schema, page.Type, type, site)))
+            {
+                under.Add(id);
+            }
+        }
+        return new CreatePlace(false, under);
+    }
+
+    /// <summary>Whether the tree rules let a page of a type go right under another, or under a page that may be made there.</summary>
+    private static bool TakesBelow(ContentSchema schema, ContentTypeSchema above, ContentTypeSchema type, string site)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal) { above.Key };
+        var next = new Queue<ContentTypeSchema>([above]);
+        while (next.TryDequeue(out var at))
+        {
+            if (at.AllowsChild(type))
+            {
+                return true;
+            }
+            foreach (var child in schema.Types.Where(t => !t.Retired && t.AllowedIn(site) && at.AllowsChild(t) && seen.Add(t.Key)))
+            {
+                next.Enqueue(child);
+            }
+        }
+        return false;
     }
 
     /// <summary>Asks the executor's policy, and throws its refusal.</summary>
@@ -595,7 +656,17 @@ internal static class EntryLimits
 /// (<see cref="Variant"/>; the same as <see cref="Invariant"/> for an entry without variants) and for its invariant part
 /// (<see cref="Invariant"/>: fields shared by every locale, its place, deleting and moving it).
 /// </summary>
-public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant, bool MatchedItems);
+public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant, bool MatchedItems)
+{
+    /// <summary>Whether they let the actor make a copy of the entry, which <c>entries.duplicate</c> puts beside it.</summary>
+    public bool Duplicate { get; init; }
+}
+
+/// <summary>
+/// Where an actor with a limited grant may make a new entry of a type in a site (<see cref="EntryLimits.CreatePlaceAsync"/>): <paramref name="Anywhere"/>,
+/// or only under the pages <paramref name="Under"/> names (right under one, or further down). Neither: nowhere.
+/// </summary>
+public sealed record CreatePlace(bool Anywhere, IReadOnlyList<Guid> Under);
 
 /// <summary>The places a publish is judged at (<see cref="EntryLimits.PublishPlacesAsync"/>): every one, and those of the entries it deletes.</summary>
 internal sealed record PublishPlaces(IReadOnlyList<EntryPlace> All, IReadOnlyList<EntryPlace> Deleted);

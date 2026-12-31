@@ -45,6 +45,7 @@ export function useFormValue({
   type,
   target,
   readOnly,
+  takenBy = null,
   announce,
   translation = null,
   sharedHint = false,
@@ -64,6 +65,7 @@ export function useFormValue({
   type: TypeDef;
   target: EditorTarget;
   readOnly: boolean;
+  takenBy?: string | null;
   announce: (message: string) => void;
   translation?: TranslationView | null;
   /** The entry is shown in a language other than its site's first (see FormContextValue.sharedHint). */
@@ -234,6 +236,7 @@ export function useFormValue({
     otherLanguages,
     otherValues,
     readOtherValues: readOthers,
+    takenBy,
     goesOn: session.goesOn,
     readOnlyFields,
     valueAt,
@@ -274,6 +277,7 @@ export function useFormValue({
     otherLanguages,
     otherValues,
     readOthers,
+    takenBy,
     session.goesOn,
     readOnlyFields,
     valueAt,

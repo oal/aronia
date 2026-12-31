@@ -35,6 +35,8 @@ export interface CreationInput {
   readonly sitesLoaded?: boolean | undefined;
   /** The site picked in the create dialog, if any. */
   readonly pickedSite?: string | null | undefined;
+  /** Whether the person may make the type in a site (null: one that belongs to no site), from rights.ts. Left out: anywhere. */
+  readonly may?: ((type: TypeDef, site: string | null) => boolean) | undefined;
 }
 
 export interface CreationTarget {
@@ -63,31 +65,34 @@ const NOT_OFFERED: CreationTarget = { offered: false, possibleSites: [], site: n
  *   types allowed in that site are offered (a type list opened for a type with one possible site still uses it). One
  *   possible site is used; else the switcher's site when it is possible; else the create step asks, using the picked
  *   site when it is still possible. No possible site: not offered.
+ * - A site where the person may not make the type (`may`) counts as one it isn't allowed in.
  * - A required reference in a shared entry offers only types that may be shared.
  * - A localized entry in a site keeps the place's locale when it is created in the place's site and that site has it;
  *   otherwise it uses the created site's default. A reference uses the open form's locale under the same condition.
  */
 export function creationTarget(input: CreationInput): CreationTarget {
-  const { type, place, sites, sitesLoaded = true, pickedSite = null } = input;
+  const { type, place, sites, sitesLoaded = true, pickedSite = null, may = () => true } = input;
+  const allowed = (site: string) => allowedIn(type, site) && may(type, site);
   const isReference = place.from === "reference";
 
   if (isReference && place.site === null && place.required && needsSite(type)) return NOT_OFFERED;
 
   if (!needsSite(type)) {
+    if (!may(type, null)) return NOT_OFFERED;
     const locale = type.localized ? (place.locale ?? sites.find((s) => s.id === place.site)?.defaultLocale ?? null) : null;
     return { offered: true, possibleSites: [], site: null, ask: false, locale };
   }
 
   // With a site in the switcher the palette offers only types allowed there.
-  if (place.from === "palette" && place.site !== null && !allowedIn(type, place.site)) return NOT_OFFERED;
+  if (place.from === "palette" && place.site !== null && !allowed(place.site)) return NOT_OFFERED;
 
   let possibleSites: string[];
   if (isReference && place.site !== null) {
-    if (!allowedIn(type, place.site)) return NOT_OFFERED;
+    if (!allowed(place.site)) return NOT_OFFERED;
     if (sitesLoaded && !sites.some((s) => s.id === place.site)) return NOT_OFFERED;
     possibleSites = [place.site];
   } else {
-    possibleSites = sites.filter((s) => allowedIn(type, s.id)).map((s) => s.id);
+    possibleSites = sites.filter((s) => allowed(s.id)).map((s) => s.id);
     if (possibleSites.length === 0) return NOT_OFFERED;
   }
 

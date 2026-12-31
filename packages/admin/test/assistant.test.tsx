@@ -372,7 +372,7 @@ describe("a turn", () => {
     await waitFor(() => expect(screen.getAllByTestId("assistant-tool")).toHaveLength(3));
     fireEvent.click(await screen.findByTestId("assistant-stop"));
     const notice = await screen.findByTestId("assistant-stopped");
-    expect(notice.textContent).toContain("These changes were made and stay in the changeset");
+    expect(notice.textContent).toContain("These changes were made and stay in the request");
     expect(notice.textContent).toContain("won't remember this turn");
     // Only the write, not the search and the read.
     const changed = within(notice).getAllByTestId("assistant-tool");
@@ -570,7 +570,7 @@ describe("a turn", () => {
     await openPanel();
     await type("Fix the title");
     fireEvent.click(screen.getByTestId("assistant-send"));
-    expect((await screen.findByTestId("assistant-end")).textContent).toBe("Another answer took over, so this one ended. What it did stays in the changeset.");
+    expect((await screen.findByTestId("assistant-end")).textContent).toBe("Another answer took over, so this one ended. What it did stays in the request.");
     const row = screen.getByTestId("assistant-tool");
     expect(row.getAttribute("data-outcome")).toBe("unknown");
     expect(row.textContent).toContain("Interrupted before completing");
@@ -654,7 +654,7 @@ describe("a turn cut short", () => {
     await openPanel();
     fireEvent.keyDown(await type(shortenTurn.person!), { key: "Enter" });
     const notice = await screen.findByTestId("assistant-stopped");
-    expect(notice.textContent).toContain("The connection broke. These changes were made and stay in the changeset");
+    expect(notice.textContent).toContain("The connection broke. These changes were made and stay in the request");
     expect(within(notice).getAllByTestId("assistant-tool")).toHaveLength(1);
     expect(screen.getByTestId("assistant-person").textContent).toContain(shortenTurn.person!);
     expect(boxText()).toBe("");
@@ -721,7 +721,7 @@ describe("a turn cut short", () => {
     await openPanel();
     await screen.findByTestId("assistant-end");
     fireEvent.keyDown(await type("Go on"), { key: "Enter" });
-    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("completed on the server. Your message has been restored to the input box");
+    expect((await screen.findByTestId("assistant-stopped")).textContent).toContain("may still have made some. Your message has been restored to the input box");
     expect(screen.queryByTestId("assistant-end")).toBeNull();
     expect(boxText()).toBe("Go on");
   });
@@ -905,7 +905,7 @@ describe("a turn cut short", () => {
 });
 
 describe("a new conversation", () => {
-  it("asks to keep or abandon a changeset with changes, and abandons it after its dry run", async () => {
+  it("asks to keep or abandon a request with changes, and abandons it after its dry run", async () => {
     sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
     const { host } = setup();
     await openPanel();

@@ -58,7 +58,9 @@ export interface FormContextValue {
   sharedHint: boolean;
   /** Nothing can be written (someone else's lease, no permission). */
   readOnly: boolean;
-  /** Whether the actor may change the items of a matched list (adding, moving or removing one changes every language). */
+  /**
+   * Whether the actor may change the items of a matched list (its `sys.rights.matchedItems`).
+   */
   mayChangeItems: boolean;
   /** Whether a path is in a matched list: its top field is [Matched], and every list inside that field is matched too. */
   isMatchedList: (path: string) => boolean;
@@ -68,6 +70,8 @@ export interface FormContextValue {
   otherValues: ReadonlyMap<string, JsonObject>;
   /** Reads those languages again before a decision that depends on what they hold now. */
   readOtherValues: () => Promise<ReadonlyMap<string, JsonObject>>;
+  /** Who took over editing, when that is why nothing can be written. */
+  takenBy?: string | null;
   /** The field that still takes text though the form is read-only: someone else took over while the person was writing in it. */
   goesOn: string | null;
   /** Fields whose permission the actor lacks (access.mine's readOnlyFields), read-only. */
@@ -227,3 +231,6 @@ export function useFormValueAt(path: string | null): JsonValue | undefined {
   const read = () => (path === null ? undefined : ctx.valueAt(path));
   return useSyncExternalStore(subscribe, read, read);
 }
+
+/** Where the open asset's file is drawn large, on the stage, while its field is in the drawer; null elsewhere. The path and entry say which field it is. */
+export const FileStageContext = createContext<{ entry: string; path: string; place: HTMLElement } | null>(null);

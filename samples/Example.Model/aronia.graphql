@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:029d881ca0bf81ea97defec122d3c6f0c4276f013ab52d1df070eee9966ea64f). The model build writes it; don't edit it by hand.
+# manifest (sha256:85a51fbd5dd32ebb658c6e4c7222e3fc5e7992b9f76dc9e96a4b4aa9845c8eb5). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -236,6 +236,9 @@ type ImagePresets {
   thumb: String
 }
 
+"Components of the interface IChecklistItem."
+union IChecklistItem = ChecklistItem
+
 "Components of the interface ISection."
 union Section = Hero | Quote
 
@@ -392,6 +395,57 @@ type AuthorConnection {
   pageInfo: PageInfo!
   "With it selected, the listing counts every match."
   totalCount: Int
+}
+
+"Checklist: the entry type 'checklist'."
+type Checklist implements Entry {
+  id: ID!
+  locale: String
+  sys: Sys!
+  title: String
+  items: [IChecklistItem!]!
+}
+
+input ChecklistWhere {
+  and: [ChecklistWhere!]
+  or: [ChecklistWhere!]
+  not: ChecklistWhere
+  id: EntryIdFilter
+  publishedAt: DateTimeFilter
+  updatedAt: DateTimeFilter
+  createdAt: DateTimeFilter
+  firstPublishedAt: DateTimeFilter
+  locale: StringFilter
+  parent: IdFilter
+  ancestor: IdFilter
+}
+
+enum ChecklistSort {
+  publishedAt_ASC
+  publishedAt_DESC
+  updatedAt_ASC
+  updatedAt_DESC
+  createdAt_ASC
+  createdAt_DESC
+  firstPublishedAt_ASC
+  firstPublishedAt_DESC
+  title_ASC
+  title_DESC
+}
+
+"A page of 'checklist' entries."
+type ChecklistConnection {
+  nodes: [Checklist!]!
+  pageInfo: PageInfo!
+  "With it selected, the listing counts every match."
+  totalCount: Int
+}
+
+"ChecklistItem: the component type 'checklistItem'."
+type ChecklistItem {
+  key: String
+  text: String
+  shortName: String
 }
 
 "DocPage: the page type 'docPage'."
@@ -734,6 +788,7 @@ type TagConnection {
 enum EntryType {
   article
   author
+  checklist
   docPage
   image
   landingPage
@@ -786,6 +841,17 @@ type SearchConnection {
   "The same results with what matched in each."
   hits: [SearchHit!]!
   pageInfo: PageInfo!
+  "With it selected, the search counts its hits."
+  totalCount: Int
+  "With it selected, the search counts its hits too; what the count means."
+  totalKind: SearchTotalKind
+}
+
+"How a search's total counts: every match, the full-text ranked cap with more matches beyond it, or the documents semantic and hybrid search ranked."
+enum SearchTotalKind {
+  EXACT
+  MORE_THAN
+  RANKED
 }
 
 "A search result and what matched in it."
@@ -875,7 +941,7 @@ type Query {
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
   entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields)."
-  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
+  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String, offset: Int): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
   tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection
   "A listing of 'article' entries, filtered, sorted and paged."
@@ -884,6 +950,8 @@ type Query {
   articleCounts(site: String, locale: String, by: ArticleCountBy!, where: ArticleWhere, first: Int): ValueCounts
   "A listing of 'author' entries, filtered, sorted and paged."
   authors(site: String, locale: String, where: AuthorWhere, sort: [AuthorSort!], first: Int, after: String, offset: Int): AuthorConnection
+  "A listing of 'checklist' entries, filtered, sorted and paged."
+  checklists(site: String, locale: String, where: ChecklistWhere, sort: [ChecklistSort!], first: Int, after: String, offset: Int): ChecklistConnection
   "A listing of 'docPage' entries, filtered, sorted and paged."
   docPages(site: String, locale: String, where: DocPageWhere, sort: [DocPageSort!], first: Int, after: String, offset: Int): DocPageConnection
   "How many of the 'docPage' entries a listing with the same where has for each value of a field, the largest counts first."

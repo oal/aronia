@@ -20,6 +20,10 @@ export interface LocaleStatus {
   locale: string;
   /** The variant's status in the form's layer; null when the entry has no variant there, `unknown` when it can't be read. */
   status: string | null;
+  /** When it alone is taken off the site, where that is known. */
+  ends?: string | null;
+  /** Why it is still on the site after its end time, where that is known. */
+  failed?: Sys["publishUntilFailed"];
 }
 
 /** The languages the entry has besides the one open, what they hold, and each locale's status for the switcher. */
@@ -79,7 +83,13 @@ export function useLocaleStatuses(target: EditorTarget, sys: Sys, locales: reado
     if (!existing.includes(locale)) return { locale, status: null };
     if (locale === target.locale) return { locale, status: sys.status };
     const at = others.indexOf(locale);
-    return { locale, status: at < 0 ? "unknown" : (reads[at]?.data?.sys.status ?? "unknown") };
+    const read = at < 0 ? undefined : reads[at]?.data;
+    return {
+      locale,
+      status: read?.sys.status ?? "unknown",
+      ends: read?.sys.publishUntilLocale ?? null,
+      failed: read?.sys.publishUntilFailed ?? null,
+    };
   });
   return { statuses, values, others };
 }

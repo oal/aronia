@@ -96,10 +96,13 @@ internal sealed partial class SqliteContentStore
         var titleKeysParam = title && changeset is not null ? Param(Sql.Text(titleKeysJson)) : null;
         var direction = query.Descending ? "DESC" : "ASC";
         var limit = Param(Sql.Int(query.Limit));
+        // The entries the search index finds, read once: the walk asks this list, not the index for each row.
+        var worded = Session.Read(db => SearchSql.Worded(db, query, Param), ct);
 
         // The filters both kinds of rows share, on the entry's columns under an alias.
         string Entry(string row)
         {
+            var id = row == "e" ? "e.id" : $"{row}.entry_id";
             var conditions = new List<string> { $"{row}.lifecycle = {Param(Sql.Text(query.Deleted ? "deleted" : "active"))}" };
             if (query.Types is { } types)
             {
@@ -113,9 +116,13 @@ internal sealed partial class SqliteContentStore
             {
                 conditions.Add($"({row}.site_id IS NULL OR {row}.site_id IN (SELECT value FROM json_each({Param(Sql.TextArray(readable))})))");
             }
+            if (query.Under is not null)
+            {
+                conditions.Add($"{id} IN (SELECT u.entry_id FROM under u)");
+            }
             if (query.PublishUntilFailed is { } failed)
             {
-                conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {row}.entry_id AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
+                conditions.Add($"{(failed ? "" : "NOT ")}EXISTS (SELECT 1 FROM parts fp WHERE fp.entry_id = {id} AND fp.publish_until IS NOT NULL AND fp.publish_until_failure IS NOT NULL)");
             }
             return string.Join(" AND ", conditions);
         }
@@ -127,12 +134,14 @@ internal sealed partial class SqliteContentStore
             }
             // One parameter for all of them: a condition for each would make an expression deeper than SQLite takes.
             var list = Param(Sql.TextArray(patterns));
-            string Like(string text) => $"EXISTS (SELECT 1 FROM json_each({list}) tp WHERE fold({text}) LIKE fold(tp.value) ESCAPE '\\')";
+            string Like(string text) => query.EveryPattern
+                ? $"NOT EXISTS (SELECT 1 FROM json_each({list}) tp WHERE coalesce(fold({text}) NOT LIKE fold(tp.value) ESCAPE '\\', true))"
+                : $"EXISTS (SELECT 1 FROM json_each({list}) tp WHERE fold({text}) LIKE fold(tp.value) ESCAPE '\\')";
             var sharedLayer = Param(Sql.Uuid(SharedLayer));
             var directLayer = changeset ?? sharedLayer;
             const string title = "coalesce(d.head -> 'sys' ->> 'title', '')";
             return $"""
-                (EXISTS (SELECT 1 FROM draft_documents d
+                ({(worded is null ? "" : $"{id} IN (SELECT w.entry_id FROM worded w) OR ")}EXISTS (SELECT 1 FROM draft_documents d
                          WHERE d.entry_id = {id} AND d.layer_id = {directLayer} AND NOT d.tombstone AND {Like(title)})
                  OR EXISTS (SELECT 1 FROM published_documents d
                             WHERE d.entry_id = {id} AND {Like(title)}
@@ -220,6 +229,40 @@ internal sealed partial class SqliteContentStore
                   AND {Entry("k")} AND {rows} AND {Scheduled("k.entry_id")} AND {edited} AND {Titled("k.entry_id", null)} AND {HasMediaType("k.entry_id")} AND {Position(column, "k.entry_id")}
                 ORDER BY {column} {direction} NULLS LAST, k.entry_id {direction} LIMIT {limit})
             """;
+        // The pages under others in the layer: GetTreeChildrenAsync's ranges, with a changeset's creates and moves where they
+        // put them (a move over a create), as sites.tree reads both.
+        var ofParent = "";
+        if (query.Under is { } under)
+        {
+            var (pages, inSite) = (Param(Sql.UuidArray(under.Pages)), Param(Sql.Text(under.Site)));
+            // The same three places a page can be under another in, from the table or list of the pages above.
+            string Children(string above) => $"""
+                SELECT p.entry_id FROM {above} JOIN placements p ON p.parent_id = up.entry_id WHERE p.site_id = {inSite}{Elsewhere("p.entry_id")}
+                UNION
+                SELECT k.entry_id FROM {above} JOIN entry_find_keys k ON k.tree_parent = up.entry_id
+                WHERE k.site_id = {inSite} AND k.lifecycle = 'active'{Elsewhere("k.entry_id")}
+                {(changeset is null ? "" : $"UNION SELECT m.entry_id FROM {above} JOIN placed m ON m.parent = up.entry_id")}
+                """;
+            string Elsewhere(string id) => changeset is null ? "" : $" AND {id} NOT IN (SELECT m.entry_id FROM placed m)";
+            ofParent = $"""
+                {(changeset is null ? "" : $"""
+                placed AS MATERIALIZED (
+                    SELECT ch.entry_id, ch.payload ->> 'parent' AS parent FROM changes ch
+                    WHERE ch.changeset_id = {changeset} AND (ch.kind = 'move' OR (ch.kind = 'create'
+                      AND NOT EXISTS (SELECT 1 FROM changes mv WHERE mv.changeset_id = ch.changeset_id AND mv.entry_id = ch.entry_id AND mv.kind = 'move')))
+                ),
+                """)}
+                under AS MATERIALIZED (
+                    {(under.Deep ? $"""
+                    WITH RECURSIVE down(entry_id) AS (
+                        SELECT value FROM json_each({pages})
+                        UNION {Children("down up")}
+                    )
+                    SELECT d.entry_id FROM down d
+                    """ : Children($"(SELECT value AS entry_id FROM json_each({pages})) up"))}
+                ),
+                """;
+        }
         var with = "";
         if (changeset is not null)
         {
@@ -236,7 +279,9 @@ internal sealed partial class SqliteContentStore
         }
         return await ListAsync(
             $"""
-            WITH {ofScheduled}
+            WITH {(worded is null ? "" : $"worded AS MATERIALIZED ({worded}),")}
+            {ofScheduled}
+            {ofParent}
             {with}
             page AS ({page})
             SELECT e.id, e.created_at, coalesce(({LastEdit("at")}), e.created_at), coalesce(({LastEdit("by")}), e.created_by),

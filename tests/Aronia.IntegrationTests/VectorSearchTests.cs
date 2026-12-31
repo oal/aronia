@@ -300,6 +300,17 @@ public sealed class VectorSearchTests
             var paged = await AllPagesAsync(host, mode, 17);
             Assert.Equal(expected, paged);
             Assert.Equal(paged.Count, paged.Distinct(StringComparer.Ordinal).Count());
+
+            // Semantic and hybrid count what they ranked, always marked as ranked; offset pages walk that list.
+            var counted = (await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=5&offset=10&count=exact"))
+                .Expect(HttpStatusCode.OK);
+            Assert.Equal(expected.Skip(10).Take(5), Ids(counted.Json));
+            Assert.Equal(((long?)expected.Count, "ranked"), ((long?)counted.Json["total"], (string?)counted.Json["totalKind"]));
+            var past = (await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode={mode}&limit=10&offset=1000&count=exact"))
+                .Expect(HttpStatusCode.OK).Json;
+            Assert.Empty(Ids(past));
+            Assert.Null(past["next"]);
+            Assert.Equal(((long?)expected.Count, "ranked"), ((long?)past["total"], (string?)past["totalKind"]));
         }
     }
 
@@ -387,7 +398,7 @@ public sealed class VectorSearchTests
 
         async Task<Reply> TimedOutAsync(int limit)
         {
-            var reply = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit={limit}");
+            var reply = await host.Query.GetJson($"search?site=docs&type=article&locale=en&q=automobile&mode=semantic&limit={limit}&count=exact");
             reply.Expect(HttpStatusCode.OK);
             Assert.True(reply.Response.Headers.CacheControl!.NoStore);
             var warnings = reply.Json["meta"]!["warnings"] as JsonArray;
@@ -401,11 +412,14 @@ public sealed class VectorSearchTests
         Assert.NotEmpty(ids);
         Assert.True(ids.Count < 200, $"The exact ranking should have been cancelled; {ids.Count} documents came back.");
         Assert.All(ids, id => Assert.Contains(id, crowd.Concat(far)));
+        // The count is the approximate list's, kept when the exact statement runs out of time.
+        Assert.Equal(((long?)ids.Count, "ranked"), ((long?)reply.Json["total"], (string?)reply.Json["totalKind"]));
 
         // The timed-out transaction rolled back to its savepoint; the host answers the next search with the same
-        // approximate rows.
+        // approximate rows and total.
         var later = await TimedOutAsync(5);
         Assert.Equal(ids.Take(5).ToList(), Ids(later.Json));
+        Assert.Equal(((long?)ids.Count, "ranked"), ((long?)later.Json["total"], (string?)later.Json["totalKind"]));
     }
 
     [Fact]
@@ -1183,10 +1197,11 @@ public sealed class VectorSearchTests
             string? cursor = null;
             do
             {
-                var url = $"search?site=docs&type=article&locale=en&q=bike&mode={mode}&limit=3" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
+                var url = $"search?site=docs&type=article&locale=en&q=bike&mode={mode}&limit=3&count=exact" + (cursor is null ? "" : "&cursor=" + Uri.EscapeDataString(cursor));
                 var page = (await host.Query.GetJson(url)).Expect(HttpStatusCode.OK);
                 Assert.True(page.Response.Headers.CacheControl!.Public);
                 Assert.Null(page.Json["meta"]!["warnings"]);
+                Assert.Equal(((long?)expected.Count, "ranked"), ((long?)page.Json["total"], (string?)page.Json["totalKind"]));
                 seen.AddRange(Ids(page.Json));
                 cursor = (string?)page.Json["next"];
             }

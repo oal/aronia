@@ -36,7 +36,7 @@ const WIDTHS = [800, 1280, 1600];
 const shots = {
   home: {
     scene: "home",
-    alt: "The admin as it opens: Today in the panel, with what waits for your review, what you were writing and the changesets in progress, beside the site's first page.",
+    alt: "The admin as it opens: Today in the panel, with what waits for your review, what you were writing and the requests in progress, beside the site's first page.",
     pins: { sections: '[data-testid="panel"]', workingIn: "button:has-text('Edits go to')", search: '[data-testid="panel-tab-site"]' },
   },
   tree: {
@@ -47,7 +47,7 @@ const shots = {
   },
   editor: {
     scene: "editor",
-    alt: "The article “A weekend in Bergen” in the changeset Spring issue: the page on the stage, every field in the drawer beside it, and the bar with the modes, the changeset and Publish.",
+    alt: "The article “A weekend in Bergen” in the request Spring issue: the page on the stage, every field in the drawer beside it, and the bar with the modes, the request and Publish.",
     pins: { workingIn: "button:has-text('Edits go to')", modes: '[data-testid="editor-mode"]', preview: '[data-testid="editor-canvas"]', fields: '[role="tablist"][aria-label="Fields, problems and details"]', history: '[data-testid="editor-inspector-tab-history"]', publish: '[data-testid="editor-publish"]' },
   },
   write: {
@@ -57,23 +57,23 @@ const shots = {
   },
   compare: {
     scene: "compare",
-    alt: "A changeset compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the entries to review in the panel.",
+    alt: "A request compared on its pages: the changed text of the article leading, word by word with the current change marked, beside the page with the changes outlined and the entries to review in the panel.",
     pins: { rail: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', after: '[data-testid="compare-frame-after"]', next: '[data-testid="compare-next-reviewed"]' },
   },
   changesets: {
     scene: "changesets",
-    alt: "The list of changesets, filtered by whose they are, their state and their kind.",
-    pins: { newChangeset: "button:has-text('New changeset')", filters: 'main >> text="All changesets"', list: "main table" },
+    alt: "The list of requests, filtered by whose they are, their state and their kind.",
+    pins: { newChangeset: "button:has-text('New request')", filters: 'main >> text="All requests"', list: "main table" },
   },
   review: {
     scene: "review",
-    alt: "A changeset in review: its entries with their changes in the panel, what publishing changes on the stage, and Approve in the bar.",
+    alt: "A request in review: its entries with their changes in the panel, what publishing changes on the stage, and Approve in the bar.",
     pins: { entries: '[data-testid="compare-rail"]', diff: '[data-testid="compare-diff"]', decision: '[data-testid="compare-approve"]', publish: '[data-testid="review-more"]' },
   },
   media: {
     scene: "media",
-    alt: "The asset library as a grid of images and files, with filters by type, media and status.",
-    pins: { upload: "button:has-text('Upload files')", filters: 'main >> text="Asset type"', view: 'button[aria-label="List"]', status: "ul[aria-label='Assets'] > li:first-child >> text=Published" },
+    alt: "The asset library as a grid of images and files, with the search and the filters in the panel and Upload in the bar.",
+    pins: { upload: '[data-testid="asset-upload"]', filters: '[data-testid="list-panel"]', view: 'button[aria-label="List"]', status: "ul[aria-label='Media'] > li:first-child >> text=Published" },
   },
   "media-list": {
     scene: "media-list",
@@ -82,7 +82,7 @@ const shots = {
   },
   asset: {
     scene: "asset",
-    alt: "An image in the asset editor: its alt text, and its focal point set on the picture.",
+    alt: "An image large on the stage with its focal point set on it, and its alt text in the drawer.",
     pins: { altText: "main input[type=text]", focal: '[aria-label="Part to keep in view"]', publish: '[data-testid="editor-nothing"]' },
   },
   redirects: {
@@ -94,7 +94,7 @@ const shots = {
   people: {
     scene: "people",
     alt: "People: everyone who can sign in, with their state, roles, how they sign in and when they last did.",
-    pins: { invite: "button:has-text('Invite')", roles: "main table th:has-text('Roles')", actions: '[aria-label="Actions for Nora Berg"]' },
+    pins: { invite: "button:has-text('Invite')", roles: "main table th:has-text('Roles')", actions: '[data-testid="people-list"] a:has-text("Nora Berg")' },
   },
   statistics: {
     scene: "statistics",
@@ -104,7 +104,7 @@ const shots = {
   "statistics-pages": {
     scene: "statistics-pages",
     alt: "Statistics › Pages: the site's pages by how much they are read, with their change and how often AI fetched them, and the first one's own numbers beside the list.",
-    pins: { period: "main button:has-text('28 days')", filters: '[role="group"][aria-label="Show"]', list: "main table >> nth=0", page: '[data-testid="stats-page-panel"]' },
+    pins: { period: "[data-testid='list-panel'] button:has-text('28 days')", filters: "[data-testid='list-panel'] [role='radiogroup']", list: "main table >> nth=0", page: '[data-testid="stats-page-panel"]' },
   },
   handlers: {
     scene: "handlers",
@@ -123,7 +123,7 @@ const shots = {
   },
   assistant: {
     scene: "assistant",
-    alt: "The assistant panel after a turn: the message sent, the steps it took, its answer, and the changeset created on its first write.",
+    alt: "The assistant panel after a turn: the message sent, the steps it took, its answer, and the request created on its first write.",
     steps: [
       { click: '[data-testid="panel-tab-assistant"]' },
       { fill: '[data-testid="assistant-box"]', text: "Make the intro of the spring hours story shorter" },

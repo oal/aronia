@@ -50,6 +50,12 @@ public sealed record ChangesetComparison(Guid Changeset, string State, IReadOnly
 /// </summary>
 public sealed record ComparedEntry(Guid Entry, string Type, string? Title, string Kind, IReadOnlyList<ComparedPart> Parts, IReadOnlyList<ComparedPage> Pages)
 {
+    /// <summary>
+    /// True for an entry of a site you don't read: its title, parts and pages are left out, which isn't the same as having none. Left out otherwise.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Unreadable { get; init; }
+
     /// <summary>A part of it published again since the changeset published (the newest such publish); null for an open changeset.</summary>
     public ChangedAgain? ChangedAgain { get; init; }
 
@@ -141,7 +147,7 @@ internal sealed class CompareChangesetHandler : IOperationHandler<CompareChanges
             if (!ctx.Actor.ReadsSite(input.Entry.SiteId))
             {
                 // An entry of a site a grant's site limit leaves out: named, nothing more (as changesets.diff does).
-                entries.Add(new ComparedEntry(id, input.Entry.Type, null, kind, [], []));
+                entries.Add(new ComparedEntry(id, input.Entry.Type, null, kind, [], []) { Unreadable = true });
                 continue;
             }
             LoadedEntry loaded;

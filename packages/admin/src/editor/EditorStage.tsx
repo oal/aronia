@@ -23,8 +23,8 @@ import type { EditorMode } from "./search.js";
 import type { EditorTarget } from "./session.js";
 import { TextToolsStrip, useLineInView } from "./TextToolsStrip.js";
 
-/** What has the stage: the page, the write document, or the form as a plain document. */
-export type StageView = "page" | "document" | "form";
+/** What has the stage: the page, an asset's file, the write document, or the form as a plain document. */
+export type StageView = "page" | "file" | "document" | "form";
 
 /** What the form tells the frame around it. */
 export interface EditorChrome {
@@ -115,6 +115,8 @@ interface Places {
   drawerPanels: HTMLElement;
   /** What the person must know now, over the bar. */
   strip: HTMLElement;
+  /** An asset's file, large, while it has the stage: its field draws it there (`FileStageContext`). */
+  file: HTMLElement;
   /** What an earlier version draws into while it has the stage (`EditorChrome.covered`). */
   cover: HTMLElement;
 }
@@ -187,7 +189,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const open = drawer.open && away === null;
   const covers = open && !beside;
   // The form is in the drawer unless it has the stage (until that is known, too).
-  const inDrawer = page || stage === null;
+  const inDrawer = page || stage === "file" || stage === null;
   const tab: DrawerTab = inDrawer || drawer.tab !== "fields" ? drawer.tab : "details";
 
   // The page is made the first time it has the stage, then kept: hidden while the form or the document has it.
@@ -218,6 +220,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const [drawerHead, setDrawerHead] = useState<HTMLElement | null>(null);
   const [drawerPanels, setDrawerPanels] = useState<HTMLElement | null>(null);
   const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const [file, setFile] = useState<HTMLElement | null>(null);
   const [cover, setCover] = useState<HTMLElement | null>(null);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
   const [localeSlot, setLocaleSlot] = useState<HTMLElement | null>(null);
@@ -227,9 +230,9 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
     const home = inDrawer ? fieldsRef.current : documentRef.current;
     if (!home || form.parentNode === home) return;
     const focused = moveKeepingFocus(form, home);
-    // The page took the stage from a form the person is typing in: they go on in the drawer.
-    if (focused && page && !showsFields) show("fields");
-  }, [page, inDrawer, form, show, showsFields]);
+    // The page or the file took the stage from a form the person is typing in: they go on in the drawer.
+    if (focused && inDrawer && stage !== null && !showsFields) show("fields");
+  }, [stage, inDrawer, form, show, showsFields]);
 
   const focusTab = useCallback((which: DrawerTab) => {
     requestAnimationFrame(() => document.getElementById(tabIds(DRAWER_TABS, which).tab)?.focus());
@@ -274,11 +277,11 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
 
   const value = useMemo(
     (): EditorFrame | null =>
-      heading && drawerHead && drawerPanels && strip && cover
-        ? { heading, form, drawerHead, drawerPanels, strip, cover, channel, stage, paned: paneMade, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, onMode, view, localeSlot, arriving, announce, setChrome }
+      heading && drawerHead && drawerPanels && strip && file && cover
+        ? { heading, form, drawerHead, drawerPanels, strip, file, cover, channel, stage, paned: paneMade, pending, away, drawer: { ...drawer, open }, tab, openTab, toggleDrawer, closeDrawer, drawerButton, onMode, view, localeSlot, arriving, announce, setChrome }
         : null,
     // The drawer's state is a new object each time: compared by what it says.
-    [heading, form, drawerHead, drawerPanels, strip, cover, channel, stage, paneMade, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, onMode, localeSlot, announce, setChrome],
+    [heading, form, drawerHead, drawerPanels, strip, file, cover, channel, stage, paneMade, pending, away, open, beside, drawer.tab, show, choose, uncover, tab, openTab, toggleDrawer, closeDrawer, onMode, localeSlot, announce, setChrome],
   );
   const fieldsIds = tabIds(DRAWER_TABS, "fields");
   return (
@@ -326,6 +329,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
                 ) : null}
               </div>
             ) : null}
+            <div className="editor-file" hidden={stage !== "file" || covered} ref={setFile} data-testid="editor-file" />
             <div className="editor-cover" hidden={!covered} ref={setCover} />
           </div>
           <aside ref={drawerRef} id="editor-drawer" className="editor-drawer" aria-label={t("editor.inspector")} data-testid="editor-drawer" hidden={!open}>
@@ -337,7 +341,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
         <div className="editor-strip" data-testid="editor-strip">
           <div className="editor-slot" ref={setStrip} />
         </div>
-        {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={!page ? "text" : pageShows ? "page" : null} /> : null}
+        {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={stage === "file" ? null : !page ? "text" : pageShows ? "page" : null} /> : null}
         <div className="visually-hidden" role="status" aria-live="polite" data-testid="announcer">
           {announcement}
         </div>
