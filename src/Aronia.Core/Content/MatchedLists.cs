@@ -12,6 +12,16 @@ public static class MatchedLists
 {
     private const string Alphabet = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
 
+    /// <summary>
+    /// The context of a list's item fields when comparing or aligning: an entry's localized component list counts as
+    /// matched whether or not <c>[Matched]</c> is on it yet, so keys, order, nested lists and <c>[Invariant]</c> item
+    /// fields align as they will once it is.
+    /// </summary>
+    internal static MatchedContext ItemContext(FieldSchema field, MatchedContext context) =>
+        context == MatchedContext.Entry && field.Kind == FieldKind.Components && field.Localized
+            ? MatchedContext.MatchedItem
+            : field.ChildContext(context);
+
     /// <summary>Gives a new key that isn't in <paramref name="taken"/> (which it extends).</summary>
     internal static string NewKey(HashSet<string> taken)
     {
@@ -1214,7 +1224,7 @@ public static class MatchedLists
         var copy = (JsonObject)item.DeepClone();
         if (!Shared(item) && ItemSet(schema, field, item) is { } set && item["fields"] is JsonObject fields)
         {
-            copy["fields"] = PruneFields(schema, set, field.ChildContext(context), fields, drop);
+            copy["fields"] = PruneFields(schema, set, ItemContext(field, context), fields, drop);
         }
         return copy;
     }
@@ -1302,7 +1312,7 @@ public static class MatchedLists
             if (field.Kind != FieldKind.Objects && current.ContainsKey("type")) result["type"] = current["type"]?.DeepClone();
             if (set is not null)
             {
-                result["fields"] = CarryFields(state, set, field.ChildContext(context), prior?["fields"] as JsonObject,
+                result["fields"] = CarryFields(state, set, ItemContext(field, context), prior?["fields"] as JsonObject,
                     current["fields"] as JsonObject ?? new JsonObject(), other["fields"] as JsonObject ?? new JsonObject(),
                     result["fields"] as JsonObject, restored?["fields"] as JsonObject);
             }
@@ -1312,7 +1322,7 @@ public static class MatchedLists
         {
             var item = CopyItemExtras(current);
             item["key"] = current["key"]?.DeepClone();
-            item["fields"] = CarryFields(state, field.Object!, field.ChildContext(context), null,
+            item["fields"] = CarryFields(state, field.Object!, ItemContext(field, context), null,
                 current["fields"] as JsonObject ?? new JsonObject(), null);
             return item;
         }
@@ -1321,7 +1331,7 @@ public static class MatchedLists
         var component = CopyItemExtras(current);
         component["key"] = current["key"]?.DeepClone();
         component["type"] = type.Key;
-        component["fields"] = CarryFields(state, type, field.ChildContext(context), null,
+        component["fields"] = CarryFields(state, type, ItemContext(field, context), null,
             current["fields"] as JsonObject ?? new JsonObject(), null);
         return component;
     }
@@ -1460,7 +1470,7 @@ public static class MatchedLists
             var paired = (JsonObject)other.DeepClone();
             paired["key"] = current["key"]?.DeepClone();
             if (current.ContainsKey("type")) paired["type"] = current["type"]?.DeepClone();
-            paired["fields"] = CarryFields(state, pairedType, field.ChildContext(context), prior?["fields"] as JsonObject,
+            paired["fields"] = CarryFields(state, pairedType, ItemContext(field, context), prior?["fields"] as JsonObject,
                 current["fields"] as JsonObject ?? new JsonObject(), other["fields"] as JsonObject ?? new JsonObject(),
                 paired["fields"] as JsonObject, restored?["fields"] as JsonObject);
             return paired;
@@ -1469,7 +1479,7 @@ public static class MatchedLists
         var component = CopyItemExtras(current);
         component["key"] = current["key"]?.DeepClone();
         component["type"] = type.Key;
-        component["fields"] = CarryFields(state, type, field.ChildContext(context), null,
+        component["fields"] = CarryFields(state, type, ItemContext(field, context), null,
             current["fields"] as JsonObject ?? new JsonObject(), null, null, restored?["fields"] as JsonObject);
         return component;
     }
@@ -1519,7 +1529,7 @@ public static class MatchedLists
                 foreach (var item in list?.OfType<JsonObject>() ?? [])
                 {
                     if (Shared(item) || ItemSet(schema, listField, item) is not { } set || item["fields"] is not JsonObject fields) continue;
-                    WalkFields(set, listField.ChildContext(listContext), fields);
+                    WalkFields(set, ItemContext(listField, listContext), fields);
                 }
             }
             void WalkFields(IFieldSet set, MatchedContext fieldsContext, JsonObject fields)
@@ -1631,7 +1641,7 @@ public static class MatchedLists
             }
             var set = ItemSet(schema, nodeField, beforeNode);
             if (set is null || beforeNode["fields"] is not JsonObject beforeFields) return;
-            var childContext = nodeField.ChildContext(parentContext);
+            var childContext = ItemContext(nodeField, parentContext);
             if (paired is not null)
             {
                 WalkFields(set, childContext, beforeFields, paired["fields"] as JsonObject, ancestorRemoved);
@@ -1671,7 +1681,7 @@ public static class MatchedLists
         {
             if (Shared(beforeNode)) return !Shared(afterNode) || TypeOf(afterNode) != TypeOf(beforeNode);
             if (ItemSet(schema, nodeField, beforeNode) is not { } set || beforeNode["fields"] is not JsonObject beforeFields) return false;
-            return LostFields(set, nodeField.ChildContext(parentContext), beforeFields, afterNode["fields"] as JsonObject);
+            return LostFields(set, ItemContext(nodeField, parentContext), beforeFields, afterNode["fields"] as JsonObject);
         }
         bool LostFields(IFieldSet set, MatchedContext fieldsContext, JsonObject beforeFields, JsonObject? afterFields)
         {
@@ -1938,7 +1948,7 @@ public static class MatchedLists
             {
                 continue;
             }
-            var fieldsContext = listField.ChildContext(listContext);
+            var fieldsContext = ItemContext(listField, listContext);
             if (afterItem is null)
             {
                 if (AnyNonEmptyInvariant(schema, set, fieldsContext, fields))
@@ -2075,7 +2085,7 @@ public static class MatchedLists
         }
         if (ItemSet(schema, listField, item) is { } set && item["fields"] is JsonObject fields)
         {
-            normalized["fields"] = NormalizeFields(schema, set, listField.ChildContext(listContext), fields);
+            normalized["fields"] = NormalizeFields(schema, set, ItemContext(listField, listContext), fields);
         }
         return normalized;
     }

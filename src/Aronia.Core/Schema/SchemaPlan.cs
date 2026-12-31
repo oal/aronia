@@ -1887,6 +1887,15 @@ public static class SchemaPlanner
     }
 
     /// <summary>
+    /// The way out of a matched-list check: ask the plan with the new model before deploying, align each named entry
+    /// with entries.alignList, publish, then apply the plan. A package's hint also offers its earlier version.
+    /// </summary>
+    private static string AlignHint(bool fromPackage) =>
+        "Ask the plan with the new model before deploying (dotnet Site.dll schema check, or schema.plan on a host running it): it names the entries whose languages differ. " +
+        "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), publish them, then apply the plan again" +
+        (fromPackage ? ", or go back to the package's earlier version." : ".");
+
+    /// <summary>
     /// Turning <c>[Matched]</c> or an item field's <c>[Invariant]</c> off is a safe contract change: stored lists and
     /// values stay as they are, and each language becomes independent. Turning <c>[Matched]</c> on is a checked step
     /// (<see cref="SchemaCheck.MatchedList"/>): refused while any entry's languages have different items, order or
@@ -1922,9 +1931,7 @@ public static class SchemaPlanner
                         Check = SchemaCheck.MatchedList,
                         MatchedLists = type is not null ? MatchedRootsForField(code, code.FindType(type)!, field) : MatchedRootsOf(code, null, obj),
                         Description = $"Turn on [Matched] for '{path}': existing entries must have the same items, in the same order, with the same invariant values in every language (entries.alignList brings them in line)",
-                        UnsupportedHint = fromPackage
-                            ? "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again, or go back to the package's earlier version."
-                            : "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again.",
+                        UnsupportedHint = AlignHint(fromPackage),
                     });
                 }
             }
@@ -1951,9 +1958,7 @@ public static class SchemaPlanner
                         Check = SchemaCheck.MatchedList,
                         MatchedLists = roots.Count > 0 ? roots : NoMatchedLists,
                         Description = $"Make '{path}' the same in every language of its matched list ([Invariant]): existing languages must hold the same value; entries.alignList brings them in line",
-                        UnsupportedHint = fromPackage
-                            ? "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again, or go back to the package's earlier version."
-                            : "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again.",
+                        UnsupportedHint = AlignHint(fromPackage),
                     });
                 }
                 else

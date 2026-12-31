@@ -9,11 +9,13 @@ using Aronia.Storage;
 namespace Aronia.Operations.Entries;
 
 /// <summary>
-/// entries.alignList: aligns the languages of one matched list of one entry. The language named by <c>from</c> keeps its
-/// items and order first; items only other languages have are put after them, in the site's language order. Each
-/// language keeps its own texts in the items it pairs by key and shape; invariant values follow <c>from</c> (or the
-/// first language that holds the item). Writes drafts only, in one revision, through <see cref="EntryWrites.SaveDraftAsync"/>;
-/// the editor publishes them.
+/// entries.alignList: aligns the languages of one localized component list of one entry, with or without
+/// <c>[Matched]</c>; without it the list is compared and aligned as if the attribute were on. The language named by
+/// <c>from</c> keeps its items and order first; items only other languages have are put after them, in the site's
+/// language order. Each language keeps its own texts in the items it pairs by key and shape; invariant values follow
+/// <c>from</c> (or the first language that holds the item). Writes drafts only, in one revision, through
+/// <see cref="EntryWrites.SaveDraftAsync"/>, and keeps a checkpoint of every language it changes; the editor publishes
+/// them.
 /// </summary>
 internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWriteResult>
 {
@@ -24,10 +26,11 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
         var target = await WriteTargets.ResolveAsync(ctx, op.Changeset, op.Target, ct, entry: op.Entry.Id).ConfigureAwait(false);
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: target.Layer).ConfigureAwait(false);
         var type = loaded.Type;
-        if (!type.HasVariants || !type.HasMatchedList)
+        if (!type.HasVariants)
         {
-            throw Fail.Usage(UsageReason.NotSupported, $"'{type.Key}' has no matched list to align.",
-                "Mark a localized Components field [Matched] in the model first.");
+            throw Fail.Usage(UsageReason.NotSupported, $"'{type.Key}' has no languages to align.",
+                "Use a type with a localized Components field.",
+                [new ProblemError("/entry", "notSupported", $"'{type.Key}' has no languages")]);
         }
         if (UpdateEntryHandler.FindField(type, op.Field) is not { } found)
         {
@@ -35,11 +38,17 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
                 $"The fields are: {string.Join(", ", type.Fields.Select(f => f.Key))}.",
                 [new ProblemError("/field", "unknownField", $"No field '{op.Field}'")]);
         }
-        if (!found.IsMatchedList(MatchedContext.Entry))
+        if (found.Kind != FieldKind.Components)
         {
-            throw Fail.Usage(UsageReason.NotSupported, $"'{found.Key}' is not a matched list.",
-                "Use a localized Components field marked [Matched] on the entry type.",
-                [new ProblemError("/field", "notSupported", $"'{found.Key}' isn't a matched list")]);
+            throw Fail.Usage(UsageReason.NotSupported, $"'{found.Key}' is not a component list.",
+                "Use a localized Components field of the entry type, with or without [Matched].",
+                [new ProblemError("/field", "notSupported", $"'{found.Key}' isn't a component list")]);
+        }
+        if (!found.Localized)
+        {
+            throw Fail.Usage(UsageReason.NotSupported, $"'{found.Key}' is not localized.",
+                "Use a localized Components field of the entry type, with or without [Matched].",
+                [new ProblemError("/field", "notSupported", $"'{found.Key}' isn't localized")]);
         }
         var field = found;
         IReadOnlyList<ChangeRow>? changes = target.Layer is not null
@@ -122,26 +131,26 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
                 $"Aligning the matched list '{field.Key}' in '{alignment.Locale}' {loss} that had been written there; they are kept in {MatchedWrites.Where(original)}.") { Locales = [alignment.Locale] });
         }
         var checkpoints = new Dictionary<string, Guid>(StringComparer.Ordinal);
-        var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, revision =>
+        var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, async revision =>
         {
             var writes = new List<DraftCompletion.PartWrite>();
             foreach (var (alignment, original, after) in plans)
             {
+                // Every language this changes is checkpointed first, so entries.restoreVersion can bring back what
+                // was there in each one, whether it lost a value or not.
+                var (version, _) = await Checkpoints.KeepAsync(ctx, original, loaded, CheckpointReasons.Autosave, ct).ConfigureAwait(false);
+                checkpoints[alignment.Locale] = version.Id;
                 var part = original;
                 if (target.Layer is not null && part.Draft is null)
                 {
                     part = Forking.Fork(ctx, part, null, revision, out _);
                 }
-                var locale = alignment.Locale;
                 writes.Add(new DraftCompletion.PartWrite(part, after, [field.Key], [field.Key])
                 {
                     RowFields = [field.Key],
-                    CheckpointBeforeRemoval = alignment.LostTexts || alignment.LostInvariantValues,
-                    CheckpointPart = original,
-                    OnCheckpoint = version => checkpoints[locale] = version.Id,
                 });
             }
-            return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(loaded, loaded.CurrentParent, writes, Carry: null, DraftLocale: from));
+            return new DraftCompletion.Plan(loaded, loaded.CurrentParent, writes, Carry: null, DraftLocale: from);
         }, ct).ConfigureAwait(false);
         var writtenChanges = new List<FieldChange>();
         if (changed.FirstOrDefault(a => a.Locale == from) is { } fromAlignment)
@@ -161,7 +170,9 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
             OtherLocales = otherLocales,
             Warnings = await EntryLoader.WarningsAsync(ctx, type, completed.Loaded.CurrentFields(from), ct).ConfigureAwait(false),
             Links = new WriteLinks(null, null, null),
-            Undo = Undo(op, field, completed.Revision, target, loaded, changed, before, checkpoints),
+            Checkpoints = checkpoints.Count == 0 ? null
+                : checkpoints.OrderBy(p => p.Key, StringComparer.Ordinal).ToDictionary(p => p.Key, p => p.Value, StringComparer.Ordinal),
+            Undo = null,
             Unchanged = false,
             DryRun = ctx.DryRun,
         };
@@ -218,57 +229,5 @@ internal sealed class AlignListHandler : IOperationHandler<AlignList, EntryWrite
             [.. conflicts.Select(c => new ProblemError("/field", "fieldConflict", $"'{field.Key}' changed in '{c.Locale}' since revision {baseRevision}") { Locale = c.Locale })],
             new JsonObject { ["fields"] = details, ["revision"] = revision }, read);
         throw new ProblemException(problem.Problem with { EntryType = loaded.Type.Key });
-    }
-
-
-    /// <summary>
-    /// An undo that sets the primary language's list back to what it was before aligning; the other changed languages
-    /// name the checkpoint or published version holding their texts in restoreTexts.
-    /// </summary>
-    private static UndoCall? Undo(AlignList op, FieldSchema field, long revision, ResolvedTarget target, LoadedEntry beforeLoaded,
-        IReadOnlyList<MatchedLists.Alignment> changed, IReadOnlyDictionary<string, JsonArray?> before, IReadOnlyDictionary<string, Guid> checkpoints)
-    {
-        if (changed.Count == 0)
-        {
-            return null;
-        }
-        var writer = changed.FirstOrDefault(a => a.Locale == op.From) ?? changed.OrderBy(a => a.Locale, StringComparer.Ordinal).First();
-        var set = new JsonObject { [field.Key] = before[writer.Locale]?.DeepClone() };
-        var input = new JsonObject
-        {
-            ["entry"] = beforeLoaded.Entry.Id.ToString(),
-            ["locale"] = writer.Locale,
-            ["set"] = set,
-            ["baseRevision"] = revision,
-        };
-        var restoreTexts = new JsonObject();
-        foreach (var alignment in changed.Where(a => a.Locale != writer.Locale).OrderBy(a => a.Locale, StringComparer.Ordinal))
-        {
-            if (checkpoints.TryGetValue(alignment.Locale, out var checkpoint))
-            {
-                restoreTexts[alignment.Locale] = checkpoint.ToString();
-            }
-            else if (alignment.LostTexts || alignment.LostInvariantValues)
-            {
-                restoreTexts[alignment.Locale] = beforeLoaded.Variant(alignment.Locale)?.Base?.Id.ToString();
-            }
-            else
-            {
-                restoreTexts[alignment.Locale] = null;
-            }
-        }
-        if (restoreTexts.Count > 0)
-        {
-            input["restoreTexts"] = restoreTexts;
-        }
-        if (target.Changeset is { } changeset)
-        {
-            input["changeset"] = changeset.Id.ToString();
-        }
-        else
-        {
-            input["target"] = "shared";
-        }
-        return new UndoCall("entries.update", input);
     }
 }

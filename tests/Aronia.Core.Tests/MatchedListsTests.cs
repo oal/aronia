@@ -1143,6 +1143,34 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
+    public void Align_treats_an_unmarked_localized_component_list_as_matched()
+    {
+        var ordinary = Schema.FindType("form")!.FindField("ordinary")!;
+        Assert.False(ordinary.IsMatchedList(MatchedContext.Entry));
+        var en = List(FieldSet("a", "input", "A en", "inv-en", options: List(Option("o1", "v", "Option en"))));
+        var nb = List(FieldSet("a", "input", "A nb", "inv-nb"), FieldSet("b", "input", "B nb", "inv-b-nb"));
+
+        var result = MatchedLists.Align(Schema, ordinary, MatchedContext.Entry, "en", [("en", en), ("nb", nb)]);
+
+        var enAligned = result.Single(a => a.Locale == "en");
+        var nbAligned = result.Single(a => a.Locale == "nb");
+        Assert.Equal(["a", "b"], enAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal(["a", "b"], nbAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("A en", (string?)Nested(Item(enAligned.List, "a")!, "label"));
+        Assert.Null((string?)Nested(Item(enAligned.List, "b")!, "label"));
+        Assert.Equal("inv-en", (string?)Nested(Item(enAligned.List, "a")!, "name"));
+        Assert.Equal("inv-b-nb", (string?)Nested(Item(enAligned.List, "b")!, "name"));
+        Assert.Equal("A nb", (string?)Nested(Item(nbAligned.List, "a")!, "label"));
+        Assert.Equal("inv-en", (string?)Nested(Item(nbAligned.List, "a")!, "name"));
+        Assert.Equal("B nb", (string?)Nested(Item(nbAligned.List, "b")!, "label"));
+        Assert.True(enAligned.Changed);
+        Assert.True(nbAligned.Changed);
+        Assert.False(enAligned.LostInvariantValues);
+        Assert.True(nbAligned.LostInvariantValues);
+        Assert.True(MatchedLists.Aligned(Schema, ordinary, MatchedContext.Entry, enAligned.List, nbAligned.List));
+    }
+
+    [Fact]
     public void Aligned_reads_a_missing_invariant_field_as_its_default()
     {
         var written = List(FieldSet("a", "input", "A", null));

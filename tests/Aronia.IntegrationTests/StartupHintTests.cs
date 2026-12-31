@@ -34,7 +34,7 @@ public sealed class StartupHintTests
         });
     }
 
-    private const string MatchedHint = "Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), then apply the plan again.";
+    private const string MatchedHint = "Ask the plan with the new model before deploying (dotnet Site.dll schema check, or schema.plan on a host running it): it names the entries whose languages differ. Align each entry's languages with entries.alignList (choosing the language whose items and order to keep), publish them, then apply the plan again.";
 
     private static JsonObject Input(string key, string label) => new()
     {

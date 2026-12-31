@@ -135,7 +135,7 @@ The catalog today:
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
-| `entries.alignList` | Write | `POST /entries/{entry}/align-list` (`field`, `from`, `baseRevision`, `changeset`, `target`): aligns a matched list's languages from one in drafts ([03](03-content-model.md#components)) |
+| `entries.alignList` | Write | `POST /entries/{entry}/align-list` (`field`, `from`, `baseRevision`, `changeset`, `target`): aligns a localized component list's languages from one in drafts, matched or not ([03](03-content-model.md#components)) |
 | `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, `with` others too, and `locales`/`invariant` for the first entry (others keep all pending parts); not what only publishing has (approval, locks) |
 | `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`, `invariant`; `publishUntil` sets the end time with the publish, [03](03-content-model.md#publish-until), on `locales` or `publishUntilLocales`: later publishes keep it, and one already past is refused with `publishUntilPassed`; `with`, up to 100 more entries in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |

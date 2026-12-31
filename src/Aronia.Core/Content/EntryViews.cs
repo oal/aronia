@@ -225,6 +225,13 @@ public sealed record EntryWriteResult : Operations.IVersionedResult, Operations.
     /// </summary>
     public IReadOnlyList<OtherLocale> OtherLocales { get; init; } = [];
 
+    /// <summary>
+    /// The checkpoints this write kept before changing each language, by locale: entries.restoreVersion with one
+    /// brings back what was there in that language. Null when the write kept none.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, Guid>? Checkpoints { get; init; }
+
     /// <summary>Exactly what this write changed.</summary>
     public required IReadOnlyList<FieldChange> Changes { get; init; }
 

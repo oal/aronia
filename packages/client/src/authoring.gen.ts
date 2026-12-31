@@ -2402,6 +2402,7 @@ export interface ComponentsExtractResult {
       revision: number;
       changedFields: string[];
     })[];
+    checkpoints?: { [key: string]: string } | null;
     changes: ({
       path: string;
       before: JsonValue;
@@ -2604,6 +2605,7 @@ export interface ComponentsInlineResult {
       revision: number;
       changedFields: string[];
     })[];
+    checkpoints?: { [key: string]: string } | null;
     changes: ({
       path: string;
       before: JsonValue;
@@ -3102,6 +3104,7 @@ export interface DraftsResolveConflictsResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3301,6 +3304,7 @@ export interface EntriesAddLocaleResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3501,6 +3505,7 @@ export interface EntriesAlignListResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3723,6 +3728,7 @@ export interface EntriesCreateResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3919,6 +3925,7 @@ export interface EntriesDeleteResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -4144,6 +4151,7 @@ export interface EntriesDuplicateResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -4627,6 +4635,7 @@ export interface EntriesMoveResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -4826,6 +4835,7 @@ export interface EntriesPublishResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5026,6 +5036,7 @@ export interface EntriesReplacePartResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5222,6 +5233,7 @@ export interface EntriesRestoreResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5423,6 +5435,7 @@ export interface EntriesRestoreVersionResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5714,6 +5727,7 @@ export interface EntriesSetPublishUntilResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5912,6 +5926,7 @@ export interface EntriesSetVisibilityResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -6171,6 +6186,7 @@ export interface EntriesUnpublishResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -6390,6 +6406,7 @@ export interface EntriesUpdateResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -9724,7 +9741,7 @@ export interface AuthoringOperations {
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };
-  /** Align the languages of one matched list of an entry: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Writes drafts only (the shared draft or a changeset's); publish them to make them live. */
+  /** Align the languages of one localized component list of an entry, with or without [Matched]: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Without [Matched] it aligns as if the attribute were on; to turn [Matched] on, ask the plan with the new model first (dotnet Site.dll schema check, or schema.plan on a host running it) to name the entries, run entries.alignList for each, publish them, then deploy the model with [Matched]. Every changed language is checkpointed first, and the result names each version (checkpoints) for entries.restoreVersion. Writes drafts only (the shared draft or a changeset's); publish them to make them live. */
   "entries.alignList": { input: EntriesAlignListInput; result: EntriesAlignListResult };
   /** Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. Null when none of them has an unpublished edit: there is nothing to approve. For entries you may change. For a changeset, changesets.get says it (review.approvers). */
   "entries.approvers": { input: EntriesApproversInput; result: EntriesApproversResult };

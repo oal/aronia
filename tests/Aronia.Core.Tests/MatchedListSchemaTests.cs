@@ -569,7 +569,8 @@ public sealed class MatchedListSchemaTests
         var step = Assert.Single(matched.Steps, s => s.Type == "form" && s.Field == "inputs");
         Assert.True(step.Supported);
         Assert.Equal(SchemaCheck.MatchedList, step.Check);
-        Assert.StartsWith("Align each entry's languages with entries.alignList", step.UnsupportedHint, StringComparison.Ordinal);
+        Assert.Contains("Align each entry's languages with entries.alignList", step.UnsupportedHint, StringComparison.Ordinal);
+        Assert.Contains("schema check", step.UnsupportedHint, StringComparison.Ordinal);
         Assert.Contains("go back to the package's earlier version", step.UnsupportedHint, StringComparison.Ordinal);
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(newer.ToJsonString()), ContentSchema.Parse(older.ToJsonString())));
         var withSiteField = ManifestOf(matched: false, invariant: false, objectInvariant: false, "sha256:newer");
@@ -602,7 +603,7 @@ public sealed class MatchedListSchemaTests
             ContentSchema.Parse(withInvariant.ToJsonString(), new HashSet<string> { "input" }, null)).Steps, s => s.Type == "input" && s.Field == "name");
         Assert.True(invariantStep.Supported);
         Assert.Equal(SchemaCheck.MatchedList, invariantStep.Check);
-        Assert.StartsWith("Align each entry's languages with entries.alignList", invariantStep.UnsupportedHint, StringComparison.Ordinal);
+        Assert.Contains("Align each entry's languages with entries.alignList", invariantStep.UnsupportedHint, StringComparison.Ordinal);
         Assert.Contains("go back to the package's earlier version", invariantStep.UnsupportedHint, StringComparison.Ordinal);
         AllSupported(SchemaPlanner.Plan(ContentSchema.Parse(withInvariant.ToJsonString()), ContentSchema.Parse(withoutInvariant.ToJsonString())));
     }

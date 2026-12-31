@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:f00d61387f011d9a433a4aaccfec57d43671ad9cf682ffc94048ad9cf3899c1a"
+    "x-aronia-catalog-hash": "sha256:8c65d1e2066673d05c4e2cfdf172b460302a495ab16b10d0e7d1d58c5da8b23e"
   },
   "servers": [
     {
@@ -3741,7 +3741,7 @@
     "/entries/{entry}/align-list": {
       "post": {
         "operationId": "entries.alignList",
-        "summary": "Align the languages of one matched list of an entry: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Writes drafts only (the shared draft or a changeset's); publish them to make them live.",
+        "summary": "Align the languages of one localized component list of an entry, with or without [Matched]: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Without [Matched] it aligns as if the attribute were on; to turn [Matched] on, ask the plan with the new model first (dotnet Site.dll schema check, or schema.plan on a host running it) to name the entries, run entries.alignList for each, publish them, then deploy the model with [Matched]. Every changed language is checkpointed first, and the result names each version (checkpoints) for entries.restoreVersion. Writes drafts only (the shared draft or a changeset's); publish them to make them live.",
         "tags": [
           "entries"
         ],
@@ -3863,6 +3863,8 @@
           "usage/unknownField",
           "usage/badInput",
           "usage/notSupported",
+          "usage/badRef",
+          "usage/readOnlyField",
           "validation/fieldInvalid",
           "conflict/revisionMismatch",
           "conflict/fieldConflict",
@@ -27947,6 +27949,16 @@
                   ]
                 }
               },
+              "checkpoints": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
               "changes": {
                 "type": "array",
                 "items": {
@@ -28946,6 +28958,16 @@
                     "revision",
                     "changedFields"
                   ]
+                }
+              },
+              "checkpoints": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "uuid"
                 }
               },
               "changes": {
@@ -31555,6 +31577,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -32571,6 +32603,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -33570,6 +33612,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -34685,6 +34737,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -35632,6 +35694,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -36733,6 +36805,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -39336,6 +39418,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -40388,6 +40480,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -41405,6 +41507,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -42382,6 +42494,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -43378,6 +43500,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -44903,6 +45035,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -45893,6 +46035,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -47238,6 +47390,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -48317,6 +48479,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {

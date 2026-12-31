@@ -495,7 +495,8 @@ internal static class SchemaAnalysis
                         {
                             continue;
                         }
-                        if (await LanguagesDifferAsync(ctx, code, input, typeKey, field, changesets, ct).ConfigureAwait(false))
+                        var changes = changesets.Count == 0 ? [] : await ctx.Content.GetEntryChangesAsync(id, ct).ConfigureAwait(false);
+                        if (await LanguagesDifferAsync(ctx, code, input, typeKey, field, changesets, changes, ct).ConfigureAwait(false))
                         {
                             mismatched.Add(id);
                         }
@@ -545,17 +546,18 @@ internal static class SchemaAnalysis
 
     /// <summary>
     /// Whether any of an entry's languages differ in the matched list, in published state, in the shared drafts or in
-    /// an unfinished changeset's drafts. Reads with <paramref name="code"/> (its history included).
+    /// an unfinished changeset's drafts. A changeset's languages it unpublishes or deletes are skipped, by the same rule
+    /// as <see cref="MatchedWrites.AvailableLocales"/>. Reads with <paramref name="code"/> (its history included).
     /// </summary>
     private static async ValueTask<bool> LanguagesDifferAsync(OperationContext ctx, ContentSchema code, EntryInputs input, string typeKey,
-        FieldSchema field, IReadOnlyList<ChangesetRow> changesets, CancellationToken ct)
+        FieldSchema field, IReadOnlyList<ChangesetRow> changesets, IReadOnlyList<ChangeRow> changes, CancellationToken ct)
     {
         var entry = input with { Entry = input.Entry with { Type = typeKey } };
-        bool Differs(LoadedEntry loaded)
+        bool Differs(LoadedEntry loaded, ResolvedTarget target)
         {
             JsonArray? first = null;
             var hasFirst = false;
-            foreach (var locale in EntryLoader.EntryLocales(code, loaded.Entry))
+            foreach (var locale in MatchedWrites.AvailableLocales(loaded, target, changes))
             {
                 if (loaded.Variant(locale) is not { Exists: true } part)
                 {
@@ -577,11 +579,11 @@ internal static class SchemaAnalysis
         if (input.Entry.CreatedIn is null)
         {
             // Published state alone: no drafts.
-            if (Differs(EntryLoader.Load(ctx, entry with { Drafts = [] }, null)))
+            if (Differs(EntryLoader.Load(ctx, entry with { Drafts = [] }, null), ResolvedTarget.Shared))
             {
                 return true;
             }
-            if (input.Drafts.Any(d => d.ChangesetId is null) && Differs(EntryLoader.Load(ctx, entry, null)))
+            if (input.Drafts.Any(d => d.ChangesetId is null) && Differs(EntryLoader.Load(ctx, entry, null), ResolvedTarget.Shared))
             {
                 return true;
             }
@@ -596,7 +598,7 @@ internal static class SchemaAnalysis
             {
                 continue;
             }
-            if (Differs(EntryLoader.Load(ctx, entry, changeset.Id)))
+            if (Differs(EntryLoader.Load(ctx, entry, changeset.Id), new ResolvedTarget(changeset)))
             {
                 return true;
             }

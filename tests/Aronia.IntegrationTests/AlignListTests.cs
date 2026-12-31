@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
+using Aronia.Hosting;
 using Aronia.Testing;
 using Aronia.TestModel;
 
@@ -49,24 +50,26 @@ public sealed class AlignListTests
 
     private static JsonArray Items(params JsonObject[] items) => new([.. items.Select(i => (JsonNode?)i.DeepClone())]);
 
-    private static JsonArray Inputs(JsonNode entry) => entry["fields"]!["inputs"]!.AsArray();
+    private static JsonArray Inputs(JsonNode entry, string field = "inputs") => entry["fields"]![field]!.AsArray();
 
-    private static List<string?> Keys(JsonNode entry) => [.. Inputs(entry).Select(i => (string?)i!["key"])];
+    private static List<string?> Keys(JsonNode entry, string field = "inputs") => [.. Inputs(entry, field).Select(i => (string?)i!["key"])];
 
-    private static JsonObject Item(JsonNode entry, string key) => Inputs(entry).OfType<JsonObject>().Single(i => (string?)i["key"] == key);
+    private static JsonObject Item(JsonNode entry, string key, string field = "inputs") => Inputs(entry, field).OfType<JsonObject>().Single(i => (string?)i["key"] == key);
 
-    private static string? Label(JsonNode entry, string key) => (string?)Item(entry, key)["fields"]!["label"];
+    private static string? Label(JsonNode entry, string key, string field = "inputs") => (string?)Item(entry, key, field)["fields"]!["label"];
 
-    private static string? Name(JsonNode entry, string key) => (string?)Item(entry, key)["fields"]!["name"];
+    private static string? Name(JsonNode entry, string key, string field = "inputs") => (string?)Item(entry, key, field)["fields"]!["name"];
 
-    private static async Task<string> CreateFormAsync(AroniaTestHost host, params JsonObject[] en)
+    private static Task<string> CreateFormAsync(AroniaTestHost host, params JsonObject[] en) => CreateFormInAsync(host, "inputs", en);
+
+    private static async Task<string> CreateFormInAsync(AroniaTestHost host, string field, JsonObject[] en)
     {
         var created = (await host.Authoring.PostJson("entries", new JsonObject
         {
             ["type"] = "form",
             ["locale"] = "en",
             ["target"] = "shared",
-            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = Items(en) },
+            ["fields"] = new JsonObject { ["title"] = "Form", [field] = Items(en) },
         })).Expect(HttpStatusCode.Created);
         return (string)created.Json["entry"]!["id"]!;
     }
@@ -79,35 +82,54 @@ public sealed class AlignListTests
         return host.Authoring.PostJson($"entries/{entry}/locales", body);
     }
 
-    private static async Task<string> FormWithLanguagesAsync(AroniaTestHost host, JsonObject[] en, JsonObject[] nb)
+    private static async Task<string> FormWithLanguagesAsync(AroniaTestHost host, JsonObject[] en, JsonObject[] nb, string field = "inputs")
     {
-        var id = await CreateFormAsync(host, en);
+        var id = await CreateFormInAsync(host, field, en);
         (await AddLocaleAsync(host, id, "nb", "en", new JsonObject { ["title"] = "Skjema" })).Expect(HttpStatusCode.Created);
-        await SetDraftListAsync(host, id, "nb", Items(nb));
+        await SetDraftListAsync(host, id, "nb", Items(nb), field: field);
         return id;
     }
 
-    private static async Task SetDraftListAsync(AroniaTestHost host, string entry, string locale, JsonArray list, string? changeset = null)
+    private static async Task SetDraftListAsync(AroniaTestHost host, string entry, string locale, JsonArray list, string? changeset = null, string field = "inputs")
     {
         if (changeset is null)
         {
             await Database.ExecuteAsync(host,
-                "UPDATE aronia.drafts SET data = jsonb_set(data, '{inputs}', $1::jsonb) WHERE entry_id = $2 AND locale = $3 AND changeset_id IS NULL",
+                $"UPDATE aronia.drafts SET data = jsonb_set(data, '{{{field}}}', $1::jsonb) WHERE entry_id = $2 AND locale = $3 AND changeset_id IS NULL",
                 list.ToJsonString(), Guid.Parse(entry), locale);
+        }
+        else if (Aronia.TestStorage.SqliteTestStorage.Selected)
+        {
+            await Database.ExecuteAsync(host,
+                $"UPDATE aronia.drafts SET data = jsonb_set(data, '{{{field}}}', $1::jsonb), changed_fields = $5 WHERE entry_id = $2 AND locale = $3 AND changeset_id = $4",
+                list.ToJsonString(), Guid.Parse(entry), locale, Guid.Parse(changeset), $"[\"title\",\"{field}\"]");
         }
         else
         {
-            var sql = Aronia.TestStorage.SqliteTestStorage.Selected
-                ? "UPDATE aronia.drafts SET data = jsonb_set(data, '{inputs}', $1::jsonb), changed_fields = '[\"title\",\"inputs\"]' WHERE entry_id = $2 AND locale = $3 AND changeset_id = $4"
-                : "UPDATE aronia.drafts SET data = jsonb_set(data, '{inputs}', $1::jsonb), changed_fields = ARRAY['title', 'inputs'] WHERE entry_id = $2 AND locale = $3 AND changeset_id = $4";
-            await Database.ExecuteAsync(host, sql, list.ToJsonString(), Guid.Parse(entry), locale, Guid.Parse(changeset));
+            await Database.ExecuteAsync(host,
+                $"UPDATE aronia.drafts SET data = jsonb_set(data, '{{{field}}}', $1::jsonb), changed_fields = ARRAY['title', '{field}'] WHERE entry_id = $2 AND locale = $3 AND changeset_id = $4",
+                list.ToJsonString(), Guid.Parse(entry), locale, Guid.Parse(changeset));
         }
     }
 
-    private static Task SetPublishedListAsync(AroniaTestHost host, string entry, string locale, JsonArray list) =>
+    private static Task SetPublishedListAsync(AroniaTestHost host, string entry, string locale, JsonArray list, string field = "inputs") =>
         Database.ExecuteAsync(host,
-            "UPDATE aronia.versions SET data = jsonb_set(data, '{inputs}', $1::jsonb) WHERE entry_id = $2 AND locale = $3 AND id = (SELECT published_version_id FROM aronia.parts WHERE entry_id = $2 AND locale = $3)",
+            $"UPDATE aronia.versions SET data = jsonb_set(data, '{{{field}}}', $1::jsonb) WHERE entry_id = $2 AND locale = $3 AND id = (SELECT published_version_id FROM aronia.parts WHERE entry_id = $2 AND locale = $3)",
             list.ToJsonString(), Guid.Parse(entry), locale);
+
+    private static Task<Reply> RestoreAsync(AroniaTestHost host, string entry, string version, string? changeset = null)
+    {
+        var body = new JsonObject { ["entry"] = entry, ["version"] = version };
+        if (changeset is null)
+        {
+            body["target"] = "shared";
+        }
+        else
+        {
+            body["changeset"] = changeset;
+        }
+        return host.Authoring.PostJson($"entries/{entry}/versions/{version}/restore", body);
+    }
 
     private static async Task<JsonObject> EntryAsync(AroniaTestHost host, string entry, string locale, string? changeset = null)
     {
@@ -327,14 +349,23 @@ public sealed class AlignListTests
     }
 
     [Fact]
-    public async Task Align_refuses_unknown_fields_non_matched_fields_and_a_missing_from_variant()
+    public async Task Align_refuses_unknown_fields_non_component_fields_non_localized_fields_and_a_missing_from_variant()
     {
         await using var host = await Hosts.StartAsync();
         var id = await FormWithLanguagesAsync(host, [Input("a", "A en")], [Input("a", "A nb")]);
 
         (await AlignAsync(host, id, "missing", "en")).Problem(HttpStatusCode.BadRequest, "usage", "unknownField");
-        var notMatched = (await AlignAsync(host, id, "ordinary", "en")).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
-        Assert.Contains("ordinary", (string?)notMatched["detail"], StringComparison.Ordinal);
+        var notComponents = (await AlignAsync(host, id, "title", "en")).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
+        Assert.Contains("'title' is not a component list", (string?)notComponents["detail"], StringComparison.Ordinal);
+        Assert.Contains("localized Components field", (string?)notComponents["hint"], StringComparison.Ordinal);
+        var note = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "note", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["heading"] = "Note" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var notLocalized = (await AlignAsync(host, note, "sections", "en")).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
+        Assert.Contains("'sections' is not localized", (string?)notLocalized["detail"], StringComparison.Ordinal);
+        Assert.Contains("localized Components field", (string?)notLocalized["hint"], StringComparison.Ordinal);
         var missingFrom = (await AlignAsync(host, id, "inputs", "de")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         Assert.Contains("de", (string?)missingFrom["detail"], StringComparison.Ordinal);
 
@@ -511,19 +542,98 @@ public sealed class AlignListTests
     }
 
     [Fact]
-    public async Task Align_undo_sets_the_primary_language_back_and_names_the_versions_of_the_others()
+    public async Task Align_works_on_a_localized_component_list_without_matched()
     {
         await using var host = await Hosts.StartAsync();
         var id = await FormWithLanguagesAsync(host,
+            [Input("a", "A en", "inv-en"), Input("b", "B en", "inv-b-en")],
+            [Input("b", "B nb", "inv-b-nb"), Input("c", "C nb", "inv-c-nb")], field: "ordinary");
+
+        var result = (await AlignAsync(host, id, "ordinary", "en")).Expect(HttpStatusCode.OK).Json;
+
+        var en = await EntryAsync(host, id, "en");
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a", "b", "c"], Keys(en, "ordinary"));
+        Assert.Equal(["a", "b", "c"], Keys(nb, "ordinary"));
+        Assert.Equal("A en", Label(en, "a", "ordinary"));
+        Assert.Null(Label(en, "c", "ordinary"));
+        Assert.Equal("inv-en", Name(en, "a", "ordinary"));
+        Assert.Equal("inv-c-nb", Name(en, "c", "ordinary"));
+        Assert.Null(Label(nb, "a", "ordinary"));
+        Assert.Equal("inv-en", Name(nb, "a", "ordinary"));
+        Assert.Equal("B nb", Label(nb, "b", "ordinary"));
+        Assert.Equal("C nb", Label(nb, "c", "ordinary"));
+        Assert.Contains(result["changes"]!.AsArray(), c => (string?)c!["path"] == "ordinary[k:c]" && c["before"] is null && c["after"] is not null);
+        Assert.Null(result["undo"]);
+        Assert.Equal(["en", "nb"], result["checkpoints"]!.AsObject().Select(p => p.Key).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task Align_checkpoints_every_changed_language_and_restoreVersion_brings_back_what_was_there()
+    {
+        await using var host = await Hosts.StartAsync();
+        // The first review example: en [a,b], nb [b,c], aligned from en, on a field without [Matched].
+        var id = await FormWithLanguagesAsync(host,
             [Input("a", "A en"), Input("b", "B en")],
-            [Input("b", "B nb"), Input("c", "C nb")]);
-        var result = (await AlignAsync(host, id, "inputs", "en")).Expect(HttpStatusCode.OK).Json;
-        var undo = result["undo"]!.AsObject();
-        Assert.Equal("entries.update", (string?)undo["operation"]);
-        var input = undo["input"]!.AsObject();
-        Assert.Equal("en", (string?)input["locale"]);
-        Assert.Equal(["a", "b"], input["set"]!["inputs"]!.AsArray().Select(i => (string?)i!["key"])!);
-        Assert.Equal(["nb"], input["restoreTexts"]!.AsObject().Select(p => p.Key));
+            [Input("b", "B nb"), Input("c", "C nb")], field: "ordinary");
+
+        var result = (await AlignAsync(host, id, "ordinary", "en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(result["undo"]);
+        var checkpoints = result["checkpoints"]!.AsObject();
+        Assert.Equal(["en", "nb"], checkpoints.Select(p => p.Key).Order(StringComparer.Ordinal));
+        var enCheckpoint = (string)checkpoints["en"]!;
+        var nbCheckpoint = (string)checkpoints["nb"]!;
+        Assert.True(await CheckpointHoldsAsync(host, id, "en", "A en"));
+        Assert.True(await CheckpointHoldsAsync(host, id, "nb", "C nb"));
+        Assert.Equal(["a", "b", "c"], Keys(await EntryAsync(host, id, "en"), "ordinary"));
+        Assert.Equal(["a", "b", "c"], Keys(await EntryAsync(host, id, "nb"), "ordinary"));
+
+        // entries.restoreVersion in each language brings back what was there before aligning.
+        (await RestoreAsync(host, id, enCheckpoint)).Expect(HttpStatusCode.OK);
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en"), "ordinary"));
+        Assert.Equal("A en", Label(await EntryAsync(host, id, "en"), "a", "ordinary"));
+        (await RestoreAsync(host, id, nbCheckpoint)).Expect(HttpStatusCode.OK);
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["b", "c"], Keys(nb, "ordinary"));
+        Assert.Equal("B nb", Label(nb, "b", "ordinary"));
+        Assert.Equal("C nb", Label(nb, "c", "ordinary"));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en"), "ordinary"));
+    }
+
+    [Fact]
+    public async Task Align_checkpoints_a_replaced_invariant_value_and_restoreVersion_brings_it_back_on_a_field_without_matched()
+    {
+        await using var host = await Hosts.StartAsync();
+        // The second review example: aligning from en replaces nb's invariant value, and adds nb's item to en.
+        var id = await FormWithLanguagesAsync(host,
+            [Input("a", "A en", "inv-en")],
+            [Input("a", "A nb", "inv-nb"), Input("b", "B nb", "inv-b-nb")], field: "ordinary");
+
+        var result = (await AlignAsync(host, id, "ordinary", "en")).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(result["undo"]);
+        Assert.Single(Warnings(result, "textsLost"));
+        var checkpoints = result["checkpoints"]!.AsObject();
+        Assert.Equal(["en", "nb"], checkpoints.Select(p => p.Key).Order(StringComparer.Ordinal));
+        var enCheckpoint = (string)checkpoints["en"]!;
+        var nbCheckpoint = (string)checkpoints["nb"]!;
+        var en = await EntryAsync(host, id, "en");
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a", "b"], Keys(en, "ordinary"));
+        Assert.Equal("inv-b-nb", Name(en, "b", "ordinary"));
+        Assert.Equal(["a", "b"], Keys(nb, "ordinary"));
+        Assert.Equal("inv-en", Name(nb, "a", "ordinary"));
+
+        (await RestoreAsync(host, id, nbCheckpoint)).Expect(HttpStatusCode.OK);
+        var restoredNb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a", "b"], Keys(restoredNb, "ordinary"));
+        Assert.Equal("inv-nb", Name(restoredNb, "a", "ordinary"));
+        Assert.Equal("A nb", Label(restoredNb, "a", "ordinary"));
+        Assert.Equal("inv-b-nb", Name(restoredNb, "b", "ordinary"));
+        (await RestoreAsync(host, id, enCheckpoint)).Expect(HttpStatusCode.OK);
+        var restoredEn = await EntryAsync(host, id, "en");
+        Assert.Equal(["a"], Keys(restoredEn, "ordinary"));
+        Assert.Equal("inv-en", Name(restoredEn, "a", "ordinary"));
+        Assert.Equal("A en", Label(restoredEn, "a", "ordinary"));
     }
 
     [Theory]
@@ -649,5 +759,85 @@ public sealed class AlignListTests
             Assert.Contains(id, description, StringComparison.Ordinal);
         }
         Assert.DoesNotContain(ordered[5], description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Schema_plan_skips_a_language_a_changeset_unpublishes()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await FormWithLanguagesAsync(host,
+            [Input("a", "A en"), Input("b", "B en")],
+            [Input("a", "A nb"), Input("b", "B nb")]);
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Align" }))
+            .Expect(HttpStatusCode.Created).Json["id"]!;
+        // The changeset drafts a new item in en only; nb still holds the published list.
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset, ["set"] = new JsonObject { ["summary"] = "In the changeset" },
+        })).Expect(HttpStatusCode.OK);
+        await SetDraftListAsync(host, id, "en", Items(Input("a", "A en"), Input("b", "B en"), Input("c", "C en")), changeset);
+        await SchemaPlanTests.PretendAppliedAsync(host, m => Field(m, "form", "inputs").Remove("matched"));
+
+        // While nb is part of the changeset, its published list is compared and the plan is refused.
+        var refused = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray()
+            .Single(s => (string?)s!["type"] == "form" && (string?)s["field"] == "inputs")!;
+        Assert.False((bool)refused["supported"]!);
+        Assert.Equal(id, (string?)refused["affected"]![0]);
+
+        // Unpublishing nb in the changeset takes it down there: the plan skips it and can apply.
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject
+        {
+            ["locales"] = new JsonArray("nb"), ["changeset"] = changeset,
+        })).Expect(HttpStatusCode.OK);
+        var aligned = (await AlignAsync(host, id, "inputs", "en", changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)aligned["unchanged"]!);
+        var step = (await host.Authoring.GetJson("schema/plan")).Expect(HttpStatusCode.OK).Json["plan"]!["steps"]!.AsArray()
+            .Single(s => (string?)s!["type"] == "form" && (string?)s["field"] == "inputs")!;
+        Assert.True((bool)step["supported"]!, step.ToJsonString());
+    }
+
+    [Fact]
+    public async Task A_site_aligns_before_deploying_matched_and_the_new_model_starts_finding_every_text()
+    {
+        static void WithoutMatched(JsonObject m) => EditedModel.Field(m, "form", "inputs").Remove("matched");
+        EditedModel.Use(WithoutMatched);
+        await using var host = await EditedModel.StartAsync();
+        var id = await FormWithLanguagesAsync(host,
+            [Input("a", "A en", "inv-a-en"), Input("b", "B en", "inv-b-en")],
+            [Input("b", "B nb", "inv-b-nb"), Input("a", "A nb", "inv-a-nb")]);
+
+        // A deploy with [Matched] is refused while the entry's languages differ.
+        EditedModel.Use(_ => { });
+        var refused = await Assert.ThrowsAsync<AroniaStartupException>(() => host.RestartAsync());
+        Assert.Contains("Turn on [Matched] for 'form.inputs'", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(id, refused.Message, StringComparison.Ordinal);
+        Assert.Contains("entries.alignList", refused.Message, StringComparison.Ordinal);
+
+        // With the model as it is, align the entry the plan names and publish it.
+        EditedModel.Use(WithoutMatched);
+        var old = await host.RestartAsync();
+        (await AlignAsync(old, id, "inputs", "en")).Expect(HttpStatusCode.OK);
+        (await old.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+
+        // The deploy with [Matched] starts and serves every text in both languages.
+        EditedModel.Use(_ => { });
+        await using var deployed = await old.RestartAsync();
+        foreach (var (locale, labels) in new[]
+        {
+            ("en", new (string Key, string Label, string Name)[] { ("a", "A en", "inv-a-en"), ("b", "B en", "inv-b-en") }),
+            ("nb", new (string Key, string Label, string Name)[] { ("a", "A nb", "inv-a-en"), ("b", "B nb", "inv-b-en") }),
+        })
+        {
+            var fields = (await deployed.Query.GetJson($"entries/{id}?site=docs&locale={locale}")).Expect(HttpStatusCode.OK).Json["fields"]!;
+            var items = fields["inputs"]!.AsArray();
+            Assert.Equal(["a", "b"], items.Select(i => (string?)i!["key"]));
+            foreach (var (key, label, name) in labels)
+            {
+                var item = items.OfType<JsonObject>().Single(i => (string?)i["key"] == key);
+                Assert.Equal(label, (string?)item["fields"]!["label"]);
+                Assert.Equal(name, (string?)item["fields"]!["name"]);
+            }
+        }
     }
 }
