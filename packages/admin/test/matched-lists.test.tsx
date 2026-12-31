@@ -198,6 +198,103 @@ describe("the list in every language", () => {
     expect(typeof patch.restoreTexts?.nb).toBe("string");
   });
 
+  it("takes a removal whose write answered 503 back when the toast's Undo is clicked", async () => {
+    const world = matchedWorld();
+    let failed = false;
+    const fake = await open(world, "en", (call) => {
+      const body = (call.body ?? {}) as { ops?: { op: string }[] };
+      if (call.method === "PATCH" && body.ops?.some((op) => op.op === "remove") && !failed) {
+        failed = true;
+        return problem(503, "unavailable", "unavailable", "Try again.", "Try again.");
+      }
+      return undefined;
+    });
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    await waitFor(() => expect(failed).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
+    const toast = await screen.findByTestId("toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
+    expect((world.fields["en"]!["items"] as unknown[]).length).toBe(2);
+    expect(writes(fake).filter((call) => ((call.body as { ops?: { op: string }[] }).ops ?? []).some((op) => op.op === "remove"))).toHaveLength(1);
+    expect(screen.queryByTestId("toast")).toBeNull();
+  });
+
+  it("says Undo failed and keeps the toast open when the write cannot be reached", async () => {
+    const world = matchedWorld();
+    let attempts = 0;
+    await open(world, "en", (call) => {
+      const body = (call.body ?? {}) as { ops?: { op: string }[] };
+      if (call.method === "PATCH" && body.ops?.some((op) => op.op === "remove")) {
+        attempts++;
+        throw new TypeError("Failed to fetch");
+      }
+      return undefined;
+    });
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    await waitFor(() => expect(attempts).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
+    fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(attempts).toBe(2));
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("The removal couldn't be undone. Try again."));
+    expect(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
+  it("retries an unanswered removal write idempotently and then undoes it", async () => {
+    const world = matchedWorld();
+    const core = matchedHost(world);
+    let lost: { key: string; answer: Awaited<ReturnType<typeof core>> } | null = null;
+    const handler = async (call: Parameters<typeof core>[0]) => {
+      if (lost !== null && call.method === "PATCH" && call.idempotencyKey === lost.key) {
+        const answer = lost.answer;
+        lost = null;
+        return answer;
+      }
+      const answer = await core(call);
+      const body = (call.body ?? {}) as { ops?: { op: string }[] };
+      if (call.method === "PATCH" && body.ops?.some((op) => op.op === "remove") && lost === null) {
+        lost = { key: call.idempotencyKey ?? "", answer };
+        throw new TypeError("Failed to fetch");
+      }
+      return answer;
+    };
+    const fake = fakeHost(handler);
+    renderAt(`/admin/entries/${ID}?locale=en`, fake);
+    await screen.findByTestId("entry-editor");
+    await waitFor(() => expect(screen.getAllByRole("textbox", { name: /Text|Tekst/ }).length).toBeGreaterThan(0));
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    await waitFor(() => expect(lost).not.toBeNull());
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
+    fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      const nb = world.fields["nb"]!["items"] as { key: string; fields: { text?: string } }[];
+      expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+    });
+    expect(await screen.findByDisplayValue("Tickets")).toBeTruthy();
+    expect(lost).toBeNull();
+  });
+
+  it("hides textsLost from its own removal but shows textsLost from another field in the same write", async () => {
+    const world = matchedWorld({
+      locales: ["en", "nb"],
+      writeWarnings: [
+        { code: "textsLost", path: "/fields/items", message: "items lost", locales: ["en"] },
+        { code: "textsLost", path: "/fields/items", message: "items lost", locales: ["nb"] },
+        { code: "textsLost", path: "/fields/title", message: "title lost", locales: ["sv"] },
+      ],
+    });
+    await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    const notice = await screen.findByTestId("matched-warnings");
+    expect(notice.textContent).toContain("Some of the content in Swedish is replaced or removed");
+    expect(notice.textContent).not.toContain("English");
+    expect(notice.textContent).not.toContain("Norwegian Bokmål");
+  });
+
   it("removes without asking when the item has no text of its own in another language", async () => {
     const world = matchedWorld();
     const en = world.fields["en"]!;

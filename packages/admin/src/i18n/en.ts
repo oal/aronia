@@ -935,7 +935,7 @@ export const en = {
   "matched.removeTitle": "Remove {name} from every language?",
   "matched.removeQuestion": "The item goes from every language, with any text it has in {languages}. That text is in History or in the published version, so it can be brought back.",
   "matched.removeConfirm": "Remove from every language",
-  "matched.undoLostTexts": "The item is back with empty text in {languages}. The text is in History or in the published version, so it can be brought back.",
+  "matched.undoFailed": "The removal couldn't be undone. Try again.",
   "matched.undoNotRestored": "The item is back without its text in {languages}. The version it was kept in is gone, so the text couldn't be brought back.",
   "conflict.changedBy": "{name} changed this while you were editing.",
   "conflict.elsewhere": "The draft has something else here.",

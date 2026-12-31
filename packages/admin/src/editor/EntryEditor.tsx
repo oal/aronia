@@ -86,6 +86,7 @@ import type { EndScope } from "./endTime/EndTimeFields.js";
 import { allEndFailures, allEndTimes, EndFailedNotes } from "./endTime/EndTimes.js";
 import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released } from "./PublishEntry.js";
 import { useReleasedToast } from "./publish/released.js";
+import { useMatchedRemovalUndo } from "./matchedUndo.js";
 import { refreshAfterChange } from "../components/refresh.js";
 import { Toast } from "../components/Toast.js";
 import { mayDuplicate, rightsFor, writes } from "../model/rights.js";
@@ -828,18 +829,7 @@ function Editor({
   // The field the pane's page is editing in place (M17-C): its row is marked while the page has it.
   const [onPage, setOnPage] = useState<string | null>(null);
   const pageLocale = type.localized ? target.locale : null;
-  const undoToast = useReleasedToast();
-  const onMatchedRemoved = useLatest((name: string) => {
-    undoToast.undo(t("editor.list.removed", { name }), t("editor.list.undo"), () => {
-      void session.undoRemoval().then((missing) => {
-        if (missing.length > 0) {
-          undoToast.tell(t("matched.undoNotRestored", { languages: i18n.list(missing.map((locale) => i18n.languageName(locale))) }));
-        } else {
-          undoToast.close();
-        }
-      });
-    });
-  });
+  const matchedUndo = useMatchedRemovalUndo(session);
   const ctx = useFormValue({
     saving,
     onPage,
@@ -854,7 +844,7 @@ function Editor({
     otherLanguages: otherLocaleCodes,
     otherValues,
     readOtherValues,
-    onMatchedRemoved,
+    onMatchedRemoved: matchedUndo.onMatchedRemoved,
     checked,
     sharedHint: target.locale !== null && defaultLocale !== null && target.locale !== defaultLocale,
     // The page in the pane follows a plain text field as the editor types (M17-B): only to an overlay that takes
@@ -1789,7 +1779,7 @@ function Editor({
       ) : null}
       {asking !== null ? <RequestReviewDialog view={asking} isOpen onClose={() => setAsking(null)} onAsked={async () => {}} onFollow={onFollow} onDone={() => announce(t("manage.reviewRequested"))} /> : null}
       <Toast message={earlier.message} onClose={earlier.closeMessage} />
-      <Toast message={undoToast.message} onClose={() => { session.endRemoval(); undoToast.close(); }} />
+      <Toast message={matchedUndo.message} onClose={matchedUndo.onClose} />
       {leaving}
     </FormContext.Provider>
   );

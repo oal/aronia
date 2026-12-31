@@ -8,12 +8,16 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { I18nProvider } from "../src/i18n/i18n.js";
 import { FieldSurface, type SurfaceControl } from "../src/editor/surface/FieldSurface.js";
 import { PreviewChannel } from "../src/editor/preview/link.js";
-import { formHost, ScratchForm, type Scratch } from "../testing/editorStory.js";
+import { formHost, SAMPLE_ID, ScratchForm, type Scratch } from "../testing/editorStory.js";
 import { fakeHost, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { EditorSession } from "../src/editor/session.js";
 import { sessionOptions } from "../src/editor/useFormValue.js";
 import { readForm } from "../src/model/form.js";
 import { matchedHost, matchedIds, matchedManifest, matchedWorld } from "../testing/matchedFixtures.js";
+import { StoryRouter } from "../testing/StoryRouter.js";
+import { CreatedForm } from "../src/editor/CreatedForm.js";
+import { useMatchedRemovalUndo } from "../src/editor/matchedUndo.js";
+import { Toast } from "../src/components/Toast.js";
 
 beforeEach(() => {
   (window as unknown as { happyDOM: { setViewport(v: { width: number; height: number }): void } }).happyDOM.setViewport({ width: 1200, height: 900 });
@@ -131,6 +135,126 @@ describe("Undo of a removed matched-list item", () => {
   });
 });
 
+
+describe("Undo in the form the picker creates", () => {
+  it("offers the shared toast Undo after a matched-list removal", async () => {
+    const world = matchedWorld();
+    const scratch: Scratch = {
+      localized: true,
+      fields: [
+        { key: "title", kind: "text", label: "Title", localized: true, required: true, nullable: false },
+        { key: "items", kind: "components", label: "Items", localized: true, matched: true, components: ["checklistItem"], default: [] },
+      ],
+      types: [
+        {
+          key: "checklistItem",
+          kind: "component",
+          name: "Item",
+          label: "Item",
+          fields: [{ key: "text", kind: "text", label: "Text", required: true, nullable: true }],
+        },
+      ],
+      values: JSON.parse(JSON.stringify(world.fields["en"]!)) as { [key: string]: never },
+      otherLanguages: ["nb"],
+      otherValues: { nb: JSON.parse(JSON.stringify(world.fields["nb"]!)) },
+    };
+    const fake = fakeHost(formHost(scratch));
+    const entry = {
+      id: SAMPLE_ID,
+      type: "sample",
+      locale: "en",
+      sys: {
+        site: "main",
+        version: null,
+        revision: 1,
+        status: "changed",
+        title: "Packing list",
+        url: null,
+        locales: ["en", "nb"],
+        createdAt: "2026-11-01T08:00:00Z",
+        updatedAt: "2026-11-29T09:00:00Z",
+        publishedAt: "2026-11-02T08:00:00Z",
+        firstPublishedAt: "2026-11-02T08:00:00Z",
+        parent: null,
+        leases: [],
+      },
+      fields: scratch.values,
+    };
+    render(
+      <AppProvider services={servicesFor(fake)}>
+        <QueryClientProvider client={testQueryClient()}>
+          <I18nProvider lang="en">
+            <StoryRouter path="/">
+              <ScratchForm scratch={scratch}>
+                {({ model }) => <CreatedForm entry={entry as unknown as Parameters<typeof CreatedForm>[0]["entry"]} type={model.types.get("sample")!} changeset={null} onDone={() => undefined} />}
+              </ScratchForm>
+            </StoryRouter>
+          </I18nProvider>
+        </QueryClientProvider>
+      </AppProvider>,
+    );
+    const form = await screen.findByTestId("create-form");
+    const remove = await within(form).findByRole("button", { name: /Remove Item: Tickets/ });
+    fireEvent.click(remove);
+    const question = screen.queryByRole("alertdialog");
+    if (question !== null) fireEvent.click(within(question).getByRole("button", { name: "Remove from every language" }));
+    const toast = await screen.findByTestId("toast");
+    expect(toast.textContent).toContain("Tickets removed.");
+    await waitFor(() => expect(fake.calls.some((call) => call.method === "PATCH")).toBe(true));
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(within(form).getByDisplayValue("Tickets")).toBeTruthy());
+    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { restoreTexts?: { nb?: string | null } });
+    expect(typeof patches.at(-1)?.restoreTexts?.nb).toBe("string");
+  });
+});
+
+function RemovalToastHarness({ session }: { session: EditorSession }) {
+  const matched = useMatchedRemovalUndo(session);
+  return (
+    <div>
+      <button
+        type="button"
+        onClick={() => {
+          const items = session.values["items"] as { key?: string }[];
+          const item = items.find((one) => one.key === "a2")!;
+          session.trackRemoval("items[k:a2]", item as unknown as Parameters<EditorSession["trackRemoval"]>[1], "items", "a2");
+          matched.onMatchedRemoved("Tickets");
+        }}
+      >
+        remove
+      </button>
+      <button type="button" onClick={() => session.trackUndo(["items"])}>open field</button>
+      <Toast message={matched.message} onClose={matched.onClose} />
+    </div>
+  );
+}
+
+describe("The removal toast follows its tracked removal", () => {
+  it("closes when opening a field ends the tracked removal", async () => {
+    const world = matchedWorld();
+    const services = servicesFor(fakeHost(matchedHost(world)));
+    const model = readForm(matchedManifest as Parameters<typeof readForm>[0], "en");
+    const type = model.types.get("checklist")!;
+    const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
+    const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
+    render(
+      <AppProvider services={services}>
+        <QueryClientProvider client={testQueryClient()}>
+          <I18nProvider lang="en">
+            <StoryRouter path="/">
+              <RemovalToastHarness session={session} />
+            </StoryRouter>
+          </I18nProvider>
+        </QueryClientProvider>
+      </AppProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "remove" }));
+    expect((await screen.findByTestId("toast")).textContent).toContain("Tickets removed.");
+    fireEvent.click(screen.getByRole("button", { name: "open field" }));
+    await waitFor(() => expect(screen.queryByTestId("toast")).toBeNull());
+    session.dispose();
+  });
+});
 
 describe("Undo of a removed matched single component", () => {
   const pickScratch: Scratch = {

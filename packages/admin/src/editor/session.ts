@@ -266,6 +266,8 @@ function notRestoredOf(result: unknown): string[] {
 
 /** A removal the form can put back: its path, the list it is in (null for a single value), the item's key and value, and the languages' versions. */
 interface TrackedRemoval {
+  /** Tells one removal from another, so a toast closes when its removal is no longer tracked. */
+  id: number;
   path: string;
   listPath: string | null;
   key: string | null;
@@ -359,6 +361,8 @@ export class EditorSession {
   private readonly onWritten: SessionOptions["onWritten"];
   /** The matched-list removal the editor's toast or the open field can undo, with the versions its texts come from. */
   private removal: TrackedRemoval | null = null;
+  private removalCount = 0;
+  private readonly removalListeners = new Set<() => void>();
   /** The removal whose insert waits to be written with its restoreTexts. */
   private pendingRestoreRemoval: TrackedRemoval | null = null;
   /** Texts Undo couldn't bring back, shown over the field that undid a removal. */
@@ -507,13 +511,13 @@ export class EditorSession {
   trackUndo(paths: readonly string[] | null): void {
     if (paths === null) {
       this.undoing = null;
-      this.removal = null;
+      this.setRemoval(null);
       this.pendingRestoreRemoval = null;
       this.undoLostIn = [];
       return;
     }
     if (this.undoing === null) {
-      this.removal = null;
+      this.setRemoval(null);
       this.pendingRestoreRemoval = null;
       this.undoLostIn = [];
     }
@@ -626,7 +630,8 @@ export class EditorSession {
       beforeKey = at > 0 ? keys[at - 1]! : null;
       afterKey = at >= 0 && at + 1 < keys.length ? keys[at + 1]! : null;
     }
-    this.removal = {
+    this.setRemoval({
+      id: ++this.removalCount,
       path,
       listPath,
       key,
@@ -637,7 +642,7 @@ export class EditorSession {
       settled: false,
       reversing: false,
       missing: [],
-    };
+    });
     return this.undoing === null;
   }
 
@@ -646,10 +651,29 @@ export class EditorSession {
     return this.removal !== null && !this.readOnly;
   }
 
+  /** The tracked removal's id, 0 when there is none. */
+  get currentRemovalId(): number {
+    return this.removal?.id ?? 0;
+  }
+
+  /** Told whenever the tracked removal is set or ends. */
+  onRemovalChange(listener: () => void): () => void {
+    this.removalListeners.add(listener);
+    return () => {
+      this.removalListeners.delete(listener);
+    };
+  }
+
+  private setRemoval(removal: TrackedRemoval | null): void {
+    if (removal === null && this.removal === null) return;
+    this.removal = removal;
+    for (const listener of this.removalListeners) listener();
+  }
+
   /** Ends the removal Undo offered now: closing its toast, a later removal, or leaving the field. */
   endRemoval(): void {
     if (this.removal?.reversing === true) return;
-    this.removal = null;
+    this.setRemoval(null);
   }
 
   /** The versions from the write result that carried a tracked removal, and the languages it couldn't bring back. */
@@ -667,6 +691,35 @@ export class EditorSession {
       this.undoLostIn = missing;
       this.pendingRestoreRemoval = null;
     }
+  }
+
+  /** Whether these changes include only the removal of the tracked item in its field. */
+  private removalOnlyChange(batch: Batch, removal: TrackedRemoval): boolean {
+    const field = topOf(removal.path);
+    const inField = batch.changes.filter((c) => topOf(pathOf(c)) === field);
+    return inField.length > 0 && inField.every((c) =>
+      (c.kind === "op" && c.op.op === "remove" && pathOf(c) === removal.path) ||
+      ((c.kind === "set" && c.value === null) || c.kind === "unset") && c.path === removal.path);
+  }
+
+  /** The field a warning's pointer is in, or null when it names no top field. */
+  private static warningField(path: string | null | undefined): string | null {
+    if (path === null || path === undefined || !path.startsWith("/fields/")) return null;
+    const rest = path.slice("/fields/".length);
+    const end = rest.search(/[.\[/]/);
+    return end < 0 ? rest : rest.slice(0, end);
+  }
+
+  /**
+   * The warnings the form shows: `textsLost` from the removal this toast offers Undo for is left out, since the toast
+   * already says the removal and offers to take it back. A warning about another field stays; if the same write
+   * changed anything else in the same field, nothing there is hidden because the warning doesn't say which item.
+   */
+  private visibleWarnings(batch: Batch, warnings: readonly Warning[]): readonly Warning[] {
+    const removal = this.removal;
+    if (removal === null || !this.removalOnlyChange(batch, removal)) return warnings;
+    const field = topOf(removal.path);
+    return warnings.filter((w) => !(w.code === "textsLost" && EditorSession.warningField(w.path) === field));
   }
 
   /** Whether a tracked removal is still waiting in the buffer and has not gone to the host. */
@@ -690,27 +743,45 @@ export class EditorSession {
   }
 
   /**
-   * Undoes the matched-list removal the editor announced: unsent, it goes locally; sent or saved, it waits for that
-   * write's result and inserts the item again at its place with the versions from the result. What was typed later
-   * in other items stays. Returns the languages whose texts couldn't come back.
+   * Undoes the matched-list removal the editor announced: unsent or waiting for a retry, it is taken back locally;
+   * if it is unknown whether it landed, the idempotent write is retried to get its result. Then the item is inserted
+   * again at its place with the versions from the result. What was typed later in other items stays. Returns whether
+   * it worked, and the languages whose texts couldn't come back.
    */
-  async undoRemoval(): Promise<readonly string[]> {
+  async undoRemoval(): Promise<{ ok: boolean; missing: readonly string[] }> {
     const removal = this.removal;
-    if (removal === null || removal.reversing || this.readOnly) return [];
+    if (removal === null || removal.reversing) return { ok: false, missing: [] };
+    if (this.readOnly) return { ok: false, missing: [] };
     removal.reversing = true;
+    // Unsent: take it back locally, nothing goes to the host.
     if (this.isUnsentRemoval(removal)) {
       this.takeBackUnsent(removal);
-      this.removal = null;
-      return [];
+      this.setRemoval(null);
+      return { ok: true, missing: [] };
     }
     while (!removal.settled && this.running !== null) await this.running;
     if (!removal.settled) {
-      if (this.isUnsentRemoval(removal)) this.takeBackUnsent(removal);
-      else if (this.buffer.held.some((h) => h.change.kind === "op" && h.change.op.op === "remove" && pathOf(h.change) === removal.path)) {
-        this.buffer.takeBackRemoval(removal.listPath ?? "", removal.key ?? "", isObject(removal.item) ? removal.item : {});
+      const inFlight = this.buffer.inflight !== null && this.buffer.inflight.changes.some((c) => pathOf(c) === removal.path);
+      if (inFlight && this.offline) {
+        // The answer never came: the idempotent write is tried again to learn whether it landed.
+        await this.retry();
+        if (!removal.settled) {
+          removal.reversing = false;
+          this.changed(null);
+          return { ok: false, missing: [] };
+        }
+      } else if (this.buffer.takeBackFailedRemoval(removal.path)) {
+        // The write answered with an error and waits for a retry, or is held: drop its removal so it is never sent again.
+        this.changed(removal.path);
+        if (this.buffer.pending.length > 0) this.schedule();
+        else this.updateState();
+        this.setRemoval(null);
+        return { ok: true, missing: [] };
+      } else {
+        removal.reversing = false;
+        this.changed(null);
+        return { ok: false, missing: [] };
       }
-      this.removal = null;
-      return [];
     }
     this.pendingRestoreRemoval = removal;
     if (removal.listPath !== null && removal.key !== null && isObject(removal.item)) {
@@ -728,11 +799,11 @@ export class EditorSession {
     this.schedule();
     await this.flush();
     const missing = removal.missing;
-    if (this.removal === removal) this.removal = null;
+    if (this.removal === removal) this.setRemoval(null);
     if (this.undoing !== null) {
       for (const [top, f] of this.undoing.fields) f.was = f.last = this.values[top];
     }
-    return missing;
+    return { ok: true, missing };
   }
 
   /**
@@ -1327,8 +1398,9 @@ export class EditorSession {
         this.noteConflicts(conflicts);
         this.sys = result.entry.sys;
         this.markers = readMarkers(result.draft?.conflicts);
-        this.warnings = result.warnings;
-        this.placedWarnings = result.warnings.flatMap((warning) => {
+        const visible = this.visibleWarnings(batch, result.warnings);
+        this.warnings = visible;
+        this.placedWarnings = visible.flatMap((warning) => {
           const path = warning.path ? this.locate?.(warning.path, answer) : null;
           return path ? [{ path, warning }] : [];
         });

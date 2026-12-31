@@ -923,7 +923,7 @@ export const nb: Catalog = {
   "matched.removeTitle": "Fjerne {name} fra alle språk?",
   "matched.removeQuestion": "Elementet fjernes fra alle språk, med teksten det eventuelt har på {languages}. Teksten finnes i Historikk eller i den publiserte versjonen, så den kan hentes fram igjen.",
   "matched.removeConfirm": "Fjern fra alle språk",
-  "matched.undoLostTexts": "Elementet er tilbake med tom tekst på {languages}. Teksten finnes i Historikk eller i den publiserte versjonen, så den kan hentes fram igjen.",
+  "matched.undoFailed": "Fjerningen kunne ikke angres. Prøv igjen.",
   "matched.undoNotRestored": "Elementet er tilbake uten teksten på {languages}. Versjonen den ble oppbevart i er borte, så teksten kunne ikke hentes tilbake.",
   "conflict.changedBy": "{name} endret dette mens du redigerte.",
   "conflict.elsewhere": "Utkastet har noe annet her.",

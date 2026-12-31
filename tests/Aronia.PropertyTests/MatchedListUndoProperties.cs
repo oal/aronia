@@ -100,6 +100,38 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
         }
     }
 
+    private static async Task<HashSet<string>> DraftedAsync(AroniaTestHost host, string id, string changeset)
+    {
+        var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}/drafts");
+        if (status != HttpStatusCode.OK)
+        {
+            throw new PropertyFailure($"Reading the drafts answered {(int)status}: {text}");
+        }
+        var drafted = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var item in (json?["items"] as JsonArray ?? []).OfType<JsonObject>())
+        {
+            if ((string?)item["changeset"]?["id"] == changeset && item["locale"] is JsonValue locale && locale.TryGetValue<string>(out var code))
+            {
+                drafted.Add(code);
+            }
+        }
+        return drafted;
+    }
+
+    private static async Task<long> LayerRevisionAsync(AroniaTestHost host, string id, string locale, string? changeset)
+    {
+        var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get,
+            $"entries/{id}?locale={locale}" + (changeset is null ? "" : $"&changeset={changeset}"));
+        if (status != HttpStatusCode.OK)
+        {
+            throw new PropertyFailure($"Reading '{locale}' for its revision answered {(int)status}: {text}");
+        }
+        return (long)json!["sys"]!["revision"]!;
+    }
+
+    private static Dictionary<string, JsonNode?> CloneAll(Dictionary<string, JsonNode?> fields) =>
+        fields.ToDictionary(p => p.Key, p => p.Value?.DeepClone(), StringComparer.Ordinal);
+
     private static JsonArray Items(JsonNode? fields) => fields?["inputs"] as JsonArray ?? [];
     private static JsonObject? Item(JsonNode? fields, string key) =>
         Items(fields).OfType<JsonObject>().FirstOrDefault(i => (string?)i["key"] == key);
@@ -177,6 +209,7 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
             var locale = Locales[step.Locale];
             var layer = step.Layer == 0 ? null : changeset;
             var before = await ReadAllAsync(host, id, layer);
+            var beforeDrafted = layer is null ? [] : await DraftedAsync(host, id, layer);
             var items = Items(before[locale]).OfType<JsonObject>().ToList();
             var key = items.Count == 0 ? null : (string)items[step.Pick % items.Count]["key"]!;
             var picked = key is null ? null : items.First(i => (string?)i["key"] == key);
@@ -257,12 +290,36 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
                 throw new PropertyFailure($"The undo of step {index} ({step}) carries otherLocales: {undo.ToJsonString()}");
             }
 
+            // Take a language the write pulled into the changeset out again, and leave it out of restoreTexts: the undo
+            // must leave it out too (issue 826 review, item 1).
+            string? takenOut = null;
+            if (layer is not null)
+            {
+                var afterDrafted = await DraftedAsync(host, id, layer);
+                var newly = afterDrafted.Where(l => l != locale && !beforeDrafted.Contains(l)).Order(StringComparer.Ordinal).ToList();
+                if (newly.Count > 0 && step.Value % 2 == 0)
+                {
+                    takenOut = newly[step.Pick % newly.Count];
+                    var tookOut = await SendAsync(host.Authoring, HttpMethod.Post, $"changesets/{layer}/entries/{id}/remove",
+                        new JsonObject { ["parts"] = new JsonArray(takenOut) });
+                    if (tookOut.Status != HttpStatusCode.OK)
+                    {
+                        throw new PropertyFailure($"Taking '{takenOut}' out of the changeset in step {index} ({step}) answered {(int)tookOut.Status}: {tookOut.Text}");
+                    }
+                    if (undo["restoreTexts"] is JsonObject restoreTexts)
+                    {
+                        restoreTexts.Remove(takenOut);
+                    }
+                    undo["baseRevision"] = await LayerRevisionAsync(host, id, locale, layer);
+                }
+            }
+
             // Sometimes a second writer edits an item that exists before and after, in another language.
             string? secondLocale = null, secondKey = null, secondText = null;
-            var expected = before;
+            var expected = CloneAll(before);
             if (step.Value == 1)
             {
-                foreach (var candidate in Locales.Where(l => l != locale))
+                foreach (var candidate in Locales.Where(l => l != locale && l != takenOut))
                 {
                     var beforeItems = Items(before[candidate]).OfType<JsonObject>().ToList();
                     var afterItems = Items(after[candidate]).OfType<JsonObject>().ToList();
@@ -290,7 +347,7 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
                     {
                         throw new PropertyFailure($"The second writer's step {index} ({step}) in {Place(layer)} answered {(int)secondSent.Status}: {secondSent.Text}");
                     }
-                    expected = (Dictionary<string, JsonNode?>)before.ToDictionary(p => p.Key, p => p.Value?.DeepClone());
+                    expected = CloneAll(before);
                     expected[candidate]!["inputs"]!.AsArray().OfType<JsonObject>().Single(i => (string?)i["key"] == secondKey)["fields"]![TextField(stable)] = secondText;
                     break;
                 }
@@ -302,6 +359,11 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
                 throw new PropertyFailure($"Undoing step {index} ({step}) in {Place(layer)} answered {(int)undone.Status}: {undone.Text}");
             }
             AssertSame(expected, await ReadAllAsync(host, id, layer), $"Undo of step {index} ({step}) in {Place(layer)}");
+            if (takenOut is not null)
+            {
+                // The language taken out of the changeset stays out; the next step starts from the restored state.
+                continue;
+            }
             var redo = undone.Json?["undo"]?["input"]?.DeepClone().AsObject()
                 ?? throw new PropertyFailure($"The undo of step {index} ({step}) in {Place(layer)} offered no undo of its own: {undone.Text}");
             redo.Remove("entry");

@@ -1132,6 +1132,31 @@ export class EditBuffer {
     return true;
   }
 
+  /**
+   * Takes back a removal whose failed write is waiting for a retry: the remove (or clear) leaves the failed batch
+   * or held changes, so it is never sent again. Returns false when no such change is waiting.
+   */
+  takeBackFailedRemoval(path: string): boolean {
+    const match = (c: Change) =>
+      (c.kind === "op" && c.op.op === "remove" && pathOf(c) === path) ||
+      ((c.kind === "set" && c.value === null) || c.kind === "unset") && c.path === path;
+    let found = false;
+    if (this.inflight !== null) {
+      const changes = this.inflight.changes.filter((c) => !match(c));
+      if (changes.length !== this.inflight.changes.length) {
+        this.inflight = changes.length === 0 ? null : { ...this.inflight, changes };
+        found = true;
+      }
+    }
+    if (this.held.some((h) => match(h.change))) {
+      this.held = this.held.filter((h) => !match(h.change));
+      found = true;
+    }
+    if (!found) return false;
+    this.keepOrder(this.local());
+    return true;
+  }
+
   /** Drops held changes (those at or inside `path`, or all): the form shows the saved values there. */
   discardHeld(path?: string): void {
     const shown = this.local();

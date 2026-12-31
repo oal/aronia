@@ -149,12 +149,40 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         }
         var touched = target.Changeset is not null ? TouchedParts(loaded, locale, op) : [];
 
+        // An undo's restoreTexts decides once which languages the write may bring into the changeset: those with a
+        // draft there, those it names, and those added since the write it undoes. Nothing else enters.
+        HashSet<string>? restoreAllowed = null;
+        if (restored is not null && target.Layer is not null && type.HasMatchedList && type.HasVariants && locale is not null)
+        {
+            restoreAllowed = new HashSet<string>(StringComparer.Ordinal) { locale };
+            foreach (var variant in loaded.Variants.Values)
+            {
+                if (variant.Draft is not null)
+                {
+                    restoreAllowed.Add(variant.Locale);
+                }
+            }
+            foreach (var named in restored.Locales)
+            {
+                restoreAllowed.Add(named);
+            }
+            var liveNow = MatchedWrites.LiveUndrafted(ctx, loaded, target, entryChanges ?? []);
+            foreach (var added in await AddedSinceAsync(ctx, loaded, op.BaseRevision, liveNow, ct).ConfigureAwait(false))
+            {
+                restoreAllowed.Add(added);
+            }
+        }
+
         // Rule a and e: a language that enters the changeset, from its shared draft or its published version,
         // brings every language with a shared draft along only when it starts from a shared draft. The entering
         // drafts are brought in and reconciled as they were before the write; the write comes after.
         var liveFromPublished = target.Changeset is not null && type.HasMatchedList && type.HasVariants
             ? MatchedWrites.LiveUndrafted(ctx, loaded, target, entryChanges ?? [])
             : [];
+        if (restoreAllowed is not null)
+        {
+            liveFromPublished = [.. liveFromPublished.Where(restoreAllowed.Contains)];
+        }
         var enteredFromPublished = new HashSet<string>(StringComparer.Ordinal);
         List<string> companions = [];
         long? enteringRevision = null;
@@ -171,7 +199,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             && (writerPart.Published is not null || writerPart.SharedDraft is not null))
         {
             var enteringStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], [locale],
-                bringCompanions: true, allowStayOut: true, includeLiveTargets: true,
+                bringCompanions: restored is null, allowStayOut: true, includeLiveTargets: restored is null,
                 revision: null, writerLocale: locale, ct).ConfigureAwait(false);
             loaded = enteringStep.Loaded;
             companions = [.. enteringStep.Companions];
@@ -311,15 +339,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             if (matchedChanged)
             {
                 var live = MatchedWrites.LiveUndrafted(ctx, loaded, target, entryChanges ?? []);
-                if (restored is not null && live.Count > 0)
+                if (restoreAllowed is not null)
                 {
-                    var addedSince = await AddedSinceAsync(ctx, loaded, op.BaseRevision, live, ct).ConfigureAwait(false);
-                    live = [.. live.Where(l => restored.Locales.Contains(l) || addedSince.Contains(l))];
+                    live = [.. live.Where(restoreAllowed.Contains)];
                 }
                 if (live.Count > 0)
                 {
                     var liveStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], live,
-                        bringCompanions: false, allowStayOut: false, includeLiveTargets: true,
+                        bringCompanions: false, allowStayOut: false, includeLiveTargets: restoreAllowed is null,
                         revision: enteringRevision, writerLocale: locale, ct).ConfigureAwait(false);
                     if (liveStep.Entering.Count > 0)
                     {
@@ -354,9 +381,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             carryContext.RestoredFields = restored?.Fields;
             carryContext.RestoreLocales = restored?.Locales;
             carryContext.MissingRestoreVersions = restored?.Missing;
-            carryContext.AllowedLocales = restored is not null && target.Layer is not null
-                ? loaded.Variants.Values.Where(p => p.Draft is not null).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal)
-                : null;
+            carryContext.AllowedLocales = restoreAllowed;
             carryContext.BaseRevision = op.BaseRevision;
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, touchedFieldKeys);
         }
@@ -1097,9 +1122,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 (row.Kind != VersionRow.Published && row.ChangesetId is { } changeset &&
                  !await ChangesetAccess.SeesAsync(ctx, changeset, ct).ConfigureAwait(false)))
             {
-                await Checkpoints.GetAsync(ctx, loaded.Entry.Id, id, ct).ConfigureAwait(false);
-                throw Fail.NotFound(NotFoundReason.Version, $"The entry '{loaded.Entry.Id}' has no version '{id}'.",
-                    "List its versions (entries.versions); checkpoints are removed after the retention period.");
+                // Not this entry's or not visible: answered exactly as a version that is gone.
+                missing.Add(locale);
+                continue;
             }
             if (row.Locale == PartRow.Invariant || row.Locale != locale)
             {
@@ -1112,7 +1137,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         return new RestoredTexts(fields, named, missing);
     }
 
-    /// <summary>The languages the entry has now that it didn't have at <paramref name="baseRevision"/>: their part was made after that write.</summary>
+    /// <summary>The languages the entry has now that it didn't have at <paramref name="baseRevision"/>: their variants were created after that write.</summary>
     private static async ValueTask<HashSet<string>> AddedSinceAsync(OperationContext ctx, LoadedEntry loaded, long? baseRevision,
         IEnumerable<string> locales, CancellationToken ct)
     {
@@ -1122,23 +1147,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             return added;
         }
-        var events = await ctx.Content.ListEntryEventsAsync(loaded.Entry.Id, null, 1000, all: true, ctx.Actor.Id, ct).ConfigureAwait(false);
-        var removal = events.Where(e => e.Payload["revision"] is JsonValue value && value.TryGetValue<long>(out var revision) && revision == baseRevision.Value)
-            .OrderBy(e => e.Position).FirstOrDefault();
-        if (removal is null)
-        {
-            return added;
-        }
-        foreach (var e in events.Where(e => e.Position > removal.Position))
-        {
-            if (e.Type == Aronia.Events.EventTypes.EntryVariantCreated.Name && (string?)e.Payload["locale"] is { } addedLocale && candidates.Contains(addedLocale))
-            {
-                added.Add(addedLocale);
-            }
-        }
+        var created = await ctx.Content.GetVariantLocalesAddedAfterRevisionAsync(loaded.Entry.Id, baseRevision.Value, ct).ConfigureAwait(false);
         foreach (var locale in candidates)
         {
-            if (loaded.Variant(locale) is { Part.CreatedAt: var created } && created > removal.At)
+            if (created.Contains(locale, StringComparer.Ordinal))
             {
                 added.Add(locale);
             }

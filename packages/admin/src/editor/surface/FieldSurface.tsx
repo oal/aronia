@@ -301,7 +301,7 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
 
   if (placed === null) return null;
   const titleId = "field-surface-title";
-  const undoWords = session.undoLostIn.length > 0 ? t("matched.undoLostTexts", { languages: i18n.list(session.undoLostIn.map((locale) => i18n.languageName(locale))) }) : null;
+  const undoWords = session.undoLostIn.length > 0 ? t("matched.undoNotRestored", { languages: i18n.list(session.undoLostIn.map((locale) => i18n.languageName(locale))) }) : null;
   const parts: SurfaceParts = {
     root,
     titleId,

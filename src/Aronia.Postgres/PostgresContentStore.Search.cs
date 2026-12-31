@@ -91,6 +91,17 @@ internal sealed partial class PostgresContentStore
             """, [.. parameters]);
     }
 
+    public async ValueTask<IReadOnlyList<string>> GetVariantLocalesAddedAfterRevisionAsync(Guid entryId, long revision, CancellationToken ct) =>
+        await ListAsync(
+            """
+            SELECT DISTINCT e.payload ->> 'locale' FROM events e
+            WHERE e.entry_id = $1 AND e.type = 'entry.variantCreated'
+              AND e.position > COALESCE((
+                SELECT min(w.position) FROM events w
+                WHERE w.entry_id = $1 AND w.type IN ('entry.draftSaved', 'changeset.entryAdded')
+                  AND (w.payload ->> 'revision')::bigint = $2), 9223372036854775807)
+            """, r => r.GetString(0), ct, Sql.Uuid(entryId), Sql.Long(revision)).ConfigureAwait(false);
+
     public async ValueTask<IReadOnlyList<EntryEventRow>> ListEntryEventsAsync(Guid entryId, long? before, int limit, bool all, string actorId, CancellationToken ct,
         ChangesetAudience? audience = null)
     {
