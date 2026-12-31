@@ -2,7 +2,7 @@
 
 This page describes the storage on Postgres, the reference. `Aronia.Sqlite` keeps the same contract (`IStorage`) and the same model in a SQLite
 file, for small sites in one process: its tables mirror these, with JSON and times as text. How to run it is in
-[02](02-architecture.md#sqlite-storage), what its design does differently in [its design notes](../plans/sqlite.md).
+[02](02-architecture.md#sqlite-storage), why it exists in [ADR 0036](../adr/0036-sqlite-as-a-second-storage-provider.md).
 
 PostgreSQL 18+ is the only stateful dependency besides a blob store. Aronia's tables live in their own
 schema (`aronia`, configurable), so a host app can keep its own tables beside them. Data access is Npgsql with

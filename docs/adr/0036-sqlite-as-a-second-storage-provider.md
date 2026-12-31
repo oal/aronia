@@ -35,6 +35,12 @@ both. A test for one storage alone says why, and where the other one's is.
   site-only host, and a deploy stops the old host before the new one starts: a pause of some seconds each time.
 - **One writer at a time.** Writers queue in the process; readers never wait. An operation run inside another's transaction joins it, where on
   Postgres it commits on its own. Code must not rely on either.
+- **The core's locks become one.** Every advisory lock is the process's one right to write. What is held while something slow happens (a sync pull's
+  source, an event consumer) is a claim in the process instead, so editors can go on.
+- **Search ranks as Postgres does**, by its `ts_rank_cd` written again in C#, and not by FTS5's `bm25`: that counts every document, so a rank, and a
+  cursor made from it, would tell of documents the reader may not see.
+- **The planner's statistics are written by the provider, not measured** (`ANALYZE`), so every database gets the same plans.
+- **Backups use `VACUUM INTO`**, not the online backup, which starts over at each write by another connection.
 - The host does what a database administrator does elsewhere: it makes its own nightly backups, copies the file before an
   upgrade, and checks at startup that the file is whole and its own.
 - Vector search, the EF Core bridge and a database user that may only read stay Postgres's.

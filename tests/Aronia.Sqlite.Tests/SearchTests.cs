@@ -640,7 +640,7 @@ public sealed class SearchTests(ITestOutputHelper output)
     }
 
     /// <summary>
-    /// Measures search over <c>ARONIA_PERF_ENTRIES</c> pages (default 50 000, docs/plans/sqlite.md): <c>ARONIA_PERF=1</c>
+    /// Measures search over <c>ARONIA_PERF_ENTRIES</c> pages (default 50 000, docs/perf/sqlite.md#search): <c>ARONIA_PERF=1</c>
     /// runs it. Every page has a word they all have, one in a hundred a word of its tenth, and one page a word of its own;
     /// each search runs counted and uncounted.
     /// </summary>
