@@ -384,8 +384,8 @@ internal static class SearchSql
     /// would rank the whole site; the rest aren't returned.
     /// </summary>
     /// <remarks>
-    /// Two statements choose the same candidates. <see cref="Joined"/> joins every match with its document and then cuts, so
-    /// Postgres may start from whichever side it thinks is smaller. <see cref="CutFirst"/> takes the matches newest first and looks
+    /// Two statements choose the same candidates. <see cref="JoinedCandidates"/> joins every match with its document and then cuts, so
+    /// Postgres may start from whichever side it thinks is smaller. <see cref="CutFirstCandidates"/> takes the matches newest first and looks
     /// them up only until the cut is full. A published search without <c>where</c> cuts first, with types or without. A <c>where</c>
     /// may admit a handful of documents that its field's index finds at once, so it is joined.
     /// </remarks>

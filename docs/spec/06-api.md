@@ -2034,7 +2034,7 @@ held to it by itself, a batch by the sum of its sub-queries and a GraphQL operat
 | What each of them expands | The expanded entry's own cost for each reference, link or asset field, times 10 in a list. Lists of components and plain objects inside one another are one stored document, so together they count as one list |
 | A count (`counts`, `count=exact`, `totalCount`) | 2 000: it reads every entry its filter matches, however few come back, and that number isn't known before it runs. `counts` costs the values it may return beside it |
 | A search | 1 000: it ranks up to a thousand matches whatever its page size; its `offset` costs nothing extra |
-| A search's count (`count=exact`, `totalCount`) | 1 000: full text may repeat its match; semantic and hybrid reuse the ranked list |
+| A search's count (`count=exact`, `totalCount`, `totalKind`) | 1 000: full text may repeat its match; semantic and hybrid reuse the ranking |
 | A page of a tree | 500: the walk may step over pages hidden from the reader |
 | An offset | `offset / 10`: skipping 10 000 costs 1 000 on a listing; a search's offset is free |
 
