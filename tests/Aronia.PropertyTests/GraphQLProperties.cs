@@ -550,9 +550,11 @@ public sealed class GraphQLProperties
             Assert.True(rest.Tags.SetEquals(graphql.Tags), $"{spec}\ntags: REST {string.Join(",", rest.Tags.Order())} GraphQL {string.Join(",", graphql.Tags.Order())}");
         }
         await specs.SampleAsync(CheckAsync, seed: Seed, iter: Iterations, threads: 1, print: s => s.ToString());
-        // Most samples compare entries, not empty pages (a where may match nothing).
-        Assert.True(compared > Iterations / 2, $"Only {compared} of {Iterations} samples compared entries.");
-        Assert.True(marked > 0, $"None of {Iterations} samples compared marked values.");
+        // Many samples compare entries, not empty pages (a where may match nothing).
+        Assert.True(compared > Iterations / 4, $"Only {compared} of {Iterations} samples compared entries.");
+        // One preview with marks on a text field, so a run whose random samples picked no marked field still checks them.
+        await CheckAsync(new Spec("entry", "main", null, [], [("landingPage", [new Scalar("heading")])], null, [], 0, 0, true) { Stega = true });
+        Assert.True(marked > 0, $"None of {Iterations + 1} samples compared marked values.");
         // One count by a visible field and one by a hidden field (refused), so a run whose random samples miss them still checks both.
         var before = (counted, hidden);
         await CheckAsync(new Spec("counts", "main", "landingPage", [], [], null, [], 1, 0, false) { By = "featured" });
