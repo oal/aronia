@@ -762,6 +762,29 @@ public sealed class PublishUntilTests
     }
 
     [Fact]
+    public async Task Rule8_a_time_on_a_language_that_is_not_live_is_checked_alike_directly_and_through_a_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await DocsAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "home" } }))
+            .Expect(HttpStatusCode.Created);
+        var end = At(host, TimeSpan.FromHours(1));
+        // Written past the rules: the author ends while the live English page that requires it has no end.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = ''", Parse(end), Guid.Parse(author));
+
+        AssertProblem(await SetUntilAsync(host, root, end, ["nb"]), author, "publishUntilConflict");
+        var cs = await Cs.CreateAsync(host, "End the Norwegian page");
+        (await SetUntilAsync(host, root, end, ["nb"], cs)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{cs}/publish"), author, "publishUntilConflict");
+
+        // A time on the live language too ends the page with its author, so both go through.
+        (await SetUntilAsync(host, root, end, ["en"], cs)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(end), await StoredUntilAsync(host, root, "en"));
+        Assert.Equal(Parse(end), await StoredUntilAsync(host, root, "nb"));
+    }
+
+    [Fact]
     public async Task Rule8_a_mounted_page_cannot_outlive_the_settings_singleton_that_makes_its_mount()
     {
         await using var host = await Hosts.StartAsync();
