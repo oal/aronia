@@ -922,7 +922,7 @@ stored problem about another changeset is found too. A stored result leaves a ch
 doesn't see it. A run is decided first by its own changeset (`changeset` in its input, or else the one its result
 names): when the actor doesn't see it, any stored problem of the run is reduced whatever it names, and its stored result
 keeps what counts things (booleans, counts, codes and step outcomes) and says nothing about the changeset: its
-`changeset` is null, warnings keep no message or entry ids, steps keep no entry ids or keys, skipped entries keep no id
+`changeset` is null, warnings keep no message or entry ids, steps keep index, action and outcome, skipped entries keep no id
 or reason, asset identifiers are left out, and an embedded run's result and problem are treated the same way. When the
 run's changeset is seen or there is none, a stored problem about another changeset the actor doesn't see is reduced by
 what the problem names. `runs.get`, `runs.list` and `runs.cancel` apply this (one read of the changesets for a whole

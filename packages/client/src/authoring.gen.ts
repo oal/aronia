@@ -6797,6 +6797,9 @@ export interface MigrationsRunResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   published: boolean;
   dryRun: boolean;
@@ -6947,6 +6950,9 @@ export interface PlansApplyResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   published: boolean;
   dryRun: boolean;
@@ -8117,6 +8123,9 @@ export interface SyncPullResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   conflicts: ({
     entry: string;
@@ -8186,6 +8195,9 @@ export interface SyncPushResult {
     action: string;
     entry: string;
     outcome: string;
+    type?: string | null;
+    key?: string | null;
+    title?: string | null;
   })[];
   conflicts: ({
     entry: string;
