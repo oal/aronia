@@ -440,6 +440,40 @@ describe("Undo in a component on its way (#937)", () => {
   });
 });
 
+describe("Undo in a field open over changes from before (#1089)", () => {
+  const shape: Shape = {
+    root: { type: "article" },
+    field: (_, key) => ({ kind: key === "sections" ? "components" : "text", object: null }),
+  };
+  const sections = [
+    { key: "s1", type: "hero", fields: { headline: "H1" } },
+    { key: "s2", type: "hero", fields: { headline: "Q1" } },
+    { key: "s3", type: "hero", fields: { headline: "H3" } },
+  ];
+
+  it("doesn't offer to take back a move made before the field opened", () => {
+    const buffer = new EditBuffer({ heading: "Hello", sections }, 1, keys, shape);
+    buffer.op({ op: "move", path: "sections", key: "s2", before: "s1" });
+    const move = buffer.pending[0]!;
+    const was = buffer.local();
+    const before = new Set([pathOf(move)]);
+    expect(buffer.takesBack([pathOf(move)], was, before)).toBe(false);
+    expect(buffer.takesBack(["sections"], was, before)).toBe(false);
+  });
+
+  it("leaves the undo record of an in-flight batch alone when Undo has nothing at its path", () => {
+    const start = { heading: "Hello", sections };
+    const buffer = new EditBuffer(start, 4, keys, shape);
+    buffer.op({ op: "remove", path: "sections", key: "s2" });
+    buffer.take();
+    buffer.undo(["sections"], start, new Set(), () => [{ kind: "op", op: { op: "insert", path: "sections", value: sections[1]!, after: "s1" } }]);
+    buffer.set("sections[k:s2].headline", "A");
+    buffer.undo(["heading"], { heading: "Hello" }, new Set(["sections[k:s2]"]), () => []);
+    const theirs = { heading: "Hello", sections: sections.map((s) => (s.key === "s2" ? { ...s, fields: { headline: "K1" } } : s)) };
+    expect(buffer.conflicted(theirs, 6)).toEqual([{ path: "sections[k:s2].headline", mine: "A", theirs: "K1" }]);
+  });
+});
+
 describe("a single component", () => {
   const shape: Shape = {
     root: { type: "article" },
