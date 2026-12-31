@@ -2,6 +2,7 @@
 // Norwegian, its page tree with drafts, a lease and a deleted page, changesets in every state (an agent's among them),
 // and the people who work on it. Everything answers through the shared fake host (fakeHost.tsx): `libraryHost` is a
 // Handler, with options for where the tab's edits go. Never imported by the app.
+import { leaseAnswer, liveOperations, presentAt } from "./live.js";
 import { ADMIN_CLIENT, accessOf, hasWords, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
 
 const BASE = "/api/authoring/v1";
@@ -163,9 +164,9 @@ export function node(id: string, type: string, title: string, depth: number, par
 export const eventsRoot = "0195f3b0-0000-7000-8000-0000000e0001";
 
 /** Nora has Opening hours open in a form. */
-const noraLease: Json = { locale: "en", layer: null, actor: { kind: "user", id: people.nora.id, client: ADMIN_CLIENT }, name: people.nora.name, since: ago(4), expiresAt: inHours(0.1) };
+const noraLease: Json = { locale: "en", layer: null, field: null, actor: { kind: "user", id: people.nora.id, client: ADMIN_CLIENT }, name: people.nora.name, since: ago(4), expiresAt: inHours(0.1) };
 /** Claude has About us open in its changeset. */
-const claudeLease: Json = { locale: "nb", layer: changesets.claude, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(2), expiresAt: inHours(0.1) };
+const claudeLease: Json = { locale: "nb", layer: changesets.claude, field: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(2), expiresAt: inHours(0.1) };
 
 /** The site's pages: Home at the top with its pages under it, and News with its stories. */
 export function treeLevel(root: string | null, changeset: string | null): Json[] {
@@ -400,6 +401,8 @@ function limitedAccess(to: LimitedTo, served: readonly string[]): { [key: string
 }
 
 const operations = [
+  "live.stream",
+  "presence.list",
   "access.mine",
   "schema.get",
   "sites.list",
@@ -681,7 +684,7 @@ export interface EditorOptions {
 export const sharedAuthorId = "0195f3b0-0000-7000-8000-0000000000a2";
 
 /** Claude's lease on the English form. */
-const agentLeaseOf = (): Json => ({ locale: "en", layer: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) });
+const agentLeaseOf = (): Json => ({ locale: "en", layer: null, field: null, actor: { kind: "user", id: people.kari.id, client: "Claude" }, name: people.kari.name, since: ago(3), expiresAt: inHours(0.1) });
 
 function gardenTalk(locale: "en" | "nb", options: EditorOptions): Json {
   const changeset = options.changeset ?? null;
@@ -750,6 +753,8 @@ const editorOperations = [
   "entries.addLocale",
   "entries.restoreVersion",
   "drafts.lease",
+  "drafts.releaseLease",
+  ...liveOperations,
   "drafts.discard",
   "drafts.checkpoint",
   "drafts.resolveConflicts",
@@ -772,10 +777,10 @@ export function editorHost(options: EditorOptions = {}): Handler {
       return ok(accessOf({ operations: options.asks ? [...editorOperations.filter((o) => o !== "changesets.publish"), "changesets.create", "changesets.addEntry"] : editorOperations, unsited, ...(options.asks ? { publishDirectly: false } : {}), ...(options.site === "events" ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }));
     if (path === `${BASE}/entries/${ids.gardenTalk}` && call.method === "GET") return ok(gardenTalk(locale, options));
     if (path === `${BASE}/entries/${ids.gardenTalk}/leases`) {
-      if (options.agentLease && locale === "en") return ok({ entry: ids.gardenTalk, locale, changeset: null, held: false, lease: agentLeaseOf(), takenOver: false, renewAfter: 30 });
-      return ok({ entry: ids.gardenTalk, locale, changeset: options.changeset ?? null, held: true, lease: null, takenOver: false, renewAfter: 30 });
+      if (options.agentLease && locale === "en") return ok(leaseAnswer(ids.gardenTalk, call, [agentLeaseOf()], { locale }));
+      return ok(leaseAnswer(ids.gardenTalk, call, [], { locale, changeset: options.changeset ?? null }));
     }
-    if (path.endsWith("/leases/release")) return ok({ released: true });
+    if (path.endsWith("/leases/release")) return ok(leaseAnswer(path.split("/")[5] ?? "", call));
     if (path === `${BASE}/entries/${ids.gardenTalk}/events`) return ok({ items: [], next: null });
     if (path === `${BASE}/entries/${ids.gardenTalk}/versions`) return ok(versions());
     if (path === `${BASE}/entries/${ids.gardenTalk}/diff`)
@@ -1456,7 +1461,7 @@ export interface AssetOptions {
   deleted?: boolean;
 }
 
-const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "drafts.lease", "drafts.checkpoint", "entries.versions", "entries.events"];
+const assetOperations = [...operations, "preview.createToken", "entries.update", "entries.whereUsed", "uploads.create", "uploads.file", "drafts.lease", "drafts.releaseLease", ...liveOperations, "drafts.checkpoint", "entries.versions", "entries.events"];
 
 /** The library's host with its media library, an image's form (Snow on a mountain ridge under moving clouds) and where it is used. */
 export function assetHost(options: AssetOptions = {}): Handler {
@@ -1486,8 +1491,8 @@ export function assetHost(options: AssetOptions = {}): Handler {
         fields: { alt: "Snow on a mountain ridge under moving clouds", blob: assetFile("a1".repeat(32), "lake.jpg", "image/jpeg", { focalPoint: { x: 0.5, y: 0.55 }, width: 1400, height: 934, size: 81_711 }) },
       });
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
-    if (path === `${BASE}/entries/${assetIds.blossom}/leases`) return ok({ entry: assetIds.blossom, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 });
-    if (path.endsWith("/leases/release")) return ok({ released: true });
+    if (path === `${BASE}/entries/${assetIds.blossom}/leases`) return ok(leaseAnswer(assetIds.blossom, call));
+    if (path.endsWith("/leases/release")) return ok(leaseAnswer(path.split("/")[5] ?? "", call));
     if (path === `${BASE}/entries/${assetIds.blossom}/versions` || path === `${BASE}/entries/${assetIds.blossom}/events`) return ok({ items: [], next: null });
     if (path === `${BASE}/entries/${assetIds.blossom}/references`) {
       const use = (from: string, type: string, title: string, fieldPath: string, status: Status): Json => ({

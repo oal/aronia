@@ -1,20 +1,21 @@
 // A picture's text for people who can't see it, beside the picture where it is used (docs/spec/13-admin.md#field-editors). It
 // is the picture's own `alt`, so it goes everywhere the picture is used, which a line says. A model that gives this use a
 // text of its own has it beside the field, and that one comes first. The picture's entry has a session of its own in the
-// form's layer (`ctx.saving`), so it is saved, tried again, leased and asked about as the form's own fields are.
+// form's layer (`ctx.saving`), so it is saved, tried again, claimed and asked about as the form's own fields are.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { releaseLeaseOnExit } from "../api.js";
-import { mayRun, useAccess, useAdminClient, useApp, useSessionInfo } from "../app.js";
+import { mayRun, useAccess, useApp } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
 import { fieldLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { rightsFor, writes } from "../model/rights.js";
 import { FormContext, useForm } from "./context.js";
 import { FieldProblems } from "./FieldProblems.js";
 import { ConflictBox, RefusedBox } from "./Form.js";
-import { othersLeases, useLease } from "./lease.js";
-import { LeaseNotice, useLeased } from "./TakenOver.js";
-import type { Entry, EditorTarget } from "./session.js";
+import { ClaimNote } from "./ClaimNote.js";
+import { useFormHold } from "./claims.js";
+import { LeaseNotice } from "./TakenOver.js";
+import { LEASED, type Entry, type EditorTarget } from "./session.js";
 
 /** The field of a picture's type that its text is in, as the core gives it to pages (`alt`). */
 const ALT = "alt";
@@ -40,8 +41,6 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
   const ctx = useForm();
   const { api, session: auth } = useApp();
   const access = useAccess().data;
-  const me = useSessionInfo()?.user.id ?? null;
-  const adminClient = useAdminClient();
   const client = useQueryClient();
   const id = useId();
   const [form] = useState(() => ctx.saving.picture(picture, type, path));
@@ -70,14 +69,14 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
   const { saving } = ctx;
   useEffect(() => saving.pictureWaits(form, waits), [saving, form, waits]);
 
-  // Leased from when somebody goes into the text, as an entry is from when somebody edits it.
+  // Its text is claimed as somebody changes it, as an entry's fields are.
   const [entered, setEntered] = useState(false);
   const mayWrite = !readOnly && mayRun(access, "entries.update") && writes(rightsFor(access, session.sys.site, picture.type, session.sys.rights));
   const release = useCallback((target: EditorTarget) => releaseLeaseOnExit(auth, target), [auth]);
-  const own = useLease(api, entered && mayWrite ? session.target : null, release);
-  const holder = own.status === "pending" ? othersLeases(session.sys.leases, session.target, me, adminClient).find((l) => l.locale === session.target.locale) : undefined;
-  const asked = holder ? { status: "other" as const, holder } : own;
-  const { readOnly: locked, lease, takeOver } = useLeased(session, { ...asked, asks: own.asks, check: own.check, takeOver: own.takeOver }, !mayWrite, (at) => (at.id === id ? ALT : null));
+  const hold = useFormHold({ api, session, editing: entered && mayWrite, may: mayWrite, otherwise: !mayWrite, release, fieldAt: (at) => (at.id === id ? ALT : null) });
+  const { claims, takeOver: takeField, lease } = hold;
+  const claimed = claims.has(ALT);
+  const locked = hold.readOnly || claimed;
   const enter = () => {
     if (entered) return;
     setEntered(true);
@@ -96,13 +95,13 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
   });
   // What the form's own boxes read, from the picture.
   const inside = useMemo(
-    () => ({ ...ctx, session, readOnly: locked, conflictAt: (at: string) => session.conflictAt(at), heldAt: (at: string) => session.heldAt(at), valueAt: (at: string) => session.valueAt(at) }),
-    [ctx, session, locked],
+    () => ({ ...ctx, session, readOnly: locked, entryType: picture.type, claims, takeOverField: (at: string) => { setEntered(true); form.entered = true; void takeField(at); }, conflictAt: (at: string) => session.conflictAt(at), heldAt: (at: string) => session.heldAt(at), valueAt: (at: string) => session.valueAt(at) }),
+    [ctx, session, locked, claims, takeField, picture.type, form],
   );
 
   const value = session.valueAt(ALT);
   const text = typeof value === "string" ? value : "";
-  const held = session.heldAt(ALT);
+  const held = session.heldAt(ALT).filter((h) => !claimed || h.refusal.reason !== LEASED);
   const problems = session.placedWarnings.filter((p) => p.path === ALT).map((p) => p.warning);
   const mine = ownTextFor(ctx.model, owner, field);
   const { count, more } = uses.data ?? { count: 0, more: false };
@@ -124,9 +123,14 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
           onTakeOver={() => {
             setEntered(true);
             form.entered = true;
-            void takeOver().then(() => session.reread());
+            void hold.takeOverAll().then(() => session.reread());
           }}
         />
+      ) : null}
+      {claimed && !hold.readOnly ? (
+        <FormContext.Provider value={inside}>
+          <ClaimNote field={ALT} id={`${id}-claim`} />
+        </FormContext.Provider>
       ) : null}
       <textarea
         id={id}
@@ -135,7 +139,7 @@ function PictureTextField({ picture, path, owner, field, type, def, readOnly }: 
         value={text}
         readOnly={locked && session.goesOn === null}
         aria-invalid={held.length > 0 || problems.length > 0 ? true : undefined}
-        aria-describedby={`${id}-says${problems.length > 0 ? ` ${id}-problems` : ""}${held.length > 0 ? ` ${id}-refused` : ""}`}
+        aria-describedby={`${claimed && !hold.readOnly ? `${id}-claim ` : ""}${id}-says${problems.length > 0 ? ` ${id}-problems` : ""}${held.length > 0 ? ` ${id}-refused` : ""}`}
         {...(def.constraints.maxLength !== undefined ? { maxLength: def.constraints.maxLength } : {})}
         onFocus={enter}
         onChange={(e) => {

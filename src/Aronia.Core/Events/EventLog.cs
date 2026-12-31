@@ -23,6 +23,61 @@ public sealed record LoggedEvent(long Position, ulong TxId, EventRecord Event)
 public sealed record EventTags(EventCursor Cursor, bool Settled, IReadOnlyList<string> Tags);
 
 /// <summary>
+/// One event as a live hint reads it (<see cref="IEventLog.ReadHintsAsync"/>): where it sits, whether it is settled, and
+/// only the fields a hint may carry. Never the payload's values. <see cref="Locale"/> and <see cref="Fields"/> come
+/// from the payload's <c>locale</c> and <c>fields</c> members when it has them; <see cref="Fields"/> is capped at
+/// <see cref="MaxFields"/>.
+/// </summary>
+public sealed record EventHint(
+    EventCursor Cursor,
+    bool Settled,
+    Guid Id,
+    string Type,
+    Guid? EntryId,
+    Guid? ChangesetId,
+    string? Locale,
+    IReadOnlyList<string> Fields,
+    Operations.ActorRef Actor,
+    DateTimeOffset At)
+{
+    public const int MaxFields = 100;
+
+    /// <summary>Reads a payload's <c>fields</c> JSON array, capped at <see cref="MaxFields"/>; empty for anything else.</summary>
+    public static IReadOnlyList<string> FieldsOf(string? json)
+    {
+        if (string.IsNullOrEmpty(json))
+        {
+            return [];
+        }
+        try
+        {
+            using var document = System.Text.Json.JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return [];
+            }
+            var fields = new List<string>();
+            foreach (var item in document.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind == System.Text.Json.JsonValueKind.String && item.GetString() is { Length: > 0 } text)
+                {
+                    fields.Add(text);
+                    if (fields.Count == MaxFields)
+                    {
+                        break;
+                    }
+                }
+            }
+            return fields;
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return [];
+        }
+    }
+}
+
+/// <summary>
 /// A batch claimed by a consumer. The batch's transaction holds an advisory lock on the consumer while it is open (no
 /// row lock, so it takes no transaction id and doesn't hold back the horizon), so two workers of the same consumer never
 /// process the same events (the second one's claim comes back empty). Acknowledging moves the
@@ -64,6 +119,12 @@ public interface IEventLog
     /// that sorts before it may still come, so a reader moves its cursor past settled events only, and sees the others again.
     /// </summary>
     ValueTask<IReadOnlyList<EventTags>> ReadTagsAsync(EventCursor after, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Up to <paramref name="limit"/> events after <paramref name="after"/> as live hints (metadata only, never content
+    /// values), including committed events that other reads hold back until older transactions finish (<see cref="EventHint.Settled"/>).
+    /// </summary>
+    ValueTask<IReadOnlyList<EventHint>> ReadHintsAsync(EventCursor after, int limit, CancellationToken cancellationToken);
 
     /// <summary>
     /// Whether a cursor kept outside the database (a feed's reader's, another environment's) is one this log gave out. One from before

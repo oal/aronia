@@ -101,7 +101,7 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
     id: ID,
     type: "article",
     locale: "en",
-    sys: { site: options.shared ? null : "main", version: null, revision, status: "published", title: String(fields["heading"]), url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: options.leases ?? [] },
+    sys: { site: options.shared ? null : "main", version: null, revision, status: "published", title: String(fields["heading"]), url: "/news/hello", locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: options.leases ?? (host.heldBy === null ? [] : [host.heldBy]) },
     fields: fields as Json,
   });
   const patches: { set?: { [path: string]: Json }; unset?: string[]; ops?: ListOp[]; baseRevision?: number }[] = [];
@@ -158,14 +158,14 @@ function cms(options: { leases?: Json[]; operations?: string[]; warnings?: Json[
     if (path === `${BASE}/entries/${ID}`) return { status: 200, body: entry() };
     if (path === `${BASE}/entries/${AUTHOR}`)
       return { status: 200, body: { id: AUTHOR, type: "author", locale: null, sys: { site: null, version: null, revision: 1, status: "published", title: "Ingrid", url: null, createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: null, firstPublishedAt: null, parent: null, leases: [] }, fields: { name: "Ingrid" } } };
-    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: host.heldBy === null, lease: host.heldBy, takenOver: false, renewAfter: 0.05 } };
+    if (path.endsWith("/leases")) return { status: 200, body: { entry: ID, locale: "en", changeset: null, held: host.heldBy === null, lease: host.heldBy, others: host.heldBy === null ? [] : [host.heldBy], takenOver: false, renewAfter: 0.05 } };
     if (path.endsWith("/leases/release")) return { status: 200, body: { released: true } };
     if (path.endsWith("/events") || path.endsWith("/references")) return { status: 200, body: { items: [], next: null } };
     if (path === `${BASE}/preview-tokens`)
       return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:15:00Z", lastUsedAt: null, revokedAt: null }, secret: "arp_abcdefghijklmnop" } };
     return undefined;
   });
-  return { fake, patches, host, write, fields: () => fields, leased: () => fake.calls.some((c) => pathOf(c).endsWith("/leases")) };
+  return { fake, patches, host, write, fields: () => fields };
 }
 
 function viewport(width: number, height = 900) {
@@ -231,7 +231,6 @@ describe("a field open over the page (M23)", () => {
     expect(sent("aronia:highlight").at(-1)).toMatchObject({ entry: ID, path: "featured" });
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
     expect(await axeViolations()).toEqual([]);
-    await waitFor(() => expect(site.leased()).toBe(true));
     fireEvent.click(within(dialog).getByRole("switch"));
     fireEvent.click(screen.getByTestId("field-surface-done"));
     none();
@@ -706,6 +705,7 @@ describe("Undo changes beside another writer (M23)", () => {
   it("isn't offered while someone else has the entry, in the foot or by Escape, and is again once they are done", async () => {
     const { ask, site } = await open();
     ask("sections[k:a].headline");
+    act(() => headline().focus());
     fireEvent.change(headline(), { target: { value: "Mine" } });
     await saved(site, "sections[k:a].headline", "Mine");
     site.host.heldBy = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
@@ -715,6 +715,7 @@ describe("Undo changes beside another writer (M23)", () => {
     await waitFor(() => expect(screen.queryByTestId("field-surface-lease")).toBeNull());
     undo();
     await waitFor(() => expect(getAt(site.fields(), "sections[k:a].headline")).toBe("Spring"));
+    act(() => headline().focus());
     fireEvent.change(headline(), { target: { value: "Mine again" } });
     await saved(site, "sections[k:a].headline", "Mine again");
     site.host.heldBy = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
@@ -1082,7 +1083,6 @@ describe("a value set over the page, in the form's own editor of it", () => {
   it.each(cases)("%s", async (_, c) => {
     const { ask, site } = await open(cms({ manifest: every }));
     const row = () => document.querySelector<HTMLElement>(`form.editor-form [data-path="${c.path}"]`)!;
-    await waitFor(() => expect(site.leased()).toBe(true));
     act(() => c.first(row()));
     ask(c.path);
     act(() => c.over(surface()));

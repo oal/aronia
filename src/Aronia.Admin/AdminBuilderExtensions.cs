@@ -172,6 +172,9 @@ internal sealed record AdminPageConfig(IReadOnlyList<string> Languages)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AdminAssistantConfig? Assistant { get; init; }
+
+    /// <summary>Whether presence and the live stream are on (<c>Aronia:Live:Enabled</c>).</summary>
+    public bool Live { get; init; } = true;
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
@@ -279,7 +282,8 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
         }
         var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
         var assistant = context.RequestServices.GetService<IAdminAssistantInfo>() is { } info ? await info.ForAdminAsync(context.RequestAborted).ConfigureAwait(false) : null;
-        var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant }, AdminJsonContext.Default.AdminPageConfig);
+        var live = context.RequestServices.GetRequiredService<Aronia.Live.LiveOptions>().Enabled;
+        var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant, Live = live }, AdminJsonContext.Default.AdminPageConfig);
         var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);
         Harden(context);
         context.Response.Headers.CacheControl = "no-store";

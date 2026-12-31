@@ -11,7 +11,7 @@ namespace Aronia.Postgres;
 /// </summary>
 public sealed partial class PostgresWakeSignals(PostgresStorageOptions options, ILogger<PostgresWakeSignals> logger) : IWakeSignals, IAsyncDisposable
 {
-    private static readonly string[] Channels = [WakeChannels.Events, WakeChannels.Jobs];
+    private static readonly string[] Channels = [WakeChannels.Events, WakeChannels.Jobs, WakeChannels.Presence];
     private readonly Dictionary<string, TaskCompletionSource> _waiters = Channels.ToDictionary(c => c, _ => NewSource(), StringComparer.Ordinal);
     private readonly CancellationTokenSource _stop = new();
     private Task? _listener;

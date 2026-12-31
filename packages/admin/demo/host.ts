@@ -8,6 +8,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import { leaseAnswer, leaseOf, presentAt, withOthers } from "../testing/live.js";
 import { accessOf, hasWords, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
 import { claude, claudeNb, ids, ingrid, manifest, nora, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
 import { createExtraEntries } from "./extra-entries.js";
@@ -216,8 +217,14 @@ function changesBetween(before: Fields | null, after: Fields | null): { path: st
     .map((key) => ({ path: key, before: before?.[key] ?? null, after: after?.[key] ?? null }));
 }
 
-/** The demonstration's host, and the store the preview page reads. */
-export function demoHost(): { handler: Handler; store: DemoStore } {
+/** Nora writes the summary in the changeset the article is open in, and Claude writes for Ingrid in its own. */
+const atWork = {
+  present: [presentAt(ids.article, nora, { locale: "en", changeset: ids.springIssue }), presentAt(ids.article, claude, { locale: "nb", changeset: ids.claude })],
+  leases: { [ids.article]: [leaseOf(nora, "summary", { locale: "en", changeset: ids.springIssue })] },
+};
+
+/** The demonstration's host, and the store the preview page reads. `others`: a colleague writes in the article too, and an agent in another changeset. */
+export function demoHost({ others = false }: { others?: boolean } = {}): { handler: Handler; store: DemoStore } {
   const listeners = new Set<() => void>();
   const notify = () => listeners.forEach((l) => l());
 
@@ -788,8 +795,8 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       const items = LOCALES.filter((l) => drafts.has(`${SHARED}|${l}`)).map((l) => ({ changeset: null, locale: l, revision: revisionOf(SHARED, l), changedFields: changesBetween(published[l] ?? null, drafts.get(`${SHARED}|${l}`)!).map((c) => c.path), conflicts: 0, updatedBy: ingrid, updatedAt: now() }));
       return ok({ entry: ids.article, items, changes: [] } as unknown as Json);
     }
-    if (rest === "leases") return ok({ entry: ids.article, locale, changeset: layer === SHARED ? null : layer, held: true, lease: null, takenOver: false, renewAfter: 30 });
-    if (rest === "leases/release") return ok({ released: true });
+    if (rest === "leases") return ok(leaseAnswer(ids.article, call, [], { locale, changeset: layer === SHARED ? null : layer }));
+    if (rest === "leases/release") return ok(leaseAnswer(ids.article, call));
     if (rest === "references") return ok({ items: [], next: null });
     if (rest === "events") return ok({ items: [...events].reverse(), next: null });
     if (rest === "versions") return ok({ items: [...versions].reverse().map(versionItem), next: null });
@@ -978,7 +985,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
   };
 
   return {
-    handler: (call) => changesetHandler(call) ?? handler(call),
+    handler: withOthers((call) => changesetHandler(call) ?? handler(call), others ? atWork : {}),
     store: {
       preview: (layer, locale) => {
         if (layer === PUBLISHED_ONLY) return published[locale] ?? null;

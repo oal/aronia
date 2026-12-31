@@ -4,6 +4,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import { leaseAnswer } from "../testing/live.js";
 import type { Answer, Call, Json } from "../testing/fakeHost.js";
 import type { Actor, Fields } from "./content.js";
 import { photos } from "./photos.js";
@@ -446,9 +447,9 @@ export function createExtraEntries(options: ExtraEntriesOptions): ExtraEntries {
       return ok({ entry: view, target: { kind: layer === "shared" ? "shared" : "changeset" }, discarded: [{ locale }], changes });
     }
     if (rest === "/leases") {
-      return ok({ entry: id, locale, changeset: layer === "shared" ? null : layer, held: true, lease: null, takenOver: false, renewAfter: 30 });
+      return ok(leaseAnswer(id, call, [], { locale, changeset: layer === "shared" ? null : layer }));
     }
-    if (rest === "/leases/release") return ok({ released: true });
+    if (rest === "/leases/release") return ok(leaseAnswer(id, call));
     if (rest === "/references") return ok({ items: [], next: null });
     if (rest === "/drafts") {
       const items = localesOf(entry).flatMap((locale) => {

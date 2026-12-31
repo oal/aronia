@@ -46,15 +46,19 @@ function site({ created = false, named = false, paged = false } = {}) {
     heldInside: false,
     /** Who took the lease over in the changeset, the newest first. */
     takeovers: [] as string[],
+    /** Anna asked for the shared draft a moment after it was read: only the answer to a claim names her. */
+    unheard: false,
     /** It only warns about the lease, as a host does unless it is set to refuse. */
     warns: false,
     writes: [] as { changeset: string | null; set: Fields }[],
   };
+  /** Anna's lease on the entry's part in a layer: its reads name it, as an answer to a claim does. */
+  const annas = (layer: string | null): Json => ({ locale: "en", layer, field: null, actor: { kind: "user", id: "anna@example.com", client: null }, name: "Anna", since: "2026-11-29T09:58:00Z", expiresAt: "2099-11-29T10:03:00Z" });
   const body = (fields: Fields, revision: number, status: string): Json => ({
     id: ID,
     type: "note",
     locale: "en",
-    sys: { site: "main", version: null, revision, status, title: String(fields["heading"]), url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: [], ...(state.mayWriteShared || status === "inside" ? {} : { rights: { variant: ["content.read"], invariant: ["content.read"] } }) },
+    sys: { site: "main", version: null, revision, status, title: String(fields["heading"]), url: null, locales: ["en"], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: null, parent: null, leases: status === "inside" ? (state.heldInside ? [annas(CS)] : []) : state.held && !state.unheard ? [annas(null)] : [], ...(state.mayWriteShared || status === "inside" ? {} : { rights: { variant: ["content.read"], invariant: ["content.read"] } }) },
     fields,
   });
   const read = (changeset: string | null) => (changeset && !state.out ? body(state.inside.fields, state.inside.revision, "inside") : body(state.shared.fields, state.shared.revision, state.shared.status));
@@ -96,7 +100,10 @@ function site({ created = false, named = false, paged = false } = {}) {
     layer.fields = { ...layer.fields, ...set };
     layer.revision++;
     if (!changeset) state.shared.status = "changed";
-    return { status: 200, body: { entry: read(changeset), warnings: [] } };
+    // The write's answer warns of her, and the next read names her.
+    const warned = !changeset && state.held;
+    if (warned) state.unheard = false;
+    return { status: 200, body: { entry: read(changeset), warnings: warned ? [{ code: "leasedBy", path: null, message: "Anna is editing this." }] : [] } };
   });
   return {
     state,
@@ -182,20 +189,20 @@ describe("a request that closes while someone writes in it", () => {
     await waitFor(() => expect(inSaved(s.state)).toEqual([{ summary: "The next words" }]), { timeout: 10_000 });
   });
 
-  it("keeps the lease with the person who took over when the changeset is published, though the other form asked first", async () => {
+  it("claims the field the person writes in again in the shared draft, when the changeset is published", async () => {
     const s = site({ named: true });
-    s.state.heldInside = true;
     const summary = await open(s);
-    await waitFor(() => expect(summary.readOnly).toBe(true));
-    fireEvent.click(await screen.findByRole("button", { name: "Take over" }));
-    await waitFor(() => expect(summary.readOnly).toBe(false), { timeout: 10_000 });
-    // Anna's form went to the shared draft too, and has the lease there.
-    s.state.held = true;
+    const claims = (end: string) => s.fake.calls.filter((c) => c.path.endsWith(end)).map((c) => c.body);
+    act(() => summary.focus());
+    fireEvent.change(summary, { target: { value: "Words in the request" } });
+    await waitFor(() => expect(claims("/leases")).toEqual([{ locale: "en", changeset: CS, field: "summary" }]));
+    await waitFor(() => expect(s.state.inside.fields["summary"]).toBe("Words in the request"), { timeout: 10_000 });
     s.close("published");
     looks();
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["layer"]).toBe("shared"), { timeout: 10_000 });
-    await waitFor(() => expect(s.state.held).toBe(false), { timeout: 10_000 });
-    await waitFor(() => expect(summary.readOnly).toBe(false));
+    await waitFor(() => expect(claims("/leases").at(-1)).toEqual({ locale: "en", target: "shared", field: "summary" }));
+    expect(claims("/leases/release")).toEqual([{ locale: "en", changeset: CS, field: "summary" }]);
+    expect(summary.readOnly).toBe(false);
   });
 
   it("leaves it with the other person when they took it back, also when this form hasn't heard of that", async () => {
@@ -375,7 +382,7 @@ describe("a request that closes while someone writes in it", () => {
     const s = site();
     const summary = await open(s);
     s.close("published");
-    Object.assign(s.state, { held: true, warns: true });
+    Object.assign(s.state, { held: true, unheard: true, warns: true });
     fireEvent.change(summary, { target: { value: "My last words" } });
     await screen.findByTestId("lease-other", {}, { timeout: 10_000 });
     await waitFor(() => expect(s.state.shared.fields["summary"]).toBe("My last words"), { timeout: 10_000 });

@@ -1572,12 +1572,11 @@ The actor is the person's user, the client `aronia-assistant` (first party, an a
 - **Leases.** The assistant takes no leases. A lease held by the same user (their open form)
   neither warns nor refuses its writes: it is the person's own work. Other people's leases warn, or refuse
   with `draftLeased` under `Aronia:Leases:Blocking`, and the refusal goes back to the model, which tells the person.
-  The lease check (`EditLeases.CheckWriteAsync`) compares the user alone when the writer's client is
-  `aronia-assistant`; `NoteModel` predicts it. *As built (M22-B):* the client id is `Actor.AssistantClient`. Only
-  `Aronia.Assistant`'s own actor is the assistant: `Actor.Assistant` is a flag that only its actor sets, and it never
-  comes from a token's name or client, so a token named `aronia-assistant` is an ordinary token. The rule is
-  `EditLeases.Own`; another agent acting for the person is still a holder of its own. The property suite runs the note programs with the assistant as the writer on blocking leases, a
-  lease of the same user through an agent beside the other editor's.
+  Only `Aronia.Assistant`'s own actor is the assistant: a token named `aronia-assistant` is an ordinary token, and another
+  agent acting for the person is a holder of its own. A write is warned about a claim only when it changes that field.
+- **Presence.** An agent's write, the assistant's too, shows it as present on the entry for a minute, with the person's name,
+  the client's and the changeset. Reads, dry runs, refused calls and replays show no presence, and `presence.report` and
+  `presence.leave` refuse agents (`agentNotAllowed`).
 - **Publishing** is the person's, through the Changesets section, with every approval rule as it is.
 - **Leftovers.** **New conversation** with an unpublished changeset that has changes asks whether to keep it or abandon
   it; a closed tab leaves it open. The Changesets list can show the assistant's changesets (a new `changesets.list`

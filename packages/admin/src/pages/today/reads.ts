@@ -7,6 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useIsMe, useSite } from "../../app.js";
 import { useMovedOn } from "../../components/refresh.js";
+import { useLivePoll } from "../../live/poll.js";
 import { returnedOf } from "../../model/review.js";
 import { mayChangeSomewhere } from "../../model/rights.js";
 import { needsDetail, sortChangesets, type Changeset, type Detail, type Entry, type Sorted } from "../../model/today.js";
@@ -46,13 +47,14 @@ export function useChangesets(key: string, input: AuthoringInput<"changesets.lis
   const { api } = useApp();
   const { scope, ready } = useSite();
   const off = useOff("changesets.list");
+  const poll = useLivePoll(FOLLOW_MS);
   const query = useInfiniteQuery({
     queryKey: ["changesets", "today", key, scope],
     enabled: enabled && ready && off === false,
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => api.call("changesets.list", { ...input, ...(scope ? { site: scope } : {}), limit, ...(pageParam ? { after: pageParam } : {}) }),
     getNextPageParam: (page) => page.next,
-    refetchInterval: (read) => (follows && read.state.data?.pages.some((p) => p.items.some(isWithEditor)) ? FOLLOW_MS : false),
+    refetchInterval: (read) => (follows && read.state.data?.pages.some((p) => p.items.some(isWithEditor)) ? poll : false),
   });
   return useListed(query, off === true);
 }

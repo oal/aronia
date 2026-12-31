@@ -10,6 +10,7 @@ import { useCallback, useId, useState } from "react";
 import { Button as AriaButton, Dialog, Heading, Menu, MenuItem, MenuSection, MenuTrigger, Modal, ModalOverlay, Popover, Separator, type Selection } from "react-aria-components";
 import { mayRun, useAccess, useApp, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
+import { useLivePoll } from "../live/poll.js";
 import { whereIs } from "../model/onlyIn.js";
 import { actorName, changesetTitle, returnedOf, takesEntry, wasSent } from "../model/review.js";
 import { Icon } from "./icons.js";
@@ -33,12 +34,13 @@ const CHANGESET_REFRESH_MS = 30_000;
 export function useWorkingChangeset() {
   const { api } = useApp();
   const { changeset } = useWorkingIn();
+  const refetchInterval = useLivePoll(CHANGESET_REFRESH_MS);
   return useQuery({
     queryKey: ["changeset", changeset, "get"],
     queryFn: () => api.call("changesets.get", { changeset: changeset! }),
     enabled: changeset !== null,
     staleTime: CHANGESET_REFRESH_MS,
-    refetchInterval: CHANGESET_REFRESH_MS,
+    refetchInterval,
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: "always",
   });

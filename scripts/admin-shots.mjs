@@ -1188,19 +1188,30 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   if (await c.page.locator('[data-path="heading"] input').evaluate((el) => el.readOnly)) fail("taking over didn't make the form editable");
   if ((await c.page.locator('[data-path="summary"] :is(textarea, input)').first().inputValue({ timeout: 10_000 })) !== "Kari's last words.") fail("Kari's last words aren't in the form Ola writes in");
   await asOla("PATCH", `entries/${about}`, { locale: "en", ...(before === null ? { unset: ["summary"] } : { set: { summary: before } }) });
-  const kariLease = await asKari("POST", `entries/${about}/leases`, { locale: "en" });
-  if (!kariLease.takenOver) fail(`Kari wasn't told the lease was taken over: ${JSON.stringify(kariLease)}`);
+  // Once the takeover's last words are in and nothing is unsaved, the form gives the whole-part lease up and claims fields as they are edited.
+  for (let i = 0; ; i++) {
+    const lease = await asKari("POST", `entries/${about}/leases`, { locale: "en" });
+    if (lease.held) {
+      await asKari("POST", `entries/${about}/leases/release`, { locale: "en" });
+      break;
+    }
+    if (i >= 100) fail("Ola's form never gave the whole-part lease up");
+    await c.page.waitForTimeout(100);
+  }
   // Leaving the page gives the lease up (closing the context doesn't), so the page isn't read-only in a later flow.
   await c.page.goto(`${host}/admin/settings`);
   await c.page.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15_000 });
   await c.context.close();
-  ok("under Kari's lease the form was read-only with Take over; taking over made it editable and Kari was told");
+  ok("under Kari's lease the form was read-only with Take over; taking over made it editable and then claims fields");
 
   // 10. Kari takes the article over while Ola writes: Ola's form says so and turns read-only, but not under her words,
   // which stay and are saved when she takes it back.
   const writing = a.page.locator('[data-path="summary"] textarea');
   await writing.focus();
   await a.page.keyboard.press("Control+End");
+  // Ola's edit claims the field, so Kari's whole-part takeover is aimed at her claim.
+  await a.page.keyboard.type(" Ola's claim.", { delay: 15 });
+  await saved(a.page, "Ola's edit before the takeover");
   await asKari("POST", `entries/${article}/leases`, { locale: "en", takeOver: true });
   await a.page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   const taken = a.page.getByTestId("lease-taken");

@@ -14,11 +14,14 @@ import { isEmptyValue, isInvariantPath, otherValueFor } from "../model/matched.j
 import { FormContext, RowIds, sameFieldOwner, sameFormShared, useForm, useFormValueAt, type FormContextValue } from "./context.js";
 import { ConflictReferences, JsonReadOnly, ValuePreview } from "./fields.js";
 import { rightsFor, writes } from "../model/rights.js";
-import { mayRun, useAccess } from "../app.js";
+import { mayRun, useAccess, useAdminClient } from "../app.js";
 import { actorName } from "../model/review.js";
 import { FieldProblems } from "./FieldProblems.js";
+import { ClaimNote } from "./ClaimNote.js";
+import { holderName } from "./lease.js";
 import { MarkerBox } from "./markers.js";
 import { ProblemNotice } from "../components/Problem.js";
+import { LEASED } from "./session.js";
 import { keepLineOver } from "./keepLine.js";
 import { useChoice } from "./useChoice.js";
 import type { Choice } from "./session.js";
@@ -131,13 +134,18 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
     whyReadOnly(field, isTop, ctx.readOnlyFields, t) ??
     (limitedInvariant ? t("matched.invariantLimited") : null) ??
     (registered === undefined ? t("form.noEditor") : null);
-  const readOnly = (ctx.readOnly && !(ctx.goesOn !== null && isWithin(path, ctx.goesOn))) || why !== null;
+  // Someone else has the field this is, or is in; the field a person is writing in takes text until they leave it.
+  const adminClient = useAdminClient();
+  const holder = ctx.claims.get(topOf(path))?.holder ?? null;
+  const claimed = holder !== null;
+  const readOnly = ((ctx.readOnly || claimed) && !(ctx.goesOn !== null && isWithin(path, ctx.goesOn))) || why !== null;
   // A new item of a matched list is empty in this language: what another language wrote stands beside it as a hint.
   const matched = inMatched && !invariant && !CONTAINERS.has(field.kind);
   const other = matched && ctx.translation === null && isEmptyValue(value) ? otherValueFor(ctx.otherValues, ctx.otherLanguages, path, (fields, at) => getAt(fields, at, ctx.session.buffer.shape)) : null;
   const warnings = ctx.warningsAt(path);
   const conflict = ctx.conflictAt(path);
-  const held = ctx.heldAt(path);
+  // (What waits for whoever has the field is the note's to say.)
+  const held = ctx.heldAt(path).filter((h) => !claimed || h.refusal.reason !== LEASED);
   const marker = isTop ? ctx.markerAt(field.key) : undefined;
   const beside = ctx.translation !== null && !CONTAINERS.has(field.kind) && ctx.isLocalized(path) && !field.computed;
   const hints = hintsFor(field, i18n);
@@ -157,7 +165,8 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const visibility = isTop && field.visibility ? fieldVisibilityLabel(field.visibility, ctx.model, i18n) : null;
   const visibilityId = visibility ? `${id}-visibility` : null;
   const otherId = other !== null ? `${id}-from` : null;
-  const describedBy = [reqId, sharedId, visibilityId, otherId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
+  const claimId = isTop && claimed && !ctx.readOnly ? `${id}-claim` : null;
+  const describedBy = [claimId, reqId, sharedId, visibilityId, otherId, descId, hintId, warnId, heldId].filter(Boolean).join(" ") || undefined;
   const group = (registered?.labelling ?? "input") === "group";
   const Editor = registered?.component ?? JsonReadOnly;
   // The page follows the form back too: a value from elsewhere (a held change discarded) patches the page only where an
@@ -169,7 +178,8 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
     if (patchable) syncPage?.(path, shownText);
   }, [patchable, syncPage, path, shownText]);
   // What is inside a field that can't be written can't be either: its rows say so, and mark nothing as required.
-  const inside = useMemo(() => (readOnly === ctx.readOnly ? ctx : { ...ctx, readOnly }), [ctx, readOnly]);
+  const around = useMemo(() => (holder !== null && !ctx.readOnly ? { ...ctx, readOnly: true, takenBy: holderName(holder, t, adminClient) } : ctx), [ctx, holder, t, adminClient]);
+  const inside = useMemo(() => (readOnly === around.readOnly ? around : { ...around, readOnly }), [around, readOnly]);
   const control = (
     <Editor
       field={field}
@@ -194,7 +204,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
     />
   );
   const editor = CONTAINERS.has(field.kind) ? <FormContext.Provider value={inside}>{control}</FormContext.Provider> : control;
-  return (
+  const row = (
     <div
       className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}${appearance ? ` form-field-${appearance}` : ""}${unlabelled ? " form-field-unlabelled" : ""}`}
       data-path={path}
@@ -291,9 +301,12 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
       <FieldProblems id={warnId ?? undefined} problems={warnings} />
       {held.length > 0 ? <RefusedBox id={heldId ?? undefined} path={path} held={held} label={{ key: field.key, label }} /> : null}
       {conflict ? <ConflictBox path={path} field={field} /> : null}
+      {claimId ? <FormContext.Provider value={ctx}><ClaimNote field={field.key} id={claimId} /></FormContext.Provider> : null}
       {marker ? <MarkerBox marker={marker} field={field} label={label} /> : null}
     </div>
   );
+  // Always around it: a row that is taken out and drawn again would lose the focus.
+  return <FormContext.Provider value={around}>{row}</FormContext.Provider>;
 }, sameFieldRow);
 
 /** A required field's asterisk; the legend above the form explains it, and the field's description says it aloud. */

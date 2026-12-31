@@ -17,7 +17,7 @@ import { useI18n } from "../i18n/i18n.js";
 import { isObject, type JsonObject } from "../model/diff.js";
 import { fieldLabel, typeLabel, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import type { FieldName } from "../model/problems.js";
-import { childPath, getAt, parsePath, pathOf, type Shape } from "../model/patch.js";
+import { childPath, getAt, isWithin, parsePath, pathOf, type Shape } from "../model/patch.js";
 import { ValuePreview } from "./fields.js";
 import { actorName } from "../model/review.js";
 import type { EditorMode, EditorSearch } from "./search.js";
@@ -260,13 +260,14 @@ function fieldNamed(path: string, words: string): FieldName {
   return { key: /([^.[\]]+)(?:\[[^\]]*\])*$/.exec(path)?.[1] ?? path, label: words.split(" › ").at(-1) ?? words };
 }
 
-/** What isn't saved, as text to paste elsewhere: each place in words and the value typed there (rich text as Markdown). */
-export function unsavedText(session: EditorSession, model: FormModel, type: TypeDef, warnings?: string[]): string {
+/** What isn't saved, in the form or in one `field`, as text to paste elsewhere: each place in words and the value typed there (rich text as Markdown). */
+export function unsavedText(session: EditorSession, model: FormModel, type: TypeDef, warnings?: string[], field: string | null = null): string {
+  const here = (path: string) => field === null || isWithin(path, field);
   const values = session.values;
   const shape = session.buffer.shape;
-  const lines = session.heldAt().map((h) => `${pathLabel(model, type, values, shape, pathOf(h.change))}: ${valueAsText(h.change.kind === "op" ? (h.change.op.op === "insert" ? h.change.op.value : null) : h.change.value, warnings)}`);
-  for (const path of unsentPaths(session)) lines.push(`${unsentLabel(session, model, type, path)}: ${valueAsText(session.valueAt(path), warnings)}`);
-  for (const c of session.conflictList()) {
+  const lines = session.heldAt().filter((h) => here(pathOf(h.change))).map((h) => `${pathLabel(model, type, values, shape, pathOf(h.change))}: ${valueAsText(h.change.kind === "op" ? (h.change.op.op === "insert" ? h.change.op.value : null) : h.change.value, warnings)}`);
+  for (const path of unsentPaths(session).filter(here)) lines.push(`${unsentLabel(session, model, type, path)}: ${valueAsText(session.valueAt(path), warnings)}`);
+  for (const c of session.conflictList().filter((x) => here(x.path))) {
     const where = pathLabel(model, type, values, shape, c.path) || pathLabel(model, type, session.buffer.server, shape, c.path);
     lines.push(`${where}: ${valueAsText(c.mine, warnings)}`);
     if (c.typed) lines.push(`${where}: ${valueAsText(c.typed.value, warnings)}`);
@@ -277,7 +278,7 @@ export function unsavedText(session: EditorSession, model: FormModel, type: Type
 const noForms: readonly OpenForm[] = [];
 
 /** Copies what forms hold that isn't saved, and says so; without the clipboard it shows the text to copy by hand. */
-export function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promise<void>; feedback: ReactNode; warning: ReactNode } {
+export function useCopyUnsaved(forms: readonly OpenForm[], field: string | null = null): { copy: () => Promise<void>; feedback: ReactNode; warning: ReactNode } {
   const { t } = useI18n();
   const id = useId();
   const [copied, setCopied] = useState<"no" | "yes" | "manual">("no");
@@ -286,7 +287,7 @@ export function useCopyUnsaved(forms: readonly OpenForm[]): { copy: () => Promis
     if (none) setCopied("no");
   }, [none]);
   const warnings: string[] = [];
-  const text = forms.map((f) => unsavedText(f.session, f.model, f.type, warnings)).join("\n\n");
+  const text = forms.map((f) => unsavedText(f.session, f.model, f.type, warnings, field)).join("\n\n");
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(text);

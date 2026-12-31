@@ -1734,6 +1734,9 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   are left out before paging ([Changesets and sites](#changesets-and-sites)). Everything else the log records with the
   entry's id (an `operation.refused`, say) is the audit trail: it needs `audit.read`, except an actor's own events,
   which it always sees. Each event's actor carries its display name.
+- **The live stream** (`live.stream`) follows the rules of `entries.events`: content events of the sites and changesets the actor
+  sees. Other types need `audit.read` and the `admin` scope. It carries no content. It checks the actor again every 30 seconds
+  while it is open, so a revoked token ends it.
 - **The whole log** (`events.list`, `GET /events`, `aronia events`, the admin's System › Events) needs `audit.read`
   and the `admin` scope; `events.types` needs the `admin` scope and labels every type (its names, labels and retention
   classes are documentation). Filters combine with AND: `type` (an exact name, `prefix.*` or `*`), `actor` (an id or
@@ -1749,7 +1752,7 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   those places. A `changeset.failed` event from an older version loses its `detail` text for every reader, since it may
   name field values.
 - The log is retained forever by default. An audit that is only a log category disappears at the Warning log level.
-- When a user is deleted, their name and email are redacted from events. A pseudonymous id stays. As built (M8-A):
+- When a user is deleted, their name and email are redacted from events. A pseudonymous id stays:
   `users.delete` removes the assistant's usage rows, and replaces the user's id with `deleted-user:{random}` as the actor and as `user` in payloads (and
   wherever an actor's or a payload's `client` spells it, as a personal token named after them would), and removes
   `email`, `name` and `userName` from those payloads (by index). Since M12-A the actor references inside payloads get

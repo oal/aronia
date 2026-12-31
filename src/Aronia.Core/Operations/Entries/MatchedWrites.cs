@@ -682,7 +682,8 @@ internal static class MatchedWrites
             l => [.. writes.Where(w => w.Locale == l).SelectMany(w => w.ChangedFields).Distinct(StringComparer.Ordinal)], ct).ConfigureAwait(false);
         foreach (var locale in writeLocales)
         {
-            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, target.Layer, ct).ConfigureAwait(false);
+            await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale, target.Layer, ct,
+                writes.Where(w => w.Locale == locale).SelectMany(w => w.ChangedFields).Distinct(StringComparer.Ordinal).ToList()).ConfigureAwait(false);
         }
         WarnLost(ctx, writes);
         var otherLocales = new List<OtherLocale>();
@@ -930,7 +931,7 @@ internal static class MatchedWrites
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
                     $"Carrying the matched list '{fieldKey}' into '{locale}' after publishing removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}.") { Locales = [locale] });
             }
-            await EditLeases.WarnCarryAsync(ctx, outcome.Before.Entry.Id, locale, ct).ConfigureAwait(false);
+            await EditLeases.WarnCarryAsync(ctx, outcome.Before.Entry.Id, locale, changed, ct).ConfigureAwait(false);
             var rev = await revision().ConfigureAwait(false);
             var saved = await DraftCompletion.SavePartAsync(ctx, ResolvedTarget.Shared, parentId, rev, new DraftCompletion.PartWrite(
                 sharedPart, afterFields, changed, changed)

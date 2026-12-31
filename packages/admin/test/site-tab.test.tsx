@@ -74,7 +74,7 @@ describe("the panel's page tree", () => {
     expect(row("Volunteer with us").getAttribute("aria-label")).toBe("Volunteer with us, Has unpublished changes");
     expect(row("Board members").getAttribute("aria-label")).toBe("Board members, Not on the site");
     expect(within(row("Board members")).getByTestId("tree-restricted")).toBeTruthy();
-    expect(within(row("Opening hours")).getByTestId("lease-avatars").textContent).toContain("Nora Berg");
+    expect(within(row("Opening hours")).getByTestId("presence-avatars").textContent).toContain("Nora Berg");
     // No line of help until there is something to help with.
     expect(screen.queryByTestId("tree-help")).toBeNull();
     expect(await axeViolations()).toEqual([]);

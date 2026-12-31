@@ -697,7 +697,7 @@ describe("the picker's Create new, made safe", () => {
     expect(calls(h, "POST", `${BASE}/entries`)).toHaveLength(2);
   });
 
-  it("takes the new entry's lease and holds a refused value in its form, with Done kept until it is dealt with", async () => {
+  it("claims the new entry's field and holds a refused value in its form, with Done kept until it is dealt with", async () => {
     const h = host(((call) => {
       const path = pathOf(call);
       if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry: author("Ingrid") } };
@@ -714,8 +714,8 @@ describe("the picker's Create new, made safe", () => {
     fireEvent.change(within(step).getByRole("textbox", { name: "Name" }), { target: { value: "Ingrid" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
     const form = await within(picker).findByTestId("create-form");
-    await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${AUTHOR}/leases`).length + calls(h, "PUT", `${BASE}/entries/${AUTHOR}/leases`).length).toBeGreaterThan(0));
     fireEvent.change(within(form).getByRole("textbox", { name: /^Name/ }), { target: { value: "A name far too long" } });
+    await waitFor(() => expect(calls(h, "POST", `${BASE}/entries/${AUTHOR}/leases`).map((c) => c.body)).toEqual([{ locale: null, target: "shared", field: "name" }]));
     await act(async () => fireEvent.click(within(form).getByRole("button", { name: "Done" })));
     const notice = await within(form).findByTestId("unsaved-changes");
     expect(notice.textContent).toContain("“Name” is too long");

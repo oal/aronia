@@ -299,7 +299,6 @@ describe("the entry editor's form", () => {
   it("keeps the shared fields read-only for a grant limited to locales (M21-B)", async () => {
     const fake = host({ read: () => entryBody(startFields(), 3, { rights: { variant: ["content.write"], invariant: [] } }) });
     const heading = await open(fake);
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(true));
     expect(heading).toHaveProperty("readOnly", false);
     expect(screen.queryByTestId("editor-outside-limits")).toBeNull();
     // Published on is shared by every language: the translator's grant doesn't cover it.
@@ -458,9 +457,11 @@ describe("conflicts", () => {
 
 describe("edit leases", () => {
   it("someone else's lease: the form is read-only, says who, and Take over takes it", async () => {
+    let taken = false;
     const fake = host({
+      read: () => entryBody(startFields(), 3, { leases: [leaseOf(taken ? mine : kari, "Kari Nordmann")] }),
       lease: (call) =>
-        (call.body as { takeOver?: boolean }).takeOver
+        (taken ||= (call.body as { takeOver?: boolean }).takeOver === true)
           ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: leaseOf(mine, "Ola Nordmann"), takenOver: false, renewAfter: 30 } }
           : { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: false, renewAfter: 30 } },
     });
@@ -473,31 +474,47 @@ describe("edit leases", () => {
     await waitFor(() => expect(screen.queryByTestId("lease-other")).toBeNull());
     await waitFor(() => expect(heading).toHaveProperty("readOnly", false), { timeout: 9000 });
     const takes = fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`);
-    expect(takes.at(-1)!.body).toEqual({ locale: "en", target: "shared", takeOver: true });
+    expect(takes.map((c) => c.body)).toContainEqual({ locale: "en", target: "shared", takeOver: true });
+    // It is given up once it is taken: from here on each field is claimed as it is written in.
+    await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/leases/release`).map((c) => c.body)).toEqual([{ locale: "en", target: "shared" }]));
   });
 
   it("taken over: read-only until taken back", async () => {
-    const fake = host({ lease: () => ({ status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: true, renewAfter: 30 } }) });
+    let taken = false;
+    const fake = host({ lease: () => (taken ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: true, renewAfter: 30 } } : undefined) });
     const heading = await open(fake);
+    act(() => heading.focus());
+    fireEvent.change(heading, { target: { value: "Mine" } });
+    await waitFor(() => expect(updates(fake)).toHaveLength(1), { timeout: 3000 });
+    taken = true;
+    act(() => void window.dispatchEvent(new Event("online")));
     const notice = await screen.findByTestId("lease-taken");
     expect(within(notice).getByText("Kari Nordmann took over editing")).toBeTruthy();
     expect(within(notice).getByRole("button", { name: "Take back" })).toBeTruthy();
-    expect(heading).toHaveProperty("readOnly", true);
+    // The field the person is in takes text until they leave it.
+    expect(heading).toHaveProperty("readOnly", false);
+    act(() => heading.blur());
+    await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
   });
 
-  it("releases the lease when the form closes", async () => {
+  it("asks for nothing until something is written, and gives the field up when the form closes", async () => {
     const fake = host();
-    await open(fake);
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases`)).toBe(true));
+    const heading = await open(fake);
+    const sent = (end: string) => fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${ID}/${end}`).map((c) => c.body);
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(sent("leases")).toEqual([]);
+    act(() => heading.focus());
+    fireEvent.change(heading, { target: { value: "Mine" } });
+    await waitFor(() => expect(sent("leases")).toEqual([{ locale: "en", target: "shared", field: "heading" }]));
     cleanup();
-    await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/entries/${ID}/leases/release`)).toBe(true));
+    await waitFor(() => expect(sent("leases/release")).toEqual([{ locale: "en", target: "shared", field: "heading" }]));
   });
 
   it("names the others who have it open", async () => {
     const fake = host({ read: () => entryBody(startFields(), 3, { leases: [leaseOf(mine, "Ola Nordmann"), leaseOf({ kind: "user", id: "kari@example.com", client: "claude" }, "Kari Nordmann")] }) });
     await open(fake);
-    expect(screen.getByTestId("editor-others").textContent).toContain("Kari Nordmann (through an agent)");
-    expect(screen.getByTestId("open-now").textContent).toBe("Kari Nordmann (through an agent)");
+    expect(screen.getByTestId("editor-others").textContent).toContain("Kari Nordmann, through an agent (claude)");
+    expect(screen.getByTestId("open-now").textContent).toBe("Kari Nordmann, through an agent (claude)");
   });
 });
 
@@ -947,7 +964,7 @@ describe("saving alongside someone else (M12-A2)", () => {
           ? { status: 200, body: { entry: ID, locale: "en", changeset: null, held: true, lease: leaseOf(mine, "Ola Nordmann"), takenOver: false, renewAfter: 30 } }
           : { status: 200, body: { entry: ID, locale: "en", changeset: null, held: false, lease: leaseOf(kari, "Kari Nordmann"), takenOver: false, renewAfter: 30 } };
       },
-      read: () => entryBody(taken ? { ...startFields(), heading: "Kari's last words" } : startFields(), taken ? 8 : 3),
+      read: () => entryBody(taken ? { ...startFields(), heading: "Kari's last words" } : startFields(), taken ? 8 : 3, { leases: taken ? [] : [leaseOf(kari, "Kari Nordmann")] }),
     });
     const heading = await open(fake);
     const notice = await screen.findByTestId("lease-other");

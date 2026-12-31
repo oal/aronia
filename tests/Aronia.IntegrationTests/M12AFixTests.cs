@@ -206,7 +206,7 @@ public sealed class M12AFixTests
         var storage = host.Services.GetRequiredService<IStorage>();
         await using var session = await storage.BeginAsync(Ct);
         var now = host.Clock.GetUtcNow();
-        var lease = new LeaseRow(Guid.CreateVersion7(), "en", null, new ActorRef(ActorKind.User, Kari, null), false, null, null, now, now, now.AddMinutes(2));
+        var lease = new LeaseRow(Guid.CreateVersion7(), "en", null, "", new ActorRef(ActorKind.User, Kari, null), false, null, null, now, now, now.AddMinutes(2));
         var problem = await Assert.ThrowsAsync<ProblemException>(async () => await session.Content.InsertLeaseAsync(lease, Ct));
         Assert.Equal(ProblemCode.NotFound, problem.Problem.Code);
         Assert.Equal("entry", problem.Problem.Reason);

@@ -5,6 +5,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import { leaseAnswer, withOthers } from "../testing/live.js";
 import type { Answer, Call, Handler, Json } from "../testing/fakeHost.js";
 import type { FormsOptions } from "../testing/formsFixtures.js";
 import { accessOf, hasWords } from "../testing/fakeHost.js";
@@ -62,6 +63,8 @@ export interface Scene {
   world: World;
   /** The admin path it opens at, after /admin. */
   path: string;
+  /** Others work in the same article. */
+  others?: boolean;
   /** Forms host options for a scene that shows one of the inbox's states. */
   forms?: FormsOptions;
 }
@@ -72,6 +75,7 @@ export const scenes = {
   home: library("/"),
   tree: library("/content"),
   editor: { world: "journal", path: `${editorPath}&field=summary` },
+  presence: { world: "journal", path: `${editorPath}&field=summary`, others: true },
   write: { world: "journal", path: `${editorPath}&mode=edit` },
   compare: { world: "journal", path: comparePath },
   preview: { world: "journal", path: "/preview?site=journal&layer=shared&path=/journal/spring-hours&locale=en" },
@@ -593,8 +597,8 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
     const view = entryViewOf(row, localeParam);
     const locale = view["locale"] ?? null;
     if (rest === "" && reads) return { status: 200, body: view as Json };
-    if (rest === "leases") return { status: 200, body: { entry: id, locale, changeset: layer, held: true, lease: null, takenOver: false, renewAfter: 30 } };
-    if (rest === "leases/release") return { status: 200, body: { released: true } };
+    if (rest === "leases") return { status: 200, body: leaseAnswer(id, call, [], { locale: typeof locale === "string" ? locale : null, changeset: layer }) };
+    if (rest === "leases/release") return { status: 200, body: leaseAnswer(id, call) };
     if (rest === "events") return { status: 200, body: { items: [], next: null } };
     if (rest === "drafts") return { status: 200, body: { entry: id, items: [], changes: [] } };
     if (rest === "references") return { status: 200, body: { items: [], next: null } };
@@ -995,7 +999,7 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
   for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences", "redirects.list", "redirects.check", ...statisticsOperations, ...formsOperations]) ops.add(op);
   permissions.add("roles.manage");
 
-  return async (call: Call): Promise<Answer> => {
+  return withOthers(async (call: Call): Promise<Answer> => {
     const url = new URL(call.path, "https://library.example.com");
     const path = url.pathname.slice(BASE.length);
     const id = path.split("/")[2] ?? "";
@@ -1137,7 +1141,7 @@ export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
     }
     if (path.startsWith("/changesets")) return decisions(call);
     return tree(call);
-  };
+  });
 }
 
 /**

@@ -301,7 +301,10 @@ const patches = (h: Host) => h.fake.calls.filter((c) => c.method === "PATCH" && 
 
 async function open(h: Host, path = `/admin/entries/${ID}?locale=en`, options: RenderOptions = {}) {
   renderAt(path, h.fake, options);
-  return screen.findByRole("textbox", { name: /^(Heading|Overskrift)/ });
+  const heading = await screen.findByRole("textbox", { name: /^(Heading|Overskrift)/ });
+  // What is read beside the entry (its other languages) is in: a render counted after this is the key press's.
+  await act(() => new Promise((r) => setTimeout(r, 50)));
+  return heading;
 }
 
 /** The interval timers the editor started to read the draft again, run by hand. */
@@ -599,22 +602,29 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
 
   it("updates every row when a lease makes the form read-only, and again when it is taken back", async () => {
     const h = host({ lease: "other" });
+    h.state.sys = { leases: [leaseOf(kari, "Kari Nordmann", "en")] };
     await open(h);
     const heading = screen.getByRole("textbox", { name: "Heading" });
     const label = screen.getAllByRole("textbox", { name: "Label" })[0]!;
     expect(heading).toHaveProperty("readOnly", true);
     expect(label).toHaveProperty("readOnly", true);
-    fireEvent.click(within(await screen.findByTestId("lease-other")).getByRole("button", { name: "Take over" }));
+    const notice = await screen.findByTestId("lease-other");
+    h.state.sys = {};
+    fireEvent.click(within(notice).getByRole("button", { name: "Take over" }));
     await waitFor(() => expect(heading).toHaveProperty("readOnly", false));
     expect(label).toHaveProperty("readOnly", false);
-    // Someone else takes it over: the form reads the lease again and turns read-only.
+    // Someone else takes it over while the person writes: the form asks about its field again and turns read-only.
+    act(() => heading.focus());
+    fireEvent.change(heading, { target: { value: "Mine" } });
+    await waitFor(() => expect(patches(h)).toHaveLength(1), { timeout: 3000 });
     h.state.lease = "takenOver";
     act(() => {
       document.dispatchEvent(new Event("visibilitychange"));
     });
     await waitFor(() => expect(screen.getByTestId("lease-taken")).toBeTruthy());
+    await waitFor(() => expect(label).toHaveProperty("readOnly", true));
+    act(() => heading.blur());
     await waitFor(() => expect(heading).toHaveProperty("readOnly", true));
-    expect(label).toHaveProperty("readOnly", true);
   });
 
   it("marks rows read-only when a field's permission goes and when the entry is outside the actor's limits", async () => {

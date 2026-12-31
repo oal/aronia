@@ -190,17 +190,18 @@ describe("the modes", () => {
     expect(fake.calls.some((c) => c.path.includes("/leases"))).toBe(false);
   });
 
-  it("holds the entry's lease only while the person may write in it", async () => {
+  it("claims a field only once the person writes in it, and gives it up in Browse", async () => {
     const fake = host();
     await open(fake);
     await frame();
-    const taken = () => fake.calls.filter((c) => url(c).pathname.endsWith("/leases")).length;
-    await act(() => new Promise((r) => setTimeout(r, 50)));
-    expect(taken()).toBe(0);
+    const sent = (end: string) => fake.calls.filter((c) => url(c).pathname.endsWith(end)).map((c) => (c.body as { field?: string }).field);
     press("edit");
-    await waitFor(() => expect(taken()).toBeGreaterThan(0));
+    await act(() => new Promise((r) => setTimeout(r, 50)));
+    expect(sent("/leases")).toEqual([]);
+    write("New");
+    await waitFor(() => expect(sent("/leases")).toEqual(["heading"]));
     press("browse");
-    await waitFor(() => expect(fake.calls.some((c) => c.path.includes("/leases/release"))).toBe(true));
+    await waitFor(() => expect(sent("/leases/release")).toEqual(["heading"]));
   });
 
   it("asks only an overlay that names `browse` to browse, and tells it when that ends", async () => {
@@ -298,6 +299,13 @@ describe("the menu", () => {
   });
 });
 
+/** Types in the heading, in the form beside the page. */
+function write(value: string) {
+  const heading = screen.getByRole("textbox", { name: /^Heading/, hidden: true });
+  act(() => heading.focus());
+  fireEvent.change(heading, { target: { value } });
+}
+
 describe("leases in Browse", () => {
   const all = [...operations, "drafts.discard", "drafts.checkpoint", "entries.versions", "entries.addLocale"];
   const taken = (fake: ReturnType<typeof host>) => fake.calls.filter((c) => url(c).pathname.endsWith("/leases"));
@@ -331,6 +339,7 @@ describe("leases in Browse", () => {
     let now: Json[] = [];
     const fake = host({ operations: all, leases: () => now, lease: () => leased(false) });
     await open(fake, "?locale=en&mode=edit");
+    write("New");
     await screen.findByTestId("lease-other");
     now = [kari];
     press("browse");
@@ -346,6 +355,7 @@ describe("leases in Browse", () => {
     await open(fake);
     await frame();
     press("edit");
+    write("New");
     await waitFor(() => expect(taken(fake).length).toBe(1));
     press("browse");
     await waitFor(() => expect(modeOf()).toBe("browse"));
@@ -353,6 +363,7 @@ describe("leases in Browse", () => {
     await act(async () => answer(leased(true)));
     await waitFor(() => expect(released(fake).length).toBe(1));
     press("edit");
+    write("Newer");
     await waitFor(() => expect(taken(fake).length).toBe(2));
     press("browse");
     await waitFor(() => expect(modeOf()).toBe("browse"));
@@ -366,11 +377,13 @@ describe("leases in Browse", () => {
     const answers: ((a: { status: number; body: Json }) => void)[] = [];
     const fake = host({ lease: () => new Promise((resolve) => void answers.push(resolve)) });
     const router = await open(fake, "?locale=en&mode=edit");
+    write("New");
     await waitFor(() => expect(answers.length).toBe(1));
     // Browse and Edit again before the answer: the form still wants it.
     press("browse");
     await waitFor(() => expect(modeOf()).toBe("browse"));
     press("edit");
+    write("Newer");
     await waitFor(() => expect(answers.length).toBe(2));
     await act(async () => answers[0]!(leased(true)));
     await settle();
@@ -386,7 +399,7 @@ describe("leases in Browse", () => {
     await waitFor(() => expect(released(fake).length).toBe(1));
   });
 
-  it("takes one when a field in the drawer gets the focus or changes, not because the drawer is open", async () => {
+  it("claims a field in the drawer when it changes, not because the drawer is open or the field has the focus", async () => {
     keepDrawer();
     const fake = host();
     const router = await open(fake);
@@ -398,6 +411,9 @@ describe("leases in Browse", () => {
     await settle();
     expect(taken(fake)).toEqual([]);
     act(() => screen.getByRole("textbox", { name: /^Heading/ }).focus());
+    await settle();
+    expect(taken(fake)).toEqual([]);
+    write("First");
     await waitFor(() => expect(taken(fake).map((c) => url(c).pathname)).toEqual([`${BASE}/entries/${OTHER}/leases`]));
     fireEvent.click(screen.getByTestId("editor-drawer-close"));
     await waitFor(() => expect(released(fake).length).toBe(1));

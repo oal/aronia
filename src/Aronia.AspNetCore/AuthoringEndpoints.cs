@@ -183,9 +183,18 @@ internal static partial class AuthoringEndpoints
             await FileAsync(context, file).ConfigureAwait(false);
             return;
         }
+        if (result is Aronia.Live.LiveStream stream && !dryRun && AcceptsStream(context))
+        {
+            await LiveStreamEndpoint.StreamAsync(context, operation, actor, stream).ConfigureAwait(false);
+            return;
+        }
         response.ContentType = "application/json; charset=utf-8";
         await JsonSerializer.SerializeAsync(response.Body, result, executor.Catalog.ResultInfo(operation), context.RequestAborted).ConfigureAwait(false);
     }
+
+    /// <summary>Whether the caller asked for the live event stream (live.stream) rather than its JSON result.</summary>
+    private static bool AcceptsStream(HttpContext context) =>
+        context.Request.Headers.Accept.ToString().Contains("text/event-stream", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// A multipart call: the file streams to disk and is probed before the executor runs, so the scope and permissions are
@@ -532,6 +541,7 @@ internal static partial class AuthoringEndpoints
             Reasons = [.. m.Reasons.Concat(ReasonCatalog.Common).Distinct().Select(Reason)],
             McpTool = m.McpTool is { } tool ? new OperationMcpTool(tool.Name, McpToolRules.Title(tool), tool.Description ?? m.Summary, McpToolRules.Annotations(m), tool.Assistant) : null,
             File = operation.AnswersWithFile,
+            Stream = operation.AnswersWithStream,
         };
     }
 

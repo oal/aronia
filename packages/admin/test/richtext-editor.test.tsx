@@ -91,6 +91,8 @@ function entryBody(locale: string, fields: Fields, revision: number): Json {
 const operations = ["access.mine", "changesets.addEntry", "entries.find", "entries.get", "entries.search", "entries.update", "entries.create", "drafts.lease", "schema.get", "sites.list"];
 
 interface Options {
+  /** Once it resolves, the live stream says that someone claimed the note. */
+  claimed?: Promise<void>;
   update?: (call: Call, n: number) => Answer | Promise<Answer> | undefined;
   read?: (locale: string, n: number) => Json | undefined;
   manifest?: Json;
@@ -126,8 +128,10 @@ function host(options: Options = {}) {
       const sites = options.readOnlyFields
         ? [{ site: "main", types: [{ type: "article", permissions: ["content.read", "content.write", "content.publish"], publishDirectly: true, publishApproval: null, readOnlyFields: options.readOnlyFields }] }]
         : [{ site: "main", types: [] }];
-      return { status: 200, body: accessOf({ operations, sites }) };
+      return { status: 200, body: accessOf({ operations: options.claimed ? [...operations, "live.stream"] : operations, sites }) };
     }
+    if (options.claimed && path === `${BASE}/live`)
+      return { status: 200, events: [{ event: "ready", data: { changed: false } }, { wait: options.claimed }, { event: "claim", data: { entry: ID, locale: "en", changeset: null, field: "note" } }, { wait: new Promise(() => undefined) }] };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest: options.manifest ?? manifest } };
     if (options.changeset && path === `${BASE}/changesets/${options.changeset}` && call.method === "GET") {
       return { status: 200, body: { id: options.changeset, title: "Spring", description: null, kind: "named", state: "open", contentHash: "h", version: 1, conflicts: 0, publishAt: null, publishedAt: null, owner: { kind: "user", id: "ola@example.com", client: null, name: "Ola Nordmann" }, entries: [] } };
@@ -813,8 +817,15 @@ describe("the rich-text editor", () => {
 
   it("closes when the field turns read-only, and a pick after that writes nothing", async () => {
     let occupied = false;
-    const other = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
-    const fake = host({ lease: () => ({ entry: ID, locale: "en", changeset: null, held: !occupied, lease: occupied ? other : null, takenOver: false, renewAfter: 0.05 }) });
+    const other = { actor: { kind: "user", id: "kari@example.com", client: null }, name: "Kari", locale: "en", layer: null, field: "note", since: "2026-12-01T10:00:00Z", expiresAt: "2099-12-01T10:00:00Z" };
+    let claims: () => void = () => undefined;
+    const fake = host({
+      claimed: new Promise((resolve) => (claims = resolve)),
+      read: (locale) => {
+        const body = entryBody(locale, locale === "en" ? start() : startNb(), 3) as { [key: string]: Json };
+        return { ...body, sys: { ...(body["sys"] as { [key: string]: Json }), leases: occupied ? [other] : [] } };
+      },
+    });
     await open(fake);
     const { editor, dom } = editorOf("note");
     act(() => {
@@ -823,6 +834,7 @@ describe("the rich-text editor", () => {
     });
     const choice = await (await pressLink()).findByRole("option", { name: /Another article/ });
     occupied = true;
+    claims();
     await waitFor(() => expect(screen.queryByTestId("link-picker")).toBeNull(), { timeout: 3000 });
     expect(dom.getAttribute("contenteditable")).toBe("false");
     fireEvent.click(choice);

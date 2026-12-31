@@ -8,6 +8,7 @@ import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
 import type { UiLanguage } from "../src/i18n/i18n.js";
 import { faviconsFor, type Favicons } from "../src/model/favicons.js";
+import { presenceAnswer, quietStream } from "./live.js";
 import { publishingTogether } from "./publishTogether.js";
 import { Session, type SessionEnvironment } from "../src/session.js";
 
@@ -33,7 +34,7 @@ export interface Call {
  * One step of a scripted assistant turn: an event the host streams (`event` and its JSON `data`), or a promise the stream
  * waits on before going on (a test holds the turn there, as a model that is still thinking).
  */
-export type TurnStep = { event: string; data: Json } | { wait: Promise<unknown> };
+export type TurnStep = { event: string; data: Json; /** The event's own id, which a stream goes on from. */ id?: string } | { wait: Promise<unknown> };
 
 /**
  * A response: its status, JSON body and any extra headers (a dry run's `aronia-confirm-token`); or an assistant turn's
@@ -77,7 +78,13 @@ function defaults(call: Call): Answer {
   const url = new URL(call.path, "https://cms.example.com");
   // A checkpoint, which a conflict's choice makes of the text that isn't chosen.
   if (call.method === "POST" && /\/entries\/[^/]+\/checkpoints$/.test(url.pathname)) return { status: 201, body: { versions: [], dryRun: false } };
+  const said = presenceAnswer(url.pathname, call);
+  if (said) return said;
   switch (url.pathname) {
+    case `${BASE}/live`:
+      return { status: 200, events: quietStream() };
+    case `${BASE}/presence`:
+      return { status: 200, body: { items: [], more: false } };
     case `${BASE}/access`:
       return { status: 200, body: accessOf() };
     case `${BASE}/sites`:
@@ -174,7 +181,7 @@ function stream(steps: readonly TurnStep[], signal: AbortSignal | null): Respons
           await Promise.race([step.wait, new Promise((resolve) => signal?.addEventListener("abort", resolve, { once: true }))]);
           continue;
         }
-        controller.enqueue(encoder.encode(`event: ${step.event}\ndata: ${JSON.stringify(step.data)}\n\n`));
+        controller.enqueue(encoder.encode(`${step.id === undefined ? "" : `id: ${step.id}\n`}event: ${step.event}\ndata: ${JSON.stringify(step.data)}\n\n`));
         // A step at a time, as a model streams.
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
@@ -204,6 +211,8 @@ export interface RenderOptions {
   languages?: readonly UiLanguage[];
   /** `aronia-config`'s assistant (default none: the host doesn't have it on). */
   assistant?: AssistantConfig | null;
+  /** Whether presence and the live stream are on in `aronia-config` (default true). */
+  live?: boolean;
   /**
    * Sites' favicons: by origin, the one URL its favicon loads from (a data: URL or one served beside the stories), or the
    * page's favicons as a test controls them. Default none: every site shows its letters, and nothing is fetched.
@@ -235,7 +244,7 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
   return {
     session,
     api: authoringFor(session, fetchImpl),
-    config: { languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null },
+    config: { languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null, live: options.live ?? true },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),

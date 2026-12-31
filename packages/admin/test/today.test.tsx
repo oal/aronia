@@ -76,6 +76,9 @@ describe("several lists as one", () => {
   });
 });
 
+/** A host without the live stream, where the screens read again by themselves every 30 seconds. */
+const NO_STREAM = { status: 409, body: { code: "refused", reason: "liveOff", path: null, message: "The stream is off.", fix: "", related: [], problems: [] } };
+
 describe("Today", () => {
   it("lists what waits, what is with an editor, what the person was writing and what goes on, each changeset once", async () => {
     const fake = fakeHost(libraryHost({ withEditor: true, previews: true }));
@@ -146,6 +149,7 @@ describe("Today", () => {
       const base = libraryHost({ withEditor: true });
       let published = false;
       const fake = fakeHost(async (call) => {
+        if (url(call).pathname === `${BASE}/live`) return NO_STREAM;
         const answer = (await base(call)) as { status: number; body: { items?: { id: string }[] } } | undefined;
         if (!published || url(call).pathname !== `${BASE}/changesets` || !answer?.body.items) return answer as never;
         return { ...answer, body: { ...answer.body, items: answer.body.items.filter((c) => c.id !== changesets.readingHour) } } as never;
@@ -175,6 +179,7 @@ describe("Today", () => {
       const fake = fakeHost((call) => {
         const { pathname, searchParams: q } = url(call);
         const now = published ? "published" : "in_review";
+        if (pathname === `${BASE}/live`) return NO_STREAM;
         if (pathname === `${BASE}/changesets/own`) return { status: 200, body: { ...mine, state: now, entries: [], conflicts: 0, review: { requested: { by: people.ola, at: ago(20), contentHash: "c0ffee", comment: null }, history: [], approvals: [], approved: false } } as unknown as Json };
         if (pathname !== `${BASE}/changesets`) return base(call);
         const asks = q.has("awaitingMyReview") || q.get("owner") === "me" || q.get("author") === "me";
