@@ -143,7 +143,7 @@ function ProblemText({ problem, changeset, model, type }: { problem: Problem; ch
         </ul>
       ) : null}
       {said.hint && message === said.message ? <p className="notice-hint">{said.hint}</p> : null}
-      <ProblemFixButton fix={problem.fix} changeset={changeset} />
+      <ProblemFixButton fix={problem.fix} changeset={changeset} inChangeset />
     </>
   );
 }

@@ -225,8 +225,7 @@ internal static class MatchedWrites
             var refused = new List<string>();
             foreach (var locale in guardedLocales)
             {
-                var place = await EntryLimits.PlaceAsync(ctx, after, [locale], ct).ConfigureAwait(false);
-                if (ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, ctx.LimitPermissions, [place]) is { } refusal)
+                if (await CheckLocaleAsync(ctx, after, locale, ctx.LimitPermissions, ct).ConfigureAwait(false) is { } refusal)
                 {
                     if (refusal.Code != ProblemCode.Refused || refusal.Reason != "missingPermission")
                     {
@@ -725,6 +724,42 @@ internal static class MatchedWrites
 
     private static void RefuseOtherLanguages(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<LocaleCarry> carries, IReadOnlyList<string> fields, string permission) =>
         RefuseForLocales(ctx, loaded, [.. carries.Select(c => c.Locale)], fields, permission);
+
+    /// <summary>Asks the policy for the right to change one language, as every matched-list carry does.</summary>
+    private static async ValueTask<Problem?> CheckLocaleAsync(OperationContext ctx, LoadedEntry loaded, string locale, IReadOnlyList<string> permissions, CancellationToken ct)
+    {
+        var place = await EntryLimits.PlaceAsync(ctx, loaded, [locale], ct).ConfigureAwait(false);
+        return ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, permissions, [place]);
+    }
+
+    /// <summary>
+    /// Whether the actor may add, move or remove items in the entry's matched lists where it was loaded: it must hold
+    /// <c>content.write</c> for this language and every other language the change reaches in this layer. This is the
+    /// same check <see cref="SaveAsync"/> refuses by, also for a grant limited to some languages.
+    /// </summary>
+    internal static async ValueTask<bool> MayChangeItemsAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct)
+    {
+        if (!loaded.Type.HasMatchedList || EntryLimits.Unlimited(ctx, [Access.Permissions.ContentWrite]))
+        {
+            return true;
+        }
+        if (locale is null || !loaded.Type.HasVariants || !ctx.Actor.HasPermission(Access.Permissions.ContentWrite))
+        {
+            return false;
+        }
+        var reaches = loaded.Layer is null
+            ? loaded.Variants.Values.Where(p => p.Exists && p.Locale != locale).Select(p => p.Locale).ToList()
+            : loaded.Variants.Values.Where(p => p.Locale != locale).Select(p => p.Locale).ToList();
+        reaches.Add(locale);
+        foreach (var at in reaches)
+        {
+            if (await CheckLocaleAsync(ctx, loaded, at, [Access.Permissions.ContentWrite], ct).ConfigureAwait(false) is not null)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
 
     /// <summary>Refuses a write that needs the right to change languages the actor's grant leaves out, naming them all.</summary>
     internal static void RefuseForLocales(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<string> locales, IReadOnlyList<string> fields, string permission)

@@ -23,9 +23,10 @@ export interface PublishInput {
   locales?: string[];
 }
 
-/** What a language's own dry run said: ready, or the core's refusal. */
+/** What a language's own dry run said: ready, whether it has something to publish, or the core's refusal. */
 export interface LanguageCheck {
   ready: boolean;
+  pending: boolean;
   error: AroniaError | null;
 }
 
@@ -221,14 +222,19 @@ class Asker {
     if (known !== undefined) return known;
     const check = (async (): Promise<LanguageCheck> => {
       try {
-        await captureDryRun((options) =>
+        const { result } = await captureDryRun((options) =>
           this.#api.call("entries.publish", { entry, locales: [locale], ...(withEntries.length > 0 ? { with: [...withEntries] } : {}) }, options),
         );
-        return { ready: true, error: null };
+        return { ready: true, pending: result.published !== null || result.unchanged !== true, error: null };
       } catch (error) {
         if (mayPass(error) || !isAroniaError(error)) throw error;
-        if (error.reason === "approvalRequired" || error.reason === "approvalStale") return { ready: true, error: null };
-        return { ready: false, error };
+        if (error.reason === "approvalRequired" || error.reason === "approvalStale") return { ready: true, pending: true, error: null };
+        const about = error.fieldErrors.filter((e) => e.entry === undefined || e.entry === entry);
+        const others = error.fieldErrors.filter((e) => e.entry !== undefined && e.entry !== entry);
+        // Another entry's problem goes to its own row; a language refused only for what it needs still goes in the dry run.
+        if (about.length === 0 && others.length > 0) return { ready: true, pending: true, error: null };
+        if (about.length > 0 ? about.every(isNeed) : error.reason === "requiredRefNotLive" || error.reason === "parentNotLive") return { ready: true, pending: true, error: null };
+        return { ready: false, pending: true, error };
       }
     })();
     this.#languageChecks.set(key, check);
@@ -247,8 +253,30 @@ class Asker {
         const withEntries = entries.slice(1);
         const checked = await fewAtATime(asked.languages, async (locale) => [locale, await this.#checkLanguage(first, locale, withEntries)] as const);
         languages = new Map(checked);
-        const ready = asked.languages.filter((locale) => languages!.get(locale)?.ready === true);
-        const chosen = asked.locales === undefined ? ready : asked.locales.filter((locale) => languages!.get(locale)?.ready === true);
+        const ready = asked.languages.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
+        const chosen = asked.locales === undefined ? ready : asked.locales.filter((locale) => languages!.get(locale)?.ready === true && languages!.get(locale)?.pending === true);
+        if (chosen.length === 0) {
+          // Nothing to send as locales: never send an empty list. Keep the entry as something to take along
+          // (when any language has changes) so asking for approval or scheduling can still move it whole.
+          const anyPending = [...languages.values()].some((check) => check.pending);
+          const parts = new Map<string, Part>(
+            entries.map((entry, i) => [
+              entry,
+              {
+                publishes: null,
+                nothing: i === 0 ? !anyPending : false,
+                approval: false,
+                problems: [],
+                refusal: null,
+                needs: [],
+                lacks: [],
+                away: [],
+                gone: false,
+              },
+            ]),
+          );
+          return { kind: "answered", input, parts, brought: [], token: null, refused: null, revisions, languages };
+        }
         input = { ...input, locales: [...chosen] };
       }
       const kept = languages === undefined ? {} : { languages };
@@ -259,7 +287,7 @@ class Asker {
       const refs = notLiveIn(result === null ? error.extensions?.["warnings"] : result.warnings).items.filter((r) => entries.includes(r.entry));
       const edited = await this.#editedPictures(entries, refs);
       if (result !== null) {
-        const { lacks } = await this.#missing(entries, [], refs, edited);
+        const { lacks } = await this.#missing(entries, [], refs, edited, input);
         const parts = new Map([...partsOf(input, result)].map(([entry, part]) => [entry, { ...part, lacks: lacks.get(entry) ?? [] }]));
         return { kind: "answered", input, parts, brought: [], token, refused: null, revisions, ...kept };
       }
@@ -274,7 +302,7 @@ class Asker {
       // What is ticked goes along.
       const found = looked.flatMap((l) => l.errors).filter((e) => !isNeed(e) || !entries.includes(e.target!));
       const unseen = looked.flatMap((l) => l.notLive).filter((r) => !entries.includes(r.target) && !refs.some((known) => known.entry === r.entry && known.target === r.target));
-      const { needs, lacks } = await this.#missing(entries, [...errors, ...found].filter(isNeed), [...refs, ...unseen], edited);
+      const { needs, lacks } = await this.#missing(entries, [...errors, ...found].filter(isNeed), [...refs, ...unseen], edited, input);
       const parts = new Map(
         await fewAtATime(entries, async (entry): Promise<[string, Part]> => {
           const own: ProblemError[] = [...(whole ? [{ pointer: "/entry", code: error.reason!, message: error.detail ?? error.title, entry }] : errors), ...found].filter((e) => e.entry === entry);
@@ -390,7 +418,7 @@ class Asker {
    * What each entry needs, and what it refers to that won't be on the site, with the way to each: a dry run with all of them says
    * whether ticking it would do.
    */
-  async #missing(entries: readonly string[], errors: readonly ProblemError[], notLive: readonly NotLive[], edited: readonly NotLive[]): Promise<{ needs: Map<string, Need[]>; lacks: Map<string, Lack[]> }> {
+  async #missing(entries: readonly string[], errors: readonly ProblemError[], notLive: readonly NotLive[], edited: readonly NotLive[], input: PublishInput): Promise<{ needs: Map<string, Need[]>; lacks: Map<string, Lack[]> }> {
     const refs = [...notLive, ...edited];
     const needs = new Map<string, Need[]>();
     const lacks = new Map<string, Lack[]>();
@@ -402,7 +430,7 @@ class Asker {
     let probed: readonly ProblemError[] = [];
     let absent = notLive;
     if (extra.length > 0) {
-      const tried = await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra] });
+      const tried = await this.#try({ entry: entries[0]!, with: [...entries.slice(1), ...extra], ...(input.locales === undefined ? {} : { locales: [...input.locales] }) });
       this.#probe = { entries: [...entries, ...extra].join(), locales: "", tried };
       probed = tried.error?.fieldErrors ?? [];
       absent = notLiveIn(tried.result === null ? tried.error.extensions?.["warnings"] : tried.result.warnings).items;

@@ -11,7 +11,7 @@ import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { useI18n } from "../i18n/i18n.js";
 import { pointerLabel, pointerToPath } from "../model/problems.js";
-import { readOnlyFieldsOf, rightsFor, writesEveryLanguage } from "../model/rights.js";
+import { readOnlyFieldsOf, rightsFor, writesMatchedItems } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
 import type { JsonObject } from "../model/diff.js";
 import { EMPTY_OTHER_VALUES } from "../model/matched.js";
@@ -164,7 +164,7 @@ export function useFormValue({
   const matchedTop = useMemo(() => new Set(type.fields.filter((f) => f.matched).map((f) => f.key)), [type]);
   const isMatchedList = useCallback((path: string) => matchedTop.has(topOf(path)), [matchedTop]);
   const mayChangeItems = useMemo(
-    () => writesEveryLanguage(rightsFor(access.data, sys.site, type.key, sys.rights)),
+    () => writesMatchedItems(rightsFor(access.data, sys.site, type.key, sys.rights)),
     [access.data, sys.site, type.key, sys.rights],
   );
   const readOthers = useCallback(() => (readOtherValues ? readOtherValues() : Promise.resolve(otherValues)), [readOtherValues, otherValues]);

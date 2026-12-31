@@ -552,31 +552,84 @@ export function ObjectEditor(p: FieldEditorProps) {
  * component's fields; choosing a type sets the component whole, Remove clears it.
  */
 export function ComponentEditor(p: FieldEditorProps) {
-  const { t } = useI18n();
+  const i18n = useI18n();
+  const { t } = i18n;
   const ctx = useForm();
   const value = isObject(p.value) ? p.value : null;
   const type = value && typeof value["type"] === "string" ? value["type"] : null;
   const allowed = p.field.components;
   const def = type ? ctx.model.types.get(type) : undefined;
   const depth = (p.path.match(/\[k:/g)?.length ?? 0) + 1;
+  const matched = ctx.isMatchedList(p.path);
+  const locked = matched && !ctx.mayChangeItems;
+  const limitId = matchedLimitId(p.id);
+  const [removing, setRemoving] = useState<readonly string[] | null>(null);
+  const remove = () => {
+    p.onChange(null);
+    p.onBlur();
+  };
+  const askRemove = () => {
+    if (locked) return;
+    if (!matched) {
+      remove();
+      return;
+    }
+    void (async () => {
+      const others = await ctx.readOtherValues();
+      const languages = languagesWithItemTexts(
+        ctx.model,
+        "components",
+        null,
+        p.path,
+        others,
+        ctx.otherLanguages,
+        (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
+      );
+      if (languages.length > 0) setRemoving(languages);
+      else remove();
+    })();
+  };
+  const dialog = (
+    <ConfirmDialog
+      isOpen={removing !== null}
+      onOpenChange={(open) => (open ? undefined : setRemoving(null))}
+      title={t("matched.removeTitle", { name: p.label })}
+      confirmLabel={t("matched.removeConfirm")}
+      onConfirm={() => {
+        remove();
+        setRemoving(null);
+      }}
+    >
+      <p data-testid="matched-remove-question">
+        {t("matched.removeQuestion", { languages: i18n.list((removing ?? []).map((locale) => i18n.languageName(locale))) })}
+      </p>
+    </ConfirmDialog>
+  );
   if (!value || !type) {
     if (p.readOnly) return <p className="muted">{t("editor.empty")}</p>;
     return (
-      <div className="buttons" id={p.id}>
-        {allowed.map((ty) => (
-          <Button
-            key={ty}
-            size="sm"
-            icon="plus"
-            onPress={() => {
-              p.onChange({ key: newItemKey(), type: ty, fields: defaultsOf(ctx.model.types.get(ty)?.fields ?? []) });
-              p.onBlur();
-            }}
-          >
-            {t("editor.components.add", { type: typeLabel(ctx.model, ty) })}
-          </Button>
-        ))}
-      </div>
+      <>
+        {lockedHint(locked, limitId, t("matched.limited"), false)}
+        <div className="buttons" id={p.id}>
+          {allowed.map((ty) => (
+            <Button
+              key={ty}
+              size="sm"
+              icon="plus"
+              isDisabled={locked}
+              {...(locked ? { "aria-describedby": limitId } : {})}
+              onPress={() => {
+                if (locked) return;
+                p.onChange({ key: newItemKey(), type: ty, fields: defaultsOf(ctx.model.types.get(ty)?.fields ?? []) });
+                p.onBlur();
+              }}
+            >
+              {t("editor.components.add", { type: typeLabel(ctx.model, ty) })}
+            </Button>
+          ))}
+        </div>
+        {dialog}
+      </>
     );
   }
   return (
@@ -586,16 +639,13 @@ export function ComponentEditor(p: FieldEditorProps) {
       </p>
       <ItemFields fields={def?.fields ?? []} owner={{ type }} path={p.path} depth={depth} />
       {p.readOnly ? null : (
-        <Button
-          size="sm"
-          variant="quiet"
-          onPress={() => {
-            p.onChange(null);
-            p.onBlur();
-          }}
-        >
-          {t("editor.remove")}
-        </Button>
+        <>
+          {lockedHint(locked, limitId, t("matched.limited"), false)}
+          <Button size="sm" variant="quiet" isDisabled={locked} {...(locked ? { "aria-describedby": limitId } : {})} onPress={askRemove}>
+            {t("editor.remove")}
+          </Button>
+          {dialog}
+        </>
       )}
     </div>
   );

@@ -478,6 +478,42 @@ public sealed class MatchedListTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task Rule_7_sys_rights_says_whether_a_limited_grant_may_change_matched_items()
+    {
+        const string Limited = "limited@example.com";
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddSite<DocsSite>(),
+            configuration: new Dictionary<string, string?>
+            {
+                [$"Aronia:Access:Grants:{Limited}:Roles:0"] = "editor",
+                [$"Aronia:Access:Grants:{Limited}:Locales:0"] = "en",
+            });
+        var id = await CreateFormAsync(host, Input("a", "A en", "inv-a"));
+        using var limited = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(Limited, "Limited", ["content:read", "content:write"], Ct));
+
+        // One language, the one the grant covers: changing items reaches no other language.
+        var one = (await limited.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.True((bool)one["matchedItems"]!);
+        (await limited.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["target"] = "shared", ["set"] = new JsonObject { ["inputs[k:a].label"] = "A en, edited" },
+        })).Expect(HttpStatusCode.OK);
+
+        // A second language the grant doesn't cover: changing items would reach it, so it may not.
+        (await AddLocaleAsync(host, id, "nb", fields: new JsonObject { ["title"] = "Skjema" })).Expect(HttpStatusCode.Created);
+        var two = (await limited.GetJson($"entries/{id}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!;
+        Assert.False((bool)two["matchedItems"]!);
+        Assert.Contains("content.write", JsonAssert.Strings(two["variant"]));
+        Assert.Empty(JsonAssert.Strings(two["invariant"]));
+        (await limited.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en",
+            ["target"] = "shared",
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en", "inv-b") }),
+        })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+    }
+
+    [Fact]
     public async Task Rule_7_a_grant_limited_to_some_languages_edits_texts_and_is_refused_when_it_would_alter_another_language()
     {
         const string Limited = "limited@example.com";

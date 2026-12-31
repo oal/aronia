@@ -404,7 +404,8 @@ internal static class EntryLimits
         var variant = locale is not null && loaded.Type.HasVariants ? invariant with { Locales = [locale] } : invariant;
         IReadOnlyList<string> Allowed(EntryPlace place) =>
             [.. Reported.Where(p => ctx.Actor.HasPermission(p) && ctx.Policy.AuthorizeEntries(ctx.Actor, ctx.Operation, [p], [place]) is null)];
-        return new EntryRights(Allowed(variant), Allowed(invariant));
+        var matchedItems = await MatchedWrites.MayChangeItemsAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems);
     }
 
     /// <summary>Asks the executor's policy, and throws its refusal.</summary>
@@ -594,7 +595,7 @@ internal static class EntryLimits
 /// (<see cref="Variant"/>; the same as <see cref="Invariant"/> for an entry without variants) and for its invariant part
 /// (<see cref="Invariant"/>: fields shared by every locale, its place, deleting and moving it).
 /// </summary>
-public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant);
+public sealed record EntryRights(IReadOnlyList<string> Variant, IReadOnlyList<string> Invariant, bool MatchedItems);
 
 /// <summary>The places a publish is judged at (<see cref="EntryLimits.PublishPlacesAsync"/>): every one, and those of the entries it deletes.</summary>
 internal sealed record PublishPlaces(IReadOnlyList<EntryPlace> All, IReadOnlyList<EntryPlace> Deleted);

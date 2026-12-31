@@ -439,14 +439,14 @@ history, so a language's text and the shared fields are never two rows.
 - **A version picked shows on the stage**, with what differs from the draft marked. Only what is published now and both sides
   of a published changeset have a page. The others show the differences as text, and say why.
 - **Bring back** takes all of it or one field into the current layer (`entries.restoreVersion`), the language's text and shared fields in one
-  write. Where one isn't known as it was then, the stage says so and brings back the other alone. It asks which when both differ, or when shared fields
+  write. Where one isn't known as it was then, the stage says so and shows and brings back the other alone. It asks which when both differ, or when shared fields
   change other languages too, which it says. **Undo** takes that back while keeping what anyone changed in those fields since.
 - **What the marks show is the restore's own dry run.** If someone saved meanwhile, nothing is written and the new differences show.
 - **In a changeset** the history is asked for the entry alone, and with the changeset only when the entry exists nowhere else, since
   its filter hides the shared versions.
 - **A changeset is named by its title**, linked for those who may read it.
 
-People acting through the admin are named as themselves; any other client is "through an agent".
+People who act through the admin are named as themselves. Any other client is "through an agent".
 
 ### Validation
 
@@ -457,7 +457,7 @@ problems show on their fields as they come back.
   this entry with a link to its field, in its language's form. A problem goes when its field changes, and the core is asked again after the save.
 - **When only other entries have problems it says so** and links to the changeset. It never says there are none while the changeset can't
   publish.
-- A changeset's page lists problems by entry and says when it stops at 100.
+- A changeset's page lists the problems by entry, and says when the list stops at 100.
 - **Pages that would be under each other** (`treeCycle`) are listed by title, with what to do: another parent for a move, a page moved out of the
   loop for a changeset.
 - **Validation stops after the first phase with problems**: entries, then routes, then scheduled changesets. The first two list all of theirs.
@@ -469,7 +469,7 @@ problems show on their fields as they come back.
   others', with their names, are listed under it, unticked. It has the site's edits and unsited entries, but none whose shared draft moved into a
   changeset. One dry run of `entries.publish` for everything ticked says what each would publish or its problems, each linked to its field.
 - **A ticked entry with a problem stops the publish** until unticked; other rows stay quiet, since a refused dry run doesn't tell.
-- **A matched list publishes the ready languages**: each is dry run alone, ready ones ticked, others named as left out with the core's reason, ticked ones sent as `locales`. An incomplete language in a request is taken out with the core's fix; a carry rereads other tabs.
+- **A matched list publishes the ready languages**: each is dry run, ready ones ticked, others named as left out with its reason, ticked ones sent as `locales`. An incomplete language in a request is taken out with the core's fix; a carry rereads tabs.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file a ticked entry needs that isn't live is ticked with it** and stands under it, following when the entry is unticked,

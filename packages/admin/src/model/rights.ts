@@ -9,10 +9,13 @@ import type { TypeDef } from "./form.js";
 export interface Rights {
   variant: readonly string[];
   invariant: readonly string[];
+  /** The core says whether the actor may change the items of a matched list here (its `sys.rights`). */
+  matchedItems?: boolean;
 }
 
 /** Everything: while access.mine is unknown (the core decides). */
 const EVERYTHING = ["content.write", "content.publish", "content.delete", "changesets.approve"] as const;
+const EVERYTHING_RIGHTS: Rights = { variant: EVERYTHING, invariant: EVERYTHING, matchedItems: true };
 
 /** access.mine's row for a site's type (an entry of no site: `unsited`). */
 function typeRow(access: Access, site: string | null, type: string) {
@@ -26,12 +29,12 @@ function typeRow(access: Access, site: string | null, type: string) {
  */
 export function rightsFor(access: Access | undefined, site: string | null, type: string, given: Rights | null | undefined): Rights {
   if (given) return given;
-  if (access === undefined) return { variant: EVERYTHING, invariant: EVERYTHING };
+  if (access === undefined) return EVERYTHING_RIGHTS;
   const row = typeRow(access, site, type);
   // Without a row for the type (a type access.mine doesn't list there), or for an actor whose grants there have no limits
   // (the core then gives no rights of its own), the operations decide alone, as without grant limits.
-  if (!row || (row.limited ?? []).length === 0) return { variant: EVERYTHING, invariant: EVERYTHING };
-  return { variant: row.permissions, invariant: row.permissions };
+  if (!row || (row.limited ?? []).length === 0) return EVERYTHING_RIGHTS;
+  return { variant: row.permissions, invariant: row.permissions, matchedItems: (row.limited ?? []).length === 0 && row.permissions.includes("content.write") };
 }
 
 /**
@@ -56,13 +59,9 @@ export function writesShared(rights: Rights): boolean {
   return rights.invariant.includes("content.write");
 }
 
-/**
- * Whether the actor may change an entry's items in a matched list: adding, moving or removing an item changes every
- * language the entry has, which needs the right to write the part shared by every language as well as this variant.
- * A grant limited to some languages writes this language's texts only, and sys.rights leaves the invariant right out.
- */
-export function writesEveryLanguage(rights: Rights): boolean {
-  return writes(rights) && writesShared(rights);
+/** Whether the core's rights say the actor may change an entry's items in a matched list. */
+export function writesMatchedItems(rights: Rights): boolean {
+  return rights.matchedItems === true;
 }
 
 /** The top fields of an entry that the actor lacks the permission for. */

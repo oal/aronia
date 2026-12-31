@@ -78,7 +78,7 @@ export interface MatchedWorld {
   fields: { [locale: string]: JsonObject };
   revision: number;
   /** sys.rights as the core gives it to a grant limited to some languages (undefined: unlimited). */
-  rights?: { variant: string[]; invariant: string[] };
+  rights?: { variant: string[]; invariant: string[]; matchedItems?: boolean };
   /** The checklist is a page with a route of its own, so the editor shows its preview. */
   page?: boolean;
   /** Other entries the publish dialog lists as the person's edits. */
@@ -89,7 +89,7 @@ export function matchedWorld(
   options: {
     locales?: string[];
     missing?: string[];
-    rights?: { variant: string[]; invariant: string[] };
+    rights?: { variant: string[]; invariant: string[]; matchedItems?: boolean };
     page?: boolean;
     others?: readonly { id: string; title: string }[];
   } = {},
@@ -333,6 +333,23 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
     }
     if (path === `/entries/${id}/publish`) {
       const wanted = Array.isArray(body["locales"]) ? (body["locales"] as string[]) : world.locales;
+      // As the core does when locales is empty and the invariant part has nothing pending.
+      if (wanted.length === 0) {
+        return {
+          status: 200,
+          body: {
+            entry: entry("en"),
+            draft: null,
+            changes: [],
+            sideEffects: [],
+            warnings: [{ code: "nothingToPublish", path: null, message: "The chosen parts have no draft changes; they are already published.", count: null, entries: null }],
+            links: { preview: null, admin: null, live: null },
+            undo: null,
+            unchanged: true,
+            dryRun: dry,
+          },
+        };
+      }
       const errors = wanted.flatMap((locale) => missingErrors(world, locale));
       if (errors.length > 0) {
         return problem(422, "validation", "requiredMissing", "The entry can't be published", "Fill in the fields, then publish again.", { errors, fix: null });
@@ -358,7 +375,7 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
     if (path === `/entries/${id}/events`) return { status: 200, body: { items: [], next: null } };
     if (path === `/entries/${id}/versions`) return { status: 200, body: { items: [], next: null } };
     if (path === `/entries/${id}/whereUsed`) return { status: 200, body: { items: [], next: null } };
-    if (path === `/entries/${id}/drafts`) return { status: 200, body: { entry: id, items: [] } };
+    if (path === `/entries/${id}/drafts`) return { status: 200, body: { entry: id, items: [], changes: [] } };
     if (path === `/entries/${id}/leases`) {
       if (call.method === "POST") {
         leases = true;
@@ -396,8 +413,38 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
     if (path === `/entries/${id}/checkpoints`) return { status: 201, body: { versions: [], dryRun: dry } };
     if (path === "/preview-tokens")
       return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: ago(1), expiresAt: ago(-15), lastUsedAt: null, revokedAt: null }, secret: "arp_storybook" } };
+    if (path === "/changesets" && call.method === "POST") return { status: 201, body: changesetView("cs1", "Request") };
+    if (path === "/changesets" && call.method === "GET") return { status: 200, body: { items: [], next: null } };
+    if (path === "/changesets/cs1" && call.method === "GET") return { status: 200, body: changesetView("cs1", "Request") };
+    if (path === "/changesets/cs1/entries") return { status: 200, headers: dry ? { "aronia-confirm-token": "ct_add" } : {}, body: { ...changesetView("cs1", "Request"), warnings: [] } };
+    if (path === "/changesets/cs1/request-review") return { status: 200, body: changesetView("cs1", "Request") };
+    if (path === "/changesets/cs1/schedule") return { status: 200, headers: dry ? { "aronia-confirm-token": "ct_schedule" } : {}, body: { changeset: changesetView("cs1", "Request"), warnings: [] } };
+    if (path === "/changesets/cs1/abandon") return { status: 200, body: changesetView("cs1", "Request") };
     return undefined;
   };
   return handler;
 }
 
+
+function changesetView(id: string, title: string): { [key: string]: Json } {
+  return {
+    id,
+    title,
+    description: null,
+    kind: "named",
+    state: "open",
+    owner: ola,
+    publishAt: null,
+    wantedPublishAt: null,
+    version: 1,
+    contentHash: "sha256:one",
+    createdAt: ago(100),
+    updatedAt: ago(10),
+    publishedAt: null,
+    failure: null,
+    entries: [],
+    conflicts: 0,
+    sites: ["main"],
+    review: { requested: null, approvals: [], rejected: null, approved: false, approvalStale: false, approvalPath: `/admin/changesets/${id}`, history: [], authors: [] },
+  };
+}

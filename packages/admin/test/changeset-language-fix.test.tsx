@@ -104,7 +104,7 @@ describe("taking an incomplete language out of a request", () => {
     renderAt(`/admin/changesets/${CS}`, fake);
     const list = await screen.findByTestId("validation-problems");
     const button = await within(list).findByTestId("problem-fix-button");
-    expect(button.textContent).toBe("Take Norwegian Bokmål out of the request");
+    expect(button.textContent).toBe("Take Norwegian Bokmål out of the changeset");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(button);
     await waitFor(() => expect(removeCalls.filter((c) => !isDry(c))).toHaveLength(1));

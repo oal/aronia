@@ -796,9 +796,9 @@ that mounts a collection is checked as an edit of that entry, not as a move of e
 As built (M21-B):
 
 - **What an actor may change where an entry is.** For an actor with a limited grant, `entries.get` adds `sys.rights`
-  and each `sites.tree` item `rights`: `{ variant, invariant }`, the permissions of `content.write`, `content.publish`,
+  and each `sites.tree` item `rights`: `{ variant, invariant, matchedItems }`. `variant` and `invariant` are the permissions of `content.write`, `content.publish`,
   `content.delete`, `content.visibility` (since M20 joined; the editor's visibility panel reads it) and `changesets.approve` that the policy allows at the entry's place in the layer read (`variant`
-  for the locale read, `invariant` for the shared fields, the place and deleting). `EntryLimits.RightsAsync` asks the
+  for the locale read, `invariant` for the shared fields, the place and deleting). `matchedItems` says whether the actor may change items of a matched list in that layer, asked by the same place and policy check for every language a change reaches (so a locale-limited grant on an entry that has only that language allows it). `EntryLimits.RightsAsync` asks the
   same `AuthorizeEntries` the writes do; actors without a limited grant get neither field. The admin reads them so it
   holds no rule of its own ([13](13-admin.md#permissions-in-the-admin)).
 - **People** shows each grant's limits and adds or removes limited grants in the invitation and roles dialogs; the

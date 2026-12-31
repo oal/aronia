@@ -28,6 +28,7 @@ const types: Json[] = [
       { key: "text", kind: "text", label: "Text", nullable: true },
       { key: "body", kind: "richText", label: "Body", nullable: true },
       { key: "extra", kind: "component", label: "Extra", components: ["extra"], matchedInvariant: true, nullable: true },
+      { key: "pick", kind: "component", label: "Pick", components: ["extra"], nullable: true },
       { key: "fixed", kind: "objects", object: "Choice", label: "Fixed", matchedInvariant: true, default: [] },
       { key: "notes", kind: "components", label: "Notes", components: ["note"], matchedInvariant: true, default: [] },
     ],
@@ -41,6 +42,7 @@ const otherItem = item({
   text: "Norsk tekst",
   body: doc("Norsk brødtekst"),
   extra: { key: "x1", type: "extra", sys: { ref: null }, fields: { note: "Norsk notat" } },
+  pick: { key: "p1", type: "extra", sys: { ref: null }, fields: { note: "Norsk valg" } },
   fixed: [{ key: "f1", fields: { text: "Fast tekst" } }],
   notes: [{ key: "n1", type: "note", sys: { ref: null }, fields: { text: "Norsk merknad" } }],
 });
@@ -77,6 +79,7 @@ describe("matched fields", () => {
       text: "",
       body: doc(""),
       extra: { key: "x1", type: "extra", sys: { ref: null }, fields: { note: "" } },
+      pick: null,
       fixed: [{ key: "f1", fields: { text: "" } }],
       notes: [{ key: "n1", type: "note", sys: { ref: null }, fields: { text: "" } }],
     }));
@@ -125,6 +128,39 @@ describe("matched fields", () => {
     await waitFor(() => expect(patched).toBeGreaterThan(0));
   });
 
+  it("asks before removing a single component inside an item when another language has its text", async () => {
+    const scratchForm = scratch({
+      text: "Min tekst",
+      body: doc("Min brødtekst"),
+      extra: null,
+      pick: { key: "p1", type: "extra", sys: { ref: null }, fields: { note: "Min notat" } },
+      fixed: [],
+      notes: [],
+    });
+    scratchForm.otherValues = { nb: { items: [otherItem] } };
+    show(scratchForm);
+    fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Norwegian Bokmål");
+    expect(dialog.textContent).toContain("History");
+  });
+
+  it("locks adding and removing a single component inside an item for a language-limited grant", async () => {
+    const rights = { sys: { rights: { variant: ["content.write", "content.publish"], invariant: [], matchedItems: false } } };
+    const empty = scratch({ text: "Min tekst", body: doc("Min brødtekst"), extra: null, pick: null, fixed: [], notes: [] }, rights);
+    show(empty);
+    const add = await screen.findByRole("button", { name: "Add Extra" });
+    expect(add).toHaveProperty("disabled", true);
+    expect(document.getElementById(add.getAttribute("aria-describedby")!)?.textContent).toContain("Your permissions don't cover that");
+    cleanup();
+    sessionStorage.clear();
+    const filled = scratch({ text: "Min tekst", body: doc("Min brødtekst"), extra: null, pick: { key: "p1", type: "extra", sys: { ref: null }, fields: { note: "Min notat" } }, fixed: [], notes: [] }, rights);
+    show(filled);
+    const remove = await screen.findByRole("button", { name: "Remove" });
+    expect(remove).toHaveProperty("disabled", true);
+    expect(document.getElementById(remove.getAttribute("aria-describedby")!)?.textContent).toContain("Your permissions don't cover that");
+  });
+
   it("makes [Invariant] fields read-only with the reason for a language-limited grant, also inside invariant containers", async () => {
     const limited = scratch(
       {
@@ -152,6 +188,7 @@ function matchedOtherEmpty() {
     text: "",
     body: doc(""),
     extra: { key: "x1", type: "extra", sys: { ref: null }, fields: { note: "" } },
+    pick: null,
     fixed: [{ key: "f1", fields: { text: "" } }],
     notes: [{ key: "n1", type: "note", sys: { ref: null }, fields: { text: "" } }],
   });

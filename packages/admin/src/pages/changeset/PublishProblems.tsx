@@ -84,7 +84,7 @@ export function PublishProblems({ error, changeset, entry, onFixDone }: { error:
  * The next step the core itself gave for a problem (a problem's `fix`), when it is taking a language out of a
  * changeset. The input is the core's, unchanged; the dry run before it is the operation's own.
  */
-export function ProblemFixButton({ fix, changeset, onDone }: { fix: ProblemFix | null | undefined; changeset?: string | null; onDone?: (() => void) | undefined }) {
+export function ProblemFixButton({ fix, changeset, onDone, inChangeset = false }: { fix: ProblemFix | null | undefined; changeset?: string | null; onDone?: (() => void) | undefined; inChangeset?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
@@ -94,7 +94,13 @@ export function ProblemFixButton({ fix, changeset, onDone }: { fix: ProblemFix |
   const parts = fix && fix.operation === "changesets.removeEntry" && Array.isArray(fix.input["parts"]) ? fix.input["parts"].filter((part): part is string => typeof part === "string") : [];
   if (!fix || fix.operation !== "changesets.removeEntry" || parts.length === 0) return null;
   const names = parts.map((part) => (part === "invariant" ? t("review.part.invariant") : i18n.languageName(part)));
-  const label = names.length === 1 ? t("changeset.fix.takeOutOne", { language: names[0]! }) : t("changeset.fix.takeOutMany", { languages: i18n.list(names) });
+  const label = inChangeset
+    ? names.length === 1
+      ? t("changeset.fix.takeOutOneChangeset", { language: names[0]! })
+      : t("changeset.fix.takeOutManyChangeset", { languages: i18n.list(names) })
+    : names.length === 1
+      ? t("changeset.fix.takeOutOne", { language: names[0]! })
+      : t("changeset.fix.takeOutMany", { languages: i18n.list(names) });
   const takeOut = async () => {
     setBusy(true);
     setError(null);

@@ -270,6 +270,8 @@ class Host {
   othersChanged = new Set<string>();
   /** The revisions such a write made. */
   othersRevisions: number[] = [];
+  /** Keys for items the other language adds. */
+  private otherItem = 0;
   /** The form's last patch: refused for a BAD value (with the places named), refused otherwise, or written. */
   lastOwn: { refused: "bad" | "other" | null; bad: string[] } = { refused: null, bad: [] };
   /** Whether the form has shown this value at this path (in a field, or as theirs in a conflict). */
@@ -319,7 +321,13 @@ class Host {
    * single component are the matched lists; their keys and order in both languages must stay the same.
    */
   private carryToOther(after: JsonObject): void {
-    const next = this.other;
+    this.other = this.mirrored(after, this.other);
+    this.checkCarriedKeys();
+  }
+
+  /** The target language's list structure as `after` has it, keeping the target's own texts by key. */
+  private mirrored(after: JsonObject, target: JsonObject): JsonObject {
+    const next = clone(target);
     const mirrorObject = (written: JsonValue | undefined, previous: JsonValue | undefined): JsonValue => {
       if (written === null || written === undefined) return null;
       if (!isObject(written)) return clone(previous ?? written);
@@ -382,7 +390,10 @@ class Host {
     } else if (after["box"] === null) {
       next["box"] = null;
     }
-    this.other = next;
+    return next;
+  }
+
+  private checkCarriedKeys(): void {
     // The invariant: every list both languages share has the same item keys in the same order.
     const lists: [string, string][] = [["sections", "sections"]];
     if (isObject(this.fields["box"])) lists.push(["box.facts", "box.facts"]);
@@ -390,6 +401,42 @@ class Host {
       const [a, b] = [keysAt(this.fields, here), keysAt(this.other, there)];
       if (a.join() !== b.join()) this.violations.push({ kind: "carriedKeys", detail: `${here}: ${a.join()} ≠ ${b.join()}` });
     }
+  }
+
+  /** A write in the other language carries its structure into this tab's draft, which the form then reads. */
+  writeInOther(list: string, what: number, pick: number, value: string): void {
+    const before = this.fields;
+    const source = clone(this.other);
+    const at = list === "sections"
+      ? (Array.isArray(source["sections"]) ? source["sections"] : [])
+      : (isObject(source["box"]) && isObject(source["box"]["fields"]) && Array.isArray((source["box"]["fields"] as JsonObject)["facts"]) ? ((source["box"]["fields"] as JsonObject)["facts"] as JsonValue[]) : []);
+    const listNow = [...at];
+    if (what === 0) {
+      const key = `t${++this.otherItem}`;
+      const item: JsonValue = list === "sections"
+        ? { key, type: pick % 2 === 0 ? "hero" : "quote", fields: pick % 2 === 0 ? { headline: value } : { text: value } }
+        : { key, fields: { text: value } };
+      listNow.splice(pick % (listNow.length + 1), 0, item);
+    } else if (what === 1) {
+      if (listNow.length > 0) listNow.splice(pick % listNow.length, 1);
+    } else if (listNow.length > 1) {
+      const [item] = listNow.splice(pick % listNow.length, 1);
+      listNow.splice(pick % listNow.length, 0, item!);
+    }
+    if (list === "sections") source["sections"] = listNow;
+    else if (isObject(source["box"]) && isObject(source["box"]["fields"])) (source["box"]["fields"] as JsonObject)["facts"] = listNow;
+    this.other = source;
+    this.fields = this.mirrored(this.other, this.fields);
+    this.checkCarriedKeys();
+    // The other language's write changed these places in this view, as another writer's does.
+    for (const path of new Set([...placesOf(before), ...placesOf(this.fields)])) {
+      const a = hostGet(before, path);
+      const b = hostGet(this.fields, path);
+      if (a.found !== b.found || !same(a.value, b.value)) this.othersChanged.add(path);
+    }
+    const changed = Object.keys(TYPES["article"]!).filter((f) => !same(before[f], this.fields[f]));
+    this.commit(this.fields, changed);
+    if (changed.length > 0) this.othersRevisions.push(this.revision);
   }
 
   /** The other languages a write changed, as the result names them. */
@@ -639,6 +686,7 @@ type Command =
   | { c: "answer"; how: "ok" | "lost" | "lostAnswer" }
   | { c: "retry" }
   | { c: "kari"; what: number; pick: number; value: string; here?: boolean }
+  | { c: "other"; list: number; what: number; pick: number; value: string }
   | { c: "refresh"; back: number }
   | { c: "close"; closed: boolean }
   | { c: "keep"; pick: number }
@@ -672,6 +720,7 @@ const command: fc.Arbitrary<Command> = fc.oneof(
   { weight: 6, arbitrary: fc.record({ c: fc.constant("answer" as const), how: fc.constantFrom("ok" as const, "ok" as const, "ok" as const, "lost" as const, "lostAnswer" as const) }) },
   { weight: 1, arbitrary: fc.constant({ c: "retry" as const }) },
   { weight: 4, arbitrary: fc.record({ c: fc.constant("kari" as const), what: fc.nat(10), pick: fc.nat(40), value: fc.constantFrom(...KARI) }) },
+  { weight: 2, arbitrary: fc.record({ c: fc.constant("other" as const), list: fc.nat(1), what: fc.nat(3), pick: fc.nat(5), value: fc.constantFrom(...KARI) }) },
   { weight: 2, arbitrary: fc.record({ c: fc.constant("refresh" as const), back: fc.nat(4) }) },
   { weight: 1, arbitrary: fc.record({ c: fc.constant("close" as const), closed: fc.boolean() }) },
   { weight: 1, arbitrary: fc.record({ c: fc.constant("keep" as const), pick: fc.nat(5) }) },
@@ -1351,6 +1400,15 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
         if (offered) undone[f.others ? "besideOthers" : "mine"]++;
         forget(topOf(f.path));
         field = { ...f, mine: new Set(), before: now, start: session.values[topOf(f.path)], others: false, undone: f.waiting.length === 0 && !host.closed, order: ordersOf(session.values), moved: new Set(), theirs: new Set() };
+        break;
+      }
+      case "other": {
+        if (field !== null) break;
+        const list = pickOf(listsOf(host.fields), cmd.list);
+        if (!list) break;
+        host.writeInOther(list, cmd.what, cmd.pick, cmd.value);
+        session.refreshed(host.entry(host.fields, host.revision));
+        markSaved();
         break;
       }
       case "kari": {

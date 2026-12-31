@@ -94,6 +94,20 @@ function fieldsOf(model: FormModel, owner: { type: string } | { object: string }
   return "type" in owner ? (model.types.get(owner.type)?.fields ?? []) : (model.objects.get(owner.object)?.fields ?? []);
 }
 
+/** Whether a component value is a shared reference (its fields belong to another entry). */
+function isSharedReference(value: JsonValue | undefined): boolean {
+  if (!isObject(value)) return false;
+  const sys = value["sys"];
+  return typeof value["ref"] === "string" || (isObject(sys) && typeof sys["ref"] === "string");
+}
+
+/** The fields of a component value, or null for a shared reference, a non-object or an unknown type. */
+function componentFields(value: JsonValue | undefined): { type: string; fields: JsonObject } | null {
+  if (!isObject(value) || isSharedReference(value)) return null;
+  const type = typeof value["type"] === "string" ? value["type"] : null;
+  return type === null ? null : { type, fields: isObject(value["fields"]) ? value["fields"] : {} };
+}
+
 /**
  * Whether these fields hold a value of their own (per-language) rather than only item structure or invariant values.
  * It walks the model's field definitions, so nested matched lists and single components and plain objects inside a
@@ -106,31 +120,21 @@ function fieldsHaveOwnTexts(model: FormModel, owner: { type: string } | { object
     if (isEmptyValue(value)) continue;
     if (field.kind === "components") {
       for (const item of Array.isArray(value) ? value : []) {
-        if (!isObject(item)) continue;
-        const sys = item["sys"];
-        if (typeof item["ref"] === "string" || (isObject(sys) && typeof sys["ref"] === "string")) continue;
-        const type = typeof item["type"] === "string" ? item["type"] : null;
-        const fields = isObject(item["fields"]) ? item["fields"] : {};
-        if (type !== null && fieldsHaveOwnTexts(model, { type }, fields)) return true;
+        const component = componentFields(item);
+        if (component !== null && fieldsHaveOwnTexts(model, { type: component.type }, component.fields)) return true;
       }
       continue;
     }
     if (field.kind === "objects") {
       const object = field.object ?? "";
       for (const item of Array.isArray(value) ? value : []) {
-        if (!isObject(item)) continue;
-        const fields = isObject(item["fields"]) ? item["fields"] : {};
-        if (fieldsHaveOwnTexts(model, { object }, fields)) return true;
+        if (isObject(item) && fieldsHaveOwnTexts(model, { object }, isObject(item["fields"]) ? item["fields"] : {})) return true;
       }
       continue;
     }
     if (field.kind === "component") {
-      if (!isObject(value)) continue;
-      const sys = value["sys"];
-      if (typeof value["ref"] === "string" || (isObject(sys) && sys["ref"] === "string")) continue;
-      const type = typeof value["type"] === "string" ? value["type"] : null;
-      const fields = isObject(value["fields"]) ? value["fields"] : {};
-      if (type !== null && fieldsHaveOwnTexts(model, { type }, fields)) return true;
+      const component = componentFields(value);
+      if (component !== null && fieldsHaveOwnTexts(model, { type: component.type }, component.fields)) return true;
       continue;
     }
     if (field.kind === "object") {
@@ -150,13 +154,10 @@ function fieldsHaveOwnTexts(model: FormModel, owner: { type: string } | { object
   return false;
 }
 
-/** Whether one component-list item holds texts of its own. */
-function componentItemHasOwnTexts(model: FormModel, item: JsonValue): boolean {
-  if (!isObject(item)) return false;
-  const sys = item["sys"];
-  if (typeof item["ref"] === "string" || (isObject(sys) && typeof sys["ref"] === "string")) return false;
-  const type = typeof item["type"] === "string" ? item["type"] : null;
-  return type !== null && fieldsHaveOwnTexts(model, { type }, isObject(item["fields"]) ? item["fields"] : {});
+/** Whether one component-list item or single component holds texts of its own. */
+function componentHasOwnTexts(model: FormModel, item: JsonValue): boolean {
+  const component = componentFields(item);
+  return component !== null && fieldsHaveOwnTexts(model, { type: component.type }, component.fields);
 }
 
 /** Whether one plain-object-list item holds texts of its own. */
@@ -183,7 +184,7 @@ export function languagesWithItemTexts(
     if (fields === undefined) continue;
     const item = get(fields, itemPath);
     if (item === undefined || item === null) continue;
-    const has = kind === "components" ? componentItemHasOwnTexts(model, item) : objectItemHasOwnTexts(model, object ?? "", item);
+    const has = kind === "components" ? componentHasOwnTexts(model, item) : objectItemHasOwnTexts(model, object ?? "", item);
     if (has) out.push(locale);
   }
   return out;

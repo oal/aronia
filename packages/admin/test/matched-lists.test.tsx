@@ -2,11 +2,12 @@
 // language, the language switcher's missing-text marks, publishing ready languages, grant limits, request counts and
 // reading other languages again after a carried write. The core decides; these check what the admin reads and sends.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchedHost, matchedIds, matchedWorld, type MatchedWorld } from "../testing/matchedFixtures.js";
 import { ids as libraryIds, editorHost } from "../testing/fixtures.js";
 import { receiveLanguagesChanged } from "../src/editor/matchedChanges.js";
-import { axeViolations, fakeHost, problem, renderAt, sizeWindow, type Json } from "./harness.js";
+import { axeViolations, fakeHost, keepDrawer, problem, renderAt, sizeWindow, type Json } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
 const ID = matchedIds.checklist;
@@ -269,7 +270,9 @@ describe("publishing some languages", () => {
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: "Second checklist" }));
     await waitFor(() => {
       const probes = publishCalls(fake).filter((c) => (c.body as { with?: string[] }).with?.includes(OTHER));
-      return probes.length >= 2 && probes.some((c) => (c.body as { locales?: string[] }).locales?.includes("en")) && probes.some((c) => (c.body as { locales?: string[] }).locales?.includes("nb"));
+      expect(probes.length).toBeGreaterThanOrEqual(2);
+      expect(probes.some((c) => (c.body as { locales?: string[] }).locales?.includes("en"))).toBe(true);
+      expect(probes.some((c) => (c.body as { locales?: string[] }).locales?.includes("nb"))).toBe(true);
     });
   });
 
@@ -326,6 +329,117 @@ describe("publishing some languages", () => {
     fireEvent.click(await within(dialog).findByTestId("publish-schedule"));
     await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language of the entry goes along"));
     expect(within(dialog).queryByTestId("publish-languages")).toBeNull();
+  });
+
+  it("asks for approval and schedules the whole entry when no language is ready, never with an empty locales", async () => {
+    for (const goal of ["ask", "schedule"] as const) {
+      cleanup();
+      sessionStorage.clear();
+      const world = matchedWorld({ locales: ["en", "nb"], missing: ["en", "nb"] });
+      const fake = await open(world, "en");
+      fireEvent.click(await screen.findByTestId("editor-publish"));
+      const dialog = await screen.findByTestId("publish-entry");
+      await waitFor(() => expect(within(dialog).getByTestId("publish-languages-none")).toBeTruthy());
+      expect(fake.calls.some((c) => pathOf(c).endsWith("/publish") && isDry(c) && Array.isArray((c.body as { locales?: unknown }).locales) && (c.body as { locales: unknown[] }).locales.length === 0)).toBe(false);
+      if (goal === "ask") {
+        fireEvent.click(await within(dialog).findByTestId("publish-ask"));
+        await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all")).toBeTruthy());
+        expect(within(dialog).queryByTestId("publish-languages")).toBeNull();
+        fireEvent.click(within(dialog).getByTestId("publish-request-confirm"));
+      } else {
+        fireEvent.click(await within(dialog).findByTestId("publish-schedule"));
+        await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all")).toBeTruthy());
+        expect(within(dialog).queryByTestId("publish-languages")).toBeNull();
+        fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2027-03-01" } });
+        fireEvent.change(within(dialog).getByTestId("schedule-time"), { target: { value: "09:30" } });
+        await waitFor(() => expect(within(dialog).getByTestId<HTMLButtonElement>("publish-schedule-confirm").disabled).toBe(false));
+        fireEvent.click(within(dialog).getByTestId("publish-schedule-confirm"));
+      }
+      await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/cs1/entries` && (c.body as { entry?: string }).entry === ID)).toBe(true));
+      expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/cs1/entries` && (c.body as { move?: boolean }).move === true)).toBe(true);
+    }
+  });
+
+  it("keeps a language refused only for a required reference in the final dry run, and offers to tick it", async () => {
+    const world = matchedWorld({ locales: ["en", "nb"], others: [{ id: OTHER, title: "Second checklist" }] });
+    const fake = await open(world, "en", (call) => {
+      if (pathOf(call) !== `${BASE}/entries/${ID}/publish` || !isDry(call)) return undefined;
+      const body = call.body as { locales?: string[]; with?: string[] };
+      if (Array.isArray(body.with) && body.with.includes(OTHER)) return undefined;
+      const locale = body.locales?.[0] ?? "en";
+      return problem(422, "validation", "requiredRefNotLive", "The entry can't be published", "Publish the one it refers to.", {
+        errors: [{ pointer: "/fields/items/0/fields/shortName", code: "requiredRefNotLive", message: "It isn't live.", entry: ID, locale, target: OTHER }],
+      });
+    });
+    fireEvent.click(await screen.findByTestId("editor-publish"));
+    const dialog = await screen.findByTestId("publish-entry");
+    expect(await within(dialog).findByTestId("publish-tick-with")).toBeTruthy();
+    const mainDry = publishCalls(fake).filter((c) => ((c.body as { locales?: string[] }).locales ?? []).length === 2);
+    expect(mainDry.length).toBeGreaterThan(0);
+    expect((mainDry[0]!.body as { locales: string[] }).locales).toEqual(["en", "nb"]);
+    const withOther = publishCalls(fake).filter((c) => ((c.body as { with?: string[] }).with ?? []).includes(OTHER));
+    expect(withOther.length).toBeGreaterThan(0);
+    expect((withOther[0]!.body as { locales?: string[] }).locales).toEqual(["en", "nb"]);
+  });
+
+  it("doesn't make this entry's languages unready for another entry's error", async () => {
+    const world = matchedWorld({ locales: ["en", "nb"], others: [{ id: OTHER, title: "Second checklist" }] });
+    const fake = await open(world, "en", (call) => {
+      if (pathOf(call) === `${BASE}/entries/${ID}/publish` && isDry(call) && ((call.body as { with?: string[] }).with ?? []).includes(OTHER)) {
+        return problem(422, "validation", "requiredMissing", "The entry can't be published", "Fill it in.", {
+          errors: [{ pointer: "/fields/title", code: "requiredMissing", message: "Title is required to publish.", entry: OTHER, locale: "nb" }],
+        });
+      }
+      return undefined;
+    });
+    fireEvent.click(await screen.findByTestId("editor-publish"));
+    const dialog = await screen.findByTestId("publish-entry");
+    await within(dialog).findByTestId("publish-languages");
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: "Second checklist" }));
+    await waitFor(() => {
+      expect(languageBox(dialog, "en").disabled).toBe(false);
+      expect(languageBox(dialog, "en").checked).toBe(true);
+      expect(languageBox(dialog, "nb").disabled).toBe(false);
+      expect(languageBox(dialog, "nb").checked).toBe(true);
+    });
+    void fake;
+  });
+
+  it("says No changes beside a language that is ready but has nothing to publish, and doesn't tick it", async () => {
+    const world = matchedWorld({ locales: ["en", "nb"] });
+    await open(world, "en", (call) => {
+      if (pathOf(call) === `${BASE}/entries/${ID}/publish` && isDry(call) && JSON.stringify(call.body).includes('"nb"') && ((call.body as { locales?: string[] }).locales ?? []).join() === "nb") {
+        return {
+          status: 200,
+          body: {
+            entry: null,
+            draft: null,
+            changes: [],
+            sideEffects: [],
+            warnings: [{ code: "nothingToPublish", path: null, message: "Nothing to publish.", count: null, entries: null }],
+            links: { preview: null, admin: null, live: null },
+            undo: null,
+            unchanged: true,
+            dryRun: true,
+          },
+        };
+      }
+      return undefined;
+    });
+    fireEvent.click(await screen.findByTestId("editor-publish"));
+    const dialog = await screen.findByTestId("publish-entry");
+    await waitFor(() => expect(within(dialog).getByTestId("publish-language-left-out-nb").textContent).toBe("No changes"));
+    expect(languageBox(dialog, "nb").disabled).toBe(true);
+    expect(languageBox(dialog, "nb").checked).toBe(false);
+    expect(languageBox(dialog, "en").checked).toBe(true);
+  });
+
+  it("lets someone limited to a language change items when the core's rights say so", async () => {
+    const world = matchedWorld({ locales: ["en"], rights: { variant: ["content.write", "content.publish"], invariant: [], matchedItems: true } });
+    await open(world, "en");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Add Item/ })).toHaveProperty("disabled", false));
+    expect(screen.queryByTestId("matched-limit")).toBeNull();
+    expect(screen.getByDisplayValue("Passport")).toHaveProperty("readOnly", false);
   });
 
   it("on a phone's width, the list and its removal question stay usable", async () => {
@@ -388,6 +502,35 @@ describe("reading other languages again and request counts", () => {
     await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(frame));
   });
 
+  it("waits for an edit open on the page to end and save before reloading the preview", async () => {
+    keepDrawer("fields");
+    const world = matchedWorld({ page: true });
+    const fake = fakeHost(matchedHost(world));
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    const frame = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+    const siteWindow = { postMessage: vi.fn() };
+    Object.defineProperty(frame, "contentWindow", { configurable: true, get: () => siteWindow });
+    const fromSite = (data: { [key: string]: unknown }) => {
+      if (data.type === "aronia:edit") frame.focus();
+      window.dispatchEvent(
+        new MessageEvent("message", {
+          data: { version: PREVIEW_PROTOCOL_VERSION, entry: ID, locale: "en", ...data },
+          origin: "https://www.example.com",
+          source: siteWindow as unknown as Window,
+        }),
+      );
+    };
+    fromSite({ type: "aronia:ready", path: "/checklists/checklist-en", features: ["stega", "patch", "edit", "point"] });
+    await waitFor(() => expect(siteWindow.postMessage).toHaveBeenCalled());
+    fromSite({ type: "aronia:edit", path: "title", value: "Packing list", phase: "start" });
+    await waitFor(() => expect(document.querySelector('[data-path="title"][data-on-page]')).toBeTruthy());
+    act(() => receiveLanguagesChanged({ entry: ID, changeset: null, locales: ["en"] }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByTestId("preview-frame")).toBe(frame);
+    fromSite({ type: "aronia:edit", path: "title", value: "Packing list typed", phase: "commit" });
+    await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(frame), { timeout: 7000 });
+  });
+
   it("a tab showing another language reads the entry again when told a write changed it", async () => {
     const world = matchedWorld();
     await open(world, "nb");
@@ -407,6 +550,20 @@ describe("reading other languages again and request counts", () => {
     fireEvent.click(screen.getByRole("button", { name: /Add Item/ }));
     await waitFor(() => expect(writes(fake).length).toBeGreaterThan(0));
     await waitFor(() => expect(entryReads(fake, "nb").length).toBeGreaterThan(before));
+  });
+
+  it("waits for typing to be saved before reloading a preview when another tab's message arrives", async () => {
+    keepDrawer("fields");
+    const world = matchedWorld({ page: true });
+    const fake = fakeHost(matchedHost(world));
+    renderAt(`/admin/entries/${ID}?locale=en&mode=edit`, fake, { previewUrl: "https://www.example.com/__aronia/preview?path=/#token={token}" });
+    const frame = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
+    const first = screen.getAllByRole("textbox", { name: "Text" })[0]!;
+    fireEvent.change(first, { target: { value: "Typing while the message comes" } });
+    act(() => receiveLanguagesChanged({ entry: ID, changeset: null, locales: ["en"] }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(screen.getByTestId("preview-frame")).toBe(frame);
+    await waitFor(() => expect(screen.getByTestId("preview-frame")).not.toBe(frame), { timeout: 6000 });
   });
 
   it("shows the original's text in a new item after switching to the other language", async () => {

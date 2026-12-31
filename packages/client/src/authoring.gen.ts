@@ -2275,6 +2275,7 @@ export interface ComponentsExtractResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          matchedItems: boolean;
         } | null;
       };
       fields: { [key: string]: JsonValue };
@@ -2474,6 +2475,7 @@ export interface ComponentsInlineResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          matchedItems: boolean;
         } | null;
       };
       fields: { [key: string]: JsonValue };
@@ -2950,6 +2952,7 @@ export interface DraftsResolveConflictsResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3146,6 +3149,7 @@ export interface EntriesAddLocaleResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3353,6 +3357,7 @@ export interface EntriesCreateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3546,6 +3551,7 @@ export interface EntriesDeleteResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -3768,6 +3774,7 @@ export interface EntriesDuplicateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4070,6 +4077,7 @@ export interface EntriesGetResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
     } | null;
   };
   fields: { [key: string]: JsonValue };
@@ -4178,6 +4186,7 @@ export interface EntriesMoveResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4373,6 +4382,7 @@ export interface EntriesPublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4570,6 +4580,7 @@ export interface EntriesReplacePartResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4763,6 +4774,7 @@ export interface EntriesRestoreResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -4961,6 +4973,7 @@ export interface EntriesRestoreVersionResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5248,6 +5261,7 @@ export interface EntriesSetPublishUntilResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5443,6 +5457,7 @@ export interface EntriesSetVisibilityResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5636,6 +5651,7 @@ export interface EntriesSingletonResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
     } | null;
   };
   fields: { [key: string]: JsonValue };
@@ -5696,6 +5712,7 @@ export interface EntriesUnpublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -5910,6 +5927,7 @@ export interface EntriesUpdateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
     };
     fields: { [key: string]: JsonValue };
@@ -7104,6 +7122,7 @@ export interface RedirectsCheckResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
       } | null;
       movedAt?: string | null;
       expiresAt?: string | null;
@@ -7205,6 +7224,7 @@ export interface RedirectsListResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
     } | null;
     movedAt?: string | null;
     expiresAt?: string | null;
@@ -7544,6 +7564,7 @@ export interface SitesTreeResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
     } | null;
   })[];
   next: string | null;

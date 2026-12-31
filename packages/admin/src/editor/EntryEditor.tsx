@@ -57,7 +57,7 @@ import type { CaretPlace } from "./caretPlace.js";
 import { REVEAL_EVENT } from "./lists.js";
 import { announceLanguagesChanged, onLanguagesChanged } from "./matchedChanges.js";
 import { previewOrigin, type EditOffer, type FocusRequest, type RegionUpdate } from "./preview/link.js";
-import { usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
+import { ADDRESS_WAIT_MS, usePageEdits, useSettledAddress } from "./preview/pageEdits.js";
 import { tabIds, type TabItem } from "./preview/layout.js";
 import { opensInWriteMode } from "../model/writeMode.js";
 import { WriteDocument } from "./write/WriteDocument.js";
@@ -769,14 +769,14 @@ function Editor({
   });
   const missing = missingQuery.data ?? EMPTY_MISSING_LOCALES;
   const [previewReload, setPreviewReload] = useState(0);
+  const [reloadsPending, setReloadsPending] = useState(0);
   useEffect(
     () =>
       onLanguagesChanged((change) => {
         if (change.entry !== target.entry || (change.changeset ?? null) !== (target.changeset ?? null)) return;
         void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry] });
         if (target.locale !== null && change.locales.includes(target.locale)) {
-          void session.reread();
-          setPreviewReload((n) => n + 1);
+          setReloadsPending((n) => n + 1);
         } else {
           void queries.invalidateQueries({ queryKey: ["editor-missing", target.entry] });
         }
@@ -1300,7 +1300,19 @@ function Editor({
   );
   // Its fields open over the page: on a phone at a tap, and nothing is typed in place there.
   const offered = useMemo(() => ({ ...pageFields, open: fieldDrawer ? ("tap" as const) : ("double" as const) }), [pageFields, fieldDrawer]);
-  const address = useSettledAddress(sys.address ?? null, !editingOnPage && atNeed !== "field" && field === null && session.state === "saved" && !session.unsaved);
+  const addressSettled = !editingOnPage && atNeed !== "field" && field === null && session.state === "saved" && !session.unsaved;
+  const address = useSettledAddress(sys.address ?? null, addressSettled);
+  // A message from another tab reads the entry and reloads the preview only after the person has stopped:
+  // reloading while they type in a field on the page would lose what they typed there.
+  useEffect(() => {
+    if (reloadsPending === 0 || !addressSettled) return;
+    const timer = setTimeout(() => {
+      void session.reread();
+      setPreviewReload((n) => n + 1);
+      setReloadsPending(0);
+    }, ADDRESS_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [reloadsPending, addressSettled, session]);
   // The fields the address still needs, by the core's own account of the draft. One filled in stays till the page shows, as the
   // person may not be done with it.
   const needed = useRef<readonly string[]>([]);
@@ -1678,7 +1690,7 @@ function Editor({
             const pictures = saving.usedPictures.some((p) => released.entries.includes(p));
             if (pictures || released.entries.includes(target.entry)) saving.handOver();
             void queries.invalidateQueries({ queryKey: ["editor-locale", target.entry] });
-            announceLanguagesChanged({ entry: target.entry, changeset: target.changeset, locales: existing });
+            if (matched) announceLanguagesChanged({ entry: target.entry, changeset: target.changeset, locales: existing });
             return onReleased(released, pictures);
           }}
           onFollow={onFollow}

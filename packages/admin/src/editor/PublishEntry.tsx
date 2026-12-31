@@ -252,15 +252,20 @@ export function PublishEntryDialog({
   };
   const inOrder = [opened, ...extra, ...listed.filter((e) => !along.some((a) => a.target === e))].flatMap(withMedia);
   const chosen = inOrder.filter((e) => ticked.has(e));
-  // What has nothing to publish stays ticked, and is no part of what goes out.
-  const going = chosen.filter((e) => partOf(e)?.nothing !== true);
-  const count = going.length;
-  const pages = going.every(isPage);
   const clear = !checks.checking && answered !== null && answered.refused === null && chosen.every((e) => answered.parts.has(e) && !stopped(answered.parts.get(e)));
   const needsApproval = chosen.some((e) => partOf(e)?.approval === true);
-  const someUnready = choosesLanguages && answered?.languages !== undefined && locales.some((locale) => answered.languages?.get(locale)?.ready === false);
+  const anyUnready = choosesLanguages && answered?.languages !== undefined && locales.some((locale) => {
+    const check = answered.languages?.get(locale);
+    return check !== undefined && check.ready === false;
+  });
   const noPickedLanguage = choosesLanguages && answered?.languages !== undefined && (answered.input.locales ?? []).length === 0;
-  const canMove = count > 0 || (choosesLanguages && picked.has(opened) && answered?.languages !== undefined && (someUnready || noPickedLanguage));
+  // What has nothing to publish stays ticked, and is no part of what goes out. The opened entry goes along while
+  // it is ticked and any language has something pending (even when no language is ready to publish).
+  const openedGoes = picked.has(opened) && (partOf(opened)?.nothing !== true || anyUnready === true);
+  const going = chosen.filter((e) => (e === opened ? openedGoes : partOf(e)?.nothing !== true));
+  const count = going.length;
+  const pages = going.every(isPage);
+  const canMove = count > 0;
   const maySchedule = mayMove && mayRun(access, "changesets.schedule") && !needsApproval;
   const nothingToTick = partOf(opened)?.nothing === true && count === 0 && !noPickedLanguage && mine.items.length + others.items.length === 0 && !mine.loading && !everyone.loading;
   const lead = going.includes(opened) ? opened : (going[0] ?? opened);
@@ -873,11 +878,10 @@ function stateOf(part: Part | undefined): string {
 }
 
 /**
- * The languages of a matched-list entry, each by its own dry run: the ready ones are ticked to publish, the others
- * named as left out with the core's reason. Only what the person ticks is sent (`locales`).
+ * The languages of a matched-list entry, each by its own dry run: the ready ones with changes are ticked to publish,
+ * the others named as left out with the core's reason. Only what the person ticks is sent (`locales`).
  */
 function PublishLanguages({ entry, locales, checks, chosen, onChange, disabled }: { entry: string; locales: readonly string[]; checks: ReadonlyMap<string, LanguageCheck>; chosen: ReadonlySet<string>; onChange: (locale: string, on: boolean) => void; disabled: boolean }) {
-  // The opened entry's languages, each by its own dry run.
   const i18n = useI18n();
   const { t } = i18n;
   const baseId = useId();
@@ -888,7 +892,7 @@ function PublishLanguages({ entry, locales, checks, chosen, onChange, disabled }
   const reasonFor = (locale: string, check: LanguageCheck | undefined): { text: string; field: string | null } => {
     const error = check?.error ?? null;
     if (error === null) return { text: t("publish.languages.notReady"), field: null };
-    const errors = error.fieldErrors.filter((e) => e.locale === locale || e.locale === null || e.locale === undefined);
+    const errors = error.fieldErrors.filter((e) => (e.entry === undefined || e.entry === entry) && (e.locale === locale || e.locale === null || e.locale === undefined));
     const missing = errors.filter((e) => e.code === "requiredMissing");
     if (missing.length > 0) return { text: t("publish.languages.missing", { count: missing.length }), field: fieldOfPointer(missing[0]?.pointer) };
     const first = errors[0];
@@ -905,8 +909,20 @@ function PublishLanguages({ entry, locales, checks, chosen, onChange, disabled }
     }
     return { text: error.detail ?? t("publish.languages.notReady"), field: null };
   };
-  const readyCount = locales.filter((locale) => checks.get(locale)?.ready === true).length;
-  const note = readyCount === 0 ? t("publish.languages.noneReady") : chosen.size === 0 ? t("publish.languages.unchosen") : null;
+  const canPublish = (locale: string): boolean => {
+    const check = checks.get(locale);
+    return check?.ready === true && check.pending === true;
+  };
+  const readyCount = locales.filter(canPublish).length;
+  const anyUnready = locales.some((locale) => checks.get(locale)?.ready === false);
+  const note =
+    readyCount === 0
+      ? anyUnready
+        ? t("publish.languages.noneReady")
+        : t("publish.languages.nonePending")
+      : chosen.size === 0
+        ? t("publish.languages.unchosen")
+        : null;
   return (
     <fieldset className="publish-languages" data-testid="publish-languages">
       <legend className="field-label">{t("publish.languages")}</legend>
@@ -914,13 +930,14 @@ function PublishLanguages({ entry, locales, checks, chosen, onChange, disabled }
       <ul className="publish-language-list">
         {locales.map((locale) => {
           const check = checks.get(locale);
-          const ready = check?.ready === true;
+          const hasChanges = check?.ready === true && check.pending === true;
+          const noChanges = check?.ready === true && check.pending === false;
           const whyId = `${baseId}-${locale}-why`;
           const language = i18n.languageName(locale);
-          const reason = ready ? null : reasonFor(locale, check);
+          const reason = hasChanges ? null : noChanges ? { text: t("publish.languages.noChanges"), field: null } : reasonFor(locale, check);
           return (
-            <li key={locale} className="publish-language" data-locale={locale} data-ready={ready ? "true" : "false"} data-testid={`publish-language-${locale}`}>
-              <CheckboxField isSelected={ready && chosen.has(locale)} onChange={(on) => onChange(locale, on)} isDisabled={!ready || disabled} {...(ready ? {} : { describedBy: whyId })}>
+            <li key={locale} className="publish-language" data-locale={locale} data-ready={hasChanges ? "true" : "false"} data-testid={`publish-language-${locale}`}>
+              <CheckboxField isSelected={hasChanges && chosen.has(locale)} onChange={(on) => onChange(locale, on)} isDisabled={!hasChanges || disabled} {...(hasChanges ? {} : { describedBy: whyId })}>
                 {language}
               </CheckboxField>
               {reason === null ? null : (
@@ -939,7 +956,7 @@ function PublishLanguages({ entry, locales, checks, chosen, onChange, disabled }
         })}
       </ul>
       {note === null ? null : (
-        <p className="field-hint" id="publish-languages-note" data-testid={readyCount === 0 ? "publish-languages-none" : "publish-languages-unchosen"}>
+        <p className="field-hint" id="publish-languages-note" data-testid={readyCount === 0 ? (anyUnready ? "publish-languages-none" : "publish-languages-empty") : "publish-languages-unchosen"}>
           {note}
         </p>
       )}

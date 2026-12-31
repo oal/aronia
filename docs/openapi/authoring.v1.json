@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:cec69dab0be1123143c7e3f368b9477d6d3b2cfe2771792484d21a1245b154bd"
+    "x-aronia-catalog-hash": "sha256:3d2862af92d06688d13e9677863709dc1f5a6440dc935e5038989c178a90099a"
   },
   "servers": [
     {
@@ -25466,11 +25466,15 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "matchedItems": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
                           "variant",
-                          "invariant"
+                          "invariant",
+                          "matchedItems"
                         ]
                       }
                     },
@@ -26453,11 +26457,15 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "matchedItems": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
                           "variant",
-                          "invariant"
+                          "invariant",
+                          "matchedItems"
                         ]
                       }
                     },
@@ -28947,11 +28955,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -29949,11 +29961,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -30999,11 +31015,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -31934,11 +31954,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -33021,11 +33045,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -34592,11 +34620,15 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "matchedItems": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "variant",
-                  "invariant"
+                  "invariant",
+                  "matchedItems"
                 ]
               }
             },
@@ -35198,11 +35230,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -36227,11 +36263,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -37221,11 +37261,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -38186,11 +38230,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -39168,11 +39216,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -40670,11 +40722,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -41648,11 +41704,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -42613,11 +42673,15 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "matchedItems": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
                   "variant",
-                  "invariant"
+                  "invariant",
+                  "matchedItems"
                 ]
               }
             },
@@ -42963,11 +43027,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -44016,11 +44084,15 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -49685,11 +49757,15 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "matchedItems": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
                         "variant",
-                        "invariant"
+                        "invariant",
+                        "matchedItems"
                       ]
                     },
                     "movedAt": {
@@ -50287,11 +50363,15 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "matchedItems": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "variant",
-                    "invariant"
+                    "invariant",
+                    "matchedItems"
                   ]
                 },
                 "movedAt": {
@@ -51944,11 +52024,15 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "matchedItems": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "variant",
-                    "invariant"
+                    "invariant",
+                    "matchedItems"
                   ]
                 }
               },
