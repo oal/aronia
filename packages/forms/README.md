@@ -37,9 +37,20 @@ export function Contact({ form, locale, page, preview, state }) {
 
 - `value` is the form entry read whole. A stub, a draft or `null` draws nothing: a form that isn't live draws nothing.
 - `state` is what the page shows after a post: `answers`, `problems`, `notice` or `sent`, read on the server (for
-  TanStack Start, `formStateOf` from `@aronia-cms/tanstack-start/server`).
+  TanStack Start, `formStateOf(formId, instance)` from `@aronia-cms/tanstack-start/server`). A state may name the
+  `instance` it is for; a form of another instance ignores it.
+- Two copies of one form on a page: give each its own `instance` (`0`, `1`, …) and read each copy's state with that
+  same instance. Two mounted forms with the same id and instance warn once in development. In production, a site
+  without two `instance` values would give both copies the same ids and answers.
+
+  ```tsx
+  <Form value={form} locale={locale} page={page} instance={0} state={stateFor0} />
+  <Form value={form} locale={locale} page={page} instance={1} state={stateFor1} />
+  ```
+
 - `components={{ formEmailInput: MyEmailInput }}` replaces the markup of one input type; `children` (a node or a
-  function of the `FormContext`) replaces the whole form.
+  function of the `FormContext`) replaces the whole form. The context gives `formAttributes`, `hiddenFields`,
+  `honeypot` (the ready hidden honeypot element), `fieldAttributes(key)`, ids, names, answers, problems and state.
 - `messages` adds languages or changes texts by locale. `renderRichText` draws a rich text input's text.
 - The markup is unstyled and accessible: labels, required indicators, `aria-describedby`, `aria-invalid`,
   an error summary before the inputs that takes focus, errors in text beside each input, a honeypot out of the way of

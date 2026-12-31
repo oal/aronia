@@ -12,7 +12,6 @@ export type { FormSubmissionBody, ParseSubmissionOptions } from "./body.js";
 
 export { isSameOriginPost, withParameter } from "./origin.js";
 export type { HeaderLookup } from "./origin.js";
-export { isLocalPath, safeRedirectPath } from "./path.js";
 
 export {
   SENT_COOKIE, SENT_COOKIE_MAX_AGE, SENT_QUERY,
@@ -26,10 +25,13 @@ export {
 export type { FormMessages, FormMessagesInput } from "./messages.js";
 
 export {
-  FORM_ENDPOINT, summaryIdOf, inputIdOf, answerValues, answerChecked, autocompleteFor, createFormContext,
+  FORM_ENDPOINT, HONEYPOT_ATTRIBUTES, summaryIdOf, summaryItemText, inputIdOf, answerValues, answerChecked,
+  autocompleteFor, createFormContext,
 } from "./context.js";
+export { isLocalPath, safeRedirectPath } from "./path.js";
 export type {
   FormAnswers, FormState, FormPost, FormOptions, FormProblem, FormAttributes, FieldAttributes, FormField, FormContext,
+  HoneypotAttributes,
 } from "./context.js";
 
 export {

@@ -10,6 +10,7 @@ import {
   FORM_ENDPOINT,
   formatMessage,
   FormBodyError,
+  isLocalPath,
   isSameOriginPost,
   messagesFor,
   NORWEGIAN_MESSAGES,
@@ -21,6 +22,7 @@ import {
   sentCookieHeader,
   sentCookieValue,
   showsSentMessage,
+  summaryItemText,
   withParameter,
 } from "../src/index.js";
 
@@ -65,6 +67,14 @@ interface AnswersFixture {
   sentCookie: { name: string; value: string; maxAgeSeconds: number; path: string; httpOnly: boolean; sameSite: string; bypassesPageCache: boolean };
   responses: { name: string; kind: "json" | "html"; outcome: string; status: number; contentType?: string; cacheControl: string }[];
   sentQuery: { name: string; value: string; after: string; noStore: boolean; bypassesPageCache: boolean; canonicalWithoutParameter: boolean; messageNeedsCookieAndParameter: boolean };
+  localPaths: {
+    cases: { name: string; path: string; local: boolean }[];
+    jsonSent: { localSuccessPage: string; kept: string; otherSuccessPage: string; refused: null };
+  };
+}
+
+interface SummaryFixture {
+  cases: { name: string; label: string; message: string; text: string }[];
 }
 
 describe("messages.json", () => {
@@ -214,5 +224,24 @@ describe("answers.json", () => {
     expect(query.after.replace("<posted page>", "/contact").replace("<random>", "abc")).toBe(after);
     expect(withParameter("/contact?aronia_form=old&x=1#top", SENT_QUERY, "abc")).toBe("/contact?x=1&aronia_form=abc#top");
     expect(withParameter("https://evil.example.net/", SENT_QUERY, "abc")).toBe("/?aronia_form=abc");
+  });
+
+  it("follows only a same-site path", () => {
+    const localPaths = fixtureAnswers.localPaths;
+    for (const c of localPaths.cases) {
+      expect(isLocalPath(c.path), c.name).toBe(c.local);
+    }
+    expect(isLocalPath(localPaths.jsonSent.localSuccessPage)).toBe(true);
+    expect(localPaths.jsonSent.kept).toBe(localPaths.jsonSent.localSuccessPage);
+    expect(isLocalPath(localPaths.jsonSent.otherSuccessPage)).toBe(false);
+    expect(localPaths.jsonSent.refused).toBeNull();
+  });
+});
+
+describe("summary.json", () => {
+  const fixtureSummary = fixture<SummaryFixture>("summary.json");
+
+  it.each(fixtureSummary.cases.map((c) => [c.name, c] as const))("%s", (_, c) => {
+    expect(summaryItemText(c.label, c.message)).toBe(c.text);
   });
 });

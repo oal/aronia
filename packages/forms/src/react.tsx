@@ -7,8 +7,10 @@ import { toHtml, type RichText as RichTextValue } from "@aronia-cms/richtext";
 import {
   createFormContext,
   FORM_ENDPOINT,
+  HONEYPOT_ATTRIBUTES,
+  summaryItemText,
   type FieldAttributes,
-  type FormContext,
+  type FormContext as FormDataContext,
   type FormField,
   type FormOptions,
   type FormState,
@@ -17,12 +19,18 @@ import type { FormMessages, FormMessagesInput } from "./messages.js";
 import { INPUT_TYPES, isRichText, type FormEntry, type FormInput } from "./types.js";
 import { enhanceForms } from "./send.js";
 
-export type { FormContext, FormEntry, FormField, FormInput, FormMessages, FormMessagesInput, FormState };
+export type { FormEntry, FormField, FormInput, FormMessages, FormMessagesInput, FormState };
+export type { FormDataContext };
+
+/** What a site's own markup of the whole form gets: the form's context, with the honeypot ready to render. */
+export type ReactFormContext = Omit<FormDataContext, "honeypot"> & { honeypot: ReactNode };
+/** The context a React form's `children` gets. */
+export type FormContext = ReactFormContext;
 
 /** What a site's own component for one input gets. */
 export interface FormInputComponentProps {
   field: FormField;
-  context: FormContext;
+  context: FormDataContext;
 }
 
 /** Views that replace the markup of one input, by type: `{ formEmailInput: MyEmailInput }`. */
@@ -57,12 +65,28 @@ export interface FormProps {
    * answers, problems and state). With `formAttributes`, `hiddenFields` and the `data-aronia-form` attribute the
    * shared script sends it too.
    */
-  children?: ReactNode | ((context: FormContext) => ReactNode);
+  children?: ReactNode | ((context: ReactFormContext) => ReactNode);
   /** Draws a rich text input's text. Default: the rich text's HTML, from `@aronia-cms/richtext`. */
   renderRichText?: (text: unknown) => ReactNode;
 }
 
 const inputTypes = new Set<string>(Object.values(INPUT_TYPES));
+/** How many mounted forms hold each `<formId>:<instance>`, to warn about two copies sharing an instance in development. */
+const mountedForms = new Map<string, number>();
+const warnedForms = new Set<string>();
+
+declare const process: { env: { NODE_ENV?: string } };
+
+/** Whether this is a development build (Vite's DEV, else NODE_ENV; false where neither can tell). */
+function inDevelopment(): boolean {
+  const env = (import.meta as { env?: { DEV?: unknown } }).env;
+  if (typeof env?.DEV === "boolean") return env.DEV;
+  try {
+    return process.env.NODE_ENV === "development";
+  } catch {
+    return false;
+  }
+}
 
 /** The label of a control, with the required text beside it when it is required. */
 function Label({ field, ariaHidden }: { field: FormField; ariaHidden: boolean }): ReactNode {
@@ -105,7 +129,7 @@ function defaultRichText(text: unknown): ReactNode {
 /** One input's control, built in or the site's own. */
 function InputControl({ field, context, components, renderRichText }: {
   field: FormField;
-  context: FormContext;
+  context: FormDataContext;
   components: FormInputComponents;
   renderRichText: (text: unknown) => ReactNode;
 }): ReactNode {
@@ -279,8 +303,8 @@ function InputControl({ field, context, components, renderRichText }: {
 /** The hidden honeypot: out of the way of screen readers, keyboards and password managers. */
 function Honeypot(): ReactNode {
   return (
-    <div className="aronia-form-protection" hidden aria-hidden="true">
-      <input type="text" name="hidden" tabIndex={-1} autoComplete="off" aria-hidden="true" />
+    <div {...HONEYPOT_ATTRIBUTES.wrapper}>
+      <input {...HONEYPOT_ATTRIBUTES.input} />
     </div>
   );
 }
@@ -288,7 +312,7 @@ function Honeypot(): ReactNode {
 /** One input's wrapper: the attributes the script finds its controls by, then the control and its error text. */
 function FormFieldView({ field, context, components, renderRichText }: {
   field: FormField;
-  context: FormContext;
+  context: FormDataContext;
   components: FormInputComponents;
   renderRichText: (text: unknown) => ReactNode;
 }): ReactNode {
@@ -306,14 +330,14 @@ function FormFieldView({ field, context, components, renderRichText }: {
 }
 
 /** The summary of problems: before the inputs, linking each error to its control. */
-function ErrorSummary({ context }: { context: FormContext }): ReactNode {
+function ErrorSummary({ context }: { context: FormDataContext }): ReactNode {
   return (
     <div id={context.summaryId} className="aronia-form-errors" role="alert" tabIndex={-1} autoFocus>
       <p>{context.errorSummaryText}</p>
       <ul>
         {context.problems.map((problem) => (
           <li key={problem.key}>
-            <a href={`#${problem.inputId}`}>{problem.label.length === 0 ? problem.message : `${problem.label}: ${problem.message}`}</a>
+            <a href={`#${problem.inputId}`}>{summaryItemText(problem.label, problem.message)}</a>
           </li>
         ))}
       </ul>
@@ -354,9 +378,31 @@ export function Form({
     ...(endpoint !== undefined ? { endpoint } : {}),
   };
   const context = createFormContext(value ?? null, formOptions);
+  const contextKey = context === null ? null : `${context.formId}:${context.instance}`;
   const stateKey = context === null
     ? ""
     : `${context.formId}:${context.instance}:${context.sent}:${context.notice}:${context.problems.map((problem) => problem.key).join(",")}`;
+  // In development, two mounted copies of the same form with the same instance warn once: their ids and answers
+  // would collide. A counter while rendering isn't safe in React, so the site gives each copy its instance.
+  useEffect(() => {
+    if (contextKey === null || !inDevelopment()) return;
+    const count = (mountedForms.get(contextKey) ?? 0) + 1;
+    mountedForms.set(contextKey, count);
+    if (count === 2 && !warnedForms.has(contextKey)) {
+      warnedForms.add(contextKey);
+      const [formId = "", instance = "0"] = contextKey.split(":");
+      const { console } = globalThis as { console?: { warn(...data: unknown[]): void } };
+      console?.warn(
+        `Aronia: two forms with the id "${formId}" and the instance "${instance}" are mounted on this page. ` +
+          "Set a different instance prop on each copy (0, 1, ...) so their ids and answers stay apart.",
+      );
+    }
+    return () => {
+      const left = (mountedForms.get(contextKey) ?? 1) - 1;
+      if (left <= 0) mountedForms.delete(contextKey);
+      else mountedForms.set(contextKey, left);
+    };
+  }, [contextKey]);
   // The summary, notice or sent message takes focus (its markup is on the server with autofocus; this covers a
   // client render too). The send-in-place script focuses what it adds itself.
   useEffect(() => {
@@ -372,7 +418,7 @@ export function Form({
         </p>
       ) : null}
       {children !== undefined ? (
-        typeof children === "function" ? children(context) : children
+        typeof children === "function" ? children({ ...context, honeypot: <Honeypot /> }) : children
       ) : context.sent ? (
         <p className="aronia-form-sent" role="status" tabIndex={-1} autoFocus>
           {context.sentMessage}

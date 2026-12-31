@@ -3,6 +3,8 @@
 // works without this script; it only adds sending in place. Nothing here needs an inline script.
 
 import { newSubmissionId } from "./body.js";
+import { summaryItemText } from "./context.js";
+import { isLocalPath } from "./path.js";
 
 type Answer = string | string[];
 type Problems = Record<string, string>;
@@ -47,7 +49,8 @@ export function collectAnswers(form: HTMLFormElement): Record<string, Answer> {
       values.set(key, [element.value]);
     }
   }
-  const answers: Record<string, Answer> = {};
+  // Without a prototype, so keys such as __proto__ stay ordinary answer keys.
+  const answers: Record<string, Answer> = Object.create(null) as Record<string, Answer>;
   for (const [key, list] of values) answers[key] = list.length === 1 ? list[0]! : list;
   return answers;
 }
@@ -141,10 +144,10 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
     if (item.id) {
       const link = document.createElement("a");
       link.href = `#${item.id}`;
-      link.textContent = `${item.label}: ${item.message}`;
+      link.textContent = summaryItemText(item.label, item.message);
       li.append(link);
     } else {
-      li.textContent = item.message;
+      li.textContent = summaryItemText(item.label, item.message);
     }
     list.append(li);
   }
@@ -202,9 +205,9 @@ export async function sendForm(form: HTMLFormElement): Promise<void> {
     }
     if (response.status === 200 && body && typeof body === "object" && (body as Sent).status === "sent") {
       const sent = body as Sent;
-      if (sent.successPage) {
+      if (typeof sent.successPage === "string" && isLocalPath(sent.successPage)) {
         // Keep the id and the disabled button while leaving, so a double click can't send twice. A back navigation
-        // (pageshow with persisted) resets both for a new submission.
+        // (pageshow with persisted) resets both for a new submission. Only a path on this site is followed.
         leaving = true;
         globalThis.location.assign(sent.successPage);
       } else {

@@ -260,11 +260,26 @@ public sealed class FormView : SiteComponent
             builder.OpenElement(59, "li");
             builder.OpenElement(60, "a");
             builder.AddAttribute(61, "href", "#" + problem.InputId);
-            builder.AddContent(62, string.IsNullOrWhiteSpace(problem.Label) ? problem.Message : $"{problem.Label}: {problem.Message}");
+            builder.AddContent(62, SummaryText(problem.Label, problem.Message));
             builder.CloseElement();
             builder.CloseElement();
         }
         builder.CloseElement();
         builder.CloseElement();
+    }
+
+    /// <summary>
+    /// The text of a problem in the error summary: the input's label and the problem's message. A label that
+    /// already ends in <c>.</c>, <c>?</c>, <c>!</c>, <c>:</c> or <c>…</c> keeps its punctuation and the space, with
+    /// no colon; an empty label leaves only the message. The cases are in <c>tests/fixtures/forms/summary.json</c>.
+    /// </summary>
+    internal static string SummaryText(string? label, string message)
+    {
+        var text = (label ?? "").TrimEnd();
+        if (text.Length == 0)
+        {
+            return message;
+        }
+        return text[^1] is '.' or '?' or '!' or ':' or '…' ? $"{text} {message}" : $"{text}: {message}";
     }
 }

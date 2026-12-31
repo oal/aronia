@@ -2,6 +2,8 @@
 // visitor's address and groups from the site, the 10 second wait, preview, the sent cookie and the page drawn again
 // after a plain post.
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createFormEndpoint,
@@ -16,6 +18,19 @@ import {
 
 const FORM = "0195f0e0-0000-7000-8000-000000000001";
 const SITE = "https://www.example.com";
+
+interface FixtureResponse {
+  name: string;
+  kind: "json" | "html";
+  outcome: string;
+  status: number;
+  contentType?: string;
+  cacheControl: string;
+  body?: unknown;
+}
+const answersFixture = JSON.parse(readFileSync(join(import.meta.dirname, "../../../tests/fixtures/forms/answers.json"), "utf8")) as {
+  responses: FixtureResponse[];
+};
 
 interface Call {
   url: string;
@@ -217,10 +232,24 @@ describe("sending to the CMS", () => {
     expect(await response?.text()).toBe('{"status":"problems","problems":{"email":"Email.","name":"Required."}}');
   });
 
-  it("answers 429, 503 and 404 as the contract says for JSON", async () => {
+  it("sends a JSON answer's successPage only when it is a same-site path", async () => {
+    const { endpoint } = setup(() => Response.json({ status: "sent", successMessage: "Thanks!", successPage: "https://evil.example.net/thanks" }));
+    const json = await endpoint(post(FORM_ENDPOINT, jsonBody()));
+    expect(json?.status).toBe(200);
+    expect(await json?.json()).toEqual({ status: "sent", successMessage: "Thanks!", successPage: null });
+    const { endpoint: plain } = setup(() => Response.json({ status: "sent", successMessage: "Thanks!", successPage: "https://evil.example.net/thanks" }));
+    const page = await plain(post(FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded"));
+    expect(page?.status).toBe(303);
+    expect(page?.headers.get("Location")).toMatch(/^\/contact\?aronia_form=/);
+    expect(page?.headers.get("Set-Cookie")).toContain(SENT_COOKIE);
+  });
+
+  it("answers 429, 503, 401, 403 and 404 as the contract says for JSON", async () => {
     const cases: [number, Response, number, unknown][] = [
       [429, Response.json({}, { status: 429, headers: { "Retry-After": "30" } }), 429, { status: "retry", message: "Something went wrong. Your answers are still here. Please try again." }],
       [503, Response.json({}, { status: 503 }), 503, { status: "retry", message: "Something went wrong. Your answers are still here. Please try again." }],
+      [401, Response.json({}, { status: 401 }), 503, { status: "retry", message: "Something went wrong. Your answers are still here. Please try again." }],
+      [403, Response.json({}, { status: 403 }), 503, { status: "retry", message: "Something went wrong. Your answers are still here. Please try again." }],
       [404, Response.json({ status: "unavailable" }, { status: 404 }), 404, { status: "unavailable" }],
       [400, Response.json({}, { status: 400 }), 400, { status: "error" }],
       [413, Response.json({}, { status: 413 }), 413, { status: "error" }],
@@ -346,6 +375,69 @@ describe("plain form posts", () => {
     expect(response?.status).toBe(422);
     expect(await response?.text()).toBe("");
     expect(response?.headers.get("Cache-Control")).toBe("no-store");
+    expect(response?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response?.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+  });
+
+  it("puts the protective headers and Retry-After on every way out of a drawn-again page, and removes the configured tag header", async () => {
+    const { endpoint } = setup(problemsAnswer, {
+      tagHeader: "Surrogate-Key",
+      renderPage: async () => new Response("<html><body>page</body></html>", {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8", "Surrogate-Key": "e:1", "Cache-Tag": "e:1", "X-Aronia-Cache": "miss" },
+      }),
+    });
+    const response = await endpoint(post(FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded"));
+    expect(response?.status).toBe(422);
+    expect(response?.headers.get("Cache-Control")).toBe("no-store");
+    expect(response?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response?.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+    expect(response?.headers.get("Surrogate-Key")).toBeNull();
+    expect(response?.headers.get("Cache-Tag")).toBeNull();
+    expect(response?.headers.get("X-Aronia-Cache")).toBeNull();
+    expect(await response?.text()).toBe("<html><body>page</body></html>");
+
+    // With no page to draw, 429 still carries the protective headers and Retry-After.
+    const bare = createFormEndpoint({
+      cmsUrl: "https://cms.example.com",
+      fetch: async () => new Response("{}", { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "7" } }),
+      token: "t",
+      visitorAddress: () => null,
+    });
+    const tooMany = await bare(post(FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded"));
+    expect(tooMany?.status).toBe(429);
+    expect(tooMany?.headers.get("Retry-After")).toBe("7");
+    expect(tooMany?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(tooMany?.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+
+    // A page that throws is the same: status, headers and Retry-After.
+    const throwing = createFormEndpoint({
+      cmsUrl: "https://cms.example.com",
+      fetch: async () => new Response("{}", { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "5" } }),
+      token: "t",
+      visitorAddress: () => null,
+      renderPage: () => {
+        throw new Error("boom");
+      },
+    });
+    const failed = await throwing(post(FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded"));
+    expect(failed?.status).toBe(429);
+    expect(failed?.headers.get("Retry-After")).toBe("5");
+    expect(failed?.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(failed?.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+  });
+
+  it("keeps answer keys that are Object.prototype members when forwarding", async () => {
+    const { endpoint, calls } = setup(sentAnswer);
+    const plain = await endpoint(post(FORM_ENDPOINT, "form=0195f0e0-0000-7000-8000-000000000001&locale=en&page=%2Fcontact&answers%5B__proto__%5D=proto&answers%5Bconstructor%5D=ctor&answers%5BtoString%5D=string", "application/x-www-form-urlencoded"));
+    expect(plain?.status).toBe(303);
+    expect(Object.entries(calls[0]!.body["answers"] as object).sort()).toEqual([["__proto__", "proto"], ["constructor", "ctor"], ["toString", "string"]]);
+    // A plain post with only such keys is sent, never refused with 503.
+    expect(plain?.headers.get("Cache-Control")).toBe("no-store");
+    const special = Object.fromEntries([["__proto__", "proto"], ["constructor", "ctor"], ["toString", "string"]]);
+    const json = await endpoint(post(FORM_ENDPOINT, JSON.stringify({ form: FORM, locale: "en", page: "/contact", answers: special })));
+    expect(json?.status).toBe(200);
+    expect(Object.entries(calls[1]!.body["answers"] as object).sort()).toEqual([["__proto__", "proto"], ["constructor", "ctor"], ["toString", "string"]]);
   });
 
   it("answers 404 for an unavailable form", async () => {
@@ -356,16 +448,103 @@ describe("plain form posts", () => {
   });
 });
 
+describe("answers.json", () => {
+  it("answers every response listed in tests/fixtures/forms/answers.json", async () => {
+    for (const expected of answersFixture.responses) {
+      let cmsStatus = 200;
+      let cmsBody: unknown = {};
+      let options: Partial<FormEndpointOptions> = {};
+      let contentType = "application/json";
+      let body = jsonBody();
+      const headers: Record<string, string> = {};
+      if (expected.kind === "html") {
+        contentType = "application/x-www-form-urlencoded";
+        body = plainBody();
+      } else {
+        headers["Accept"] = "application/json";
+      }
+      switch (expected.outcome) {
+        case "sent-message":
+          cmsBody = { status: "sent", successMessage: "Thank you for your message.", successPage: null };
+          break;
+        case "sent-page":
+          cmsBody = { status: "sent", successMessage: "Thank you for your message.", successPage: "/thanks" };
+          break;
+        case "problems":
+          cmsStatus = 422;
+          cmsBody = { status: "problems", problems: { email: "Enter a valid email address." } };
+          break;
+        case "too-many":
+          if (expected.kind === "json") {
+            options = { beforeRead: () => true };
+          } else {
+            cmsStatus = 429;
+          }
+          break;
+        case "cms-unavailable":
+          cmsStatus = 503;
+          break;
+        case "unavailable":
+          cmsStatus = 404;
+          cmsBody = { status: "unavailable" };
+          break;
+        case "cross-origin":
+          headers["Origin"] = "https://evil.example.net";
+          headers["Sec-Fetch-Site"] = "cross-site";
+          break;
+        case "malformed":
+          body = expected.kind === "json" ? "{" : "form=not-a-uuid";
+          break;
+        case "too-large":
+          body = expected.kind === "json"
+            ? jsonBody({ name: "a".repeat(256 * 1024) })
+            : `form=${FORM}&locale=en&page=/contact&answers[name]=${"a".repeat(256 * 1024)}`;
+          break;
+        case "unsupported-media-type":
+          contentType = "text/plain";
+          body = "x";
+          break;
+        default:
+          throw new Error(`no scenario for ${expected.name}`);
+      }
+      const { endpoint } = setup(
+        () => new Response(JSON.stringify(cmsBody), { status: cmsStatus, headers: { "Content-Type": "application/json" } }),
+        options,
+      );
+      const response = await endpoint(new Request(`${SITE}${FORM_ENDPOINT}`, { method: "POST", headers: { "Content-Type": contentType, ...headers }, body }));
+      expect(response, expected.name).not.toBeNull();
+      expect(response!.status, expected.name).toBe(expected.status);
+      expect(response!.headers.get("Cache-Control"), expected.name).toBe(expected.cacheControl);
+      expect(response!.headers.get("X-Content-Type-Options"), expected.name).toBe("nosniff");
+      expect(response!.headers.get("Referrer-Policy"), expected.name).toBe("strict-origin-when-cross-origin");
+      if (expected.contentType !== undefined) expect(response!.headers.get("Content-Type"), expected.name).toBe(expected.contentType);
+      if (expected.kind === "json" && expected.body !== undefined) {
+        expect(await response!.json(), expected.name).toEqual(expected.body);
+      }
+      if (expected.kind === "html" && expected.outcome === "sent-message") {
+        expect(response!.headers.get("Set-Cookie"), expected.name).toContain(`${SENT_COOKIE}=${FORM}:0; Max-Age=60; Path=/; HttpOnly; SameSite=Lax`);
+        expect(response!.headers.get("Location"), expected.name).toMatch(/^\/contact\?aronia_form=[0-9a-f]{32}$/);
+      }
+      if (expected.kind === "html" && expected.outcome === "sent-page") {
+        expect(response!.headers.get("Location"), expected.name).toBe("/thanks");
+        expect(response!.headers.get("Set-Cookie"), expected.name).toBeNull();
+      }
+    }
+  });
+});
+
 describe("preview and secrets", () => {
-  it("passes the site's preview token to the CMS and takes the preview's site", async () => {
+  it("passes the site's preview token to the CMS and takes the preview's site, leaving the visitor's groups out", async () => {
     const { endpoint, calls } = setup(sentAnswer, {
       previewToken: () => ({ token: "arp_preview_token", site: "docs" }),
       site: () => "main",
+      visitorGroups: () => ["members", "staff"],
     });
     const response = await endpoint(post(FORM_ENDPOINT, jsonBody()));
     expect(response?.status).toBe(200);
     expect(calls[0]!.body["previewToken"]).toBe("arp_preview_token");
     expect(calls[0]!.body["site"]).toBe("docs");
+    expect(calls[0]!.headers.get(VISITOR_GROUPS_HEADER)).toBeNull();
   });
 
   it("takes the body's previewToken when it sends one, and leaves the field out when neither the site nor the body has one", async () => {

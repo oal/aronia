@@ -171,7 +171,8 @@ function parseJson(text: string, options: Required<ParseSubmissionOptions>): For
   if (answersValue === null || answersValue === undefined || typeof answersValue !== "object" || Array.isArray(answersValue)) {
     return textBad("The answers are an object of answers by input key.");
   }
-  const answers: Record<string, string[]> = {};
+  // Without a prototype, so keys such as __proto__, constructor and toString are ordinary answer keys.
+  const answers: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   for (const [key, answer] of Object.entries(answersValue as Record<string, unknown>)) {
     if (key.length === 0 || key.length > MAX_KEY_LENGTH || !isUsableText(key)) return textBad("An answer's input key can't be used.");
     if (answer === null) {
@@ -208,7 +209,8 @@ function parseForm(text: string, options: Required<ParseSubmissionOptions>): For
   let hiddenField: string | null = null;
   let previewTokenField: string | null = null;
   let instanceField: string | null = null;
-  const answers: Record<string, string[]> = {};
+  // Without a prototype, so keys such as __proto__, constructor and toString are ordinary answer keys.
+  const answers: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   for (const [name, value] of fields) {
     const append = (previous: string | null): string => (previous === null ? value : `${previous},${value}`);
     switch (name) {

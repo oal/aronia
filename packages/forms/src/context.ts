@@ -14,6 +14,12 @@ export type FormAnswers = Readonly<Record<string, string | readonly string[] | n
 
 /** A form's state: what was posted, or what the sent page shows. */
 export interface FormState {
+  /**
+   * Which copy of the form on the page this state is for: `0`, `1`, ... A Form for another instance ignores the
+   * state, so two copies given the same state put the answers and problems on the posted one only. Absent applies to
+   * the form it is given to.
+   */
+  instance?: string | number | null;
   answers?: FormAnswers | null;
   problems?: Readonly<Record<string, string>> | null;
   /** Asks the visitor to try again (too many, or the CMS didn't answer). */
@@ -111,6 +117,28 @@ export interface FormField {
   options: { key: string; label: string; id: string }[];
 }
 
+/** The hidden honeypot's attributes: out of the way of screen readers, keyboards and password managers. */
+export interface HoneypotAttributes {
+  wrapper: { className: string; hidden: true; "aria-hidden": "true" };
+  input: { type: "text"; name: "hidden"; tabIndex: -1; autoComplete: "off"; "aria-hidden": "true" };
+}
+
+export const HONEYPOT_ATTRIBUTES: HoneypotAttributes = {
+  wrapper: { className: "aronia-form-protection", hidden: true, "aria-hidden": "true" },
+  input: { type: "text", name: "hidden", tabIndex: -1, autoComplete: "off", "aria-hidden": "true" },
+};
+
+/**
+ * The text of a problem in the error summary: the input's label and the problem's message. A label that already
+ * ends in `.`, `?`, `!`, `:` or `…` keeps its punctuation and the space, with no colon; an empty label leaves only
+ * the message. The cases are in tests/fixtures/forms/summary.json.
+ */
+export function summaryItemText(label: string | null | undefined, message: string): string {
+  const text = (label ?? "").trimEnd();
+  if (text.length === 0) return message;
+  return /[.?!:…]$/.test(text) ? `${text} ${message}` : `${text}: ${message}`;
+}
+
 /** One form drawn, with every id and text its markup reads. */
 export interface FormContext {
   form: FormEntry;
@@ -136,6 +164,8 @@ export interface FormContext {
   answers: Record<string, string[]>;
   hiddenFields: { name: string; value: string }[];
   formAttributes: FormAttributes;
+  /** The hidden honeypot, for a site's own markup of the whole form. */
+  honeypot: HoneypotAttributes;
   summaryId: string;
   labelOf(key: string | null | undefined): string;
   idOf(key: string | null | undefined): string;
@@ -237,16 +267,23 @@ export function createFormContext(form: FormEntry | null | undefined, options: F
   const page = options.page ?? "/";
   const instance = normalizeInstance(options.instance ?? 0);
   const preview = options.preview === true;
-  const state = options.state ?? null;
+  const givenState = options.state ?? null;
+  const stateInstance = givenState?.instance !== undefined && givenState?.instance !== null
+    ? normalizeInstance(givenState.instance)
+    : null;
+  // A state that names another copy of the form is not this copy's: answers and problems stay on the posted one.
+  const state = givenState !== null && (stateInstance === null || stateInstance === instance) ? givenState : null;
   const messages = typeof options.messages === "function"
     ? options.messages(locale)
     : messagesFor(locale, options.messages);
   const endpoint = options.endpoint ?? FORM_ENDPOINT;
 
   const inputs = fields.inputs.filter(isFormInput);
-  const answers: Record<string, string[]> = {};
+  // Without a prototype, so keys such as __proto__, constructor and toString are ordinary answer keys.
+  const answers: Record<string, string[]> = Object.create(null) as Record<string, string[]>;
   for (const [key, value] of Object.entries(state?.answers ?? {})) answers[key] = answerValues(value);
-  const givenProblems: Record<string, string> = { ...(state?.problems ?? {}) };
+  const givenProblems: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [key, value] of Object.entries(state?.problems ?? {})) givenProblems[key] = value;
 
   const ids = new Map<string, string>();
   const labels = new Map<string, string>();
@@ -265,7 +302,7 @@ export function createFormContext(form: FormEntry | null | undefined, options: F
     if (error !== null && error.length > 0) {
       ordered.push({ key, label, message: error, inputId: id, errorId: `${id}-error` });
     }
-    const values = answers[key] ?? EMPTY;
+    const values = Object.hasOwn(answers, key) ? answers[key]! : EMPTY;
     const helpText = typeof inputFields.helpText === "string" && inputFields.helpText.length > 0 ? inputFields.helpText : null;
     const helpId = helpText === null ? null : `${id}-help`;
     const errorId = `${id}-error`;
@@ -316,10 +353,13 @@ export function createFormContext(form: FormEntry | null | undefined, options: F
   const errorIdOf = (key: string | null | undefined): string => `${idOf(key)}-error`;
   const helpIdOf = (key: string | null | undefined): string => `${idOf(key)}-help`;
   const nameOf = (key: string | null | undefined): string => `answers[${key ?? ""}]`;
-  const answerOf = (key: string | null | undefined): string[] => answers[key ?? ""] ?? EMPTY;
+  const answerOf = (key: string | null | undefined): string[] => {
+    const name = key ?? "";
+    return Object.hasOwn(answers, name) ? answers[name]! : EMPTY;
+  };
   const problemOf = (key: string | null | undefined): string | null => {
-    const value = givenProblems[key ?? ""];
-    return value !== undefined && value.length > 0 ? value : null;
+    const name = key ?? "";
+    return Object.hasOwn(givenProblems, name) && givenProblems[name]!.length > 0 ? givenProblems[name]! : null;
   };
 
   return {
@@ -362,6 +402,7 @@ export function createFormContext(form: FormEntry | null | undefined, options: F
       "data-aronia-summary": messages.errorSummary,
       "data-aronia-summary-id": summaryId,
     },
+    honeypot: HONEYPOT_ATTRIBUTES,
     summaryId,
     labelOf,
     idOf,

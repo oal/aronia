@@ -7,8 +7,8 @@ import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FormContext, FormEntry, FormInput } from "../src/index.js";
-import { Form, type FormInputComponentProps } from "../src/react.js";
+import { autocompleteFor, type FormEntry, type FormInput } from "../src/index.js";
+import { Form, type FormInputComponentProps, type ReactFormContext } from "../src/react.js";
 
 const FORM_ID = "0195f0e0-0000-7000-8000-000000000001";
 const option = (key: string, label: string) => ({ key, type: "formOption" as const, fields: { label } });
@@ -107,11 +107,11 @@ describe("Form markup", () => {
     expect(email.getAttribute("aria-describedby")).toBe(`${id(1)}-help`);
     expect(form.querySelector(`#${id(1)}-help`)!.textContent).toBe("We answer at this address.");
     expect(form.querySelector(`#${id(1)}-help`)!.className).toBe("aronia-form-help");
-    // An unknown name gets no autocomplete attribute at all, not "off".
     expect(form.querySelector(`#${id(2)}`)!.getAttribute("type")).toBe("tel");
     expect(form.querySelector(`#${id(2)}`)!.getAttribute("autocomplete")).toBe("tel");
     expect(form.querySelector(`#${id(2)}`)!.getAttribute("inputmode")).toBe("tel");
     expect(form.querySelector(`#${id(2)}`)!.getAttribute("maxlength")).toBe("32");
+    // An unknown name gets no autocomplete attribute at all, not "off" (the date input has no name).
     expect(form.querySelector(`#${id(4)}`)!.getAttribute("type")).toBe("date");
     expect(form.querySelector(`#${id(4)}`)!.getAttribute("min")).toBe("2026-01-01");
     expect(form.querySelector(`#${id(4)}`)!.getAttribute("max")).toBe("2026-12-31");
@@ -182,7 +182,7 @@ describe("Form markup", () => {
     expect(rendered.container.querySelector('input[type="email"]')).toBeNull();
     rendered.unmount();
 
-    let seen: FormContext | null = null;
+    let seen: ReactFormContext | null = null;
     const whole = render(
       <Form value={formEntry} locale="en" page="/contact">
         {(context) => {
@@ -190,6 +190,7 @@ describe("Form markup", () => {
           return (
             <form {...context.formAttributes}>
               {context.hiddenFields.map((h) => <input key={h.name} type="hidden" name={h.name} value={h.value} />)}
+              {context.honeypot}
               <div {...context.fieldAttributes("email")} data-custom="true">
                 <label htmlFor={context.idOf("email")}>Custom email</label>
                 <input id={context.idOf("email")} name={context.nameOf("email")} />
@@ -202,6 +203,12 @@ describe("Form markup", () => {
     );
     expect(seen).not.toBeNull();
     expect(seen!.fields.length).toBe(inputs.length);
+    // A whole-form site gets the honeypot ready to render.
+    expect(seen!.honeypot).not.toBeNull();
+    const protection = whole.container.querySelector(".aronia-form-protection")!;
+    expect(protection.getAttribute("aria-hidden")).toBe("true");
+    expect(protection.hasAttribute("hidden")).toBe(true);
+    expect(protection.querySelector('input[name="hidden"]')!.getAttribute("tabindex")).toBe("-1");
     expect(whole.container.querySelector("[data-custom]")!.getAttribute("data-aronia-label")).toBe("Email");
     expect(whole.container.querySelector("[data-custom]")!.getAttribute("data-aronia-error-id")).toBe(`aronia-form-${FORM_ID.replaceAll("-", "")}-0-1-error`);
     expect(whole.container.querySelector('input[name="answers[email]"]')).not.toBeNull();
@@ -246,8 +253,8 @@ describe("Form markup", () => {
     expect(summary.querySelector("p")!.textContent).toBe("There are problems with your answers.");
     expect([...summary.querySelectorAll("li a")].map((a) => a.textContent)).toEqual([
       "Email: Enter a valid email address.",
-      "What is it about?: Choose one of the options.",
-      "I agree that you may contact me by email.: You must tick this box.",
+      "What is it about? Choose one of the options.",
+      "I agree that you may contact me by email. You must tick this box.",
     ]);
     const email = problems.container.querySelector('input[type="email"]')!;
     expect(email.getAttribute("value")).toBe("bad");
@@ -321,6 +328,85 @@ describe("Form markup", () => {
     expect(forms[0]!.querySelector('input[type="email"]')!.getAttribute("aria-invalid")).toBeNull();
     expect(forms[1]!.querySelector('input[type="email"]')!.getAttribute("aria-invalid")).toBe("true");
   });
+
+  it("keeps the state on its own instance when both copies get the same state", () => {
+    const state = {
+      instance: "1",
+      answers: { name: "Second", email: "second@example.com" },
+      problems: { email: "Enter a valid email address." },
+    };
+    const { container } = render(
+      <>
+        <Form value={formEntry} locale="en" page="/contact" instance={0} state={state} />
+        <Form value={formEntry} locale="en" page="/contact" instance={1} state={state} />
+      </>,
+    );
+    const [first, second] = [...container.querySelectorAll("form")];
+    expect(first!.querySelector(".aronia-form-errors")).toBeNull();
+    expect(first!.querySelector('input[name="answers[name]"]')!.getAttribute("value")).toBe("");
+    expect(first!.querySelector('input[name="answers[email]"]')!.getAttribute("value")).toBe("");
+    expect(first!.querySelector('input[type="email"]')!.getAttribute("aria-invalid")).toBeNull();
+    expect(second!.querySelector(".aronia-form-errors")).not.toBeNull();
+    expect(second!.querySelector('input[name="answers[name]"]')!.getAttribute("value")).toBe("Second");
+    expect(second!.querySelector('input[name="answers[email]"]')!.getAttribute("value")).toBe("second@example.com");
+    expect(second!.querySelector('input[type="email"]')!.getAttribute("aria-invalid")).toBe("true");
+  });
+
+  it("warns once in development when two mounted copies share an id and instance, and not when instances differ", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const first = render(
+      <>
+        <Form value={formEntry} locale="en" page="/contact" />
+        <Form value={formEntry} locale="en" page="/contact" />
+      </>,
+    );
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(String(warn.mock.calls[0]![0])).toContain("instance");
+    first.unmount();
+    warn.mockClear();
+    render(
+      <>
+        <Form value={formEntry} locale="en" page="/contact" instance={0} />
+        <Form value={formEntry} locale="en" page="/contact" instance={1} />
+      </>,
+    );
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("gives no autocomplete attribute for a name it doesn't know", () => {
+    expect(autocompleteFor("formShortTextInput", "reference")).toBeNull();
+    expect(autocompleteFor("formShortTextInput", "name")).toBe("name");
+    expect(autocompleteFor("formEmailInput", null)).toBe("email");
+  });
+
+  it("treats answer and problem keys that are Object.prototype members as ordinary keys", () => {
+    const special: FormEntry = {
+      ...formEntry,
+      fields: {
+        ...formEntry.fields!,
+        inputs: [
+          { key: "__proto__", type: "formShortTextInput", fields: { label: "Proto", required: true, name: null, minLength: null, maxLength: null } },
+          { key: "constructor", type: "formShortTextInput", fields: { label: "Constructor", required: true, name: null, minLength: null, maxLength: null } },
+          { key: "toString", type: "formShortTextInput", fields: { label: "ToString", required: true, name: null, minLength: null, maxLength: null } },
+        ],
+      },
+    };
+    const answers = Object.fromEntries([["__proto__", "proto"], ["constructor", "ctor"], ["toString", "text"]]);
+    const problems = Object.fromEntries([["__proto__", "Proto problem."], ["constructor", "Constructor problem."]]);
+    const { container } = render(<Form value={special} locale="en" page="/contact" state={{ answers, problems }} />);
+    expect(container.querySelector('input[name="answers[__proto__]"]')!.getAttribute("value")).toBe("proto");
+    expect(container.querySelector('input[name="answers[constructor]"]')!.getAttribute("value")).toBe("ctor");
+    expect(container.querySelector('input[name="answers[toString]"]')!.getAttribute("value")).toBe("text");
+    expect(container.querySelectorAll(".aronia-form-error")).toHaveLength(2);
+    expect([...container.querySelectorAll(".aronia-form-errors li a")].map((a) => a.textContent)).toEqual([
+      "Proto: Proto problem.",
+      "Constructor: Constructor problem.",
+    ]);
+    // Without answers, inherited names are still empty, not Object.prototype members.
+    const plain = render(<Form value={special} locale="en" page="/contact" />);
+    expect(plain.container.querySelector('input[name="answers[toString]"]')!.getAttribute("value")).toBe("");
+    expect(plain.container.querySelectorAll(".aronia-form-error")).toHaveLength(0);
+  });
 });
 
 describe("sending in place", () => {
@@ -357,7 +443,7 @@ describe("sending in place", () => {
     const sent: Record<string, unknown>[] = [];
     vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
       sent.push(JSON.parse(init.body as string) as Record<string, unknown>);
-      if (sent.length === 1) return Response.json({ status: "problems", problems: { email: "Enter a valid email address.", name: "This field is required." } }, { status: 422 });
+      if (sent.length === 1) return Response.json({ status: "problems", problems: { email: "Enter a valid email address.", name: "This field is required.", topic: "Choose one of the options." } }, { status: 422 });
       return Response.json({ status: "retry", message: "Something went wrong. Your answers are still here. Please try again." }, { status: 503 });
     });
     const { container } = render(<Form value={formEntry} locale="en" page="/contact" />);
@@ -376,7 +462,9 @@ describe("sending in place", () => {
     expect([...summary.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
       "Your name: This field is required.",
       "Email: Enter a valid email address.",
+      "What is it about? Choose one of the options.",
     ]);
+    expect(container.querySelector('[role="radiogroup"]')!.getAttribute("aria-invalid")).toBe("true");
     expect(document.activeElement).toBe(summary);
     expect((container.querySelector('input[name="answers[name]"]') as HTMLInputElement).value).toBe("Ada");
     expect((container.querySelector('input[name="answers[email]"]') as HTMLInputElement).value).toBe("bad");
@@ -390,6 +478,23 @@ describe("sending in place", () => {
     expect(container.querySelector(".aronia-form-notice")!.textContent).toBe("Something went wrong. Your answers are still here. Please try again.");
     expect(container.querySelector(".aronia-form-errors")).toBeNull();
     expect((container.querySelector('input[name="answers[email]"]') as HTMLInputElement).value).toBe("bad");
+  });
+
+  it("follows only a same-site successPage and shows the message for any other", async () => {
+    const assigned: string[] = [];
+    vi.stubGlobal("location", { assign: (url: string) => assigned.push(url) });
+    vi.stubGlobal("fetch", async () => Response.json({ status: "sent", successMessage: "Thanks.", successPage: "https://evil.example.net/thanks" }));
+    const external = render(<Form value={formEntry} locale="en" page="/contact" />);
+    fireEvent.submit(external.container.querySelector("form")!);
+    await waitFor(() => expect(external.container.querySelector(".aronia-form-sent")).not.toBeNull());
+    expect(assigned).toEqual([]);
+    expect(external.container.querySelector(".aronia-form-sent")!.textContent).toBe("Thanks.");
+    external.unmount();
+    vi.stubGlobal("fetch", async () => Response.json({ status: "sent", successMessage: "Thanks.", successPage: "/thanks" }));
+    const local = render(<Form value={formEntry} locale="en" page="/contact" />);
+    fireEvent.submit(local.container.querySelector("form")!);
+    await waitFor(() => expect(assigned).toEqual(["/thanks"]));
+    expect(local.container.querySelector(".aronia-form-sent")).toBeNull();
   });
 
   it("says the form could not be sent after 400, 404 or 413 and asks to try again on a network failure", async () => {
@@ -408,6 +513,33 @@ describe("sending in place", () => {
     fireEvent.submit(offline.container.querySelector("form")!);
     await waitFor(() => expect(offline.container.querySelector(".aronia-form-notice")).not.toBeNull());
     expect(offline.container.querySelector(".aronia-form-notice")!.textContent).toBe("Something went wrong. Your answers are still here. Please try again.");
+  });
+
+  it("sends answer keys that are Object.prototype members", async () => {
+    const sent: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      sent.push(JSON.parse(init.body as string) as Record<string, unknown>);
+      return Response.json({ status: "sent", successMessage: "Thanks.", successPage: null });
+    });
+    const special: FormEntry = {
+      ...formEntry,
+      fields: {
+        ...formEntry.fields!,
+        inputs: [
+          { key: "__proto__", type: "formShortTextInput", fields: { label: "Proto", required: false, name: null, minLength: null, maxLength: null } },
+          { key: "constructor", type: "formShortTextInput", fields: { label: "Constructor", required: false, name: null, minLength: null, maxLength: null } },
+          { key: "toString", type: "formShortTextInput", fields: { label: "ToString", required: false, name: null, minLength: null, maxLength: null } },
+        ],
+      },
+    };
+    const { container } = render(<Form value={special} locale="en" page="/contact" />);
+    const form = container.querySelector("form")!;
+    (form.querySelector('input[name="answers[__proto__]"]') as HTMLInputElement).value = "proto";
+    (form.querySelector('input[name="answers[constructor]"]') as HTMLInputElement).value = "ctor";
+    (form.querySelector('input[name="answers[toString]"]') as HTMLInputElement).value = "string";
+    fireEvent.submit(form);
+    await waitFor(() => expect(container.querySelector(".aronia-form-sent")).not.toBeNull());
+    expect(Object.entries(sent[0]!["answers"] as object).sort()).toEqual([["__proto__", "proto"], ["constructor", "ctor"], ["toString", "string"]]);
   });
 
   it("does nothing when another handler prevented the submit", async () => {
@@ -449,6 +581,9 @@ describe("accessibility", () => {
     expect(await axeViolations()).toEqual([]);
     errors.unmount();
     const sent = render(<main><Form value={formEntry} locale="en" page="/contact" state={{ sent: true }} /></main>);
+    expect(await axeViolations()).toEqual([]);
+    sent.unmount();
+    const notice = render(<main><Form value={formEntry} locale="en" page="/contact" state={{ notice: true, answers: { name: "Ada" } }} /></main>);
     expect(await axeViolations()).toEqual([]);
   });
 

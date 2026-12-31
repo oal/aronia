@@ -60,6 +60,13 @@ export interface FormEndpointOptions {
   timeoutMs?: number;
   /** The address the endpoint answers at. Default `/__aronia/form`. */
   path?: string;
+  /** The response header a drawn-again page's cache tags are in, removed from the answer. Default `Cache-Tag`. */
+  tagHeader?: string;
+  /**
+   * Refuses a post before its body is read, as a site's own rate limit may: returns true for too many. A JSON post
+   * gets `429` `{"status":"retry"}` with no message, since the visitor's language isn't known yet.
+   */
+  beforeRead?: (request: Request) => boolean | Promise<boolean>;
 }
 
 const BASE_HEADERS = {
@@ -115,11 +122,15 @@ function wantsJson(request: Request): boolean {
 }
 
 function problemsAsJson(problems: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(problems).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  // Without a prototype, so a posted input key such as __proto__ stays an ordinary key.
+  const result: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [key, value] of Object.entries(problems).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) result[key] = value;
+  return result;
 }
 
 function answersAsJson(answers: Record<string, string[]>): Record<string, string | string[]> {
-  const result: Record<string, string | string[]> = {};
+  // Without a prototype, so keys such as __proto__, constructor and toString stay ordinary answer keys.
+  const result: Record<string, string | string[]> = Object.create(null) as Record<string, string | string[]>;
   for (const [key, values] of Object.entries(answers)) result[key] = values.length === 1 ? values[0]! : [...values];
   return result;
 }
@@ -266,7 +277,7 @@ function messagesOf(options: FormEndpointOptions, locale: string): FormMessages 
   return messagesFor(locale, options.messages);
 }
 
-/** A plain post's page drawn again with a status; no-store, and never a cache tag. */
+/** A plain post's page drawn again with a status; no-store, the endpoint's protective headers, and never a cache tag. */
 async function drawnAgain(
   request: Request,
   options: FormEndpointOptions,
@@ -274,23 +285,27 @@ async function drawnAgain(
   status: number,
   retryAfter?: string | null,
 ): Promise<Response> {
-  if (!options.renderPage) return emptyAnswer(status);
+  const extra: Record<string, string> = retryAfter ? { "Retry-After": retryAfter } : {};
+  if (!options.renderPage) return emptyAnswer(status, extra);
   let rendered: Response;
   try {
     rendered = await options.renderPage(request, post);
   } catch (error) {
     const name = error instanceof Error ? error.name : typeof error;
     warn(`Aronia: drawing a form's page again failed (${name}).`);
-    return emptyAnswer(status);
+    return emptyAnswer(status, extra);
   }
   if (rendered.status !== 200 && rendered.status !== status) {
     // A page that isn't there any more: the status of the post, with no page to show it in.
     void rendered.body?.cancel().catch(() => {});
-    return emptyAnswer(status);
+    return emptyAnswer(status, extra);
   }
   const headers = new Headers(rendered.headers);
   headers.set("Cache-Control", "no-store");
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   headers.delete("Cache-Tag");
+  headers.delete(options.tagHeader ?? "Cache-Tag");
   headers.delete("X-Aronia-Cache");
   if (retryAfter) headers.set("Retry-After", retryAfter);
   return new Response(rendered.body, { status, headers });
@@ -317,6 +332,10 @@ export function createFormEndpoint(options: FormEndpointOptions): (request: Requ
     try {
       if (!isSameOriginPost(url, (name) => request.headers.get(name))) {
         return json ? jsonAnswer(403, { status: "error" }) : emptyAnswer(403);
+      }
+      if (options.beforeRead && (await options.beforeRead(request))) {
+        // Refused before the body is read: the visitor's language isn't known yet, so the script has the text.
+        return json ? jsonAnswer(429, { status: "retry" }) : emptyAnswer(429);
       }
       body = await readSubmission(request, { forms: true, requireSite: false, requireId: false });
     } catch (error) {
@@ -359,7 +378,8 @@ export function createFormEndpoint(options: FormEndpointOptions): (request: Requ
       case "sent": {
         const message = outcome.successMessage && outcome.successMessage.length > 0 ? outcome.successMessage : messages.sent;
         if (json) {
-          return jsonAnswer(200, { status: "sent", successMessage: message, successPage: outcome.successPage ?? null });
+          // A successPage that isn't a same-site path is not sent on, as on a plain post.
+          return jsonAnswer(200, { status: "sent", successMessage: message, successPage: localPage(outcome.successPage) });
         }
         const page = localPage(outcome.successPage);
         if (page !== null) {
