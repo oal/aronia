@@ -1,4 +1,4 @@
-One plank, two metres long and as wide as you can find. Cut it into a seat, two legs and two braces, and there will be a piece left over as long as your hand.
+One plank, two meters long and as wide as you can find. Cut it into a seat, two legs and two braces, and there will be a piece left over as long as your hand.
 
 :::box{#materials title="What you need"}
 - One plank, 200 × 25 × 4 cm

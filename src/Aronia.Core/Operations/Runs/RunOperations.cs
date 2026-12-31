@@ -215,7 +215,7 @@ internal sealed class CancelRunHandler(OperationCatalog catalog) : IOperationHan
             {
                 return await Runs.ViewAsync(ctx, row, catalog, ct).ConfigureAwait(false);
             }
-            throw Fail.Conflict(ConflictReason.RunFinished, $"The run has {row.State}, so it can't be cancelled.", "Read its result with runs.get.");
+            throw Fail.Conflict(ConflictReason.RunFinished, $"The run has {row.State}, so it can't be canceled.", "Read its result with runs.get.");
         }
         row = row.State == RunStates.Queued
             ? row with { State = RunStates.Cancelled, CancelRequested = true, UpdatedAt = ctx.Now, FinishedAt = ctx.Now }

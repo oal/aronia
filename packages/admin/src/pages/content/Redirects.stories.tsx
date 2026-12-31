@@ -69,7 +69,7 @@ export const AChain: Story = { args: { search: { q: "/when-open" } } };
 
 export const APage: Story = { args: { search: { q: "/contact" } } };
 
-export const AnotherSite: Story = { args: { search: { q: "/catalogue" } } };
+export const AnotherSite: Story = { args: { search: { q: "/catalog" } } };
 
 export const ALoop: Story = { args: { search: { q: "/fair" } } };
 

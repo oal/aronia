@@ -498,7 +498,7 @@ public sealed class SiteReader
     private Exception Stopped(CancellationToken token, Exception? inner = null) =>
         _cancellation.IsCancellationRequested && !_requestAborted.IsCancellationRequested
             ? new PageTimeoutException(_limit, inner ?? new OperationCanceledException(token))
-            : new OperationCanceledException("The read was cancelled.", inner, token);
+            : new OperationCanceledException("The read was canceled.", inner, token);
 
     /// <summary>A read's answer, once its tags are kept.</summary>
     private async Task<QueryResult> Track(Func<ValueTask<QueryResult>> read, CancellationToken cancellationToken = default)

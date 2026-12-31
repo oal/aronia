@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:6c67b674b3ed75d435bcba4a3f7feaa6ad2bb50c39b24b187c5d6613526dcd3b",
+  "hash": "sha256:86893e15fc3f49f6f2eb24ce829510397fd7b0233a0c45c71d4247a17c9c4d18",
   "sites": [
     {
       "id": "docs",
@@ -461,7 +461,7 @@
       },
       "allowedSites": ["docs"],
       "label": "Guide",
-      "description": "A page of the help centre.",
+      "description": "A page of the help center.",
       "writeMode": true,
       "fields": [
         {

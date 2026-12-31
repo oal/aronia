@@ -331,7 +331,7 @@ steps:
           fields:
             label: Help
             items:
-              - { type: menuItem, key: centre, fields: { label: Help centre, link: { kind: external, href: "https://help.example.com/" } } }
+              - { type: menuItem, key: centre, fields: { label: Help center, link: { kind: external, href: "https://help.example.com/" } } }
               - { type: menuItem, key: packing, fields: { label: Packing lists, link: { kind: external, href: "https://help.example.com/packing" } } }
   - set: { $key: footer-menu }
     locale: nb
@@ -404,7 +404,7 @@ steps:
       publishedOn: 2026-10-14
       kind: guide
       author: { $key: ingrid }
-      hero: { $asset: "@files/autumn-fjord.jpg", alt: "Grey mountains and a rust-coloured hillside reflected in a still fjord under a pale sun" }
+      hero: { $asset: "@files/autumn-fjord.jpg", alt: "Gray mountains and a rust-colored hillside reflected in a still fjord under a pale sun" }
       tags:
         - { $key: hiking }
       body:
@@ -466,7 +466,7 @@ steps:
                 marks:
                   - type: link
                     attrs: { kind: external, href: "https://help.example.com/packing" }
-              - { type: text, text: " in our help centre." }
+              - { type: text, text: " in our help center." }
       factBox:
         type: factBox
         key: facts
@@ -683,7 +683,7 @@ steps:
     fields:
       slug: spring-2027-for-dealers
       heading: "For dealers: a first look at spring 2027"
-      summary: The new tent, a lighter shell and repair kits for every jacket. A preview for our dealers before the catalogue.
+      summary: The new tent, a lighter shell and repair kits for every jacket. A preview for our dealers before the catalog.
       publishedOn: 2026-06-05
       kind: story
       author: { $key: sunniva }

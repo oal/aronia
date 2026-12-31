@@ -85,7 +85,7 @@ public static class PlanCheck
     /// <summary>The checks a plan check does not do, in plain words.</summary>
     public static readonly IReadOnlyList<string> NotChecked =
     [
-        "routes and tree placement: whether pages fit the tree and how deep it may be, a parent is a page in the same site that takes this child type, a neighbour is a sibling under the parent, pages take a free address and follow the route rules (applying and publishing check these)",
+        "routes and tree placement: whether pages fit the tree and how deep it may be, a parent is a page in the same site that takes this child type, a neighbor is a sibling under the parent, pages take a free address and follow the route rules (applying and publishing check these)",
         "uniqueness: [Unique] fields and singleton keys against stored entries (publishing checks these)",
         "permissions on entries: the actor's rights to change the entries the plan names, and field permissions (the executor checks these when applying)",
         "plan-wide permissions: whether the actor may apply the plan (content.write) and, when it asks for them, publish it (content.publish), set visibility (content.visibility) or backdate entries (content.backdate)",
@@ -102,7 +102,7 @@ public static class PlanCheck
     /// <summary>The checks a plan check with <c>empty: true</c> does not do, in plain words.</summary>
     public static readonly IReadOnlyList<string> NotCheckedWhenEmpty =
     [
-        "routes and tree placement: whether pages fit the tree and how deep it may be, a parent is a page in the same site that takes this child type, a neighbour is a sibling under the parent, pages take a free address and follow the route rules (applying and publishing check these)",
+        "routes and tree placement: whether pages fit the tree and how deep it may be, a parent is a page in the same site that takes this child type, a neighbor is a sibling under the parent, pages take a free address and follow the route rules (applying and publishing check these)",
         "uniqueness between the plan's own entries: [Unique] fields and singleton keys (publishing checks these)",
         "permissions on entries: the actor's rights to change the entries the plan names, and field permissions (the executor checks these when applying)",
         "plan-wide permissions: whether the actor may apply the plan (content.write) and, when it asks for them, publish it (content.publish), set visibility (content.visibility) or backdate entries (content.backdate)",

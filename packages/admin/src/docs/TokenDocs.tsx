@@ -33,14 +33,14 @@ function Swatch({ color }: { color: string }) {
 
 const tokensIn = (prefix: string): Token[] => set.light.filter((t) => t.group.startsWith(prefix));
 
-/** Every colour token by group, with its light and dark value. */
-export function ColourTokens() {
-  const groups = [...new Set(tokensIn("Colour").map((t) => t.group))];
+/** Every color token by group, with its light and dark value. */
+export function ColorTokens() {
+  const groups = [...new Set(tokensIn("Color").map((t) => t.group))];
   return (
     <>
       {groups.map((group) => (
         <section key={group}>
-          <h3>{group.replace(/^Colour:\s*/, "")}</h3>
+          <h3>{group.replace(/^Color:\s*/, "")}</h3>
           <Table head={["Token", "Light", "", "Dark", ""]}>
             {tokensIn(group).map((t) => {
               const l = resolve(t.value, light);

@@ -61,9 +61,9 @@ describe("the site switcher and what follows it", () => {
     renderAt("/admin/changesets", fake);
     const switcher = await screen.findAllByTestId("site-switcher");
     expect((switcher[0])?.textContent).toContain("All sites");
-    await screen.findByText("April programme");
+    await screen.findByText("April program");
     expect(listCalls(fake.calls).every((c) => url(c).searchParams.get("site") === null)).toBe(true);
-    const row = screen.getByText("April programme").closest("tr")!;
+    const row = screen.getByText("April program").closest("tr")!;
     expect((within(row).getByTestId("changeset-sites"))?.textContent).toContain("Affects Events and Library");
     expect(await axeViolations()).toEqual([]);
   });
@@ -71,7 +71,7 @@ describe("the site switcher and what follows it", () => {
   it("lists what touches the chosen site, and says so", async () => {
     const fake = fakeHost(libraryHost({ twoSites: true }));
     renderAt("/admin/changesets", fake);
-    await screen.findByText("April programme");
+    await screen.findByText("April program");
     fireEvent.click(within((await screen.findAllByTestId("site-switcher"))[0]!).getByRole("button"));
     fireEvent.click(await screen.findByRole("option", { name: "Events" }));
     await waitFor(() => expect(screen.queryByText("Autumn newsletter")).toBeNull());

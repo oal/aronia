@@ -69,7 +69,7 @@ public static class FieldValues
             FieldKind.Geo => Geo(field, pointer, value),
             FieldKind.Json => Json(field, pointer, value),
             FieldKind.List => List(field, pointer, value),
-            _ => throw Invalid(field, pointer, "has a structured kind; normalise it with a ValueNormalizer"),
+            _ => throw Invalid(field, pointer, "has a structured kind; normalize it with a ValueNormalizer"),
         };
     }
 
@@ -538,7 +538,7 @@ public static class FieldValues
                     ? null
                     : "isn't an absolute https or http URL (https://example.com/page)";
             case TextFormats.Color:
-                return text.Length is 4 or 7 && text[0] == '#' && text.Skip(1).All(Uri.IsHexDigit) ? null : "isn't a colour as #rgb or #rrggbb (#1a7f5a)";
+                return text.Length is 4 or 7 && text[0] == '#' && text.Skip(1).All(Uri.IsHexDigit) ? null : "isn't a color as #rgb or #rrggbb (#1a7f5a)";
             default:
                 return null;
         }
