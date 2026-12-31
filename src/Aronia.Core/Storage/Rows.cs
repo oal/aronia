@@ -83,7 +83,10 @@ public sealed record PartRow(
     /// <summary>How many times the worker failed to take the part down at its time.</summary>
     public int PublishUntilAttempts { get; init; }
 
-    /// <summary>The entry revision of the write that created the part: a language added after a write has a larger one.</summary>
+    /// <summary>
+    /// The entry revision of the write that created the part: a language added after a write has a larger one. Existing
+    /// parts from before the column keep 0, since their true creation revision isn't stored.
+    /// </summary>
     public long CreatedRevision { get; init; }
 }
 
@@ -218,9 +221,6 @@ public sealed record VersionRow(
 
     /// <summary>What it stood beside: a checkpoint what its draft did (<see cref="DraftRow.Beside"/>), a published version the others' published ones. Null where it isn't known.</summary>
     public JsonObject? Beside { get; init; }
-
-    /// <summary>The entry revision of the write that made this checkpoint; null for a published version, an explicit save, and where it isn't known.</summary>
-    public long? WriteRevision { get; init; }
 }
 
 /// <summary>An entry in a preview stack's tree: its parent there (null at the top, and for one that isn't in the tree), and whether a layer has a document of it.</summary>

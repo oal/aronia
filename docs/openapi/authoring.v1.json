@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:04cb40a565012501b53ce0f926d7a4c5afcab13ff534f2fc5b9b63a85e913c41"
+    "x-aronia-catalog-hash": "sha256:46d33a8a9ee59d9ee0c2790325b057cf1ef5898ae5bd8d977042d2b347887d1f"
   },
   "servers": [
     {
@@ -46714,6 +46714,13 @@
             },
             "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders."
           },
+          "undoneRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "For an undo of a matched list: the entry revision of the write being undone. Lets the undo tell a language added since from one that was there even when baseRevision is newer. Only used with restoreTexts."
+          },
           "baseRevision": {
             "type": [
               "integer",
@@ -47755,6 +47762,13 @@
               "format": "uuid"
             },
             "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders."
+          },
+          "undoneRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "For an undo of a matched list: the entry revision of the write being undone. Lets the undo tell a language added since from one that was there even when baseRevision is newer. Only used with restoreTexts."
           },
           "baseRevision": {
             "type": [

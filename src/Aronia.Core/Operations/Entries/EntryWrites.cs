@@ -470,14 +470,14 @@ internal static class EntryWrites
             if (checkpointBeforeRemoval)
             {
                 // Whether there is a draft to keep is decided on the part as it stood before any fork into a changeset.
-                if (await Checkpoints.RemovalAsync(ctx, checkpointPart ?? part, parentId, ct, checkpointBefore, revision).ConfigureAwait(false) is { } kept)
+                if (await Checkpoints.RemovalAsync(ctx, checkpointPart ?? part, parentId, ct, checkpointBefore).ConfigureAwait(false) is { } kept)
                 {
                     onCheckpoint?.Invoke(kept);
                 }
             }
             else
             {
-                await Checkpoints.AutosaveAsync(ctx, part, parentId, ct, revision).ConfigureAwait(false);
+                await Checkpoints.AutosaveAsync(ctx, part, parentId, ct).ConfigureAwait(false);
             }
         }
         if (merged is not null)

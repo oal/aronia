@@ -58,7 +58,7 @@ internal static class Checkpoints
     /// publish since), else the draft's base.
     /// </summary>
     public static async ValueTask<VersionRow> WriteAsync(OperationContext ctx, PartState part, string reason, string? note, Guid? parentId, ActorRef actor,
-        DateTimeOffset at, CancellationToken ct, JsonObject? snapshot = null, LoadedEntry? now = null, long? writeRevision = null)
+        DateTimeOffset at, CancellationToken ct, JsonObject? snapshot = null, LoadedEntry? now = null)
     {
         var data = snapshot ?? Snapshot(part);
         var previous = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
@@ -75,7 +75,6 @@ internal static class Checkpoints
             // A draft rewritten since at the same revision (a rebase, a schema change) isn't what the other part stood beside.
             DraftRevision = snapshot is null && part.Draft is { Beside: not null } held ? held.Revision : null,
             Beside = now is not null ? Beside(now, part) : snapshot is not null ? null : (JsonObject?)part.Draft?.Beside?.DeepClone(),
-            WriteRevision = writeRevision,
         };
         await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
         return version;
@@ -107,7 +106,7 @@ internal static class Checkpoints
     /// not the parent the old draft row names: an unplaced page's place is its drafted place (draft_places), which moves
     /// without touching its draft.
     /// </remarks>
-    public static async ValueTask AutosaveAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct, long? writeRevision = null)
+    public static async ValueTask AutosaveAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct)
     {
         var interval = ctx.History.AutosaveInterval;
         if (part.Draft is not { } draft || !part.HasPending)
@@ -119,20 +118,18 @@ internal static class Checkpoints
         {
             return;
         }
-        await KeepAsWrittenAsync(ctx, part, draft, parentId, ct, writeRevision).ConfigureAwait(false);
+        await KeepAsWrittenAsync(ctx, part, draft, parentId, ct).ConfigureAwait(false);
     }
 
     /// <summary>
     /// The checkpoint that holds the draft in the name and at the time of its last write: the newest where it does, else one
     /// made now. A version another person saved of the same words doesn't count.
     /// </summary>
-    private static async ValueTask<VersionRow> KeepAsWrittenAsync(OperationContext ctx, PartState part, DraftRow draft, Guid? parentId, CancellationToken ct,
-        long? writeRevision = null) =>
+    private static async ValueTask<VersionRow> KeepAsWrittenAsync(OperationContext ctx, PartState part, DraftRow draft, Guid? parentId, CancellationToken ct) =>
         await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false) is { } latest
             && latest.CreatedAt >= draft.UpdatedAt && latest.Actor == draft.UpdatedBy && StoredJson.Same(Stored(ctx, part, latest), Snapshot(part))
             ? latest
-            : await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct,
-                writeRevision: writeRevision).ConfigureAwait(false);
+            : await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct).ConfigureAwait(false);
 
     /// <summary>The parts' drafts kept as written (<c>drafts.checkpoint</c>'s <c>asWritten</c>).</summary>
     public static async ValueTask<IReadOnlyList<VersionRow>> KeepAsWrittenAsync(OperationContext ctx, IEnumerable<PartState> parts, Guid? parentId, CancellationToken ct)
@@ -164,8 +161,7 @@ internal static class Checkpoints
     /// interval: the draft as it stood becomes a checkpoint with reason <see cref="CheckpointReasons.Autosave"/>, unless
     /// a checkpoint already holds it. A part with nothing yet (no published version or draft) has nothing to keep.
     /// </summary>
-    public static async ValueTask<VersionRow?> RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct, JsonObject? before = null,
-        long? writeRevision = null)
+    public static async ValueTask<VersionRow?> RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct, JsonObject? before = null)
     {
         if (part.Draft is not { } draft)
         {
@@ -178,7 +174,7 @@ internal static class Checkpoints
             return latest;
         }
         return await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct,
-            before is null ? null : data, writeRevision: writeRevision).ConfigureAwait(false);
+            before is null ? null : data).ConfigureAwait(false);
     }
 
     /// <summary>

@@ -505,7 +505,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id IN (SELECT value FROM json_each($1)) ORDER BY changeset_id, entry_id, locale", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
-    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside, write_revision";
+    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside";
 
     private static VersionRow MapVersion(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetObject(5), r.GetUuid(6), r.GetString(7),
@@ -516,7 +516,6 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Visibility = r.GetText(14),
             DraftRevision = r.IsDBNull(15) ? null : r.GetInt64(15),
             Beside = r.IsDBNull(16) ? null : r.GetObject(16),
-            WriteRevision = r.IsDBNull(17) ? null : r.GetInt64(17),
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
@@ -656,13 +655,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask InsertVersionAsync(VersionRow version, CancellationToken ct) =>
         await WriteAsync(
-            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside, write_revision) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
+            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
             ct, Sql.Uuid(version.Id), Sql.Uuid(version.EntryId), Sql.Text(version.Locale), Sql.Int(version.Number), Sql.Text(version.Kind),
             Sql.Jsonb(version.Data), Sql.Uuid(version.ParentId), Sql.Text(version.SchemaHash), Sql.UuidArray(version.ParentVersionIds),
             Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note),
-            Sql.Text(version.Visibility), Sql.NullableLong(version.DraftRevision), Sql.NullableJsonb(version.Beside),
-            Sql.NullableLong(version.WriteRevision)).ConfigureAwait(false);
+            Sql.Text(version.Visibility), Sql.NullableLong(version.DraftRevision), Sql.NullableJsonb(version.Beside)).ConfigureAwait(false);
 
     public async ValueTask UpsertPublishedDocumentAsync(PublishedDocumentRow document, CancellationToken ct)
     {

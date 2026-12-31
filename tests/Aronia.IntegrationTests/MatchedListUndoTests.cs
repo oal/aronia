@@ -116,6 +116,16 @@ public sealed class MatchedListUndoTests
         return id;
     }
 
+    private static async Task<string> CreateSingleLanguageFormAsync(AroniaTestHost host, params JsonObject[] en)
+    {
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = Fields("Form", en),
+        })).Expect(HttpStatusCode.Created);
+        return (string)created.Json["entry"]!["id"]!;
+    }
+
     private static async Task<string> CreateFormFromPartsAsync(AroniaTestHost host, JsonObject[] en, JsonObject[] nb, string? site = null)
     {
         var created = (await host.Authoring.PostJson("entries", new JsonObject
@@ -1003,4 +1013,124 @@ public sealed class MatchedListUndoTests
         Assert.Null(b["fields"]!["detail"]);
         Assert.Equal("A nb", Label(nb, "a"));
     }
+    [Fact]
+    public async Task Undo_of_replacing_the_whole_list_brings_back_the_removed_item_and_drops_the_added_one()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormFromPartsAsync(host,
+            [Input("a", "A en"), Input("b", "B en")],
+            [Input("a", "A nb"), Input("b", "B nb")]);
+        var replaced = (await PatchAsync(host, id, "en", new JsonObject
+        {
+            ["inputs"] = new JsonArray(Input("a", "A en"), Input("c", "C en")),
+        })).Expect(HttpStatusCode.OK).Json;
+        var nbAfter = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a", "c"], Keys(nbAfter));
+        Assert.Equal("A nb", Label(nbAfter, "a"));
+        Assert.Null(Label(nbAfter, "c"));
+
+        await ApplyUndoAsync(host, id, replaced);
+        var en = await EntryAsync(host, id, "en");
+        Assert.Equal(["a", "b"], Keys(en));
+        Assert.Equal("B en", Label(en, "b"));
+        var nb = await EntryAsync(host, id, "nb");
+        Assert.Equal(["a", "b"], Keys(nb));
+        Assert.Equal("A nb", Label(nb, "a"));
+        Assert.Equal("B nb", Label(nb, "b"));
+    }
+
+    [Fact]
+    public async Task Undo_of_inserting_an_item_with_a_named_version_removes_it_from_every_language()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormFromPartsAsync(host,
+            [Input("a", "A en", detail: Detail("Detail en"))],
+            [Input("a", "A nb", detail: Detail("Detail nb"))]);
+        // Inserting loses no text by itself; clearing the detail in the same write makes the undo name nb's version.
+        var inserted = (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].detail"] = null }, new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "nb")));
+        Assert.True(Guid.TryParse((string?)inserted["undo"]!["input"]!["restoreTexts"]!["nb"], out _));
+
+        await ApplyUndoAsync(host, id, inserted);
+        foreach (var (locale, detail) in new[] { ("en", "Detail en"), ("nb", "Detail nb") })
+        {
+            var entry = await EntryAsync(host, id, locale);
+            Assert.Equal(["a"], Keys(entry));
+            Assert.Equal(locale == "en" ? "A en" : "A nb", Label(entry, "a"));
+            Assert.Equal(detail, (string?)Item(entry, "a")["fields"]!["detail"]!["text"]);
+        }
+    }
+
+    [Fact]
+    public async Task Undo_of_inserting_a_nested_item_with_a_named_version_removes_it_from_every_language()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateFormFromPartsAsync(host,
+            [Input("a", "A en", detail: Detail("Detail en"), options: new JsonArray(Option("o1", "one", "One en")))],
+            [Input("a", "A nb", detail: Detail("Detail nb"), options: new JsonArray(Option("o1", "one", "One nb")))]);
+        var inserted = (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].detail"] = null }, new JsonArray(
+            new JsonObject
+            {
+                ["op"] = "insert",
+                ["path"] = "inputs[k:a].options",
+                ["value"] = Option("o2", "two", "Two en"),
+            }))).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["o1", "o2"], Item(await EntryAsync(host, id, "nb"), "a")["fields"]!["options"]!.AsArray().Select(o => (string?)o!["key"]));
+        Assert.True(Guid.TryParse((string?)inserted["undo"]!["input"]!["restoreTexts"]!["nb"], out _));
+
+        await ApplyUndoAsync(host, id, inserted);
+        foreach (var (locale, text, detail) in new[] { ("en", "One en", "Detail en"), ("nb", "One nb", "Detail nb") })
+        {
+            var item = Item(await EntryAsync(host, id, locale), "a");
+            var options = item["fields"]!["options"]!.AsArray();
+            Assert.Equal(["o1"], options.Select(o => (string?)o!["key"]));
+            Assert.Equal(text, (string?)options[0]!["fields"]!["text"]);
+            Assert.Equal(detail, (string?)item["fields"]!["detail"]!["text"]);
+        }
+    }
+
+    [Fact]
+    public async Task Undo_in_a_changeset_gives_the_items_to_a_single_language_entry_when_baseRevision_is_newer()
+    {
+        EditedModel.Use(m => ((JsonObject)m["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!)["locales"] = new JsonArray("en", "nb", "de"));
+        await using var host = await EditedModel.StartAsync();
+        var id = await CreateSingleLanguageFormAsync(host, Input("a", "A en"), Input("b", "B en"));
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Single language added since" }))
+            .Expect(HttpStatusCode.Created).Json["id"]!;
+        var removed = (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset, ["ops"] = new JsonArray(
+                new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }),
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en", changeset)));
+        // A language added after the removal, published without 'b'.
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "de", ["from"] = "en", ["target"] = "shared",
+        })).Expect(HttpStatusCode.Created);
+        (await PatchAsync(host, id, "de", new JsonObject(), new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{id}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "de")));
+        // Another write in the changeset moves the form's revision past the removal and past 'de' being added.
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "en", ["changeset"] = changeset, ["set"] = new JsonObject { ["title"] = "Form edited" },
+        })).Expect(HttpStatusCode.OK);
+
+        var undo = removed["undo"]!["input"]!.DeepClone().AsObject();
+        undo.Remove("entry");
+        Assert.True(undo["undoneRevision"] is not null);
+        Assert.True(undo["restoreTexts"] is not null);
+        var newer = (long)(await EntryAsync(host, id, "en", changeset))["sys"]!["revision"]!;
+        Assert.True(newer > (long)undo["baseRevision"]!);
+        undo["baseRevision"] = newer;
+        (await host.Authoring.PatchJson($"entries/{id}", undo)).Expect(HttpStatusCode.OK);
+        var de = await EntryAsync(host, id, "de", changeset);
+        Assert.Equal(["a", "b"], Keys(de));
+        Assert.Null(Label(de, "b"));
+    }
+
 }
