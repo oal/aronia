@@ -4,6 +4,10 @@
 @if (Entry.CustomForm)
 {
     <FormView Value="Entry.Form" Context="form">
+        @{
+            var nameAttributes = form.FieldAttributes("name");
+            var emailAttributes = form.FieldAttributes("email");
+        }
         @if (form.Sent)
         {
             <p class="aronia-form-sent" data-custom-sent role="status">@form.SentMessage</p>
@@ -15,10 +19,10 @@
                 {
                     <input type="hidden" name="@name" value="@value" />
                 }
-                <div hidden aria-hidden="true"><input type="text" name="hidden" tabindex="-1" autocomplete="off" aria-hidden="true" /></div>
+                @form.Honeypot
                 @if (form.Notice)
                 {
-                    <p class="aronia-form-notice" role="alert">@form.NoticeMessage</p>
+                    <p class="aronia-form-notice" role="alert">@form.TryAgainText</p>
                 }
                 @if (form.Problems.Count > 0)
                 {
@@ -32,11 +36,15 @@
                         </ul>
                     </div>
                 }
-                <label for="@form.IdOf("name")">Your name</label>
-                <input id="@form.IdOf("name")" name="@form.NameOf("name")" value="@(form.AnswerOf("name").Text ?? "")" />
-                <label for="@form.IdOf("email")">Email</label>
-                <input id="@form.IdOf("email")" name="@form.NameOf("email")" value="@(form.AnswerOf("email").Text ?? "")" />
-                <span data-custom-email-error>@form.ProblemOf("email")</span>
+                <div @attributes="nameAttributes">
+                    <label for="@form.IdOf("name")">Your name</label>
+                    <input id="@form.IdOf("name")" name="@form.NameOf("name")" value="@(form.AnswerOf("name").Text ?? "")" />
+                </div>
+                <div @attributes="emailAttributes">
+                    <label for="@form.IdOf("email")">Email</label>
+                    <input id="@form.IdOf("email")" name="@form.NameOf("email")" value="@(form.AnswerOf("email").Text ?? "")" />
+                    <span data-custom-email-error></span>
+                </div>
                 <input type="radio" id="@form.IdOf("topic")" name="@form.NameOf("topic")" value="general" checked="@(form.AnswerOf("topic").Text == "general")" />
                 <input type="checkbox" id="@form.IdOf("topics")" name="@form.NameOf("topics")" value="tips" checked="@form.AnswerOf("topics").Values.Contains("tips")" />
                 <input type="checkbox" id="@form.IdOf("agree")" name="@form.NameOf("agree")" value="true" checked="@(form.AnswerOf("agree").IsChecked == true)" />
@@ -44,6 +52,35 @@
                 <script type="module" src="@form.ScriptUrl"></script>
             </form>
         }
+    </FormView>
+}
+else if (Entry.WrapperForm)
+{
+    <FormView Value="Entry.Form" Context="form">
+        <form @attributes="form.FormAttributes" data-wrapper-form>
+            @foreach (var (name, value) in form.HiddenFields)
+            {
+                <input type="hidden" name="@name" value="@value" />
+            }
+            @form.Honeypot
+            @if (form.Problems.Count > 0)
+            {
+                <div class="aronia-form-errors" id="@form.SummaryId" role="alert" tabindex="-1">
+                    <p>@form.ErrorSummaryText</p>
+                    <ul>
+                        @foreach (var problem in form.Problems)
+                        {
+                            <li><a href="#@problem.InputId">@problem.Label: @problem.Message</a></li>
+                        }
+                    </ul>
+                </div>
+            }
+            <div class="wrapper-inputs">
+                <ComponentList Items="form.Inputs" />
+            </div>
+            <button type="submit" data-wrapper-button>Send it</button>
+            <script type="module" src="@form.ScriptUrl"></script>
+        </form>
     </FormView>
 }
 else

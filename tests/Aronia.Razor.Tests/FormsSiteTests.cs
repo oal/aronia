@@ -183,6 +183,8 @@ public sealed class FormsSiteTests
 
         public int Status { get; set; } = 200;
 
+        public int Requests;
+
         public static async Task<FakeCms> StartAsync()
         {
             var builder = WebApplication.CreateSlimBuilder(["--hostBuilder:reloadConfigOnChange=false"]);
@@ -192,7 +194,8 @@ public sealed class FormsSiteTests
             FakeCms? self = null;
             app.Run(async context =>
             {
-                context.Response.StatusCode = self!.Status;
+                Interlocked.Increment(ref self!.Requests);
+                context.Response.StatusCode = self.Status;
                 if (self.Status == 200)
                 {
                     context.Response.ContentType = "application/json";
@@ -253,8 +256,10 @@ public sealed class FormsSiteTests
         Assert.Matches("aria-describedby=\"[^\"]+-help\"", fieldsets[0]);
         Assert.DoesNotContain("aria-required", fieldsets[1], StringComparison.Ordinal);
         Assert.Matches("aria-describedby=\"[^\"]+-help\"", fieldsets[1]);
-        Assert.Matches("<legend>More topics\\s*<span class=\"aronia-form-required\">Required</span></legend>", page.Text);
-        Assert.DoesNotContain("aria-invalid=\"false\"", page.Text, StringComparison.Ordinal);
+        Assert.Contains("<legend>More topics <span class=\"aronia-form-required\">Required</span></legend>", page.Text, StringComparison.Ordinal);
+        Assert.Matches("<label for=\"[^\"]+\">Your name <span class=\"aronia-form-required\" aria-hidden=\"true\">Required</span></label>", page.Text);
+        // A required checkbox says aria-invalid="false" while it has no error.
+        Assert.Contains("aria-invalid=\"false\"", Regex.Match(page.Text, "<input type=\"checkbox\" id=\"[^\"]+\" name=\"answers\\[agree\\]\"[^>]*>").Value, StringComparison.Ordinal);
         Assert.Contains("autocomplete=\"name\"", page.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("autocomplete", Regex.Match(page.Text, "<textarea[^>]*>").Value, StringComparison.Ordinal);
         Assert.DoesNotContain("autocomplete", Regex.Match(page.Text, "<input[^>]*name=\"answers\\[code\\]\"[^>]*>").Value, StringComparison.Ordinal);
@@ -804,6 +809,9 @@ public sealed class FormsSiteTests
         Assert.Contains("data-aronia-cannot-send=", page.Text, StringComparison.Ordinal);
         Assert.Contains("src=\"/__aronia/forms.js?v=", page.Text, StringComparison.Ordinal);
         Assert.Contains($"name=\"form\" value=\"{FormId}\"", page.Text, StringComparison.Ordinal);
+        Assert.Contains("data-aronia-input=\"email\"", page.Text, StringComparison.Ordinal);
+        Assert.Contains("data-aronia-error-id=", page.Text, StringComparison.Ordinal);
+        Assert.Contains("class=\"aronia-form-protection\"", page.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("class=\"aronia-form-field", page.Text, StringComparison.Ordinal);
 
         // Without JavaScript: a 422 draws the site's markup with its problems and kept answers.
@@ -848,10 +856,88 @@ public sealed class FormsSiteTests
             Assert.Contains("value=\"Ada\"", reply.Text, StringComparison.Ordinal);
             Assert.Contains("Enter a valid email address.", reply.Text, StringComparison.Ordinal);
             Assert.Contains($"name=\"page\" value=\"{page}\"", reply.Text, StringComparison.Ordinal);
+            Assert.Contains("<title>Contact us</title>", reply.Text, StringComparison.Ordinal);
+            Assert.Contains("<h1>Contact us</h1>", reply.Text, StringComparison.Ordinal);
             Assert.DoesNotContain("Counter page", reply.Text, StringComparison.Ordinal);
         }
         // A post never runs a page endpoint.
         Assert.Equal(0, counter.Hits);
+    }
+
+    [Fact]
+    public async Task A_site_only_host_limits_every_post_before_the_body()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests).");
+        await using var cms = await FakeCms.StartAsync();
+        var logs = new Logged();
+        await using var content = await StartAsync(logs: logs, extra: new Dictionary<string, string?>
+        {
+            ["Aronia:RateLimits:Enabled"] = "true",
+            ["Aronia:RateLimits:Query:PerNetwork"] = "1",
+            ["Aronia:RateLimits:Query:PerPrefix"] = "100",
+            ["Aronia:RateLimits:Forms:PerNetwork"] = "100",
+            ["Aronia:RateLimits:Forms:PerActor"] = "100",
+        });
+        await using var site = await content.StartReplicaAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Roles"] = "site",
+            ["Aronia:Forms:Forward:Url"] = cms.Address.GetLeftPart(UriPartial.Authority),
+            ["Aronia:Forms:Forward:Token"] = "test-token",
+        });
+        site.RemoteAddress = System.Net.IPAddress.Parse("203.0.113.80");
+        var first = await PostFormAsync(site, PlainFields());
+        Assert.Equal(HttpStatusCode.SeeOther, first.Status);
+        Assert.Equal(1, cms.Requests);
+        // A JSON post is counted too, before its body is read (even one over 256 KiB).
+        var large = Body();
+        large["answers"] = new JsonObject { ["name"] = new string('a', FormSubmissions.MaxBodyBytes), ["email"] = "ada@example.com", ["agree"] = "true" };
+        var refused = await PostJsonAsync(site, large);
+        Assert.Equal((HttpStatusCode.TooManyRequests, "no-store"), (refused.Status, refused.Header("Cache-Control")));
+        Assert.Equal("""{"status":"retry"}""", refused.Text);
+        Assert.Equal(1, cms.Requests);
+    }
+
+    [Fact]
+    public async Task A_form_in_the_layout_is_drawn_once_in_the_answer()
+    {
+        await using var host = await StartAsync();
+        foreach (var place in new[] { "layout-header", "layout-footer" })
+        {
+            var page = "/en/" + place;
+            var drawn = await host.GetAsync(page);
+            Assert.Equal(HttpStatusCode.NotFound, drawn.Status);
+            Assert.Single(Regex.Matches(drawn.Text, "data-aronia-form").Cast<System.Text.RegularExpressions.Match>());
+            var reply = await PostFormAsync(host, PlainFields("not an email", page: page));
+            Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
+            Assert.Single(Regex.Matches(reply.Text, "data-aronia-form").Cast<System.Text.RegularExpressions.Match>());
+            var ids = Regex.Matches(reply.Text, "(?:^|\\s)id=\"(aronia-form-[^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+            Assert.NotEmpty(ids);
+            Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+            Assert.Contains("Enter a valid email address.", reply.Text, StringComparison.Ordinal);
+            Assert.Contains("value=\"Ada\"", reply.Text, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_site_can_replace_only_the_wrapper_and_the_button_and_still_use_input_views()
+    {
+        await using var host = await StartAsync();
+        await host.SeedAsync($$"""
+            { "create": "formPage", "key": "wrapper-contact", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
+                "slug": "wrapper", "heading": "Wrapper contact", "form": { "$key": "{{FormKey}}" }, "wrapperForm": true } }
+            """);
+        var page = await host.GetAsync("/en/wrapper");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("data-wrapper-form", page.Text, StringComparison.Ordinal);
+        Assert.Contains("data-wrapper-button", page.Text, StringComparison.Ordinal);
+        // The package's input views rendered inside the site's wrapper, reading the cascading FormContext.
+        Assert.Contains(">Your name <span class=\"aronia-form-required\" aria-hidden=\"true\">Required</span></label>", page.Text, StringComparison.Ordinal);
+        Assert.Contains("type=\"email\"", page.Text, StringComparison.Ordinal);
+        var reply = await PostFormAsync(host, PlainFields("not an email", page: "/en/wrapper"));
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
+        Assert.Contains("data-wrapper-form", reply.Text, StringComparison.Ordinal);
+        Assert.Contains("value=\"not an email\"", reply.Text, StringComparison.Ordinal);
+        Assert.Contains("Enter a valid email address.", reply.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -950,6 +1036,22 @@ public sealed class FormsSiteTests
         var refused = await PostJsonAsync(host, large);
         Assert.Equal((HttpStatusCode.TooManyRequests, "no-store"), (refused.Status, refused.Header("Cache-Control")));
         Assert.Equal("""{"status":"retry"}""", refused.Text);
+    }
+
+    [Fact]
+    public async Task An_ordinary_page_failure_still_logs_its_exception_message()
+    {
+        var logs = new Logged();
+        var seeded = await SiteHost.StartAsync(more: cms => cms.Services.AddSingleton<ILoggerProvider>(logs)).SeededAsync();
+        await using var host = await seeded.RestartAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Environment"] = "test",
+            ["Aronia:Authoring:DevelopmentToken"] = null,
+        });
+        var failed = await host.GetAsync("/en?fail");
+        Assert.Equal(HttpStatusCode.InternalServerError, failed.Status);
+        Assert.Contains(logs.Lines, line => line.Contains("InvalidOperationException", StringComparison.Ordinal)
+            && line.Contains("The template failed.", StringComparison.Ordinal));
     }
 
     [Fact]

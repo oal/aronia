@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Rendering;
+using Microsoft.AspNetCore.Components.Web;
 using Aronia.Forms;
 using Aronia.Razor;
 
@@ -20,17 +21,35 @@ internal sealed class FormOnlyView : SiteComponent
     [Parameter]
     public string Instance { get; set; } = "0";
 
-    protected override void OnParametersSet()
+    private string? _title;
+
+    protected override async Task OnParametersSetAsync()
     {
-        base.OnParametersSet();
+        if (Session.WasDrawn(FormId, Instance))
+        {
+            return;
+        }
         Session.NextInstance = Instance;
+        var read = await Request.Site.EntryAsync<FormEntry>(FormId, cancellationToken: Request.CancellationToken).ConfigureAwait(false);
+        _title = read is not null && string.Equals(read.Locale, Request.Locale, StringComparison.Ordinal) ? read.Entry.Title : null;
     }
 
     protected override void BuildRenderTree(RenderTreeBuilder builder)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        builder.OpenComponent<FormView>(0);
-        builder.AddComponentParameter(1, nameof(FormView.Value), new Ref<FormEntry>(FormId));
+        // A layout may draw the same form (header before the body, footer after it): keep exactly one copy and one set of ids.
+        if (_title is null)
+        {
+            return;
+        }
+        builder.OpenComponent<PageTitle>(0);
+        builder.AddComponentParameter(1, nameof(PageTitle.ChildContent), (RenderFragment)(content => content.AddContent(0, _title)));
+        builder.CloseComponent();
+        builder.OpenElement(2, "h1");
+        builder.AddContent(3, _title);
+        builder.CloseElement();
+        builder.OpenComponent<FormView>(4);
+        builder.AddComponentParameter(5, nameof(FormView.Value), new Ref<FormEntry>(FormId));
         builder.CloseComponent();
     }
 }

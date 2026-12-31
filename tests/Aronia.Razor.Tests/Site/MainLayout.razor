@@ -1,6 +1,21 @@
 @inherits LayoutComponentBase
+@using Aronia.Forms
 @inject SiteRequest Request
+@{
+    var place = Request.RenderPath ?? Request.HttpContext.Request.Path.Value ?? "";
+    var headerForm = place.Contains("layout-header", StringComparison.Ordinal);
+    var footerForm = place.Contains("layout-footer", StringComparison.Ordinal);
+    var layoutForm = new Ref<FormEntry>(SiteHost.Id("contact-form"));
+}
+@if (headerForm)
+{
+    <header id="layout-header-form"><FormView Value="layoutForm" /></header>
+}
 <main>@Body</main>
+@if (footerForm)
+{
+    <footer id="layout-footer-form"><FormView Value="layoutForm" /></footer>
+}
 
 @code {
     protected override async Task OnParametersSetAsync()

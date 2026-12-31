@@ -127,6 +127,17 @@ public sealed class FormsFixtureTests
     }
 
     [Fact]
+    public void Form_problem_is_a_class_with_an_internal_constructor()
+    {
+        Assert.False(typeof(FormProblem).IsValueType);
+        var types = new[] { typeof(string), typeof(string), typeof(string), typeof(string), typeof(string) };
+        Assert.NotNull(typeof(FormProblem).GetConstructor(BindingFlags.Instance | BindingFlags.NonPublic, null, types, null));
+        Assert.Null(typeof(FormProblem).GetConstructor(types));
+        Assert.All(typeof(FormProblem).GetProperties(BindingFlags.Public | BindingFlags.Instance),
+            property => Assert.True(property.CanRead && !property.CanWrite));
+    }
+
+    [Fact]
     public void Package_types_that_need_not_be_public_are_internal()
     {
         Assert.False(typeof(ISiteRoute).IsPublic);

@@ -4,6 +4,7 @@ namespace Aronia.Forms.Razor;
 internal sealed class FormRenderSession
 {
     private int _next;
+    private readonly HashSet<(Guid FormId, string Instance)> _drawn = [];
 
     /// <summary>A number the next call to <see cref="Next"/> takes, for a form drawn alone after a post.</summary>
     public string? NextInstance { get; set; }
@@ -18,4 +19,10 @@ internal sealed class FormRenderSession
         }
         return (_next++).ToString(System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    /// <summary>Whether this form and instance were drawn already in this request. False when drawn now.</summary>
+    public bool Reserve(Guid formId, string instance) => _drawn.Add((formId, instance));
+
+    /// <summary>Whether this form and instance were drawn already in this request.</summary>
+    public bool WasDrawn(Guid formId, string instance) => _drawn.Contains((formId, instance));
 }

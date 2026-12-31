@@ -51,6 +51,8 @@ public sealed partial record FormPage : IPage<FormPage>
     public bool TwoForms { get; init; }
 
     public bool CustomForm { get; init; }
+
+    public bool WrapperForm { get; init; }
 }
 
 /// <summary>Two locales with a prefix: "/en" and "/nb".</summary>

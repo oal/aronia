@@ -21,18 +21,23 @@ namespace Aronia.Forms.Razor;
 ///         {
 ///             &lt;input type="hidden" name="@name" value="@value" /&gt;
 ///         }
-///         &lt;label for="@form.IdOf("email")"&gt;Email&lt;/label&gt;
-///         &lt;input id="@form.IdOf("email")" name="@form.NameOf("email")" value="@(form.AnswerOf("email").Text)" /&gt;
+///         @form.Honeypot
 ///         @if (form.Problems.Count &gt; 0)
 ///         {
 ///             &lt;p role="alert"&gt;@form.ErrorSummaryText&lt;/p&gt;
 ///             &lt;ul&gt;@foreach (var problem in form.Problems) { &lt;li&gt;@problem.Message&lt;/li&gt; }&lt;/ul&gt;
 ///         }
+///         &lt;div @attributes="form.FieldAttributes("email")"&gt;
+///             &lt;label for="@form.IdOf("email")"&gt;Email&lt;/label&gt;
+///             &lt;input id="@form.IdOf("email")" name="@form.NameOf("email")" value="@(form.AnswerOf("email").Text)" /&gt;
+///         &lt;/div&gt;
 ///         &lt;button type="submit"&gt;@form.SubmitText&lt;/button&gt;
 ///         &lt;script type="module" src="@form.ScriptUrl"&gt;&lt;/script&gt;
 ///     &lt;/form&gt;
 /// &lt;/FormView&gt;
 /// </code>
+/// A site that keeps the package's input views can render `&lt;ComponentList Items="form.Inputs" /&gt;` instead of writing
+/// each control: `ChildContent` is drawn inside the same cascading `FormContext` as the built-in markup.
 /// </summary>
 public sealed class FormView : SiteComponent
 {
@@ -69,6 +74,7 @@ public sealed class FormView : SiteComponent
     private string? _instance;
     private bool _sent;
     private string? _sentMessage;
+    private bool _reserved;
 
     /// <summary>The form's entry id.</summary>
     public Guid FormId => _formId;
@@ -110,6 +116,16 @@ public sealed class FormView : SiteComponent
         {
             return;
         }
+        if (!_reserved)
+        {
+            // One copy of a form per form and instance, wherever a layout puts it (a header or a footer).
+            if (!Session.Reserve(_formId, _instance))
+            {
+                _form = null;
+                return;
+            }
+            _reserved = true;
+        }
         var messages = Messages.For(Request.Locale);
         _sent = false;
         _sentMessage = null;
@@ -150,12 +166,16 @@ public sealed class FormView : SiteComponent
             builder.OpenElement(2, "p");
             builder.AddAttribute(3, "class", "aronia-form-preview");
             builder.AddAttribute(4, "role", "note");
-            builder.AddContent(5, context.PreviewMessage);
+            builder.AddContent(5, context.PreviewText);
             builder.CloseElement();
         }
         if (ChildContent is not null)
         {
-            builder.AddContent(6, ChildContent(context));
+            builder.OpenComponent<CascadingValue<FormContext>>(6);
+            builder.AddComponentParameter(7, nameof(CascadingValue<FormContext>.Value), context);
+            builder.AddComponentParameter(8, nameof(CascadingValue<FormContext>.IsFixed), true);
+            builder.AddComponentParameter(9, nameof(CascadingValue<FormContext>.ChildContent), (RenderFragment)(content => content.AddContent(0, ChildContent(context))));
+            builder.CloseComponent();
             builder.CloseElement();
             return;
         }
@@ -186,19 +206,7 @@ public sealed class FormView : SiteComponent
             builder.CloseElement();
         }
 
-        // Out of the way of screen readers, keyboards and password managers.
-        builder.OpenElement(19, "div");
-        builder.AddAttribute(20, "class", "aronia-form-protection");
-        builder.AddAttribute(21, "hidden", true);
-        builder.AddAttribute(22, "aria-hidden", "true");
-        builder.OpenElement(23, "input");
-        builder.AddAttribute(24, "type", "text");
-        builder.AddAttribute(25, "name", "hidden");
-        builder.AddAttribute(26, "tabindex", "-1");
-        builder.AddAttribute(27, "autocomplete", "off");
-        builder.AddAttribute(28, "aria-hidden", "true");
-        builder.CloseElement();
-        builder.CloseElement();
+        builder.AddContent(19, context.Honeypot);
 
         if (context.Notice)
         {
@@ -207,7 +215,7 @@ public sealed class FormView : SiteComponent
             builder.AddAttribute(31, "role", "alert");
             builder.AddAttribute(32, "tabindex", "-1");
             builder.AddAttribute(33, "autofocus", true);
-            builder.AddContent(34, context.NoticeMessage);
+            builder.AddContent(34, context.TryAgainText);
             builder.CloseElement();
         }
         if (context.Problems.Count > 0)
@@ -231,9 +239,10 @@ public sealed class FormView : SiteComponent
                 content.OpenRegion(0);
                 content.OpenElement(1, "div");
                 content.AddAttribute(2, "class", input is RichTextInput ? "aronia-form-field aronia-form-text" : "aronia-form-field");
-                content.AddAttribute(3, "data-aronia-input", key);
-                content.AddAttribute(4, "data-aronia-label", input.Label);
-                content.AddAttribute(5, "data-aronia-error-id", context.ErrorIdOf(key));
+                foreach (var (name, value) in context.FieldAttributes(key))
+                {
+                    content.AddAttribute(3, name, value);
+                }
                 ViewOf.Render(content, Map, input, component.Key, null);
                 if (input is not RichTextInput && context.ProblemOf(key) is { } problem)
                 {

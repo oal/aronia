@@ -1,9 +1,33 @@
 @inherits FormInputView<CheckboxInput>
 <div class="aronia-form-choice">
-    <input type="checkbox" id="@InputId" name="@InputName" value="true" checked="@Checked" required="@Value.Required" @attributes="Aria" />
-    <label for="@InputId">@Value.Label @if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</label>
+    <input type="checkbox" id="@InputId" name="@InputName" value="true" checked="@Checked" required="@Value.Required" @attributes="CheckboxAria" />
+    <label for="@InputId">@(Value.Required ? Value.Label + " " : Value.Label)@if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</label>
 </div>
 @if (HelpId is not null)
 {
     <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>
+}
+
+@code {
+    /// <summary>A required checkbox says aria-invalid="false" while it has no error, since Chromium otherwise exposes it as invalid.</summary>
+    private IReadOnlyDictionary<string, object> CheckboxAria
+    {
+        get
+        {
+            var attributes = new Dictionary<string, object>(StringComparer.Ordinal);
+            if (Error is not null)
+            {
+                attributes["aria-invalid"] = "true";
+            }
+            else if (Value.Required)
+            {
+                attributes["aria-invalid"] = "false";
+            }
+            if (DescribedBy is not null)
+            {
+                attributes["aria-describedby"] = DescribedBy;
+            }
+            return attributes;
+        }
+    }
 }

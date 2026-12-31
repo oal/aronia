@@ -376,7 +376,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     /// What is there is resolved in the request's site and preview, in the path's locale.
     /// </summary>
     public async Task RenderPageAsync(HttpContext context, string path, int status, string? locale = null,
-        Type? fallback = null, IReadOnlyDictionary<string, object?>? fallbackParameters = null)
+        Type? fallback = null, IReadOnlyDictionary<string, object?>? fallbackParameters = null, Action? onFallback = null)
     {
         ArgumentNullException.ThrowIfNull(path);
         var request = context.RequestServices.GetRequiredService<SiteRequest>();
@@ -396,6 +396,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                     await NotFoundAsync(context, request, gone: false).ConfigureAwait(false);
                     return;
                 }
+                onFallback?.Invoke();
                 await RenderFallbackAsync(context, request, fallback, fallbackParameters, status).ConfigureAwait(false);
                 return;
             }
@@ -414,6 +415,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 await RenderAsync(context, request, status).ConfigureAwait(false);
                 return;
             }
+            onFallback?.Invoke();
             await RenderFallbackAsync(context, request, fallback, fallbackParameters, status).ConfigureAwait(false);
         }
         catch (Exception exception) when (Handles(context, exception))
@@ -1003,8 +1005,16 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         if (exception is not QuietException)
         {
-            // Never the exception's message: it may hold a value a visitor typed. The type and the stack trace are enough.
-            Failed(context.Request.Path, context.TraceIdentifier, SafeFailure(exception));
+            // A form post's page may hold a visitor's answer in an exception's message: there only the type and the
+            // stack trace are logged. Other page failures log the exception as before.
+            if (sensitive)
+            {
+                FailedSafely(context.Request.Path, context.TraceIdentifier, SafeFailure(exception));
+            }
+            else
+            {
+                Failed(exception, context.Request.Path, context.TraceIdentifier);
+            }
         }
         var status = StatusOf(context, exception);
         if (map.Current.Error is { } template && request.Opened)
@@ -1020,7 +1030,14 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
             }
             catch (Exception second) when (Handles(context, second))
             {
-                ErrorPageFailed(SafeFailure(second));
+                if (sensitive)
+                {
+                    ErrorPageFailedSafely(SafeFailure(second));
+                }
+                else
+                {
+                    ErrorPageFailed(second);
+                }
             }
         }
         Clear(context);
@@ -1042,7 +1059,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         }
         catch (Exception exception) when (!Development && Handles(context, exception))
         {
-            Failed(context.Request.Path, context.TraceIdentifier, SafeFailure(exception));
+            Failed(exception, context.Request.Path, context.TraceIdentifier);
             Clear(context);
             context.Response.StatusCode = StatusOf(context, exception);
             context.Response.Headers.CacheControl = "no-store";
@@ -1132,11 +1149,17 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         return text.ToString();
     }
 
+    [LoggerMessage(LogLevel.Error, "The page at {Path} failed to render ({TraceId}).")]
+    private partial void Failed(Exception exception, PathString path, string traceId);
+
+    [LoggerMessage(LogLevel.Error, "The site's error page failed to render too; the visitor got a plain one.")]
+    private partial void ErrorPageFailed(Exception exception);
+
     [LoggerMessage(LogLevel.Error, "The page at {Path} failed to render ({TraceId}): {Failure}")]
-    private partial void Failed(PathString path, string traceId, string failure);
+    private partial void FailedSafely(PathString path, string traceId, string failure);
 
     [LoggerMessage(LogLevel.Error, "The site's error page failed to render too ({Failure}); the visitor got a plain one.")]
-    private partial void ErrorPageFailed(string failure);
+    private partial void ErrorPageFailedSafely(string failure);
 }
 
 /// <summary>

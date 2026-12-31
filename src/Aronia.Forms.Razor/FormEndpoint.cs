@@ -75,7 +75,25 @@ internal static partial class FormEndpoint
         var pages = services.GetRequiredService<SitePages>();
         var siteOnly = services.GetRequiredService<AroniaHostSettings>().Value.SiteOnly;
         var limited = false;
-        if (!siteOnly)
+        if (siteOnly)
+        {
+            // A site-only host has its own limit on every form post, plain or JSON, before the body is read.
+            var pageDecision = services.GetRequiredService<FormSiteLimiter>().AcquirePage(context);
+            RateLimiting.WriteHeaders(context.Response, pageDecision);
+            if (!pageDecision.Allowed)
+            {
+                if (json)
+                {
+                    await WriteRetryAsync(context, true, StatusCodes.Status429TooManyRequests, message: null).ConfigureAwait(false);
+                }
+                else
+                {
+                    context.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+                }
+                return;
+            }
+        }
+        else
         {
             // The limit is taken after the origin check and before the body is read, as the CMS endpoint does.
             var early = await pages.LocateAsync(context, "/").ConfigureAwait(false);
@@ -324,7 +342,8 @@ internal static partial class FormEndpoint
     /// </summary>
     private static Task RenderAgainAsync(HttpContext context, SitePages pages, FormSubmissionBody body, int status) =>
         pages.RenderPageAsync(context, body.Page, status, body.Locale, typeof(FormOnlyView),
-            new Dictionary<string, object?> { ["FormId"] = body.Form, ["Instance"] = body.Instance ?? "0" });
+            new Dictionary<string, object?> { ["FormId"] = body.Form, ["Instance"] = body.Instance ?? "0" },
+            () => context.RequestServices.GetRequiredService<FormRenderSession>().NextInstance = body.Instance ?? "0");
 
     private static Task WriteRetryAsync(HttpContext context, bool json, int status, string? message)
     {

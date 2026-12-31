@@ -84,7 +84,8 @@ function clearProblems(form: HTMLFormElement): void {
   for (const old of Array.from(form.querySelectorAll(".aronia-form-errors, [data-aronia-error]"))) old.remove();
   for (const field of Array.from(form.querySelectorAll<HTMLElement>("[data-aronia-input]"))) {
     for (const control of describedOf(field)) {
-      control.removeAttribute("aria-invalid");
+      if (control instanceof HTMLInputElement && control.type === "checkbox" && control.required) control.setAttribute("aria-invalid", "false");
+      else control.removeAttribute("aria-invalid");
       const ids = withoutError(control.getAttribute("aria-describedby"), field.dataset["aroniaErrorId"]);
       if (ids.length === 0) control.removeAttribute("aria-describedby");
       else control.setAttribute("aria-describedby", ids.join(" "));
@@ -108,11 +109,13 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
   clearProblems(form);
   for (const old of Array.from(form.querySelectorAll(".aronia-form-notice"))) old.remove();
   const listed: { id: string; label: string; message: string }[] = [];
+  const seen = new Set<string>();
   // In the form's order, whatever order the problems arrived in.
   for (const field of Array.from(form.querySelectorAll<HTMLElement>("[data-aronia-input]"))) {
     const key = field.dataset["aroniaInput"] ?? "";
     const message = problems[key];
     if (!message) continue;
+    seen.add(key);
     const errorId = field.dataset["aroniaErrorId"] ?? `${key}-error`;
     const p = document.createElement("p");
     p.className = "aronia-form-error";
@@ -127,7 +130,11 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
       control.setAttribute("aria-describedby", ids.join(" "));
     }
     const first = controlsOf(field)[0];
-    if (first?.id) listed.push({ id: first.id, label: field.dataset["aroniaLabel"] ?? key, message });
+    listed.push({ id: first?.id ?? "", label: field.dataset["aroniaLabel"] ?? key, message });
+  }
+  // A problem whose field has no matching element (a site's own markup left it out) is still listed, with its message.
+  for (const [key, message] of Object.entries(problems)) {
+    if (!seen.has(key)) listed.push({ id: "", label: "", message });
   }
   const summary = document.createElement("div");
   summary.className = "aronia-form-errors";
@@ -140,14 +147,18 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
   const list = document.createElement("ul");
   for (const item of listed) {
     const li = document.createElement("li");
-    const link = document.createElement("a");
-    link.href = `#${item.id}`;
-    link.textContent = `${item.label}: ${item.message}`;
-    li.append(link);
+    if (item.id) {
+      const link = document.createElement("a");
+      link.href = `#${item.id}`;
+      link.textContent = `${item.label}: ${item.message}`;
+      li.append(link);
+    } else {
+      li.textContent = item.message;
+    }
     list.append(li);
   }
   summary.append(list);
-  form.insertBefore(summary, form.querySelector("[data-aronia-input]"));
+  form.insertBefore(summary, form.firstChild);
   summary.focus();
 }
 

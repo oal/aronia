@@ -781,6 +781,61 @@ async function forms() {
   ok(`${label}: with JavaScript the error shows in place and the form sends without loading the page again; the cached page is unchanged`);
   await tab.context.close();
 
+  // A site's own markup, built the way FormView.ChildContent and FormContext.FieldAttributes make it, with the script running.
+  const custom = await open();
+  await custom.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  await custom.page.evaluate(() => {
+    const old = document.querySelector('form[data-aronia-form]');
+    if (!old) throw new Error('no form');
+    const formId = old.querySelector('input[name="form"]')?.value ?? '';
+    const form = document.createElement('form');
+    form.setAttribute('method', 'post');
+    form.setAttribute('action', '/__aronia/form');
+    form.setAttribute('novalidate', '');
+    form.dataset.aroniaForm = '';
+    form.dataset.aroniaEndpoint = '/__aronia/form';
+    form.dataset.aroniaTryAgain = old.dataset.aroniaTryAgain ?? '';
+    form.dataset.aroniaCannotSend = old.dataset.aroniaCannotSend ?? '';
+    form.dataset.aroniaSummary = old.dataset.aroniaSummary ?? '';
+    form.dataset.aroniaSummaryId = 'custom-e2e-summary';
+    form.dataset.customForm = 'true';
+    const hidden = (name, value) => {
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = name; input.value = value; form.append(input);
+    };
+    hidden('form', formId); hidden('locale', 'en'); hidden('page', '/contact'); hidden('instance', '0');
+    const field = (key, label, html) => {
+      const div = document.createElement('div');
+      div.dataset.aroniaInput = key; div.dataset.aroniaLabel = label; div.dataset.aroniaErrorId = `custom-${key}-error`;
+      div.innerHTML = html;
+      form.append(div);
+    };
+    field('name', 'Your name', '<label>Your name</label><input id="custom-name" name="answers[name]" value="Custom Ada" />');
+    field('email', 'Email', '<label>Email</label><input id="custom-email" name="answers[email]" value="not an email" />');
+    field('topic', 'Topic', '<label><input id="custom-topic" type="radio" name="answers[topic]" value="order" checked /> An order</label>');
+    field('products', 'Products', '<label><input id="custom-products" type="checkbox" name="answers[products]" value="clothing" checked /> Clothing</label>');
+    field('message', 'Message', '<label>Message</label><textarea id="custom-message" name="answers[message]">Custom markup.</textarea>');
+    field('agree', 'I agree', '<label><input id="custom-agree" type="checkbox" name="answers[agree]" value="true" checked /> I agree</label>');
+    const button = document.createElement('button');
+    button.type = 'submit'; button.textContent = 'Send custom'; form.append(button);
+    old.replaceWith(form);
+  });
+  await custom.page.getByRole('button', { name: 'Send custom' }).click();
+  const customSummary = custom.page.locator('.aronia-form-errors');
+  await customSummary.waitFor({ timeout: 15_000 });
+  expect(await custom.page.evaluate(() => document.querySelector('form[data-aronia-form]')?.firstElementChild?.classList.contains('aronia-form-errors')),
+    'the custom form error summary is not first in the form');
+  expect((await textOf(customSummary)).includes('Email: Enter a valid email address.'), `the custom summary says ${await textOf(customSummary)}`);
+  expect((await custom.page.locator('input[name="answers[email]"]').getAttribute('aria-invalid')) === 'true', 'the custom form did not mark its email field invalid');
+  expect((await custom.page.locator('input[name="answers[name]"]').getAttribute('aria-invalid')) === null, 'the custom form marked its name field invalid');
+  await custom.page.locator('input[name="answers[email]"]').fill('custom@example.com');
+  await custom.page.getByRole('button', { name: 'Send custom' }).click();
+  await custom.page.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
+  expect((await textOf(custom.page.locator('.aronia-form-sent'))).includes('Thank you for your message.'), 'the custom form did not show the sent message');
+  expect(custom.errors.filter((e) => !/status of 422/.test(e)).length === 0, `the custom form logged ${custom.errors.join(' | ')}`);
+  ok(`${label}: a site's own form markup shows its 422 errors in place and sends with the script`);
+  await custom.context.close();
+
   // Keyboard only: Tab to each field, type, Tab to the button, Enter.
   const keys = await open();
   await keys.page.goto(SITE + contact, { waitUntil: 'networkidle' });

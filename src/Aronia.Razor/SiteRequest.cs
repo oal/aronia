@@ -253,6 +253,10 @@ public sealed partial class SiteRequest
         Open(earlier.HttpContext, earlier.Site, earlier.Address, earlier.Preview, earlier.OffOrigin, earlier.SitePerRequest);
         CacheControl = earlier.CacheControl;
         PreviewPresented = earlier.PreviewPresented;
+        RenderPath = earlier.RenderPath;
+        RenderLocale = earlier.RenderLocale;
+        BypassCache = earlier.BypassCache;
+        AnswerStatus = earlier.AnswerStatus;
         // A page that ends in another answer (NavigationManager.NotFound()) keeps the limits it set.
         Limit = earlier.Limit;
     }

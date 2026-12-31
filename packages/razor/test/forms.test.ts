@@ -31,6 +31,10 @@ function addForm(instance: string, extra = ""): HTMLFormElement {
         <p id="email-${instance}-help">We answer by email.</p>
         <input type="email" id="email-${instance}" name="answers[email]" value="ada@example.com" aria-describedby="email-${instance}-help" />
       </div>
+      <div class="aronia-form-field" data-aronia-input="agree" data-aronia-label="I agree" data-aronia-error-id="agree-${instance}-error">
+        <label for="agree-${instance}">I agree</label>
+        <input type="checkbox" id="agree-${instance}" name="answers[agree]" value="true" required aria-invalid="false" />
+      </div>
       ${extra}
       <button type="submit">Send</button>
     </form>`;
@@ -99,6 +103,7 @@ it("shows problems in the form, focuses the summary, and keeps the answers", asy
   expect(document.activeElement).toBe(summary);
   expect((form.querySelector<HTMLInputElement>("#email-0")!).value).toBe("ada@example.com");
   expect((form.querySelector<HTMLInputElement>("#name-0")!).getAttribute("aria-invalid")).toBeNull();
+  expect((form.querySelector<HTMLInputElement>("#agree-0")!).getAttribute("aria-invalid")).toBe("false");
 
   // A retry after a 503 uses the same submission id and keeps the answers.
   await submit(form);
@@ -202,6 +207,18 @@ it("writes the error summary in the form's order", async () => {
     "Your name: Name is wrong.",
     "Email: Email is wrong.",
   ]);
+  expect(form.firstElementChild).toBe(form.querySelector(".aronia-form-errors"));
+});
+
+it("lists a problem whose field has no element too, and puts the summary first in the form", async () => {
+  vi.stubGlobal("fetch", async () =>
+    new Response(JSON.stringify({ status: "problems", problems: { gone: "No input is here for this one." } }), { status: 422 }));
+  const form = addForm("0");
+  await load();
+  await submit(form);
+  const summary = form.querySelector(".aronia-form-errors")!;
+  expect(form.firstElementChild).toBe(summary);
+  expect([...summary.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["No input is here for this one."]);
 });
 
 it("says the form could not be sent after 400, 404 or 413", async () => {

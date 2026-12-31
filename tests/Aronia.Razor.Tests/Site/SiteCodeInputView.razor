@@ -1,5 +1,5 @@
 @inherits FormInputView<SiteCodeInput>
-<label for="@InputId">@Value.Label @if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</label>
+<label for="@InputId">@(Value.Required ? Value.Label + " " : Value.Label)@if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</label>
 @if (HelpId is not null)
 {
     <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>

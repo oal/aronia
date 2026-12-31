@@ -1,14 +1,9 @@
+using Microsoft.AspNetCore.Components;
+using Microsoft.AspNetCore.Components.Rendering;
+using Aronia;
 using Aronia.Forms;
 
 namespace Aronia.Forms.Razor;
-
-/// <summary>One problem of a form, in the form's order, with the input's label and ids.</summary>
-/// <param name="Key">The input's key.</param>
-/// <param name="Label">The input's label in the visitor's language.</param>
-/// <param name="Message">The problem's message in the visitor's language.</param>
-/// <param name="InputId">The id of the input's first control.</param>
-/// <param name="ErrorId">The id of the input's error element.</param>
-public sealed record FormProblem(string Key, string Label, string Message, string InputId, string ErrorId);
 
 /// <summary>
 /// The form a <see cref="FormView"/> is drawing: its ids, names, kept answers, problems in the form's order, hidden
@@ -20,6 +15,7 @@ public sealed class FormContext
     private static readonly FormAnswer Empty = new([]);
 
     private readonly Dictionary<string, string> _ids = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _labels = new(StringComparer.Ordinal);
     private readonly IReadOnlyDictionary<string, string> _problems;
 
     internal FormContext(FormEntry form, Guid formId, string instance, string locale, string page, bool preview,
@@ -34,8 +30,7 @@ public sealed class FormContext
         Sent = sent;
         SentMessage = sentMessage;
         Notice = notice;
-        NoticeMessage = messages.TryAgain;
-        PreviewMessage = messages.Preview;
+        PreviewText = messages.Preview;
         ErrorSummaryText = messages.ErrorSummary;
         TryAgainText = messages.TryAgain;
         CannotSendText = messages.CannotSend;
@@ -44,16 +39,19 @@ public sealed class FormContext
         Answers = answers;
         _problems = problems;
 
+        Inputs = form.Inputs;
         var ordered = new List<FormProblem>();
         var index = 0;
         foreach (var component in form.Inputs)
         {
             var key = component.Key ?? "";
+            var label = component.Value?.Label ?? "";
             var id = $"aronia-form-{formId:N}-{instance}-{index}";
             _ids.TryAdd(key, id);
+            _labels.TryAdd(key, label);
             if (problems.TryGetValue(key, out var message))
             {
-                ordered.Add(new FormProblem(key, component.Value?.Label ?? "", message, id, id + "-error"));
+                ordered.Add(new FormProblem(key, label, message, id, id + "-error"));
             }
             index++;
         }
@@ -91,6 +89,9 @@ public sealed class FormContext
     /// <summary>The form entry's id.</summary>
     public Guid FormId { get; }
 
+    /// <summary>The form's inputs, in order, for a site's own markup to loop over and render their views.</summary>
+    public IReadOnlyList<Component<IFormInput>> Inputs { get; }
+
     /// <summary>The form's place on the page: <c>0</c>, <c>1</c>, … when a page has several.</summary>
     public string Instance { get; }
 
@@ -112,11 +113,8 @@ public sealed class FormContext
     /// <summary>Whether to ask the visitor to try again: too many submissions, or the CMS didn't answer.</summary>
     public bool Notice { get; }
 
-    /// <summary>The text that asks the visitor to try again.</summary>
-    public string NoticeMessage { get; }
-
     /// <summary>The note a preview shows: everything is checked, nothing is sent or stored.</summary>
-    public string PreviewMessage { get; }
+    public string PreviewText { get; }
 
     /// <summary>The heading of the summary of problems.</summary>
     public string ErrorSummaryText { get; }
@@ -144,6 +142,41 @@ public sealed class FormContext
 
     /// <summary>The attributes of the form element, including the ones the script reads.</summary>
     public IReadOnlyDictionary<string, object> FormAttributes { get; }
+
+    /// <summary>
+    /// The attributes of one input's wrapper, which the script uses to find that input's control, label and error:
+    /// <c>data-aronia-input</c>, <c>data-aronia-label</c> and <c>data-aronia-error-id</c>. Put them on the element
+    /// around the input's controls: <c>&lt;div @attributes="form.FieldAttributes(key)"&gt;…&lt;/div&gt;</c>.
+    /// </summary>
+    public IReadOnlyDictionary<string, object> FieldAttributes(string? key) => new Dictionary<string, object>(StringComparer.Ordinal)
+    {
+        ["data-aronia-input"] = key ?? "",
+        ["data-aronia-label"] = LabelOf(key),
+        ["data-aronia-error-id"] = ErrorIdOf(key),
+    };
+
+    /// <summary>The label of an input, or an empty text.</summary>
+    public string LabelOf(string? key) => _labels.TryGetValue(key ?? "", out var label) ? label : "";
+
+    /// <summary>
+    /// The hidden honeypot, ready to render: <c>@form.Honeypot</c>. It is out of the way of screen readers,
+    /// keyboards and password managers, and a non-blank value marks suspected spam.
+    /// </summary>
+    public RenderFragment Honeypot => builder =>
+    {
+        builder.OpenElement(0, "div");
+        builder.AddAttribute(1, "class", "aronia-form-protection");
+        builder.AddAttribute(2, "hidden", true);
+        builder.AddAttribute(3, "aria-hidden", "true");
+        builder.OpenElement(4, "input");
+        builder.AddAttribute(5, "type", "text");
+        builder.AddAttribute(6, "name", "hidden");
+        builder.AddAttribute(7, "tabindex", "-1");
+        builder.AddAttribute(8, "autocomplete", "off");
+        builder.AddAttribute(9, "aria-hidden", "true");
+        builder.CloseElement();
+        builder.CloseElement();
+    };
 
     /// <summary>The problems in the form's input order; empty when all answers passed.</summary>
     public IReadOnlyList<FormProblem> Problems { get; }
