@@ -362,7 +362,7 @@ describe("the event log", () => {
     expect(what.getAttribute("aria-expanded")).toBe("true");
     expect(within(row).getByTestId("event-more").textContent).toContain("entry.published");
     expect(within(row).getByText("Audit")).toBeTruthy();
-    expect(within(row).getByRole("region", { name: "Payload" }).textContent).toContain("landingPage");
+    expect(within(row).getByRole("group", { name: "Payload" }).textContent).toContain("landingPage");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -457,11 +457,21 @@ describe("the event log", () => {
     expect(screen.getByText("Nothing matches these filters.")).toBeTruthy();
   });
 
-  it("loads the next page of events", async () => {
-    renderAt("/system/events", fakeHost(systemHost()));
+  it("loads the next page of events, the button keeping the focus while it loads", async () => {
+    let go = () => {};
+    const waits = new Promise<void>((resolve) => (go = resolve));
+    const inner = systemHost();
+    renderAt("/system/events", fakeHost(async (call) => {
+      if (call.path.startsWith(`${BASE}/events?`) && call.path.includes("cursor=")) await waits;
+      return inner(call);
+    }));
     const list = await screen.findByTestId("event-list");
     expect(within(list).getAllByTestId("event-item")).toHaveLength(20);
     fireEvent.click(await screen.findByTestId("events-more"));
+    await waitFor(() => expect(screen.getByTestId("events-more").textContent).toBe("Loading…"));
+    // A disabled button would drop it.
+    expect(screen.getByTestId<HTMLButtonElement>("events-more").disabled).toBe(false);
+    go();
     await waitFor(() => expect(within(screen.getByTestId("event-list")).getAllByTestId("event-item")).toHaveLength(22));
     expect(screen.queryByTestId("events-more")).toBeNull();
   });

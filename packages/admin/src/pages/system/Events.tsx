@@ -134,7 +134,7 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
               </ul>
               {events.hasNextPage ? (
                 <div className="load-more">
-                  <Button onPress={() => void events.fetchNextPage()} isDisabled={events.isFetchingNextPage} data-testid="events-more">
+                  <Button onPress={() => void events.fetchNextPage()} isPending={events.isFetchingNextPage} data-testid="events-more">
                     {events.isFetchingNextPage ? t("common.loading") : t("events.more")}
                   </Button>
                 </div>
@@ -225,8 +225,8 @@ export function EventRow({ event, types }: { event: Event; types: ReadonlyMap<st
             <Badge tone={event.retention === "draft" ? "neutral" : "accent"}>{retentionKey ? t(retentionKey) : event.retention}</Badge>
             <span>{i18n.dateTime(event.at)}</span>
           </p>
-          {/* It scrolls: the keyboard reaches it. */}
-          <pre className="json-block" role="region" aria-label={t("events.payload")} tabIndex={0} data-testid="event-payload">
+          {/* It scrolls: the keyboard reaches it. A group: several can be open, and each would be a landmark as a region. */}
+          <pre className="json-block" role="group" aria-label={t("events.payload")} tabIndex={0} data-testid="event-payload">
             {JSON.stringify(event.payload, null, 2)}
           </pre>
         </div>

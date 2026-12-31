@@ -95,7 +95,7 @@ export function WhereUsedPanel({ target, usesLocale = null, model }: { target: E
           </ul>
         ) : null}
         {query.hasNextPage ? (
-          <Button size="sm" onPress={() => void query.fetchNextPage()} isDisabled={query.isFetchingNextPage}>
+          <Button size="sm" onPress={() => void query.fetchNextPage()} isPending={query.isFetchingNextPage}>
             {query.isFetchingNextPage ? t("common.loading") : t("whereUsed.more")}
           </Button>
         ) : null}
