@@ -260,7 +260,7 @@ export function RunDialog({ job, onClose, onQueued }: { job: Job | null; onClose
       live = false;
       clearTimeout(timer);
     };
-  }, [job, input, api, parsed.error, parsed.value]);
+  }, [job, input, api, parsed.error]);
   if (job === null) return <SystemDialog isOpen={false} onClose={onClose} busy={false} testId="job-dialog" title="" actions={null}>{null}</SystemDialog>;
   const run = () => {
     setBusy(true);

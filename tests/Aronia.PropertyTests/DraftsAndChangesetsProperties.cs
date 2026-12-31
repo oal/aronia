@@ -234,6 +234,55 @@ public sealed class BlockingLeaseProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The program CsCheck found for seed 8mhiTtPnC9Bk, shortened: a changeset unpublishes a language that was never published, of an entry
+    /// whose required target has ended. There is nothing to take down, so publishUntilPassed of the target is the answer
+    /// whichever entry comes first.
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_handles_seed_8mhiTtPnC9Bk()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(0, 2, 600),
+            new Tick(),
+            new PublishEntryUntil(1, 600),
+            new PublishEntryUntil(1, 3000),
+            new Tick(),
+            new SetMany(0, 0, 2, "Ålesund", "Beta", "Aasen"),
+            new UnpublishPartIn(0, 1, 2),
+            new PublishChangeset(0),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>
+    /// The reduced program for seed dinHbVgMotc8: updateScheduled takes a shared invariant draft into a scheduled
+    /// changeset's invariant part and discards the shared one, which is a write to the invariant part and meets every
+    /// whole-part lease on that entry in the layer (docs/spec/13-admin.md#edit-leases); a lease on the shared nb variant
+    /// therefore refuses it under blocking leases.
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_handle_seed_dinHbVgMotc8()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+        Command[] program =
+        [
+            new Set(1, 0, 0, "tagline", "Later"),
+            new Schedule(1),
+            new Set(null, 0, 0, "tagline", "Shared"),
+            new TakeLease(1, null, 0, 2, false),
+            new UpdateScheduled(1, 0),
+        ];
+        await runner.RunAsync(program);
+    }
 }
 
 /// <summary>
@@ -256,6 +305,25 @@ public sealed class AssistantWriterProperties
             iter: DraftsAndChangesetsProperties.Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// A reduced version of the program CsCheck found for seed 2FDNCPcvDrHb: an end time set on a language that isn't live is still kept
+    /// for the entry's next publish of it, so publishing the changeset validates the entry's other live language too.
+    /// </summary>
+    [Fact]
+    public async Task The_assistant_is_not_held_back_by_its_persons_own_leases_handles_seed_2FDNCPcvDrHb()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true, assistant: true);
+        var runner = new ProgramRunner(host, blockingLeases: true, assistantWriter: true);
+        Command[] program =
+        [
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new DirectUntil(0, 1, 600),
+            new SetPublishUntil(1, 1, 2, 600),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
     }
 }
 

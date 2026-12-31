@@ -1,0 +1,16 @@
+---
+// One copy of the form, after an await: two of these with different delays make
+// their components start in a different order on each draw.
+import Form from "@aronia-cms/forms/astro";
+import { FORM } from "./form.ts";
+
+interface Props {
+  delay: number;
+  instance: number;
+  page: string;
+}
+
+const { delay, instance, page } = Astro.props;
+await new Promise((resolve) => setTimeout(resolve, delay));
+---
+<Form value={FORM} locale="en" page={page} instance={instance} />

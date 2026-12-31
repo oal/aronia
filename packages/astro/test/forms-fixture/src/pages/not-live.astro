@@ -1,0 +1,15 @@
+---
+import Form from "@aronia-cms/forms/astro";
+import { FORM } from "../form.ts";
+
+const draft = { ...FORM, sys: { ...FORM.sys, status: "draft" } };
+const stub = { id: FORM.id, type: "form", sys: { title: "Contact form", status: "published", url: null } };
+---
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Not live</title></head>
+  <body>
+    <h1>Not live</h1>
+    <div id="draft"><Form value={draft} locale="en" page="/not-live" /></div>
+    <div id="stub"><Form value={stub} locale="en" page="/not-live" /></div>
+  </body>
+</html>

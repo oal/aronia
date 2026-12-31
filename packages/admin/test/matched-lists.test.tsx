@@ -91,6 +91,210 @@ describe("the list in every language", () => {
     expect((world.fields["nb"]!["items"] as Json[]).map((item) => (item as { key: string }).key)).toEqual(["a1"]);
   });
 
+  it("offers Undo after a removal, which brings the item back with every language's text in one write", async () => {
+    const world = matchedWorld();
+    const fake = await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    const dialog = await screen.findByRole("alertdialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
+    const toast = await screen.findByTestId("toast");
+    expect(toast.textContent).toContain("Removed Item: Tickets.");
+    const before = writes(fake).length;
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      const nb = world.fields["nb"]!["items"] as { key: string; fields: { text?: string } }[];
+      expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+    });
+    expect(await screen.findByDisplayValue("Tickets")).toBeTruthy();
+    const patch = writes(fake).slice(before).at(-1)!.body as { ops?: { op: string; path: string }[]; otherLocales?: unknown; restoreTexts?: { nb?: string | null } };
+    expect(patch.ops).toContainEqual(expect.objectContaining({ op: "insert", path: "items" }));
+    expect(patch.otherLocales).toBeUndefined();
+    expect(typeof patch.restoreTexts?.nb).toBe("string");
+  });
+
+  it("keeps text typed in another item after a removal when the toast's Undo puts the item back", async () => {
+    const world = matchedWorld();
+    const fake = await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
+    const first = screen.getByDisplayValue("Passport");
+    fireEvent.change(first, { target: { value: "Passport later" } });
+    fireEvent.blur(first);
+    await waitFor(() => {
+      const en = world.fields["en"]!["items"] as { key: string; fields: { text?: string } }[];
+      expect(en.find((item) => item.key === "a1")?.fields.text).toBe("Passport later");
+    });
+    fireEvent.click(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      const en = world.fields["en"]!["items"] as { key: string; fields: { text?: string } }[];
+      expect(en.find((item) => item.key === "a2")?.fields.text).toBe("Tickets");
+      expect(en.find((item) => item.key === "a1")?.fields.text).toBe("Passport later");
+    });
+    const nb = world.fields["nb"]!["items"] as { key: string; fields: { text?: string } }[];
+    expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+    expect(nb.find((item) => item.key === "a1")?.fields.text).toBe("Pass");
+    expect(writes(fake).some((call) => ((call.body as { ops?: { op: string }[] }).ops ?? []).some((op) => op.op === "remove"))).toBe(true);
+  });
+
+  it("takes an unsent removal back locally when the toast's Undo is clicked", async () => {
+    const world = matchedWorld();
+    const fake = await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    const toast = await screen.findByTestId("toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
+    expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(2);
+    expect(writes(fake).some((call) => ((call.body as { ops?: { op: string }[] }).ops ?? []).some((op) => op.op === "remove"))).toBe(false);
+  });
+
+  it("ends the toast's Undo tracking when the toast is closed", async () => {
+    const world = matchedWorld();
+    const fake = await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
+    const toast = await screen.findByTestId("toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByTestId("toast")).toBeNull());
+    const before = writes(fake).length;
+    const first = screen.getByDisplayValue("Passport");
+    fireEvent.change(first, { target: { value: "Passport later" } });
+    fireEvent.blur(first);
+    await waitFor(() => expect(writes(fake).length).toBeGreaterThan(before));
+    expect((writes(fake).at(-1)!.body as { restoreTexts?: unknown }).restoreTexts).toBeUndefined();
+  });
+
+  it("says which language came back without its text when its version is gone", async () => {
+    const world = matchedWorld({
+      undoWarnings: [{ code: "textsNotRestored", path: "/fields/items", message: "The version is gone.", locales: ["nb"] }],
+    });
+    await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
+    fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("Restored without text in Norwegian Bokmål."));
+    expect(screen.getByTestId("toast").textContent).not.toContain("Undo");
+  });
+
+  it("restores the other language's text from the result even when it couldn't be read before the removal", async () => {
+    const world = matchedWorld();
+    const fake = await open(world, "en", (call) =>
+      call.method === "GET" && pathOf(call) === `${BASE}/entries/${ID}` && queryOf(call).get("locale") === "nb"
+        ? problem(500, "internal", "internal", "It broke.", "Try again.")
+        : undefined);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect((world.fields["nb"]!["items"] as unknown[]).length).toBe(1));
+    fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      const nb = world.fields["nb"]!["items"] as { key: string; fields: { text?: string } }[];
+      expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+    });
+    const patch = writes(fake).at(-1)!.body as { restoreTexts?: { nb?: string | null } };
+    expect(typeof patch.restoreTexts?.nb).toBe("string");
+  });
+
+  it("takes a removal whose write answered 503 back when the toast's Undo is clicked", async () => {
+    const world = matchedWorld();
+    let failed = false;
+    const fake = await open(world, "en", (call) => {
+      const body = (call.body ?? {}) as { ops?: { op: string }[] };
+      if (call.method === "PATCH" && body.ops?.some((op) => op.op === "remove") && !failed) {
+        failed = true;
+        return problem(503, "unavailable", "unavailable", "Try again.", "Try again.");
+      }
+      return undefined;
+    });
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect(failed).toBe(true));
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
+    const toast = await screen.findByTestId("toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
+    expect((world.fields["en"]!["items"] as unknown[]).length).toBe(2);
+    expect(writes(fake).filter((call) => ((call.body as { ops?: { op: string }[] }).ops ?? []).some((op) => op.op === "remove"))).toHaveLength(1);
+    expect(screen.queryByTestId("toast")).toBeNull();
+  });
+
+  it("says Undo failed and keeps the toast open when the write cannot be reached", async () => {
+    const world = matchedWorld();
+    let attempts = 0;
+    await open(world, "en", (call) => {
+      const body = (call.body ?? {}) as { ops?: { op: string }[] };
+      if (call.method === "PATCH" && body.ops?.some((op) => op.op === "remove")) {
+        attempts++;
+        throw new TypeError("Failed to fetch");
+      }
+      return undefined;
+    });
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect(attempts).toBe(1));
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
+    fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(attempts).toBe(2));
+    await waitFor(() => expect(screen.getByTestId("toast").textContent).toContain("Couldn't undo the removal. Try again."));
+    expect(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" })).toBeTruthy();
+  });
+
+  it("retries an unanswered removal write idempotently and then undoes it", async () => {
+    const world = matchedWorld();
+    const core = matchedHost(world);
+    let lost: { key: string; answer: Awaited<ReturnType<typeof core>> } | null = null;
+    const handler = async (call: Parameters<typeof core>[0]) => {
+      if (lost !== null && call.method === "PATCH" && call.idempotencyKey === lost.key) {
+        const answer = lost.answer;
+        lost = null;
+        return answer;
+      }
+      const answer = await core(call);
+      const body = (call.body ?? {}) as { ops?: { op: string }[] };
+      if (call.method === "PATCH" && body.ops?.some((op) => op.op === "remove") && lost === null) {
+        lost = { key: call.idempotencyKey ?? "", answer };
+        throw new TypeError("Failed to fetch");
+      }
+      return answer;
+    };
+    const fake = fakeHost(handler);
+    renderAt(`/admin/entries/${ID}?locale=en`, fake);
+    await screen.findByTestId("entry-editor");
+    await waitFor(() => expect(screen.getAllByRole("textbox", { name: /Text|Tekst/ }).length).toBeGreaterThan(0));
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    await waitFor(() => expect(lost).not.toBeNull());
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("unsaved"));
+    fireEvent.click(within(await screen.findByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => {
+      const nb = world.fields["nb"]!["items"] as { key: string; fields: { text?: string } }[];
+      expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Billetter");
+    });
+    expect(await screen.findByDisplayValue("Tickets")).toBeTruthy();
+    expect(lost).toBeNull();
+  });
+
+  it("hides textsLost from its own removal but shows textsLost from another field in the same write", async () => {
+    const world = matchedWorld({
+      locales: ["en", "nb"],
+      writeWarnings: [
+        { code: "textsLost", path: "/fields/items", message: "items lost", locales: ["en"] },
+        { code: "textsLost", path: "/fields/items", message: "items lost", locales: ["nb"] },
+        { code: "textsLost", path: "/fields/title", message: "title lost", locales: ["sv"] },
+      ],
+    });
+    await open(world);
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from all languages" }));
+    const notice = await screen.findByTestId("matched-warnings");
+    expect(notice.textContent).toContain("Some content in Swedish is replaced or removed");
+    expect(notice.textContent).not.toContain("English");
+    expect(notice.textContent).not.toContain("Norwegian Bokmål");
+  });
+
   it("removes without asking when the item has no text of its own in another language", async () => {
     const world = matchedWorld();
     const en = world.fields["en"]!;
@@ -157,6 +361,20 @@ describe("warnings about other languages", () => {
     const notice = await screen.findByTestId("matched-warnings");
     expect(notice.textContent).toContain("Drafts in Norwegian Bokmål will also move into this request.");
     expect(notice.textContent).toContain("Some content in Swedish is replaced or removed");
+  });
+
+  it("shows the textsKept warning in Norwegian with the language's name", async () => {
+    const world = matchedWorld({
+      locales: ["en", "nb"],
+      writeWarnings: [{ code: "textsKept", path: "/fields/items", message: "Later changes in 'nb' were kept.", locales: ["nb"] }],
+    });
+    await open(world, "en", undefined, { browserLanguages: ["nb-NO"] });
+    const first = screen.getByDisplayValue("Passport");
+    fireEvent.change(first, { target: { value: "Passport endret" } });
+    fireEvent.blur(first);
+    const notice = await screen.findByTestId("matched-warnings");
+    expect(notice.textContent).toContain("Endringer gjort senere på Norsk bokmål ble beholdt.");
+    expect(notice.textContent).not.toContain("Later changes");
   });
 });
 

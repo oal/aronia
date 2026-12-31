@@ -147,7 +147,7 @@ make_scratch() { # make_scratch <dir> <version>: a copy of the sample model and 
   mkdir -p "$dir"
   cp -r samples/Example.Model samples/Example.Cms "$dir/"
   rm -rf "$dir"/Example.*/bin "$dir"/Example.*/obj "$dir"/Example.*/packages.lock.json "$dir"/Example.Cms/data
-  sed -i 's#"\.\./\.\./src/#"$(RepoRoot)src/#' "$dir/Example.Cms/Example.Cms.csproj"
+  sed -i 's#"\.\./\.\./src/#"$(RepoRoot)src/#' "$dir/Example.Cms/Example.Cms.csproj" "$dir/Example.Model/Example.Model.csproj"
   node "$ROOT/scripts/stress/upgrade.mjs" model --file "$dir/Example.Model/Article.cs" --version "$version"
 }
 if [[ "${UPGRADE_SKIP_BUILD:-0}" != 1 ]]; then

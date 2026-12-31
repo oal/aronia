@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:a1641f51d7919ebc91acf8544f1f19ddf0889e43022ad0e6f2b65e7a54d9cd72"
+    "x-aronia-catalog-hash": "sha256:04cb40a565012501b53ce0f926d7a4c5afcab13ff534f2fc5b9b63a85e913c41"
   },
   "servers": [
     {
@@ -46700,6 +46700,20 @@
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
             "maxItems": 1000
           },
+          "restoreTexts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders."
+          },
           "baseRevision": {
             "type": [
               "integer",
@@ -47727,6 +47741,20 @@
             },
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
             "maxItems": 1000
+          },
+          "restoreTexts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders."
           },
           "baseRevision": {
             "type": [
@@ -64307,8 +64335,8 @@
           {
             "code": "conflict",
             "reason": "noRoomBetween",
-            "description": "No sort key fits between the two neighbours' keys: they are equal, or adjacent (as 'b' and 'b0').",
-            "hint": "Move one of the neighbours (it gets a new key), then try again."
+            "description": "No sort key fits between the two neighbors' keys: they are equal, or adjacent (as 'b' and 'b0').",
+            "hint": "Move one of the neighbors (it gets a new key), then try again."
           },
           {
             "code": "conflict",
@@ -64373,7 +64401,7 @@
           {
             "code": "conflict",
             "reason": "runFinished",
-            "description": "The run has finished, so it can't be cancelled.",
+            "description": "The run has finished, so it can't be canceled.",
             "hint": "Read the run's result instead."
           },
           {

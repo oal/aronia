@@ -29,6 +29,7 @@ public sealed class NestedInputTests
         ["entries.replacePart /fields"] = Content,
         ["entries.update /set"] = Content,
         ["entries.update /ops/*/value"] = Content,
+        ["entries.update /restoreTexts"] = "version ids by locale: the map's keys are the site's locales, checked against the entry",
         ["plans.apply /plan/steps/*/fields"] = Content,
         ["plans.apply /plan/steps/*/set"] = Target,
         ["plans.apply /plan/steps/*/move"] = Target,

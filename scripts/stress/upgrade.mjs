@@ -288,10 +288,11 @@ function rewriteModel() {
   sub('    public Components<ISection> Sections { get; init; } = [];\n',
     '    public Components<ISection> Sections { get; init; } = [];\n\n    /// <summary>A short label above the heading (added by the upgrade harness, with a default).</summary>\n    [MaxLength(40)]\n    public string Kicker { get; init; } = "News";\n');
   const landing = src.indexOf('public sealed partial record LandingPage');
-  const at = src.indexOf('    [MaxLength(300)]\n    public string? Summary { get; init; }', landing);
-  if (at < 0) throw new Error('model: LandingPage.Summary not found');
-  const renamed = v >= 3 ? '    [MaxLength(300)]\n    public string? Teaser { get; init; }' : '    [MaxLength(300), RenamedFrom("summary")]\n    public string? Teaser { get; init; }';
-  src = src.slice(0, at) + renamed + src.slice(at + '    [MaxLength(300)]\n    public string? Summary { get; init; }'.length);
+  const summary = '    [MaxLength(300), Searchable(SearchWeight.C)]\n    public string? Summary { get; init; }';
+  const at = src.indexOf(summary, landing);
+  if (landing < 0 || at < 0) throw new Error('model: LandingPage.Summary not found');
+  const renamed = `    [MaxLength(300), Searchable(SearchWeight.C)${v >= 3 ? '' : ', RenamedFrom("summary")'}]\n    public string? Teaser { get; init; }`;
+  src = src.slice(0, at) + renamed + src.slice(at + summary.length);
   // v4: Author.Bio removed (a prune with stored values: destructive).
   if (v >= 4) sub('    [Localized, MaxLength(500)]\n    public string? Bio { get; init; }\n', '');
   writeFileSync(args.file, src);
@@ -482,6 +483,11 @@ const ADDED = [
   { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/publishUntil$/, is: same(null), why: "the change to an entry's end time" },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/sites$/, is: same(['main']), why: 'the sites a changeset changes' },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/mayRename$/, is: same(null), why: 'whether someone limited to some sites may rename the changeset: not asked for anyone else' },
+  { url: /^\/entries\//, path: /^\/body\/sys\/address$/, is: (v, sys) => (sys.url === null ? v === null || v === '/fresh' : v === sys.url), why: "the entry's path in the layer read: the published one, or that of the page only the open changeset has" },
+  { path: /\/fields\/(.+\/)?decorative$/, is: same(false), why: "whether an entry's picture is decorative: not marked" },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/wantedPublishAt$/, is: same(null), why: 'the time asked for in a review: none' },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/review\/approvers$/, is: same({ names: [], count: 0, you: true }), why: 'who may approve: only the reader' },
+  { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/(entries\/\d+\/)?since$/, is: same(null), why: 'what changed since a review: none was given' },
 ];
 let models = null; // { from, before, after }: the version compared with, and both versions' manifests (check-dev reads them)
 
@@ -495,6 +501,13 @@ const at = (root, path) => path.split('/').slice(1).reduce((o, k) => o?.[k], roo
 function upgradeAllowance(url, d) {
   const changed = CHANGED.find((c) => c.url.test(url) && c.path.test(d.path));
   if (changed) return !hasCommit(models.from, changed.commit) && changed.is(d) ? `${changed.why} (${changed.commit})` : null;
+  // The listing of a type the old model doesn't have: nothing to compare with, and nothing in it.
+  const listed = d.path === '' && d.before === undefined ? url.match(/\/entries\?site=main&type=(\w+)&/)?.[1] : undefined;
+  if (listed !== undefined) {
+    const has = (model) => model.types.some((t) => t.key === listed);
+    const empty = d.after?.status === 200 && same([])(d.after.body?.items);
+    return !has(models.before) && has(models.after) && empty ? `the type ${listed} added by the sample's model, with no entries` : null;
+  }
   if (!d.added) return null;
   const parent = at(d.old, d.path.replace(/\/[^/]+$/, ''));
   const named = ADDED.find((a) => (!a.url || a.url.test(url)) && a.path.test(d.path) && (!a.link || parent?.kind === 'internal'));
@@ -547,6 +560,9 @@ async function checkDev() {
   const homeFields = home?.fields ?? home?.entry?.fields ?? {};
   check('the shared draft is intact', homeFields.heading === 'Home (draft)' && homeFields.summary === 'A shared draft written before the upgrade.', JSON.stringify({ heading: homeFields.heading, summary: homeFields.summary }));
 
+  const drafted = (await api('GET', `/entries/${state.ids.fresh}?locale=en&changeset=${state.open}`, DEV_TOKEN)).json;
+  check('the page only the open changeset has is at its address there', drafted?.sys?.url === null && drafted?.sys?.address === '/fresh', JSON.stringify({ url: drafted?.sys?.url, address: drafted?.sys?.address }));
+
   const tokens = await tokenBodies(state);
   note('old tokens on HEAD (Development)', tokens);
   check('old tokens work in development (personal, service, read, preview: 200)', ['personal', 'service', 'read', 'preview'].every((k) => tokens[k]?.status === 200), JSON.stringify(tokens));
@@ -574,6 +590,7 @@ async function checkDev() {
   const far = (await api('GET', `/changesets/${state.far}`, DEV_TOKEN)).json;
   const farCs = far?.changeset ?? far;
   check('the far changeset is still scheduled, at the same time', farCs?.state === 'scheduled' && Date.parse(farCs?.publishAt) === Date.parse(state.farAt), JSON.stringify({ state: farCs?.state, publishAt: farCs?.publishAt }));
+  check('the far changeset names nobody to approve it', farCs?.id === state.far && (farCs.review?.approvers ?? null) === null, JSON.stringify(farCs?.review ?? null));
 
   log('check-dev: publishing the open changeset');
   const pub = await api('POST', `/changesets/${state.open}/publish`, DEV_TOKEN, {});

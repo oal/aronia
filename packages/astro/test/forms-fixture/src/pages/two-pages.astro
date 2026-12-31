@@ -1,0 +1,13 @@
+---
+// A form in a site's header names another page than the one below it.
+import Form from "@aronia-cms/forms/astro";
+import { FORM } from "../form.ts";
+---
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Two pages</title></head>
+  <body>
+    <h1>Two pages</h1>
+    <div id="first"><Form value={FORM} locale="en" page="/contact" instance={0} /></div>
+    <div id="second"><Form value={FORM} locale="en" page="/two-pages" instance={1} /></div>
+  </body>
+</html>

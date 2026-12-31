@@ -792,10 +792,16 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
         const noStore = /\bno-store\b/i.test(current ?? "");
         const isPrivate = noStore || /\bprivate\b/i.test(current ?? "");
         const isError = rendered.status >= 400 && rendered.status !== 404 && rendered.status !== 410;
-        let wanted: string | null = null;
         if (formBypass) {
-          wanted = "no-store";
-        } else if (inPreview) {
+          // A page whose state comes from a form post, sent cookie or query parameter is never cached or tagged.
+          const headers = new Headers(rendered.headers);
+          headers.delete(tagHeader);
+          headers.delete("Cache-Tag");
+          headers.set("Cache-Control", "no-store");
+          return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
+        }
+        let wanted: string | null = null;
+        if (inPreview) {
           if (view.preview != null) wanted = "private, no-store";
           else if (isError) wanted = noStore ? null : "no-store";
           else if (!noStore) wanted = "private, max-age=0";

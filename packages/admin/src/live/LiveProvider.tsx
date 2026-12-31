@@ -87,7 +87,8 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     const forget = hints.listen((collected) => {
       const { all, changed, now, soon } = staleAfter(collected);
       if (all) {
-        void client.invalidateQueries();
+        // (Not what an open form was opened from, as in `refreshAfterChange`: the form reads its entry itself.)
+        void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== "editor" });
         return;
       }
       for (const changeset of changed) void refreshAfterChange(client, changeset);

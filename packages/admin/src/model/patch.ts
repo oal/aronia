@@ -205,6 +205,11 @@ export function pathOf(change: Change): string {
   return change.kind === "op" ? itemPath(change.op.path, opKey(change.op)) : change.path;
 }
 
+/** Whether a change takes out the item, or clears the single value, at a path. */
+export function isRemovalAt(change: Change, path: string): boolean {
+  return pathOf(change) === path && (change.kind === "op" ? change.op.op === "remove" : change.kind === "unset" || change.value === null);
+}
+
 /** Applies a list operation to a list (a new array). Unknown keys leave the list as it is. */
 export function applyOp(list: readonly JsonValue[], op: ListOp): JsonValue[] {
   const items = [...list];
@@ -1122,6 +1127,85 @@ export class EditBuffer {
       if (change.kind !== "op") return sameAt(getAt(fields, change.path, this.shape) ?? null, change.value ?? null, locate(fields, change.path, this.shape).field?.kind);
       return !isMove(change) && (getAt(fields, pathOf(change), this.shape) !== undefined) === (change.op.op === "insert");
     });
+  }
+
+  /** Whether the item or value at a path stands in an unsent change that holds more than it, or isn't sent itself. */
+  holdsUnsent(path: string): boolean {
+    return getAt(this.sentView(), path, this.shape) === undefined ||
+      this.pending.some((c) => isInside(path, pathOf(c)) && (c.kind === "op" ? c.op.op === "insert" : c.kind === "set"));
+  }
+
+  /**
+   * Takes back an unsent removal of a list item: its remove op goes, and the item is shown again as `item` was.
+   * Returns false when no unsent removal of that item is waiting.
+   */
+  takeBackRemoval(opPath: string, key: string, item: JsonObject): boolean {
+    const itemAt = itemPath(opPath, key);
+    const match = (c: Change) => isRemovalAt(c, itemAt);
+    let found = false;
+    if (this.pending.some(match)) {
+      this.pending = normalise(this.pending.filter((c) => !match(c)), this.sentView(), this.shape);
+      found = true;
+    }
+    if (this.held.some((h) => match(h.change))) {
+      this.held = this.held.filter((h) => !match(h.change));
+      found = true;
+    }
+    if (!found) return false;
+    const shown = getAt(this.local(), itemAt, this.shape);
+    if (shown === undefined) {
+      // It was inserted here and removed here: put it back at the end.
+      this.pending = add(this.pending, { kind: "op", op: { op: "insert", path: opPath, value: item } }, this.sentView(), this.shape);
+    } else if (!same(shown, item)) {
+      // Keep what was typed in it before it was removed.
+      this.pending = add(this.pending, { kind: "set", path: itemAt, value: item, base: getAt(this.sentView(), itemAt, this.shape) }, this.sentView(), this.shape);
+    }
+    return true;
+  }
+
+  /**
+   * Takes back an unsent removal of a single value (a component cleared to null): its clear goes, and the value
+   * is shown as `item` was. Returns false when no unsent removal there is waiting.
+   */
+  takeBackValueRemoval(path: string, item: JsonValue): boolean {
+    const match = (c: Change) => isRemovalAt(c, path);
+    let found = false;
+    if (this.pending.some(match)) {
+      this.pending = normalise(this.pending.filter((c) => !match(c)), this.sentView(), this.shape);
+      found = true;
+    }
+    if (this.held.some((h) => match(h.change))) {
+      this.held = this.held.filter((h) => !match(h.change));
+      found = true;
+    }
+    if (!found) return false;
+    if (!same(getAt(this.local(), path, this.shape), item)) {
+      this.pending = add(this.pending, { kind: "set", path, value: item, base: getAt(this.sentView(), path, this.shape) }, this.sentView(), this.shape);
+    }
+    return true;
+  }
+
+  /**
+   * Takes back a removal whose failed write is waiting for a retry: the remove (or clear) leaves the failed batch
+   * or held changes, so it is never sent again. Returns false when no such change is waiting.
+   */
+  takeBackFailedRemoval(path: string): boolean {
+    const match = (c: Change) => isRemovalAt(c, path);
+    let found = false;
+    if (this.inflight !== null) {
+      const changes = this.inflight.changes.filter((c) => !match(c));
+      if (changes.length !== this.inflight.changes.length) {
+        this.inflight = changes.length === 0 ? null : { ...this.inflight, changes, idempotencyKey: this.newKey() };
+        found = true;
+      }
+    }
+    if (this.held.some((h) => match(h.change))) {
+      this.held = this.held.filter((h) => !match(h.change));
+      found = true;
+    }
+    if (!found) return false;
+    this.keepOrder(this.local());
+    return true;
   }
 
   /** Drops held changes (those at or inside `path`, or all): the form shows the saved values there. */

@@ -296,7 +296,12 @@ public sealed class NoteModel
         trial._writes = [];
         var reason = write(trial);
         Saved = trial._writes.Count > 0;
-        if (reason is null && trial._writes.Any(w => Foreign.Contains(w.Entry)))
+        if (reason is not null)
+        {
+            leasedBy = false;
+            return reason;
+        }
+        if (trial._writes.Any(w => Foreign.Contains(w.Entry)))
         {
             leasedBy = false;
             return Limited;
@@ -1142,10 +1147,14 @@ public sealed class NoteModel
             // that leaves the entry live in another language; an entry the changeset only holds without changing its
             // published fields doesn't gain a conflict.
             var changesetPublish = ChangesetPending(entry, slot, beforeDue);
-            var changesetTime = Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null && Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot));
+            // A time the changeset sets or clears is kept on a part that isn't live too, while any part of the entry is
+            // live, so it counts as setting an end time whatever part it names.
+            var changesetTime = Enumerable.Range(0, 3).Any(p => Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot))
+                && Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null);
             var leavesLive = Enumerable.Range(1, 2).Any(part => trial.LiveIn(entry, part));
-            var changesetUnpublishes = leavesLive && (Entries[entry].UnpublishedIn.Contains(slot)
-                || Enumerable.Range(1, 2).Any(part => Entries[entry].UnpublishedPartsIn.Contains((slot, part))));
+            // An unpublish of a language that isn't live takes nothing down.
+            var changesetUnpublishes = leavesLive && Enumerable.Range(1, 2).Any(part => Entries[entry].Parts[part].Published is not null
+                && (Entries[entry].UnpublishedIn.Contains(slot) || Entries[entry].UnpublishedPartsIn.Contains((slot, part))));
             if ((changesetPublish.Count > 0 || changesetTime || changesetUnpublishes) && trial.PublishUntilConflictProblem(entry) is { } conflict)
             {
                 AddCount(conflict);
@@ -2004,6 +2013,10 @@ public sealed class NoteModel
         {
             return "entry";
         }
+        if (Entries[entry].Parts.All(p => p.Published is null))
+        {
+            return null;
+        }
         if (Foreign.Contains(entry))
         {
             return Limited;
@@ -2027,13 +2040,14 @@ public sealed class NoteModel
         {
             return "entry";
         }
-        if (Foreign.Contains(entry))
-        {
-            return Limited;
-        }
+        // With nothing to take down, the answer is a warning and nothing is written, whoever asks.
         if (Entries[entry].Parts[part].Published is null)
         {
             return null;
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
         }
         var after = Clone();
         TakeDownOne(after.Entries[entry].Parts[part]);

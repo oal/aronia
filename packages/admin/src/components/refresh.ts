@@ -1,10 +1,12 @@
 // After a change to a changeset or to what is published (an entry added, removed or published, a changeset scheduled,
 // published or abandoned), every query that shows it is read again: the changeset's page, the lists, the Today tab, the
-// banner, the content lists, the library, the tree's keyed lists, open pickers and the open editor.
+// banner, the content lists, the library, the tree's keyed lists and open pickers.
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
-const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
+// `["editor"]`, the read an entry's form opens from, is not here: the page hides the form while that is read again, and drops it
+// where the read fails. The open form reads its entry itself (`touchesForm`).
+const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
 
 export async function refreshAfterChange(client: QueryClient, changeset: string | null): Promise<void> {
   await Promise.all([

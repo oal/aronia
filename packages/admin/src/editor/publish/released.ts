@@ -22,7 +22,7 @@ function liveText({ live, pages, languages }: Published, { t, list, languageName
 
 const sentence = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
 
-export function useReleasedToast(): { message: ToastMessage | null; say: (released: Released) => void; /** Says something else that was done. */ tell: (text: string) => void; close: () => void } {
+export function useReleasedToast(): { message: ToastMessage | null; say: (released: Released) => void; /** Says something else that was done. */ tell: (text: string) => void; /** Says something failed, keeping the toast's action open to try again. */ warn: (text: string) => void; /** Says something that was done with an action to take it back. */ undo: (text: string, label: string, run: () => void) => void; close: () => void } {
   const i18n = useI18n();
   const { t } = i18n;
   const navigate = useNavigate();
@@ -51,5 +51,7 @@ export function useReleasedToast(): { message: ToastMessage | null; say: (releas
     setMessage({ id, text, action: { label: t("publish.toast.open"), run: open } });
   };
   const tell = (text: string) => setMessage({ id: ++messages.current, text });
-  return { message, say, tell, close };
+  const warn = (text: string) => setMessage((m) => (m === null ? null : { ...m, id: ++messages.current, text }));
+  const undo = (text: string, label: string, run: () => void) => setMessage({ id: ++messages.current, text, action: { label, run } });
+  return { message, say, tell, warn, undo, close };
 }

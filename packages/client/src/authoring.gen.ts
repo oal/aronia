@@ -6104,6 +6104,8 @@ export interface EntriesUpdateInput {
     before?: string | null;
     value?: JsonValue;
   })[] | null;
+  /** For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders. */
+  restoreTexts?: { [key: string]: string | null } | null;
   /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
   baseRevision?: number | null;
   changeset?: string | null;

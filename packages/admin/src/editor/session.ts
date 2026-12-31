@@ -15,6 +15,7 @@ import {
   EditBuffer,
   getAt,
   isInside,
+  isRemovalAt,
   isWithin,
   itemPath,
   opKey,
@@ -225,6 +226,64 @@ const NO_CHANGES: ReadonlySet<number> = new Set();
 
 const wordsKey = ({ path, value }: Pick<Words, "path" | "value">) => JSON.stringify([path, value]);
 
+function cloneJson<T extends JsonValue>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+/** The restoreTexts map a write's undo carries: each other language changed, to the version its texts come from or null. */
+function restoreTextsOf(result: unknown): { [locale: string]: string | null } | null {
+  if (typeof result !== "object" || result === null) return null;
+  const undo = (result as { undo?: unknown }).undo;
+  if (typeof undo !== "object" || undo === null) return null;
+  const input = (undo as { input?: unknown }).input;
+  if (typeof input !== "object" || input === null) return null;
+  const restore = (input as { restoreTexts?: unknown }).restoreTexts;
+  if (typeof restore !== "object" || restore === null || Array.isArray(restore)) return null;
+  const out: { [locale: string]: string | null } = {};
+  for (const [locale, value] of Object.entries(restore as { [key: string]: unknown })) {
+    if (typeof value === "string" || value === null) out[locale] = value;
+  }
+  return out;
+}
+
+/** Whether a change (or a write the form makes of it) puts a tracked removal's item or value back. */
+function putsBack(change: Change | Write, removal: TrackedRemoval): boolean {
+  if (change.kind === "op") return change.op.op === "insert" && itemPath(change.op.path, opKey(change.op)) === removal.path;
+  // Another component picked in the same place is not the one removed.
+  return change.path === removal.path && change.kind === "set" && isObject(change.value) && isObject(removal.item) && change.value["key"] === removal.item["key"];
+}
+
+/** What the server said it could not bring back for a write: the languages whose texts are missing. */
+function notRestoredOf(result: unknown): string[] {
+  if (typeof result !== "object" || result === null) return [];
+  const warnings = (result as { warnings?: unknown }).warnings;
+  if (!Array.isArray(warnings)) return [];
+  const out: string[] = [];
+  for (const warning of warnings) {
+    if (typeof warning !== "object" || warning === null || (warning as { code?: unknown }).code !== "textsNotRestored") continue;
+    const locales = (warning as { locales?: unknown }).locales;
+    if (Array.isArray(locales)) for (const locale of locales) if (typeof locale === "string" && !out.includes(locale)) out.push(locale);
+  }
+  return out;
+}
+
+/** A removal the form can put back: its path, the list it is in (null for a single value), the item's key and value, and the languages' versions. */
+interface TrackedRemoval {
+  /** Tells one removal from another, so a toast closes when its removal is no longer tracked. */
+  id: number;
+  path: string;
+  listPath: string | null;
+  key: string | null;
+  item: JsonValue;
+  beforeKey: string | null;
+  afterKey: string | null;
+  restoreTexts: { [locale: string]: string | null } | null;
+  settled: boolean;
+  /** Its item stood in a change that wasn't sent, so taking it out only changed that one. */
+  folded: boolean;
+  missing: readonly string[];
+}
+
 /** The other languages a write's result changed, from `otherLocales`. */
 function otherLocalesOf(result: unknown): string[] {
   if (typeof result !== "object" || result === null) return [];
@@ -314,10 +373,15 @@ export class EditorSession {
   readonly lostNote: string | undefined;
   readonly takenNote: string | undefined;
   private readonly onWritten: SessionOptions["onWritten"];
-  /** Texts a matched-list item held in other languages when it was removed, by the item's path: what Undo must tell about. */
-  private readonly removedTexts = new Map<string, readonly string[]>();
-  /** Languages whose texts Undo puts back empty in the draft, said once its write is saved. */
-  private undoLostPending: readonly string[] | null = null;
+  /** The matched-list removal the editor's toast or the open field can undo, with the versions its texts come from. */
+  private removal: TrackedRemoval | null = null;
+  private removalCount = 0;
+  private readonly removalListeners = new Set<() => void>();
+  /** Removals whose item waits to be written back with its restoreTexts, by path, until that write is answered. */
+  private readonly restores = new Map<string, TrackedRemoval>();
+  /** The removals being undone now: each goes on when its field closes or another item is removed. */
+  private readonly reversing = new Map<TrackedRemoval, Promise<{ ok: boolean; missing: readonly string[] }>>();
+  /** Texts Undo couldn't bring back, shown over the field that undid a removal. */
   undoLostIn: readonly string[] = [];
   /** Texts a choice has put in the history already, by path: where the next one couldn't be kept, choosing again keeps only that. */
   private readonly kept = new Map<string, JsonValue[]>();
@@ -463,10 +527,13 @@ export class EditorSession {
   trackUndo(paths: readonly string[] | null): void {
     if (paths === null) {
       this.undoing = null;
-      this.removedTexts.clear();
+      this.endRemoval();
       this.undoLostIn = [];
-      this.undoLostPending = null;
       return;
+    }
+    if (this.undoing === null) {
+      this.endRemoval();
+      this.undoLostIn = [];
     }
     this.undoing = {
       fields: new Map(),
@@ -562,10 +629,225 @@ export class EditorSession {
     return this.undoable.can;
   }
 
-  /** Remembers that an item being removed holds another language's own texts, for what Undo says after it. */
-  noteRemovedTexts(path: string, locales: readonly string[]): void {
-    if (locales.length === 0) this.removedTexts.delete(path);
-    else this.removedTexts.set(path, [...locales]);
+  /**
+   * Records a matched-list removal so Undo can put it back: the item or single component, its place, and later the
+   * versions the core names for the other languages. Returns true when the editor's toast should offer the Undo; while
+   * a field is open over the page, that field's own Undo uses it instead.
+   */
+  trackRemoval(path: string, item: JsonValue, listPath: string | null = null, key: string | null = null): boolean {
+    let beforeKey: string | null = null;
+    let afterKey: string | null = null;
+    if (listPath !== null && key !== null) {
+      const list = getAt(this.values, listPath, this.buffer.shape);
+      const keys = Array.isArray(list) ? list.flatMap((one) => (isObject(one) && typeof one["key"] === "string" ? [one["key"]] : [])) : [];
+      const at = keys.indexOf(key);
+      beforeKey = at > 0 ? keys[at - 1]! : null;
+      afterKey = at >= 0 && at + 1 < keys.length ? keys[at + 1]! : null;
+    }
+    this.setRemoval({
+      id: ++this.removalCount,
+      path,
+      listPath,
+      key,
+      item: cloneJson(item),
+      beforeKey,
+      afterKey,
+      restoreTexts: null,
+      settled: false,
+      folded: this.buffer.holdsUnsent(path),
+      missing: [],
+    });
+    return this.undoing === null;
+  }
+
+  /** Whether the removal just made can be undone now (the editor's toast or an open field). */
+  get canUndoRemoval(): boolean {
+    return this.removal !== null && !this.readOnly;
+  }
+
+  /** The tracked removal's id, 0 when there is none. */
+  get currentRemovalId(): number {
+    return this.removal?.id ?? 0;
+  }
+
+  /** Told whenever the tracked removal is set or ends. */
+  onRemovalChange(listener: () => void): () => void {
+    this.removalListeners.add(listener);
+    return () => {
+      this.removalListeners.delete(listener);
+    };
+  }
+
+  private setRemoval(removal: TrackedRemoval | null): void {
+    if (removal === null && this.removal === null) return;
+    this.removal = removal;
+    for (const listener of this.removalListeners) listener();
+  }
+
+  /** Ends the removal Undo offered now: closing its toast, a later removal, or leaving the field. */
+  endRemoval(): void {
+    if (this.removal !== null && this.reversing.has(this.removal)) return;
+    this.setRemoval(null);
+  }
+
+  /** Whether a change takes a tracked removal's item out: by itself, as the whole item written over, or within what held it. */
+  private takesOut(c: Change, removal: TrackedRemoval): boolean {
+    if (isRemovalAt(c, removal.path)) return true;
+    if (c.kind === "op") return removal.folded && c.op.op === "insert" && isInside(removal.path, pathOf(c));
+    return (removal.key !== null && c.path === removal.path) || (removal.folded && isInside(removal.path, c.path));
+  }
+
+  /** The versions from the write result that carried a tracked removal, and the languages it couldn't bring back. */
+  private noteWriteResult(batch: Batch, result: AuthoringResult<"entries.update">): void {
+    for (const removal of new Set([...(this.removal === null ? [] : [this.removal]), ...this.reversing.keys()])) {
+      // Its removal may still wait: an earlier change of the same item says nothing about it.
+      if (removal.settled || this.buffer.pending.some((c) => isRemovalAt(c, removal.path)) || !batch.changes.some((c) => this.takesOut(c, removal))) continue;
+      removal.restoreTexts = restoreTextsOf(result) ?? {};
+      removal.settled = true;
+    }
+    for (const [path, removal] of this.restores) {
+      if (!batch.changes.some((c) => putsBack(c, removal))) continue;
+      removal.missing = notRestoredOf(result);
+      this.undoLostIn = removal.missing;
+      this.restores.delete(path);
+      // The undo is written: closing the toast or leaving the removal to the next claim read.
+      if (this.removal === removal) this.setRemoval(null);
+    }
+  }
+
+  /** Whether these changes include only the removal of the tracked item in its field. */
+  private removalOnlyChange(batch: Batch, removal: TrackedRemoval): boolean {
+    const field = topOf(removal.path);
+    const inField = batch.changes.filter((c) => topOf(pathOf(c)) === field);
+    return inField.length > 0 && inField.every((c) => isRemovalAt(c, removal.path));
+  }
+
+  /** The field a warning's pointer is in, or null when it names no top field. */
+  private static warningField(path: string | null | undefined): string | null {
+    if (path === null || path === undefined || !path.startsWith("/fields/")) return null;
+    const rest = path.slice("/fields/".length);
+    const end = rest.search(/[.\[/]/);
+    return end < 0 ? rest : rest.slice(0, end);
+  }
+
+  /**
+   * The warnings the form shows: `textsLost` from the removal this toast offers Undo for is left out, since the toast
+   * already says the removal and offers to take it back. A warning about another field stays; if the same write
+   * changed anything else in the same field, nothing there is hidden because the warning doesn't say which item.
+   */
+  private visibleWarnings(batch: Batch, warnings: readonly Warning[]): readonly Warning[] {
+    const removal = this.removal;
+    if (removal === null || !this.removalOnlyChange(batch, removal)) return warnings;
+    const field = topOf(removal.path);
+    return warnings.filter((w) => !(w.code === "textsLost" && EditorSession.warningField(w.path) === field));
+  }
+
+  /** Whether a tracked removal is still waiting in the buffer and has not gone to the host. */
+  private isUnsentRemoval(removal: TrackedRemoval): boolean {
+    const waiting = this.buffer.pending.some((c) => isRemovalAt(c, removal.path));
+    const sent = (this.buffer.inflight?.changes ?? []).some((c) => isRemovalAt(c, removal.path));
+    return waiting && !sent;
+  }
+
+  /** Takes an unsent removal back locally: nothing has gone to the host. */
+  private takeBackUnsent(removal: TrackedRemoval): void {
+    if (removal.listPath !== null && removal.key !== null && isObject(removal.item)) {
+      if (!this.buffer.takeBackRemoval(removal.listPath, removal.key, removal.item)) return;
+    } else {
+      if (!this.buffer.takeBackValueRemoval(removal.path, removal.item)) return;
+    }
+    this.changed(removal.path);
+    this.state = this.buffer.dirty ? "saving" : "saved";
+    if (this.buffer.pending.length > 0) this.schedule();
+    else this.updateState();
+  }
+
+  /**
+   * Undoes the matched-list removal the editor announced: unsent or waiting for a retry, it is taken back locally;
+   * if it is unknown whether it landed, the idempotent write is retried to get its result. Then the item is inserted
+   * again at its place with the versions from the result. What was typed later in other items stays. Returns whether
+   * it worked, and the languages whose texts couldn't come back. When it didn't, the removal stays tracked, and
+   * undoing it again goes on from there.
+   */
+  undoRemoval(): Promise<{ ok: boolean; missing: readonly string[] }> {
+    const { removal } = this;
+    if (removal === null || this.readOnly) return Promise.resolve({ ok: false, missing: [] });
+    const under = this.reversing.get(removal);
+    if (under !== undefined) return under;
+    const run = this.reverse(removal)
+      .then((ok) => {
+        if (ok && this.removal === removal) this.setRemoval(null);
+        if (!ok) this.changed(null);
+        return { ok, missing: removal.missing };
+      })
+      .finally(() => this.reversing.delete(removal));
+    this.reversing.set(removal, run);
+    return run;
+  }
+
+  private async reverse(removal: TrackedRemoval): Promise<boolean> {
+    // Unsent: take it back locally, nothing goes to the host.
+    if (this.isUnsentRemoval(removal)) {
+      this.takeBackUnsent(removal);
+      return true;
+    }
+    while (!removal.settled && this.running !== null) await this.running;
+    if (!removal.settled) {
+      const sent = (this.buffer.inflight?.changes ?? []).some((c) => this.takesOut(c, removal));
+      if (sent && this.unsure) {
+        // Nobody knows whether it landed: the idempotent write is tried again to learn it.
+        await this.retry();
+        if (!removal.settled) return false;
+      } else if (this.buffer.takeBackFailedRemoval(removal.path)) {
+        // The write answered with an error and waits for a retry, or is held: drop its removal so it is never sent again.
+        this.changed(removal.path);
+        if (this.buffer.pending.length > 0) this.schedule();
+        else this.updateState();
+        return true;
+      } else if (removal.folded && !sent) {
+        // The item was never sent: it goes back into the form, and no other language had it.
+        this.putBack(removal);
+        this.schedule();
+        return true;
+      } else return false;
+    }
+    const { path } = removal;
+    // An undo that waited and was discarded is made again.
+    if (this.restores.get(path) === removal && this.unsavedAt(path)) this.buffer.releaseHeld(path);
+    else {
+      const there = getAt(this.values, path, this.buffer.shape);
+      if (there !== undefined && there !== null) {
+        // Someone put it back, or something else in its place, meanwhile: theirs stays.
+        this.restores.delete(path);
+        return isObject(there) && isObject(removal.item) && there["key"] === removal.item["key"];
+      }
+      this.restores.set(path, removal);
+      this.putBack(removal);
+    }
+    this.schedule();
+    await this.flush();
+    if (this.undoing !== null) for (const [top, f] of this.undoing.fields) f.was = f.last = this.values[top];
+    if (this.restores.get(path) !== removal) return true;
+    // Someone else put it back meanwhile, so there was nothing to write.
+    if (this.unsavedAt(path) || getAt(this.buffer.server, path, this.buffer.shape) === undefined) return false;
+    this.restores.delete(path);
+    return true;
+  }
+
+  /** Shows a removed item or value again, at its place, as a change to be written. */
+  private putBack(removal: TrackedRemoval): void {
+    if (removal.listPath !== null && removal.key !== null && isObject(removal.item)) {
+      const list = getAt(this.values, removal.listPath, this.buffer.shape);
+      const keys = Array.isArray(list) ? list.flatMap((one) => (isObject(one) && typeof one["key"] === "string" ? [one["key"]] : [])) : [];
+      const anchor: { before?: string; after?: string } =
+        removal.afterKey !== null && keys.includes(removal.afterKey) ? { before: removal.afterKey }
+        : removal.beforeKey !== null && keys.includes(removal.beforeKey) ? { after: removal.beforeKey }
+        : keys.length > 0 ? { after: keys[keys.length - 1]! } : {};
+      this.buffer.op({ op: "insert", path: removal.listPath, value: removal.item, ...anchor }, true);
+    } else {
+      this.buffer.set(removal.path, removal.item, false, true);
+    }
+    this.changed(removal.path);
   }
 
   /**
@@ -579,8 +861,9 @@ export class EditorSession {
     if (this.place?.closed) this.place = null;
     this.undoLostIn = [];
     const back = [...this.buffer.undo(paths, Object.fromEntries([...fields].map(([top, f]) => [top, f.was ?? null])), this.undoing.unsaved, () => this.undoWrites())];
-    const lost = [...new Set(back.flatMap((w) => (w.kind === "op" && w.op.op === "insert" ? (this.removedTexts.get(itemPath(w.op.path, opKey(w.op))) ?? []) : [])))];
-    this.undoLostPending = lost.length > 0 ? lost : null;
+    // The field's Undo puts a removed item back through the same versions the editor's toast uses.
+    const { removal } = this;
+    if (removal !== null && back.some((w) => putsBack(w, removal))) this.restores.set(removal.path, removal);
     for (const [top, f] of fields) f.was = f.last = this.values[top];
     if (this.buffer.pending.length > 0) this.schedule();
     else this.updateState();
@@ -1141,9 +1424,11 @@ export class EditorSession {
     const patch = toPatch(batch.changes);
     // An ordinary request is cancelled as its tab closes.
     const options = { idempotencyKey, ...(this.leaving ? { keepalive: true } : {}) };
+    const restored = [...this.restores.values()].find((r) => batch.changes.some((c) => putsBack(c, r)));
+    const restoring = restored === undefined ? {} : { restoreTexts: restored.restoreTexts ?? {} };
     return this.missing && locale !== null
       ? this.api.call("entries.addLocale", { entry, locale, ...layer, fields: patch.set ?? {} }, options)
-      : this.api.call("entries.update", { entry, locale, ...layer, ...patch, baseRevision: batch.baseRevision }, options);
+      : this.api.call("entries.update", { entry, locale, ...layer, ...patch, ...restoring, baseRevision: batch.baseRevision }, options);
   }
 
   /** Holds the batch, or only these of its changes, as someone else has the lease or a claim on their fields. */
@@ -1264,19 +1549,17 @@ export class EditorSession {
         const result = await this.write(batch);
         this.taken = changeset;
         wrote = true;
+        this.noteWriteResult(batch, result);
         for (const other of otherLocalesOf(result)) carried.add(other);
-        if (this.undoLostPending !== null) {
-          this.undoLostIn = this.undoLostPending;
-          this.undoLostPending = null;
-        }
         const answer = this.besideClaims(fieldsOf(result.entry.fields), batch.changes);
         const conflicts = this.take(answer, true, () => this.buffer.succeeded(answer, result.entry.sys.revision));
         this.ownAnswered(batch.changes, answer);
         this.noteConflicts(conflicts);
         this.sys = result.entry.sys;
         this.markers = readMarkers(result.draft?.conflicts);
-        this.warnings = result.warnings;
-        this.placedWarnings = result.warnings.flatMap((warning) => {
+        const visible = this.visibleWarnings(batch, result.warnings);
+        this.warnings = visible;
+        this.placedWarnings = visible.flatMap((warning) => {
           const path = warning.path ? this.locate?.(warning.path, answer) : null;
           return path ? [{ path, warning }] : [];
         });
@@ -1380,9 +1663,12 @@ export class EditorSession {
 
   /** Why the last write isn't saved, while the state is `unsaved`: nothing answered (not that the host failed). */
   offline = false;
+  /** Whether the last failed write may have landed: nothing answered, or a proxy did for the host. */
+  private unsure = false;
 
   private failed(error: unknown): void {
     this.offline = !isAroniaError(error) || error.status === 0;
+    this.unsure = this.offline || (isAroniaError(error) && error.status !== 429 && error.status !== 500 && error.status !== 503);
     this.buffer.failed();
     this.state = "unsaved";
     this.changed(null);

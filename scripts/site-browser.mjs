@@ -5,6 +5,7 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { gotoQuiet, quiet as waitQuiet, trackNetwork } from './quiet.mjs';
 
 const ok = (text) => console.log(`  ok: ${text}`);
 const expect = (condition, text) => {
@@ -36,6 +37,7 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
     await context.exposeBinding('aroniaViolation', (_, text) => errors.push(`CSP: ${text}`));
     await context.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => window.aroniaViolation(`${e.violatedDirective} ${e.blockedURI} on ${location.href}`)));
     const page = await context.newPage();
+    trackNetwork(page);
     page.on('console', (m) => m.type() === 'error' && errors.push(`${m.text()} (${m.location().url})`));
     page.on('pageerror', (e) => errors.push(String(e)));
     return { context, page, errors };
@@ -80,7 +82,7 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
       shownImages += shown.length;
     }
   }
-  await page.waitForLoadState('networkidle');
+  await waitQuiet(page);
   quiet(errors, 'its pages');
   ok(`${label}: ${Object.keys(pages).length} pages in a browser, ${images ? `${shownImages / 2} images, ` : ''}nothing blocked${react ? ', hydrated' : ''}`);
 
@@ -101,20 +103,20 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
   }
 
   if (click) {
-    await page.goto(site + Object.keys(pages)[0], { waitUntil: 'networkidle' });
+    await gotoQuiet(page, site + Object.keys(pages)[0]);
     await page.evaluate(() => (window.sameDocument = true));
     await page.locator(`a[href="${click.href}"]`).first().click();
     await page.locator('h1', { hasText: click.h1 }).waitFor({ timeout: 15_000 });
     const same = (await page.evaluate(() => window.sameDocument)) === true;
     expect(same === (click.soft ?? false), `${label}: following a link ${same ? 'kept the document' : 'loaded a new document, so the page\'s scripts didn\'t run'}`);
-    await page.waitForLoadState('networkidle');
+    await waitQuiet(page);
     quiet(errors, 'following a link');
     ok(`${label}: a link is followed${same ? ' by the page\'s own scripts' : ''}`);
   }
 
   if (pager) {
     const phone = await open({ width: 320, height: 800 });
-    await phone.page.goto(site + pager, { waitUntil: 'networkidle' });
+    await gotoQuiet(phone.page, site + pager);
     const sideways = await phone.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
     expect(!sideways, `${label}: ${pager} scrolls sideways at 320px`);
     const current = () => phone.page.locator('nav[aria-label="Pages"] span[aria-current="page"]').first().textContent().then((text) => clean(text));

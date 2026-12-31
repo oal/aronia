@@ -220,6 +220,23 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
   const [drawerHead, setDrawerHead] = useState<HTMLElement | null>(null);
   const [drawerPanels, setDrawerPanels] = useState<HTMLElement | null>(null);
   const [strip, setStrip] = useState<HTMLElement | null>(null);
+  const stripRef = useRef<HTMLDivElement>(null);
+  const [stripScrolls, setStripScrolls] = useState(false);
+  // A strip that scrolls is reached by the keyboard, as WCAG 2.1.1 asks of a scrollable region.
+  useEffect(() => {
+    const el = stripRef.current;
+    if (!el) return;
+    const measure = () => setStripScrolls(el.scrollHeight > el.clientHeight + 1);
+    measure();
+    const resize = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    resize?.observe(el);
+    const mutation = typeof MutationObserver === "function" ? new MutationObserver(measure) : null;
+    mutation?.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => {
+      resize?.disconnect();
+      mutation?.disconnect();
+    };
+  }, []);
   const [file, setFile] = useState<HTMLElement | null>(null);
   const [cover, setCover] = useState<HTMLElement | null>(null);
   const [viewSlot, setViewSlot] = useState<HTMLElement | null>(null);
@@ -338,7 +355,7 @@ export function EditorLayout({ pending, editorKey, onMode, children }: { pending
             <div className="editor-slot" ref={setDrawerPanels} />
           </aside>
         </div>
-        <div className="editor-strip" data-testid="editor-strip">
+        <div className="editor-strip" data-testid="editor-strip" ref={stripRef} {...(stripScrolls ? { role: "region", "aria-label": t("editor.strip"), tabIndex: 0 } : {})}>
           <div className="editor-slot" ref={setStrip} />
         </div>
         {chrome.tools && away === null && !covered ? <TextToolsStrip slot={setToolsSlot} on={stage === "file" ? null : !page ? "text" : pageShows ? "page" : null} /> : null}

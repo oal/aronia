@@ -382,11 +382,18 @@ describe("the page cache and the message after a 303", () => {
     const param = await get("/contact?aronia_form=abc123");
     expect(param.headers.get("X-Aronia-Cache")).toBeNull();
     expect(param.headers.get("Cache-Control")).toBe("no-store");
+    expect(param.headers.get("Cache-Tag")).toBeNull();
     expect(await param.text()).toBe("render 2 /contact");
     const cookieOnly = await get("/contact", `${SENT_COOKIE}=${FORM}:0`);
     expect(cookieOnly.headers.get("X-Aronia-Cache")).toBeNull();
     expect(cookieOnly.headers.get("Cache-Control")).toBe("no-store");
+    expect(cookieOnly.headers.get("Cache-Tag")).toBeNull();
     expect(await cookieOnly.text()).toBe("render 3 /contact");
+    const sent = await get("/contact?aronia_form=abc123", `${SENT_COOKIE}=${FORM}:0`);
+    expect(sent.headers.get("X-Aronia-Cache")).toBeNull();
+    expect(sent.headers.get("Cache-Control")).toBe("no-store");
+    expect(sent.headers.get("Cache-Tag")).toBeNull();
+    expect(await sent.text()).toBe("render 4 /contact");
     // The cached plain page is untouched by either.
     const again = await get("/contact");
     expect([again.headers.get("X-Aronia-Cache"), await again.text()]).toEqual(["hit", "render 1 /contact"]);

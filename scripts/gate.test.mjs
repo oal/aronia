@@ -299,6 +299,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   expect("scripts/mcp-claude.mjs", ["e2e-mcp", ...ADMIN, "e2e-aot"]);
   expect("scripts/admin-shots.mjs", [...ADMIN, "e2e-aot"]);
   expect("scripts/razor-e2e.mjs", ["e2e-razor"]);
+  expect("scripts/quiet.mjs", ["e2e-m1", ...ADMIN, "e2e-razor", ...TEMPLATE, "e2e-template-sqlite", "e2e-aot"]);
   expect("scripts/site-browser.mjs", ["e2e-razor", ...TEMPLATE, "e2e-template-sqlite"]);
   expect("scripts/pack-npm.mjs", ["e2e-cli-dist", ...TEMPLATE, "e2e-template-sqlite"]);
   expect("scripts/e2e-pack.sh", [...TEMPLATE, "e2e-template-sqlite", "e2e-efcore", "e2e-efcore-sqlite"]);

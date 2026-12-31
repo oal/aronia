@@ -1,0 +1,16 @@
+---
+import DelayedForm from "../DelayedForm.astro";
+
+const slow = Astro.url.searchParams.get("slow") === "second" ? "second" : "first";
+const firstDelay = slow === "second" ? 1 : 80;
+const secondDelay = slow === "second" ? 80 : 1;
+const page = Astro.url.pathname + Astro.url.search;
+---
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Timed</title></head>
+  <body>
+    <h1>Timed</h1>
+    <div id="first"><DelayedForm delay={firstDelay} instance={0} page={page} /></div>
+    <div id="second"><DelayedForm delay={secondDelay} instance={1} page={page} /></div>
+  </body>
+</html>

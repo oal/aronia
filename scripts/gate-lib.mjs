@@ -237,6 +237,7 @@ export const SELECTION_ROWS = [
   [/^scripts\/mcp-claude\.mjs$/, ["e2e-mcp", ...ADMIN_STEPS, "e2e-aot"], "MCP helper"],
   [/^scripts\/(admin-e2e|admin-shots|assistant-model)\.mjs$/, [...ADMIN_STEPS, "e2e-aot"], "admin E2E helper"],
   [/^scripts\/m1-forms-e2e\.mjs$/, [], "e2e-m1 forms helper"],
+  [/^scripts\/quiet\.mjs$/, ["e2e-m1", ...ADMIN_STEPS, "e2e-razor", ...TEMPLATE_STEPS, "e2e-template-sqlite", "e2e-aot"], "quiet network helper"],
   [/^scripts\/razor-e2e\.mjs$/, ["e2e-razor"], "Razor E2E helper"],
   [/^scripts\/site-browser\.mjs$/, ["e2e-razor", ...TEMPLATE_STEPS, "e2e-template-sqlite"], "site browser helper"],
   [/^scripts\/pack-cli-npm\.mjs$/, ["e2e-cli-dist"], "CLI packaging helper"],
