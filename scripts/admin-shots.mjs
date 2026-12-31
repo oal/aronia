@@ -9721,6 +9721,57 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await until("the phone's deleted submission stayed in the inbox", async () => (await b.page.getByTestId(`open-${phoneFirst}`).count()) === 0);
   await noSidewaysScroll(b.page, "Forms, the inbox after deleting (en, light, phone)");
   await b.context.close();
+
+  // ---- The form itself, in two languages ----
+  const inputs = (name, topic, choices) => [
+    { key: "name", type: "formShortTextInput", fields: { label: name, required: true, name: "name" } },
+    { key: "topic", type: "formChoiceInput", fields: { label: topic, required: true, name: "topic", options: choices.map((label, i) => ({ key: `o${i + 1}`, type: "formOption", fields: { label } })) } },
+  ];
+  const signUp = await asDev("POST", "entries", {
+    type: "form",
+    site,
+    locale: "en",
+    fields: { title: "Sign up", submitText: "Send", successMessage: "Thank you. We have your place.", inputs: inputs("Your name", "Which evening?", ["Tuesday", "Thursday"]) },
+  });
+  const twoLanguages = signUp.entry.id;
+  await asDev("POST", `entries/${twoLanguages}/locales`, {
+    locale: "nb",
+    from: "en",
+    fields: { title: "Meld deg på", submitText: "Send inn", successMessage: "Takk. Du har fått plass.", inputs: inputs("Navnet ditt", "Hvilken kveld?", ["Tirsdag", "Torsdag"]) },
+  });
+  await asDev("POST", `entries/${twoLanguages}/publish`, {});
+  const inputsOf = async (locale) => (await asDev("GET", `entries/${twoLanguages}?locale=${locale}`)).fields.inputs;
+  const c = await openAsOla({ device: "desktop" });
+  await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=en&mode=edit`);
+  const inputList = c.page.locator('[data-path="inputs"]');
+  await inputList.waitFor({ timeout: 15_000 });
+  await inputList.getByRole("button", { name: "Add a component" }).last().click();
+  await c.page.getByRole("menuitem", { name: "Phone" }).click();
+  // The last card: an input's options are cards of their own, inside its card.
+  const added = inputList.locator(".item-card").last();
+  await added.locator('[data-path^="inputs"][data-path$=".label"] input').waitFor({ timeout: 10_000 });
+  await added.locator('[data-path$=".label"] input').fill("Phone number");
+  await added.locator('[data-path$=".label"] input').press("Tab");
+  await until("the new input isn't in both languages, with its label only in English", async () => {
+    const [en, nb] = [await inputsOf("en"), await inputsOf("nb")];
+    return en.length === 3 && nb.length === 3 && nb[2].key === en[2].key && en[2].fields.label === "Phone number" && !nb[2].fields.label && nb[0].fields.label === "Navnet ditt";
+  });
+  await check(c.page, c.errors, "A form in the editor (en, light, desktop)", { strict: true });
+  await shoot(c.page, "form-editor-en-light-desktop");
+  await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=nb&mode=edit`);
+  const hint = c.page.getByTestId("matched-hint").filter({ hasText: "Phone number" }).first();
+  await hint.waitFor({ timeout: 15_000 });
+  await hint.scrollIntoViewIfNeeded();
+  await check(c.page, c.errors, "A form's Norwegian texts in the editor (en, light, desktop)", { strict: true });
+  await shoot(c.page, "form-editor-in-norwegian-en-light-desktop");
+  const norwegian = c.page.locator('[data-path="inputs"] .item-card').last().locator('[data-path$=".label"] input');
+  await norwegian.fill("Telefonnummer");
+  await norwegian.press("Tab");
+  await until("the Norwegian label wasn't saved, or changed the English one", async () => (await inputsOf("nb"))[2].fields.label === "Telefonnummer" && (await inputsOf("en"))[2].fields.label === "Phone number");
+  await asDev("POST", `entries/${twoLanguages}/publish`, {});
+  await c.context.close();
+  ok("an input added in English came to the Norwegian form with the English label as a hint, and both were published");
+
   ok(`Forms works on a desktop and a phone; ${written.length} screenshots in ${out}`);
   return written;
 }
