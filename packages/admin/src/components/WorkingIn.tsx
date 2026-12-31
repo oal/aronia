@@ -37,7 +37,7 @@ export function useWorkingChangeset() {
   const refetchInterval = useLivePoll(CHANGESET_REFRESH_MS);
   return useQuery({
     queryKey: ["changeset", changeset, "get"],
-    queryFn: () => api.call("changesets.get", { changeset: changeset! }),
+    queryFn: ({ signal }) => api.call("changesets.get", { changeset: changeset! }, { signal }),
     enabled: changeset !== null,
     staleTime: CHANGESET_REFRESH_MS,
     refetchInterval,
