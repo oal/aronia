@@ -420,7 +420,7 @@ internal static partial class EntryLoader
         {
             await ctx.Content.LockEntriesAsync([.. ids.Order()], ct).ConfigureAwait(false);
         }
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct, only: new DraftsOf(null)).ConfigureAwait(false);
         return inputs.Values
             .Where(i => i.Entry.CreatedIn is null && i.Entry.Lifecycle == "active" && (ctx.ReadsEverySite || ctx.Actor.ReadsSite(i.Entry.SiteId)))
             .ToDictionary(i => i.Entry.Id, i => Load(ctx, i, null));
@@ -721,7 +721,10 @@ internal static partial class EntryLoader
     /// its state. In a step of another operation (<see cref="OperationContext.InStep"/>) nobody reads the view, and a plan
     /// has a thousand of them: it only names the entry, and reads nothing.
     /// </summary>
-    public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct, JsonArray? conflicts = null)
+    /// <param name="references">Reads what the references point at, instead of a query for this view (a read of many entries shares one).</param>
+    /// <param name="addresses">The entry's page addresses in the layer, read beforehand; null reads them.</param>
+    public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct, JsonArray? conflicts = null,
+        ReferenceExpander.Loader? references = null, IEnumerable<PageAddressRow>? addresses = null, JsonObject? fields = null)
     {
         var type = loaded.Type;
         var entry = loaded.Entry;
@@ -729,7 +732,7 @@ internal static partial class EntryLoader
         {
             return StepView(entry, locale);
         }
-        var fields = loaded.CurrentFields(locale);
+        fields ??= loaded.CurrentFields(locale);
         var title = Title(type, fields);
         var site = entry.SiteId is { } siteId ? ctx.Schema.FindSite(siteId) : null;
         var readLocale = locale ?? DefaultLocale(ctx.Schema, entry.SiteId);
@@ -738,7 +741,7 @@ internal static partial class EntryLoader
         var alternates = new Dictionary<string, string>(StringComparer.Ordinal);
         if (type.IsPage && site is not null)
         {
-            foreach (var page in await ctx.Content.GetPageAddressesAsync(loaded.Layer ?? ChangesetRules.SharedLayer, [entry.Id], ct).ConfigureAwait(false))
+            foreach (var page in addresses ?? await ctx.Content.GetPageAddressesAsync(loaded.Layer ?? ChangesetRules.SharedLayer, [entry.Id], ct).ConfigureAwait(false))
             {
                 if (page.SiteId != site.Id)
                 {
@@ -758,7 +761,7 @@ internal static partial class EntryLoader
         // Read before the references are expanded and personal values withheld.
         var addressNeeds = type.IsPage && site is not null && address is null && (locale is not null || !type.HasVariants) ? Routing.MissingFields(type, loaded.CurrentParent, fields) : [];
 
-        var (built, withheld) = await CompleteFieldsAsync(ctx, loaded, locale, fields, conflicts, null, ct).ConfigureAwait(false);
+        var (built, withheld) = await CompleteFieldsAsync(ctx, loaded, locale, fields, conflicts, references, ct).ConfigureAwait(false);
 
         // The part a locale read reports timestamps and the version of: the variant for a type with variants.
         var main = type.HasVariants ? loaded.Variant(readLocale) : loaded.Invariant;

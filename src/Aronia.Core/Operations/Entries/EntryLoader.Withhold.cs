@@ -77,6 +77,7 @@ internal static partial class EntryLoader
         return result switch
         {
             EntryView view => View(view),
+            EntryReads reads => reads with { Items = [.. reads.Items.Select(item => item with { Locales = [.. item.Locales.Select(View)] })] },
             EntryList list => list with { Items = [.. list.Items.Select(Summary)] },
             EntrySearchResult search => search with { Items = [.. search.Items.Select(hit => hit with { Entry = Summary(hit.Entry) })] },
             RedirectList redirects => redirects with { Items = [.. redirects.Items.Select(Redirect)] },
