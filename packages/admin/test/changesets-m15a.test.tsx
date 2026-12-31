@@ -464,6 +464,38 @@ describe("a request under review", () => {
     expect(new URL(fake.calls.find((c) => pathOf(c) === `${BASE}/entries`)!.path, "https://x").searchParams.has("changeset")).toBe(false);
   });
 
+  it("shows which languages came along and where texts are kept when a draft moves into the request", async () => {
+    const fake = host("open", (call) => {
+      if (pathOf(call) === `${BASE}/entries` && call.method === "GET") {
+        return { status: 200, body: { items: [{ id: E3, type: "article", locale: "en", title: "A fresh page", status: "unpublished", site: "main", url: null, locales: ["en"], parent: null, updatedAt: "2026-11-29T09:00:00Z" }], next: null } };
+      }
+      if (pathOf(call) === `${BASE}/changesets/${CS}/entries`) {
+        return {
+          status: 200,
+          body: {
+            ...(view("open") as { [key: string]: Json }),
+            warnings: [
+              { code: "languagesEntered", path: null, message: "The shared drafts of 'nb' entered the changeset", locales: ["nb"] },
+              { code: "textsLost", path: "/fields/items", message: "Carrying the changeset's matched list replaced the shared value", locales: ["sv"] },
+            ],
+          },
+        };
+      }
+      return undefined;
+    });
+    renderAt(`/admin/changesets/${CS}`, fake);
+    await act("add-entry");
+    const dialog = await screen.findByTestId("add-entry-dialog");
+    fireEvent.click(await within(dialog).findByText("A fresh page"));
+    fireEvent.click(await within(dialog).findByText("Move the draft here"));
+    fireEvent.click(within(dialog).getByTestId("add-entry-confirm"));
+    const warnings = await within(dialog).findByTestId("add-entry-warnings");
+    expect(warnings.textContent).toContain("Norwegian Bokmål came along into the request too");
+    expect(warnings.textContent).toContain("Texts in Swedish were replaced or removed");
+    fireEvent.click(within(dialog).getByTestId("add-entry-warnings-close"));
+    await waitFor(() => expect(screen.queryByTestId("add-entry-dialog")).toBeNull());
+  });
+
   it("removes an entry after a dry run", async () => {
     const fake = host("open", (call) => (pathOf(call) === `${BASE}/changesets/${CS}/entries/${E2}/remove` ? { status: 200, body: view("open") } : undefined));
     renderAt(`/admin/changesets/${CS}`, fake);

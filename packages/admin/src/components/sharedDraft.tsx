@@ -7,6 +7,8 @@ import { useState } from "react";
 import { useApp } from "../app.js";
 import { useI18n } from "../i18n/i18n.js";
 import { ProblemNotice } from "./Problem.js";
+import { Notice } from "./ui.js";
+import { matchedWarningTexts } from "../editor/matchedWarnings.js";
 import { refreshAfterChange } from "./refresh.js";
 import { Button } from "./ui.js";
 
@@ -29,17 +31,21 @@ export function SharedOnlyChip() {
 
 /** Adds an entry's shared draft to a changeset and refreshes every list that shows it. */
 export function useAddToChangeset(changeset: string | null) {
+  const { t, languageName, list } = useI18n();
   const { api } = useApp();
   const client = useQueryClient();
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<{ entry: string; error: unknown } | null>(null);
+  const [warnings, setWarnings] = useState<readonly string[]>([]);
   const add = async (entry: string): Promise<boolean> => {
     if (changeset === null) return false;
     setPending(entry);
     setError(null);
+    setWarnings([]);
     try {
-      await api.call("changesets.addEntry", { changeset, entry, from: "shared" });
+      const result = await api.call("changesets.addEntry", { changeset, entry, from: "shared" });
       await refreshAfterChange(client, changeset);
+      setWarnings(matchedWarningTexts(result.warnings, { t, languageName, list }));
       return true;
     } catch (err) {
       setError({ entry, error: err });
@@ -48,13 +54,13 @@ export function useAddToChangeset(changeset: string | null) {
       setPending(null);
     }
   };
-  return { add, pending, error, clear: () => setError(null) };
+  return { add, pending, error, warnings, clear: () => setError(null) };
 }
 
 /** "Add to changeset" for one entry, with the refusal under it when there is one. */
 export function AddToChangesetButton({ entry, changeset, onAdded, title }: { entry: string; changeset: string; onAdded?: () => void; title: string }) {
   const { t } = useI18n();
-  const { add, pending, error } = useAddToChangeset(changeset);
+  const { add, pending, error, warnings } = useAddToChangeset(changeset);
   return (
     <>
       <Button
@@ -73,6 +79,13 @@ export function AddToChangesetButton({ entry, changeset, onAdded, title }: { ent
         {pending ? t("shared.adding") : t("shared.add")}
       </Button>
       {error ? <ProblemNotice error={error.error} /> : null}
+      {warnings.length > 0 ? (
+        <Notice tone="warning" title={t("changeset.warning.title")} testId="add-to-changeset-warnings">
+          {warnings.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </Notice>
+      ) : null}
     </>
   );
 }

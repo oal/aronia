@@ -13,6 +13,7 @@ import { holderName, type LeaseState } from "./lease.js";
 import { UnsavedNotice } from "./leave.js";
 import { isElsewhere, LeaseNotice, saysWhatWaits } from "./TakenOver.js";
 import { MarkersNotice } from "./markers.js";
+import { matchedWarningTexts } from "./matchedWarnings.js";
 import type { FocusRequest } from "./preview/link.js";
 import type { FormSaving } from "./saving.js";
 import type { EditorSession } from "./session.js";
@@ -58,9 +59,17 @@ export function StripNotices({
   // Refused for what the note on the text already says.
   const told = (from === null && saysWhatWaits(lease, session)) || waits !== null && session.conflictList().length === 0 && session.heldAt().every((h) => h.refusal.reason === (waits.for === "right" ? "missingPermission" : "draftLeased"));
   const leasedBy = session.warnings.filter((w) => w.code === "leasedBy");
+  const matched = matchedWarningTexts(session.warnings, i18n);
   return (
     <>
       <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={onTakeOver} quiet={covered} />
+      {matched.length > 0 ? (
+        <Notice tone="warning" testId="matched-warnings" title={t("changeset.warning.title")}>
+          {matched.map((text) => (
+            <p key={text}>{text}</p>
+          ))}
+        </Notice>
+      ) : null}
       {leasedBy.length > 0 && lease.status === "mine" ? (
         <Notice tone="warning" testId="leased-by">
           {leasedBy.map((w, i) => (

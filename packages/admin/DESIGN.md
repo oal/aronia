@@ -388,7 +388,7 @@ by the text, `spark` among them.
 ### Badges, chips and tokens
 - 22 px, 4 px corners, a soft fill and the tone's ink, 12 px/600; tones accent, changeset (with its dot), success,
   warning (amber with its line), danger. No pills.
-- **A matched list** (`.matched-hint`, `.matched-limit`, `.matched-undo-texts`): one list in every language, each with its own texts. Another language's text sits under an empty field in `--text-2`, with the language's name in `--text-3` 600; the reason a language-limited grant cannot add, move or remove items and Undo's note about texts gone empty sit in an attention wash (`--attn-soft`, 3 px `--attn` edge). The locale menu marks a language with missing texts by an amber badge (`.locale-missing`) and the switcher by an alert icon in `--attn` (`.locale-missing-mark`); the publish dialog's language choice is a fieldset (`.publish-languages`) with a checkbox per language and the left-out ones' reason beside them. Colour never carries it alone: every state has its words.
+- **Matched lists** use shared hints; the locale menu marks missing texts.
 - Restricted: a 14 px lock in `--text-2` (`.restricted-mark`) where a row is tight (the tree; its words are
   visually hidden and its title), a neutral badge with the lock and who reads it (`.badge-restricted`) where there is
   room (the media library), and the lock with "Only Members" beside a field's label (`.field-visibility`). A visibility

@@ -124,6 +124,23 @@ describe("the list in every language", () => {
   });
 });
 
+describe("warnings about other languages", () => {
+  it("shows the core's languagesEntered and textsLost warnings in plain words with the languages' names", async () => {
+    const world = matchedWorld({
+      locales: ["en", "nb"],
+      writeWarnings: [
+        { code: "languagesEntered", path: null, message: "The shared drafts of 'nb' entered the changeset", locales: ["nb"] },
+        { code: "textsLost", path: "/fields/items", message: "Carrying the changeset's matched list replaced the shared value", locales: ["sv"] },
+      ],
+    });
+    await open(world, "en");
+    fireEvent.click(await screen.findByRole("button", { name: /Add Item/ }));
+    const notice = await screen.findByTestId("matched-warnings");
+    expect(notice.textContent).toContain("Norwegian Bokmål came along into the request too");
+    expect(notice.textContent).toContain("Texts in Swedish were replaced or removed");
+  });
+});
+
 describe("texts that need translating", () => {
   it("shows the original language's text as a hint beside an empty field of a new item, tied to it for screen readers", async () => {
     const world = matchedWorld({ locales: ["en", "nb"], missing: ["nb"] });
@@ -322,12 +339,12 @@ describe("publishing some languages", () => {
     const dialog = await screen.findByTestId("publish-entry");
     await within(dialog).findByTestId("publish-languages");
     fireEvent.click(await within(dialog).findByTestId("publish-ask"));
-    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language of the entry goes along"));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language with a draft goes along"));
     expect(within(dialog).queryByTestId("publish-languages")).toBeNull();
     fireEvent.click(within(dialog).getByTestId("publish-back"));
     await within(dialog).findByTestId("publish-languages");
     fireEvent.click(await within(dialog).findByTestId("publish-schedule"));
-    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language of the entry goes along"));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-languages-all").textContent).toContain("Every language with a draft goes along"));
     expect(within(dialog).queryByTestId("publish-languages")).toBeNull();
   });
 
@@ -358,6 +375,24 @@ describe("publishing some languages", () => {
       await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/cs1/entries` && (c.body as { entry?: string }).entry === ID)).toBe(true));
       expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/cs1/entries` && (c.body as { move?: boolean }).move === true)).toBe(true);
     }
+  });
+
+  it("shows the languages that came along before moving the entry into a request", async () => {
+    const world = matchedWorld({
+      locales: ["en", "nb"],
+      addEntryWarnings: [{ code: "languagesEntered", path: null, message: "The shared drafts of 'nb' entered the changeset", locales: ["nb"] }],
+    });
+    const fake = await open(world, "en");
+    fireEvent.click(await screen.findByTestId("editor-publish"));
+    const dialog = await screen.findByTestId("publish-entry");
+    await within(dialog).findByTestId("publish-languages");
+    fireEvent.click(await within(dialog).findByTestId("publish-ask"));
+    fireEvent.click(await within(dialog).findByTestId("publish-request-confirm"));
+    const notice = await within(dialog).findByTestId("publish-request-languages");
+    expect(notice.textContent).toContain("Norwegian Bokmål came along into the request too");
+    expect(within(dialog).getByTestId("publish-request-anyway").textContent).toBe("Move it in anyway");
+    fireEvent.click(within(dialog).getByTestId("publish-request-anyway"));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/cs1/entries` && (c.body as { move?: boolean }).move === true && c.confirmToken === "ct_add")).toBe(true));
   });
 
   it("keeps a language refused only for a required reference in the final dry run, and offers to tick it", async () => {

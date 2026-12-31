@@ -136,6 +136,7 @@ export function useFormValue({
     };
     // One answer may have several for a place (two references of a list, a list's own and how many more items).
     for (const p of session.placedWarnings) {
+      if (p.warning.code === "languagesEntered" || p.warning.code === "textsLost") continue;
       const label = pointerLabel(model, type, session.buffer.server, p.warning.path, builtInLabel(t));
       add({ ...p, warning: { ...p.warning, message: errorText(p.warning, i18n, label) } }, () => false);
     }

@@ -17,6 +17,7 @@ import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, EntryStatusBadge, Notice } from "../../components/ui.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { fieldLabel, typeLabel, type FormModel } from "../../model/form.js";
+import { matchedWarningTexts } from "../../editor/matchedWarnings.js";
 import { EditsGoChoice, NotAsItIsNotice, notAsItIs, WiderReadersText, widerReaders, type EditsGo } from "./EditsGo.js";
 import { useFormModel } from "./PublishProblems.js";
 
@@ -85,6 +86,7 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
   // Counts the checks: one more when what the last one showed is out of date.
   const [round, setRound] = useState(0);
   const [error, setError] = useState<unknown>(null);
+  const [warnings, setWarnings] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const turned = useRef(false);
@@ -225,6 +227,7 @@ export function AddEntryDialog({ view, isOpen, onClose }: { view: View; isOpen: 
   const [chosen, setChosen] = useState<Found | null>(null);
   const [from, setFrom] = useState<From>("shared");
   const [error, setError] = useState<unknown>(null);
+  const [warnings, setWarnings] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const q = useDebounced(text.trim(), 250);
   const inputId = useId();
@@ -234,6 +237,7 @@ export function AddEntryDialog({ view, isOpen, onClose }: { view: View; isOpen: 
     setText("");
     setChosen(null);
     setError(null);
+    setWarnings(null);
   }, [isOpen]);
   // What the shared draft has: the entries to bring in are found where people edit them.
   const results = useQuery({
@@ -257,9 +261,11 @@ export function AddEntryDialog({ view, isOpen, onClose }: { view: View; isOpen: 
     const how = from === "move" ? { move: true } : { from };
     api
       .call("changesets.addEntry", { changeset: view.id, entry: chosen.id, ...how })
-      .then(async () => {
+      .then(async (result) => {
+        const said = matchedWarningTexts(result.warnings, i18n);
         await refreshAfterChange(client, view.id);
-        onClose();
+        if (said.length > 0) setWarnings(said);
+        else onClose();
       })
       .catch((err: unknown) => setError(err))
       .finally(() => setBusy(false));
@@ -275,9 +281,24 @@ export function AddEntryDialog({ view, isOpen, onClose }: { view: View; isOpen: 
       <Modal className="modal modal-wide">
         <Dialog className="dialog picker" data-testid="add-entry-dialog">
           <Heading slot="title" className="dialog-title">
-            {chosen ? t("csEntries.addHow", { title: chosen.title ?? chosen.asset?.name ?? t("entry.untitled") }) : t("csEntries.addTitle")}
+            {warnings !== null ? t("changeset.warning.title") : chosen ? t("csEntries.addHow", { title: chosen.title ?? chosen.asset?.name ?? t("entry.untitled") }) : t("csEntries.addTitle")}
           </Heading>
-          {chosen === null ? (
+          {warnings !== null ? (
+            <>
+              <div className="dialog-body" data-testid="add-entry-warnings">
+                <Notice tone="warning" testId="add-entry-warnings-notice">
+                  {warnings.map((text) => (
+                    <p key={text}>{text}</p>
+                  ))}
+                </Notice>
+              </div>
+              <div className="dialog-actions">
+                <Button variant="primary" onPress={onClose} data-testid="add-entry-warnings-close">
+                  {t("common.close")}
+                </Button>
+              </div>
+            </>
+          ) : chosen === null ? (
             <>
               <div className="field">
                 <label className="field-label" htmlFor={inputId}>

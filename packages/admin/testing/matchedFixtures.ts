@@ -83,6 +83,10 @@ export interface MatchedWorld {
   page?: boolean;
   /** Other entries the publish dialog lists as the person's edits. */
   others?: readonly { id: string; title: string }[];
+  /** Warnings the addEntry move answers with (languagesEntered, textsLost). */
+  addEntryWarnings?: Json[];
+  /** Warnings entries.update answers with. */
+  writeWarnings?: Json[];
 }
 
 export function matchedWorld(
@@ -92,6 +96,8 @@ export function matchedWorld(
     rights?: { variant: string[]; invariant: string[]; matchedItems?: boolean };
     page?: boolean;
     others?: readonly { id: string; title: string }[];
+    addEntryWarnings?: Json[];
+    writeWarnings?: Json[];
   } = {},
 ): MatchedWorld {
   const locales = options.locales ?? ["en", "nb"];
@@ -106,6 +112,8 @@ export function matchedWorld(
     ...(options.rights ? { rights: options.rights } : {}),
     ...(options.page ? { page: true } : {}),
     ...(options.others ? { others: options.others } : {}),
+    ...(options.addEntryWarnings ? { addEntryWarnings: options.addEntryWarnings } : {}),
+    ...(options.writeWarnings ? { writeWarnings: options.writeWarnings } : {}),
   };
 }
 
@@ -126,6 +134,7 @@ const operations = [
   "entries.update",
   "entries.addLocale",
   "entries.publish",
+  "entries.approvers",
   "entries.validate",
   "entries.diff",
   "entries.events",
@@ -289,7 +298,7 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
           entry: entry(locale),
           draft: { revision: world.revision, changedFields: ["items"], conflicts: [] },
           changes: [{ path: "items", before: before["items"] ?? null, after: after["items"] ?? null }],
-          warnings: [],
+          warnings: world.writeWarnings ?? [],
           otherLocales,
           links: { preview: null, admin: null, live: null },
           undo: null,
@@ -413,10 +422,11 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
     if (path === `/entries/${id}/checkpoints`) return { status: 201, body: { versions: [], dryRun: dry } };
     if (path === "/preview-tokens")
       return { status: 201, body: { token: { id: "t1", kind: "preview", name: "Preview", display: "arp_abc…", user: null, client: null, agent: false, scopes: [], roles: [], site: "main", createdAt: ago(1), expiresAt: ago(-15), lastUsedAt: null, revokedAt: null }, secret: "arp_storybook" } };
+    if (path === "/entries/approvers") return { status: 200, body: { approvers: { names: ["Nora Berg"], count: 1, you: true } } };
     if (path === "/changesets" && call.method === "POST") return { status: 201, body: changesetView("cs1", "Request") };
     if (path === "/changesets" && call.method === "GET") return { status: 200, body: { items: [], next: null } };
     if (path === "/changesets/cs1" && call.method === "GET") return { status: 200, body: changesetView("cs1", "Request") };
-    if (path === "/changesets/cs1/entries") return { status: 200, headers: dry ? { "aronia-confirm-token": "ct_add" } : {}, body: { ...changesetView("cs1", "Request"), warnings: [] } };
+    if (path === "/changesets/cs1/entries") return { status: 200, headers: dry ? { "aronia-confirm-token": "ct_add" } : {}, body: { ...changesetView("cs1", "Request"), warnings: world.addEntryWarnings ?? [] } };
     if (path === "/changesets/cs1/request-review") return { status: 200, body: changesetView("cs1", "Request") };
     if (path === "/changesets/cs1/schedule") return { status: 200, headers: dry ? { "aronia-confirm-token": "ct_schedule" } : {}, body: { changeset: changesetView("cs1", "Request"), warnings: [] } };
     if (path === "/changesets/cs1/abandon") return { status: 200, body: changesetView("cs1", "Request") };

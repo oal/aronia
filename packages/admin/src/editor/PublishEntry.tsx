@@ -35,6 +35,7 @@ import { EndRefusal, type EndAct } from "./endTime/EndRefusal.js";
 import { EndTimeFields, useEndTime, type EndScope } from "./endTime/EndTimeFields.js";
 import { endsText, endText } from "./endTime/words.js";
 import { changedSince, revisionNow, stopped, useChecks, wentLive, type Answer, type Change, type Lack, type LanguageCheck, type Need, type Part, type Until, type Way } from "./publish/checks.js";
+import { matchedWarningTexts, type MatchedWarning } from "./matchedWarnings.js";
 import { useEdits, type Edit, type EditsList } from "./publish/edits.js";
 import { CallKeys, mayPass, savedSince, SharedMove, type Goal, type Lapse, type LeaseWarning } from "./publish/sharedMove.js";
 import type { EditorSession, EditorTarget } from "./session.js";
@@ -77,7 +78,13 @@ export type Released =
   /** Closed after a step failed: moved into a changeset, and neither published, scheduled nor sent (`unsure`: as far as is known). */
   | { kind: "moved"; entries: readonly string[]; changeset: { id: string; title: string }; unsure: boolean };
 
-type View = "pick" | "ask" | "schedule" | { leased: readonly LeaseWarning[]; goal: Goal } | { lapse: Lapse; goal: Goal };
+type View =
+  | "pick"
+  | "ask"
+  | "schedule"
+  | { leased: readonly LeaseWarning[]; notices?: readonly MatchedWarning[]; goal: Goal }
+  | { noticed: readonly MatchedWarning[]; goal: Goal }
+  | { lapse: Lapse; goal: Goal };
 
 const TITLE_MAX = 200;
 
@@ -429,7 +436,8 @@ export function PublishEntryDialog({
     const entries = going.map((entry) => ({ entry, revision: reread.current.get(entry) ?? shown.revisions.get(entry) ?? null }));
     try {
       const outcome = await move.current.run(entries, changesetName, goal, moveAnyway, ending === null ? null : { entry: opened, ...ending });
-      if (outcome.kind === "leased") return setView({ leased: outcome.warnings, goal });
+      if (outcome.kind === "leased") return setView({ leased: outcome.warnings, ...(outcome.notices ? { notices: outcome.notices } : {}), goal });
+      if (outcome.kind === "noticed") return setView({ noticed: outcome.warnings, goal });
       if (outcome.kind === "lapse") return setView({ lapse: outcome.lapse, goal });
     } catch (err) {
       const at = move.current.failed?.entry ?? null;
@@ -498,8 +506,10 @@ export function PublishEntryDialog({
   /** The button on the right, which Ctrl/Cmd+Enter presses too. */
   const main = () => {
     if (mainDisabled) return;
-    if (typeof view === "object") release("leased" in view ? view.goal : { ...view.goal, ...(view.goal.kind === "schedule" ? { despiteLapse: true } : {}) }, "leased" in view);
-    else if (asking) release(review());
+    if (typeof view === "object") {
+      const goal = "leased" in view || "noticed" in view ? view.goal : { ...view.goal, ...(view.goal.kind === "schedule" ? { despiteLapse: true } : {}) };
+      release(goal, "leased" in view || "noticed" in view);
+    } else if (asking) release(review());
     else if (view === "schedule") release({ kind: "schedule", at: when.iso!, despiteLapse: false });
     else if (some !== null || underway) release({ kind: "publish" });
     else run("publish", publish);
@@ -523,7 +533,11 @@ export function PublishEntryDialog({
         : busy === "schedule"
           ? t("publish.scheduling")
           : typeof view === "object"
-            ? t("leased" in view ? (view.goal.kind === "schedule" ? "publish.leased.schedule" : view.goal.kind === "publish" ? "publish.leased.publish" : "publish.request.moveAnyway") : "publish.schedule.anyway")
+            ? "leased" in view
+              ? t(view.goal.kind === "schedule" ? "publish.leased.schedule" : view.goal.kind === "publish" ? "publish.leased.publish" : "publish.request.moveAnyway")
+              : "noticed" in view
+                ? t("publish.languages.goOn")
+                : t("publish.schedule.anyway")
             : retry
               ? t("publish.request.retry")
               : asking
@@ -766,6 +780,12 @@ export function PublishEntryDialog({
                   {goesFirst}
                   {endFields}
                 </>
+              ) : "noticed" in view ? (
+                <Notice tone="warning" role="alert" testId="publish-request-languages" title={t("changeset.warning.title")}>
+                  {matchedWarningTexts(view.noticed, i18n).map((text, i) => (
+                    <p key={i}>{text}</p>
+                  ))}
+                </Notice>
               ) : "leased" in view ? (
                 <Notice tone="warning" role="alert" testId="publish-request-leased" title={t("publish.request.leasedTitle")}>
                   {view.leased.map((w, i) => (
@@ -773,6 +793,9 @@ export function PublishEntryDialog({
                       {count > 1 ? <strong>{titleOf(w.entry)}: </strong> : null}
                       {w.message}
                     </p>
+                  ))}
+                  {(view.notices ?? []).map((w, i) => (
+                    <p key={`notice-${i}`}>{matchedWarningTexts([w], i18n)[0]}</p>
                   ))}
                   <p>{t("publish.request.leasedText")}</p>
                 </Notice>

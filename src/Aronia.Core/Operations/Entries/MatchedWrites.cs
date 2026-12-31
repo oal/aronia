@@ -106,7 +106,7 @@ internal static class MatchedWrites
                 {
                     var history = WriterHistory ?? Loaded.Variant(writerLocale);
                     Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                        $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(history)}."));
+                        $"Changing the matched list '{field.Key}' in '{writerLocale}' removed or replaced texts that had been written there; they are kept in {Where(history)}.") { Locales = [writerLocale] });
                 }
                 writerLost |= probe.WriterLostTexts;
                 carries[field.Key] = probe.Changed;
@@ -137,7 +137,7 @@ internal static class MatchedWrites
                     {
                         var wherePart = PublishedLanguages?.Contains(locale) == true ? part with { Draft = null } : part;
                         Operation?.Warn(new WriteWarning("textsLost", "/fields/" + field.Key,
-                            $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(wherePart)}."));
+                            $"Carrying the matched list '{field.Key}' into '{locale}' removed or replaced texts that had been written there; they are kept in {Where(wherePart)}.") { Locales = [locale] });
                     }
                     lost |= carried.OtherLostTexts;
                 }
@@ -334,7 +334,7 @@ internal static class MatchedWrites
         var askedNames = asked is { Count: > 0 } ? string.Join(", ", asked.Order(StringComparer.Ordinal).Select(l => $"'{l}'")) : null;
         var with = askedNames is null ? "" : $" with {askedNames}";
         ctx.Warn(new WriteWarning("languagesEntered", null,
-            $"The shared drafts of {names} entered the changeset{with}, because the entry has a matched list and its languages go into a changeset together."));
+            $"The shared drafts of {names} entered the changeset{with}, because the entry has a matched list and its languages go into a changeset together.") { Locales = [.. coming.Order(StringComparer.Ordinal)] });
     }
 
     private static async ValueTask<List<string>> RefusedLocalesAsync(OperationContext ctx, LoadedEntry loaded, IEnumerable<string> locales, CancellationToken ct)
@@ -646,12 +646,12 @@ internal static class MatchedWrites
             foreach (var fieldKey in write.LostFields)
             {
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
-                    $"Carrying the matched list '{fieldKey}' into '{write.Locale}' removed or replaced texts that had been written there; they are kept in {Where(write.Part)}."));
+                    $"Carrying the matched list '{fieldKey}' into '{write.Locale}' removed or replaced texts that had been written there; they are kept in {Where(write.Part)}.") { Locales = [write.Locale] });
             }
             foreach (var (fieldKey, item) in write.LostItems)
             {
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
-                    $"Carrying the changeset's matched list '{fieldKey}' into '{write.Locale}' replaced the shared value or order of item '{item}'; it is kept in {Where(write.Part)}."));
+                    $"Carrying the changeset's matched list '{fieldKey}' into '{write.Locale}' replaced the shared value or order of item '{item}'; it is kept in {Where(write.Part)}.") { Locales = [write.Locale] });
             }
         }
     }
@@ -920,7 +920,7 @@ internal static class MatchedWrites
             foreach (var fieldKey in lostFields)
             {
                 ctx.Warn(new WriteWarning("textsLost", "/fields/" + fieldKey,
-                    $"Carrying the matched list '{fieldKey}' into '{locale}' after publishing removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}."));
+                    $"Carrying the matched list '{fieldKey}' into '{locale}' after publishing removed or replaced texts that had been written there; they are kept in {Where(sharedPart)}.") { Locales = [locale] });
             }
             await EditLeases.WarnCarryAsync(ctx, outcome.Before.Entry.Id, locale, ct).ConfigureAwait(false);
             var rev = await revision().ConfigureAwait(false);
