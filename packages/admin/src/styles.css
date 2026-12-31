@@ -12504,6 +12504,9 @@ table.redirect-table th:nth-child(2) {
   gap: var(--space-4);
   padding: var(--space-4) var(--space-5);
 }
+.forms-detail-body > :is(.loading, .notice) {
+  margin: 0;
+}
 .forms-detail-actions {
   display: flex;
   flex-wrap: wrap;

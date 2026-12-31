@@ -948,7 +948,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
   const fieldInvalid = lineErrors.length > 0;
   const nobody = text !== null && text.trim().length === 0;
   const conflictList = conflict ? (server ?? expected ?? []) : null;
-  const noSender = allowed && item?.hasRecipients === true && formsData?.emailSender === false;
+  const noSender = allowed && (server?.length ?? 0) > 0 && formsData?.emailSender === false;
   return (
     <>
       <DocumentPart id="forms-recipients-title" title={t("forms.tab.recipients")}>
