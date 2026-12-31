@@ -29,7 +29,9 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
     private readonly List<Dictionary<string, long>> _revisions = [];
     private readonly Dictionary<string, DateTimeOffset> _draftUpdated = new(StringComparer.Ordinal);
     private HttpClient? _other;
+    private DateTimeOffset _otherIssuedAt;
     private HttpClient? _limited;
+    private DateTimeOffset _limitedIssuedAt;
     private string? _changeset;
 
     public IReadOnlyDictionary<string, int> Counts => _counts;
@@ -38,9 +40,9 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
 
     public IReadOnlyDictionary<string, int> Reasons => _reasons;
 
-    public static Task<AroniaTestHost> StartHostAsync(bool blocking)
+    public static Task<AroniaTestHost> StartHostAsync(bool blocking, bool deFirst = false)
     {
-        ThreeLocaleModel.Use();
+        ThreeLocaleModel.Use(deFirst);
         return AroniaTestHost.StartAsync<ThreeLocaleModel>(cms => cms.AddSite<ThreeLocaleModel.Main>().AddSite<ThreeLocaleModel.Docs>(),
             configuration: new Dictionary<string, string?>
             {
@@ -710,11 +712,28 @@ internal sealed class MatchedListRunner(AroniaTestHost host, bool blockingLeases
         _ => node?.DeepClone(),
     };
 
-    private async Task<HttpClient> OtherAsync() =>
-        _other ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OtherWriter, "Kari", ["content:read", "content:write"], CancellationToken.None));
+    private async Task<HttpClient> OtherAsync()
+    {
+        // Each step advances the host clock 11 minutes; a token lasts 90 days.
+        if (_other is null || host.Clock.GetUtcNow() - _otherIssuedAt > TimeSpan.FromDays(80))
+        {
+            _other?.Dispose();
+            _other = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(OtherWriter, "Kari", ["content:read", "content:write"], CancellationToken.None));
+            _otherIssuedAt = host.Clock.GetUtcNow();
+        }
+        return _other;
+    }
 
-    private async Task<HttpClient> LimitedAsync() =>
-        _limited ??= host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(LimitedWriter, "Limited", ["content:read", "content:write"], CancellationToken.None));
+    private async Task<HttpClient> LimitedAsync()
+    {
+        if (_limited is null || host.Clock.GetUtcNow() - _limitedIssuedAt > TimeSpan.FromDays(80))
+        {
+            _limited?.Dispose();
+            _limited = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(LimitedWriter, "Limited", ["content:read", "content:write"], CancellationToken.None));
+            _limitedIssuedAt = host.Clock.GetUtcNow();
+        }
+        return _limited;
+    }
 
     private async Task<(HttpStatusCode Status, JsonNode? Json, string Text)> SendAsync(HttpClient client, HttpMethod method, string path, JsonObject? body)
     {
@@ -785,10 +804,15 @@ internal sealed class ThreeLocaleModel : IContentModel
 
     public static ContentModel Model => Current.Value ?? TestModel.TestModel.Model;
 
-    public static void Use()
+    public static void Use(bool deFirst = false)
     {
         var manifest = JsonNode.Parse(TestModel.TestModel.ManifestJson)!.AsObject();
-        ((JsonObject)manifest["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!)["locales"] = new JsonArray("en", "nb", "de", "fr");
+        var site = (JsonObject)manifest["sites"]!.AsArray().Single(s => (string?)s!["id"] == "docs")!;
+        site["locales"] = deFirst ? new JsonArray("de", "en", "nb", "fr") : new JsonArray("en", "nb", "de", "fr");
+        if (deFirst)
+        {
+            site["defaultLocale"] = "de";
+        }
         var types = manifest["types"]!.AsArray().Select(t => t!.DeepClone()).OrderBy(t => (string)t["key"]!, StringComparer.Ordinal).ToArray();
         manifest["types"] = new JsonArray(types);
         var hash = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString())));

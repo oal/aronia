@@ -33,9 +33,9 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
             throw Fail.Usage(UsageReason.BadInput, $"'{type.Key}' has no localized fields, so its only part is 'invariant'.", "Use parts/invariant.");
         }
         var part = type.Part(invariant);
-        var newVariant = !invariant && loaded.Variant(op.Locale) is null;
+        var startsVariant = !invariant && MatchedWrites.StartsFresh(loaded.Variant(op.Locale));
         IReadOnlyList<ChangeRow>? entryChanges = null;
-        if (newVariant && type.HasMatchedList && target.Changeset is not null)
+        if (startsVariant && type.HasMatchedList && target.Changeset is not null)
         {
             entryChanges = ctx.PlanEntries is { } planned
                 ? await planned.ChangesAsync(ctx, loaded.Entry.Id, ct).ConfigureAwait(false)
@@ -60,7 +60,7 @@ internal sealed class ReplacePartHandler : IOperationHandler<ReplacePart, EntryW
                 ? value?.DeepClone()
                 : field.CreateDefault();
         }
-        if (newVariant && type.HasMatchedList)
+        if (startsVariant && type.HasMatchedList)
         {
             new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx).SeedNewVariant(op.Locale, set, op.Fields);
         }
@@ -207,12 +207,27 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         // What the write is compared with: what its layer shows.
         MatchedWrites.Context? matched = null;
         var current = loaded.CurrentFields(locale);
-        // A variant the write creates starts its matched lists with the items another language has and empty texts
-        // (rule 10, as entries.addLocale without from does).
-        if (type.HasMatchedList && type.HasVariants && locale is not null && loaded.Variant(locale) is null)
+        IReadOnlyList<string> seeded = [];
+        // A variant the write creates, or a never-published one starting again, starts its matched lists with the items
+        // another language has and empty texts (rule 10, as entries.addLocale without from does).
+        if (type.HasMatchedList && type.HasVariants && locale is not null)
         {
-            matched = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx);
-            matched.SeedNewVariant(locale, current);
+            matched = new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx)
+            {
+                WriterHistory = originalLoaded.Variant(locale),
+                PublishedLanguages = enteredFromPublished,
+            };
+            if (MatchedWrites.StartsFresh(loaded.Variant(locale)))
+            {
+                var shown = (JsonObject)current.DeepClone();
+                matched.SeedNewVariant(locale, current);
+                seeded = [.. type.Variant.Fields.Select(f => f.Key).Where(key => !JsonNode.DeepEquals(shown[key], current[key]))];
+            }
+            // Reading a language that starts again shows its lists empty, so a list given whole says nothing about the items it starts with.
+            if (!ctx.MatchedCarryDisabled && originalLoaded.Variant(locale) is { } before && MatchedWrites.StartsFresh(before))
+            {
+                op = MatchedWrites.KeepUnseenItems(type, op, current);
+            }
         }
 
         // Writing into a changeset forks the parts the patch touches, from the published version (or, for a part never
@@ -322,7 +337,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 {
                     var liveStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], live,
                         bringCompanions: false, allowStayOut: false, includeLiveTargets: true,
-                        revision: enteringRevision, writerLocale: locale, ct).ConfigureAwait(false);
+                        revision: enteringRevision, writerLocale: locale, ct, checkLeases: false).ConfigureAwait(false);
                     if (liveStep.Entering.Count > 0)
                     {
                         enteringRevision = liveStep.Revision;
@@ -331,6 +346,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                             enteredFromPublished.Add(language);
                         }
                         loaded = liveStep.Loaded;
+                        // The carry plan must read the entry after the live languages entered.
+                        matched = null;
                         foreach (var paired in liveStep.CarriedOnly)
                         {
                             carriedOnlyEntering[paired.Key] = paired.Value;
@@ -355,7 +372,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             };
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, touchedFieldKeys);
         }
-
         if (enteringPlan is not null && enteredFromPublished.Count > 0)
         {
             enteringPlan = new MatchedWrites.EnteringPlan(enteringPlan.Loaded, [.. enteringPlan.Writes.Select(w =>
@@ -393,7 +409,18 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                         [.. carry.ChangedFields], carry.LostTexts ? [.. carry.ChangedFields] : [], [], carriedOnly);
                 }
             }
-            MatchedWrites.WarnLost(ctx, enteringPlan.Writes);
+            // A live language that entered only to receive the carry and ends where it was stays out of the changeset.
+            foreach (var language in enteredFromPublished.Where(l => l != locale))
+            {
+                if (otherWrites.TryGetValue(language, out var other) && originalLoaded.Variant(language) is { } before &&
+                    type.Variant.ChangedFields(other.After, before.CurrentFields).Count == 0)
+                {
+                    otherWrites.Remove(language);
+                    loaded = loaded.WithPart(before);
+                    working = working.WithPart(before);
+                }
+            }
+            MatchedWrites.WarnLost(ctx, [.. enteringPlan.Writes.Where(w => w.Locale == locale || otherWrites.ContainsKey(w.Locale))]);
         }
         if (enteringPlan is not null || otherWrites.Count > 0)
         {
@@ -422,6 +449,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             foreach (var schema in new[] { type.Invariant, type.Variant })
             {
                 var fields = outcome.ChangedFields.Where(f => schema.FindField(f) is not null).ToList();
+                if (!schema.IsInvariant && fields.Count > 0)
+                {
+                    // The items the language starts with are a change too: a write from an older revision conflicts with them.
+                    fields = [.. fields.Union(seeded, StringComparer.Ordinal)];
+                }
                 var part = schema.IsInvariant ? working.Invariant : working.Variant(locale);
                 var beforeFork = schema.IsInvariant ? originalLoaded.Invariant : originalLoaded.Variant(locale);
                 var forkChanged = part is { Draft: not null } && loaded.AllParts.FirstOrDefault(p => p.Locale == part.Locale)?.Draft is null
@@ -600,6 +632,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 Forking.EnsureNotTakenDown(part, targetChanges);
             }
             var current = loaded.WriterFields(locale);
+            if (type.HasMatchedList && type.HasVariants && MatchedWrites.StartsFresh(part))
+            {
+                new MatchedWrites.Context(ctx.Schema, loaded, target, entryChanges, ctx).SeedNewVariant(locale, current);
+            }
             var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
             var outcome = await EntryWrites.PatchAsync(ctx, loaded, current, sets[locale], null, rights, ct, storedByLocale?.GetValueOrDefault(locale), ctx.PlanEntries?.Heads)
                 .ConfigureAwait(false);

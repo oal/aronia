@@ -215,6 +215,12 @@ internal static class Publisher
         return outcomes;
     }
 
+    /// <summary>The way out of a language without a required text, in a changeset that takes writes.</summary>
+    internal const string TakeOut = " Or take that language out with changesets.removeEntry, with parts naming it.";
+
+    /// <summary>The same in a scheduled changeset, which takes no writes.</summary>
+    internal const string TakeOutScheduled = " The changeset is scheduled: unschedule it first (changesets.unschedule), take that language out with changesets.removeEntry and parts naming it, then schedule it and update it again.";
+
     /// <summary>
     /// Validates the publish as a whole against <paramref name="state"/> (the future published state before it), which
     /// it then holds the publish's after-states and planned routes. Without <paramref name="problems"/> it throws the first
@@ -375,25 +381,49 @@ internal static class Publisher
         if (issues.Count > 0)
         {
             var reason = issues.Any(i => i.Issue.Code == "requiredMissing") ? ValidationReason.RequiredMissing : ValidationReason.FieldInvalid;
+            var changesetState = changesetId is { } stateId
+                ? (await ctx.Content.GetChangesetAsync(stateId, ct).ConfigureAwait(false))?.State
+                : null;
             ProblemFix? incompleteFix = null;
             if (changesetId is { } incompleteChangeset && issues.FirstOrDefault(i => i.Issue.Code == "requiredMissing").Part is { } incompletePart)
             {
-                incompleteFix = new ProblemFix("changesets.removeEntry", new JsonObject
-                {
-                    ["changeset"] = incompleteChangeset.ToString(),
-                    ["entry"] = entry.Id.ToString(),
-                    ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
-                    // Without it the draft is thrown away for good. An entry created in the changeset refuses it and says why.
-                    ["move"] = true,
-                });
+                incompleteFix = changesetState is not (ChangesetStates.Open or ChangesetStates.InReview or ChangesetStates.Approved)
+                    ? new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = incompleteChangeset.ToString() })
+                    : new ProblemFix("changesets.removeEntry", new JsonObject
+                    {
+                        ["changeset"] = incompleteChangeset.ToString(),
+                        ["entry"] = entry.Id.ToString(),
+                        ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
+                        // Without it the draft is thrown away for good. An entry created in the changeset refuses it and says why.
+                        ["move"] = true,
+                    });
             }
+            static string Describe((PartState Part, FieldIssue Issue) i) =>
+                i.Issue.Message + (i.Issue.Item is { } item ? $" in item '{item}'" : "") + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'");
+            var missing = issues.Where(i => i.Issue.Code == "requiredMissing" && !i.Part.IsInvariant)
+                .Select(i => (i.Issue.Item, i.Part.Locale)).Distinct().ToList();
+            var hint = "Set the fields listed in 'errors' on the draft, then publish again.";
+            if (missing.Count > 0)
+            {
+                hint += " The required text is missing in " +
+                    string.Join(", ", missing.Select(m => (m.Item is null ? "the language" : $"item '{m.Item}' in") + $" '{m.Locale}'")) + ".";
+                if (incompleteFix?.Operation == "changesets.unschedule")
+                {
+                    hint += TakeOutScheduled;
+                }
+                else if (incompleteFix?.Operation == "changesets.removeEntry")
+                {
+                    hint += TakeOut;
+                }
+            }
+            hint += parts.SelectMany(p => RetiredTexts(p, p.CurrentFields)).Any()
+                ? " A retired field can't be set: discard the draft if the entry is published, or leave [Filterable] (on a slug, [Sortable] too) off the field in the model."
+                : "";
             throw Fail.Validation(reason, "The entry can't be published",
-                string.Join(" ", issues.Select(i => i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'") + ".")) +
+                string.Join(" ", issues.Select(i => Describe(i) + ".")) +
                     (count > 1 ? $" (entry '{entry.Id}')" : ""),
-                "Set the fields listed in 'errors' on the draft, then publish again." + (parts.SelectMany(p => RetiredTexts(p, p.CurrentFields)).Any()
-                    ? " A retired field can't be set: discard the draft if the entry is published, or leave [Filterable] (on a slug, [Sortable] too) off the field in the model."
-                    : ""),
-                [.. issues.Select(i => new ProblemError(i.Issue.Path, i.Issue.Code, i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'"))
+                hint,
+                [.. issues.Select(i => new ProblemError(i.Issue.Path, i.Issue.Code, Describe(i))
                 {
                     Entry = entry.Id,
                     Locale = i.Part.IsInvariant ? null : i.Part.Locale,
