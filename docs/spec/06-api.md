@@ -1595,9 +1595,9 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   sent to the host nor parsed by the shaper (storage still reads and rewrites the stored JSON server-side to filter it).
   Listings, single entries, singletons, resolve, trees, search hits, preview stacks and
   overlays, webhook delivery documents and field-fallback lenders all use it; `where`, `sort`, keyset paging and counts
-  still run on the whole stored document. The shaper still parses and upgrades only the selected keys (so older and
-  pending models are served the same), and unselected fields receive default nodes internally only for the upgrade and
-  are dropped before the response, exactly as before; what is returned is unchanged. A search snippet comes
+  still run on the whole stored document. The shaper parses and upgrades only the selected keys (so older and
+  pending models are served the same), and unselected fields receive default nodes only for the upgrade and
+  are dropped before the response. A search snippet comes
   from the text kept with the search document, whatever is selected ([10](10-platform.md#search)); a document read for it where none
   is kept is internal, never returned in `fields`. Reference stubs are cut
   to what they show; selected/expanded whole reference documents are still read whole. A computed value's
@@ -1641,16 +1641,18 @@ parameters, engine call), and the routes and the OpenAPI document are generated 
   visibility makes the answer private as in a listing.
 - **`sort`** takes up to four keys: `[Sortable]` fields (not decimals or references) and `publishedAt`, `updatedAt`,
   `createdAt`, `firstPublishedAt`, `title`. A name is the content field when that field is `[Sortable]` in every
-  queried type; otherwise the system field with that name, if any; otherwise refused. Missing values sort last
-  ascending and first descending; `null` or empty text counts as missing for `title` and every `[Sortable]` text field (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
+  queried type; otherwise the system field with that name, if any; otherwise refused. So a type whose own `title`
+  field isn't `[Sortable]` sorts `title` by the entry's title, and if that field later becomes `[Sortable]`, `sort=title`
+  sorts by the field. The entry id, ascending, always breaks ties. Missing values sort last ascending and first
+  descending; `null` or empty text counts as missing for `title` and every `[Sortable]` text field
+  (`nullif(sort_keys ->> 'field', '!!')` on Postgres and SQLite, the key indexes' expression);
   other content fields are read as `NULLIF(doc->'fields'->'key', 'null')`, the expression their value indexes
   are built on. Both directions are served by the indexes.
 - **Paging** is keyset: `next` is an opaque cursor, encrypted and authenticated (AES-GCM, with keys derived from `Aronia:Query:CursorKey`, the same on
   every replica; unset, a random key made once and kept in the system schema's `system_keys`, which every replica
-  shares): it can be passed on in a page's link without saying anything of the row it stands at, which another reader may not see, and the same position is always the same cursor. It is bound to the site, locale, types, `where` and `sort` (`where` canonicalized since M10-A: object keys sorted at
-  every level, arrays in order, so the same filter from a query string, a POST body, a GraphQL literal or GraphQL
-  variables shares its cursors); when the sort uses language keys (system `title` or a `[Sortable]` text field) the
-  fingerprint also carries the key version, so a cursor from before #497 or another version is `badCursor`. A cursor
+  shares): it can be passed on in a page's link without saying anything of the row it stands at, which another reader may not see, and the same position is always the same cursor. It is bound to the site, locale, types, `where` and `sort` (`where` canonicalized: object keys sorted at
+  every level, arrays in order); when the sort uses language keys (system `title` or a `[Sortable]` text field) the
+  fingerprint also carries the key version, so another key version is `badCursor`. A cursor
   sent with another query, altered, or carrying values that don't fit the sort keys (a title or text field key that
   isn't one `SortKeys.IsKey` makes, or a feed, routes or tree position that doesn't parse) is `badCursor`. `limit` is 1–500 (default 50). `count=exact` adds `total`
   from the same snapshot.
