@@ -108,6 +108,8 @@ export class SharedMove {
   #stoppedEmpty = false;
   /** The end time it has by now, as it was sent. */
   #ended: string | null = null;
+  /** The entry whose end time was to go in it. */
+  #endOf: string | null = null;
 
   constructor(api: AuthoringClient) {
     this.#api = api;
@@ -117,6 +119,7 @@ export class SharedMove {
   async run(entries: readonly EntryToMove[], title: string, goal: Goal, moveAnyway = false, end: End | null = null): Promise<MoveOutcome> {
     this.failed = null;
     this.#stoppedEmpty = false;
+    this.#endOf = end?.entry ?? null;
     const changeset = await this.#step("create", null, () => this.#create(title));
     const waiting = entries.filter((e) => !this.moved.has(e.entry));
     // Each move's dry run comes before the first move, so an entry saved since it was checked stops it with nothing moved.
@@ -179,7 +182,8 @@ export class SharedMove {
       // An end time in it made it another version, and it may have been sent after all.
       if (this.#goal !== null || this.failed?.step === "end") {
         const now = await this.#api.call("changesets.get", { changeset: made.id });
-        if (now.state !== "open") return null;
+        // Written in meanwhile, by a colleague or in another tab: it stays, with what they wrote.
+        if (now.state !== "open" || !now.entries.every((e) => e.id === this.#endOf && e.parts.length === 0 && e.changes.every((c) => c.kind === "publishUntil"))) return null;
         this.#version = now.version;
       }
     } catch {

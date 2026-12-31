@@ -242,6 +242,43 @@ describe("an end time that needs approval", () => {
     await waitFor(() => expect(screen.queryByTestId("end-dialog")).toBeNull());
     expect(abandoned).toBe(1);
   });
+
+  // Nobody answers the asking: the request is there, and the dialog offers it until it is closed.
+  const row = (id: string, parts: Json[], kind: string | null): Json => ({ id, type: "article", title: "Seeds", created: false, parts, changes: kind === null ? [] : [{ kind, locale: null }] });
+  const part: Json = { locale: "en", revision: 1, changedFields: ["summary"], conflicts: [] };
+  it.each([
+    ["drops a request that has only the end time", [row(HERE, [], "publishUntil")], 1],
+    ["keeps a request somebody wrote another entry in", [row(HERE, [], "publishUntil"), row(CHILD, [part], null)], 0],
+    ["keeps a request somebody wrote in the same entry in", [row(HERE, [part], "publishUntil")], 0],
+    ["keeps a request that has another change of the entry", [row(HERE, [], "publishUntil"), row(HERE, [], "unpublish")], 0],
+  ])("%s, when asking got no answer and the dialog is closed", async (_, entries, dropped) => {
+    let abandoned = 0;
+    let read = 0;
+    const fake: Fake = host({
+      status: "published", sys: { publishUntilEntry: LATE },
+      first: (call) => {
+        if (pathOf(call) === `/entries/${HERE}/publish-until` && !(call.body as { changeset?: string }).changeset) return asks;
+        if (pathOf(call) === `/changesets/${CS}/request-review`) throw new TypeError("Failed to fetch");
+        if (pathOf(call) === `/changesets/${CS}/abandon`) return isDry(call) ? { status: 200, headers: { "aronia-confirm-token": "ab" }, body: {} } : (abandoned++, { status: 200, body: {} });
+        if (pathOf(call) === `/changesets/${CS}` && call.method === "GET") return (read++, { status: 200, body: { id: CS, title: "End", state: "open", version: 7, publishAt: null, contentHash: "h", entries } });
+        return undefined;
+      },
+    });
+    await details(fake);
+    await press("end-cancel");
+    await press("end-confirm");
+    await waitFor(() => expect(read).toBeGreaterThan(0));
+    const before = read;
+    fireEvent.click(await waitFor(() => {
+      const keep = screen.getByRole<HTMLButtonElement>("button", { name: "Keep the end time" });
+      expect(keep.disabled).toBe(false);
+      return keep;
+    }));
+    await waitFor(() => expect(read).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.queryByTestId("end-dialog")).toBeNull());
+    await new Promise((done) => setTimeout(done, 50));
+    expect(abandoned).toBe(dropped);
+  });
 });
 
 describe("the publish dialog", () => {
