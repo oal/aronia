@@ -1623,19 +1623,26 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await check(a.page, a.errors, "add locale (en, light, desktop)");
   await shoot(a.page, "locales-add-en-light-desktop");
   const before = { aborted: a.refreshes.aborted(), logged: a.logged.length };
+  const previewFrame = await a.page.locator('[data-testid="preview-frame"]').elementHandle();
+  const previewSrc = await previewFrame.getAttribute("src");
   await addDialog.getByRole("button", { name: /^Add Norwegian/ }).click();
   await a.page.waitForURL(/locale=nb/, { timeout: 15_000 });
   await ready(a.page);
+  await until("the preview frame didn't go away or move after adding the locale", async () => {
+    const connected = await previewFrame.evaluate((el) => el.isConnected).catch(() => false);
+    return !connected || (await previewFrame.getAttribute("src").catch(() => null)) !== previewSrc;
+  });
+  await a.refreshes.settled("the preview after adding the locale");
   const english = await read(about, "en");
   await until("the Norwegian variant didn't start as a copy of English", async () => (await read(about, "nb").catch(() => ({}))).heading === english.heading);
   if ((await a.page.locator('[data-path="heading"] input').inputValue()) !== english.heading) fail("the editor didn't open the new Norwegian variant");
   // Add locale takes the pane away from the variant it showed. A frame still reading then has its call cut off and logs a
   // failed fetch, which says nothing about the page: only that console error, only from the preview site's scripts, and
   // only when a call was cut off by this step, is left out.
-  await a.refreshes.settled("the preview after adding the locale");
   if (a.refreshes.aborted() > before.aborted)
     for (const { text, url } of a.logged.slice(before.logged))
       if (text.startsWith("TypeError: Failed to fetch") && url.startsWith(`${new URL(previewSite).origin}/`)) a.errors.splice(a.errors.indexOf(text), 1);
+  await cspCheck(a.page, "the added locale (en, light, desktop)", a.errors);
   ok("the locale switcher listed Norwegian as missing; Add locale copied English into a Norwegian draft and opened it");
 
   // 2. Translation mode (Norwegian UI, light): the English form with Norwegian beside each localized field; then the
