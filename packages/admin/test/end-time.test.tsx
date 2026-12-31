@@ -182,6 +182,81 @@ describe("an end time once it is live", () => {
   });
 });
 
+describe("what a date field can't read", () => {
+  it("says so in the publish dialog's Schedule step, for both dates and times", async () => {
+    await open(host());
+    await press("publish-schedule");
+    tickEnd();
+    const cases: readonly (readonly [string, string, string])[] = [
+      ["schedule-date", "schedule-date-unreadable", "Enter a date that exists, with day, month and year."],
+      ["schedule-time", "schedule-time-unreadable", "Enter a time with hours and minutes."],
+      ["end-date", "end-date-unreadable", "Enter a date that exists, with day, month and year."],
+      ["end-time", "end-time-unreadable", "Enter a time with hours and minutes."],
+    ];
+    for (const [testId, messageId, message] of cases) {
+      const input = screen.getByTestId<HTMLInputElement>(testId);
+      fireEvent.change(input, { target: { value: "" } });
+      Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
+      fireEvent.input(input);
+      fireEvent.keyUp(input);
+      expect(screen.queryByTestId(messageId)).toBeNull();
+      fireEvent.blur(input);
+      const said = screen.getByTestId(messageId);
+      expect(said.textContent).toBe(message);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(input.getAttribute("aria-describedby")!.split(" ")).toContain(said.id);
+    }
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("an end time in an approved request", () => {
+  const openDetails = async () => {
+    const drawer = await screen.findByTestId("editor-drawer-toggle").catch(() => null);
+    if (screen.queryByRole("tab", { name: "Details" }) === null && drawer) fireEvent.click(drawer);
+    fireEvent.click(await screen.findByRole("tab", { name: "Details" }));
+  };
+  const inChangeset = (state: string, sys: { [key: string]: Json } = {}) => host({ status: "published", sys, made: { title: "Spring campaign", state } });
+
+  it.each([
+    ["set", {}, "end-set"],
+    ["change", { publishUntilEntry: LATE }, "end-change"],
+    ["cancel", { publishUntilEntry: LATE }, "end-cancel"],
+  ] as const)("says in the %s dialog that an approved request needs approval again", async (_action, sys, button) => {
+    const fake = inChangeset("approved", sys);
+    renderAt(`/admin/entries/${HERE}?locale=en&mode=edit&changeset=${CS}`, fake);
+    await openDetails();
+    await waitFor(() => expect(screen.getByTestId("working-in").textContent).toContain("Spring campaign"));
+    await press(button);
+    const notice = await screen.findByTestId("end-drops-approval");
+    expect(notice.textContent).toBe("The request is approved. With this change it has to be approved again.");
+    expect(notice.getAttribute("role")).toBe("status");
+    expect(screen.getByTestId("end-dialog").textContent).toContain("The change goes into the request you work in, and counts when that is published.");
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it.each(["open", "in_review"])("says nothing about approval in a %s request", async (state) => {
+    const fake = inChangeset(state);
+    renderAt(`/admin/entries/${HERE}?locale=en&mode=edit&changeset=${CS}`, fake);
+    await openDetails();
+    await waitFor(() => expect(screen.getByTestId("working-in").textContent).toContain("Spring campaign"));
+    await press("end-set");
+    await screen.findByText("The change goes into the request you work in, and counts when that is published.");
+    expect(screen.queryByTestId("end-drops-approval")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("says nothing about approval in the shared draft", async () => {
+    const fake = host({ status: "published" });
+    renderAt(`/admin/entries/${HERE}?locale=en&mode=edit`, fake);
+    await openDetails();
+    await press("end-set");
+    await screen.findByTestId("end-dialog");
+    expect(screen.queryByTestId("end-drops-approval")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+});
+
 describe("the draft's newer changes", () => {
   const taken = (locale: string, fields: string[], replaced: string[] = []): Json => ({ entry: HERE, locale, fields, replaced });
   const layer = (state: string): Json => ({ changeset: { id: CS, title: "Spring campaign", kind: "named", state, owner: ola }, locale: "en", revision: 2, changedFields: ["summary"], conflicts: 0, updatedBy: ola, updatedAt: "2026-11-29T09:00:00Z" });

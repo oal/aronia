@@ -1,6 +1,7 @@
 // Covers: ScheduleFields.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
+import { fireEvent, screen } from "storybook/test";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import type { Handler, Json } from "../../../testing/fakeHost.js";
 import { changesetHost, changesets, changesetView } from "../../../testing/fixtures.js";
@@ -57,6 +58,20 @@ export const ScheduleDialogOpen: Story = { args: { which: "schedule" } };
 
 /** With a time chosen by when the person's roles from an identity provider no longer count: what to do about it. */
 export const ScheduleRolesLapse: Story = { args: { which: "schedule" }, parameters: { fakeHost: rolesLapse(changesets.april) } };
+
+/** A date that doesn't exist (31 April): the browser gives the page an empty value, and the field says what to enter. */
+export const ScheduleUnreadableDate: Story = {
+  args: { which: "schedule" },
+  play: async () => {
+    const input = await screen.findByTestId<HTMLInputElement>("schedule-date");
+    fireEvent.change(input, { target: { value: "" } });
+    Object.defineProperty(input, "validity", { configurable: true, value: { badInput: true } });
+    fireEvent.input(input);
+    fireEvent.keyUp(input);
+    fireEvent.blur(input);
+    await screen.findByTestId("schedule-date-unreadable");
+  },
+};
 
 export const AbandonDialogOpen: Story = { args: { which: "abandon" } };
 

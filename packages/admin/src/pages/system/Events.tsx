@@ -9,7 +9,8 @@ import { useAccess, useAdminClient, useApp } from "../../app.js";
 import { DocumentPage, EmptyDocument, Read } from "../../components/DocumentPage.js";
 import { ListFiltersButton, ListPanel } from "../../components/ListPanel.js";
 import { Icon } from "../../components/icons.js";
-import { Badge, Button, RelativeTime, SelectField, TextInputField, type Option } from "../../components/ui.js";
+import { Badge, Button, InputError, RelativeTime, SelectField, TextInputField, type Option } from "../../components/ui.js";
+import { useUnreadable } from "../../components/unreadable.js";
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import type { MessageKey, PlainKey } from "../../i18n/types.js";
 import { eventTypeLabel, type EventType } from "../../model/eventLabels.js";
@@ -151,13 +152,31 @@ export function EventsPage({ filters }: { filters: EventFilters }) {
 function SinceField({ value, onChange }: { value: string | undefined; onChange: (since: string | undefined) => void }) {
   const { t, dateTime } = useI18n();
   const id = useId();
+  const shown = dayOf(value);
+  const unreadable = useUnreadable(shown);
   const exact = value !== undefined && withinDay(value);
+  const errorId = `${id}-unreadable`;
+  const describedBy = [exact ? `${id}-exact` : null, unreadable.bad ? errorId : null].filter((part): part is string => part !== null).join(" ") || undefined;
   return (
     <div className="field">
       <label className="field-label" htmlFor={id}>
         {t("events.filter.since")}
       </label>
-      <input id={id} className="input input-date" type="date" value={dayOf(value)} onChange={(e) => onChange(startOfDay(e.target.value))} aria-describedby={exact ? `${id}-exact` : undefined} />
+      <input
+        id={id}
+        className="input input-date"
+        type="date"
+        value={shown}
+        onChange={(e) => onChange(startOfDay(e.target.value))}
+        aria-invalid={unreadable.bad || undefined}
+        aria-describedby={describedBy}
+        {...unreadable.on}
+      />
+      {unreadable.bad ? (
+        <InputError id={errorId}>{t("date.unreadable")}</InputError>
+      ) : unreadable.held ? (
+        <InputError held>{t("date.unreadable")}</InputError>
+      ) : null}
       {exact ? (
         <p className="field-description" id={`${id}-exact`}>
           {t("events.filter.sinceExact", { when: dateTime(value) })}
