@@ -355,7 +355,7 @@ internal static class QueryEndpoints
 
     /// <summary>
     /// What a Query API response varies on: <c>Authorization</c>, and the visitor's groups when the request names them
-    /// (they narrow a read token's; docs/spec/06-api.md#tokens).
+    /// (they narrow a read token's; docs/spec/06-api.md#query-api).
     /// </summary>
     internal static string VaryOn(HttpContext context) =>
         context.Request.Headers.ContainsKey(Aronia.Reading.ReadScopes.VisitorGroupsHeader) ? "Authorization, " + Aronia.Reading.ReadScopes.VisitorGroupsHeader : "Authorization";

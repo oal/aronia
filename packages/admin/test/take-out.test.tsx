@@ -156,7 +156,7 @@ async function open(host: Host, title = "Planning a spring garden") {
   renderAt(`/changesets/${CS}`, host);
   const rail = await screen.findByTestId("compare-rail");
   fireEvent.click(within(rail).getAllByTestId("compare-entry-pick").find((b) => b.textContent!.includes(title))!);
-  fireEvent.click(await screen.findByRole("button", { name: `Take ${title} out of the schedule` }));
+  fireEvent.click(await screen.findByRole("button", { name: `Take out of the schedule: ${title}` }));
   return screen.findByTestId("take-out-dialog");
 }
 async function start(host: Host, title?: string) {

@@ -6,7 +6,6 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { useEffect, useState, type MouseEvent } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";

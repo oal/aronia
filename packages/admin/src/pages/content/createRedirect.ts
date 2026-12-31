@@ -1,4 +1,4 @@
-// Making a redirect entry: an ordinary entry of the model's redirect type (docs/spec/03-content-model.md#redirects), drafted
+// Making a redirect entry: an ordinary entry of the model's redirect type (docs/spec/03-content-model.md#routes), drafted
 // where the person's edits go. The core checks it as it checks any other; its refusal and warnings are given as they come.
 import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";

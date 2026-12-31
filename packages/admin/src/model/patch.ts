@@ -332,7 +332,7 @@ export interface Rebased {
 }
 
 /**
- * A value as what it is, without what the core expands into it on every read (docs/spec/06-api.md#references): a
+ * A value as what it is, without what the core expands into it on every read (docs/spec/06-api.md#entries-components-and-references-on-the-wire): a
  * reference or asset stub (`{ id, type, sys: { title, url }, … }`) is its `id`; a shared component (`sys.ref` an entry
  * id) is its key, type and ref, not its entry's fields; an embedded component's `sys: { ref: null }` and an internal
  * link's `url` (the linked entry's address) go, as does an external link's `url` (its `href` again). Those change when

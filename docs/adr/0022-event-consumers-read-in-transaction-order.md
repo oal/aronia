@@ -42,7 +42,7 @@ events sort after everything already read. Nothing is skipped, whatever order tr
 - The change feed and environment sync use the same cursor shape.
 - The ids are the server's: a database restored on another one brings ids that server hasn't given out ([Another server's ids](#another-servers-ids-413)).
 
-## Lock order (as built, M8-B2; changeset rows M9-B1; placement locks M14-A3; sync sources and the reset's tables, #27; the draft-routes lock, #185; mounts' settings, #189/#190; removing a created page, #204; recorded moves' cycle check, #211)
+## Lock order
 
 Every transaction takes its locks in one order, so two can't each hold what the other waits for:
 

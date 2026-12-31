@@ -6,8 +6,8 @@
 // an open changeset the person chooses instead of a new one.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouterState } from "@tanstack/react-router";
-import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from "react";
-import { Button as AriaButton, Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { mayRun, useAccess, useApp, useSite, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { confirmed, dryRun, dryRunOutdated } from "../confirmation.js";
 import { Icon } from "../components/icons.js";

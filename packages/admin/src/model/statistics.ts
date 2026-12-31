@@ -6,12 +6,9 @@ export type Findings = AuthoringResult<"statistics.findings">;
 export type Finding = Findings["items"][number];
 export type Collecting = Findings["collecting"];
 export type Part = "people" | "search" | "bots";
-export type SiteStatistics = AuthoringResult<"statistics.site">;
 export type EntryStatistics = AuthoringResult<"statistics.entry">;
 export type PageRow = AuthoringResult<"statistics.pages">["items"][number];
-export type PageCounts = NonNullable<AuthoringResult<"statistics.pages">["counts"]>;
 export type SearchRow = AuthoringResult<"statistics.searches">["items"][number];
-export type MissingRow = AuthoringResult<"statistics.missing">["items"][number];
 
 export type Days = NonNullable<AuthoringInput<"statistics.site">["days"]>;
 export const DAYS: readonly Days[] = [7, 28, 90];

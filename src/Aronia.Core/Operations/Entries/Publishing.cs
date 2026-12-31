@@ -334,7 +334,7 @@ internal static class Publishing
     }
 
     /// <summary>
-    /// A required reference's target must be readable by everyone who can read the referrer (docs/spec/09-security.md#visibility):
+    /// A required reference's target must be readable by everyone who can read the referrer (docs/spec/09-security.md#visibility-m20):
     /// in this state, the referrer's effective visibility implies the target's. Checked both ways: the entry's own
     /// required references, and, when its effective visibility narrows, the required references published content holds
     /// to it. Optional references stay <c>null</c> for readers who can't see the target.

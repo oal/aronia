@@ -140,7 +140,7 @@ public sealed record ListEntryEvents : IOperation<EntryEventList>, IValidatableO
 /// <summary>A page of an entry's events, newest first; <see cref="Next"/> continues it.</summary>
 public sealed record EntryEventList(IReadOnlyList<EntryEventView> Items, string? Next);
 
-/// <summary>An event: its type, the changeset it happened in (null: the shared drafts or publishing), who and when, and its payload (docs/spec/10-platform.md#events).</summary>
+/// <summary>An event: its type, the changeset it happened in (null: the shared drafts or publishing), who and when, and its payload (docs/spec/10-platform.md#event-log).</summary>
 public sealed record EntryEventView(Guid Id, string Type, Guid? Changeset, ActorView Actor, DateTimeOffset At, JsonObject Payload);
 
 /// <summary>

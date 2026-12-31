@@ -4716,7 +4716,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
 
   // One entry taken out while it is scheduled: what will happen first, then off the schedule, out, and scheduled for the same time.
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "Spring opening hours, extended" }).click();
-  await a.page.getByRole("button", { name: "Take Spring opening hours, extended out of the schedule" }).click();
+  await a.page.getByRole("button", { name: "Take out of the schedule: Spring opening hours, extended" }).click();
   const takeOut = a.page.getByTestId("take-out-dialog");
   await takeOut.getByTestId("take-out-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out: ${await takeOut.innerText()}`));
   await check(a.page, a.errors, "take out of the schedule");
@@ -5836,9 +5836,9 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     const tick = (name) => form.locator(".checkbox", { hasText: name }).first().click();
     await form.getByRole("textbox", { name: "Name" }).fill("search-index");
     await form.getByRole("textbox", { name: "Address" }).fill(hookUrl);
-    await tick(/Changeset created/);
+    await tick(/Request created/);
     if ((await form.getByTestId("webhook-documents").count()) !== 0) fail("the form offers documents for a changeset event");
-    await tick(/Changeset created/);
+    await tick(/Request created/);
     await tick(/Entry published/);
     await form.getByText("Filters").click();
     await form.getByRole("textbox", { name: "Content types" }).fill("article");
@@ -11204,7 +11204,7 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
       if (device === "phone") await press(page.getByTestId("review-open-panel"));
       await press(page.getByTestId("compare-entry-pick").filter({ hasText: title }).first());
       if (device === "phone" && !(await page.getByTestId("review-take-out").first().isVisible())) await press(page.getByTestId("review-open-panel"));
-      await press(page.getByRole("button", { name: `Take ${title} out of the schedule` }));
+      await press(page.getByRole("button", { name: `Take out of the schedule: ${title}` }));
       await takeOut.getByTestId("take-out-confirm").and(page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out (${device}): ${await takeOut.innerText()}`));
       if (!(await takeOut.getByTestId("edits-keep").locator("input").isChecked())) fail(`keeping the edits isn't what is chosen (${device})`);
       if (entry === kept.id) {

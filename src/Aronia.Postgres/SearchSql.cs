@@ -15,13 +15,13 @@ namespace Aronia.Postgres;
 internal static class SearchSql
 {
     /// <summary>
-    /// " AND" the reader is admitted by <paramref name="column"/>'s visibility (docs/spec/09-security.md#visibility): a
+    /// " AND" the reader is admitted by <paramref name="column"/>'s visibility (docs/spec/09-security.md#visibility-m20): a
     /// single name it unlocks, or every requirement of a combined one (<c>visibility_admits</c>, the same rule as
     /// <c>VisibilityRule.Admits</c>). <paramref name="seen"/> is a text[] parameter.
     /// </summary>
     public static string VisibilityFilter(string column, string seen) => $" AND ({column} = ANY({seen}) OR visibility_admits({column}, {seen}))";
 
-    /// <summary>The most matches a search ranks (docs/spec/06-api.md#search).</summary>
+    /// <summary>The most matches a search ranks (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search).</summary>
     public const int MaxCandidates = 1000;
 
     private const string Simple = "'simple'::regconfig";
