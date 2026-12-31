@@ -951,6 +951,21 @@ public sealed class FormsSiteTests
     }
 
     [Fact]
+    public async Task A_view_that_is_given_another_form_takes_a_number_of_that_form()
+    {
+        await using var host = await StartAsync();
+        await host.SeedAsync($$"""
+            { "create": "formPage", "key": "switching", "site": "main", "parent": { "$key": "home" }, "locale": "en", "fields": {
+                "slug": "switching-footer", "heading": "Contact", "form": { "$key": "{{FormKey}}" } } }
+            """);
+        var page = await host.GetAsync("/en/switching-footer");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Equal(2, Regex.Matches(page.Text, $"name=\"form\" value=\"{FormId}\"").Count);
+        var ids = Regex.Matches(page.Text, " id=\"(aronia-form-[^\"]+)\"").Select(m => m.Groups[1].Value).ToList();
+        Assert.Equal(ids.Count, ids.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Fact]
     public async Task A_site_can_replace_only_the_wrapper_and_the_button_and_still_use_input_views()
     {
         await using var host = await StartAsync();

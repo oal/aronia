@@ -74,7 +74,7 @@ public sealed class FormView : SiteComponent
     private string? _instance;
     private bool _sent;
     private string? _sentMessage;
-    private bool _numbered;
+    private Guid? _numbered;
 
     /// <summary>The form's entry id.</summary>
     public Guid FormId => _formId;
@@ -94,10 +94,11 @@ public sealed class FormView : SiteComponent
             return;
         }
         _formId = Value.Id;
-        if (!_numbered)
+        if (_numbered != _formId)
         {
-            // Taken before the first await, so that copies of one form keep the page's order.
-            _numbered = true;
+            // Taken before the first await, so that copies of one form keep the page's order. A view that is given
+            // another form takes a number of that form's.
+            _numbered = _formId;
             _instance = Session.Take(_formId);
         }
         if (_instance is null)
