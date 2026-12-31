@@ -15,7 +15,15 @@ export const recipientsKey = (form: string) => ["forms", form, "recipients"] as 
 /** Every form the person reads, with its counts. */
 export function useFormsList(enabled = true) {
   const { api } = useApp();
-  return useQuery({ queryKey: FORMS_KEY, enabled, queryFn: () => api.call("forms.list"), staleTime: 30_000 });
+  return useQuery({
+    queryKey: FORMS_KEY,
+    enabled,
+    queryFn: () => api.call("forms.list"),
+    staleTime: 30_000,
+    // New submissions show while the page is visible, without moving what is open or where it is scrolled.
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: false,
+  });
 }
 
 /** One form in the list, with the list's state. */
@@ -101,12 +109,4 @@ export function changeSubmission(client: QueryClient, form: string, submission: 
     return;
   }
   client.setQueryData<SubmissionView>(submissionKey(form, submission), (now) => (now ? { ...now, ...change } : now));
-}
-
-/** The actor as a form's list and submission show who handled it: this person, in the admin. */
-export interface HandlingActor {
-  kind: "user" | "service" | "system";
-  id: string;
-  client: string | null;
-  name: string | null;
 }

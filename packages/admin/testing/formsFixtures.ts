@@ -135,6 +135,8 @@ export interface FormsOptions extends LibraryOptions {
   many?: boolean;
   /** A second spam submission in the contact form. */
   twoSpam?: boolean;
+  /** How many submissions a list page holds when the caller sends no limit (default 20). */
+  pageSize?: number;
   /** forms.list fails with the core's refusal. */
   listFails?: boolean;
   /** forms.getSubmission answers not found, as when somebody else deleted the submission. */
@@ -354,6 +356,9 @@ const notAllowed = (): Answer => problem(403, "refused", "missingPermission", "R
 
 const iso = (time: number): string => new Date(time).toISOString();
 const csvCell = (value: string): string => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
+const sameRecipients = (left: readonly string[], right: readonly string[]): boolean =>
+  left.length === right.length && new Set(left.map((v) => v.toLowerCase())).size === new Set(right.map((v) => v.toLowerCase())).size &&
+  [...new Set(left.map((v) => v.toLowerCase()))].every((v) => right.some((r) => r.toLowerCase() === v));
 
 /**
  * The forms operations over forms kept in memory: handling, spam, deletion (with its dry run and confirm token) and
@@ -477,18 +482,25 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
       const handledParam = url.searchParams.get("handled");
       const spam = spamParam === "true" ? true : spamParam === "false" ? false : null;
       const handled = handledParam === "true" ? true : handledParam === "false" ? false : null;
-      const limit = Math.min(Math.max(1, Number(url.searchParams.get("limit") ?? 20) || 20), 100);
+      const limit = Math.min(Math.max(1, Number(url.searchParams.get("limit") ?? options.pageSize ?? 20) || 20), 100);
       const cursor = url.searchParams.get("cursor");
       let all = rowsOf(form)
         .filter((row) => allowedLocale(row.locale))
         .filter((row) => (spam === null ? true : row.spam === spam))
         .filter((row) => (handled === null ? true : row.handled === handled));
       if (cursor !== null) {
-        const at = rows.get(cursor);
-        all = at === undefined ? [] : all.filter((row) => row.receivedAt < at.receivedAt || (row.receivedAt === at.receivedAt && row.id < at.id));
+        const cut = cursor.indexOf("|");
+        if (cut < 0) {
+          all = [];
+        } else {
+          const at = cursor.slice(0, cut);
+          const atId = cursor.slice(cut + 1);
+          all = all.filter((row) => row.receivedAt < at || (row.receivedAt === at && row.id < atId));
+        }
       }
       const page = all.slice(0, limit);
-      const next = all.length > limit && page.length > 0 ? page[page.length - 1]!.id : null;
+      const last = page[page.length - 1];
+      const next = all.length > limit && last !== undefined ? `${last.receivedAt}|${last.id}` : null;
       return ok({ items: page.map(summaryOf), next });
     }
 
@@ -563,6 +575,12 @@ export function createFormsHost(options: FormsOptions = {}): Handler {
       if (accessOfForm() !== "whole") return options.noPermission === true ? notAllowed() : goneEntry();
       if (form.deleted) return goneEntry();
       if (call.method === "GET") return ok({ form: formId, site: form.site, recipients: [...form.recipients] });
+      if (Array.isArray(body["expected"])) {
+        const expected = (body["expected"] as Json[]).filter((v): v is string => typeof v === "string");
+        if (!sameRecipients(form.recipients, expected)) {
+          return problem(409, "conflict", "concurrentChange", "The recipients changed since they were read.", "Read the recipients again and save your changes.");
+        }
+      }
       const input = Array.isArray(body["recipients"]) ? (body["recipients"] as Json[]) : [];
       const errors: Json[] = [];
       if (!Array.isArray(body["recipients"])) errors.push({ pointer: "/recipients", code: "badInput", message: "The recipients are a list of email addresses." });

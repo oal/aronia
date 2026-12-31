@@ -95,6 +95,26 @@ public sealed record FormSpamChanges(IReadOnlyList<Guid> Changed, IReadOnlyList<
 /// <summary>A form's recipients as kept beside its submissions.</summary>
 public sealed record FormRecipientsRow(Guid FormId, string Site, IReadOnlyList<string> Recipients);
 
+/// <summary>Compares recipient lists without caring about their order or the letter case of addresses.</summary>
+public static class FormRecipientLists
+{
+    /// <summary>Whether two lists hold the same addresses, in any order.</summary>
+    public static bool Same(IReadOnlyList<string>? left, IReadOnlyList<string>? right)
+    {
+        if (left is null || right is null)
+        {
+            return left is null && right is null;
+        }
+        if (left.Count != right.Count)
+        {
+            return false;
+        }
+        var a = new HashSet<string>(left, StringComparer.OrdinalIgnoreCase);
+        var b = new HashSet<string>(right, StringComparer.OrdinalIgnoreCase);
+        return a.SetEquals(b);
+    }
+}
+
 /// <summary>
 /// The forms package's submissions, recipients and their own tables, on the operation's own session. Its tables are
 /// made by the package at startup (<see cref="EnsureAsync"/>), never by a system migration, so a host without the
@@ -156,8 +176,11 @@ public interface IFormsStore
     /// <summary>A form's recipients, or null when it has none.</summary>
     ValueTask<FormRecipientsRow?> GetRecipientsAsync(Guid formId, CancellationToken cancellationToken);
 
-    /// <summary>Replaces a form's recipients: an empty list removes them all.</summary>
-    ValueTask ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, CancellationToken cancellationToken);
+    /// <summary>
+    /// Replaces a form's recipients: an empty list removes them all. When <paramref name="expected"/> is given and the
+    /// stored addresses differ from it (in any order), nothing is written and false is returned.
+    /// </summary>
+    ValueTask<bool> ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, IReadOnlyList<string>? expected, CancellationToken cancellationToken);
 
     /// <summary>Removes recipients whose form entry no longer exists. Returns how many rows were removed.</summary>
     ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken cancellationToken);

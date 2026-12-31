@@ -266,11 +266,20 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
         return rows.Count == 0 ? null : new FormRecipientsRow(formId, rows[0].Site, [.. rows.Select(r => r.Email)]);
     }
 
-    public async ValueTask ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, CancellationToken ct)
+    public async ValueTask<bool> ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, IReadOnlyList<string>? expected, CancellationToken ct)
     {
         // Two saves of one form run one after the other, so each list stands whole and neither fails on the key.
         await ListAsync("SELECT pg_advisory_xact_lock(hashtext('aronia.forms.recipients:' || $1))", _ => 0, ct, Sql.Text(formId.ToString("D")))
             .ConfigureAwait(false);
+        if (expected is not null)
+        {
+            var current = await ListAsync("SELECT email FROM forms_recipients WHERE form_id = $1 ORDER BY position",
+                r => r.GetString(0), ct, Sql.Uuid(formId)).ConfigureAwait(false);
+            if (!FormRecipientLists.Same(current, expected))
+            {
+                return false;
+            }
+        }
         await ExecuteAsync("DELETE FROM forms_recipients WHERE form_id = $1", ct, Sql.Uuid(formId)).ConfigureAwait(false);
         for (var i = 0; i < recipients.Count; i++)
         {
@@ -278,6 +287,7 @@ internal sealed class PostgresFormsStore(NpgsqlConnection connection, NpgsqlTran
                 "INSERT INTO forms_recipients (form_id, site_id, position, email) VALUES ($1, $2, $3, $4)",
                 ct, Sql.Uuid(formId), Sql.Text(site), Sql.Int(i), Sql.Text(recipients[i])).ConfigureAwait(false);
         }
+        return true;
     }
 
     public async ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken ct) =>

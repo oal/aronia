@@ -232,11 +232,12 @@ public sealed record GetFormRecipients : IOperation<FormRecipients>
 public sealed record FormRecipients(Guid Form, string? Site, IReadOnlyList<string> Recipients);
 
 [Operation("forms.setRecipients", Effect = Effect.Write, Scope = Scopes.FormsRead, NoAgents = true,
-    Summary = "Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. The event log records who changed them, never the addresses. Agents may not run it.")]
+    Summary = "Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. With expected, the list the caller read, it refuses with a conflict if the stored list differs (whatever the order). The event log records who changed them, never the addresses. Agents may not run it.")]
 [HttpEndpoint("PUT", "forms/{form}/recipients")]
 [OperationExample("Set two recipients", """{ "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "recipients": ["owner@example.com", "backup@example.com"] }""")]
+[OperationExample("Set recipients only if unchanged", """{ "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "recipients": ["owner@example.com"], "expected": ["owner@example.com", "backup@example.com"] }""")]
 [OperationExample("Clear the recipients", """{ "form": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "recipients": [] }""")]
-[OperationReasons(NotFoundReason.Entry, UsageReason.BadInput, RefusedReason.MissingPermission, RefusedReason.AgentNotAllowed)]
+[OperationReasons(NotFoundReason.Entry, UsageReason.BadInput, ConflictReason.ConcurrentChange, RefusedReason.MissingPermission, RefusedReason.AgentNotAllowed)]
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SetFormRecipients : IOperation<FormRecipientsChanged>, IValidatableOperation
 {
@@ -246,6 +247,9 @@ public sealed record SetFormRecipients : IOperation<FormRecipientsChanged>, IVal
     /// <summary>The new recipients: at most 50 plain email addresses. An empty list removes them all.</summary>
     [MaxItems(50)]
     public required IReadOnlyList<string> Recipients { get; init; }
+
+    /// <summary>The recipients the caller read. When the stored list differs from it (whatever the order), the call is refused as a conflict. Left out, no check is made.</summary>
+    public IReadOnlyList<string>? Expected { get; init; }
 
     public IEnumerable<ProblemError> Validate() => FormsRecipients.Check(Recipients);
 }

@@ -321,9 +321,6 @@ HOST_ENV=(
   "ConnectionStrings__aronia=$CONNECTION"
   "Aronia__Identity__Oidc__Authority=$OIDC" Aronia__Identity__Oidc__ClientId=aronia-host Aronia__Identity__Oidc__RequireHttpsMetadata=false "Aronia__Identity__Oidc__DisplayName=Example Login"
   "Aronia__Access__Grants__kari__User=kari@example.com" "Aronia__Access__Grants__kari__Roles__0=editor" "Blobs__Root=$WORK/blobs" "Aronia__Email__Directory=$WORK/mail"
-  # The forms flow: an administrator doesn't hold forms.readSubmissions by default, so Ola is given a configured role that reads submissions.
-  "Aronia__Access__Roles__formsReader__0=content.read" "Aronia__Access__Roles__formsReader__1=forms.readSubmissions"
-  "Aronia__Access__Grants__forms__User=ola@example.com" "Aronia__Access__Grants__forms__Roles__0=formsReader"
   Aronia__Approvals__AgentChangesets=true "Aronia__Approvals__StepUpWindow=00:00:$STEP_UP_SECONDS"
   # Tags need a person's approval to publish (no earlier flow publishes one): M15-A's Request review from the shared draft.
   Aronia__Approvals__Types__0=tag

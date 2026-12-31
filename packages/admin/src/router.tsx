@@ -273,7 +273,7 @@ const formRecipients = createRoute({
     const { form: formId } = form.useParams();
     return (
       <Suspense fallback={<EditorLoading />}>
-        <FormRecipientsTab formId={formId} />
+        <FormRecipientsTab key={formId} formId={formId} />
       </Suspense>
     );
   },

@@ -27,11 +27,6 @@ export function showOf(search: InboxSearch): InboxShow {
   return search.show ?? "unhandled";
 }
 
-/** The short form of a submission's id, to tell rows apart without opening them (the last part is the random one). */
-export function shortId(id: string): string {
-  return id.slice(-8);
-}
-
 /** What to display for one answer: chosen option labels, a checkbox's agreed text, else its values. */
 export function answerLines(answer: SubmissionAnswer): string[] {
   if (answer.options.length > 0) return [answer.options.map((option) => (option.label ? option.label : option.key)).join(", ")];

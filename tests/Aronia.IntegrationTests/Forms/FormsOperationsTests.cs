@@ -794,7 +794,7 @@ public sealed class FormsOperationsTests
         // Recipients of a form whose entry is gone for good are removed.
         await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
         {
-            await write.Forms.ReplaceRecipientsAsync("main", Guid.CreateVersion7(), [First], Ct);
+            await write.Forms.ReplaceRecipientsAsync("main", Guid.CreateVersion7(), [First], null, Ct);
             await write.CommitAsync(Ct);
         }
         await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
@@ -804,6 +804,33 @@ public sealed class FormsOperationsTests
         }
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_recipients WHERE form_id NOT IN (SELECT id FROM aronia.entries)"));
     }
+    [Fact]
+    public async Task Set_recipients_with_expected_refuses_when_the_stored_list_changed_in_any_order()
+    {
+        await using var host = await StartAsync();
+        var form = await FormAsync(host);
+        using var client = host.CreateAuthoringClient(await UserTokenAsync(host, "reader@example.com", "content:read", "forms:read"));
+        Task<Reply> Put(JsonArray recipients, JsonArray? expected = null)
+        {
+            var body = new JsonObject { ["form"] = form, ["recipients"] = recipients };
+            if (expected is not null)
+            {
+                body["expected"] = expected;
+            }
+            return client.PutJson($"forms/{form}/recipients", body);
+        }
+
+        (await Put(new JsonArray("a@example.com", "b@example.com"), new JsonArray())).Expect(HttpStatusCode.OK);
+        // The same addresses in another order are still the list the caller read.
+        (await Put(new JsonArray("c@example.com"), new JsonArray("b@example.com", "a@example.com"))).Expect(HttpStatusCode.OK);
+        var events = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'form.recipientsChanged'");
+        (await Put(new JsonArray("d@example.com"), new JsonArray("a@example.com", "b@example.com")))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Equal(events, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'form.recipientsChanged'"));
+        var stored = (await client.GetJson($"forms/{form}/recipients")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["c@example.com"], stored["recipients"]!.AsArray().Select(r => (string?)r));
+    }
+
     [Fact]
     public async Task Forms_list_counts_with_the_same_number_of_queries_for_few_and_many_forms()
     {
@@ -884,7 +911,7 @@ public sealed class FormsOperationsTests
             async Task Save(IReadOnlyList<string> list)
             {
                 await using var session = await storage.BeginAsync(Ct);
-                await session.Forms.ReplaceRecipientsAsync("main", formId, list, Ct);
+                await session.Forms.ReplaceRecipientsAsync("main", formId, list, null, Ct);
                 await session.CommitAsync(Ct);
             }
             await Task.WhenAll(Task.Run(() => Save(first), Ct), Task.Run(() => Save(second), Ct));

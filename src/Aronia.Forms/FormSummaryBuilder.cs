@@ -47,11 +47,25 @@ internal static class FormSummaryBuilder
         return summary;
     }
 
-    /// <summary>The first line of a text, before a line break.</summary>
+    /// <summary>The first line of a text that isn't blank, trimmed; empty when every line is blank.</summary>
     public static string FirstLine(string text)
     {
-        var cut = text.IndexOfAny(['\r', '\n']);
-        return cut < 0 ? text : text[..cut];
+        var start = 0;
+        while (start < text.Length)
+        {
+            var end = text.IndexOfAny(['\r', '\n'], start);
+            var line = end < 0 ? text[start..] : text[start..end];
+            if (!string.IsNullOrWhiteSpace(line))
+            {
+                return line.Trim();
+            }
+            if (end < 0)
+            {
+                break;
+            }
+            start = end + 1;
+        }
+        return "";
     }
 
     /// <summary>The text's first <see cref="MaxLength"/> characters, never splitting a character (a grapheme cluster).</summary>

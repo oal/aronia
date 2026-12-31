@@ -167,6 +167,14 @@ public sealed class FormsSubmissionTests
         var multiline = Guid.CreateVersion7();
         FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(multiline, form, new JsonObject { ["message"] = longLine })));
         Assert.Equal(new string('a', 119) + "b", Assert.Single((await StoredAsync(host, multiline))!.Summary).Text);
+
+        // The first line that isn't blank, trimmed.
+        var leadBreak = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(leadBreak, form, new JsonObject { ["message"] = " \n  \n  Started later  \nsecond line" })));
+        Assert.Equal("Started later", Assert.Single((await StoredAsync(host, leadBreak))!.Summary).Text);
+        var spaces = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(spaces, form, new JsonObject { ["message"] = "   Padded line   \nnext" })));
+        Assert.Equal("Padded line", Assert.Single((await StoredAsync(host, spaces))!.Summary).Text);
     }
 
     [Fact]

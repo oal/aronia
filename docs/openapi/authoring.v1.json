@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:89aed83626123d50e0da64e7f3048aee9ec07200e3e09b8be1c4a2501bd23f57"
+    "x-aronia-catalog-hash": "sha256:bcdf9ba97aa227788c0c331d7ed0df1733ceb8a5f63009450d4f9b17e0f58864"
   },
   "servers": [
     {
@@ -6863,7 +6863,7 @@
       },
       "put": {
         "operationId": "forms.setRecipients",
-        "summary": "Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. The event log records who changed them, never the addresses. Agents may not run it.",
+        "summary": "Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. With expected, the list the caller read, it refuses with a conflict if the stored list differs (whatever the order). The event log records who changed them, never the addresses. Agents may not run it.",
         "tags": [
           "forms"
         ],
@@ -6923,6 +6923,18 @@
                   }
                 },
                 "example2": {
+                  "summary": "Set recipients only if unchanged",
+                  "value": {
+                    "recipients": [
+                      "owner@example.com"
+                    ],
+                    "expected": [
+                      "owner@example.com",
+                      "backup@example.com"
+                    ]
+                  }
+                },
+                "example3": {
                   "summary": "Clear the recipients",
                   "value": {
                     "recipients": []
@@ -6968,6 +6980,7 @@
         "x-aronia-reasons": [
           "not_found/entry",
           "usage/badInput",
+          "conflict/concurrentChange",
           "refused/missingPermission",
           "refused/agentNotAllowed"
         ]
@@ -47552,6 +47565,15 @@
               "type": "string"
             },
             "maxItems": 50
+          },
+          "expected": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -47585,6 +47607,15 @@
               "type": "string"
             },
             "maxItems": 50
+          },
+          "expected": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false,

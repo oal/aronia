@@ -38,17 +38,22 @@ function FormsList() {
           <p>{t("forms.closed.text")}</p>
         </Notice>
       ) : null}
-      {list.isPending ? (
-        <Loading label={t("common.loading")} />
-      ) : list.isError ? (
-        <ProblemNotice error={list.error} />
-      ) : items.length === 0 ? (
-        <div className="card">
-          <EmptyState icon="inbox" title={t("forms.list.emptyTitle")}>
-            {t("forms.list.emptyText")}
-          </EmptyState>
-        </div>
+      {list.data === undefined ? (
+        list.isPending ? (
+          <Loading label={t("common.loading")} />
+        ) : (
+          <ProblemNotice error={list.error} />
+        )
       ) : (
+        <>
+          {list.isError ? <ProblemNotice error={list.error} /> : null}
+          {items.length === 0 ? (
+            <div className="card">
+              <EmptyState icon="inbox" title={t("forms.list.emptyTitle")}>
+                {t("forms.list.emptyText")}
+              </EmptyState>
+            </div>
+          ) : (
         <ul className="history-list forms-list" data-testid="forms-list">
           {sorted.map((item) => {
             const title = item.title || t("entry.untitled");
@@ -121,6 +126,8 @@ function FormsList() {
             );
           })}
         </ul>
+          )}
+        </>
       )}
     </div>
   );

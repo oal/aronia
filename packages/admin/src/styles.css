@@ -12179,8 +12179,7 @@ table.redirect-table th:nth-child(2) {
 .forms-form-page > .notice {
   margin: 0;
 }
-.forms-list,
-.forms-counts {
+.forms-list {
   list-style: none;
   margin: 0;
   padding: 0;
@@ -12188,32 +12187,6 @@ table.redirect-table th:nth-child(2) {
 .forms-list {
   display: grid;
   gap: var(--space-4);
-}
-.forms-form {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.forms-form-head {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: var(--space-3) var(--space-5);
-}
-.forms-form-title-wrap {
-  display: grid;
-  gap: var(--space-2);
-  min-width: 0;
-}
-.forms-form-title {
-  margin: 0;
-  font-size: var(--text-lg);
-  font-weight: var(--weight-semibold);
-  overflow-wrap: anywhere;
-}
-.forms-form-title .cell-title {
-  margin: 0;
 }
 .forms-form-meta {
   display: flex;
@@ -12226,47 +12199,6 @@ table.redirect-table th:nth-child(2) {
   align-items: center;
   gap: var(--space-2);
   color: var(--text-2);
-  font-size: var(--text-sm);
-}
-.forms-form-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.forms-form-note {
-  margin: 0;
-  color: var(--text-2);
-  font-size: var(--text-sm);
-}
-.forms-counts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-3);
-}
-.forms-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 26px;
-  padding: 2px 9px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  background: var(--surface-2);
-  color: var(--text-2);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  font-variant-numeric: tabular-nums;
-}
-.forms-count-waiting {
-  flex: none;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.forms-counts-hidden {
-  margin: 0;
-  color: var(--text-3);
   font-size: var(--text-sm);
 }
 .forms-tab-count {
@@ -12324,9 +12256,6 @@ table.redirect-table th:nth-child(2) {
   color: var(--accent-soft-text);
   font-weight: var(--weight-semibold);
 }
-.forms-filter-count {
-  font-variant-numeric: tabular-nums;
-}
 .forms-list-heading {
   margin: 0;
 }
@@ -12350,38 +12279,6 @@ table.redirect-table th:nth-child(2) {
   top: var(--space-4);
   max-height: calc(100dvh - var(--bar-top) - 2 * var(--space-4));
   overflow: auto;
-}
-.forms-table th,
-.forms-table td {
-  vertical-align: top;
-}
-.forms-table .cell-title {
-  margin: 0;
-}
-.forms-open {
-  min-height: 24px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.forms-open:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-.forms-open:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: 2px;
-  border-radius: var(--radius-sm);
-}
-.forms-row-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: var(--space-1);
 }
 .forms-detail {
   min-width: 0;
@@ -12463,9 +12360,6 @@ table.redirect-table th:nth-child(2) {
 .forms-answer-text + .forms-answer-text {
   margin-top: var(--space-2);
 }
-.forms-page-path {
-  overflow-wrap: anywhere;
-}
 .forms-recipients {
   display: grid;
   gap: var(--space-4);
@@ -12499,13 +12393,6 @@ table.redirect-table th:nth-child(2) {
   box-shadow: none;
 }
 @media (max-width: 760px) {
-  .forms-form-actions {
-    width: 100%;
-  }
-  .forms-form-actions .button {
-    flex: 1 1 auto;
-    justify-content: center;
-  }
   .forms-filters {
     flex-wrap: nowrap;
     margin-inline: calc(-1 * var(--space-4));
@@ -12519,20 +12406,20 @@ table.redirect-table th:nth-child(2) {
     position: static;
     max-height: none;
   }
-  .forms-row-actions {
-    justify-content: flex-start;
-  }
 }
 @media (max-width: 820px), (pointer: coarse) {
   .forms-filter {
     min-height: 44px;
   }
-  .forms-open {
-    min-height: 44px;
-  }
 }
 
 /* Forms: the compact forms list and the email-like inbox */
+.forms-view-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  min-width: 0;
+}
 .forms-list .forms-form-item {
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -12790,7 +12677,8 @@ table.redirect-table th:nth-child(2) {
   .forms-form-page .tabs {
     margin-bottom: 0;
   }
-  .forms-view {
+  .forms-view,
+  .forms-view-body {
     gap: var(--space-2);
   }
   .forms-toolbar {

@@ -92,6 +92,7 @@ export function SubmissionDetail({
   }, [client, formId, submissionId, query.isError, query.error]);
   const data = query.data;
   const gone = query.isError && isGoneSubmission(query.error);
+  const refetchError = data !== undefined && query.isError && !gone ? query.error : null;
   const title = data ? (data.summary[0]?.text || t("forms.noText")) : t("forms.detail.title");
   const canNext = next !== null || hasMoreNext;
   const goNext = () => {
@@ -118,21 +119,29 @@ export function SubmissionDetail({
         </div>
       </header>
       <div className="panel-body forms-detail-body">
-        {query.isPending ? (
-          <Loading label={t("common.loading")} />
-        ) : gone ? (
-          <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
-            <p>{t("forms.detail.goneText")}</p>
-          </Notice>
-        ) : query.isError ? (
-          <ProblemNotice error={query.error} />
-        ) : data ? (
+        {data === undefined ? (
+          query.isPending ? (
+            <Loading label={t("common.loading")} />
+          ) : gone ? (
+            <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
+              <p>{t("forms.detail.goneText")}</p>
+            </Notice>
+          ) : query.isError ? (
+            <ProblemNotice error={query.error} />
+          ) : null
+        ) : (
           <>
+            {gone ? (
+              <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
+                <p>{t("forms.detail.goneText")}</p>
+              </Notice>
+            ) : null}
+            {refetchError !== null ? <ProblemNotice error={refetchError} /> : null}
             <div className="forms-detail-actions" data-testid="submission-actions">
               <Button
                 size="sm"
                 variant="quiet"
-                icon="chevronUp"
+                icon="arrowLeft"
                 onPress={() => {
                   if (prev !== null) onOpen(prev);
                 }}
@@ -145,7 +154,7 @@ export function SubmissionDetail({
               <Button
                 size="sm"
                 variant="quiet"
-                icon="chevronDown"
+                icon="arrowRight"
                 onPress={goNext}
                 isPending={loadingNext}
                 isDisabled={!canNext || busy || loadingNext}
@@ -235,7 +244,7 @@ export function SubmissionDetail({
               ) : null}
             </dl>
           </>
-        ) : null}
+        )}
       </div>
     </section>
   );

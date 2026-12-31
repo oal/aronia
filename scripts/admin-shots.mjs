@@ -9149,7 +9149,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await a.page.goto(`${host}/admin/forms`);
   const formRow = a.page.locator(`[data-testid="form-row"][data-form="${form}"]`);
   await formRow.waitFor({ timeout: 15_000 });
-  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("6 not handled")) fail(`the list doesn't show 6 not handled: ${await formRow.innerText()}`);
+  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("6 unhandled")) fail(`the list doesn't show 6 unhandled: ${await formRow.innerText()}`);
   if (!(await textOf(formRow.getByTestId("forms-submissions"))).includes("6 submissions")) fail(`the list doesn't show 6 submissions: ${await formRow.innerText()}`);
   if (!(await textOf(formRow.getByTestId("forms-spam"))).includes("1 in spam")) fail(`the list doesn't show 1 in spam: ${await formRow.innerText()}`);
   if (!((await formRow.getByRole("link", { name: "Edit form: Contact us" }).getAttribute("href")) ?? "").endsWith(`/admin/entries/${form}`)) fail("the form has no link to the ordinary editor");
@@ -9269,7 +9269,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   // Back to the list: the counts followed every change, without a reload.
   await a.page.getByRole("link", { name: "Forms" }).first().click();
   await formRow.waitFor({ timeout: 15_000 });
-  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("5 not handled")) fail(`the list's unhandled count isn't 5: ${await formRow.innerText()}`);
+  if (!(await textOf(formRow.getByTestId("forms-unhandled"))).includes("5 unhandled")) fail(`the list's unhandled count isn't 5: ${await formRow.innerText()}`);
   await shoot(a.page, "forms-after-en-light-desktop", { fullPage: true });
   await a.context.close();
 

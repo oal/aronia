@@ -453,7 +453,12 @@ internal sealed class SetFormRecipientsHandler(FormAccess access) : IOperationHa
             throw FormsOperationSupport.FormNotFound(op.Form);
         }
         var recipients = FormsRecipients.Normalize(op.Recipients);
-        await ctx.Session.Forms.ReplaceRecipientsAsync(form.Site, form.Id, recipients, ct).ConfigureAwait(false);
+        var stored = await ctx.Session.Forms.ReplaceRecipientsAsync(form.Site, form.Id, recipients, op.Expected, ct).ConfigureAwait(false);
+        if (!stored)
+        {
+            throw Fail.Conflict(ConflictReason.ConcurrentChange, "The recipients changed since they were read.",
+                "Read the recipients again and save your changes.");
+        }
         // Who changed them is the event's actor; the payload holds no address.
         ctx.Emit(FormsEvents.RecipientsChanged, form.Id, new FormRecipientsChangedPayload(form.Id, form.Site, recipients.Count),
             FormsJsonContext.Default.FormRecipientsChangedPayload);

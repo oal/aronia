@@ -287,15 +287,30 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         return rows.Count == 0 ? null : new FormRecipientsRow(formId, rows[0].Site, [.. rows.Select(r => r.Email)]);
     }
 
-    public async ValueTask ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, CancellationToken ct)
+    public async ValueTask<bool> ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, IReadOnlyList<string>? expected, CancellationToken ct)
     {
-        await ExecuteAsync("DELETE FROM forms_recipients WHERE form_id = $1", ct, Sql.Uuid(formId)).ConfigureAwait(false);
-        for (var i = 0; i < recipients.Count; i++)
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return Session.Write(db =>
         {
-            await ExecuteAsync(
-                "INSERT INTO forms_recipients (form_id, site_id, position, email) VALUES ($1, $2, $3, $4)",
-                ct, Sql.Uuid(formId), Sql.Text(site), Sql.Int(i), Sql.Text(recipients[i])).ConfigureAwait(false);
-        }
+            if (expected is not null)
+            {
+                var current = db.List("SELECT email FROM forms_recipients WHERE form_id = $1 ORDER BY position",
+                    r => r.GetString(0), Sql.Uuid(formId));
+                if (!FormRecipientLists.Same(current, expected))
+                {
+                    return false;
+                }
+            }
+            db.Execute("DELETE FROM forms_recipients WHERE form_id = $1", Sql.Uuid(formId));
+            for (var i = 0; i < recipients.Count; i++)
+            {
+                db.Execute(
+                    "INSERT INTO forms_recipients (form_id, site_id, position, email) VALUES ($1, $2, $3, $4)",
+                    Sql.Uuid(formId), Sql.Text(site), Sql.Int(i), Sql.Text(recipients[i]));
+            }
+            Session.Wrote = true;
+            return true;
+        });
     }
 
     public async ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken ct) =>

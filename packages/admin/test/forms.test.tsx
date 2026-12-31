@@ -38,6 +38,11 @@ const openPage = (path: string, options: FormsOptions = {}, around: (inner: Hand
 const rows = () => screen.queryAllByTestId("submission-row");
 const rowOf = (id: string) => screen.getByTestId(`open-${id}`).closest("li")!;
 const formRowOf = (id: string) => screen.getAllByTestId("form-row").find((el) => el.getAttribute("data-form") === id)!;
+const today = (() => {
+  const date = new Date();
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+})();
 
 async function openInbox() {
   await screen.findByTestId("forms-submission-list");
@@ -87,6 +92,12 @@ describe("the model", () => {
     expect(shortTime("2026-12-30T15:00:00Z", nb, now)).toBe("I går");
     expect(deletesSoon("2027-01-03T12:00:00Z", now)).toBe(true);
     expect(deletesSoon("2027-01-04T12:00:01Z", now)).toBe(false);
+    expect(en.t("forms.export")).toBe("Export all as CSV");
+    expect(nb.t("forms.export")).toBe("Eksporter alle som CSV");
+    expect(en.t("forms.state.unhandled")).toBe("Unhandled");
+    expect(nb.t("forms.state.unhandled")).toBe("Ubehandlet");
+    expect(nb.t("forms.recipients.text")).toBe("Hver ny innsending sendes med e-post til disse adressene.");
+    expect(nb.t("forms.answer.yes")).toBe("Ja");
   });
 
   it("summarises a row from its stored summary and puts forms with something unhandled first", () => {
@@ -107,7 +118,7 @@ describe("whether Forms is there", () => {
     expect(screen.getAllByRole("link", { name: "Forms" }).length).toBeGreaterThan(0);
     const contact = formRowOf(formIds.contact);
     const contactRow = within(contact);
-    expect(contactRow.getByTestId("forms-unhandled").textContent).toContain("6 not handled");
+    expect(contactRow.getByTestId("forms-unhandled").textContent).toContain("6 unhandled");
     expect(contactRow.getByTestId("forms-submissions").textContent).toContain("7 submissions");
     expect(contactRow.getByTestId("forms-spam").textContent).toContain("1 in spam");
     expect(contactRow.getByTestId(`form-open-${formIds.contact}`).getAttribute("href")).toBe(`/admin/forms/${formIds.contact}`);
@@ -117,7 +128,7 @@ describe("whether Forms is there", () => {
     // Spam shows only when there is some.
     const volunteer = formRowOf(formIds.volunteer);
     expect(within(volunteer).queryByTestId("forms-spam")).toBeNull();
-    expect(volunteer.textContent).toContain("1 not handled");
+    expect(volunteer.textContent).toContain("1 unhandled");
     expect(volunteer.textContent).toContain("1 submission");
     // Deleted says Deleted, never Not published too, and has no Edit form.
     const deleted = formRowOf(formIds.deleted);
@@ -158,7 +169,7 @@ describe("who may read submissions", () => {
     const { host } = openPage("/forms", { noPermission: true });
     await screen.findByTestId("forms-list");
     const contact = formRowOf(formIds.contact);
-    expect(contact.textContent).toContain("6 not handled");
+    expect(contact.textContent).toContain("6 unhandled");
     expect(contact.textContent).toContain("7 submissions");
     expect(contact.textContent).not.toContain("Inbox closed.");
     const note = screen.getByTestId("forms-closed-note");
@@ -172,6 +183,7 @@ describe("who may read submissions", () => {
 
     const direct = openPage(`/forms/${formIds.contact}`, { noPermission: true });
     expect(await screen.findByTestId("forms-closed")).toBeTruthy();
+    expect(screen.getByTestId("forms-closed-count").textContent).toBe("7 submissions · 1 in spam");
     expect(screen.getByRole("heading", { level: 1, name: "Contact us" })).toBeTruthy();
     expect(screen.queryByTestId("forms-submission-list")).toBeNull();
     expect(under(direct.host, `/forms/${formIds.contact}/submissions`)).toEqual([]);
@@ -199,7 +211,7 @@ describe("who may read submissions", () => {
     await screen.findByTestId("forms-list");
     const contact = formRowOf(formIds.contact);
     expect(contact.textContent).toContain("Counts are not shown with your access.");
-    expect(contact.textContent).not.toContain("not handled");
+    expect(contact.textContent).not.toContain("unhandled");
     cleanup();
 
     const inbox = openPage(`/forms/${formIds.contact}`, { localeLimited: true });
@@ -249,7 +261,7 @@ describe("the inbox", () => {
     expect(latest.textContent).not.toContain("#");
     expect(latest.textContent).not.toContain(submissionIds.latest);
     expect(latest.textContent).not.toContain("Unhandled");
-    expect(within(latest).getByRole("button", { name: "Mark as handled" })).toBeTruthy();
+    expect(within(latest).getByRole("button", { name: "Mark as handled: Ada Lovelace" })).toBeTruthy();
     expect(within(latest).queryByRole("button", { name: /Delete/ })).toBeNull();
     expect(within(latest).queryByRole("link")).toBeNull();
 
@@ -276,7 +288,7 @@ describe("the inbox", () => {
     expect(within(handled).getByTestId("row-first").className).not.toContain("forms-row-first-unhandled");
     expect(handled.querySelector(".forms-row-dot")).toBeNull();
     expect(within(handled).getByTestId("row-second").textContent).toContain("Handled by Nora Berg");
-    expect(within(handled).queryByRole("button", { name: "Mark as handled" })).toBeNull();
+    expect(within(handled).queryByRole("button", { name: /Mark as handled/ })).toBeNull();
 
     fireEvent.click(screen.getByTestId("forms-filter-all"));
     await waitFor(() => expect(rows()).toHaveLength(7));
@@ -422,7 +434,7 @@ describe("the inbox", () => {
     expect(under(host, `/forms/${formIds.contact}/submissions/handled`).at(-1)?.body).toMatchObject({ handled: false });
     expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("6");
     expect(calls(host, "/forms").length).toBe(1);
-    await screen.findByText("Marked as not handled.");
+    await screen.findByText("Marked as unhandled.");
 
     // Handling from the row's icon works too, and All shows who handled it.
     fireEvent.click(within(rowOf(submissionIds.latest)).getByTestId(`handle-${submissionIds.latest}`));
@@ -435,7 +447,7 @@ describe("the inbox", () => {
     // Back on the list, the count followed the change from the cache, with no new list call.
     fireEvent.click(screen.getAllByRole("link", { name: "Forms" })[0]!);
     await screen.findByTestId("forms-list");
-    expect(formRowOf(formIds.contact).textContent).toContain("5 not handled");
+    expect(formRowOf(formIds.contact).textContent).toContain("5 unhandled");
     expect(calls(host, "/forms").length).toBe(1);
   });
 
@@ -504,7 +516,7 @@ describe("the inbox", () => {
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     const toDelete = await screen.findByTestId("submission-detail");
     fireEvent.click(await within(toDelete).findByTestId("submission-delete"));
-    await screen.findByText("Someone else has already deleted it.");
+    await screen.findByText("It has already been deleted.");
     await waitFor(() => expect(rows()).toHaveLength(5));
     expect(screen.queryByTestId("submission-detail")).toBeNull();
     expect(document.querySelector(".notice-danger")).toBeNull();
@@ -517,7 +529,7 @@ describe("the inbox", () => {
     expect(queryOf(under(host, `/forms/${formIds.contact}/submissions`)[0]!)).toMatchObject({ spam: "true" });
     expect(screen.getByTestId("forms-tab-spam-count").textContent).toBe("1");
     expect(calls(host, "/forms").length).toBe(1);
-    expect(within(rowOf(submissionIds.spam)).getByRole("button", { name: "Not spam" })).toBeTruthy();
+    expect(within(rowOf(submissionIds.spam)).getByRole("button", { name: "Not spam: Promo" })).toBeTruthy();
     fireEvent.click(screen.getByTestId(`not-spam-${submissionIds.spam}`));
     await screen.findByText("Moved out of spam.");
     await waitFor(() => expect(rows()).toHaveLength(0));
@@ -543,11 +555,16 @@ describe("the inbox", () => {
     });
     const { host } = openPage(`/forms/${formIds.contact}`);
     await openInbox();
+    fireEvent.click(screen.getByTestId("forms-filter-handled"));
+    await screen.findByTestId(`open-${submissionIds.handled}`);
+    expect(screen.getByTestId("forms-export").textContent).toBe("Export all as CSV");
     fireEvent.click(screen.getByTestId("forms-export"));
     await screen.findByText("The export was downloaded.");
     expect(under(host, `/forms/${formIds.contact}/submissions/export`).at(-1)?.path).toContain("spam=false");
-    expect(saved).toEqual([`form-${formIds.contact}.csv`]);
-    expect(await created[0]!.text()).toContain("Ada Lovelace");
+    expect(saved).toEqual([`contact-us-${today}.csv`]);
+    const csv = await created[0]!.text();
+    expect(csv).toContain("Ada Lovelace");
+    expect(csv).toContain("Kari Nilsen");
     cleanup();
 
     vi.restoreAllMocks();
@@ -774,7 +791,7 @@ describe("the inbox while people work", () => {
     const confirm = within(dialog).getByTestId("delete-submission-confirm") as HTMLButtonElement;
     await waitFor(() => expect(confirm.disabled).toBe(false));
     fireEvent.click(confirm);
-    expect(await screen.findByText("Someone else has already deleted it.")).toBeTruthy();
+    expect(await screen.findByText("It has already been deleted.")).toBeTruthy();
     expect(screen.queryByText("Submission deleted.")).toBeNull();
   });
 });
@@ -839,11 +856,12 @@ describe("recipients", () => {
     await screen.findByText("Recipients saved: 2 addresses.");
     expect(under(host, `/forms/${formIds.contact}/recipients`).find((c) => c.method === "PUT")?.body).toEqual({
       recipients: ["new@example.com", "second@example.com"],
+      expected: ["owner@example.com", "backup@example.com"],
     });
 
     fireEvent.change(box, { target: { value: "not-an-address" } });
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
-    await screen.findByText("A plain email address of at most 254 characters is needed.");
+    expect((await screen.findAllByText(/A plain email address of at most 254 characters is needed\./)).length).toBeGreaterThan(0);
     expect(document.querySelector(".notice-danger")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
 
@@ -851,7 +869,7 @@ describe("recipients", () => {
     expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("Nobody gets an email.");
     fireEvent.click(screen.getByTestId("forms-recipients-save"));
     await screen.findByText("Recipients saved: 0 addresses.");
-    expect(under(host, `/forms/${formIds.contact}/recipients`).at(-1)?.body).toEqual({ recipients: [] });
+    expect(under(host, `/forms/${formIds.contact}/recipients`).at(-1)?.body).toEqual({ recipients: [], expected: ["new@example.com", "second@example.com"] });
     expect(screen.getByTestId("forms-recipients-empty").textContent).toContain("Nobody gets an email.");
   });
 
@@ -870,7 +888,7 @@ describe("the form page", () => {
     expect(within(header as HTMLElement).getAllByText("Library")).toHaveLength(1);
     expect(within(header as HTMLElement).getAllByText("Live")).toHaveLength(1);
     expect(within(header as HTMLElement).queryByTestId("forms-unhandled")).toBeNull();
-    expect(within(header as HTMLElement).queryByText("3 not handled")).toBeNull();
+    expect(within(header as HTMLElement).queryByText("3 unhandled")).toBeNull();
     expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("6");
     expect(screen.getByTestId("forms-tab-spam-count").textContent).toBe("1");
     expect(screen.getByTestId("forms-edit-form")).toBeTruthy();
@@ -941,5 +959,380 @@ describe("a phone's width", () => {
     await within(dialog).findByText("Marked as handled.");
     expect(within(dialog).getByRole("button", { name: "Undo" })).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
+  });
+});
+
+describe("the review's blockers and faults", () => {
+  const failedRead = (detail: string) => ({
+    status: 500,
+    body: { type: "about:blank", title: "Something went wrong", status: 500, code: "internal", reason: "internal", detail, hint: "Try again." },
+  });
+
+  it("keeps the forms list with a notice when its refresh fails", async () => {
+    let fail = false;
+    const { queries } = openPage("/forms", {}, (inner) => (call) => {
+      if (fail && call.method === "GET" && call.path === `${BASE}/forms`) return failedRead("The forms could not be read.");
+      return inner(call);
+    });
+    await screen.findByTestId("forms-list");
+    fail = true;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", "list"] });
+    });
+    expect(await screen.findByText("The forms could not be read.")).toBeTruthy();
+    expect(screen.getByTestId("forms-list")).toBeTruthy();
+  });
+
+  it("keeps the inbox list with a notice when its refresh fails", async () => {
+    let fail = false;
+    const { queries } = openPage(`/forms/${formIds.contact}`, {}, (inner) => (call) => {
+      if (fail && call.method === "GET" && call.path.split("?")[0] === `${BASE}/forms/${formIds.contact}/submissions`) return failedRead("The submissions could not be read.");
+      return inner(call);
+    });
+    await openInbox();
+    fail = true;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "submissions"] });
+    });
+    expect(await screen.findByText("The submissions could not be read.")).toBeTruthy();
+    expect(rows()).toHaveLength(6);
+  });
+
+  it("keeps an open submission's answers with a notice when its refresh fails, and still says when it is gone", async () => {
+    let fail = false;
+    let gone = false;
+    const { queries } = openPage(`/forms/${formIds.contact}`, {}, (inner) => (call) => {
+      if (call.method === "GET" && call.path === `${BASE}/forms/${formIds.contact}/submissions/${submissionIds.latest}`) {
+        if (gone) return { status: 404, body: { type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: "submission", detail: "There is no submission with that id.", hint: null } };
+        if (fail) return failedRead("The submission could not be read.");
+      }
+      return inner(call);
+    });
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Ada Lovelace" });
+    fail = true;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "submission", submissionIds.latest] });
+    });
+    expect(await screen.findByText("The submission could not be read.")).toBeTruthy();
+    expect(screen.getByTestId("submission-answers").textContent).toContain("Hello! Is the reading room open on Sunday?");
+    fail = false;
+    gone = true;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "submission", submissionIds.latest] });
+    });
+    expect(await screen.findByTestId("submission-gone")).toBeTruthy();
+  });
+
+  it("keeps the form page and typed recipients when forms.list refresh fails", async () => {
+    let fail = false;
+    const { queries } = openPage(`/forms/${formIds.contact}/recipients`, {}, (inner) => (call) => {
+      if (fail && call.method === "GET" && call.path === `${BASE}/forms`) return failedRead("The forms could not be read.");
+      return inner(call);
+    });
+    const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "typed@example.com" } });
+    fail = true;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", "list"] });
+    });
+    expect(await screen.findByText("The forms could not be read.")).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Email addresses" }) as HTMLTextAreaElement).value).toBe("typed@example.com");
+  });
+
+  it("keeps typed recipients when the recipients query refresh fails", async () => {
+    let fail = false;
+    const { queries } = openPage(`/forms/${formIds.contact}/recipients`, {}, (inner) => (call) => {
+      if (fail && call.method === "GET" && call.path === `${BASE}/forms/${formIds.contact}/recipients`) return failedRead("The recipients could not be read.");
+      return inner(call);
+    });
+    const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "typed@example.com" } });
+    fail = true;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "recipients"] });
+    });
+    expect(await screen.findByText("The recipients could not be read.")).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Email addresses" }) as HTMLTextAreaElement).value).toBe("typed@example.com");
+  });
+
+  it("Next with a failing next page says so inside the submission and stays on it", async () => {
+    openPage(`/forms/${formIds.contact}`, { many: true }, (inner) => (call) => {
+      if (call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor=")) return failedRead("The next page could not be read.");
+      return inner(call);
+    });
+    await openInbox();
+    const last = rows()[19]!.getAttribute("data-submission")!;
+    fireEvent.click(screen.getByTestId(`open-${last}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-next");
+    const before = within(detail).getByRole("heading", { level: 2 }).textContent;
+    fireEvent.click(within(detail).getByTestId("submission-next"));
+    expect(await within(detail).findByText("The next page could not be read.")).toBeTruthy();
+    expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 }).textContent).toBe(before);
+  });
+
+  it("fetches the next page when the list becomes empty after handling", async () => {
+    const gate = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor="));
+    openPage(`/forms/${formIds.contact}`, { pageSize: 1 }, gate.around);
+    await openInbox();
+    expect(rows()).toHaveLength(1);
+    gate.hold();
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
+    await screen.findByText("Marked as handled.");
+    await waitFor(() => expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0));
+    expect(screen.queryByText("No submissions are waiting")).toBeNull();
+    gate.release();
+    await screen.findByTestId(`open-${submissionIds.norwegian}`);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("fetches the next page when the list becomes empty after deleting", async () => {
+    const gate = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor="));
+    openPage(`/forms/${formIds.contact}`, { pageSize: 1 }, gate.around);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-delete");
+    fireEvent.click(within(detail).getByTestId("submission-delete"));
+    const dialog = await screen.findByTestId("delete-submission-dialog");
+    const confirm = within(dialog).getByTestId("delete-submission-confirm") as HTMLButtonElement;
+    await waitFor(() => expect(confirm.disabled).toBe(false));
+    gate.hold();
+    fireEvent.click(confirm);
+    await screen.findByText("Submission deleted.");
+    await waitFor(() => expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0));
+    expect(screen.queryByText("No submissions are waiting")).toBeNull();
+    gate.release();
+    await screen.findByTestId(`open-${submissionIds.norwegian}`);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("fetches the next page when the spam folder becomes empty", async () => {
+    const gate = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor="));
+    openPage(`/forms/${formIds.contact}/spam`, { pageSize: 1, twoSpam: true }, gate.around);
+    await openInbox();
+    expect(rows()).toHaveLength(1);
+    gate.hold();
+    fireEvent.click(screen.getByTestId(`not-spam-${submissionIds.spam}`));
+    await screen.findByText("Moved out of spam.");
+    await waitFor(() => expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0));
+    expect(screen.queryByText("No spam")).toBeNull();
+    gate.release();
+    await screen.findByTestId(`open-${submissionIds.spam2}`);
+    expect(rows()).toHaveLength(1);
+  });
+
+  it("follows the server's recipients until the person types, sends what was read as expected, and on conflict keeps the text and shows the list now", async () => {
+    let server = ["owner@example.com", "backup@example.com"];
+    const puts: { recipients: string[]; expected?: string[] }[] = [];
+    const { queries } = openPage(`/forms/${formIds.contact}/recipients`, {}, (inner) => (call) => {
+      const url = new URL(call.path, "https://cms.example.com");
+      if (url.pathname === `${BASE}/forms/${formIds.contact}/recipients`) {
+        if (call.method === "GET") return { status: 200, body: { form: formIds.contact, site: "main", recipients: server } };
+        if (call.method === "PUT") {
+          const body = call.body as { recipients: string[]; expected?: string[] };
+          puts.push(body);
+          const same =
+            body.expected !== undefined &&
+            body.expected.length === server.length &&
+            body.expected.every((address) => server.some((other) => other.toLowerCase() === address.toLowerCase()));
+          if (!same) {
+            return {
+              status: 409,
+              body: {
+                type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "concurrentChange",
+                detail: "The recipients changed since they were read.", hint: "Read the recipients again and save your changes.",
+              },
+            };
+          }
+          server = body.recipients;
+          return { status: 200, body: { form: formIds.contact, count: server.length } };
+        }
+      }
+      return inner(call);
+    });
+    const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
+    expect(box.value).toBe("owner@example.com\nbackup@example.com");
+    // Until the person types, the box follows the server's list.
+    server = ["colleague@example.com"];
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "recipients"] });
+    });
+    await waitFor(() => expect(box.value).toBe("colleague@example.com"));
+    // Once typed, a newer server list doesn't replace the text.
+    fireEvent.change(box, { target: { value: "mine@example.com" } });
+    server = ["newer@example.com"];
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "recipients"] });
+    });
+    await waitFor(() => expect(box.value).toBe("mine@example.com"));
+    // Saving sends the list read; the changed stored list gives a conflict.
+    fireEvent.click(screen.getByTestId("forms-recipients-save"));
+    expect(await screen.findByTestId("forms-recipients-conflict")).toBeTruthy();
+    expect(screen.getByTestId("forms-recipients-now").textContent).toContain("newer@example.com");
+    expect(box.value).toBe("mine@example.com");
+    expect(puts.at(-1)).toEqual({ recipients: ["mine@example.com"], expected: ["colleague@example.com"] });
+    expect(server).toEqual(["newer@example.com"]);
+    // After seeing the current list, saving again uses it as expected.
+    fireEvent.click(screen.getByTestId("forms-recipients-save"));
+    await screen.findByText("Recipients saved: 1 address.");
+    expect(puts.at(-1)).toEqual({ recipients: ["mine@example.com"], expected: ["newer@example.com"] });
+    expect(server).toEqual(["mine@example.com"]);
+  });
+
+  it("names the line and marks the field invalid for a wrong address among many", async () => {
+    const { host } = openPage(`/forms/${formIds.contact}/recipients`);
+    const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "first@example.com\nnot-an-address\nthird@example.com" } });
+    fireEvent.click(screen.getByTestId("forms-recipients-save"));
+    expect((await screen.findAllByText("Line 2: A plain email address of at most 254 characters is needed.")).length).toBeGreaterThan(0);
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    const put = under(host, `/forms/${formIds.contact}/recipients`).find((c) => c.method === "PUT");
+    expect(put?.body).toMatchObject({ recipients: ["first@example.com", "not-an-address", "third@example.com"] });
+  });
+
+  it("asks before leaving with unsaved recipients", async () => {
+    openPage(`/forms/${formIds.contact}/recipients`);
+    const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "typed@example.com" } });
+    fireEvent.click(screen.getByTestId("forms-tab-inbox"));
+    const dialog = await screen.findByTestId("recipients-leave-dialog");
+    expect(within(dialog).getByText("Leave without saving the recipients?")).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId("recipients-leave-stay"));
+    await waitFor(() => expect(screen.queryByTestId("recipients-leave-dialog")).toBeNull());
+    expect((screen.getByRole("textbox", { name: "Email addresses" }) as HTMLTextAreaElement).value).toBe("typed@example.com");
+    fireEvent.click(screen.getByTestId("forms-tab-inbox"));
+    const again = await screen.findByTestId("recipients-leave-dialog");
+    fireEvent.click(within(again).getByTestId("recipients-leave-go"));
+    await openInbox();
+  });
+
+  it("resets the recipients box and edited state for another form", async () => {
+    const { router } = openPage(`/forms/${formIds.contact}/recipients`);
+    const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "typed@example.com" } });
+    act(() => {
+      void router.navigate({ to: "/forms/$form/recipients", params: { form: formIds.volunteer }, search: {} });
+    });
+    const dialog = await screen.findByTestId("recipients-leave-dialog");
+    fireEvent.click(within(dialog).getByTestId("recipients-leave-go"));
+    await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Volunteer signup" })).toBeTruthy());
+    const next = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
+    expect(next.value).toBe("");
+    expect(screen.getByTestId("forms-recipients-empty")).toBeTruthy();
+  });
+
+  it("Undo works while the next page is still loading after the last loaded row is handled", async () => {
+    const gate = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("cursor="));
+    const { host } = openPage(`/forms/${formIds.contact}`, { many: true }, gate.around);
+    await openInbox();
+    const last = rows()[19]!.getAttribute("data-submission")!;
+    fireEvent.click(screen.getByTestId(`open-${last}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-handle");
+    gate.hold();
+    fireEvent.click(within(detail).getByTestId("submission-handle"));
+    await within(detail).findByTestId("submission-next-loading");
+    const toast = await screen.findByTestId("toast");
+    fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+    await waitFor(() =>
+      expect(under(host, `/forms/${formIds.contact}/submissions/handled`).filter((c) => (c.body as { handled?: boolean } | null)?.handled === false).length).toBe(1),
+    );
+    gate.release();
+    await waitFor(() => expect(screen.queryByTestId("submission-next-loading")).toBeNull());
+  });
+
+  it("remembers a submission's neighbours when it is opened, so Next and Previous stay alive if a colleague handles it", async () => {
+    let hideOla = false;
+    const { queries } = openPage(`/forms/${formIds.contact}`, {}, (inner) => (call) => {
+      const answer = inner(call);
+      if (
+        hideOla &&
+        call.method === "GET" &&
+        call.path.includes(`/forms/${formIds.contact}/submissions?`) &&
+        answer &&
+        "body" in answer &&
+        answer.body &&
+        typeof answer.body === "object" &&
+        !Array.isArray(answer.body) &&
+        Array.isArray((answer.body as { items?: unknown }).items)
+      ) {
+        const body = answer.body as { items: { id: string }[]; next: string | null };
+        return { ...answer, body: { ...body, items: body.items.filter((row) => row.id !== submissionIds.norwegian) } };
+      }
+      return answer;
+    });
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.norwegian}`));
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Ola Nordmann" });
+    hideOla = true;
+    await act(async () => {
+      await queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "submissions"] });
+    });
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    const open = screen.getByTestId("submission-detail");
+    expect((within(open).getByTestId("submission-previous") as HTMLButtonElement).disabled).toBe(false);
+    expect((within(open).getByTestId("submission-next") as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(within(open).getByTestId("submission-next"));
+    await within(await screen.findByTestId("submission-detail")).findByRole("heading", { level: 2, name: "Grace <b>Hopper</b>" });
+  });
+
+  it("Undo by keyboard focuses the row that came back", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
+    const toast = await screen.findByTestId("toast");
+    const undo = within(toast).getByRole("button", { name: "Undo" });
+    undo.focus();
+    fireEvent.click(undo);
+    await screen.findByText("Marked as unhandled.");
+    await waitFor(() => expect(rows()).toHaveLength(6));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId(`open-${submissionIds.latest}`)));
+  });
+
+  it("marks the open submission's row with aria-current", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    await screen.findByTestId("submission-detail");
+    expect(screen.getByTestId(`open-${submissionIds.latest}`).getAttribute("aria-current")).toBe("true");
+    expect(screen.getByTestId(`open-${submissionIds.norwegian}`).getAttribute("aria-current")).toBeNull();
+  });
+
+  it("reads the list and counts again every minute while the page is visible, without moving the open submission or focus", async () => {
+    const { queries } = openPage("/forms");
+    await screen.findByTestId("forms-list");
+    const list = queries.getQueryCache().find({ queryKey: ["forms", "list"] })?.options as { refetchInterval?: unknown; refetchIntervalInBackground?: unknown } | undefined;
+    expect(list?.refetchInterval).toBe(60_000);
+    expect(list?.refetchIntervalInBackground).toBe(false);
+    cleanup();
+
+    const inbox = openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    const submissions = inbox.queries.getQueryCache().find({ queryKey: ["forms", formIds.contact, "submissions", "inbox", "unhandled"] })?.options as { refetchInterval?: unknown; refetchIntervalInBackground?: unknown } | undefined;
+    expect(submissions?.refetchInterval).toBe(60_000);
+    expect(submissions?.refetchIntervalInBackground).toBe(false);
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    const handle = await within(detail).findByTestId("submission-handle");
+    handle.focus();
+    const before = under(inbox.host, `/forms/${formIds.contact}/submissions`).length;
+    await act(async () => {
+      await inbox.queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "submissions"] });
+    });
+    await waitFor(() => expect(under(inbox.host, `/forms/${formIds.contact}/submissions`).length).toBeGreaterThan(before));
+    expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 }).textContent).toBe("Ada Lovelace");
+    expect(document.activeElement).toBe(handle);
+  });
+
+  it("draws Previous and Next with the left and right arrow icons", async () => {
+    openPage(`/forms/${formIds.contact}`);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.norwegian}`));
+    const detail = await screen.findByTestId("submission-detail");
+    expect((await within(detail).findByTestId("submission-previous")).querySelector("path")?.getAttribute("d")).toBe("M19 12H5m6 6-6-6 6-6");
+    expect(within(detail).getByTestId("submission-next").querySelector("path")?.getAttribute("d")).toBe("M5 12h14m-6-6 6 6-6 6");
   });
 });

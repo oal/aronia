@@ -76,6 +76,7 @@ const PATHS = {
   chevronUp: <path d="m6.5 14.5 5.5-5.5 5.5 5.5" />,
   chevronRight: <path d="m9.5 6 6 6-6 6" />,
   arrowLeft: <path d="M19 12H5m6 6-6-6 6-6" />,
+  arrowRight: <path d="M5 12h14m-6-6 6 6-6 6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   plus: <path d="M12 5v14M5 12h14" />,
   copy: <path d="M9 9h10v10H9zM5 15V5h10" />,
