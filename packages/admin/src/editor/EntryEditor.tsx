@@ -733,7 +733,7 @@ function Editor({
       otherLocaleCodes.map(async (locale) => {
         const queryKey = ["editor-locale", target.entry, locale, target.changeset];
         try {
-          const data = await queries.fetchQuery({ queryKey, staleTime: 0, queryFn: () => api.call("entries.get", { entry: target.entry, locale, changeset: target.changeset }) });
+          const data = await queries.fetchQuery({ queryKey, staleTime: 0, networkMode: "always", retry: false, queryFn: () => api.call("entries.get", { entry: target.entry, locale, changeset: target.changeset }) });
           return [locale, isObject(data.fields) ? data.fields : {}] as const;
         } catch {
           const cached = queries.getQueryData<Entry>(queryKey);

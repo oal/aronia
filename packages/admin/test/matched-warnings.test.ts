@@ -7,17 +7,17 @@ describe("matched-list warnings", () => {
   it("names the languages that came along and the ones whose texts were replaced, in English", () => {
     const i18n = createI18n("en");
     expect(matchedWarningTexts([{ code: "languagesEntered", path: null, message: "The shared drafts of 'nb' entered the changeset", locales: ["nb"] }], i18n)).toEqual([
-      "Norwegian Bokmål came along into the request too, because an entry with a matched list keeps its languages together.",
+      "The request also gets the drafts in Norwegian Bokmål. When this entry goes into a request, all its languages with a draft go in together.",
     ]);
     expect(matchedWarningTexts([{ code: "textsLost", path: "/fields/items", message: "texts lost", locales: ["sv"] }], i18n)).toEqual([
-      "Texts in Swedish were replaced or removed. The version before is kept in History.",
+      "Some of the content in Swedish is replaced or removed. What was there is in History or in the published version.",
     ]);
   });
 
   it("uses Norwegian names and leaves other warnings alone", () => {
     const i18n = createI18n("nb");
     expect(matchedWarningTexts([{ code: "languagesEntered", path: null, message: "x", locales: ["nb"] }], i18n)).toEqual([
-      "Norsk bokmål ble med i forespørselen også, fordi en oppføring med en maktet liste holder språkene sammen.",
+      "Forespørselen får også med utkastene på Norsk bokmål. Når denne oppføringen legges i en forespørsel, blir alle språk med et utkast med samtidig.",
     ]);
     expect(matchedWarningTexts([{ code: "leasedBy", path: null, message: "Nora is editing.", locales: null }], i18n)).toEqual([]);
   });

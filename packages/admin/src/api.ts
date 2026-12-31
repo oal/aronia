@@ -328,7 +328,7 @@ function explainProvider(reason: string | null | undefined, facts: { readonly [k
  * English message.
  */
 export function errorText(
-  error: { readonly code: string; readonly reason?: string | null; readonly message: string; readonly title?: { readonly en?: string; readonly nb?: string } | null },
+  error: { readonly code: string; readonly reason?: string | null; readonly message: string; readonly locale?: string | null; readonly title?: { readonly en?: string; readonly nb?: string } | null },
   i18n: Pick<I18n, "t" | "lang">,
   field: FieldName | null = null,
 ): string {
@@ -337,11 +337,15 @@ export function errorText(
   if (error.code === "badUpload") return i18n.t("reason.badUpload.text");
   const title = error.title?.[i18n.lang];
   if (title) return title;
-  if (field === null) return error.message;
+  // The language is shown beside the error by its name: the core's own words end with its code.
+  const said = error.message.replace(/\.$/, "");
+  const where = error.locale ? ` in '${error.locale}'` : "";
+  const message = where !== "" && said.endsWith(where) ? said.slice(0, -where.length) : error.message;
+  if (field === null) return message;
   // The core begins with the field's key in quotes. What says no more than that it is required is said in the page's words.
   const key = `'${field.key}'`;
-  if (error.code === "requiredMissing" && error.message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
-  return error.message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + error.message.slice(key.length) : error.message;
+  if (error.code === "requiredMissing" && message.replace(/\.$/, "") === `${key} is required to publish`) return i18n.t("problem.field.required", { field: field.label });
+  return message.startsWith(key) ? i18n.t("problem.field.name", { field: field.label }) + message.slice(key.length) : message;
 }
 
 /** A field error's hint for beside its text, when the hint is one or two lines; longer hints stay out of the list. */

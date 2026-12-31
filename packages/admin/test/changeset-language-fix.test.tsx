@@ -52,10 +52,10 @@ function host(withFix = true) {
       status: 422,
       code: "validation",
       reason: "requiredMissing",
-      detail: "Text is required to publish in 'nb'.",
+      detail: "'text' is required to publish in 'nb'.",
       hint: "Set the fields listed in 'errors' on the draft, then publish again.",
       fix: withFix ? { operation: "changesets.removeEntry", input: { changeset: CS, entry: ENTRY, parts: ["nb"] } } : null,
-      errors: [{ pointer: "/fields/items/0/fields/text", code: "requiredMissing", message: "Text is required to publish in 'nb'.", entry: ENTRY, locale: "nb" }],
+      errors: [{ pointer: "/fields/items/0/fields/text", code: "requiredMissing", message: "'text' is required to publish in 'nb'.", entry: ENTRY, locale: "nb" }],
     };
     return { valid: false, contentHash: "sha256:one", problem, problems: [{ entry: ENTRY, problem }], problemCount: 1, warnings: [] };
   };
@@ -104,12 +104,15 @@ describe("taking an incomplete language out of a request", () => {
     renderAt(`/admin/changesets/${CS}`, fake);
     const list = await screen.findByTestId("validation-problems");
     const button = await within(list).findByTestId("problem-fix-button");
-    expect(button.textContent).toBe("Take Norwegian Bokmål out of the changeset");
+    expect(button.textContent).toBe("Take Norwegian Bokmål out of the request");
+    // The language by its name, never its code, and in the page's own words.
+    expect(list.textContent).toContain("Norwegian Bokmål");
+    expect(list.textContent).not.toContain("'nb'");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(button);
     await waitFor(() => expect(removeCalls.filter((c) => !isDry(c))).toHaveLength(1));
     expect(removeCalls.filter((c) => isDry(c))).toHaveLength(1);
-    expect(removeCalls.map((c) => c.body)).toEqual([{ parts: ["nb"] }, { parts: ["nb"] }]);
+    expect(removeCalls.map((c) => c.body)).toEqual([{ parts: ["nb"], move: true }, { parts: ["nb"], move: true }]);
     expect(removeCalls[0]!.confirmToken).toBeNull();
     expect(removeCalls[1]!.confirmToken).toBe("ct_remove");
     // The page reads the changeset again: the incomplete language is gone and it is valid.

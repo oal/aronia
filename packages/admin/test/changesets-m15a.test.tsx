@@ -490,8 +490,8 @@ describe("a request under review", () => {
     fireEvent.click(await within(dialog).findByText("Move the draft here"));
     fireEvent.click(within(dialog).getByTestId("add-entry-confirm"));
     const warnings = await within(dialog).findByTestId("add-entry-warnings");
-    expect(warnings.textContent).toContain("Norwegian Bokmål came along into the request too");
-    expect(warnings.textContent).toContain("Texts in Swedish were replaced or removed");
+    expect(warnings.textContent).toContain("The request also gets the drafts in Norwegian Bokmål.");
+    expect(warnings.textContent).toContain("Some of the content in Swedish is replaced or removed");
     fireEvent.click(within(dialog).getByTestId("add-entry-warnings-close"));
     await waitFor(() => expect(screen.queryByTestId("add-entry-dialog")).toBeNull());
   });

@@ -86,7 +86,6 @@ export function RemoveEntryDialog({ view, entry, onClose, onRemoveInstead }: { v
   // Counts the checks: one more when what the last one showed is out of date.
   const [round, setRound] = useState(0);
   const [error, setError] = useState<unknown>(null);
-  const [warnings, setWarnings] = useState<readonly string[] | null>(null);
   const [busy, setBusy] = useState(false);
   const title = useRef<HTMLHeadingElement>(null);
   const turned = useRef(false);

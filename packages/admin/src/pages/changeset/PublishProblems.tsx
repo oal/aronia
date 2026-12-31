@@ -11,10 +11,11 @@ import { aboutFields, cyclePages, describeProblem, errorHint, errorText } from "
 import { useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
-import { Button } from "../../components/ui.js";
+import { Button, Notice } from "../../components/ui.js";
 import { captureDryRun, confirmed } from "../../confirmation.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { useI18n } from "../../i18n/i18n.js";
+import { sameReaders, widerReaders, WiderReadersText, type WiderReaders } from "./EditsGo.js";
 import { humanizeKey } from "../../model/diff.js";
 import { fieldLabel, readForm, type FormModel } from "../../model/form.js";
 import { mayPass } from "../../editor/publish/sharedMove.js";
@@ -96,31 +97,33 @@ export function PublishProblems({ error, changeset, entry, onFixDone }: { error:
 
 /**
  * The next step the core itself gave for a problem (a problem's `fix`), when it is taking a language out of a
- * changeset. The input is the core's, unchanged; the dry run before it is the operation's own.
+ * changeset. The language's texts move into the shared draft (`move`): without it the core throws them away for good. When more
+ * people could read them there, the person is told first and presses again.
  */
-export function ProblemFixButton({ fix, changeset, onDone, inChangeset = false }: { fix: ProblemFix | null | undefined; changeset?: string | null; onDone?: (() => void) | undefined; inChangeset?: boolean }) {
+export function ProblemFixButton({ fix, changeset, onDone }: { fix: ProblemFix | null | undefined; changeset?: string | null; onDone?: (() => void) | undefined }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
   const client = useQueryClient();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  /** Who could read the texts in the shared draft, once the person was told. */
+  const [wider, setWider] = useState<WiderReaders | null>(null);
+  const model = useFormModel();
   const parts = fix && fix.operation === "changesets.removeEntry" && Array.isArray(fix.input["parts"]) ? fix.input["parts"].filter((part): part is string => typeof part === "string") : [];
   if (!fix || fix.operation !== "changesets.removeEntry" || parts.length === 0) return null;
-  const names = parts.map((part) => (part === "invariant" ? t("review.part.invariant") : i18n.languageName(part)));
-  const label = inChangeset
-    ? names.length === 1
-      ? t("changeset.fix.takeOutOneChangeset", { language: names[0]! })
-      : t("changeset.fix.takeOutManyChangeset", { languages: i18n.list(names) })
-    : names.length === 1
-      ? t("changeset.fix.takeOutOne", { language: names[0]! })
-      : t("changeset.fix.takeOutMany", { languages: i18n.list(names) });
+  const label = parts.includes("invariant") ? t("changeset.fix.takeOutShared") : t("changeset.fix.takeOut", { languages: i18n.list(parts.map((part) => i18n.languageName(part))) });
   const takeOut = async () => {
     setBusy(true);
     setError(null);
     try {
-      const input = fix.input as unknown as AuthoringInput<"changesets.removeEntry">;
-      const { token } = await captureDryRun((options) => api.call("changesets.removeEntry", input, options));
+      const input = { ...(fix.input as unknown as AuthoringInput<"changesets.removeEntry">), move: true };
+      const { result, token } = await captureDryRun((options) => api.call("changesets.removeEntry", input, options));
+      const readers = widerReaders(result.warnings);
+      if (readers !== null && !sameReaders(readers, wider)) {
+        setWider(readers);
+        return;
+      }
       await api.call("changesets.removeEntry", input, confirmed(token));
       const id = changeset ?? (typeof fix.input["changeset"] === "string" ? fix.input["changeset"] : null);
       await refreshAfterChange(client, id);
@@ -133,10 +136,22 @@ export function ProblemFixButton({ fix, changeset, onDone, inChangeset = false }
   };
   return (
     <div className="problem-fix" data-testid="problem-fix">
+      <p className="notice-hint">{t("changeset.fix.text")}</p>
+      {wider !== null ? (
+        <Notice tone="warning" testId="problem-fix-widens">
+          <WiderReadersText readers={wider} model={model} />
+        </Notice>
+      ) : null}
       <Button size="sm" onPress={() => void takeOut()} isDisabled={busy} data-testid="problem-fix-button">
         {busy ? t("changeset.fix.working") : label}
       </Button>
-      {error ? <ProblemNotice error={error} /> : null}
+      {isAroniaError(error) && error.reason === "badInput" ? (
+        <Notice tone="warning" role="alert" testId="problem-fix-created">
+          <p>{t("changeset.fix.created")}</p>
+        </Notice>
+      ) : error ? (
+        <ProblemNotice error={error} />
+      ) : null}
     </div>
   );
 }

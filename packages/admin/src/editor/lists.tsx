@@ -12,7 +12,7 @@ import { ItemCard, type ItemKind } from "./ItemCard.js";
 export type { ItemKind };
 import { isObject, type JsonObject } from "../model/diff.js";
 import { emptyValue, ordered, typeLabel, type FieldDef, type FieldOwner } from "../model/form.js";
-import { languagesWithItemTexts } from "../model/matched.js";
+import { languagesToAskAbout } from "../model/matched.js";
 import { childPath, getAt, itemPath, topOf } from "../model/patch.js";
 import { FormContext, sameFieldOwner, sameFormShared, useForm, type FormContextValue } from "./context.js";
 import type { Appearance, FieldEditorProps } from "./registry.js";
@@ -276,7 +276,7 @@ function KeyedList({
     }
     void (async () => {
       const others = await ctx.readOtherValues();
-      const languages = languagesWithItemTexts(
+      const languages = languagesToAskAbout(
         ctx.model,
         p.field.kind === "objects" ? "objects" : "components",
         p.field.object,
@@ -576,7 +576,7 @@ export function ComponentEditor(p: FieldEditorProps) {
     }
     void (async () => {
       const others = await ctx.readOtherValues();
-      const languages = languagesWithItemTexts(
+      const languages = languagesToAskAbout(
         ctx.model,
         "components",
         null,

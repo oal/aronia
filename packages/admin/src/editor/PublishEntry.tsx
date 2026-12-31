@@ -533,11 +533,9 @@ export function PublishEntryDialog({
         : busy === "schedule"
           ? t("publish.scheduling")
           : typeof view === "object"
-            ? "leased" in view
+            ? "leased" in view || "noticed" in view
               ? t(view.goal.kind === "schedule" ? "publish.leased.schedule" : view.goal.kind === "publish" ? "publish.leased.publish" : "publish.request.moveAnyway")
-              : "noticed" in view
-                ? t("publish.languages.goOn")
-                : t("publish.schedule.anyway")
+              : t("publish.schedule.anyway")
             : retry
               ? t("publish.request.retry")
               : asking

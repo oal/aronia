@@ -105,7 +105,7 @@ describe("Undo of a removed matched-list item", () => {
     fireEvent.click(undo);
     await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
     const message = await screen.findByTestId("matched-undo-texts");
-    expect(message.textContent).toBe("The item is back with empty text in Norwegian Bokmål. The text is in History and can be brought back.");
+    expect(message.textContent).toBe("The item is back with empty text in Norwegian Bokmål. The text is in History or in the published version, so it can be brought back.");
     expect(screen.queryByTestId("field-refused")).toBeNull();
     // The undo write inserted the item back, as an ordinary update.
     const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { ops?: { op: string; path: string }[] });

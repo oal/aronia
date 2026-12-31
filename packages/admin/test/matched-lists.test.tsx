@@ -2,6 +2,7 @@
 // language, the language switcher's missing-text marks, publishing ready languages, grant limits, request counts and
 // reading other languages again after a carried write. The core decides; these check what the admin reads and sends.
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { onlineManager } from "@tanstack/react-query";
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { matchedHost, matchedIds, matchedWorld, type MatchedWorld } from "../testing/matchedFixtures.js";
@@ -78,7 +79,7 @@ describe("the list in every language", () => {
     fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
     const dialog = await screen.findByRole("alertdialog");
     expect(within(dialog).getByTestId("matched-remove-question").textContent).toBe(
-      "This item has its own text in Norwegian Bokmål. Removing it removes that text too. A version is kept in History, so the text can be brought back.",
+      "The item goes from every language, with any text it has in Norwegian Bokmål. That text is in History or in the published version, so it can be brought back.",
     );
     expect(writes(fake)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
@@ -101,6 +102,24 @@ describe("the list in every language", () => {
     expect(screen.queryByRole("alertdialog")).toBeNull();
     await waitFor(() => expect(writes(fake).length).toBeGreaterThan(0));
     expect((writes(fake)[0]!.body as { ops?: { op: string }[] }).ops).toContainEqual(expect.objectContaining({ op: "remove" }));
+  });
+
+  it("asks before a removal while the browser is offline, from what was read", async () => {
+    await open(matchedWorld());
+    await waitFor(() => expect(screen.getByTestId("save-state").dataset["state"]).toBe("saved"));
+    onlineManager.setOnline(false);
+    try {
+      fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+      expect(await screen.findByRole("alertdialog")).toBeTruthy();
+    } finally {
+      onlineManager.setOnline(true);
+    }
+  });
+
+  it("asks before a removal when another language can't be read", async () => {
+    await open(matchedWorld(), "en", (call) => (call.method === "GET" && pathOf(call) === `${BASE}/entries/${ID}` && queryOf(call).get("locale") === "nb" ? problem(500, "internal", "internal", "It broke.", "Try again.") : undefined));
+    fireEvent.click(within(cardOf("Tickets")).getByRole("button", { name: /^Remove / }));
+    expect((await screen.findByRole("alertdialog")).textContent).toContain("Norwegian Bokmål");
   });
 
   it("names every other language that has text in the item when there are three", async () => {
@@ -136,8 +155,8 @@ describe("warnings about other languages", () => {
     await open(world, "en");
     fireEvent.click(await screen.findByRole("button", { name: /Add Item/ }));
     const notice = await screen.findByTestId("matched-warnings");
-    expect(notice.textContent).toContain("Norwegian Bokmål came along into the request too");
-    expect(notice.textContent).toContain("Texts in Swedish were replaced or removed");
+    expect(notice.textContent).toContain("The request also gets the drafts in Norwegian Bokmål.");
+    expect(notice.textContent).toContain("Some of the content in Swedish is replaced or removed");
   });
 });
 
@@ -199,7 +218,7 @@ describe("someone who may change only some languages", () => {
     // The invariant short name is read-only with the reason, and says so on its row.
     const invariant = screen.getByDisplayValue("second");
     expect(invariant).toHaveProperty("readOnly", true);
-    expect(invariant.closest("[data-path]")?.textContent).toContain("permissions only allow editing some languages");
+    expect(invariant.closest("[data-path]")?.textContent).toContain("your permissions cover only some of them");
     expect(writes(fake)).toEqual([]);
     expect(await axeViolations()).toEqual([]);
   });
@@ -389,8 +408,8 @@ describe("publishing some languages", () => {
     fireEvent.click(await within(dialog).findByTestId("publish-ask"));
     fireEvent.click(await within(dialog).findByTestId("publish-request-confirm"));
     const notice = await within(dialog).findByTestId("publish-request-languages");
-    expect(notice.textContent).toContain("Norwegian Bokmål came along into the request too");
-    expect(within(dialog).getByTestId("publish-request-anyway").textContent).toBe("Move it in anyway");
+    expect(notice.textContent).toContain("The request also gets the drafts in Norwegian Bokmål.");
+    expect(within(dialog).getByTestId("publish-request-anyway").textContent).toBe("Move it and ask for approval");
     fireEvent.click(within(dialog).getByTestId("publish-request-anyway"));
     await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/changesets/cs1/entries` && (c.body as { move?: boolean }).move === true && c.confirmToken === "ct_add")).toBe(true));
   });

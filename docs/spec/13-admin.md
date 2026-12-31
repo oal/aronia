@@ -399,7 +399,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 
 - **The language menu** lists the site's locales, each with its variant's status in the form's layer. A missing one offers **Add {language}…**
   (`entries.addLocale`), empty or copied from another locale. The locale is in the address.
-- **A matched list** ([03](03-content-model.md#components)) is one list in every language with texts. An empty field hints other language text; removing asks first only when another language has text in it, naming it, History; the menu marks missing texts; a language-limited grant edits texts only, controls off.
+- **A matched list** ([03](03-content-model.md#components)): an empty field hints another language's text. Removal asks first when another language has text there or can't be read. The menu marks missing texts. A language-limited grant edits texts only.
 - **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
   `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
 - **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
@@ -473,7 +473,7 @@ problems show on their fields as they come back.
   would publish or its problems, each linked to its field.
 - **A ticked entry with a problem stops the publish** until the person unticks it. The
   other rows say nothing meanwhile, since a refused dry run doesn't tell.
-- **A matched list publishes ready languages**: each is dry run, ready ones ticked, others named as left out with the core's reason, ticked ones sent as `locales`. A carry rereads tabs after a pause.
+- **A matched list publishes ready languages**: ready ones are ticked, the others named with the core's reason. Another tab showing a changed language reads it again and reloads its page once no edit is open or unsaved.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
@@ -743,7 +743,7 @@ a schema plan, a [document](#documents) under System with *Approve* in the bar.
   change skips moves forward by the gap, and one that happens twice is the first. A time past what the person's roles from an identity provider last gives a notice, and stops nothing.
 - **Adding an entry** asks how it comes in: a copy of the shared draft, the shared draft moved in, or what is published. **Removing one** keeps its edits: they go
   to the shared draft, and throwing them away is a choice of its own. The dialog says what isn't kept as it is, and names the entries that must go first.
-- **A matched list's languages with shared drafts enter a request together**; a published language that enters receives its items; a conflict keeps the request's value in History. Warnings `languagesEntered` and `textsLost` name them.
+- **A matched list's languages with shared drafts enter a request together.** In a conflict the request's value wins, and the other is in History. Taking out an incomplete language moves its texts to the shared draft.
 - **Abandon** shows its dry run first.
 - **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too.
 
@@ -852,7 +852,7 @@ login.example.com"; built-in roles by their names in the UI language), how they 
 
 **Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
 share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. Every refusal comes from the core and shows as it comes,
-when an administrator removes their own roles.manage. The
+as `ownUser` when an administrator removes their own roles.manage. The
 admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
 the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
 the name the core gives it (`signIn.providerNames`, `roles[].sourceName`: its configured display name, else its host).
@@ -972,7 +972,7 @@ operations. Each word and state is in the [plan](../plans/statistics.md#12-the-a
   counted.
 - When nothing is collected yet, or this host doesn't count, the section says why and what to do. Every tab ends with a line saying that its numbers won't
   match another analytics tool's, with a link to how they are counted ([getaronia.com](https://getaronia.com/docs/topics/statistics)).
-- **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Typed terms and addresses show as text and wrap.
+- **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Strangers type the terms and addresses: they show as text.
 
 The filters, period and sorting are in the panel, and with the opened page in the address. To do is always about the last 28 days, so it has none.
 
@@ -1093,7 +1093,7 @@ Each is an ordinary catalog operation, so the CLI and MCP have it too, or a mode
 | `[Display]` (types, fields, computed values, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping, hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
 | `sites.list`, `sites.tree` | Sites, and a layer's tree, drafts included |
 | `redirects.list`, `redirects.check` | Site redirects, and where an address leads ([06](06-api.md#redirects)) |
-| `entries.search` | Full-text search in a layer, filtered by read rights |
+| `entries.search` | Full-text search over a layer's drafts and published content, filtered by read rights |
 | `entries.find` additions | Sort, status, locale, `editedBy`, media-type filters; rows with status, locales, last edit, leases |
 | `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, atomically |
 | `changesets.list` additions | Kind, owner, author filters; `awaitingMyReview` |

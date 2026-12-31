@@ -190,6 +190,13 @@ export function languagesWithItemTexts(
   return out;
 }
 
+/** The languages to ask about before an item goes: those with texts of their own in it, and those that couldn't be read. */
+export function languagesToAskAbout(...args: Parameters<typeof languagesWithItemTexts>): string[] {
+  const [, , , , others, order] = args;
+  const known = languagesWithItemTexts(...args);
+  return order.filter((locale) => known.includes(locale) || !others.has(locale));
+}
+
 /** A language's item at a path as another language has it, for the hint beside an empty field. */
 export function otherValueFor(fields: ReadonlyMap<string, JsonObject>, order: readonly string[], path: string, get: (fields: JsonObject, path: string) => JsonValue | undefined): { locale: string; value: JsonValue } | null {
   for (const locale of order) {

@@ -178,7 +178,7 @@ describe("matched fields", () => {
     for (const value of ["Notat", "Fast tekst", "Merknad"]) {
       const field = screen.getByDisplayValue(value);
       expect(field, value).toHaveProperty("readOnly", true);
-      expect(field.closest("[data-path]")?.textContent, value).toContain("permissions only allow editing some languages");
+      expect(field.closest("[data-path]")?.textContent, value).toContain("your permissions cover only some of them");
     }
   });
 });
