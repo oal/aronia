@@ -325,7 +325,11 @@ describe("the event log", () => {
     const changeset = within(list).getAllByRole("link", { name: `Changeset ${changesets.april.slice(-8)} (${changesets.april})` })[0]!;
     expect(changeset.textContent).toBe(changesets.april.slice(-8));
     expect(entry.textContent).not.toBe(changeset.textContent);
-    expect(new Set(within(list).getAllByRole("link").map((link) => link.textContent)).size).toBeGreaterThan(1);
+    // One link text per distinct target, and two entries never share a short id.
+    const byHref = new Map(within(list).getAllByRole("link").map((link) => [link.getAttribute("href"), link.textContent]));
+    expect(byHref.size).toBe(4);
+    expect(new Set(byHref.values()).size).toBe(byHref.size);
+    expect([...byHref.values()].sort()).toEqual([ids.hours, ids.about, changesets.april, changesets.claude].map((id) => id.slice(-8)).sort());
   });
 
   it("keeps filters in the address and asks events.list with them", async () => {

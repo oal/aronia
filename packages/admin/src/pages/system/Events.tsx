@@ -23,7 +23,7 @@ export type Event = AuthoringResult<"events.list">["items"][number];
 
 const PAGE_SIZE = 20;
 
-/** The type picker's options: every type, then each prefix (from the grouped event types), then a current type the host doesn't know by its own name. */
+/** The type picker's options: every type, then for each group its prefix(s) and each event type with its label, then a current type the host doesn't know by its own name. */
 export function eventTypeOptions(types: readonly EventType[], current: string | undefined, i18n: Pick<I18n, "t" | "lang">): Option<string>[] {
   const options: Option<string>[] = [{ id: "any", label: i18n.t("events.filter.anyType") }];
   for (const group of groupEvents(types)) {
