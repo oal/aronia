@@ -221,25 +221,48 @@ function reload(doc: Document | undefined, recorded: boolean): void {
   }
 }
 
-const reloading = new WeakSet<Window>();
+const reloading = new WeakMap<Window, object>();
 const watching = new WeakSet<Window>();
 
 /**
- * Notes that a reload under way on a window may be stopped by an edit starting meanwhile. Once the page is about to
- * unload (or a `beforeunload` handler cancels it), the note goes: there is no longer a reload for a later edit to stop.
+ * Notes that a reload under way on a window may be stopped by an edit starting meanwhile.
+ *
+ * `beforeunload` fires when the navigation starts, before the new document's response arrives (or while it is held),
+ * and the old page stays interactive meanwhile: the note stays unless a handler cancels the navigation. Only then does
+ * the page stay, with no reload left for a later edit to stop. Otherwise the note lives until an edit stops the reload
+ * or the new document replaces the window.
  */
 function markReload(win: Window): void {
-  reloading.add(win);
+  reloading.set(win, {});
   if (watching.has(win)) return;
   watching.add(win);
   win.addEventListener(
     "beforeunload",
-    () => {
-      reloading.delete(win);
+    (event) => {
       watching.delete(win);
+      const note = reloading.get(win);
+      if (note === undefined) return;
+      const clear = () => {
+        if (reloading.get(win) === note) reloading.delete(win);
+      };
+      if (cancelled(event)) clear();
+      // A handler registered after this one may still cancel it: decide once all have run.
+      else
+        queueMicrotask(() => {
+          if (cancelled(event)) clear();
+        });
     },
     { once: true },
   );
+}
+
+/** Whether a `beforeunload` event cancelled its navigation: a handler prevented it or asked the person to stay. */
+function cancelled(event: Event): boolean {
+  if (event.defaultPrevented) return true;
+  // A plain `Event`'s `returnValue` is a boolean (`true` when not cancelled): only a `BeforeUnloadEvent`'s non-empty
+  // string asks the person to stay.
+  const returnValue = (event as BeforeUnloadEvent).returnValue;
+  return typeof returnValue === "string" && returnValue.length > 0;
 }
 
 /**
