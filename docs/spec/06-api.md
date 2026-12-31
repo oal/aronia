@@ -192,7 +192,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `drafts.releaseLease` | Write | `POST /entries/{entry}/leases/release` (`locale`, `changeset`; `released` only for the caller's own live lease; someone else's is left alone) |
 | `uploads.file` | Read | `GET /uploads/{sha256}/file` (`w`, `fmt`, `preset`, `dpr`; a blob's file, or a transform within the unsigned policy, with `content:read`: the file itself, `nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, an attachment for active types, cached privately; a width outside the policy is `refused`/`signatureRequired`) |
 | `forms.list` | Read | `GET /forms`: forms with non-spam `submissions`/`unhandled`, `spam`, `live`, `deleted`, `access` (`none`/`locales`/`whole`); deleted under last title; counts null outside; shared forms only without site limit, counts 0 |
-| `forms.listSubmissions` | Read | `GET /forms/{form}/submissions` (`form`, `spam`, `handled`, `limit` 1-100 default 20, `cursor`): newest by `received_at`, id; no default `handled`; `deleteAt`, `handledBy` (`ActorView`), `summary` (first three non-empty answers: `label`, `text` is the first line cut to 120 characters; choice labels; no checkboxes) |
+| `forms.listSubmissions` | Read | `GET /forms/{form}/submissions` (`form`, `spam`, `handled`, `limit` 1-100 default 20, `cursor`): newest by `received_at`, id; no default `handled`; `deleteAt`, `handledBy` (`ActorView`), `summary` (first three non-empty answers: label and first line up to 120 characters, choice labels, no checkboxes) |
 | `forms.getSubmission` | Read | `GET /forms/{form}/submissions/{submission}` (`form`, `submission`): answers, labels, `summary`, `handledBy` (`ActorView`); past, outside or shared: `not_found`/`submission` |
 | `forms.exportSubmissions` | Read | `GET /forms/{form}/submissions/export` (`form`, `spam`): streamed CSV (BOM, ETag); `received` and `locale` first, then input columns by key/header; options joined `; `, checkboxes agreed; formula-safe; whole-form grant |
 | `forms.setHandled` | Write | `POST /forms/{form}/submissions/handled` (`form`, `submissions` up to 1 000, `handled` default true): marks or unmarks; result: ids, count |
@@ -299,9 +299,7 @@ Published-only tokens are built, and version overlays and `changesets.compare`.
 - **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
   a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
   source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. *As built*:
-  the token keeps `published` in its details; `ReadScopes.AccessOf` makes it the published source with `Preview` set on the access
-  and so on the scope; `published` beside
-  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
+  `published` beside `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
   `side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
   entries, at the versions it published (`after`) or at the versions those replaced (`before`). Making the token builds and stores the

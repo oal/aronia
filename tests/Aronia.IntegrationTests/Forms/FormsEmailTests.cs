@@ -595,8 +595,7 @@ public sealed class FormsEmailTests
         Assert.Equal("sendFailed", (string?)item["emailFailure"]!["reason"]);
         Assert.Equal(1L, (long?)item["emailFailure"]!["recipients"]);
         Assert.False(item.ToJsonString().Contains(Recipient, StringComparison.Ordinal));
-        Assert.False(item.ToJsonString().Contains(Answer, StringComparison.Ordinal));
-        Assert.False(item.ToJsonString().Contains(VisitorEmail, StringComparison.Ordinal));
+        Assert.Equal([Answer, VisitorEmail, Answer], item["summary"]!.AsArray().Select(s => (string?)s!["text"]));
 
         var surfaces = new Dictionary<string, string>
         {
