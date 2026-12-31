@@ -181,6 +181,17 @@ public sealed class DevStopTests
     }
 
     [Fact]
+    public async Task A_watched_input_is_not_shared_with_the_commands_dev_runs()
+    {
+        Assert.SkipUnless(OperatingSystem.IsLinux(), "The test reads /proc.");
+        var ct = TestContext.Current.CancellationToken;
+        DevTermination.WatchesInput.Value = true;
+        var (_, input) = await DevCommand.RunToEndAsync("/bin/sh", ["-c", "readlink /proc/$$/fd/0"], ct);
+        Assert.NotEqual(new FileInfo("/proc/self/fd/0").LinkTarget, input.Trim());
+        Assert.NotEqual("", input.Trim());
+    }
+
+    [Fact]
     public async Task Stopping_immediately_after_start_ends_the_process_within_the_bound()
     {
         Assert.SkipWhen(OperatingSystem.IsWindows(), "SIGTERM and process groups are Unix's.");
