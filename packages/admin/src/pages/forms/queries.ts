@@ -13,11 +13,11 @@ export const submissionKey = (form: string, submission: string) => ["forms", for
 export const recipientsKey = (form: string) => ["forms", form, "recipients"] as const;
 
 /**
- * Runs a write to a form's submissions or counts with the cache held still. Refetches of the
- * forms list and this form's submission lists are cancelled before it runs, and again before a
- * successful write changes the cache. Both are then invalidated without an immediate read, so
- * the cache the write set stays and a refresh that read the state before it cannot put it back.
- * A failed write invalidates them too, which reads active queries again.
+ * Runs a write to a form's submissions or counts while the cache is held still. Refetches of the
+ * forms list, this form's submission lists and opened submissions that are in flight are cancelled
+ * before the write and again before a successful write changes the cache. What the last write
+ * cancelled is invalidated and read again: the forms list when any read was cancelled (or a write
+ * failed), and the submission lists when one was cancelled, a write failed or a list needs refilling.
  */
 export async function writeForm<T>(
   client: QueryClient,
@@ -26,30 +26,43 @@ export async function writeForm<T>(
   change: (result: T) => void,
   options: { refetchSubmissions?: boolean } = {},
 ): Promise<T> {
-  const cancel = () =>
-    Promise.all([
-      client.cancelQueries({ queryKey: FORMS_KEY }),
-      client.cancelQueries({ queryKey: ["forms", form, "submissions"] }),
-    ]);
-  await cancel();
+  const lists = [["forms", form, "submissions"], ["forms", form, "submission"]];
+  const keys = [FORMS_KEY, ...lists];
+  const state = running.get(client) ?? { writes: 0, all: false, lists: false };
+  running.set(client, state);
+  const cancel = async () => {
+    // What a write cancels must be read again, or a list that was loading stays without an answer.
+    if (keys.some((queryKey) => client.isFetching({ queryKey }) > 0)) state.all = true;
+    await Promise.all(keys.map((queryKey) => client.cancelQueries({ queryKey })));
+  };
+  // Another write's refresh may already have read this one, so the last of them reads again.
+  if (state.writes > 0) state.all = true;
+  state.writes += 1;
   try {
+    await cancel();
     const result = await write();
-    // Take the cache back if anything started reading while the write ran.
     await cancel();
     change(result);
-    await Promise.all([
-      client.invalidateQueries({ queryKey: FORMS_KEY, refetchType: "none" }),
-      client.invalidateQueries({ queryKey: ["forms", form, "submissions"], refetchType: options.refetchSubmissions ? "active" : "none" }),
-    ]);
+    if (options.refetchSubmissions) state.lists = true;
     return result;
   } catch (error) {
-    await Promise.all([
-      client.invalidateQueries({ queryKey: FORMS_KEY }),
-      client.invalidateQueries({ queryKey: ["forms", form, "submissions"] }),
-    ]);
+    state.all = true;
     throw error;
+  } finally {
+    state.writes -= 1;
+    const last = state.writes === 0;
+    const readForms = last && state.all;
+    const readLists = last && (state.all || state.lists);
+    if (last) running.delete(client);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: FORMS_KEY, refetchType: readForms ? "active" : "none" }),
+      ...lists.map((queryKey) => client.invalidateQueries({ queryKey, refetchType: readLists ? "active" : "none" })),
+    ]);
   }
 }
+
+/** The writes under way, and what the last of them must read again. */
+const running = new WeakMap<QueryClient, { writes: number; all: boolean; lists: boolean }>();
 
 /** Every form the person reads, with its counts. */
 export function useFormsList(enabled = true) {

@@ -718,7 +718,7 @@ function SubmissionsView({
               {items.length === 0 ? (
                 query.isFetchingNextPage ? (
                   <Loading label={t("common.loading")} />
-                ) : (
+                ) : query.hasNextPage ? null : (
                   <EmptyDocument icon="inbox" title={emptyTitle} />
                 )
               ) : (

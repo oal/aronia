@@ -1463,13 +1463,14 @@ describe("the inbox's state", () => {
     await waitFor(() => expect(under(host, `/forms/${formIds.contact}/submissions`).length).toBeGreaterThan(before));
     fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
     await screen.findByText("Marked as handled.");
-    await waitFor(() => expect(rows()).toHaveLength(19));
+    await waitFor(() => expect(screen.queryByTestId(`open-${submissionIds.latest}`)).toBeNull());
+    await waitFor(() => expect(rows()).toHaveLength(20));
     expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("25");
     stale.release();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
     });
-    expect(rows()).toHaveLength(19);
+    expect(rows()).toHaveLength(20);
     expect(screen.queryByTestId(`open-${submissionIds.latest}`)).toBeNull();
     expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("25");
   });
@@ -1713,6 +1714,8 @@ describe("the inbox's state", () => {
     expect(await screen.findByText("The next page could not be read.")).toBeTruthy();
     expect(screen.getAllByText("The next page could not be read.")).toHaveLength(1);
     await waitFor(() => expect(screen.queryByText("Loading…")).toBeNull());
+    expect(screen.queryByText("No submissions are waiting")).toBeNull();
+    expect(screen.getByTestId("forms-more")).toBeTruthy();
   });
 
   it("shows a wrong recipient once and clears it when the next save succeeds", async () => {
@@ -1853,5 +1856,104 @@ describe("the inbox's state", () => {
     const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
     expect(css).toMatch(/\.forms-inbox-list \.forms-row-current\s*\{[^}]*background:\s*var\(--accent-soft\)/);
     expect(css).toMatch(/\.forms-inbox-list \.forms-row-current \.forms-row-open[^{]*\{[^}]*background:\s*none/);
+  });
+
+  it("switching the filter while a tick is under way reads the new filter's list again", async () => {
+    const post = holdMatching((call) => call.method === "POST" && call.path.includes(`/forms/${formIds.contact}/submissions/handled`));
+    const read = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions`) && call.path.includes("handled=true"));
+    const { host } = openPage(`/forms/${formIds.contact}`, {}, (inner) => post.around(read.around(inner)));
+    await openInbox();
+    const postsBefore = under(host, `/forms/${formIds.contact}/submissions/handled`).length;
+    const readsBefore = under(host, `/forms/${formIds.contact}/submissions`).filter((c) => c.path.includes("handled=true")).length;
+    post.hold();
+    read.hold();
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
+    await waitFor(() => expect(under(host, `/forms/${formIds.contact}/submissions/handled`).length).toBeGreaterThan(postsBefore));
+    fireEvent.click(screen.getByTestId("forms-filter-handled"));
+    await waitFor(() => expect(under(host, `/forms/${formIds.contact}/submissions`).filter((c) => c.path.includes("handled=true")).length).toBeGreaterThan(readsBefore));
+    expect(screen.getAllByText("Loading…").length).toBeGreaterThan(0);
+    post.release();
+    await screen.findByTestId(`open-${submissionIds.handled}`);
+    read.release();
+    await waitFor(() => expect(screen.getByTestId(`open-${submissionIds.latest}`)).toBeTruthy());
+  });
+
+  it("a quick tick after Undo keeps the undone row in the list and the count in step", async () => {
+    const read = holdMatching((call) => call.method === "GET" && call.path.includes(`/forms/${formIds.contact}/submissions?`));
+    const { host } = openPage(`/forms/${formIds.contact}`, {}, read.around);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
+    await waitFor(() => expect(rows()).toHaveLength(5));
+    const readsBefore = under(host, `/forms/${formIds.contact}/submissions`).length;
+    read.hold();
+    fireEvent.click(within(screen.getByTestId("toast")).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(under(host, `/forms/${formIds.contact}/submissions`).length).toBeGreaterThan(readsBefore));
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("6");
+    expect(screen.queryByTestId(`open-${submissionIds.latest}`)).toBeNull();
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.norwegian}`));
+    await waitFor(() => expect(screen.getByTestId(`open-${submissionIds.latest}`)).toBeTruthy());
+    await waitFor(() => expect(screen.queryByTestId(`open-${submissionIds.norwegian}`)).toBeNull());
+    expect(rows()).toHaveLength(5);
+    expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("5");
+  });
+
+  it("a failed write beside another does not subtract the count twice", async () => {
+    const base = formsHost();
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let holdFirst = false;
+    let firstCommitted = false;
+    const handlePath = `${BASE}/forms/${formIds.contact}/submissions/handled`;
+    const host = fakeHost((call) => {
+      if (call.method === "POST" && call.path === handlePath) {
+        const body = call.body as { submissions?: string[] } | null;
+        const id = body?.submissions?.[0];
+        if (holdFirst && id === submissionIds.latest) {
+          firstCommitted = true;
+          const answer = base(call);
+          return gate.then(() => answer);
+        }
+        if (id === submissionIds.norwegian) {
+          return { status: 500, body: { type: "about:blank", title: "Something went wrong", status: 500, code: "internal", reason: "internal", detail: "The write failed.", hint: "Try again." } };
+        }
+      }
+      return base(call);
+    });
+    renderAt(`/forms/${formIds.contact}`, host);
+    await openInbox();
+    holdFirst = true;
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));
+    await waitFor(() => expect(firstCommitted).toBe(true));
+    fireEvent.click(screen.getByTestId(`handle-${submissionIds.norwegian}`));
+    expect(await screen.findByText("The write failed.")).toBeTruthy();
+    release();
+    await waitFor(() => expect(screen.getByTestId("forms-tab-inbox-count").textContent).toBe("5"));
+    await waitFor(() => expect(rows()).toHaveLength(5));
+  });
+
+  it("an open submission in All keeps a handled state when a read from before the write answers", async () => {
+    const stale = holdSnapshot((call) => call.method === "GET" && call.path === `${BASE}/forms/${formIds.contact}/submissions/${submissionIds.latest}`);
+    const { host, queries } = openPage(`/forms/${formIds.contact}?show=all`, {}, stale.around);
+    await openInbox();
+    fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
+    const detail = await screen.findByTestId("submission-detail");
+    await within(detail).findByTestId("submission-handle");
+    const readsBefore = under(host, `/forms/${formIds.contact}/submissions/${submissionIds.latest}`).length;
+    stale.hold(1);
+    act(() => {
+      void queries.invalidateQueries({ queryKey: ["forms", formIds.contact, "submission", submissionIds.latest] });
+    });
+    await waitFor(() => expect(under(host, `/forms/${formIds.contact}/submissions/${submissionIds.latest}`).length).toBeGreaterThan(readsBefore));
+    fireEvent.click(within(detail).getByTestId("submission-handle"));
+    await screen.findByText("Marked as handled.");
+    await waitFor(() => expect(within(screen.getByTestId("submission-detail")).getByTestId("submission-unhandle")).toBeTruthy());
+    stale.release();
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(within(screen.getByTestId("submission-detail")).getByTestId("submission-unhandle")).toBeTruthy();
+    expect(screen.queryByTestId("submission-handle")).toBeNull();
   });
 });
