@@ -864,8 +864,9 @@ an unknown id: `not_found`/`changeset` with the same detail and hint, from every
 version overlay, and a plan whose `changeset.id` names it (`plans.check` reports it at `/changeset/id`, and applying
 answers the same refusal as `changesets.get`). A plan's steps that name entries the changeset holds find them only
 where the actor reads their sites, as other reads do. `changesets.list` leaves such a changeset out in SQL before
-its limit and cursor paging, so a page is full unless it is the last; `site`, `state`, `awaitingMyReview` and the
-`site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
+its limit and cursor paging, so they leave no hole in a page (but with `awaitingMyReview` one call looks at no more
+than 200 changesets, so a page may be short or empty: [06 API](06-api.md#the-operation-catalog)); `site`, `state`,
+`awaitingMyReview` and the `site` filter all follow the same rule. Leases on entries in changesets the reader doesn't see are left out of
 entries' answers, and a refusal that would break a scheduled changeset the actor doesn't see keeps the failure's code
 and reason and when it is due, without its title, id, entries or fix. An entry's history leaves out checkpoints and
 events of a changeset the actor doesn't see, in SQL before the limit and cursor, so a checkpoint's changeset and note

@@ -220,6 +220,7 @@ export const en = {
   "changesets.clearFilters": "Clear filters",
   "changesets.empty": "There are no requests yet.",
   "changesets.emptyFiltered": "No requests match these filters.",
+  "changesets.emptySoFar": "None among the latest requests.",
   "changesets.more": "Show more",
   "changesets.col.changeset": "Request",
   "changesets.col.state": "State",

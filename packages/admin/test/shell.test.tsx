@@ -198,6 +198,22 @@ describe("the changeset list", () => {
     expect(reads(fake)).toContainEqual({ awaitingMyReview: "true", limit: "50" });
   });
 
+  it("shows Show more on an empty page of the list when there are more to read", async () => {
+    const base = libraryHost();
+    const fake = fakeHost((call) => {
+      if (pathOf(call) !== `${BASE}/changesets`) return base(call);
+      const q = queryOf(call);
+      if (q["limit"] !== "50") return { status: 200, body: { items: [], next: null } };
+      return { status: 200, body: { items: [], next: "more" } };
+    });
+    renderAt("/admin/changesets", fake);
+    expect(await screen.findByText("None among the latest requests.")).toBeTruthy();
+    expect(reads(fake).filter((q) => q["limit"] === "50")).toHaveLength(4);
+    fireEvent.click(screen.getByRole("button", { name: "Show more" }));
+    await waitFor(() => expect(reads(fake).filter((q) => q["limit"] === "50")).toHaveLength(5));
+    expect(reads(fake).filter((q) => q["limit"] === "50").at(-1)).toMatchObject({ after: "more" });
+  });
+
   it("reads its filters from the URL", async () => {
     const fake = fakeHost(() => undefined);
     renderAt("/admin/changesets?show=mine&state=open&kind=agent", fake);

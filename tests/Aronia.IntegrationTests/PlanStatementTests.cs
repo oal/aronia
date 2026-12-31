@@ -1,12 +1,7 @@
-using System.Diagnostics;
 using System.Net;
 using System.Text.Json.Nodes;
-using Aronia.Sqlite;
-using Aronia.Storage;
 using Aronia.Testing;
 using Aronia.TestModel;
-using Microsoft.Extensions.DependencyInjection;
-using Npgsql;
 
 namespace Aronia.IntegrationTests;
 
@@ -59,37 +54,6 @@ public sealed class PlanStatementTests
         }
     }
 
-    /// <summary>How many SQL statements the host sent while <paramref name="act"/> ran (a Postgres batch counts once).</summary>
-    private static async Task<long> StatementsAsync(AroniaTestHost host, Func<Task> act)
-    {
-        if (host.Services.GetRequiredService<IStorage>() is SqliteStorage sqlite)
-        {
-            var before = sqlite.StatementCount;
-            await act();
-            var ran = sqlite.StatementCount - before;
-            Assert.True(ran > 0, "SQLite ran statements");
-            return ran;
-        }
-        var database = new NpgsqlConnectionStringBuilder(host.ConnectionString).Database;
-        long count = 0;
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = source => source.Name == "Npgsql",
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
-            ActivityStopped = activity =>
-            {
-                if ((activity.GetTagItem("db.namespace") ?? activity.GetTagItem("db.name")) is string name && name.Split('|')[0] == database)
-                {
-                    Interlocked.Increment(ref count);
-                }
-            },
-        };
-        ActivitySource.AddActivityListener(listener);
-        await act();
-        Assert.True(count > 0, "Npgsql names its database in its activities");
-        return Interlocked.Read(ref count);
-    }
-
     [Theory]
     [InlineData("apply")]
     [InlineData("dry-run")]
@@ -102,8 +66,8 @@ public sealed class PlanStatementTests
         await ApplyAsync(host, small);
         await ApplyAsync(host, large);
 
-        var smallCount = await StatementsAsync(host, () => RunAsync(host, mode, small));
-        var largeCount = await StatementsAsync(host, () => RunAsync(host, mode, large));
+        var smallCount = await Database.StatementsAsync(host, () => RunAsync(host, mode, small));
+        var largeCount = await Database.StatementsAsync(host, () => RunAsync(host, mode, large));
         Assert.Equal(smallCount, largeCount);
     }
 
@@ -119,12 +83,12 @@ public sealed class PlanStatementTests
         await ApplyAsync(host, small);
         await ApplyAsync(host, large);
 
-        var smallUnchanged = await StatementsAsync(host, () => RunAsync(host, mode, small));
-        var largeUnchanged = await StatementsAsync(host, () => RunAsync(host, mode, large));
+        var smallUnchanged = await Database.StatementsAsync(host, () => RunAsync(host, mode, small));
+        var largeUnchanged = await Database.StatementsAsync(host, () => RunAsync(host, mode, large));
         Assert.Equal(smallUnchanged, largeUnchanged);
 
-        var smallChanged = await StatementsAsync(host, () => RunAsync(host, mode, Plan("small", 20, changed: 0)));
-        var largeChanged = await StatementsAsync(host, () => RunAsync(host, mode, Plan("large", 60, changed: 0)));
+        var smallChanged = await Database.StatementsAsync(host, () => RunAsync(host, mode, Plan("small", 20, changed: 0)));
+        var largeChanged = await Database.StatementsAsync(host, () => RunAsync(host, mode, Plan("large", 60, changed: 0)));
         Assert.Equal(smallChanged - smallUnchanged, largeChanged - largeUnchanged);
         Assert.Equal(smallChanged, largeChanged);
         if (mode != "check")

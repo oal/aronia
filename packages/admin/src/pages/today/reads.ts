@@ -190,9 +190,20 @@ export interface Waiting {
 export function useWaiting(enabled: boolean): Waiting {
   const access = useAccess();
   const isMe = useIsMe();
+  const { scope } = useSite();
   const list = useChangesets("waiting", { awaitingMyReview: true }, enabled && (access.data?.approve ?? false));
   const detailOf = useDetails(list.items, enabled);
   const { waiting, deciding } = sortChangesets(list.items, [], detailOf, isMe);
+  // A page can be empty and still have a next (changesets.list looks at no more than 200 changesets at a time):
+  // read a few more by itself while nothing was found, and start over when the site changes.
+  const [reads, setReads] = useState<{ scope: string | null; count: number }>({ scope, count: 0 });
+  const readsHere = reads.scope === scope ? reads.count : 0;
+  const short = enabled && list.items.length === 0 && list.more && !list.error && !list.fetching && readsHere < BY_ITSELF;
+  useEffect(() => {
+    if (!short) return;
+    setReads({ scope, count: readsHere + 1 });
+    list.next();
+  }, [short, scope, readsHere, list.next]);
   const count = useKept(!deciding, waiting.length === 0 ? null : `${waiting.length}${list.more ? "+" : ""}`);
   return { list, items: waiting, detailOf, deciding, count };
 }
