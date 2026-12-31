@@ -159,6 +159,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
         // An undo's restoreTexts decides once which languages the write may bring into the changeset: those with a
         // draft there, those it names, and those added since the write it undoes. Nothing else enters.
+        var undoneRevision = UndoneRevision(loaded, restored, type, op) ?? op.BaseRevision;
         HashSet<string>? restoreAllowed = null;
         if (restored is not null && target.Layer is not null && type.HasMatchedList && type.HasVariants && locale is not null)
         {
@@ -175,7 +176,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 restoreAllowed.Add(named);
             }
             var liveNow = MatchedWrites.LiveUndrafted(ctx, loaded, target, entryChanges ?? []);
-            foreach (var added in await AddedSinceAsync(ctx, loaded, op.BaseRevision, liveNow, ct).ConfigureAwait(false))
+            foreach (var added in AddedSince(loaded, undoneRevision, liveNow))
             {
                 restoreAllowed.Add(added);
             }
@@ -410,7 +411,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             carryContext.RestoredFields = restored?.Fields;
             carryContext.MissingRestoreVersions = restored?.Missing;
             carryContext.AllowedLocales = restoreAllowed;
-            carryContext.BaseRevision = op.BaseRevision;
+            carryContext.UndoneRevision = undoneRevision;
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, touchedFieldKeys);
         }
         if (enteringPlan is not null && enteredFromPublished.Count > 0)
@@ -562,7 +563,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 // Writing a locale the entry has no variant in yet creates the variant.
                 if (part is null)
                 {
-                    var row = new PartRow(loaded.Entry.Id, locale!, null, null, null, 0, [], ctx.Now, ctx.Now);
+                    var row = new PartRow(loaded.Entry.Id, locale!, null, null, null, 0, [], ctx.Now, ctx.Now) { CreatedRevision = revision };
                     var created = new PartState(schema, row, null, null) { Layer = target.Layer };
                     if (target.Layer is not null)
                     {
@@ -1117,8 +1118,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         throw new ProblemException(conflict.Problem with { EntryType = loaded.Type.Key });
     }
 
-    /// <summary>The texts entries.update can bring back from versions, by locale, and the languages it named.</summary>
-    private sealed record RestoredTexts(IReadOnlyDictionary<string, JsonObject> Fields, IReadOnlySet<string> Locales, IReadOnlySet<string> Missing);
+    /// <summary>The texts entries.update can bring back from versions, by locale, the languages it named, and the write's revision when the versions hold it.</summary>
+    private sealed record RestoredTexts(IReadOnlyDictionary<string, JsonObject> Fields, IReadOnlySet<string> Locales, IReadOnlySet<string> Missing, long? Revision);
 
     /// <summary>
     /// Reads the versions named by <see cref="UpdateEntry.RestoreTexts"/> as entries.restoreVersion does: each must
@@ -1141,6 +1142,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var fields = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var named = new HashSet<string>(StringComparer.Ordinal);
         var missing = new HashSet<string>(StringComparer.Ordinal);
+        long? revision = null;
         foreach (var (locale, versionId) in restoreTexts.OrderBy(p => p.Key, StringComparer.Ordinal))
         {
             EntryLoader.CheckLocale(ctx.Schema, loaded.Entry.SiteId, locale);
@@ -1176,24 +1178,59 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                     [new ProblemError("/restoreTexts/" + locale, "badInput", "a version of this language")]);
             }
             fields[locale] = Checkpoints.ReadFields(ctx, type, row, defaults: false);
+            if (row.WriteRevision is { } written)
+            {
+                revision = revision is { } prior ? Math.Max(prior, written) : written;
+            }
         }
-        return new RestoredTexts(fields, named, missing);
+        return new RestoredTexts(fields, named, missing, revision);
     }
 
-    /// <summary>The languages the entry has now that it didn't have at <paramref name="baseRevision"/>: their variants were created after that write.</summary>
-    private static async ValueTask<HashSet<string>> AddedSinceAsync(OperationContext ctx, LoadedEntry loaded, long? baseRevision,
-        IEnumerable<string> locales, CancellationToken ct)
+    /// <summary>
+    /// The revision of the write an undo undoes: the restored versions' write revision, else the revision at which the
+    /// restored languages' drafts were changed for the fields the undo writes, else null (the caller uses baseRevision).
+    /// </summary>
+    private static long? UndoneRevision(LoadedEntry loaded, RestoredTexts? restored, ContentTypeSchema type, UpdateEntry op)
+    {
+        if (restored is null)
+        {
+            return null;
+        }
+        if (restored.Revision is { } revision)
+        {
+            return revision;
+        }
+        var fields = TouchedFields(type, op).Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
+        long? fromDrafts = null;
+        foreach (var named in restored.Locales)
+        {
+            if (loaded.Variant(named)?.Draft?.FieldRevisions is not { } revisions)
+            {
+                continue;
+            }
+            foreach (var (field, value) in revisions)
+            {
+                if ((fields.Count == 0 || fields.Contains(field)) && value is JsonValue json &&
+                    json.GetValueKind() == System.Text.Json.JsonValueKind.Number && (long)FieldValues.AsDouble(json) is > 0 and var at)
+                {
+                    fromDrafts = fromDrafts is { } prior ? Math.Max(prior, at) : at;
+                }
+            }
+        }
+        return fromDrafts;
+    }
+
+    /// <summary>The languages the entry has now that it didn't have at <paramref name="revision"/>: their variants were created after that write.</summary>
+    private static HashSet<string> AddedSince(LoadedEntry loaded, long? revision, IEnumerable<string> locales)
     {
         var added = new HashSet<string>(StringComparer.Ordinal);
-        var candidates = locales.ToList();
-        if (candidates.Count == 0 || baseRevision is null)
+        if (revision is not { } since)
         {
             return added;
         }
-        var created = await ctx.Content.GetVariantLocalesAddedAfterRevisionAsync(loaded.Entry.Id, baseRevision.Value, ct).ConfigureAwait(false);
-        foreach (var locale in candidates)
+        foreach (var locale in locales)
         {
-            if (created.Contains(locale, StringComparer.Ordinal))
+            if (loaded.Variant(locale) is { Part.CreatedRevision: var created } && created > since)
             {
                 added.Add(locale);
             }
@@ -1203,22 +1240,93 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
 
     /// <summary>
     /// Checks and prepares the other language's carried values as an ordinary write of that language does: field
-    /// permissions, retired and unknown fields, references and validation. Added texts come from
+    /// permissions, retired and unknown fields, references and validation. Only nodes the undo brings back or changes
+    /// are written and checked; items and objects that stay keep their stored values. Added texts come from
     /// <paramref name="restoredFields"/> (the version's fields), as entries.restoreVersion writes a version.
     /// </summary>
     private static async ValueTask<PatchOutcome> CheckRestoredAsync(OperationContext ctx, LoadedEntry loaded, string locale, JsonObject after,
         IReadOnlyList<string> changedFields, IReadOnlyDictionary<string, JsonObject> restoredFields, CancellationToken ct)
     {
+        var type = loaded.Type;
         var current = loaded.CurrentFields(locale);
         var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        var changes = FieldChanges.Between(type, current, after, changedFields);
         var set = new JsonObject();
-        foreach (var field in changedFields)
+        var validation = (JsonObject)after.DeepClone();
+        foreach (var change in changes)
         {
-            set[field] = after[field]?.DeepClone();
+            if (change.Path.EndsWith(FieldChanges.OrderSuffix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            set[change.Path] = change.After?.DeepClone();
+            // A path the entry already has is reset to its stored value (so only the change is judged); a list item
+            // the undo brings back stays in place as a placeholder of its key and type.
+            if (Drafts.TryReadPath(type, current, change.Path, out var was))
+            {
+                Drafts.SetPath(type, validation, change.Path, was);
+            }
+            else
+            {
+                Drafts.SetPath(type, validation, change.Path, Placeholder(change.After));
+            }
         }
-        return await EntryWrites.PatchAsync(ctx, loaded, current, set, null, rights, ct,
-            stored: restoredFields.TryGetValue(locale, out var fields) ? fields : null, heads: ctx.PlanEntries?.Heads).ConfigureAwait(false);
+        PatchOutcome outcome;
+        try
+        {
+            outcome = await EntryWrites.PatchAsync(ctx, loaded, validation, set, null, rights, ct,
+                stored: restoredFields.TryGetValue(locale, out var fields) ? fields : null, heads: ctx.PlanEntries?.Heads).ConfigureAwait(false);
+        }
+        catch (ProblemException ex)
+        {
+            throw NamedForLocale(ex, locale);
+        }
+        var checkedAfter = (JsonObject)after.DeepClone();
+        foreach (var change in changes)
+        {
+            if (change.Path.EndsWith(FieldChanges.OrderSuffix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            if (Drafts.TryReadPath(type, outcome.Snapshot, change.Path, out var normalized))
+            {
+                Drafts.SetPath(type, checkedAfter, change.Path, normalized);
+            }
+        }
+        return outcome with { Snapshot = checkedAfter };
     }
+
+    /// <summary>A came-back item as its placeholder: its key and type, with no fields yet.</summary>
+    private static JsonObject Placeholder(JsonNode? node)
+    {
+        var placeholder = new JsonObject();
+        if (node is JsonObject item)
+        {
+            foreach (var key in new[] { "key", "type", "componentType" })
+            {
+                if (item.TryGetPropertyValue(key, out var value))
+                {
+                    placeholder[key] = value?.DeepClone();
+                }
+            }
+        }
+        placeholder["fields"] = new JsonObject();
+        return placeholder;
+    }
+
+    /// <summary>Names the language another language's restored write refused, keeping its code, reason and errors.</summary>
+    private static ProblemException NamedForLocale(ProblemException ex, string locale) =>
+        new(ex.Problem with
+        {
+            Detail = $"In '{locale}': {ex.Problem.Detail ?? ex.Problem.Title}",
+            Errors = [.. ex.Problem.Errors.Select(e => e.Locale is null ? e with { Locale = locale } : e)],
+        })
+        {
+            Entry = ex.Entry,
+            RunAgain = ex.RunAgain,
+            RoutesOf = ex.RoutesOf,
+            ReservedRoute = ex.ReservedRoute,
+        };
 
     /// <summary>
     /// The restoreTexts input a result's undo sends: one entry for every other language the write changed, with the

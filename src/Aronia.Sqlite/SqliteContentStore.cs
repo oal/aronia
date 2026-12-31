@@ -435,7 +435,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     private const string PartColumns =
         "entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, published_revision, published_field_revisions, " +
-        "publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts";
+        "publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts, created_revision";
 
     private static PartRow MapPart(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetString(1), r.GetUuid(2), r.GetTimeOrNull(3), r.GetTimeOrNull(4), r.GetInt64(5), r.GetObject(6), r.GetTime(7), r.GetTime(8))
@@ -446,6 +446,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             PublishUntilFailure = r.IsDBNull(12) ? null : r.GetObject(12),
             PublishUntilRetryAt = r.GetTimeOrNull(13),
             PublishUntilAttempts = r.GetInt32(14),
+            CreatedRevision = r.GetInt64(15),
         };
 
     public async ValueTask<IReadOnlyList<PartRow>> GetPartsAsync(Guid entryId, CancellationToken ct) =>
@@ -504,7 +505,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await ListAsync($"SELECT {ChangedDraftColumns} FROM drafts WHERE changeset_id IN (SELECT value FROM json_each($1)) ORDER BY changeset_id, entry_id, locale", MapDraft, ct,
             Sql.UuidArray(changesetIds)).ConfigureAwait(false);
 
-    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside";
+    private const string VersionColumns = "id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside, write_revision";
 
     private static VersionRow MapVersion(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetInt32(3), r.GetString(4), r.GetObject(5), r.GetUuid(6), r.GetString(7),
@@ -515,6 +516,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             Visibility = r.GetText(14),
             DraftRevision = r.IsDBNull(15) ? null : r.GetInt64(15),
             Beside = r.IsDBNull(16) ? null : r.GetObject(16),
+            WriteRevision = r.IsDBNull(17) ? null : r.GetInt64(17),
         };
 
     public async ValueTask<IReadOnlyList<VersionRow>> ListVersionsAsync(Guid entryId, string? locale, string? kind, Guid? layer, (DateTimeOffset CreatedAt, int Number, Guid Id)? after, int limit,
@@ -580,12 +582,12 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         TouchFindKeys(part.EntryId);
         await WriteAsync(
             "INSERT INTO parts (entry_id, locale, published_version_id, published_at, first_published_at, revision, field_revisions, created_at, updated_at, " +
-            "published_revision, published_field_revisions, publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)",
+            "published_revision, published_field_revisions, publish_until, publish_until_failure, publish_until_retry_at, publish_until_attempts, created_revision) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)",
             ct, Sql.Uuid(part.EntryId), Sql.Text(part.Locale), Sql.Uuid(part.PublishedVersionId), Sql.Time(part.PublishedAt),
             Sql.Time(part.FirstPublishedAt), Sql.Long(part.Revision), Sql.Jsonb(part.FieldRevisions), Sql.Time(part.CreatedAt), Sql.Time(part.UpdatedAt),
             Sql.Long(part.PublishedRevision), Sql.Jsonb(part.PublishedFieldRevisions), Sql.Time(part.PublishUntil), Sql.NullableJsonb(part.PublishUntilFailure),
-            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts)).ConfigureAwait(false);
+            Sql.Time(part.PublishUntilRetryAt), Sql.Int(part.PublishUntilAttempts), Sql.Long(part.CreatedRevision)).ConfigureAwait(false);
     }
 
     public async ValueTask UpdatePartAsync(PartRow part, CancellationToken ct)
@@ -654,12 +656,13 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
 
     public async ValueTask InsertVersionAsync(VersionRow version, CancellationToken ct) =>
         await WriteAsync(
-            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside) " +
-            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)",
+            "INSERT INTO versions (id, entry_id, locale, number, kind, data, parent_id, schema_hash, parent_version_ids, changeset_id, actor, created_at, reason, note, visibility, draft_revision, beside, write_revision) " +
+            "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)",
             ct, Sql.Uuid(version.Id), Sql.Uuid(version.EntryId), Sql.Text(version.Locale), Sql.Int(version.Number), Sql.Text(version.Kind),
             Sql.Jsonb(version.Data), Sql.Uuid(version.ParentId), Sql.Text(version.SchemaHash), Sql.UuidArray(version.ParentVersionIds),
             Sql.Uuid(version.ChangesetId), Sql.Actor(version.Actor), Sql.Time(version.CreatedAt), Sql.Text(version.Reason), Sql.Text(version.Note),
-            Sql.Text(version.Visibility), Sql.NullableLong(version.DraftRevision), Sql.NullableJsonb(version.Beside)).ConfigureAwait(false);
+            Sql.Text(version.Visibility), Sql.NullableLong(version.DraftRevision), Sql.NullableJsonb(version.Beside),
+            Sql.NullableLong(version.WriteRevision)).ConfigureAwait(false);
 
     public async ValueTask UpsertPublishedDocumentAsync(PublishedDocumentRow document, CancellationToken ct)
     {

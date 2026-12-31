@@ -725,6 +725,31 @@ public static partial class Drafts
         return (field, type.FindField(segments[0].Field!)!, value);
     }
 
+    /// <summary>The value at a patch path, or false when the path doesn't resolve in <paramref name="fields"/> (a missing item or component).</summary>
+    internal static bool TryReadPath(ContentTypeSchema type, JsonObject fields, string path, out JsonNode? value)
+    {
+        try
+        {
+            var canonical = CanonicalPath(type, path);
+            var (_, _, _, current, _) = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
+            value = current?.DeepClone();
+            return true;
+        }
+        catch (ProblemException)
+        {
+            value = null;
+            return false;
+        }
+    }
+
+    /// <summary>Sets the value at a patch path that resolves in <paramref name="fields"/>.</summary>
+    internal static void SetPath(ContentTypeSchema type, JsonObject fields, string path, JsonNode? value)
+    {
+        var canonical = CanonicalPath(type, path);
+        var (_, segments, _, _, _) = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
+        Lay(fields, segments, value?.DeepClone(), new ItemPositions());
+    }
+
     /// <summary>Parses a patch path into segments and finds the field it sets, with a JSON Pointer for errors and the value the path holds now.</summary>
     private static (FieldSchema Field, List<PathSegment> Segments, string Pointer, JsonNode? Current, MatchedContext Context) Resolve(IFieldSet type, JsonObject snapshot, string path, ContentSchema? schema, ItemPositions positions)
     {
