@@ -217,9 +217,10 @@ internal static class DraftProjection
         var prefixes = IsReferencePrefixSource(ctx.Schema, type);
         var derives = type.IsTreePage || type.Route?.Reference is not null || type.Route?.Mount is not null || prefixes || mountSettings;
         var empty = !loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0;
+        IReadOnlyList<DraftRouteRow>? rows = null;
         if (derives && ctx.DraftProjection.NeedsDraftRoutesLock(ctx, layerId))
         {
-            var exclusive = await NeedsExclusiveLayerAsync(ctx, loaded, layerId, changes, mountSettings, prefixes, ct).ConfigureAwait(false);
+            (var exclusive, rows) = await NeedsExclusiveLayerAsync(ctx, loaded, layerId, changes, mountSettings, prefixes, ct).ConfigureAwait(false);
             await ctx.DraftProjection.TakeDraftRoutesLockAsync(ctx, layerId, exclusive, ct).ConfigureAwait(false);
         }
         if (empty)
@@ -241,11 +242,14 @@ internal static class DraftProjection
         var published = type.IsTreePage ? (await GetPublishedRoutesAsync(ctx, entry.Id, ct).ConfigureAwait(false)).Where(r => r.Kind == RouteRow.Canonical).ToList() : [];
         var (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
         await ReplaceDraftDocumentsAsync(ctx, layerId, loaded, documents, routes, source, ct).ConfigureAwait(false);
-        if (site is not null && type.IsTreePage)
+        // A page that is where it was in the layer moves nothing that follows it there: the pages below it and a mount at one of them.
+        var stays = type.IsTreePage && !mountSettings && rows is not null && StaysWhereItWas(entry.Id, routes, published, rows);
+        if (site is not null && type.IsTreePage && !stays)
         {
             await DeriveSubtreeAsync(ctx, layerId, entry.Id, site, routes, published, ct).ConfigureAwait(false);
         }
-        if (site is not null && (type.IsTreePage || type.IsSingleton))
+        // A singleton moves a mount with its settings, or as the page the mount is at.
+        if (site is not null && !stays && (type.IsTreePage || mountSettings || (type.IsSingleton && type.IsPage)))
         {
             await SyncLayerMountsAsync(ctx, layerId, site, ct).ConfigureAwait(false);
         }
@@ -351,17 +355,38 @@ internal static class DraftProjection
         return (own.Count == 0 && rows.Any(r => r.Kind == RouteRow.Mount && r.SiteId == site.Id)) || firstPath;
     }
 
-    private static async ValueTask<bool> NeedsExclusiveLayerAsync(OperationContext ctx, LoadedEntry loaded, Guid layerId, IReadOnlyList<ChangeRow> changes,
-        bool mountSettings, bool prefixes, CancellationToken ct)
+    /// <summary>Whether the projection needs the layer's lock exclusively, with the page's rows there when they show that it doesn't.</summary>
+    private static async ValueTask<(bool Exclusive, IReadOnlyList<DraftRouteRow>? Rows)> NeedsExclusiveLayerAsync(OperationContext ctx, LoadedEntry loaded, Guid layerId,
+        IReadOnlyList<ChangeRow> changes, bool mountSettings, bool prefixes, CancellationToken ct)
     {
         var (exclusive, rowsFor) = NeedsExclusiveBeforeRows(ctx, loaded, changes, mountSettings, prefixes);
         if (exclusive || rowsFor is null)
         {
-            return exclusive;
+            return (exclusive, null);
         }
         // Read direct: the cache may hold what another transaction changed while this waited for a lock.
         var rows = await ctx.Content.GetDraftRouteLockRowsAsync([layerId], [loaded.Entry.Id], [rowsFor.Id], ct).ConfigureAwait(false);
-        return NeedsExclusiveWithRows(loaded, rowsFor, rows);
+        return NeedsExclusiveWithRows(loaded, rowsFor, rows) ? (true, null) : (false, rows);
+    }
+
+    /// <summary>
+    /// Whether a page's routes in a layer are what they were before it was projected: its own there (<paramref name="rows"/>, which have none
+    /// derived for it or from it), or the published ones where it had none. It must also be where it is published, or pages below it may
+    /// be missing the routes derived from it. The rows were read before the lock, so a page above it can have moved it since: it is then projected
+    /// again by that page's projection, with those below it, and compared here with a path it no longer has.
+    /// </summary>
+    private static bool StaysWhereItWas(Guid entryId, IReadOnlyList<DraftRouteRow> routes, IReadOnlyCollection<RouteRow> published, IReadOnlyList<DraftRouteRow> rows)
+    {
+        if (Moved(routes, published).Any())
+        {
+            return false;
+        }
+        var were = published.ToDictionary(r => (r.SiteId, r.Locale), r => r.Path);
+        foreach (var row in rows.Where(r => r.EntryId == entryId && IsOwn(r)))
+        {
+            were[(row.SiteId, row.Locale)] = row.Path;
+        }
+        return were.Count == routes.Count && routes.All(r => were.TryGetValue((r.SiteId, r.Locale), out var was) && was == r.Path);
     }
 
     /// <summary>A page's own routes in a layer that differ from its published ones, each with the published one.</summary>
