@@ -758,7 +758,8 @@ export class EditBuffer {
   /** Whether Undo at these paths has an unsent change of the person's to drop, beyond what was unsaved before it opened. */
   takesBack(paths: readonly string[], was: JsonObject, before: ReadonlySet<string>): boolean {
     const at = (path: string) => paths.some((p) => isWithin(path, p));
-    return this.pending.some((c) => !c.back && at(pathOf(c)) && !this.earlier(c, was, before));
+    // A move changes the list's order, not a value: a move made after the field opened is what Undo writes.
+    return this.pending.some((c) => !c.back && !(c.kind === "op" && c.op.op === "move") && at(pathOf(c)) && !this.earlier(c, was, before));
   }
 
   /**
