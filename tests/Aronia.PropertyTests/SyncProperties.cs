@@ -182,6 +182,13 @@ public sealed class SyncProperties : IAsyncDisposable
                 commands.Add(new SourceReferMissing(0));
                 commands.Add(new SyncNow(theirs));
                 break;
+            case 5:
+                commands.Add(new SourceUnpublishLanguage(2, "en"));
+                commands.Add(new SourceUnpublishLanguage(2, "nb"));
+                commands.Add(new SyncNow(false));
+                commands.Add(new SourcePublishLanguage(2, locale));
+                commands.Add(new SyncNow(theirs));
+                break;
             default:
                 commands.AddRange(extra);
                 commands.Add(new SyncNow(false));
@@ -193,7 +200,7 @@ public sealed class SyncProperties : IAsyncDisposable
     }
 
     private static readonly Gen<SyncCase> Case = Gen.Select(
-        Gen.Select(Gen.Bool, Gen.Int[0, 5], Gen.Frequency((3, Gen.Const(false)), (2, Gen.Const(true))),
+        Gen.Select(Gen.Bool, Gen.Int[0, 6], Gen.Frequency((3, Gen.Const(false)), (2, Gen.Const(true))),
             (push, scenario, theirs) => (push, scenario, theirs)),
         Locale,
         Text,
