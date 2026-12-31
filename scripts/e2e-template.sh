@@ -956,6 +956,133 @@ expect_pager() {
   [[ "$got" == "$2" ]] || { echo "  pager of $1: $got" >&2; fail "the pager isn't $2"; }
 }
 
+# add_second_language PROJECT FRONTEND PLAN: give the generated blog the locales en, nb and de, an nb block of words,
+# and a plan with two posts in nb. The run then checks that a second language's words show and that a locale without a
+# block gets English.
+add_second_language() {
+  local project="$1" frontend="$2" plan="$3"
+  node - "$project" "$frontend" "$plan" <<'NODE'
+const fs = require("fs");
+const path = require("path");
+const [project, frontend, plan] = process.argv.slice(2);
+function replace(file, before, after) {
+  const full = path.join(project, file);
+  const text = fs.readFileSync(full, "utf8");
+  if (!text.includes(before)) throw new Error(`${file} does not contain ${JSON.stringify(before)}`);
+  fs.writeFileSync(full, text.replace(before, after));
+}
+replace(
+  "Acme.Blog.Model/StarterModel.cs",
+  '[Site("main", "en")]',
+  '[Site("main", "en", "nb", "de", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault)]',
+);
+if (frontend === "razor") {
+  replace(
+    "Acme.Blog.Cms/Words.cs",
+    '        ["en"] = English,\n',
+    '        ["en"] = English,\n' +
+      '        ["nb"] = English with\n' +
+      '        {\n' +
+      '            PageNotFound = "Fant ikke siden",\n' +
+      '            NotFoundLead = "Ingenting er publisert på denne adressen. Prøv ",\n' +
+      '            NewestPosts = "de nyeste innleggene",\n' +
+      '            NotFoundOr = " eller et ",\n' +
+      '            SearchPath = "sok",\n' +
+      '            SearchLink = "søk",\n' +
+      '            SearchPosts = "Søk i innlegg",\n' +
+      '            Minutes = count => $"{count} min lesetid",\n' +
+      '            ReadNext = "Les videre",\n' +
+      '            Tagged = "Merket",\n' +
+      '            Tags = "Emneord",\n' +
+      '            MadeWith = name => $"{name} er laget med Aronia.",\n' +
+      '            Main = "Hovedmeny",\n' +
+      '            Search = "Søk",\n' +
+      '            Feed = "Straum",\n' +
+      '            SearchFound = count => count == 1 ? "1 treff." : $"{count} treff.",\n' +
+      '        },\n',
+  );
+} else {
+  replace(
+    "web/src/words.ts",
+    'const languages: Record<string, Words> = {\n  en,\n};\n',
+    'const languages: Record<string, Words> = {\n' +
+      '  en,\n' +
+      '  nb: {\n' +
+      '    ...en,\n' +
+      '    pageNotFound: "Fant ikke siden",\n' +
+      '    notFoundLead: "Ingenting er publisert på denne adressen. Prøv ",\n' +
+      '    newestPosts: "de nyeste innleggene",\n' +
+      '    notFoundOr: " eller et ",\n' +
+      '    searchPath: "sok",\n' +
+      '    searchLink: "søk",\n' +
+      '    searchPosts: "Søk i innlegg",\n' +
+      '    minutes: (count) => `${count} min lesetid`,\n' +
+      '    readNext: "Les videre",\n' +
+      '    tagged: "Merket",\n' +
+      '    tags: "Emneord",\n' +
+      '    madeWith: (name) => `${name} er laget med Aronia.`,\n' +
+      '    main: "Hovedmeny",\n' +
+      '    search: "Søk",\n' +
+      '    feed: "Straum",\n' +
+      '    searchFound: (count) => (count === 1 ? "1 treff." : `${count} treff.`),\n' +
+      '  },\n' +
+      '};\n',
+  );
+}
+fs.writeFileSync(
+  plan,
+  'version: 1\n' +
+    'namespace: 5d0f7a3e-2c81-4b6a-9e47-8b1f6c3d2a95\n' +
+    'changeset:\n' +
+    '  title: Second language for the blog\n' +
+    'publish: true\n' +
+    'steps:\n' +
+    '  - set: { $key: home }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: home\n' +
+    '      name: Loose Ends\n' +
+    '      heading: Helgeprosjekter, ferdige eller ikke\n' +
+    '      intro: Helst brød, hagebed, gamle stoler og lange turer.\n' +
+    '  - set: { $key: kitchen }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: kitchen\n' +
+    '      heading: Kjøkken\n' +
+    '      intro: Brød, suppe og ting som holder seg.\n' +
+    '  - set: { $key: bread }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: bread, label: Brød }\n' +
+    '  - set: { $key: winter }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: winter, label: Vinter }\n' +
+    '  - set: { $key: beginners }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: beginners, label: Nybegynner }\n' +
+    '  - set: { $key: autumn }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: autumn, label: Høst }\n' +
+    '  - set: { $key: batch-cooking }\n' +
+    '    locale: nb\n' +
+    '    fields: { slug: batch-cooking, label: Matslaging }\n' +
+    '  - set: { $key: loaf }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: the-loaf-that-survives-a-busy-week\n' +
+    '      heading: Loafen som holder en travel uke\n' +
+    '      summary: En surdeig som venter på deg.\n' +
+    '      body: { $markdown: "@texts/loaf.md" }\n' +
+    '  - set: { $key: pumpkin }\n' +
+    '    locale: nb\n' +
+    '    fields:\n' +
+    '      slug: three-soups-from-one-pumpkin\n' +
+    '      heading: Tre supper av ett gresskar\n' +
+    '      summary: Stek det én gang, og bruk det hele uken.\n' +
+    '      body: { $markdown: "@texts/pumpkin.md" }\n',
+);
+NODE
+}
+
 pass_blog() {
   local frontend="$1" site="$WEB"
   [[ "$frontend" == razor ]] && site="$CMS"
@@ -1181,16 +1308,118 @@ fs.writeFileSync(out, yaml);
     for _ in $(seq 1 60); do curl -sS --max-time 3 -o /dev/null "$prod/" 2>/dev/null && break; sleep 0.5; done
     expect_status 404 "$prod/" "$WORK/blog-empty.html"
     expect_contains "$WORK/blog-empty.html" "<h1>Page not found</h1>" "before anything is published the front page is the 404 page"
-    stop_pid "the blog's production server" "$ASTRO_PROD_PID"
+    # And then a CMS that can't be reached: the error page reads nothing, so it still has its words.
     stop_pid "the blog's empty-CMS stub" "$stub"
+    expect_status 500 "$prod/about" "$WORK/blog-unreachable.html"
+    expect_contains "$WORK/blog-unreachable.html" "Something went wrong" "with the CMS out of reach the blog shows its error page"
+    stop_pid "the blog's production server" "$ASTRO_PROD_PID"
     ASTRO_PROD_PID=""
     free_after "the blog's servers" "$ASTRO_PROD_PORT" "$((ASTRO_PROD_PORT + 1))"
+  fi
+  # A second language: add the locales, an nb block of words and two nb posts, then run the blog again and check
+  # that its pages use the new words and that a locale without a block falls back to English.
+  step "The blog ($frontend) with a second language"
+  stop_pid "the blog's dev server" "$DEV_PID"
+  DEV_PID=""
+  free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
+  local second_language="$project/seed/second-language.yaml"
+  add_second_language "$project" "$frontend" "$second_language"
+  build_in "$project" "$WORK/build-blog-model-nb.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model-nb.log" >&2; fail "the blog's model with a second language didn't build"; }
+  if [[ "$frontend" != razor ]]; then
+    (cd "$project" && dotnet aronia codegen) >"$WORK/codegen-blog-nb.log" 2>&1 || { cat "$WORK/codegen-blog-nb.log" >&2; fail "codegen failed for the blog with a second language"; }
+  fi
+  build_in "$project" "$WORK/build-blog-nb.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog-nb.log" >&2; fail "the blog with a second language didn't build"; }
+  (cd "$project" && exec dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog-nb.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 1500); do
+    code=0
+    curl -fsS --max-time 60 -o "$WORK/blog-nb.html" "$site/" 2>/dev/null || code=$?
+    [[ $code != 28 ]] || fail "the $frontend blog's second-language host took more than a minute"
+    if [[ $code == 0 ]] && grep -q "The loaf that survives" "$WORK/blog-nb.html"; then break; fi
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog-nb.log" >&2; fail "aronia dev exited (blog, second language)"; }
+    sleep 0.2
+  done
+  expect_status 200 "$site/" "$WORK/blog-nb.html"
+  if ! (cd "$project" && dotnet aronia apply "$second_language") >"$WORK/blog-second-language-apply.json" 2>"$WORK/blog-second-language-apply.log"; then
+    confirm="$(json '$.error.details.confirmToken' <"$WORK/blog-second-language-apply.json")" || true
+    [[ -n "$confirm" && "$confirm" != "null" && "$confirm" != "undefined" ]] || { cat "$WORK/blog-second-language-apply.json" "$WORK/blog-second-language-apply.log" >&2; fail "the second language's posts weren't applied, and no confirm token was given"; }
+    (cd "$project" && dotnet aronia apply "$second_language" --confirm "$confirm") >"$WORK/blog-second-language-apply.json" 2>"$WORK/blog-second-language-apply.log" || { cat "$WORK/blog-second-language-apply.json" "$WORK/blog-second-language-apply.log" >&2; fail "the second language's posts weren't applied"; }
+  fi
+  expect_status 404 "$site/nb/no-such-page" "$WORK/blog-missing-nb.html"
+  expect_contains "$WORK/blog-missing-nb.html" 'lang="nb"' "the 404 page's document is in the address's language"
+  expect_contains "$WORK/blog-missing-nb.html" "<h1>Fant ikke siden</h1>" "the 404 page has the second language's words"
+  expect_contains "$WORK/blog-missing-nb.html" '<a href="/nb">de nyeste innleggene</a>' "the 404 page links to the language's front page"
+  expect_contains "$WORK/blog-missing-nb.html" '<a href="/nb/sok">søk</a>' "the 404 page links to the language's search page"
+  expect_contains "$WORK/blog-missing-nb.html" 'href="/nb/sok"' "the 404 page header links to the language's search page"
+  expect_status 404 "$site/nb/search" "$WORK/blog-missing-nb-search.html"
+  expect_status 404 "$site/en/sok" "$WORK/blog-missing-en-sok.html"
+  expect_status 404 "$site/de/no-such-page" "$WORK/blog-missing-de.html"
+  expect_contains "$WORK/blog-missing-de.html" "<h1>Page not found</h1>" "a language without a words block falls back to English"
+  expect_status 200 "$site/nb/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post-nb.html"
+  expect_contains "$WORK/blog-post-nb.html" 'lang="nb"' "a post's document is in the page's language"
+  expect_contains "$WORK/blog-post-nb.html" 'href="/nb/sok"' "the post's header links to the language's search page"
+  grep -qE '<link[^>]*href="/nb/feed\.xml"' "$WORK/blog-post-nb.html" || fail "a Norwegian page's head doesn't link to its feed"
+  expect_contains "$WORK/blog-post-nb.html" '<a href="/nb/feed.xml">Straum</a>' "a Norwegian page's footer links to its feed"
+  perl -0pe 's/<script\b.*?<\/script>//gs; s/<!-- -->//g' "$WORK/blog-post-nb.html" >"$WORK/blog-post-nb-text.html"
+  expect_contains "$WORK/blog-post-nb-text.html" "min lesetid" "a post's minutes are in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "Les videre" "its next posts are in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "Merket" "its tags are in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "Hovedmeny" "the menu's label is in the page's language"
+  expect_contains "$WORK/blog-post-nb-text.html" "er laget med Aronia." "the footer is in the page's language"
+  expect_status 200 "$site/nb" "$WORK/blog-front-nb.html"
+  expect_contains "$WORK/blog-front-nb.html" "<h1>Helgeprosjekter, ferdige eller ikke</h1>" "the Norwegian front page has its heading"
+  expect_contains "$WORK/blog-front-nb.html" 'href="/nb/posts/the-loaf-that-survives-a-busy-week"' "the Norwegian front page links its post"
+  expect_contains "$WORK/blog-front-nb.html" "Loafen som holder en travel uke" "the Norwegian front page titles its post"
+  expect_status 200 "$site/nb/kitchen" "$WORK/blog-category-nb.html"
+  expect_contains "$WORK/blog-category-nb.html" "<h1>Kjøkken</h1>" "the Norwegian category has its heading"
+  expect_contains "$WORK/blog-category-nb.html" 'href="/nb/posts/the-loaf-that-survives-a-busy-week"' "the Norwegian category links its post"
+  expect_status 200 "$site/nb/tags/bread" "$WORK/blog-tag-nb.html"
+  expect_contains "$WORK/blog-tag-nb.html" "<h1>Brød</h1>" "the Norwegian tag has its heading"
+  expect_contains "$WORK/blog-tag-nb.html" 'href="/nb/posts/the-loaf-that-survives-a-busy-week"' "the Norwegian tag links its post"
+  for _ in $(seq 1 300); do expect_status 200 "$site/nb/sok?q=sourdough" "$WORK/blog-search-nb.html" "$WORK/blog-search-nb.headers"; grep -qF 'href="/nb/posts/the-loaf-that-survives-a-busy-week"' "$WORK/blog-search-nb.html" && break; sleep 0.2; done
+  expect_contains "$WORK/blog-search-nb.html" 'lang="nb"' "the search page's document is in its language"
+  expect_contains "$WORK/blog-search-nb.html" "<h1>Søk</h1>" "the search page has the second language's words"
+  expect_contains "$WORK/blog-search-nb.html" 'action="/nb/sok"' "the search form points to itself"
+  expect_contains "$WORK/blog-search-nb.html" 'aria-label="Søk i innlegg"' "the search field has the second language's label"
+  expect_contains "$WORK/blog-search-nb.html" 'href="/nb/posts/the-loaf-that-survives-a-busy-week"' "the second language's search finds its post"
+  expect_contains "$WORK/blog-search-nb.html" "<p role=\"status\">1 treff.</p>" "the search page counts in the second language"
+  grep -qE '<meta[^>]*name="robots"[^>]*content="noindex"' "$WORK/blog-search-nb.html" || fail "the second language's search is not noindex"
+  ok "the second language's search page is noindex"
+  ! grep -qF 'hreflang=' "$WORK/blog-search-nb.html" || fail "the search page has hreflang alternates"
+  ! grep -qF 'rel="canonical"' "$WORK/blog-search-nb.html" || fail "the search page has a canonical link"
+  ok "the search page has no alternates or canonical link"
+  grep -qi '^cache-control:.*no-store' "$WORK/blog-search-nb.headers" || { cat "$WORK/blog-search-nb.headers" >&2; fail "the second language's search page is cacheable"; }
+  ok "the second language's search page is no-store"
+  [[ "$(curl -sS --max-time 5 --head -o /dev/null -w '%{http_code}' "$site/nb/sok?q=sourdough")" == "200" ]] || fail "HEAD on the second language's search didn't answer 200"
+  ok "HEAD on the second language's search answers 200"
+  ! grep -qF 'href="/posts/the-loaf-that-survives-a-busy-week"' "$WORK/blog-search-nb.html" || fail "the second language's search links an English post"
+  grep -qE '<link[^>]*href="/nb/feed\.xml"' "$WORK/blog-search-nb.html" || fail "the search page's head doesn't link to its feed"
+  expect_status 200 "$site/search?q=sourdough" "$WORK/blog-search-en-multi.html" "$WORK/blog-search-en-multi.headers"
+  expect_contains "$WORK/blog-search-en-multi.html" 'action="/search"' "the default language's search keeps its address"
+  expect_contains "$WORK/blog-search-en-multi.html" 'href="/posts/the-loaf-that-survives-a-busy-week"' "the default language's search finds its post"
+  grep -qi '^cache-control:.*no-store' "$WORK/blog-search-en-multi.headers" || { cat "$WORK/blog-search-en-multi.headers" >&2; fail "the default language's search page is cacheable"; }
+  ok "the default language's search page is no-store"
+  code="$(curl -sS --max-time 5 -o "$WORK/blog-search-de.html" -w '%{http_code}' "$site/de/search?q=sourdough")"
+  [[ "$code" == "200" || "$code" == "404" ]] || fail "$site/de/search answered $code, not 200 or 404"
+  if [[ "$code" == "200" ]]; then expect_contains "$WORK/blog-search-de.html" "<h1>Search</h1>" "/de/search has English words"; fi
+  ok "/de/search is not an error"
+  expect_status 200 "$site/nb/feed.xml" "$WORK/blog-feed-nb.xml"
+  expect_contains "$WORK/blog-feed-nb.xml" "<title>Loafen som holder en travel uke</title>" "the second language's feed has its post"
+  expect_contains "$WORK/blog-feed-nb.xml" "<link>$site/nb/posts/the-loaf-that-survives-a-busy-week</link>" "the second language's feed links its post"
+  expect_contains "$WORK/blog-feed-nb.xml" "<description>Helst brød, hagebed, gamle stoler og lange turer.</description>" "the second language's feed has its description"
+  ! grep -qF "<link>$site/posts/the-loaf-that-survives-a-busy-week</link>" "$WORK/blog-feed-nb.xml" || fail "the second language's feed has an English post"
+  expect_status 200 "$site/feed.xml" "$WORK/blog-feed-en-multi.xml"
+  expect_contains "$WORK/blog-feed-en-multi.xml" "<link>$site/posts/the-loaf-that-survives-a-busy-week</link>" "the default language's feed keeps its address"
+  ok "a second language's words and search show on its pages, its feed has its posts, and a language without a block falls back to English"
+  if [[ "$frontend" == tanstack ]]; then
+    in_browser '{"label":"the tanstack blog moving between languages","site":"'"$site"'","strict":false,"react":true,"pages":{"/nb":"Helgeprosjekter, ferdige eller ikke"},"move":{"from":"/nb","to":"/","h1":"Weekend projects, finished or not","before":{"lang":"nb","brand":"/nb","search":"/nb/sok","feed":"/nb/feed.xml","headFeed":"/nb/feed.xml"},"expect":{"lang":"en","brand":"/","search":"/search","feed":"/feed.xml","headFeed":"/feed.xml"}}}'
   fi
   if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $site until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   stop_pid "the blog's dev server" "$DEV_PID"
   DEV_PID=""
   free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
+  ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" | head -40 >&2; fail "the host logged errors (blog, second language)"; }
   front_end_log_clean "at the end"
   ok "nothing failed in the host's log or the front end's"
   only_a_file "$project/Acme.Blog.Cms"

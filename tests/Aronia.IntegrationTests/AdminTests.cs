@@ -44,7 +44,7 @@ public sealed partial class RemoteMcpTests
         // Each site's preview address comes from sites.list, not the page.
         Assert.DoesNotContain("&quot;previewUrl&quot;", html, StringComparison.Ordinal);
         // The shipped UI languages, from the core's one list (the page picks among them).
-        Assert.Contains("&quot;languages&quot;:[&quot;en&quot;,&quot;nb&quot;]", html, StringComparison.Ordinal);
+        Assert.Contains("&quot;languages&quot;:[&quot;en&quot;,&quot;nb&quot;,&quot;da&quot;,&quot;sv&quot;,&quot;de&quot;,&quot;fr&quot;]", html, StringComparison.Ordinal);
         // No inline style either: React Aria's pressable rule is in the stylesheet, and the page marks it present.
         Assert.DoesNotMatch("<style[\\s>]", html);
         Assert.Contains("id=\"react-aria-pressable-style\"", html, StringComparison.Ordinal);

@@ -444,7 +444,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 ### The asset library and its picker
 - **Cards** (`.asset-card`) are 196 px or wider, two in a row on a phone: a 4:3 thumbnail, name, facts, status.
 - **The picker** (`.asset-picker`) covers the window with the library, filters and a bar: what the asset is for over what is chosen, Upload, Cancel, and
-  **Use picture**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
+  **Use image**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
 
 ### A document (`DocumentPage`)
 - People, Statistics, System, the person's settings and the schema plan: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
@@ -458,25 +458,25 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   `.form-legend` above the form and said in the field's `aria-describedby`; in a language other than the site's first,
   a writable shared field has "Shared by all languages" beside its globe (`.field-shared-text`, 12 px, `--text-3`),
   always, so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
-  empty picture place, the globe is alone. The full sentence is the globe's title. No "Optional".
+  empty picture place, the globe is alone. No "Optional".
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
   a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
   `opacity: 0`, the slug's `.field-local-error-held`).
+- **Rich text:** the ring is around `.rt-box` (toolbar and text), with `.rt-hint` below it. Focus inside a component rings
+  only what has it, and hides a selected component's outline.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
   until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
   for a problem of its own (`.item-card[data-target]`) has the edge on its card, and its toggle takes the focus.
-- **Edited on the page** (M17-C, `.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
-  edits the field in place, and `.field-on-page` beside the label (the preview icon and "Being edited on the page" in
-  `--accent`, `--text-xs`, medium).
+- **Edited on the page** (`.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
+  edits the field in place, and `.field-on-page` beside the label ("Being edited on the page").
 - **A list item's own problem** (a component of a type its list doesn't take): the core's words under the card's head
   (`FieldProblems`, `.field-problems`), in sight while the card is collapsed, the card's border in `--danger`
   (`.item-card-invalid`), and the toggle described by it.
 - **Error:** red border and halo, the message under it (`FieldError`). **Disabled:** `--surface-2`, `--text-3`.
 - **Rows render when their own value or shared state changes:** `FieldRow` and list items compare their value, place and
-  `sameFormShared` before rendering, so a key press never repaints the whole form. An editor that reads another field's
-  value subscribes with `useFormValueAt` (the slug reads its title, the blob editor reads its alt text). A folded list
-  item stays mounted, hidden, so half-typed text, uploads and nested folds survive.
+  `sameFormShared` before rendering. An editor that reads another field's value subscribes with `useFormValueAt`. A folded list
+  item stays mounted, so half-typed text and uploads survive.
 
 ### Notices
 - A tinted box in its tone (success, warning, danger, info) with a 3 px edge; words stay in ink, the title takes the

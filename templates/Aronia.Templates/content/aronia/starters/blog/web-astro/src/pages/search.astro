@@ -1,37 +1,18 @@
 ---
-// Search, at /search?q=: a page of the site's own rather than an entry, kept out of search engines.
-import SearchStatistics from "@aronia-cms/astro/SearchStatistics.astro";
-import { cardSelect } from "../blog";
-import PostList from "../components/PostList.astro";
-import TagCloud from "../components/TagCloud.astro";
+// Search, at /search?q=: the default locale's search page, kept out of search engines.
+import SearchPage from "../components/SearchPage.astro";
+import { frontPageUrl, requestLocale } from "../blog";
 import Layout from "../layouts/Layout.astro";
+import { endpointUrl, wordsOf } from "../words";
 
-const maxLength = 100;
-const query = Astro.url.searchParams.get("q")?.trim() ?? "";
-// Nothing the form sends, but an address can have it.
-const impossible = query.length > maxLength || query.includes("\0");
-// Best match first: headings weigh more than the [Searchable] fields.
-const found = query === "" || impossible ? null : await Astro.locals.aronia.client.search(query, { type: "post", limit: 12, select: cardSelect });
-const posts = found?.items ?? [];
-
-let status = posts.length === 1 ? "1 post found." : `${posts.length} posts found.`;
-if (found?.next) status = `The ${posts.length} best matches.`;
-if (posts.length === 0) status = "Nothing matches that. Try another word, or a tag.";
+const locale = await requestLocale(Astro, null);
+Astro.locals.aronia.cacheAtMost(0, "SearchPage");
+const words = wordsOf(locale);
+const searchUrl = endpointUrl(await frontPageUrl(Astro.locals.aronia.client, locale), words.searchPath) ?? "/" + words.searchPath;
+if (searchUrl !== Astro.url.pathname) {
+  return Astro.redirect(searchUrl + Astro.url.search, 307);
+}
 ---
-<Layout head={{ title: "Search", noIndex: true }}>
-  <header class="wrap intro">
-    <h1>Search</h1>
-    <form action="/search" role="search">
-      <input type="search" name="q" value={query} maxlength={maxLength} aria-label="Search posts" />
-      <button>Search</button>
-    </form>
-    {query !== "" && <p role="status">{status}</p>}
-  </header>
-  {/* Counts what people search for, how much they find and what they open, for the CMS's statistics. */}
-  {query !== "" && (
-    <SearchStatistics term={query} locale="en" results={posts.length}>
-      {posts.length > 0 && <PostList posts={posts} />}
-    </SearchStatistics>
-  )}
-  <TagCloud />
+<Layout head={{ title: words.search, noIndex: true }}>
+  <SearchPage locale={locale} />
 </Layout>

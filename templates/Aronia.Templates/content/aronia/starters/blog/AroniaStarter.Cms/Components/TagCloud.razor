@@ -1,14 +1,18 @@
 @* The tags in use: the bigger the word, the more posts it has. One query counts them all. *@
 @inherits SiteComponent
 
+@{
+    var words = Words.Of(Request.Locale);
+}
+
 @if (_tags.Count > 0)
 {
     <section class="wrap tag-cloud">
-        <h2>Tags</h2>
+        <h2>@words.Tags</h2>
         <ul class="row cloud">
             @foreach (var (tag, count) in _tags)
             {
-                <li><a class="s@(Math.Min(count, 4))" href="@UrlOf(tag)" title="@(count == 1 ? "1 post" : $"{count} posts")">@tag.Title</a></li>
+                <li><a class="s@(Math.Min(count, 4))" href="@UrlOf(tag)" title="@words.TagCount(count)">@tag.Title</a></li>
             }
         </ul>
     </section>

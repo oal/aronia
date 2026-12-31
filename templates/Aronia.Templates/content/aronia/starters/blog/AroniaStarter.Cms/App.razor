@@ -8,7 +8,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
     <link rel="stylesheet" href="@Assets["site.css"]" />
-    <link rel="alternate" type="application/rss+xml" title="Posts" href="/feed.xml" />
+    <link rel="alternate" type="application/rss+xml" title="@_feedTitle" href="@_feed" />
     <SiteHead />
 </head>
 <body>
@@ -17,3 +17,16 @@
     <SiteStatistics />
 </body>
 </html>
+
+@code {
+    private string _feed = "/feed.xml";
+    private string _feedTitle = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        var words = Words.Of(Request.Locale);
+        _feedTitle = words.Posts;
+        var home = Request.HttpContext.Response.StatusCode < 500 ? await BlogEndpoints.HomeAsync(Request) : null;
+        _feed = SiteRequest.EndpointUrl(home, "feed.xml") ?? _feed;
+    }
+}

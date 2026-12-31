@@ -1511,6 +1511,19 @@ describe("the @ menu", () => {
     });
     await open(fake, `/admin/entries/${ID}?locale=en`, undefined, 3);
     const inside = editorOf("body[k:b1].text");
+    // The nested field's box holds its editor and toolbar; its hint sits outside and below the box, aligned with it.
+    const nested = document.querySelector('.rt[data-path="body[k:b1].text"]')!;
+    const nestedBox = nested.querySelector(":scope > .rt-box")!;
+    const nestedHint = nested.querySelector(":scope > .rt-hint")!;
+    expect(nestedBox.contains(inside.dom)).toBe(true);
+    expect(nestedBox.contains(nestedHint)).toBe(false);
+    expect(nestedBox.nextElementSibling).toBe(nestedHint);
+    expect(nestedHint.textContent).toMatch(/^Type \/ to insert/);
+    // The body around it has the same structure: one box each, and an inner field's focus ring is its own.
+    const outer = document.querySelector('.rt[data-path="body"]')!;
+    expect(outer.querySelector(":scope > .rt-box")!.contains(outer.querySelector(":scope > .rt-hint")!)).toBe(false);
+    act(() => inside.dom.focus());
+    expect(document.activeElement).toBe(inside.dom);
     startParagraph(inside.editor);
     type(inside.editor, "@an");
     const listbox = await screen.findByRole("listbox", { name: "Link to an entry in Note text" });

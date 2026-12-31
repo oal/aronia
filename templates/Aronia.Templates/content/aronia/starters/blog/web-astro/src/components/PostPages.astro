@@ -1,23 +1,27 @@
 ---
 // Posts, newest first, a page at a time: src/blog.ts reads the page (readPosts), and this renders it. ?page= is the
 // page number, absent for page 1.
+import { requestLocale } from "../blog";
 import { pageLinks, pageQuery } from "../paging";
+import { wordsOf } from "../words";
 import PostList from "./PostList.astro";
 
 const posts = Astro.locals.posts;
 if (!posts) throw new Error("PostPages needs a list page: readPosts in src/blog.ts");
 const { items, page, pages, lead } = posts;
+const locale = await requestLocale(Astro, Astro.locals.aronia?.page);
+const words = wordsOf(locale);
 const base = Astro.url.pathname;
 const href = (n: number) => `${base}${pageQuery(n) ?? ""}`;
 ---
 {items.length === 0 ? (
-  <p class="wrap muted empty">Nothing here yet.</p>
+  <p class="wrap muted empty">{words.nothingHere}</p>
 ) : (
   <>
-    <PostList posts={items} lead={lead} />
+    <PostList posts={items} lead={lead} locale={locale} />
     {pages > 1 && (
-      <nav class="wrap pager" aria-label="Pages">
-        {page > 1 && <a class="prev" rel="prev" href={href(page - 1)}>Previous</a>}
+      <nav class="wrap pager" aria-label={words.pages}>
+        {page > 1 && <a class="prev" rel="prev" href={href(page - 1)}>{words.previous}</a>}
         <ol>
           {pageLinks(page, pages).map((link) => (
             <li>
@@ -25,7 +29,7 @@ const href = (n: number) => `${base}${pageQuery(n) ?? ""}`;
             </li>
           ))}
         </ol>
-        {page < pages && <a class="next" rel="next" href={href(page + 1)}>Next</a>}
+        {page < pages && <a class="next" rel="next" href={href(page + 1)}>{words.next}</a>}
       </nav>
     )}
   </>
