@@ -17,7 +17,7 @@ import {
   summaryItemText,
 } from "@aronia-cms/forms";
 import { warnOnDuplicateForm, withFormRequestScope } from "@aronia-cms/forms/server";
-import { aroniaMiddleware, formStateOf, type AroniaMiddlewareOptions } from "../src/index.js";
+import { aroniaMiddleware, aroniaOf, formStateOf, type AroniaMiddlewareOptions } from "../src/index.js";
 import { FORM_ID } from "./forms-fixture/src/form.js";
 import { FormsFakeCms, PREVIEW_TOKEN } from "./forms-cms.js";
 
@@ -468,6 +468,120 @@ describe("answers, the sent cookie and redirects", () => {
       expect(read("/contact?aronia_form=abc", `${SENT_COOKIE}=other:0`)).toBeNull();
       expect(read("/contact?aronia_form=abc", `${SENT_COOKIE}=${FORM_ID}:1`)).toBeNull();
     });
+  });
+});
+
+describe("a page that rewrites, and what one request may keep for another", () => {
+  type PageOf = (context: APIContext) => Response | Promise<Response>;
+
+  /** Runs a request through the middleware as Astro does: a rewrite is another pass with the same locals. */
+  function visit(middleware: ReturnType<typeof aroniaMiddleware>, pages: Record<string, PageOf>, request: Request, locals: object = {}): Promise<Response> {
+    const cookies = new Map<string, string>();
+    for (const part of (request.headers.get("cookie") ?? "").split("; ")) {
+      const at = part.indexOf("=");
+      if (at > 0) cookies.set(part.slice(0, at), part.slice(at + 1));
+    }
+    const execute = async (current: Request): Promise<Response> => {
+      const context = {
+        ...contextFor(current),
+        locals,
+        cookies,
+        // Astro keeps the headers of the request and takes the address from the path alone.
+        rewrite: (payload: string | Request) => execute(payload instanceof Request ? payload : new Request(new URL(payload, current.url), { headers: current.headers })),
+      } as unknown as APIContext;
+      const answer = await middleware(context, async () => pages[new URL(current.url).pathname]!(context));
+      if (!(answer instanceof Response)) throw new Error("the middleware answered nothing");
+      return answer;
+    };
+    return execute(request);
+  }
+
+  const html = (text: string): Response => new Response(text, { headers: { "Content-Type": "text/html", "Cache-Tag": "e:page" } });
+  const byCookie: AroniaMiddlewareOptions["visitor"] = (context) => {
+    const who = (context.cookies as unknown as Map<string, string>).get("who");
+    return who === undefined ? null : { groups: [who] };
+  };
+
+  it("asks the visitor hook again for the page a sign-out or sign-in rewrites to", async () => {
+    const asked: string[] = [];
+    const { middleware } = make({
+      cache: createTagCache(),
+      visitor: async (context) => {
+        const visitor = (await byCookie(context)) ?? null;
+        asked.push(`${context.url.pathname} ${visitor?.groups.join() ?? "nobody"}`);
+        return visitor;
+      },
+    });
+    const pages: Record<string, PageOf> = {
+      "/sign-out": (context) => {
+        (context.cookies as unknown as Map<string, string>).delete("who");
+        return context.rewrite("/home");
+      },
+      "/sign-in": (context) => {
+        (context.cookies as unknown as Map<string, string>).set("who", "staff");
+        return context.rewrite("/home");
+      },
+      "/home": () => html("home"),
+    };
+    await visit(middleware, pages, new Request(`${SITE}/sign-out`, { headers: { Cookie: "who=staff" } }));
+    const signedIn = await visit(middleware, pages, new Request(`${SITE}/sign-in`));
+    expect(asked).toEqual(["/sign-out staff", "/home nobody", "/sign-in nobody", "/home staff"]);
+    expect(signedIn.headers.get("X-Aronia-Cache")).not.toBe("hit");
+  });
+
+  it("asks once for a posted page, and again when that page rewrites", async () => {
+    const asked: string[] = [];
+    const { middleware } = make({
+      visitor: async (context) => {
+        asked.push(context.url.pathname);
+        return byCookie(context);
+      },
+    });
+    const pages: Record<string, PageOf> = { "/contact": (context) => context.rewrite("/en/contact"), "/en/contact": () => html("contact") };
+    const answer = await visit(middleware, pages, plainPost({ "answers[email]": "bad" }));
+    expect([answer.status, await answer.text()]).toEqual([422, "contact"]);
+    expect(asked).toEqual([FORM_ENDPOINT, "/en/contact"]);
+  });
+
+  it("keeps no visitor or preview for a later request, also when a server gives every request the same locals", async () => {
+    const harn = make({ visitor: byCookie });
+    const shared = {};
+    const pages: Record<string, PageOf> = {
+      "/home": (context) => {
+        const aronia = aroniaOf(context.locals as never);
+        aronia.tags.add(["e:home"]);
+        return html(aronia.preview === null ? "public" : "preview");
+      },
+    };
+    const member = await visit(harn.middleware, pages, new Request(`${SITE}/home`, { headers: { Cookie: "who=staff" } }), shared);
+    expect(member.headers.get("Cache-Control")).toBe("private, max-age=0");
+    const other = await visit(harn.middleware, pages, new Request(`${SITE}/home`), shared);
+    expect(other.headers.get("Cache-Control")).toMatch(/^public/);
+
+    const previews = {};
+    const preview = await visit(harn.middleware, pages, new Request(`${SITE}/home`, { headers: { Cookie: `aronia_preview=${PREVIEW_TOKEN}` } }), previews);
+    expect(await preview.text()).toBe("preview");
+    const visitor = await visit(harn.middleware, pages, new Request(`${SITE}/home`), previews);
+    expect(await visitor.text()).toBe("public");
+  });
+
+  it("shows the sent message on a page that rewrites, and keeps that page out of the cache", async () => {
+    const { middleware } = make({ cache: createTagCache() });
+    const pages: Record<string, PageOf> = {
+      "/contact": (context) => context.rewrite("/en/contact"),
+      // A rewrite with a request of its own, without the visitor's cookies.
+      "/bare": (context) => context.rewrite(new Request(`${SITE}/en/contact`)),
+      "/en/contact": (context) => html(formStateOf(context.request, FORM_ID)?.sent === true ? "sent" : "form"),
+    };
+    const cookie = `${SENT_COOKIE}=${FORM_ID}:0`;
+    for (const path of ["/contact", "/bare"]) {
+      const sent = await visit(middleware, pages, new Request(`${SITE}${path}?aronia_form=abc`, { headers: { Cookie: cookie } }));
+      expect([path, await sent.text(), sent.headers.get("Cache-Control"), sent.headers.get("Cache-Tag")]).toEqual([path, "sent", "no-store", null]);
+      const others = await visit(middleware, pages, new Request(`${SITE}${path}`));
+      expect([path, await others.text()]).toEqual([path, "form"]);
+    }
+    const parameterOnly = await visit(middleware, pages, new Request(`${SITE}/contact?aronia_form=abc`));
+    expect(await parameterOnly.text()).toBe("form");
   });
 });
 

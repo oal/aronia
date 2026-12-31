@@ -39,7 +39,7 @@ interface Props {
   preview?: boolean;
   /**
    * Kept answers, problems, notice or sent message. Left out, the form reads it from the request's post or its
-   * sent cookie and query parameter (the page after a 303).
+   * sent cookie and query parameter (the page after a 303). A prerendered page has none.
    */
   state?: FormState | null;
   /** Extra messages by locale, or a function giving the messages for a locale. */
@@ -63,7 +63,7 @@ const live = isLiveForm(value);
 const instance = props.instance ?? 0;
 const state = props.state !== undefined
   ? props.state
-  : live && typeof Astro.request?.url === "string"
+  : live && !Astro.isPrerendered && typeof Astro.request?.url === "string"
     ? formStateOf(Astro.request, value.id, instance)
     : null;
 const formOptions: FormOptions = {

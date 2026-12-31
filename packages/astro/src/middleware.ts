@@ -41,7 +41,7 @@ import {
   type FormMessagesInput,
   type FormPost,
 } from "@aronia-cms/forms";
-import { bypassesPageCacheForForm, currentFormPost, formStateOf, withFormRequestScope } from "@aronia-cms/forms/server";
+import { bypassesPageCacheForForm, currentFormPost, currentFormRequest, formStateOf, withFormRequestScope } from "@aronia-cms/forms/server";
 import { isGone, setAronia } from "./locals.js";
 
 /** The forms part of the middleware: `POST /__aronia/form` and the post a page draws again. */
@@ -175,17 +175,10 @@ function withNoStore(response: Response): Response {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
 
-/** Per-request values shared by the middleware and its nested pass after a rewrite. */
-const REQUEST_MEMO = Symbol.for("aronia.astro.requestMemo");
+/** What a plain form post found out, for the page it draws again. */
 interface RequestMemo {
   visitor?: Promise<Visitor | null>;
   preview?: Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>>;
-}
-
-/** The memo kept on the request's locals, which a rewrite keeps. */
-function requestMemoOf(locals: object): RequestMemo {
-  const holder = locals as { [REQUEST_MEMO]?: RequestMemo };
-  return (holder[REQUEST_MEMO] ??= {});
 }
 
 /** A response without any cache tag header: what a form's state depends on is never tagged. */
@@ -382,6 +375,8 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
   const formPreviews = new WeakMap<Request, (request: Request) => Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>>>();
   /** Each POST /__aronia/form's renderer of the posted page, set by the request that received it. */
   const postedRenders = new WeakMap<Request, (post: FormPost) => Promise<Response>>();
+  /** What each post found out about its visitor and preview, until the page it draws takes it. */
+  const postMemos = new WeakMap<FormPost, RequestMemo>();
   const formEndpoint: ((request: Request) => Promise<Response | null>) | null = options.forms === undefined
     ? null
     : createFormEndpoint({
@@ -564,7 +559,11 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       requestDeadlines.set(request, deadline);
     }
     const requestDeadline = deadline ?? null;
-    const memo = requestMemoOf(context.locals);
+    // Only the posted page takes what its post found out. Every other pass asks again, also one that a page rewrites to:
+    // the page before it may have signed the visitor in or out.
+    const drawing = currentFormPost();
+    const memo: RequestMemo = (drawing === null ? undefined : postMemos.get(drawing)) ?? {};
+    if (drawing !== null) postMemos.delete(drawing);
     const previewOf = (target: Request): Promise<Awaited<ReturnType<typeof previewSessionOfRequest>>> => {
       if (memo.preview === undefined) {
         const previewCheck = { baseUrl, ...(options.fetch ? { fetch: options.fetch } : {}) };
@@ -804,10 +803,9 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       rendering.set(context.locals, limit);
       let response: Response;
       try {
-        // The page's copies of each form are numbered in draw order, in this request's own scope; a page drawn
-        // inside another (a rewrite) keeps the post.
-        const post = currentFormPost();
-        response = await withFormRequestScope(post, () => renderPage(limit));
+        // Each pass counts its own copies of a form. A page drawn inside another (a rewrite) keeps the post and the
+        // request the visitor sent, whose address and cookies decide the sent message.
+        response = await withFormRequestScope(currentFormPost(), () => renderPage(limit), currentFormRequest() ?? request);
       } finally {
         if (outer) rendering.set(context.locals, outer);
         else rendering.delete(context.locals);
@@ -823,6 +821,7 @@ export function aroniaMiddleware<S extends SchemaShape>(cms: AroniaClient<S>, op
       const pageUrl = new URL(post.page, url);
       const inner = formPageRequest(postedRequest, pageUrl);
       await resolveVisitor();
+      postMemos.set(post, memo);
       return withFormRequestScope(post, () => context.rewrite(inner));
     };
 

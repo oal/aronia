@@ -23,6 +23,8 @@ const common = {
   ...aria,
 };
 const help = field.helpText !== null && field.helpId !== null ? { id: field.helpId, text: field.helpText } : null;
+// The browser drops a line break right after <textarea>, so an answer that starts with one gets another before it.
+const longText = field.text.startsWith("\n") || field.text.startsWith("\r") ? `\n${field.text}` : field.text;
 const html = type === INPUT_TYPES.richText ? richTextHtml(fields.text) : null;
 ---
 
@@ -101,7 +103,7 @@ const html = type === INPUT_TYPES.richText ? richTextHtml(fields.text) : null;
       autocomplete={field.autocomplete ?? undefined}
       minlength={fields.minLength ?? undefined}
       maxlength={fields.maxLength ?? undefined}
-      set:text={field.text}
+      set:text={longText}
     />
   </>
 ) : type === INPUT_TYPES.email ? (

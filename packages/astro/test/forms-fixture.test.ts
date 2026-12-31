@@ -28,17 +28,18 @@ let cms: FormsFakeCms;
 let cmsServer: Server;
 let cmsUrl: string;
 let built: BuiltServer;
+let buildOutput: string;
 let site: string;
 
-function build(): Promise<void> {
+function build(): Promise<string> {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [join(here, "build-fixture.mjs"), root], {
-      env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1" },
+    const child = spawn(process.execPath, [join(here, "build-fixture.mjs"), root, "warn"], {
+      env: { ...process.env, ASTRO_TELEMETRY_DISABLED: "1", CMS_ADDRESS: cmsUrl },
     });
     let output = "";
     child.stdout?.on("data", (data: Buffer) => (output += data.toString()));
     child.stderr?.on("data", (data: Buffer) => (output += data.toString()));
-    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`astro build failed:\n${output}`))));
+    child.on("close", (code) => (code === 0 ? resolve(output) : reject(new Error(`astro build failed:\n${output}`))));
   });
 }
 
@@ -136,7 +137,7 @@ beforeAll(async () => {
   const listening = await cms.listen();
   cmsUrl = listening.url;
   cmsServer = listening.server;
-  await build();
+  buildOutput = await build();
   const port = await freePort();
   cms.origin = `http://localhost:${port}`;
   built = await startBuiltServer(join(root, "dist/server/entry.mjs"), {
@@ -337,6 +338,19 @@ describe("the forms fixture site over HTTP", () => {
     const secondText = await second.text();
     expect(secondText).toContain('value="Second Ada"');
     expect(secondText).not.toContain("Rewrite Ada");
+  });
+
+  it("draws a form on a prerendered page without reading a request it doesn't have", async () => {
+    const page = await get("/prerendered");
+    expect(page.status).toBe(200);
+    expect(docOf(await page.text()).querySelector("form[data-aronia-form]")).not.toBeNull();
+    expect(buildOutput).not.toContain("Astro.request.headers");
+  });
+
+  it("keeps a line break that a long answer starts with, which a browser drops after <textarea>", async () => {
+    const answer = await postPlain(plainBody({ "answers[email]": "bad", "answers[message]": "\nSecond line" }));
+    expect(answer.status).toBe(422);
+    expect(await answer.text()).toMatch(/<textarea[^>]*>\n\r?\nSecond line<\/textarea>/);
   });
 
   it("runs an endpoint at a posted page address only as a GET of its own address", async () => {
@@ -773,6 +787,22 @@ describe("the forms fixture site in a browser", () => {
     expect(await tab.page.locator(".aronia-form-errors").count()).toBe(1);
     expect(await tab.page.locator('input[name="answers[name]"]').inputValue()).toBe("Early Ada");
     expect(tab.errors).toEqual([]);
+    await tab.context.close();
+  }, 120_000);
+
+  it("puts the posted form's page in the address when another form comes first on the page", async () => {
+    const tab = await open();
+    let blocked = true;
+    await tab.page.route(/\.js(\?|$)/, (route) => (blocked ? route.abort() : route.continue()));
+    await tab.page.goto(`${site}/two-pages`);
+    blocked = false;
+    const second = tab.page.locator("#second");
+    await second.locator('input[name="answers[name]"]').fill("Second Ada");
+    await second.locator('input[name="answers[email]"]').fill("bad");
+    const [reply] = await Promise.all([tab.page.waitForNavigation({ waitUntil: "networkidle" }), second.getByRole("button", { name: "Send" }).click()]);
+    expect(reply?.status()).toBe(422);
+    await tab.page.waitForFunction(() => document.documentElement.dataset.aroniaFormsListening === "true", undefined, { timeout: 15_000 });
+    expect(new URL(tab.page.url()).pathname).toBe("/two-pages");
     await tab.context.close();
   }, 120_000);
 

@@ -6,4 +6,8 @@
 }
 <textarea id="@InputId" name="@InputName" rows="5" autocomplete="@Autocomplete"
           minlength="@Value.MinLength" maxlength="@Value.MaxLength" required="@Value.Required"
-          @attributes="Aria">@Text</textarea>
+          @attributes="Aria">@Shown</textarea>
+@code {
+    // The browser drops a line break right after <textarea>, so an answer that starts with one gets another before it.
+    private string Shown => Text is ['\n' or '\r', ..] ? "\n" + Text : Text;
+}

@@ -6,9 +6,16 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { bypassesFormCache, normalizeInstance, showsSentMessage } from "./cookie.js";
 import type { FormPost, FormState } from "./context.js";
 
-/** What one request's form rendering needs: its post (or null) and how many copies of each form and instance were drawn. */
+/** The parts of a request a form's sent message is read from. */
+export interface FormRequest {
+  url: string;
+  headers: { get(name: string): string | null };
+}
+
+/** What one request's form rendering needs: its post, the request the visitor sent, and how many copies of each form and instance were drawn. */
 export interface FormRequestScope {
   post: FormPost | null;
+  request: FormRequest | null;
   copies: Map<string, number>;
 }
 
@@ -20,9 +27,17 @@ function storage(): AsyncLocalStorage<FormRequestScope> {
   return (holder[KEY] ??= new AsyncLocalStorage<FormRequestScope>());
 }
 
-/** Runs `run` in a fresh form request scope, with `post` for the page it draws (null on an ordinary page). */
-export function withFormRequestScope<T>(post: FormPost | null, run: () => T): T {
-  return storage().run({ post, copies: new Map<string, number>() }, run);
+/**
+ * Runs `run` in a fresh form request scope, with `post` for the page it draws (null on an ordinary page). `request` is
+ * the one the visitor sent, for a page that is drawn for another address than its own (a rewrite).
+ */
+export function withFormRequestScope<T>(post: FormPost | null, run: () => T, request: FormRequest | null = null): T {
+  return storage().run({ post, request, copies: new Map<string, number>() }, run);
+}
+
+/** The request the visitor sent, or null outside a scope that has one. */
+export function currentFormRequest(): FormRequest | null {
+  return storage().getStore()?.request ?? null;
 }
 
 /** The form post being drawn, or null on an ordinary page. */
@@ -68,7 +83,7 @@ export function warnOnDuplicateForm(formId: string, instance: string | number = 
  * query parameter. Null on an ordinary page.
  */
 export function formStateOf(
-  request: { url: string; headers: { get(name: string): string | null } },
+  request: FormRequest,
   formId: string,
   instance: string | number = 0,
 ): FormState | null {
@@ -77,15 +92,20 @@ export function formStateOf(
   if (post !== null && post.formId === formId && post.instance === copy) {
     return { instance: copy, sent: false, answers: post.answers, problems: post.problems, notice: post.notice };
   }
-  if (showsSentMessage(request.headers.get("cookie"), new URL(request.url).searchParams, formId, copy)) {
+  const shows = (one: FormRequest | null) => one !== null && showsSentMessage(one.headers.get("cookie"), new URL(one.url).searchParams, formId, copy);
+  if (shows(request) || shows(currentFormRequest())) {
     return { instance: copy, sent: true, answers: {}, problems: {}, notice: false };
   }
   return null;
 }
 
-/** Whether a request must stay out of the page cache and be `no-store`: it carries the sent cookie or the form's query parameter. */
-export function bypassesPageCacheForForm(request: { url: string; headers: { get(name: string): string | null } }): boolean {
-  return bypassesFormCache(request.headers.get("cookie"), new URL(request.url).searchParams);
+/**
+ * Whether a request must stay out of the page cache and be `no-store`: it, or the request the visitor sent for this
+ * page, carries the sent cookie or the form's query parameter.
+ */
+export function bypassesPageCacheForForm(request: FormRequest): boolean {
+  const bypasses = (one: FormRequest | null) => one !== null && bypassesFormCache(one.headers.get("cookie"), new URL(one.url).searchParams);
+  return bypasses(request) || bypasses(currentFormRequest());
 }
 
 export type { FormPost, FormState };

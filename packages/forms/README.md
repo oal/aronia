@@ -27,7 +27,7 @@ npm install @aronia-cms/forms
 
 ## Server request scope (`@aronia-cms/forms/server`)
 
-For server-rendered front ends (Astro): `withFormRequestScope(post, run)` runs a page in a fresh scope holding the post a plain post draws again (or `null`); `currentFormPost()`, `formStateOf(request, formId, instance)`, `bypassesPageCacheForForm(request)` and `warnOnDuplicateForm(formId, instance)` read it. In development `warnOnDuplicateForm` warns once when two copies of one form on a page share an instance.
+For server-rendered front ends (Astro): `withFormRequestScope(post, run, request?)` runs a page in a fresh scope holding the post a plain post draws again (or `null`) and the request the visitor sent, which a rewritten page reads the sent message from; `currentFormPost()`, `currentFormRequest()`, `formStateOf(request, formId, instance)`, `bypassesPageCacheForForm(request)` and `warnOnDuplicateForm(formId, instance)` read it. In development `warnOnDuplicateForm` warns once when two copies of one form on a page share an instance.
 
 ## React (`@aronia-cms/forms/react`)
 
@@ -77,6 +77,7 @@ import Form from "@aronia-cms/forms/astro";
 - `instance` says which copy of the form on the page this is: `0` (default), `1`, ... Give each copy of one form on a page its own `instance`, as on React. In development, two copies with the same form id and instance warn once in the console, naming the form and instance.
 - `state` is what the page shows after a post; left out, `<Form>` reads it from the request's form request scope or the sent cookie and the `aronia_form` query parameter. `components={{ formEmailInput: MyEmailInput }}` replaces one input type's markup (the component gets `field` and `context`); `form` replaces the whole form with an Astro component that gets `context`. `messages` adds languages or changes texts, and `class` adds a class to the wrapper.
 - The component's external module calls `enhanceForms()` and puts the posted page's address back after a plain post's 422, 429 or 503 page. The script is bundled by Astro, not inline.
+- Put a form on a page rendered on demand. A prerendered page can't be drawn again, so without JavaScript a post with problems gets an empty `422` and a sent form shows no message.
 
 ## TanStack Start
 

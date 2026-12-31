@@ -1,0 +1,13 @@
+---
+import Form from "@aronia-cms/forms/astro";
+import { FORM } from "../form.ts";
+
+export const prerender = true;
+---
+<html lang="en">
+  <head><meta charset="utf-8" /><title>Prerendered</title></head>
+  <body>
+    <h1>Prerendered</h1>
+    <Form value={FORM} locale="en" page="/prerendered" />
+  </body>
+</html>

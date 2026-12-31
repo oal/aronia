@@ -20,7 +20,9 @@ export function richTextHtml(text: unknown): string | null {
  */
 export function atPostedPage(): void {
   if (typeof document === "undefined") return;
-  const form = document.querySelector<HTMLFormElement>("form[data-aronia-form]");
+  // The posted form is the one with the errors or the notice: another form on the page may name another page.
+  const form = document.querySelector(".aronia-form-errors, .aronia-form-notice")?.closest<HTMLFormElement>("form[data-aronia-form]")
+    ?? document.querySelector<HTMLFormElement>("form[data-aronia-form]");
   if (form === null) return;
   const endpoint = form.getAttribute("action") || form.dataset["aroniaEndpoint"] || "/__aronia/form";
   let endpointPath: string;
