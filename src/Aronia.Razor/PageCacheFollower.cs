@@ -8,7 +8,7 @@ using Aronia.Storage;
 namespace Aronia.Razor;
 
 /// <summary>
-/// Drops kept pages as their content is published, on whichever host (docs/plans/razor-page-cache.md): follows the event log from where it
+/// Drops kept pages as their content is published, on whichever host (docs/spec/07-frontend.md#the-page-cache): follows the event log from where it
 /// was when this host started, woken as events commit. It only reads, so it runs on a site-only host too.
 /// </summary>
 internal sealed class PageCacheFollower(PageCache cache, SchemaRegistry registry, IEventLog log, IStorage storage, IWakeSignals signals, TimeProvider clock, ILogger<PageCacheFollower> logger) : BackgroundService

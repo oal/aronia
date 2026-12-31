@@ -81,7 +81,7 @@ internal sealed record KeptPage(byte[] Html, KeyValuePair<string, StringValues>[
 }
 
 /// <summary>
-/// Finished pages in this process's memory, by address and by cache tag (docs/plans/razor-page-cache.md). It answers only while
+/// Finished pages in this process's memory, by address and by cache tag (docs/spec/07-frontend.md#the-page-cache). It answers only while
 /// <see cref="PageCacheFollower"/> follows the event log and drops what a publish changed.
 /// </summary>
 internal sealed class PageCache
