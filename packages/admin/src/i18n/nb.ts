@@ -210,6 +210,7 @@ export const nb: Catalog = {
   "changesets.clearFilters": "Nullstill filtre",
   "changesets.empty": "Det finnes ingen forespørsler ennå.",
   "changesets.emptyFiltered": "Ingen forespørsler passer med disse filtrene.",
+  "changesets.emptySoFar": "Ingen blant de nyeste forespørslene.",
   "changesets.more": "Vis flere",
   "changesets.col.changeset": "Forespørsel",
   "changesets.col.state": "Status",

@@ -1,11 +1,16 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Json;
+using Aronia.Sqlite;
+using Aronia.Storage;
 using Aronia.TestStorage;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
 
 namespace Aronia.IntegrationTests;
 
@@ -207,6 +212,37 @@ internal static class Database
 
     public static Task<long> CountEventsAsync(AroniaTestHost host, string type) =>
         ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = $1", type);
+
+    /// <summary>How many SQL statements the host sent while <paramref name="act"/> ran (a Postgres batch counts once).</summary>
+    public static async Task<long> StatementsAsync(AroniaTestHost host, Func<Task> act)
+    {
+        if (host.Services.GetRequiredService<IStorage>() is SqliteStorage sqlite)
+        {
+            var before = sqlite.StatementCount;
+            await act();
+            var ran = sqlite.StatementCount - before;
+            Assert.True(ran > 0, "SQLite ran statements");
+            return ran;
+        }
+        var database = new NpgsqlConnectionStringBuilder(host.ConnectionString).Database;
+        long count = 0;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "Npgsql",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if ((activity.GetTagItem("db.namespace") ?? activity.GetTagItem("db.name")) is string name && name.Split('|')[0] == database)
+                {
+                    Interlocked.Increment(ref count);
+                }
+            },
+        };
+        ActivitySource.AddActivityListener(listener);
+        await act();
+        Assert.True(count > 0, "Npgsql names its database in its activities");
+        return Interlocked.Read(ref count);
+    }
 }
 
 internal static class JsonAssert
