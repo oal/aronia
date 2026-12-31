@@ -49,14 +49,29 @@ public sealed class LiveStreamTests
         return await Entries.CreateAndPublishAsync(host, Entries.Article("presence", "Presence", author, parent: root));
     }
 
-    private sealed class Sse(StreamReader reader, CancellationToken ct)
+    private sealed class Sse(StreamReader reader, Aronia.Live.LiveFeedFollower follower, CancellationToken ct)
     {
+        /// <summary>
+        /// The next line. Follows the log while it waits: another test's open transaction can hold an event back for a
+        /// moment, and the host looks again only when its clock moves, which it doesn't here.
+        /// </summary>
+        private async Task<string?> ReadLineAsync()
+        {
+            var line = reader.ReadLineAsync(ct).AsTask();
+            while (await Task.WhenAny(line, Task.Delay(TimeSpan.FromMilliseconds(100), ct)) != line)
+            {
+                ct.ThrowIfCancellationRequested();
+                await follower.FollowAsync(ct);
+            }
+            return await line;
+        }
+
         public async Task<(string? Id, string Event, string Data)> NextAsync()
         {
             string? id = null;
             string? name = null;
             var data = new StringBuilder();
-            while (await reader.ReadLineAsync(ct) is { } line)
+            while (await ReadLineAsync() is { } line)
             {
                 if (line.Length == 0)
                 {
@@ -87,15 +102,17 @@ public sealed class LiveStreamTests
         }
     }
 
-    private static async Task<(HttpResponseMessage Response, Sse Sse)> OpenAsync(HttpClient client, CancellationToken ct, string path = "live", Action<HttpRequestMessage>? configure = null)
+    private static async Task<(HttpResponseMessage Response, Sse Sse)> OpenAsync(AroniaTestHost host, HttpClient client, CancellationToken ct, string path = "live", Action<HttpRequestMessage>? configure = null)
     {
+        // What the test wrote so far is on the log's readable side, so the stream starts after it.
+        await host.WaitForEventsAsync(ct);
         using var request = new HttpRequestMessage(HttpMethod.Get, new Uri(path, UriKind.Relative));
         request.Headers.Accept.ParseAdd("text/event-stream");
         configure?.Invoke(request);
         var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("text/event-stream", response.Content.Headers.ContentType?.MediaType);
-        return (response, new Sse(new StreamReader(await response.Content.ReadAsStreamAsync(ct)), ct));
+        return (response, new Sse(new StreamReader(await response.Content.ReadAsStreamAsync(ct)), host.Services.GetRequiredService<Aronia.Live.LiveFeedFollower>(), ct));
     }
 
     [Fact]
@@ -108,7 +125,7 @@ public sealed class LiveStreamTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
-        var (response, sse) = await OpenAsync(kari, timeout.Token);
+        var (response, sse) = await OpenAsync(host, kari, timeout.Token);
         using (response)
         {
             var ready = await sse.NextAsync();
@@ -154,7 +171,7 @@ public sealed class LiveStreamTests
         {
             for (var i = 0; i < 2; i++)
             {
-                var (response, _) = await OpenAsync(kari, timeout.Token);
+                var (response, _) = await OpenAsync(host, kari, timeout.Token);
                 open.Add(response);
             }
             using var thirdRequest = new HttpRequestMessage(HttpMethod.Get, new Uri("live", UriKind.Relative));
@@ -185,7 +202,7 @@ public sealed class LiveStreamTests
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
         string cursor;
-        var (first, firstSse) = await OpenAsync(kari, timeout.Token);
+        var (first, firstSse) = await OpenAsync(host, kari, timeout.Token);
         using (first)
         {
             var ready = await firstSse.NextAsync();
@@ -195,7 +212,7 @@ public sealed class LiveStreamTests
         (await kari.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["summary"] = "While away" } }))
             .Expect(HttpStatusCode.OK);
 
-        var (resumed, resumedSse) = await OpenAsync(kari, timeout.Token, configure: r => r.Headers.TryAddWithoutValidation("Last-Event-ID", cursor));
+        var (resumed, resumedSse) = await OpenAsync(host, kari, timeout.Token, configure: r => r.Headers.TryAddWithoutValidation("Last-Event-ID", cursor));
         using (resumed)
         {
             var ready = await resumedSse.NextAsync();
@@ -208,7 +225,7 @@ public sealed class LiveStreamTests
         }
 
         // A cursor the host did not give out gets ready, then reset (which makes the admin read everything again).
-        var (bad, badSse) = await OpenAsync(kari, timeout.Token, path: "live?since=not-a-cursor");
+        var (bad, badSse) = await OpenAsync(host, kari, timeout.Token, path: "live?since=not-a-cursor");
         using (bad)
         {
             Assert.Equal("ready", (await badSse.NextAsync()).Event);
@@ -229,7 +246,7 @@ public sealed class LiveStreamTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
-        var (response, sse) = await OpenAsync(client, timeout.Token);
+        var (response, sse) = await OpenAsync(host, client, timeout.Token);
         using (response)
         {
             Assert.Equal("ready", (await sse.NextAsync()).Event);
@@ -254,7 +271,7 @@ public sealed class LiveStreamTests
         using var client = host.CreateAuthoringClient(created.Secret);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
-        var (response, sse) = await OpenAsync(client, timeout.Token);
+        var (response, sse) = await OpenAsync(host, client, timeout.Token);
         using (response)
         {
             Assert.Equal("ready", (await sse.NextAsync()).Event);
@@ -277,7 +294,7 @@ public sealed class LiveStreamTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
-        var (response, sse) = await OpenAsync(kari, timeout.Token);
+        var (response, sse) = await OpenAsync(host, kari, timeout.Token);
         using (response)
         {
             Assert.Equal("ready", (await sse.NextAsync()).Event);
@@ -323,7 +340,7 @@ public sealed class LiveStreamTests
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
 
-        var (response, sse) = await OpenAsync(limited, timeout.Token);
+        var (response, sse) = await OpenAsync(host, limited, timeout.Token);
         using (response)
         {
             Assert.Equal("ready", (await sse.NextAsync()).Event);
