@@ -531,6 +531,39 @@ public sealed class MatchedListPartTests
     }
 
     [Fact]
+    public async Task Extracting_a_component_again_in_a_changeset_keeps_a_language_taken_out_of_it()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json;
+        var sharedId = (string)extracted["component"]!;
+        await PublishAsync(host, sharedId);
+        await PublishAsync(host, id);
+
+        var changeset = await CreateChangesetAsync(host, "Inline then extract again");
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject { ["locale"] = "en", ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var embedded = Item(await EntryAsync(host, id, locale, changeset), "a")["fields"]!["shared"]!.AsObject();
+            Assert.Null(embedded["sys"]?["ref"]);
+            Assert.Equal("Hero " + locale, (string?)embedded["fields"]!["headline"]);
+        }
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb") }))
+            .Expect(HttpStatusCode.OK);
+
+        var again = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.OK).Json;
+        var newSharedId = (string)again["component"]!;
+        Assert.NotEqual(sharedId, newSharedId);
+        Assert.Equal("Hero en", (string?)(await EntryAsync(host, newSharedId, "en", changeset))["fields"]!["headline"]);
+        Assert.Equal("Hero nb", (string?)(await EntryAsync(host, newSharedId, "nb", changeset))["fields"]!["headline"]);
+    }
+
+    [Fact]
     public async Task Rule_11_extract_and_inline_in_a_changeset_fork_published_language()
     {
         await using var host = await Hosts.StartAsync();
