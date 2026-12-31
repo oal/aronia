@@ -887,7 +887,7 @@ export const nb: Catalog = {
   "editor.media.noPicture": "Ingen bilder å vise. Filen har bare lyd, eller nettleseren kan ikke vise videoen.",
   "editor.media.download": "Last ned",
   "editor.components.add": "Legg til {type}",
-  "editor.components.addMenu": "Legg til komponent",
+  "editor.components.addMenu": "Legg til i {label}",
   "editor.components.added": "La til {type}.",
   "editor.components.none": "Ingen komponenter ennå.",
   "editor.objects.add": "Legg til element",

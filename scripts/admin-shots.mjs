@@ -1054,7 +1054,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   ok("typing in a text field autosaved it as a patch");
 
   // 3. A component added and moved: a quote added at the end, moved up one place.
-  await a.page.getByRole("button", { name: "Add component" }).click();
+  await a.page.getByRole("button", { name: /^Add to / }).click();
   await a.page.getByRole("menuitem", { name: "Quote" }).click();
   const added = a.page.locator('[data-path="sections"] .item-card').last();
   await added.locator("textarea").first().fill("Prune for light and air.");
@@ -5378,6 +5378,8 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await asDev("POST", `entries/${child}/publish`, {});
   await asOla("POST", `entries/${child}/locales`, { locale: "nb", from: "en", target: "shared", fields: { heading: "Grusstier" } });
   const english = await openDialog(h.page, child);
+  // Only the open language is ticked at first.
+  await english.getByTestId("publish-language-nb").locator("label.checkbox").click({ timeout: 15_000 });
   const lacks = rowOf(english, child).getByTestId("publish-needs");
   await lacks.filter({ hasText: "Requires Garden paths, which isn't published in Norwegian Bokmål yet. No unpublished edits would make it live." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
   if ((await lacks.getByRole("button").count()) > 0) fail("the dialog offers to tick a parent that has nothing in the language");
@@ -9947,7 +9949,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await c.page.goto(`${host}/admin/entries/${twoLanguages}?locale=en&mode=edit`);
   const inputList = c.page.locator('[data-path="inputs"]');
   await inputList.waitFor({ timeout: 15_000 });
-  await inputList.getByRole("button", { name: "Add component" }).last().click();
+  await inputList.getByRole("button", { name: /^Add to / }).last().click();
   await c.page.getByRole("menuitem", { name: "Phone" }).click();
   // The last card: an input's options are cards of their own, inside its card.
   const added = inputList.locator(".item-card").last();
@@ -10017,7 +10019,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   await fromPageForm.locator('[data-path="title"] input').waitFor({ timeout: 15_000 });
   await fromPageForm.locator('[data-path="submitText"] input').fill("Send");
   await fromPageForm.locator('[data-path="successMessage"] input').fill("Thank you. We will reply soon.");
-  await fromPageForm.getByRole("button", { name: "Add component" }).click();
+  await fromPageForm.getByRole("button", { name: /^Add to / }).click();
   await fromPageEditor.page.getByRole("menuitem", { name: "Short text" }).click();
   const fromPageInput = fromPageForm.locator('[data-path="inputs"] .item-card').last();
   await fromPageInput.locator('[data-path$=".label"] input').waitFor({ timeout: 10_000 });
