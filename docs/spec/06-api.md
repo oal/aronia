@@ -83,8 +83,8 @@ of a newer version may send ([11](11-dx-testing.md#environment-sync)); field val
 `where` are checked against the content model and the job's schema instead. Responses carry the result's `ETag` and, for a create (not its dry run), a
 `Location`, through two small result interfaces (`IVersionedResult`, `ICreatedResult`).
 
-**As built, the metadata of each operation** is declared next to it and published by `GET /operations`, the
-OpenAPI document and the MCP tools' annotations (M5-B and M7):
+**The metadata of each operation** is declared next to it and published by `GET /operations`, the
+OpenAPI document and the MCP tools' annotations:
 
 ```csharp
 [Operation("entries.update", Effect = Effect.Write, Scope = Scopes.ContentWrite, Summary = "…",
@@ -209,26 +209,27 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `system.reset` | Destructive | `POST /system/reset` (deletes all content and what names it: the sync state, so the next pull starts from the beginning, and webhook deliveries not yet sent; keeps the schema, sites, users, tokens, webhooks and files; the new event log starts with `content.reset`; allowed in `development` and `test`, refused in `staging` and `production` (`environmentPolicy`); the dry run, and a real call that stops for its confirm token, count without deleting or locking; the real call takes every sync source's lock before its table locks, so a pull in flight commits first and is cleared; in `test` every client confirms it with the dry run's token (in `development`, agents), and a database another environment stamped is refused; needs `settings.manage` and `content.delete` besides the `admin` scope, so a user's own admin-scoped token isn't enough) |
 
 Outside the catalog: `GET /meta`, `GET /operations`, `GET /operations/{name}`, `GET /openapi.json`, and
-`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` flag and
-describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from `[McpTool]`; the annotations
-are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules' own; an operation with
-`noAgents: true` is not offered as a tool by either MCP server or the assistant. With `AddIdentity()`/`AddMcp()` the host also
-serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`, `/oauth/revoke`, the sign-in and consent pages, and
-the CLI's client metadata document `/oauth/clients/aronia-cli`; since M8-B1 also `POST /oauth/register` for dynamic
-client registration, `POST /oauth/device_authorization` and the device page `/oauth/device` for the device flow, and
-the client credentials grant at `/oauth/token`) and their metadata, the pages built-in users reach by
-email (`/auth/invitation`, `/auth/recovery`, `/auth/recover`, `/auth/done`; M8-A; `/auth/recover` only queues the
-request, which the `users.recovery` job mails), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
+`POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` and
+`file` flags (its answer is a file, as `uploads.file`; Content-Type can't tell, since an uploaded JSON file is also
+`application/json`) and describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from
+`[McpTool]`; the annotations are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules'
+own; an operation with `noAgents: true` is not offered as a tool by either MCP server or the assistant. With
+`AddIdentity()`/`AddMcp()` the host also serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`,
+`/oauth/revoke`, the sign-in and consent pages, the CLI's client metadata document `/oauth/clients/aronia-cli`,
+`POST /oauth/register` for dynamic client registration, `POST /oauth/device_authorization` and the device page
+`/oauth/device` for the device flow, and the client credentials grant at `/oauth/token`) and their metadata, the pages
+built-in users reach by email (`/auth/invitation`, `/auth/recovery`, `/auth/recover`, `/auth/done`; `/auth/recover`
+only queues the request, which the `users.recovery` job mails), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
 `GET /auth/signin?return=` signs a person in to the host itself and returns to the path; `POST /auth/session/token`
 gives a page on the host, same origin with the session cookie, a bearer token for the Authoring API bound to the
 session, at most 15 minutes, with the user and the session's step-up; `GET /auth/step-up?return=` and its posts
 `/auth/step-up/passkey/options`, `/auth/step-up/passkey`, `/auth/step-up/local` and `GET /auth/step-up/provider/{name}`
-record a step-up on the session; the token answer carries the session's `csrf`, which `POST /auth/signout` needs
-to end the session and revoke its tokens), the review and approval UI at `/admin` with `AddAdmin()` (a static
-bundle on this API, [09 Security](09-security.md#approvals)),
-and `/mcp` ([08 Agents](08-agents.md#mcp-server), [09 Security](09-security.md#identity)); they are outside the
-catalog and the OpenAPI document. The Authoring API also accepts OAuth access tokens (`aro_`) issued for it
-(resource `{host}/api/authoring/v1`; the CLI's own client gets tokens for this resource only).
+record a step-up on the session; the token answer carries the session's `csrf`, which `POST /auth/signout` needs to
+end the session and revoke its tokens), the review and approval UI at `/admin` with `AddAdmin()` (a static bundle on
+this API, [09 Security](09-security.md#approvals)), and `/mcp` ([08 Agents](08-agents.md#mcp-server),
+[09 Security](09-security.md#identity)); they are outside the catalog and the OpenAPI document. The Authoring API also
+accepts OAuth access tokens (`aro_`) issued for it (resource `{host}/api/authoring/v1`; the CLI's own client gets
+tokens for this resource only).
 
 A changeset read (`changesets.get`, and the result of every changeset write; list items too) has its `state`, `version`,
 `contentHash`, `publishAt` (only while scheduled or failed; null otherwise), `wantedPublishAt` (only while open, in review
@@ -276,7 +277,7 @@ operation runs again in a new transaction, up to four attempts, with a short ran
 
 **The catalog stays a dispatcher, not a framework.** An operation is a record plus a handler class, plus metadata.
 The generated endpoints are ordinary ASP.NET Core minimal APIs. Any one of them can be replaced with a hand-written
-endpoint that calls the executor, for example for streaming uploads or a custom response shape. As built, an operation
+endpoint that calls the executor, for example for streaming uploads or a custom response shape. An operation
 whose input implements `IUploadInput` (`uploads.create`) keeps its generated endpoint, which, for a multipart body,
 streams the `file` part through the domain core's upload pipeline into a staging file and hands the staged upload to
 the executor with the bound input; permissions, dry runs, idempotency and events apply as for any operation. There is no RPC
@@ -289,9 +290,7 @@ Published-only tokens are built, and version overlays and `changesets.compare`.
 
 - **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
   a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
-  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. *As built*:
-  the token keeps `published` in its details; `ReadScopes.AccessOf` makes it the published source with `Preview` set on the access
-  and so on the scope (`ReadScope.Preview` is the scope's own flag, no longer `Source is StackSource`); `published` beside
+  source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. `published` beside
   `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
   `side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's

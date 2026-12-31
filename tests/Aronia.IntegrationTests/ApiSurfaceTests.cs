@@ -68,6 +68,8 @@ public sealed class ApiSurfaceTests
         Assert.Contains(update["reasons"]!.AsArray(), r => (string?)r!["reason"] == "fieldConflict" && ((string?)r["hint"])!.Length > 0);
         Assert.True((bool)(await host.Authoring.GetJson("operations/plans.apply")).Json["longRunning"]!);
         Assert.True((bool)(await host.Authoring.GetJson("operations/schema.apply")).Json["destructive"]!);
+        Assert.True((bool)(await host.Authoring.GetJson("operations/uploads.file")).Json["file"]!);
+        Assert.False((bool)update["file"]!);
 
         (await host.Authoring.GetJson("operations/nope")).Problem(HttpStatusCode.NotFound, "not_found", "operation");
     }
