@@ -35,9 +35,10 @@ export const loadForm = createServerFn({ method: "GET" })
  * sent state after the 303 (with both the sent cookie of this form and its copy and the `aronia_form` parameter).
  */
 export const readFormState = createServerFn({ method: "GET" })
-  .validator((input: unknown): { formId: string } => {
-    const { formId } = (input ?? {}) as { formId?: unknown };
+  .validator((input: unknown): { formId: string; instance: string } => {
+    const { formId, instance } = (input ?? {}) as { formId?: unknown; instance?: unknown };
     if (typeof formId !== "string" || !/^[0-9a-f-]{36}$/i.test(formId)) throw new TypeError("readFormState needs a form id.");
-    return { formId };
+    if (typeof instance !== "string" || !/^\d{1,3}$/.test(instance)) throw new TypeError("readFormState needs a form instance of one to three digits.");
+    return { formId, instance };
   })
-  .handler(({ data }): FormState | null => formStateOf(data.formId, 0));
+  .handler(({ data }): FormState | null => formStateOf(data.formId, data.instance));

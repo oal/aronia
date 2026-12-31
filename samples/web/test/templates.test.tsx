@@ -296,7 +296,7 @@ describe("the template registry", () => {
       },
     } as unknown as FormEntry;
     const live = renderToStaticMarkup(
-      <ContactFormContext.Provider value={{ form, state: null }}>
+      <ContactFormContext.Provider value={{ form, state: null, instance: "0" }}>
         <PageTemplate<Schema> templates={templates} page={contact} />
       </ContactFormContext.Provider>,
     );
@@ -306,7 +306,7 @@ describe("the template registry", () => {
     expect(live).toContain('name="answers[name]"');
     expect(live).toContain("Your name");
     const stub = renderToStaticMarkup(
-      <ContactFormContext.Provider value={{ form: null, state: null }}>
+      <ContactFormContext.Provider value={{ form: null, state: null, instance: "0" }}>
         <PageTemplate<Schema> templates={templates} page={contact} />
       </ContactFormContext.Provider>,
     );

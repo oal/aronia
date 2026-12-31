@@ -32,6 +32,8 @@ export const Route = createFileRoute("/$")({
     const section = type === "landingPage" && page.breadcrumbs.length > 0 ? (page.breadcrumbs[1]?.id ?? page.entry.id) : null;
     // A page's form is read whole; a form that isn't live in the page's language is null and draws nothing.
     const formRef = type === "landingPage" ? page.entry.fields.form : null;
+    // The sample draws one copy of the form; a page with more copies numbers them 0, 1, ... with `instance`.
+    const formInstance = "0";
     const [latest, details, nav, form] = await Promise.all([
       listsArticles ? latestArticles({ data: locale }).then((list) => list.items) : [],
       // The article page's author and tags come through GraphQL (a trusted document in production).
@@ -39,8 +41,8 @@ export const Route = createFileRoute("/$")({
       section !== null && isLocale(locale) ? sectionNav({ data: { root: section, locale } }) : null,
       formRef ? loadForm({ data: { id: formRef.id, locale } }) : null,
     ]);
-    const formState = form ? await readFormState({ data: { formId: form.id } }) : null;
-    return { page, preview, site, latest, details, nav, form, formState };
+    const formState = form ? await readFormState({ data: { formId: form.id, instance: formInstance } }) : null;
+    return { page, preview, site, latest, details, nav, form, formState, formInstance };
   },
   // An article an editor hid from search engines is `noindex`, as is every page in preview and every page of a site
   // that isn't indexable here.
@@ -49,14 +51,14 @@ export const Route = createFileRoute("/$")({
 });
 
 function CatchAll() {
-  const { page, preview, latest, details, nav, form, formState } = Route.useLoaderData();
+  const { page, preview, latest, details, nav, form, formState, formInstance } = Route.useLoaderData();
   return (
     <AroniaPreview session={preview}>
       <AroniaStatistics page={page} preview={preview} />
       <LatestArticles.Provider value={latest}>
         <ArticleDetailsContext.Provider value={details}>
           <SectionNavContext.Provider value={nav}>
-            <ContactFormContext.Provider value={{ form, state: formState }}>
+            <ContactFormContext.Provider value={{ form, state: formState, instance: formInstance }}>
               <PageTemplate<Schema> templates={templates} page={page} />
             </ContactFormContext.Provider>
           </SectionNavContext.Provider>

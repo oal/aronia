@@ -13,8 +13,8 @@ import { LatestArticles } from "./NewsPage";
 /** The page's section and the pages below it, read from the tree by the route (null when the section has none). */
 export const SectionNavContext = createContext<SectionNav | null>(null);
 
-/** The page's contact form, read whole by the route, and its state (a plain post's errors and answers, or the sent message). */
-export const ContactFormContext = createContext<{ form: FormEntry | null; state: FormState | null } | null>(null);
+/** The page's contact form, read whole by the route, its instance and its state (a plain post's errors and answers, or the sent message). */
+export const ContactFormContext = createContext<{ form: FormEntry | null; state: FormState | null; instance: string } | null>(null);
 
 /**
  * A page in the site's tree. The front page (the root: no breadcrumbs) opens with the company's line and shows the
@@ -49,6 +49,7 @@ export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage"
             value={contact.form}
             locale={entry.locale}
             page={page.route.path}
+            instance={contact.instance}
             preview={preview}
             state={contact.state}
           />

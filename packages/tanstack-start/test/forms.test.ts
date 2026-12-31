@@ -21,7 +21,7 @@ const { aroniaHandler, currentFormPost, formStateOf, bypassesPageCacheForForm } 
 const FORM = "0195f0e0-0000-7000-8000-000000000001";
 const SITE = "https://www.example.com";
 const PREVIEW_TOKEN = "arp_abcdefghijklmnop";
-const PREVIEW_SESSION = { kind: "preview", site: "main", changesets: [], shared: true, expiresAt: null };
+const PREVIEW_SESSION = { kind: "preview", site: "docs", changesets: [], shared: true, expiresAt: null };
 
 interface CmsCall {
   url: string;
@@ -103,6 +103,18 @@ describe("aroniaHandler with forms", () => {
     expect(calls[0]!.body).toMatchObject({ form: FORM, site: "main", locale: "en", page: "/contact" });
   });
 
+  it("sends the handler's site option, and forms.site wins over it", async () => {
+    const { fetchImpl, calls } = cmsAnswer(sent);
+    const fromHandler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, site: "shop", forms: { visitorAddress: () => null, token: "ars_token" } });
+    const answer = await fromHandler(post(FORM_ENDPOINT, jsonBody()), async () => new Response("app"));
+    expect(answer.status).toBe(200);
+    expect(calls[0]!.body!["site"]).toBe("shop");
+    const { fetchImpl: fetch2, calls: calls2 } = cmsAnswer(sent);
+    const fromForms = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetch2, site: "shop", forms: { site: "docs", visitorAddress: () => null, token: "ars_token" } });
+    await fromForms(post(FORM_ENDPOINT, jsonBody()), async () => new Response("app"));
+    expect(calls2[0]!.body!["site"]).toBe("docs");
+  });
+
   it("answers GET 405, another origin 403, a bad media type 415 and malformed JSON 400, all no-store", async () => {
     const { fetchImpl, calls } = cmsAnswer(sent);
     const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, forms: { visitorAddress: () => null } });
@@ -170,6 +182,66 @@ describe("aroniaHandler with forms", () => {
     expect(appCalls[0]!.headers.get("content-type")).toBeNull();
   });
 
+  it("carries each request's app handler so two form posts at once each draw their own page", async () => {
+    const { fetchImpl } = cmsAnswer(async (call) => {
+      const name = (call.body?.["answers"] as Record<string, string> | undefined)?.["name"] ?? "";
+      // The A request's CMS answer waits, so B mounts and finishes while A is still waiting.
+      if (name === "UNIQUE-A-830") await new Promise((resolve) => setTimeout(resolve, 60));
+      return problems();
+    });
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, forms: { visitorAddress: () => null, token: "ars_token" } });
+    const nextForA = async () => new Response(`A page ${currentFormPost()?.answers["name"]?.[0] ?? ""}`, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    const nextForB = async () => new Response(`B page ${currentFormPost()?.answers["name"]?.[0] ?? ""}`, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    const [a, b] = await Promise.all([
+      handler(post(FORM_ENDPOINT, plainBody({ "answers[name]": "UNIQUE-A-830" }), "application/x-www-form-urlencoded"), nextForA),
+      handler(post(FORM_ENDPOINT, plainBody({ "answers[name]": "UNIQUE-B-830" }), "application/x-www-form-urlencoded"), nextForB),
+    ]);
+    expect(a.status).toBe(422);
+    expect(await a.text()).toBe("A page UNIQUE-A-830");
+    expect(b.status).toBe(422);
+    expect(await b.text()).toBe("B page UNIQUE-B-830");
+  });
+
+  it("keeps the request's address, context and signal on the page drawn again", async () => {
+    const { fetchImpl } = cmsAnswer(problems);
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, forms: { visitorAddress: () => null, token: "ars_token" } });
+    const controller = new AbortController();
+    const original = new Request(`${SITE}${FORM_ENDPOINT}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: plainBody({ "answers[email]": "bad" }),
+      signal: controller.signal,
+    });
+    const context = { clientAddress: "203.0.113.9" };
+    Object.defineProperty(original, "ip", { value: "203.0.113.9", configurable: true });
+    Object.defineProperty(original, "context", { value: context, configurable: true });
+    let seen: (Request & { ip?: string; context?: unknown }) | null = null;
+    const answer = await handler(original, async (request) => {
+      seen = request as Request & { ip?: string; context?: unknown };
+      return new Response("<html><body>ok</body></html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    });
+    expect(answer.status).toBe(422);
+    expect(seen).not.toBeNull();
+    const drawn = seen!;
+    expect(drawn.method).toBe("GET");
+    expect(drawn.ip).toBe("203.0.113.9");
+    expect(drawn.context).toBe(context);
+    controller.abort();
+    expect(drawn.signal.aborted).toBe(true);
+  });
+
+  it("removes the configured tag header from the page drawn again", async () => {
+    const { fetchImpl } = cmsAnswer(problems);
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, tagHeader: "Surrogate-Key", forms: { visitorAddress: () => null, token: "ars_token" } });
+    const answer = await handler(post(FORM_ENDPOINT, plainBody({ "answers[email]": "bad" }), "application/x-www-form-urlencoded"), async () =>
+      new Response("<html><body>ok</body></html>", { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Surrogate-Key": "e:1", "Cache-Tag": "e:1" } }));
+    expect(answer.status).toBe(422);
+    expect(answer.headers.get("Surrogate-Key")).toBeNull();
+    expect(answer.headers.get("Cache-Tag")).toBeNull();
+    expect(answer.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(answer.headers.get("Referrer-Policy")).toBe("strict-origin-when-cross-origin");
+  });
+
   it("draws the posted page again with 503 and the notice when the CMS is down, and logs no answer", async () => {
     const warnings: string[] = [];
     vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => void warnings.push(args.map(String).join(" ")));
@@ -191,15 +263,21 @@ describe("aroniaHandler with forms", () => {
     expect(warnings.join("\n")).not.toContain("UNIQUE-ANSWER-830");
   });
 
-  it("uses the preview the site resolved for the post, and nothing else from its cookie", async () => {
+  it("uses the preview the site resolved for the post, with its site, and leaves the visitor's groups out", async () => {
     const { fetchImpl, calls } = cmsAnswer(sent);
-    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, forms: { visitorAddress: () => null, token: "ars_token" } });
+    const handler = aroniaHandler({
+      baseUrl: "https://cms.example.com",
+      fetch: fetchImpl,
+      visitor: () => ({ groups: ["members"] }),
+      forms: { visitorAddress: () => null, token: "ars_token" },
+    });
     const inPreview = post(FORM_ENDPOINT, jsonBody(), "application/json", { Cookie: `aronia_preview=${PREVIEW_TOKEN}` });
     const answer = await handler(inPreview, async () => new Response("app"));
     expect(answer.status).toBe(200);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.body!["previewToken"]).toBe(PREVIEW_TOKEN);
-    expect(calls[0]!.body!["site"]).toBe("main");
+    expect(calls[0]!.body!["site"]).toBe("docs");
+    expect(calls[0]!.headers.get(VISITOR_GROUPS_HEADER)).toBeNull();
 
     // A stale preview cookie is ignored: the post goes through as published, with no preview token.
     const { fetchImpl: staleFetch, calls: staleCalls } = cmsAnswer(sent);
@@ -271,7 +349,7 @@ describe("the page cache and the message after a 303", () => {
       return formStateOf(FORM, 0);
     };
     const cookie = `${SENT_COOKIE}=${FORM}:0`;
-    expect(read(`${SITE}/contact?aronia_form=abc`, cookie)).toEqual({ sent: true, answers: {}, problems: {}, notice: false });
+    expect(read(`${SITE}/contact?aronia_form=abc`, cookie)).toEqual({ instance: "0", sent: true, answers: {}, problems: {}, notice: false });
     expect(read(`${SITE}/contact`, cookie)).toBeNull();
     expect(read(`${SITE}/contact?aronia_form=abc`)).toBeNull();
     expect(read(`${SITE}/contact?aronia_form=abc`, `${SENT_COOKIE}=other:0`)).toBeNull();

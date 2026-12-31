@@ -669,10 +669,11 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
   const visitorHook = options.visitor;
   const forms = options.forms;
   let formEndpoint: ((request: Request) => Promise<Response | null>) | null = null;
-  // The app's handler, as the form endpoint's re-render of a posted page reaches it.
-  let appNext: ((request: Request) => Response | Promise<Response>) | null = null;
+  // The app's handler per request, so a form post's re-render of a page uses its own request's app, never
+  // another request's that started meanwhile.
+  const nextFor = new WeakMap<Request, (request: Request) => Response | Promise<Response>>();
   const handle = async (request: Request, next: (request: Request) => Response | Promise<Response>): Promise<Response> => {
-    appNext = next;
+    nextFor.set(request, next);
     if (warnedDefaultOff && !warnedNoCache) {
       warnedNoCache = true;
       (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
@@ -809,11 +810,13 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     });
   };
   if (forms !== undefined) {
+    const formSite = forms.site ?? options.site;
     formEndpoint = createFormEndpoint({
       cmsUrl: () => cmsAddress,
       ...(options.fetch ? { fetch: options.fetch } : {}),
       token: forms.token ?? (() => env("ARONIA_FORMS_TOKEN")),
-      ...(forms.site !== undefined ? { site: forms.site } : {}),
+      ...(formSite !== undefined ? { site: formSite } : {}),
+      tagHeader,
       visitorAddress: forms.visitorAddress,
       ...(visitorHook
         ? {
@@ -835,7 +838,11 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
           return null;
         }
       },
-      renderPage: (request, post) => withFormPost(post, () => handle(formRequest(request, post.page), appNext!)),
+      renderPage: (request, post) => {
+        const app = nextFor.get(request);
+        if (app === undefined) throw new Error("The form's page has no app handler to render with.");
+        return withFormPost(post, () => handle(formRequest(request, post.page), app));
+      },
       ...(forms.messages !== undefined ? { messages: forms.messages } : {}),
       ...(forms.timeoutMs !== undefined ? { timeoutMs: forms.timeoutMs } : {}),
       ...(forms.path !== undefined ? { path: forms.path } : {}),
@@ -844,7 +851,10 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
   return handle;
 }
 
-/** The inner GET for the posted page drawn again: the visitor's cookies (preview included) and headers, no body. */
+/**
+ * The inner GET for the posted page drawn again: the visitor's cookies (preview included) and headers, no body, and
+ * the original request's address, context and signal where the server gives them.
+ */
 function formRequest(request: Request, page: string): Request {
   const url = new URL(page, request.url);
   const headers = new Headers();
@@ -855,7 +865,14 @@ function formRequest(request: Request, page: string): Request {
     headers.set(name, value);
   }
   headers.set("accept", "text/html,application/xhtml+xml");
-  return new Request(url, { method: "GET", headers });
+  const inner = new Request(url, { method: "GET", headers, signal: request.signal });
+  const source = request as Request & { ip?: unknown; context?: unknown };
+  for (const name of ["ip", "context"] as const) {
+    if (name in source && source[name] !== undefined) {
+      Object.defineProperty(inner, name, { value: source[name], enumerable: true, configurable: true });
+    }
+  }
+  return inner;
 }
 
 export { bypassesPageCacheForForm, currentFormPost, formStateOf } from "./forms.js";

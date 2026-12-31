@@ -34,11 +34,11 @@ export function formStateOf(formId: string, instance: string | number = 0): Form
   const copy = normalizeInstance(instance);
   const post = posts.getStore();
   if (post !== undefined && post.formId === formId && post.instance === copy) {
-    return { sent: false, answers: post.answers, problems: post.problems, notice: post.notice };
+    return { instance: copy, sent: false, answers: post.answers, problems: post.problems, notice: post.notice };
   }
   const request = getRequest();
   if (showsSentMessage(request.headers.get("cookie"), new URL(request.url).searchParams, formId, copy)) {
-    return { sent: true, answers: {}, problems: {}, notice: false };
+    return { instance: copy, sent: true, answers: {}, problems: {}, notice: false };
   }
   return null;
 }
