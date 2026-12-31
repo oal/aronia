@@ -16,7 +16,7 @@ public static class FormsRazorBuilderExtensions
     /// <summary>
     /// Adds the Razor views for a form and its inputs, the address a form posts to (<c>/__aronia/form</c>), and the
     /// script that sends without loading the page again. A host that serves the site alone sends each submission to
-    /// the CMS with <see cref="RazorFormsOptions.Url"/> and <see cref="RazorFormsOptions.Token"/>
+    /// the CMS with the address and token in <see cref="RazorFormsOptions.Forward"/>
     /// (<c>Aronia:Forms:Forward</c>); a host with the CMS sends in process. Also adds the forms package if it wasn't
     /// added yet.
     /// </summary>

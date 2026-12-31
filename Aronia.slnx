@@ -49,6 +49,7 @@
     <Project Path="tests/Aronia.PackageModel/Aronia.PackageModel.csproj" />
     <Project Path="tests/Aronia.TestPackageModel/Aronia.TestPackageModel.csproj" />
     <Project Path="tests/Aronia.FormsModel/Aronia.FormsModel.csproj" />
+    <Project Path="tests/Aronia.FormsPackageModel/Aronia.FormsPackageModel.csproj" />
     <Project Path="tests/Aronia.TestPackage.Dependent/Aronia.TestPackage.Dependent.csproj" />
     <Project Path="tests/Aronia.PackageModel.Host/Aronia.PackageModel.Host.csproj" />
   </Folder>
