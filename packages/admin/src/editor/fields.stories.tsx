@@ -33,7 +33,7 @@ export const Text = story({ label: "Headline", field: { kind: "text", required: 
 
 export const MultiLineText = story({ label: "Summary", field: { kind: "text", multiLine: true, nullable: true }, value: "Bring your questions about spring planting: our gardener answers them over coffee.", problem: "Summary is longer than 300 characters." });
 
-export const Color = story({ label: "Accent colour", field: { kind: "text", format: "color", nullable: true }, value: "#2f6f5e", problem: "Accent colour isn't a colour (#rrggbb)." });
+export const Color = story({ label: "Accent color", field: { kind: "text", format: "color", nullable: true }, value: "#2f6f5e", problem: "Accent color isn't a color (#rrggbb)." });
 
 export const Slug = story({ label: "Slug", field: { kind: "slug", required: true }, value: "garden-talk-in-april", problem: "Another page under Home has the slug garden-talk-in-april." });
 

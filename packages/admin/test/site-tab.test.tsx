@@ -104,8 +104,8 @@ describe("the panel's page tree", () => {
   });
 
   it("finds the page on the stage wherever it is: the pages above it open, the page marked, no whole level read", async () => {
-    const { h } = show(bigSiteHost(), `/entries/${big("Harbour branch")}`, onStage("Harbour branch"));
-    const open = await findRow("Harbour branch");
+    const { h } = show(bigSiteHost(), `/entries/${big("Harbor branch")}`, onStage("Harbor branch"));
+    const open = await findRow("Harbor branch");
     await waitFor(() => expect(open.getAttribute("aria-current")).toBe("page"));
     expect(row("Visit us").getAttribute("aria-expanded")).toBe("true");
     expect(row("Branches").getAttribute("aria-expanded")).toBe("true");
@@ -119,8 +119,8 @@ describe("the panel's page tree", () => {
   });
 
   it("follows a page opened some other way, and leaves what the person folded folded", async () => {
-    const { stage } = show(bigSiteHost(), `/entries/${big("Harbour branch")}`, { ...onStage("Harbour branch"), other: big("Photographs") });
-    await findRow("Harbour branch");
+    const { stage } = show(bigSiteHost(), `/entries/${big("Harbor branch")}`, { ...onStage("Harbor branch"), other: big("Photographs") });
+    await findRow("Harbor branch");
     fireEvent.click(within(row("Branches")).getByRole("button", { name: /^Expand child pages/ }));
     await waitFor(() => expect(row("Branches").getAttribute("aria-expanded")).toBe("false"));
     // Another tab of the panel and back: still folded.

@@ -96,7 +96,7 @@ export const authorRef: Json = { id: ids.ingrid, type: "author", sys: { title: "
 const bryggenLink: Json = { type: "link", attrs: { kind: "external", href: "https://example.org/bryggen", title: "Bryggen", newTab: true } };
 const walk = para(txt("Bergen is a city you walk. Start at "), txt("Bryggen", [bryggenLink]), txt(" early, before the cruise ships, and follow the wharf round to the fish market."));
 const floyen = para(
-  txt("Take the funicular up Fløyen, then walk down through the woods. On a clear day you see the whole harbour; on a wet one, the café at the top is "),
+  txt("Take the funicular up Fløyen, then walk down through the woods. On a clear day you see the whole harbor; on a wet one, the café at the top is "),
   txt("warm", [{ type: "italic" }]),
   txt("."),
 );

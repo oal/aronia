@@ -34,7 +34,7 @@ describe("the redirects view", () => {
     expect(within(talks).getByText("302")).toBeTruthy();
     expect(within(talks).getByText("Changed")).toBeTruthy();
     expect(within(talks).getByRole("link", { name: "/talks/*" }).getAttribute("href")).toBe(`/admin/entries/${redirectIds.talks}`);
-    const catalogue = await rowOf("/catalogue");
+    const catalogue = await rowOf("/catalog");
     expect(within(catalogue).getByText("External URL")).toBeTruthy();
     // A moved page's is read-only: nothing to open, publish or delete.
     const moved = await rowOf("/visit/opening-hours");
@@ -54,11 +54,11 @@ describe("the redirects view", () => {
     await waitFor(() => expect(asked(host.calls, "/redirects").at(-1)).toMatchObject({ site: "main", status: "draft", editedBy: "me" }));
     cleanup();
     const next = open();
-    await rowOf("/catalogue");
+    await rowOf("/catalog");
     fireEvent.change(screen.getByTestId("redirect-search"), { target: { value: "garden" } });
     await waitFor(() => expect(next.router.state.location.search).toMatchObject({ q: "garden" }));
     await waitFor(() => expect(asked(next.host.calls, "/redirects").at(-1)).toMatchObject({ q: "garden" }));
-    await waitFor(() => expect(screen.queryByText("/catalogue")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("/catalog")).toBeNull());
     // Words are searched for, never looked up.
     expect(asked(next.host.calls, "/redirects/check")).toEqual([]);
     expect(router).toBeTruthy();
@@ -149,7 +149,7 @@ describe("looking an address up", () => {
 
   it.each([
     ["/contact", "Matches a live page", "page"],
-    ["/catalogue", "Redirects to an external site", "elsewhere"],
+    ["/catalog", "Redirects to an external site", "elsewhere"],
     ["/fair", "Redirect loop", "loop"],
     ["/board", "Previously published page (now unpublished)", "gone"],
     ["/hours", "No page at this address", "nothing"],
@@ -377,13 +377,13 @@ describe("a new redirect", () => {
 
   it("deletes one after what deleting would do", async () => {
     const { host } = open();
-    const row = await rowOf("/catalogue");
-    fireEvent.click(within(row).getByRole("button", { name: "Delete redirect from /catalogue" }));
+    const row = await rowOf("/catalog");
+    fireEvent.click(within(row).getByRole("button", { name: "Delete redirect from /catalog" }));
     const dialog = await screen.findByRole("alertdialog").catch(() => screen.findByRole("dialog"));
     const confirm = within(dialog).getByRole<HTMLButtonElement>("button", { name: /^Delete/ });
     await waitFor(() => expect(confirm.disabled).toBe(false));
     fireEvent.click(confirm);
     await waitFor(() => expect(host.calls.some((c) => c.path === `${BASE}/entries/${redirectIds.catalogue}/delete` && c.confirmToken === "ct_delete")).toBe(true));
-    await waitFor(() => expect(screen.queryByText("/catalogue")).toBeNull());
+    await waitFor(() => expect(screen.queryByText("/catalog")).toBeNull());
   });
 });

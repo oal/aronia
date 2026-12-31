@@ -104,6 +104,10 @@ public sealed class WithheldResultTests
             {
                 (input["from"], input["to"]) = ("published", "draft");
             }
+            else if (operation.Name == "entries.getMany")
+            {
+                input["entries"] = new JsonArray(author.ToString());
+            }
             foreach (var absent in input.Where(p => p.Value is null).Select(p => p.Key).ToList())
             {
                 input.Remove(absent);
@@ -140,7 +144,7 @@ public sealed class WithheldResultTests
         // These show it to a person, so the check above says something about them.
         string[] expected =
         [
-            "entries.get", "entries.update", "entries.replacePart", "entries.diff", "entries.getVersion",
+            "entries.get", "entries.getMany", "entries.update", "entries.replacePart", "entries.diff", "entries.getVersion",
             "changesets.get", "changesets.diff", "changesets.validate", "changesets.publish",
         ];
         Assert.True(expected.All(shown.Contains), $"Shown by: {string.Join(", ", shown)}");
@@ -302,7 +306,7 @@ public sealed class WithheldResultTests
     /// <summary>The result types with field values, or with words about them, that <c>EntryLoader.Withhold</c> has a case for.</summary>
     private static readonly HashSet<string> Withheld = new(StringComparer.Ordinal)
     {
-        "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
+        "EntryView", "EntryReads", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
         "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "ChangesetUpdateScheduledResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
         "EntryList", "EntrySearchResult", "RedirectList", "AddressCheck", "ReferenceList",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
@@ -362,6 +366,9 @@ public sealed class WithheldResultTests
         ["errors"] = new JsonArray(new JsonObject { ["pointer"] = "/fields/email", ["code"] = "notUnique", ["message"] = Refusal }),
     };
 
+    /// <summary>How deep <see cref="Make"/> fills a value in: past a lease's actor in a list of entries with their locales.</summary>
+    private const int Deepest = 10;
+
     /// <summary>A value of a type with every property set: the author's email and text that names it where values and messages go.</summary>
     private static object? Make(Type type, Type owner, string name, int depth)
     {
@@ -415,7 +422,7 @@ public sealed class WithheldResultTests
             {
                 return Activator.CreateInstance(type.IsInterface ? typeof(Dictionary<,>).MakeGenericType(items) : type);
             }
-            var one = depth < 8 ? Make(items[0], owner, name, depth + 1) : null;
+            var one = depth < Deepest ? Make(items[0], owner, name, depth + 1) : null;
             var list = Array.CreateInstance(items[0], one is null ? 0 : 1);
             if (one is not null)
             {
@@ -423,7 +430,7 @@ public sealed class WithheldResultTests
             }
             return list;
         }
-        if (depth >= 8)
+        if (depth >= Deepest)
         {
             return null;
         }

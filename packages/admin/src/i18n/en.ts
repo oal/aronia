@@ -1,4 +1,4 @@
-// The admin's own text in English: this catalog defines every key. Placeholders are {name}; a message that depends on a
+// The admin's own text in American English: this catalog defines every key. Placeholders are {name}; a message that depends on a
 // number gives its plural forms ({ one, other }) and takes {count}. Keep it plain and short; say what to do.
 import type { Message } from "./types.js";
 

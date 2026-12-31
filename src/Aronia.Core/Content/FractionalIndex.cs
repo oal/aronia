@@ -36,8 +36,8 @@ public static class FractionalIndex
         if (b is not null && (b.Length == 0 || string.CompareOrdinal(a, b) >= 0))
         {
             throw Problems.Fail.Conflict(Problems.ConflictReason.NoRoomBetween,
-                $"No sort key fits between the neighbours' keys '{before}' and '{after}': they are equal, or adjacent (as 'b' and 'b0').",
-                "Move one of the neighbours (it gets a new key), then try again.");
+                $"No sort key fits between the neighbors' keys '{before}' and '{after}': they are equal, or adjacent (as 'b' and 'b0').",
+                "Move one of the neighbors (it gets a new key), then try again.");
         }
         if (b is null && a.Length > 0)
         {

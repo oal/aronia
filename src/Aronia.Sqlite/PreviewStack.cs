@@ -6,11 +6,11 @@ using Aronia.Storage;
 namespace Aronia.Sqlite;
 
 /// <summary>
-/// A preview stack as SQL reads it. Its layers and its overlay are put in the connection's temporary tables for the time of
-/// one read, and temporary views over them answer as the published tables do, so statements stay the same text whatever the
-/// stack: <c>stack_documents</c> and <c>stack_routes</c> are the published rows no layer touches (<c>priority</c> 0) and the
-/// stack's own (<c>stack_own_documents</c>, <c>stack_own_routes</c>: the highest layer's per site, entry and locale, or the
-/// overlay's), whose number follows the stack, not the site.
+/// A preview stack as SQL reads it. Its layers and its overlay are put in the connection's temporary tables for a read, and
+/// stay for the request's next ones where they may (<see cref="Keeps"/>). Temporary views over them answer as the published
+/// tables do, so statements stay the same text whatever the stack: <c>stack_documents</c> and <c>stack_routes</c> are the
+/// published rows no layer touches (<c>priority</c> 0) and the stack's own (<c>stack_own_documents</c>, <c>stack_own_routes</c>:
+/// the highest layer's per site, entry and locale, or the overlay's), whose number follows the stack, not the site.
 /// </summary>
 internal static class PreviewStack
 {
@@ -95,10 +95,32 @@ internal static class PreviewStack
         _ => throw new NotSupportedException($"The read source {source.GetType().Name} isn't supported."),
     };
 
-    /// <summary>Puts a stack in the connection's temporary tables, for the reads until <see cref="Close"/>.</summary>
+    /// <summary>The most text of a merged overlay that a connection keeps between reads, in characters.</summary>
+    private const int MaxKeptOverlay = 256 * 1024;
+
+    /// <summary>
+    /// Whether a connection may keep the stack in its temporary tables after a read: a request reads the same one many times, most often on
+    /// one connection. A stored overlay is taken out again, as its rows may change, and so is a large one, as every connection could hold one.
+    /// </summary>
+    public static bool Keeps(StackSource stack) =>
+        stack.Overlay is not { } overlay || (overlay.Stored is null && overlay.Documents.Sum(d => (long)(d.DocumentJson?.Length ?? 0)) <= MaxKeptOverlay);
+
+    /// <summary>
+    /// Puts a stack in the connection's temporary tables, for the reads until <see cref="Close"/> or until another is opened. The one that is there
+    /// already stays: the same object, since equal stacks may have different overlays. The transaction that opens a stack to keep it must commit, or the
+    /// connection be closed, as undoing it would undo the tables too.
+    /// </summary>
     public static void Open(SqliteDb db, StackSource stack)
     {
-        if (!db.HasStackTables)
+        if (db.Stack is { } kept && kept.TryGetTarget(out var there) && ReferenceEquals(there, stack))
+        {
+            return;
+        }
+        if (db.HasStackTables)
+        {
+            Close(db);
+        }
+        else
         {
             foreach (var statement in Schema)
             {
@@ -131,10 +153,12 @@ internal static class PreviewStack
             db.Execute("INSERT INTO temp.stack_overlay_routes VALUES ($1, $2, $3, $4, $5, $6, $7)", Sql.Text(r.SiteId), Sql.Text(r.Locale), Sql.Text(r.Path),
                 Sql.Uuid(r.EntryId), Sql.Text(r.AnchorKey), Sql.Uuid(r.AnchorEntryId), Sql.Text(r.AnchorPath));
         }
+        db.Stack = new WeakReference<StackSource>(stack);
     }
 
     public static void Close(SqliteDb db)
     {
+        db.Stack = null;
         db.Execute("DELETE FROM temp.stack_layers");
         db.Execute("DELETE FROM temp.stack_overlay_documents");
         db.Execute("DELETE FROM temp.stack_overlay_routes");

@@ -538,6 +538,36 @@ public sealed class FieldSchema
         return null;
     }
 
+    /// <summary>Whether <paramref name="test"/> holds for the field or a field of the plain objects its values are made of, at any depth.</summary>
+    internal bool HoldsAny(Func<FieldSchema, bool> test)
+    {
+        if (test(this))
+        {
+            return true;
+        }
+        if (Object is null)
+        {
+            return false;
+        }
+        var met = new HashSet<ObjectSchema> { Object };
+        var open = new Stack<ObjectSchema>(met);
+        while (open.TryPop(out var next))
+        {
+            foreach (var field in next.Fields)
+            {
+                if (test(field))
+                {
+                    return true;
+                }
+                if (field.Object is { } inner && met.Add(inner))
+                {
+                    open.Push(inner);
+                }
+            }
+        }
+        return false;
+    }
+
     /// <summary>The type or object that declares the field, for messages.</summary>
     public string Owner { get; }
 
@@ -654,6 +684,17 @@ internal static class FieldSets
     /// </summary>
     public static FieldSchema? EarlierField(this IFieldSet set, FieldSchema field, IFieldSet previous) =>
         previous.FindField(field.Key) ?? field.RenamedFrom.Where(k => set.FindField(k) is null).Select(previous.FindField).FirstOrDefault(f => f is not null);
+
+    /// <summary>Stored values in the set's shape, in schema order, of the fields <paramref name="keys"/> names alone: the others aren't copied.</summary>
+    internal static JsonObject UpgradeOnly(this IFieldSet set, JsonObject? stored, IReadOnlyCollection<string> keys)
+    {
+        var result = new JsonObject();
+        foreach (var field in set.Fields.Where(f => keys.Contains(f.Key)))
+        {
+            result[field.Key] = field.TryRead(stored, out var value) ? field.UpgradeValue(value?.DeepClone()) : field.CreateDefault();
+        }
+        return result;
+    }
 
     /// <summary>The keys of the fields of another set that this one has no field for, nor one renamed from it.</summary>
     public static IEnumerable<string> Lacks(this IFieldSet set, IFieldSet other) =>
@@ -795,19 +836,20 @@ public sealed class PartSchema : IFieldSet
     {
         foreach (var (key, value) in stored ?? [])
         {
-            if (result.ContainsKey(key) || Type.IsEarlierKey(key) || Type.IsPrunedKey(key))
-            {
-                // A renamed field's value is written under its current key; the earlier key goes, and so do pruned fields' values.
-                continue;
-            }
-            // Unknown keys are carried; so is a localized field's value in the invariant part, written before the field
-            // was localized: variants that haven't set their own read it.
-            if (Type.FindField(key) is not { } field || (IsInvariant && field.Localized))
+            if (!result.ContainsKey(key) && Carries(key))
             {
                 result[key] = value?.DeepClone();
             }
         }
     }
+
+    /// <summary>
+    /// Whether a write keeps what is stored under <paramref name="key"/> beside the part's fields. Unknown keys are carried; so is a localized
+    /// field's value in the invariant part, written before the field was localized: variants that haven't set their own read it. A renamed
+    /// field's value is written under its current key; the earlier key goes, and so do pruned fields' values.
+    /// </summary>
+    internal bool Carries(string key) =>
+        !Type.IsEarlierKey(key) && !Type.IsPrunedKey(key) && (Type.FindField(key) is not { } field || (IsInvariant && field.Localized));
 
     /// <summary>Whether stored values hold keys the type doesn't know.</summary>
     public bool HasUnknown(JsonObject stored) => stored.Any(p => Type.IsUnknownKey(p.Key));
@@ -826,7 +868,7 @@ public sealed class PartSchema : IFieldSet
         foreach (var field in Fields)
         {
             var value = field.TryRead(stored, out var storedValue) ? field.UpgradeValue(storedValue) : field.CreateDefault();
-            if (!JsonNode.DeepEquals(draft[field.Key], value))
+            if (!Content.Drafts.SameValue(draft[field.Key], value))
             {
                 changed.Add(field.Key);
             }
@@ -1106,23 +1148,20 @@ public sealed class ContentTypeSchema : IFieldSet
     /// value that more than one field reads, or that a computed value is kept from (<see cref="Computed"/>), is copied and
     /// stays.
     /// </summary>
-    internal JsonObject UpgradeTaking(JsonObject stored)
+    /// <param name="stored">The parsed values.</param>
+    /// <param name="asked">The fields the reader goes by; the others are left out and their values stay. Null for every field.</param>
+    internal JsonObject UpgradeTaking(JsonObject stored, Func<FieldSchema, bool>? asked = null)
     {
         var keys = new string?[Fields.Count];
-        var reads = new Dictionary<string, int>(StringComparer.Ordinal);
+        // Only a field read from another key than its own can share a value with another field.
+        var moved = false;
         for (var i = 0; i < Fields.Count; i++)
         {
-            if (Fields[i].StoredKey(stored) is { } key)
+            var field = Fields[i];
+            if ((asked is null || asked(field)) && field.StoredKey(stored) is { } key)
             {
                 keys[i] = key;
-                reads[key] = reads.GetValueOrDefault(key) + 1;
-            }
-        }
-        foreach (var computed in Computed)
-        {
-            if (reads.ContainsKey(computed.Key))
-            {
-                reads[computed.Key]++;
+                moved |= key != field.Key;
             }
         }
         var result = new JsonObject();
@@ -1131,21 +1170,38 @@ public sealed class ContentTypeSchema : IFieldSet
             var field = Fields[i];
             if (keys[i] is not { } key)
             {
-                result[field.Key] = field.CreateDefault();
+                if (asked is null || asked(field))
+                {
+                    result[field.Key] = field.CreateDefault();
+                }
                 continue;
             }
             var value = stored[key];
-            if (reads[key] == 1)
+            if ((moved && IsShared(keys, key)) || IsComputed(key))
+            {
+                result[field.Key] = field.UpgradeValue(value?.DeepClone());
+            }
+            else
             {
                 stored.Remove(key);
                 result[field.Key] = field.UpgradeValue(value);
             }
-            else
-            {
-                result[field.Key] = field.UpgradeValue(value?.DeepClone());
-            }
         }
         return result;
+    }
+
+    private static bool IsShared(string?[] keys, string key) => Array.IndexOf(keys, key) != Array.LastIndexOf(keys, key);
+
+    private bool IsComputed(string key)
+    {
+        for (var i = 0; i < Computed.Count; i++)
+        {
+            if (Computed[i].Key == key)
+            {
+                return true;
+            }
+        }
+        return false;
     }
 }
 
@@ -1242,6 +1298,7 @@ public sealed class ContentSchema
                 _readingChains[(site.Id, locale)] = ReadingChainOf(site, locale);
             }
         }
+        HasFieldRenames = Types.Any(t => t.Fields.Any(f => f.RenamedFrom.Count > 0)) || Objects.Any(o => o.Fields.Any(f => f.RenamedFrom.Count > 0));
         _nestedRenames = Objects.Any(o => o.Fields.Any(f => f.RenamedFrom.Count > 0)) || Types.Any(t => t.IsComponent && t.Fields.Any(f => f.RenamedFrom.Count > 0));
         foreach (var type in Types)
         {
@@ -1355,6 +1412,9 @@ public sealed class ContentSchema
 
     /// <summary>Whether any enum member was renamed, so stored values are read through the renames.</summary>
     public bool HasEnumRenames { get; private set; }
+
+    /// <summary>Whether a field of any type or object has a <c>[RenamedFrom]</c>, so documents carry aliases.</summary>
+    internal bool HasFieldRenames { get; }
 
     /// <summary>
     /// Whether nested values need upgrading when read: renamed enum members, renamed fields of objects and components,

@@ -73,8 +73,94 @@ internal static class DraftProjection
     /// Projects an entry's draft documents and routes in the layer it was loaded in, then the pages that have to be projected
     /// again after it (<see cref="ReprojectAsync"/>), and those after them.
     /// </summary>
-    public static ValueTask ProjectLayerAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges, CancellationToken ct) =>
-        WithReprojectedAsync(ctx, () => ProjectOneAsync(ctx, loaded, entryChanges, ct), ct);
+    public static ValueTask ProjectLayerAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges, CancellationToken ct)
+    {
+        if (ctx.DeferredProjections is { } deferred && loaded.Layer == deferred.Changeset)
+        {
+            deferred.Entries.Add(loaded.Entry.Id);
+            return ValueTask.CompletedTask;
+        }
+        return WithReprojectedAsync(ctx, () => ProjectOneAsync(ctx, loaded, entryChanges, ct), ct);
+    }
+
+    /// <summary>
+    /// Projects what waited (<see cref="OperationContext.DeferredProjections"/>) as its changeset has it now, each entry once, after what its
+    /// path comes from: a page's parent, then what gives other pages a prefix, a mount's settings, and the rest. An entry whose
+    /// turn is still to come isn't projected again for one before it.
+    /// </summary>
+    public static async ValueTask ProjectDeferredAsync(OperationContext ctx, DeferredProjections deferred, CancellationToken ct)
+    {
+        if (deferred.Entries.Count == 0)
+        {
+            return;
+        }
+        var inputs = await ctx.Content.GetEntryInputsAsync(deferred.Entries, ct).ConfigureAwait(false);
+        var waiting = inputs.Values.ToDictionary(i => i.Entry.Id, i => EntryLoader.Load(ctx, i, deferred.Changeset));
+        var order = InPathOrder(ctx.Schema, waiting);
+        // What was projected before the steps ran, or by them, says nothing about this pass.
+        ctx.ReprojectedChildren.Clear();
+        await WithReprojectedAsync(ctx, async () =>
+        {
+            var asked = ctx.Reprojecting!;
+            var again = new HashSet<Guid>();
+            var elsewhere = new List<(Guid Layer, IReadOnlyCollection<Guid> Entries)>();
+            foreach (var loaded in order)
+            {
+                ct.ThrowIfCancellationRequested();
+                await ProjectOneAsync(ctx, loaded, inputs[loaded.Entry.Id].Changes, ct).ConfigureAwait(false);
+                waiting.Remove(loaded.Entry.Id);
+                while (asked.TryDequeue(out var next))
+                {
+                    if (next.Layer != deferred.Changeset)
+                    {
+                        elsewhere.Add(next);
+                        continue;
+                    }
+                    foreach (var id in next.Entries)
+                    {
+                        if (waiting.ContainsKey(id))
+                        {
+                            // Its own turn does it, and a page above it may still have to ask for it after that.
+                            ctx.ReprojectedChildren.Remove((next.Layer, id));
+                        }
+                        else
+                        {
+                            again.Add(id);
+                        }
+                    }
+                }
+            }
+            elsewhere.ForEach(asked.Enqueue);
+            if (again.Count > 0)
+            {
+                asked.Enqueue((deferred.Changeset, again));
+            }
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Entries of one layer in the order their paths are worked out in: tree pages, each after its parent, and what others' paths come from first.</summary>
+    private static List<LoadedEntry> InPathOrder(ContentSchema schema, IReadOnlyDictionary<Guid, LoadedEntry> entries)
+    {
+        var mounts = MountSettings(schema);
+        var ordered = new List<LoadedEntry>(entries.Count);
+        var placed = new HashSet<Guid>();
+        var above = new Stack<LoadedEntry>();
+        foreach (var page in entries.Values.Where(e => e.Type.IsTreePage))
+        {
+            // Up to the first that is in the order already (or has been met on the way: a cycle, which publishing refuses).
+            for (var next = page; next is not null && placed.Add(next.Entry.Id); next = next.CurrentParent is { } parent ? entries.GetValueOrDefault(parent) : null)
+            {
+                above.Push(next);
+            }
+            while (above.TryPop(out var top))
+            {
+                ordered.Add(top);
+            }
+        }
+        ordered.AddRange(entries.Values.Where(e => !e.Type.IsTreePage)
+            .OrderBy(e => IsReferencePrefixSource(schema, e.Type) ? 0 : mounts.Contains(e.Type.Key) ? 1 : 2));
+        return ordered;
+    }
 
     /// <summary>
     /// Does some work and then projects again what it asked for with <see cref="ReprojectAsync"/>, in the order asked: a page
@@ -131,9 +217,10 @@ internal static class DraftProjection
         var prefixes = IsReferencePrefixSource(ctx.Schema, type);
         var derives = type.IsTreePage || type.Route?.Reference is not null || type.Route?.Mount is not null || prefixes || mountSettings;
         var empty = !loaded.AllParts.Any(p => p.Draft is not null) && changes.Count == 0;
+        IReadOnlyList<DraftRouteRow>? rows = null;
         if (derives && ctx.DraftProjection.NeedsDraftRoutesLock(ctx, layerId))
         {
-            var exclusive = await NeedsExclusiveLayerAsync(ctx, loaded, layerId, changes, mountSettings, prefixes, ct).ConfigureAwait(false);
+            (var exclusive, rows) = await NeedsExclusiveLayerAsync(ctx, loaded, layerId, changes, mountSettings, prefixes, ct).ConfigureAwait(false);
             await ctx.DraftProjection.TakeDraftRoutesLockAsync(ctx, layerId, exclusive, ct).ConfigureAwait(false);
         }
         if (empty)
@@ -155,11 +242,14 @@ internal static class DraftProjection
         var published = type.IsTreePage ? (await GetPublishedRoutesAsync(ctx, entry.Id, ct).ConfigureAwait(false)).Where(r => r.Kind == RouteRow.Canonical).ToList() : [];
         var (documents, routes) = await BuildAsync(ctx, loaded, layerId, changes, null, ct).ConfigureAwait(false);
         await ReplaceDraftDocumentsAsync(ctx, layerId, loaded, documents, routes, source, ct).ConfigureAwait(false);
-        if (site is not null && type.IsTreePage)
+        // A page that is where it was in the layer moves nothing that follows it there: the pages below it and a mount at one of them.
+        var stays = type.IsTreePage && !mountSettings && rows is not null && StaysWhereItWas(entry.Id, routes, published, rows);
+        if (site is not null && type.IsTreePage && !stays)
         {
             await DeriveSubtreeAsync(ctx, layerId, entry.Id, site, routes, published, ct).ConfigureAwait(false);
         }
-        if (site is not null && (type.IsTreePage || type.IsSingleton))
+        // A singleton moves a mount with its settings, or as the page the mount is at.
+        if (site is not null && !stays && (type.IsTreePage || mountSettings || (type.IsSingleton && type.IsPage)))
         {
             await SyncLayerMountsAsync(ctx, layerId, site, ct).ConfigureAwait(false);
         }
@@ -265,17 +355,38 @@ internal static class DraftProjection
         return (own.Count == 0 && rows.Any(r => r.Kind == RouteRow.Mount && r.SiteId == site.Id)) || firstPath;
     }
 
-    private static async ValueTask<bool> NeedsExclusiveLayerAsync(OperationContext ctx, LoadedEntry loaded, Guid layerId, IReadOnlyList<ChangeRow> changes,
-        bool mountSettings, bool prefixes, CancellationToken ct)
+    /// <summary>Whether the projection needs the layer's lock exclusively, with the page's rows there when they show that it doesn't.</summary>
+    private static async ValueTask<(bool Exclusive, IReadOnlyList<DraftRouteRow>? Rows)> NeedsExclusiveLayerAsync(OperationContext ctx, LoadedEntry loaded, Guid layerId,
+        IReadOnlyList<ChangeRow> changes, bool mountSettings, bool prefixes, CancellationToken ct)
     {
         var (exclusive, rowsFor) = NeedsExclusiveBeforeRows(ctx, loaded, changes, mountSettings, prefixes);
         if (exclusive || rowsFor is null)
         {
-            return exclusive;
+            return (exclusive, null);
         }
         // Read direct: the cache may hold what another transaction changed while this waited for a lock.
         var rows = await ctx.Content.GetDraftRouteLockRowsAsync([layerId], [loaded.Entry.Id], [rowsFor.Id], ct).ConfigureAwait(false);
-        return NeedsExclusiveWithRows(loaded, rowsFor, rows);
+        return NeedsExclusiveWithRows(loaded, rowsFor, rows) ? (true, null) : (false, rows);
+    }
+
+    /// <summary>
+    /// Whether a page's routes in a layer are what they were before it was projected: its own there (<paramref name="rows"/>, which have none
+    /// derived for it or from it), or the published ones where it had none. It must also be where it is published, or pages below it may
+    /// be missing the routes derived from it. The rows were read before the lock, so a page above it can have moved it since: it is then projected
+    /// again by that page's projection, with those below it, and compared here with a path it no longer has.
+    /// </summary>
+    private static bool StaysWhereItWas(Guid entryId, IReadOnlyList<DraftRouteRow> routes, IReadOnlyCollection<RouteRow> published, IReadOnlyList<DraftRouteRow> rows)
+    {
+        if (Moved(routes, published).Any())
+        {
+            return false;
+        }
+        var were = published.ToDictionary(r => (r.SiteId, r.Locale), r => r.Path);
+        foreach (var row in rows.Where(r => r.EntryId == entryId && IsOwn(r)))
+        {
+            were[(row.SiteId, row.Locale)] = row.Path;
+        }
+        return were.Count == routes.Count && routes.All(r => were.TryGetValue((r.SiteId, r.Locale), out var was) && was == r.Path);
     }
 
     /// <summary>A page's own routes in a layer that differ from its published ones, each with the published one.</summary>
@@ -625,6 +736,13 @@ internal static class DraftProjection
         var previous = ctx.DraftProjection;
         var previousDecided = ctx.DraftRouteLocksDecided;
         var deferring = false;
+        var keepLayers = ids.ToDictionary(id => id, id => (IReadOnlyCollection<Guid>)[.. keep[id].Select(layer => layer ?? ChangesetRules.SharedLayer)]);
+        if (ids.Count > 1)
+        {
+            // What goes, goes first and together: the batch then reads what is left, and no projection reads a route of a page that isn't
+            // drafted in its layer any more, whatever order they come in.
+            await ctx.Content.DeleteDraftDocumentsAsync(keepLayers, ct).ConfigureAwait(false);
+        }
         try
         {
             deferring = await ctx.DraftProjection.OpenBatchAsync(ctx, ids, inputs, ParentIds(inputs).ToList(), layers, decided, ct).ConfigureAwait(false);
@@ -634,9 +752,11 @@ internal static class DraftProjection
                 {
                     await ProjectLayerAsync(ctx, EntryLoader.Load(ctx, inputs[entryId], layer), inputs[entryId].Changes, ct).ConfigureAwait(false);
                 }
-                List<Guid> keepLayers = [.. keep[entryId].Select(layer => layer ?? ChangesetRules.SharedLayer)];
-                await DeleteDraftDocumentsAsync(ctx, entryId, keepLayers, ct).ConfigureAwait(false);
-                mounts?.Keep(entryId, keepLayers);
+                if (ids.Count == 1)
+                {
+                    await DeleteDraftDocumentsAsync(ctx, entryId, keepLayers[entryId], ct).ConfigureAwait(false);
+                }
+                mounts?.Keep(entryId, keepLayers[entryId]);
             }
             // What follows reads what the projections wrote, not what the batch read before them.
             ctx.DraftProjection = previous;
@@ -1214,4 +1334,10 @@ internal static class DraftProjection
         }
         return derived;
     }
+}
+
+/// <summary>The entries a plan's steps have written in its changeset, whose draft documents and routes wait for the last step.</summary>
+internal sealed record DeferredProjections(Guid Changeset)
+{
+    public HashSet<Guid> Entries { get; } = [];
 }

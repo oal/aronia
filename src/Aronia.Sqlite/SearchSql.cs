@@ -19,6 +19,18 @@ internal static class SearchSql
     private static string Config(SqliteDb db, string locale) =>
         db.List("SELECT fts_config FROM locales WHERE code = $1", r => r.GetString(0), Sql.Text(locale)).FirstOrDefault() ?? SearchText.Simple;
 
+    /// <summary>The same for several locales, in one statement.</summary>
+    private static Dictionary<string, string> Configs(SqliteDb db, IReadOnlyCollection<string> locales)
+    {
+        var configs = locales.Distinct(StringComparer.Ordinal).ToDictionary(l => l, _ => SearchText.Simple, StringComparer.Ordinal);
+        foreach (var (code, config) in db.List("SELECT code, fts_config FROM locales WHERE code IN (SELECT value FROM json_each($1))", r => (r.GetString(0), r.GetString(1)),
+            Sql.TextArray(configs.Keys)))
+        {
+            configs[code] = config;
+        }
+        return configs;
+    }
+
     private sealed record Hit(Guid Entry, string? Site, string Locale, bool Drafted, float Rank)
     {
         /// <summary>Whether the document's title alone matches (entries.search).</summary>
@@ -57,7 +69,7 @@ internal static class SearchSql
             hits.AddRange(Drafted(db, query, terms, config));
         }
         // The newest 1,000 are ranked; a counted search reads one more to tell exactly 1,000 from more.
-        hits = [.. hits.OrderByDescending(h => Sql.Id(h.Entry), StringComparer.Ordinal)];
+        hits = [.. hits.OrderByDescending(h => h.Entry)];
         var moreThan = query.Count && hits.Count > MaxCandidates;
         if (hits.Count > MaxCandidates)
         {
@@ -164,18 +176,6 @@ internal static class SearchSql
         return new DocumentPage(ranked, total) { MoreThanTotal = moreThan };
     }
 
-    /// <summary>
-    /// The text kept with a published hit's search document, when it was made from the document as it is now (<c>snippet_etag</c>) by
-    /// the searchable fields the reader goes by (<paramref name="stamp"/>, <see cref="SearchSections.Stamp"/>). The search document
-    /// trails publishing; a snippet never does, so it can't show what an earlier version said to readers it had.
-    /// </summary>
-    private static SnippetSource? Kept(SqliteDb db, Hit hit, string stamp) => db.List(
-        """
-        SELECT s.snippet_text, s.snippet_outline FROM search_documents s
-        CROSS JOIN published_documents d ON coalesce(d.site_id, '') = coalesce(s.site_id, '') AND d.entry_id = s.entry_id AND d.locale = s.locale AND d.etag = s.snippet_etag
-        WHERE s.entry_id = $1 AND s.locale = $2 AND coalesce(s.site_id, '') = coalesce($3, '') AND s.snippet_fields = $4
-        """, r => SnippetSource.Stored(r.GetString(0), r.GetString(1)), Sql.Uuid(hit.Entry), Sql.Text(hit.Locale), Sql.Text(hit.Site), Sql.Text(stamp)).FirstOrDefault();
-
     /// <summary>The published documents found, with their rank: those the source reads as they are published.</summary>
     private static List<Hit> Published(SqliteDb db, SearchQuery query, SearchTerms terms)
     {
@@ -256,7 +256,8 @@ internal static class SearchSql
     /// <summary>
     /// The ids of the search documents (<c>s</c>) that match and meet a condition, the newest entry's first (ids are UUIDv7). The
     /// limit is no limit: with it SQLite keeps the order, so that a statement reading on from here stops when it has enough. Many
-    /// matches are met walking a locale's documents from the newest, since sorting them would read every one; a few are looked up.
+    /// matches are met walking a locale's documents from the newest, since sorting them would read every one; a few are looked up by
+    /// the ids that telling many from a few has read, so the index is asked once.
     /// With <paramref name="titles"/>, those whose title matches.
     /// </summary>
     private static string Newest(SqliteDb db, SearchTerms terms, Parameters p, string condition, bool drafts = false, bool titles = false, bool titleOnly = false)
@@ -269,21 +270,37 @@ internal static class SearchSql
             titles ? terms.Where("s.id", drafts ? "draft_search_title_index" : "search_title_index", text => to.Add(Sql.Text(text)), "title") : null,
             titles && (titleOnly || !terms.Excludes) ? null : terms.Where("s.id", index, text => to.Add(Sql.Text(text))),
         }.OfType<string>());
-        var counted = new Parameters();
-        var many = !drafts && db.List($"SELECT count(*) FROM (SELECT 1 FROM {table} s WHERE {Match(counted)} LIMIT {MaxCandidates + 1})", r => r.GetInt32(0), counted.ToArray())[0] > MaxCandidates;
-        var match = Match(p);
-        return $"(SELECT s.id FROM {table} s{(many ? " INDEXED BY search_documents_newest" : "")} WHERE {match} AND {condition} ORDER BY s.entry_id DESC LIMIT -1)";
+        var (match, newest) = ("", "");
+        if (!drafts)
+        {
+            var asked = new Parameters();
+            var ids = db.List($"SELECT s.id FROM {table} s WHERE {Match(asked)} LIMIT {MaxCandidates + 1}", r => r.GetInt64(0), asked.ToArray());
+            if (ids.Count <= MaxCandidates)
+            {
+                match = $"s.id IN (SELECT value FROM json_each({p.Add(Sql.Text($"[{string.Join(',', ids)}]"))}))";
+            }
+            else
+            {
+                newest = " INDEXED BY search_documents_newest";
+            }
+        }
+        if (match.Length == 0)
+        {
+            match = Match(p);
+        }
+        return $"(SELECT s.id FROM {table} s{newest} WHERE {match} AND {condition} ORDER BY s.entry_id DESC LIMIT -1)";
     }
 
     /// <summary>Best rank first, then by id; after the last hit of the page before.</summary>
     private static IEnumerable<Hit> Best(IEnumerable<Hit> hits, (string Rank, Guid Id)? after)
     {
+        // Guids compare as their text does.
         if (after is { } last)
         {
-            var (rank, id) = (float.Parse(last.Rank, CultureInfo.InvariantCulture), Sql.Id(last.Id));
-            hits = hits.Where(h => h.Rank < rank || (h.Rank == rank && string.CompareOrdinal(Sql.Id(h.Entry), id) > 0));
+            var rank = float.Parse(last.Rank, CultureInfo.InvariantCulture);
+            hits = hits.Where(h => h.Rank < rank || (h.Rank == rank && h.Entry.CompareTo(last.Id) > 0));
         }
-        return hits.OrderByDescending(h => h.Rank).ThenBy(h => Sql.Id(h.Entry), StringComparer.Ordinal);
+        return hits.OrderByDescending(h => h.Rank).ThenBy(h => h.Entry);
     }
 
     private static string RankText(float rank) => rank.ToString("R", CultureInfo.InvariantCulture);
@@ -331,9 +348,10 @@ internal static class SearchSql
         var only = (query.Types is { } types ? $" AND s.type IN (SELECT value FROM json_each({param(Sql.TextArray(types))}))" : "")
             + (query.ReadableSites is { } sites ? $" AND (s.site_id IS NULL OR s.site_id IN (SELECT value FROM json_each({param(Sql.TextArray(sites))})))" : "");
         var found = new List<string>();
+        var configs = Configs(db, words.Locales);
         foreach (var locale in words.Locales)
         {
-            var terms = new SearchTerms(Config(db, locale), words.Text);
+            var terms = new SearchTerms(configs[locale], words.Text);
             if (terms.IsEmpty)
             {
                 continue;
@@ -354,13 +372,13 @@ internal static class SearchSql
 
     public static IReadOnlyList<EntrySearchRow> Entries(SqliteDb db, EntrySearchQuery query)
     {
-        var shared = Sql.Id(StackSource.SharedLayer);
         var layer = Sql.Id(query.Layer);
+        var configs = Configs(db, query.Locales);
         var terms = new Dictionary<string, SearchTerms>(StringComparer.Ordinal);
         var hits = new List<Hit>();
         foreach (var locale in query.Locales)
         {
-            var config = Config(db, locale);
+            var config = configs[locale];
             var asked = terms[locale] = new SearchTerms(config, query.Text);
             var written = false;
             if (asked.IsEmpty)
@@ -421,39 +439,88 @@ internal static class SearchSql
         }
         // The best document of each live entry; a snippet only for the page's, from the document matched.
         var best = hits.GroupBy(h => h.Entry).Select(g => g.OrderByDescending(h => h.InTitle).ThenByDescending(h => h.Rank).ThenByDescending(h => h.Drafted).ThenBy(h => h.Locale, StringComparer.Ordinal).First());
+        var ordered = TitlesFirst(best.ToList(), query.After).ToList();
         var rows = new List<EntrySearchRow>();
         var stamp = SearchSections.Stamp(query.Fields);
-        foreach (var hit in TitlesFirst(best.ToList(), query.After))
+        // As many as the page still needs at a time: once as a rule, again when some of them aren't live. The row past the page only
+        // says there is another: it needs no snippet.
+        for (var next = 0; next < ordered.Count && rows.Count <= query.Limit;)
         {
-            if (db.List("SELECT 1 FROM entries WHERE id = $1 AND lifecycle = 'active' AND (created_in IS NULL OR created_in = $2)", r => r.GetInt32(0), Sql.Uuid(hit.Entry), Sql.Text(layer)).Count == 0)
+            var asked = ordered.GetRange(next, Math.Min(query.Limit + 1 - rows.Count, ordered.Count - next));
+            next += asked.Count;
+            var shown = query.Limit - rows.Count;
+            var live = Live(db, asked, layer, stamp, shown);
+            var documents = SearchedDocuments(db, asked, [.. live.Take(shown).Where(l => l.Kept is null).Select(l => l.Index)], layer);
+            for (var i = 0; i < live.Count; i++)
             {
-                continue;
-            }
-            // The row past the page only says there is another: it needs no snippet.
-            var source = rows.Count == query.Limit ? new SnippetSource("", []) : hit.Drafted ? null : Kept(db, hit, stamp);
-            if (source is null)
-            {
-                var (type, document) = (hit.Drafted
-                    ? db.List(
-                        """
-                        SELECT type, doc FROM draft_documents WHERE layer_id IN ($1, $2) AND entry_id = $3 AND locale = $4 AND site_id IS $5 AND NOT tombstone
-                        ORDER BY layer_id = $1 DESC LIMIT 1
-                        """, Document, Sql.Text(layer), Sql.Text(shared), Sql.Uuid(hit.Entry), Sql.Text(hit.Locale), Sql.Text(hit.Site))
-                    : db.List("SELECT type, doc FROM published_documents WHERE entry_id = $1 AND locale = $2 AND site_id IS $3", Document, Sql.Uuid(hit.Entry), Sql.Text(hit.Locale),
-                        Sql.Text(hit.Site))).FirstOrDefault();
-                if (document is null)
+                var (index, source) = live[i];
+                if (i < shown && source is null)
                 {
-                    continue;
+                    if (!documents.TryGetValue(index, out var read))
+                    {
+                        // Taken away since the statement before.
+                        continue;
+                    }
+                    source = SearchSections.SourceOf(read.Document, query.Fields, read.Type);
                 }
-                source = SearchSections.SourceOf(document, query.Fields, type);
-            }
-            rows.Add(new EntrySearchRow(hit.Entry, hit.Site, hit.Locale, hit.Drafted, hit.InTitle, RankText(hit.Rank), terms[hit.Locale].Excerpt(source.Text, 24, 10)));
-            if (rows.Count > query.Limit)
-            {
-                break;
+                var hit = asked[index];
+                rows.Add(new EntrySearchRow(hit.Entry, hit.Site, hit.Locale, hit.Drafted, hit.InTitle, RankText(hit.Rank), terms[hit.Locale].Excerpt(source?.Text ?? "", 24, 10)));
             }
         }
         return rows;
+    }
+
+    private static string?[] Key(Hit hit) => [Sql.Id(hit.Entry), hit.Locale, hit.Site, hit.Drafted ? "1" : "0"];
+
+    /// <summary>
+    /// The hits whose entries are live in the layer (and a published one's document still there), by their index and in order. The first
+    /// <paramref name="shown"/> published ones have the text kept with their search document, when it was made from the document as it is now
+    /// (<c>snippet_etag</c>) by the searchable fields the reader goes by (<paramref name="stamp"/>, <see cref="SearchSections.Stamp"/>). The
+    /// search document trails publishing; a snippet never does, so it can't show what an earlier version said to readers it had.
+    /// </summary>
+    private static List<(int Index, SnippetSource? Kept)> Live(SqliteDb db, IReadOnlyList<Hit> hits, string layer, string stamp, int shown) => db.List(
+        """
+        SELECT k.key, s.snippet_text, s.snippet_outline
+        FROM json_each($1) k
+        CROSS JOIN entries e ON e.id = k.value ->> 0
+        LEFT JOIN published_documents d ON k.value ->> 3 = '0' AND d.entry_id = e.id AND d.locale = k.value ->> 1 AND coalesce(d.site_id, '') = coalesce(k.value ->> 2, '')
+        LEFT JOIN search_documents s ON k.key < $4 AND s.entry_id = d.entry_id AND s.locale = d.locale AND coalesce(s.site_id, '') = coalesce(d.site_id, '')
+            AND s.snippet_etag = d.etag AND s.snippet_fields = $3
+        WHERE e.lifecycle = 'active' AND (e.created_in IS NULL OR e.created_in = $2) AND (k.value ->> 3 = '1' OR d.entry_id IS NOT NULL)
+        ORDER BY k.key
+        """, r => (r.GetInt32(0), r.IsDBNull(1) ? null : SnippetSource.Stored(r.GetString(1), r.GetString(2))),
+        Sql.TextRows(hits.Select(Key)), Sql.Text(layer), Sql.Text(stamp), Sql.Int(shown));
+
+    /// <summary>The documents some of the hits (<paramref name="indexes"/>) were found by, by their index: one statement for the drafted, one for the published.</summary>
+    private static Dictionary<int, (string Type, string Document)> SearchedDocuments(SqliteDb db, IReadOnlyList<Hit> hits, IReadOnlyList<int> indexes, string layer)
+    {
+        var found = new Dictionary<int, (string Type, string Document)>();
+        void Read(bool drafted, string sql, params SqliteParameter[] more)
+        {
+            var asked = indexes.Where(i => hits[i].Drafted == drafted).ToList();
+            if (asked.Count == 0)
+            {
+                return;
+            }
+            foreach (var (key, type, document) in db.List(sql, r => (r.GetInt32(0), r.GetString(1), r.GetString(2)), [Sql.TextRows(asked.Select(i => Key(hits[i]))), .. more]))
+            {
+                found[asked[key]] = (type, document);
+            }
+        }
+        // A drafted hit is the layer's own document, else the shared draft's.
+        Read(true,
+            """
+            SELECT k.key, d.type, d.doc FROM json_each($1) k
+            CROSS JOIN draft_documents d ON d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2) AND d.layer_id = (
+                SELECT x.layer_id FROM draft_documents x WHERE x.layer_id IN ($2, $3) AND x.entry_id = k.value ->> 0 AND x.locale = k.value ->> 1 AND x.site_id IS (k.value ->> 2) AND NOT x.tombstone
+                ORDER BY x.layer_id = $2 DESC LIMIT 1)
+            """, Sql.Text(layer), Sql.Text(Sql.Id(StackSource.SharedLayer)));
+        Read(false,
+            """
+            SELECT k.key, d.type, d.doc FROM json_each($1) k
+            CROSS JOIN published_documents d ON d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2)
+            """);
+        return found;
     }
 
     /// <summary>The matches whose title has what is asked for, then the rest, each best first; after the last hit of the page before.</summary>
@@ -463,8 +530,6 @@ internal static class SearchSql
         var titles = after is { InTitle: false } ? [] : Best(hits.Where(h => h.InTitle), last);
         return titles.Concat(Best(hits.Where(h => !h.InTitle), after is { InTitle: true } ? null : last));
     }
-
-    private static (string Type, string Document) Document(SqliteDataReader r) => (r.GetString(0), r.GetString(1));
 
     // --- What is searched
 

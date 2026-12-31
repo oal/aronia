@@ -48,7 +48,7 @@ const titles: Titles = new Map<string, EntryTitle | null>([
   ["0195f3b0-0000-7000-8000-0000000000a4", { title: "Ingrid Berg", type: "author" }],
   ["0195f3b0-0000-7000-8000-000000000101", { title: "Per Hansen", type: "author" }],
   [HOURS, { title: "Opening hours", type: "landingPage", url: "/opening-hours" }],
-  [BRANCH_HOURS, { title: "Opening hours", type: "landingPage", url: "/branches/harbour/opening-hours" }],
+  [BRANCH_HOURS, { title: "Opening hours", type: "landingPage", url: "/branches/harbor/opening-hours" }],
   [UNTITLED, { title: null, type: "landingPage", url: null }],
   [UNREADABLE, null],
   [UNLOADED, { title: null, type: null, url: null, failed: true }],
@@ -90,13 +90,13 @@ const examples: { [name: string]: Change[] } = {
     {
       path: "body",
       before: doc(
-        paragraph("Bring the programme to read at home."),
-        paragraph("Bring ", "the ", ["old programme", "https://events.example.org/old"], " to read."),
+        paragraph("Bring the program to read at home."),
+        paragraph("Bring ", "the ", ["old program", "https://events.example.org/old"], " to read."),
         { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "bold" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
       ),
       after: doc(
-        paragraph("Bring ", ["the programme", "https://events.example.org/programme"], " to read at home."),
-        paragraph("Bring ", "the ", "old programme", " to read."),
+        paragraph("Bring ", ["the program", "https://events.example.org/program"], " to read at home."),
+        paragraph("Bring ", "the ", "old program", " to read."),
         { type: "paragraph", content: [{ type: "text", text: "A " }, { type: "text", text: "bold", marks: [{ type: "italic" }] }, { type: "text", text: " reminder, and " }, { type: "text", text: "an italic note", marks: [{ type: "italic" }] }, { type: "text", text: "." }] },
       ),
     },
@@ -105,8 +105,8 @@ const examples: { [name: string]: Change[] } = {
   richTextTwoLinks: [
     {
       path: "body",
-      before: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the programme", "https://events.example.org/old"], " before you come.")),
-      after: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the programme", "https://events.example.org/new"], " before you come.")),
+      before: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the program", "https://events.example.org/old"], " before you come.")),
+      after: doc(paragraph("Read ", ["the guide", "https://example.org/guide"], " and ", ["the program", "https://events.example.org/new"], " before you come.")),
     },
   ],
   // Links changed, added and removed, with the words around them as they were: each says where it goes before and after.
@@ -116,12 +116,12 @@ const examples: { [name: string]: Change[] } = {
       before: doc(
         paragraph("Sign up on ", ["the events page", "https://events.example.org/garden-talk"], " before Friday, or call the desk."),
         paragraph("The talk is free. Our gardener has written ", ["a guide to cuttings", "https://example.org/cuttings"], " to read at home."),
-        paragraph("Bring a friend, and ask about the summer programme."),
+        paragraph("Bring a friend, and ask about the summer program."),
       ),
       after: doc(
         paragraph("Sign up on ", ["the events page", "https://tickets.example.net/garden-talk"], " before Friday, or call the desk."),
         paragraph("The talk is free. Our gardener has written ", ["a short guide to cuttings", "https://example.org/cuttings"], " to read at home."),
-        paragraph("Bring a friend, and ask about ", ["the summer programme", "https://example.org/summer"], "."),
+        paragraph("Bring a friend, and ask about ", ["the summer program", "https://example.org/summer"], "."),
       ),
     },
   ],
@@ -183,8 +183,8 @@ const examples: { [name: string]: Change[] } = {
   richTextUnloaded: [
     {
       path: "body",
-      before: doc(toEntry("See ", "the programme", UNLOADED, " before you come to the talk.")),
-      after: doc(toEntry("See ", "the programme", DIRECTED, " before you come to the talk.")),
+      before: doc(toEntry("See ", "the program", UNLOADED, " before you come to the talk.")),
+      after: doc(toEntry("See ", "the program", DIRECTED, " before you come to the talk.")),
     },
   ],
   linkUnloaded: [{ path: "signUp", before: { kind: "internal", ref: { id: UNLOADED, type: "landingPage" }, anchor: null, query: null }, after: { kind: "internal", ref: { id: DIRECTED, type: "landingPage" }, anchor: null, query: null } }],
@@ -192,7 +192,7 @@ const examples: { [name: string]: Change[] } = {
     {
       path: "signUp",
       before: { kind: "external", href: "https://events.example.org/garden-talk" },
-      after: { kind: "external", href: "https://events.example.org/2027/spring/courtyard/garden-talk-with-the-gardener?utm_source=newsletter&utm_medium=email&utm_campaign=spring-programme-2027&utm_content=the-second-link-in-the-text#tickets" },
+      after: { kind: "external", href: "https://events.example.org/2027/spring/courtyard/garden-talk-with-the-gardener?utm_source=newsletter&utm_medium=email&utm_campaign=spring-program-2027&utm_content=the-second-link-in-the-text#tickets" },
     },
   ],
 };

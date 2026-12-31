@@ -100,7 +100,7 @@ describe("Today", () => {
     expect(back.textContent).toContain("Sent back by Nora Berg");
     expect(back.textContent).toContain("Say which days the corner is staffed, then it is ready.");
     const writing = await section("Continue writing");
-    await waitFor(() => expect(titles(writing).sort()).toEqual(["April programme", "Board members", "Volunteer with us"]));
+    await waitFor(() => expect(titles(writing).sort()).toEqual(["April program", "Board members", "Volunteer with us"]));
     expect(writing.textContent).toContain("Not published");
     expect(titles(await section("In progress"))).toEqual(["Claude's changes for Kari Nilsen"]);
     expect((await section("Scheduled")).textContent).toContain("Publishes ");
@@ -438,7 +438,7 @@ describe("Today", () => {
     const row = await screen.findByRole("link", { name: /Kari's plans/ });
     expect(row.textContent).toContain("Kari Nilsen's request");
     expect(row.textContent).not.toContain("Your request");
-    expect(within(await section("Continue writing")).getByRole("link", { name: /April programme/ }).textContent).toContain("Your request");
+    expect(within(await section("Continue writing")).getByRole("link", { name: /April program/ }).textContent).toContain("Your request");
   });
 
   it("says that the person's rights couldn't be read", async () => {

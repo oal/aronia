@@ -49,7 +49,7 @@ export const SharedDraft: Story = {};
 export const InAChangeset: Story = { parameters: { workingIn: changesets.april } };
 
 /** A page on the stage, three levels down: the pages above it are open. */
-export const APageOpen: Story = { args: { path: `/entries/${bigSite.ids["Harbour branch"]}` }, parameters: { fakeHost: bigSiteHost() } };
+export const APageOpen: Story = { args: { path: `/entries/${bigSite.ids["Harbor branch"]}` }, parameters: { fakeHost: bigSiteHost() } };
 
 /** Its section has more pages than the panel shows: the first ones, those with edits, the open one, and the way to the rest. */
 export const ALongSection: Story = { args: { path: `/entries/${bigSite.ids["Reading list 1200"]}` }, parameters: { fakeHost: bigSiteHost() } };
@@ -61,7 +61,7 @@ export const TheOpenPageFoldedAway: Story = {
   ...APageOpen,
   play: async ({ canvasElement }) => {
     const tree = await within(canvasElement).findByTestId("panel-tree");
-    await within(tree).findByRole("row", { name: /^Harbour branch/ });
+    await within(tree).findByRole("row", { name: /^Harbor branch/ });
     await userEvent.click(await chevron(tree, "Visit us"));
     await expect(await within(tree).findByRole("row", { name: /^Visit us, / })).toBeTruthy();
   },

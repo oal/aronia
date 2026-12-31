@@ -85,7 +85,7 @@ describe("whether it is there", () => {
   it("isn't on a host without the module, and nothing is asked", async () => {
     const host = fakeHost(libraryHost());
     renderAt("/", host);
-    await screen.findByRole("link", { name: /April programme/ });
+    await screen.findByRole("link", { name: /April program/ });
     expect(screen.queryByRole("link", { name: "Statistics" })).toBeNull();
     expect(calls(host, "/statistics")).toEqual([]);
     cleanup();
@@ -621,7 +621,7 @@ describe("elsewhere in the admin", () => {
     for (const link of within(list).getAllByRole("link")) expect(link.getAttribute("href")).toMatch(/\/admin\/(statistics\/(searches|missing)|entries\/)/);
     cleanup();
     const { host } = open("/", { off: "disabled" });
-    await screen.findByRole("link", { name: /April programme/ });
+    await screen.findByRole("link", { name: /April program/ });
     await waitFor(() => expect(calls(host, "/statistics/findings")).toHaveLength(1));
     expect(screen.queryByTestId("today-findings")).toBeNull();
   });

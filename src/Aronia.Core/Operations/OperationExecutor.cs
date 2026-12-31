@@ -646,7 +646,10 @@ public sealed partial class OperationExecutor(
         }
 
         EnsureSchema(operation, registry.View);
-        var inputHash = operation.Metadata.Effect == Effect.Read ? null : InputHash(operation, input);
+        // Only a confirm token (the call's own, or one its dry run may issue) and an idempotency key are bound to the input. Hashed here, not
+        // where it is compared: the token is issued after the handler, which may have taken values out of the input.
+        var bound = options.DryRun || options.ConfirmToken is not null || options.IdempotencyKey is not null;
+        var inputHash = bound && operation.Metadata.Effect != Effect.Read ? InputHash(operation, input) : null;
         var keyHash = options.SentHash ?? inputHash;
         return new Call(operation, input, options, caller, inputHash, keyHash);
     }
@@ -938,7 +941,7 @@ public sealed partial class OperationExecutor(
             set => caller.Actor = value;
         }
 
-        /// <summary>What a confirm token is bound to: the input as it runs.</summary>
+        /// <summary>What a confirm token is bound to: the input as it runs. Null for a call that has no token or key and issues none.</summary>
         public string? InputHash { get; } = inputHash;
 
         /// <summary>What an idempotency key is bound to: the input as it was sent (<see cref="ExecutionOptions.SentHash"/>).</summary>
@@ -1055,14 +1058,15 @@ public sealed partial class OperationExecutor(
             await AgentPresence.RecordAsync(context, cancellationToken).ConfigureAwait(false);
 
             // What is kept to answer a retry (a confirm token's concurrent claim, an idempotency key's replay): a result
-            // carrying a secret meant to be shown once is kept without it.
-            var resultJson = JsonSerializer.Serialize(result is IShownOnceResult once ? once.WithoutSecret() : result, catalog.ResultInfo(operation));
+            // carrying a secret meant to be shown once is kept without it. Nothing is kept of a call with neither.
+            var resultJson = call.Confirm is null && options.IdempotencyKey is null ? null
+                : JsonSerializer.Serialize(result is IShownOnceResult once ? once.WithoutSecret() : result, catalog.ResultInfo(operation));
             if (call.Confirm is { } confirm)
             {
                 if (call.ExternalClaimed)
                 {
                     // The token was claimed and its state checked before acting; keep its result for repeats in this transaction.
-                    await session.Operations.RecordConfirmTokenResultAsync(confirm.TokenHash, resultJson, cancellationToken).ConfigureAwait(false);
+                    await session.Operations.RecordConfirmTokenResultAsync(confirm.TokenHash, resultJson!, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
@@ -1072,7 +1076,7 @@ public sealed partial class OperationExecutor(
                             $"What the dry run of '{operation.Name}' showed has changed since it issued the confirm token.",
                             "Run the dry run again, review what it shows now, and confirm with its new token.");
                     }
-                    if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, context.Now, resultJson, call.Options.SentHash, cancellationToken).ConfigureAwait(false))
+                    if (!await session.Operations.ClaimConfirmTokenAsync(confirm.TokenHash, context.Now, resultJson!, call.Options.SentHash, cancellationToken).ConfigureAwait(false))
                     {
                         // Another call claimed it first (a retry against another replica): its result is the answer.
                         await session.RollbackAsync(cancellationToken).ConfigureAwait(false);
@@ -1090,11 +1094,11 @@ public sealed partial class OperationExecutor(
                 if (call.KeyClaimed)
                 {
                     // The key was claimed before the external operation acted; keep its result for repeats in this transaction.
-                    await session.Operations.RecordIdempotencyResultAsync(options.Actor.Id, key, resultJson, cancellationToken).ConfigureAwait(false);
+                    await session.Operations.RecordIdempotencyResultAsync(options.Actor.Id, key, resultJson!, cancellationToken).ConfigureAwait(false);
                 }
                 else
                 {
-                    var row = new IdempotencyRow(options.Actor.Id, key, operation.Name, call.KeyHash!, resultJson, context.Now, context.Now + IdempotencyLifetime);
+                    var row = new IdempotencyRow(options.Actor.Id, key, operation.Name, call.KeyHash!, resultJson!, context.Now, context.Now + IdempotencyLifetime);
                     if (!await session.Operations.InsertIdempotencyAsync(row, cancellationToken).ConfigureAwait(false))
                     {
                         // A request with the same key committed first: this one changes nothing and answers with its result.

@@ -4229,6 +4229,70 @@ export interface EntriesGetResult {
   withheld?: string[] | null;
 }
 
+export interface EntriesGetManyInput {
+  entries: string[];
+}
+
+export interface EntriesGetManyResult {
+  items: ({
+    id: string;
+    locales: ({
+      id: string;
+      type: string;
+      locale: string | null;
+      sys: {
+        site: string | null;
+        visibility?: string[];
+        effectiveVisibility?: (string[])[];
+        publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
+        publishUntilFailed?: { [key: string]: JsonValue } | null;
+        publishUntilChanged?: boolean | null;
+        visibilityChanged?: boolean;
+        version: string | null;
+        revision: number;
+        status: "unpublished" | "published" | "changed";
+        title: string | null;
+        url: string | null;
+        address?: string | null;
+        addressNeeds?: string[] | null;
+        alternates?: { [key: string]: string };
+        locales?: string[];
+        createdAt: string;
+        updatedAt: string;
+        publishedAt: string | null;
+        firstPublishedAt: string | null;
+        parent: string | null;
+        leases?: ({
+          locale: string | null;
+          layer: string | null;
+          field: string | null;
+          actor: {
+            kind: "user" | "service" | "system";
+            id: string;
+            client: string | null;
+            origin?: string | null;
+          };
+          name: string | null;
+          since: string;
+          expiresAt: string;
+        })[] | null;
+        conflicts?: JsonValue[] | null;
+        rights?: {
+          variant: string[];
+          invariant: string[];
+          matchedItems: boolean;
+          duplicate?: boolean;
+        } | null;
+      };
+      fields: { [key: string]: JsonValue };
+      withheld?: string[] | null;
+    })[];
+  })[];
+  rest?: string[];
+}
+
 export interface EntriesGetVersionInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
@@ -9474,6 +9538,8 @@ export interface AuthoringOperations {
   "entries.find": { input: EntriesFindInput; result: EntriesFindResult };
   /** Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs. */
   "entries.get": { input: EntriesGetInput; result: EntriesGetResult };
+  /** Read many entries whole, each in every locale it has, as the shared draft has them: what an export reads. Each read is what entries.get returns, except that a reference names only its target's id and type (no title or URL), and leases, conflicts and rights are left out. An entry that isn't there is left out; those the answer had no room for come back in rest. */
+  "entries.getMany": { input: EntriesGetManyInput; result: EntriesGetManyResult };
   /** Read one version of an entry (published or a checkpoint): the part's fields as it holds them, read through the key history into the current schema's shape. */
   "entries.getVersion": { input: EntriesGetVersionInput; result: EntriesGetVersionResult };
   /** Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, is the page or one of its descendants, or was created in the same changeset (only pages created there can be under it: publish the parent first, or create the page under it in this changeset). A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages). */
@@ -9730,6 +9796,7 @@ export const AUTHORING_ROUTES = {
   "entries.events": { method: "GET", path: "entries/{entry}/events", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
   "entries.find": { method: "GET", path: "entries", params: [], status: 200, dryRun: false, file: false, stream: false },
   "entries.get": { method: "GET", path: "entries/{entry}", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.getMany": { method: "POST", path: "entries/get-many", params: [], status: 200, dryRun: false, file: false, stream: false },
   "entries.getVersion": { method: "GET", path: "entries/{entry}/versions/{version}", params: ["entry", "version"], status: 200, dryRun: false, file: false, stream: false },
   "entries.move": { method: "POST", path: "entries/{entry}/move", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
   "entries.publish": { method: "POST", path: "entries/{entry}/publish", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },

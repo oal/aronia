@@ -2399,7 +2399,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var shaped = await shaper.ShapeAsync([.. chosen.Select(h => new ShapeRequest(h, selection, locale))]).ConfigureAwait(false);
         for (var i = 0; i < chosen.Count; i++)
         {
-            var version = StoredJson.Parse(chosen[i].DocumentJson)?["sys"]?["version"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
+            var version = shaped[i]["sys"]?["version"] is JsonValue v && v.TryGetValue<string>(out var text) ? text : null;
             result[chosen[i].EntryId] = (shaped[i], version);
         }
         return (existing, result, withheld);

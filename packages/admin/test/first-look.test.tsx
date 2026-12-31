@@ -65,7 +65,7 @@ describe("New content", () => {
   it("isn't there for someone who may create nothing anywhere", async () => {
     renderAt("/admin/changesets", fakeHost(withAccess((access) => ({ ...access, operations: (access["operations"] as string[]).filter((o) => o !== "entries.create") }))));
     await switcher();
-    await screen.findByText("April programme");
+    await screen.findByText("April program");
     expect(screen.queryByTestId("new-page")).toBeNull();
   });
 
@@ -129,7 +129,7 @@ describe("New content", () => {
       fireEvent.click(screen.getByTestId("working-in"));
       fireEvent.click(await screen.findByRole("menuitemradio", { name }));
     };
-    await workIn(/April programme/);
+    await workIn(/April program/);
     await waitFor(() => expect(button()).toBeTruthy());
     await workIn(/Claude/);
     await waitFor(() => expect(fake.calls.some((c) => pathOf(c) === `${BASE}/access` && c.path.includes(changesets.claude))).toBe(true));
@@ -162,7 +162,7 @@ describe("New content", () => {
     // Chosen by nobody: the tab keeps no choice, and lists leave nothing out.
     expect(sessionStorage.getItem("aronia:site")).toBeNull();
     await act(() => router.navigate({ to: "/changesets" } as never));
-    await screen.findByText("April programme");
+    await screen.findByText("April program");
     cleanup();
     expect(readLastSite("ola@example.com")).toBe("events");
     sessionStorage.clear();

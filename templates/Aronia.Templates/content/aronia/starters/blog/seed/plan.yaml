@@ -218,7 +218,7 @@ steps:
       category: { $key: workshop }
       author: { $key: marcus }
       tags: [{ $key: hand-tools }, { $key: repairs }]
-      hero: { $asset: "@files/chair.jpg", alt: "A grey cat lying on a wooden chair", credit: "StockSnap", type: photo }
+      hero: { $asset: "@files/chair.jpg", alt: "A gray cat lying on a wooden chair", credit: "StockSnap", type: photo }
       body: { $markdown: "@texts/chair.md" }
   - create: post
     key: loaf

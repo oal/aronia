@@ -47,8 +47,8 @@ public sealed class FileTests : IDisposable
         using var db = storage.Connections.Connect();
         Assert.Equal("wal", db.List("PRAGMA journal_mode", r => r.GetString(0))[0]);
         Assert.Equal(
-            [synchronous, 1, 0, 1, 5000, 16 << 20, 1000],
-            new[] { "synchronous", "foreign_keys", "trusted_schema", "cell_size_check", "busy_timeout", "journal_size_limit", "wal_autocheckpoint" }.Select(p => db.Number("PRAGMA " + p)));
+            [synchronous, 1, 0, 1, 5000, 16 << 20, 1000, SqliteConnections.MappedBytes],
+            new[] { "synchronous", "foreign_keys", "trusted_schema", "cell_size_check", "busy_timeout", "journal_size_limit", "wal_autocheckpoint", "mmap_size" }.Select(p => db.Number("PRAGMA " + p)));
     }
 
     [Fact]

@@ -213,7 +213,7 @@ function seedForms(options: FormsOptions): FormData[] {
         locale: "en",
         minutesAgo: 60 * 50,
         deleteInDays: 4,
-        answers: contactAnswers("Mina Sørensen", "mina@example.com", "Can you send the spring programme by post?"),
+        answers: contactAnswers("Mina Sørensen", "mina@example.com", "Can you send the spring program by mail?"),
         successMessage: "Thank you for your message.",
       },
       {
@@ -232,7 +232,7 @@ function seedForms(options: FormsOptions): FormData[] {
         handled: true,
         handledBy: people.nora as unknown as ActorView,
         handledMinutesAgo: 60 * 60,
-        answers: contactAnswers("Kari Nilsen", "kari@example.com", "Please send the spring programme."),
+        answers: contactAnswers("Kari Nilsen", "kari@example.com", "Please send the spring program."),
         successMessage: "Thank you for your message.",
       },
       {

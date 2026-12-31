@@ -31,7 +31,7 @@
 :root {
   color-scheme: light;
 
-  /* Colour: ground, panels, lines and ink */
+  /* Color: ground, panels, lines and ink */
   --bg: #f3f3f9;
   --surface: #ffffff;
   --surface-2: #f7f7fc;
@@ -45,7 +45,7 @@
   --text-2: #4b4969;
   --text-3: #5c5a7b;
   --canvas: #e5e5f0;
-  /* Colour: violet, for actions, links and focus */
+  /* Color: violet, for actions, links and focus */
   --accent: #4a40b4;
   --accent-hover: #3b3395;
   --accent-solid: #4a40b4;
@@ -54,7 +54,7 @@
   --accent-soft: #ebebfa;
   --accent-soft-text: #33298b;
   --focus: #4a40b4;
-  /* Colour: sites. A tint per site, picked from its id, for its letter tile when its favicon doesn't load: the tile
+  /* Color: sites. A tint per site, picked from its id, for its letter tile when its favicon doesn't load: the tile
      (soft) with its letters (ink, 4.5:1). Never teal (changesets) or magenta (agents). */
   --site-1-soft: #e3edf9; --site-1-ink: #1d4f86;
   --site-2-soft: #e6f0dc; --site-2-ink: #3d5a1e;
@@ -64,7 +64,7 @@
   --site-6-soft: #f1e4f5; --site-6-ink: #6a2c80;
   --site-7-soft: #fbe3e6; --site-7-ink: #8f2436;
   --site-8-soft: #f1e7dd; --site-8-ink: #69401f;
-  /* Colour: the bar, dark in both themes: its ground, what is chosen or hovered on it, its edges, inks and focus; then
+  /* Color: the bar, dark in both themes: its ground, what is chosen or hovered on it, its edges, inks and focus; then
      where edits go on it, a changeset's teal and attention (each its line, ground and ink) */
   --bar: #0b0920;
   --bar-2: #252050;
@@ -78,18 +78,18 @@
   --bar-attn: #f3cf8d;
   --bar-attn-soft: #4a3310;
   --bar-attn-ink: #fbe6bf;
-  /* Colour: where edits go. One teal for every changeset; the shared draft is neutral. */
+  /* Color: where edits go. One teal for every changeset; the shared draft is neutral. */
   --cs: #0f6b66;
   --cs-soft: #e1efed;
   --cs-ink: #0b4f4b;
   --on-cs: #ffffff;
   --cs-shared: #5c5a7b;
-  /* Colour: agents (only their spark mark; agents are always named), people's carets */
+  /* Color: agents (only their spark mark; agents are always named), people's carets */
   --agent: #9a2a60;
   --agent-soft: #f8e7ef;
   --agent-ink: #7c1c4a;
   --person: #1f6aa6;
-  /* Colour: states. Attention (a conflict to decide, problems before review) is amber. */
+  /* Color: states. Attention (a conflict to decide, problems before review) is amber. */
   --attn: #8f5200;
   --attn-soft: #fdf0d9;
   --attn-line: #e9c27e;
@@ -108,7 +108,7 @@
   --added-line: #2f9e5b;
   --removed: #fcecec;
   --removed-line: #d14343;
-  /* Colour: charts. People's reading is violet, AI's fetching grey: two series that are never in one chart. */
+  /* Color: charts. People's reading is violet, AI's fetching gray: two series that are never in one chart. */
   --chart-people: #4a40b4;
   --chart-ai: #6a688a;
   --overlay: rgb(11 9 32 / 0.45);
@@ -189,7 +189,7 @@
   --accent-soft: #24244f;
   --accent-soft-text: #ccd0f7;
   --focus: #aeb3f7;
-  /* Colour: sites */
+  /* Color: sites */
   --site-1-soft: #16304f; --site-1-ink: #b9d6f7;
   --site-2-soft: #24361a; --site-2-ink: #c6e3a6;
   --site-3-soft: #3d3214; --site-3-ink: #f0dc95;
@@ -265,7 +265,7 @@
     --accent-soft: #24244f;
     --accent-soft-text: #ccd0f7;
     --focus: #aeb3f7;
-    /* Colour: sites */
+    /* Color: sites */
     --site-1-soft: #16304f; --site-1-ink: #b9d6f7;
     --site-2-soft: #24361a; --site-2-ink: #c6e3a6;
     --site-3-soft: #3d3214; --site-3-ink: #f0dc95;

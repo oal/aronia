@@ -66,7 +66,7 @@ export const redirectIds = {
 } as const;
 
 const seed = (): Made[] => [
-  { id: redirectIds.catalogue, from: "/catalogue", to: "https://catalogue.example.org/", status: 302, state: "published", by: people.nora, at: ago(12 * DAY) },
+  { id: redirectIds.catalogue, from: "/catalog", to: "https://catalog.example.org/", status: 302, state: "published", by: people.nora, at: ago(12 * DAY) },
   { id: redirectIds.fair, from: "/fair", to: "/spring-fair", status: 301, state: "published", by: people.kari, at: ago(3 * DAY) },
   { id: redirectIds.springFair, from: "/spring-fair", to: "/fair", status: 301, state: "published", by: people.claude, at: ago(2 * DAY) },
   { id: redirectIds.summer, from: "/summer-reading-2025", to: ids.news, status: 301, state: "unpublished", by: people.ola, at: ago(35) },
