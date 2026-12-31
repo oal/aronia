@@ -128,7 +128,17 @@ describe("the languages of an ordinary type", () => {
     expect(checked(fake).map((b) => b.locales)).toEqual([["en"]]);
   });
 
-  it("opened in a language without changes, ticks none of the others for the person", async () => {
+  it("opened in a language without changes, ticks none of the others for the person and says why nothing can be published", async () => {
+    const { dialog } = await open(world({ drafted: ["nb"], shared: false }), { locale: "en" });
+    expect(ticks(dialog, "en", "nb")).toEqual([false, false]);
+    await within(dialog).findByTestId("publish-languages-unchosen");
+    expect(main(dialog).disabled).toBe(true);
+    fireEvent.click(box(dialog, "nb"));
+    expect(ticks(dialog, "en", "nb")).toEqual([false, true]);
+    await waitFor(() => expect(main(dialog).disabled).toBe(false));
+  });
+
+  it("can't publish once the only ticked language is unticked", async () => {
     const { dialog } = await open(world({ drafted: ["nb"], shared: false }), { locale: "nb" });
     expect(ticks(dialog, "en", "nb")).toEqual([false, true]);
     fireEvent.click(box(dialog, "nb"));
