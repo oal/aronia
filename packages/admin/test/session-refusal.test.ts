@@ -219,6 +219,45 @@ describe("Undo in a field open over the page, once theirs is shown in a conflict
     session.dispose();
   });
 
+  it("takes back a write on its way when the person typed the colleague's value, and leaves no conflict (#1120)", async () => {
+    const draft = (revision: number, heading: string): Entry =>
+      ({ ...entry(revision), fields: { heading, box: { key: "b1", type: "hero", sys: { ref: null }, fields: { headline: "Box", note: "N" } } } }) as unknown as Entry;
+    let update: { reject: (error: unknown) => void } | null = null;
+    let read: ((entry: Entry) => void) | null = null;
+    const updates: unknown[] = [];
+    const api = {
+      call: (operation: string, input?: unknown) => {
+        if (operation === "entries.events") return Promise.resolve({ items: [], next: null });
+        if (operation === "entries.get") return new Promise<Entry>((resolve) => (read = resolve));
+        if (operation === "entries.update") {
+          updates.push(input);
+          return new Promise((_, reject) => (update = { reject }));
+        }
+        return Promise.reject(new Error(`unexpected ${operation}`));
+      },
+    };
+    const session = new EditorSession(api as unknown as AuthoringClient, { entry: "e1", locale: null, changeset: null }, draft(3, "Hello"), { delay: 1e9, shape });
+    session.trackUndo(["heading"]);
+    // A colleague saved "A" here, and the person typed "A" too.
+    session.refreshed(draft(5, "A"));
+    session.set("heading", "A");
+    expect(session.canUndo).toBe(true);
+    const flushed = session.flush();
+    expect(updates).toHaveLength(1);
+    expect(session.undo()).toEqual([]);
+    expect(session.canUndo).toBe(false);
+    // The write conflicts with the colleague's next save, "K1".
+    update!.reject(new AroniaError({ title: "Conflict", status: 409, code: "conflict", reason: "fieldConflict", detail: "conflict/fieldConflict", hint: null, fix: null, errors: [] }));
+    await expect.poll(() => read !== null).toBe(true);
+    read!(draft(7, "K1"));
+    await flushed;
+    expect(session.conflictList()).toEqual([]);
+    expect(session.valueAt("heading")).toBe("K1");
+    expect(session.unsaved).toBe(false);
+    expect(updates).toHaveLength(1);
+    session.dispose();
+  });
+
   it("doesn't write a value typed before the field was opened and refused after", async () => {
     const refused = () => Promise.reject(new AroniaError({ title: "Invalid", status: 400, code: "validation", reason: "fieldInvalid", detail: "Invalid", hint: null, fix: null, errors: [] }));
     const session = open([refused, () => Promise.resolve(withBox(3, { headline: "Box", note: "N" }))]);
