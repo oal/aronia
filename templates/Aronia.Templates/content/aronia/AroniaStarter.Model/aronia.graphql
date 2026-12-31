@@ -146,6 +146,7 @@ input StringFilter {
   lte: String
   exists: Boolean
   startsWith: String
+  containsText: String
   match: String
 }
 
@@ -436,7 +437,7 @@ type Query {
   "One entry, in a locale of the site (or the first locale of its chain where it is live)."
   entry(id: ID!, site: String, locale: String): Entry
   "Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged."
-  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection
+  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection
   "Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields)."
   search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection
   "A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged."
@@ -444,7 +445,7 @@ type Query {
   "The site's 'menu'."
   menu(site: String, key: String!, locale: String): Menu
   "A listing of 'page' entries, filtered, sorted and paged."
-  pages(site: String, locale: String, where: PageWhere, sort: [PageSort!], first: Int, after: String): PageConnection
+  pages(site: String, locale: String, where: PageWhere, sort: [PageSort!], first: Int, after: String, offset: Int): PageConnection
   "A listing of 'redirect' entries, filtered, sorted and paged."
-  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String): RedirectEntryConnection
+  redirects(site: String, locale: String, where: RedirectEntryWhere, sort: [RedirectEntrySort!], first: Int, after: String, offset: Int): RedirectEntryConnection
 }

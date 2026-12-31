@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringClient, AuthoringResult } from "@aronia-cms/client/authoring";
@@ -71,6 +71,32 @@ export function useAccess() {
 }
 
 /**
+ * The same as the changeset one works in has it: for a person with a limited grant, where they may make something goes by its pages
+ * and site settings. Until that is read, and where it can't be, what was known last holds.
+ */
+export function useAccessIn(changeset: string | null): { data: Access | undefined; isPending: boolean; error: Error | null } {
+  const { api } = useApp();
+  const client = useQueryClient();
+  const { data, isPending, error } = useAccess();
+  const limited = data !== undefined && [...data.sites.flatMap((s) => s.types), ...(data.unsited ?? [])].some((type) => type.create);
+  const there = useQuery({
+    // Under "content", so what changes the pages or the settings reads it again.
+    queryKey: ["content", "access", changeset],
+    enabled: limited && changeset !== null,
+    queryFn: () => api.call("access.mine", { changeset }),
+    staleTime: 30_000,
+    // A list is drawn anew for each changeset, so the last answer is looked for among all of them.
+    placeholderData: () =>
+      client
+        .getQueryCache()
+        .findAll({ queryKey: ["content", "access"] })
+        .filter((query) => query.state.data !== undefined)
+        .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)[0]?.state.data as Access | undefined,
+  });
+  return { data: changeset === null ? data : (there.data ?? data), isPending, error };
+}
+
+/**
  * The client the admin itself acts as (a session token's), from access.mine. A person's work through the admin carries
  * it, so it isn't shown as "through an agent"; any other client is.
  */
@@ -93,12 +119,19 @@ export function mayRun(access: Access | undefined, operation: string): boolean {
   return access === undefined || access.operations.includes(operation);
 }
 
-/**
- * Whether the People section is for the actor: administrators of users, since the list is users.list, which needs
- * users.manage (roles.manage alone sets roles through the API and CLI). A hint; the core decides.
- */
-export function showsPeople(access: Access | undefined): boolean {
+/** Whether the list of people is for the actor: users.list needs users.manage (roles.manage alone sets roles through the API and CLI). A hint; the core decides. */
+export function managesPeople(access: Access | undefined): boolean {
   return access !== undefined && access.permissions.includes("users.manage");
+}
+
+/** Whether everyone's connected apps are for the actor: connections.list with `all` needs tokens.manage. */
+export function managesConnections(access: Access | undefined): boolean {
+  return access !== undefined && access.permissions.includes("tokens.manage");
+}
+
+/** Whether the People section is for the actor: for its list of people, or for everyone's connected apps. */
+export function showsPeople(access: Access | undefined): boolean {
+  return managesPeople(access) || managesConnections(access);
 }
 
 /**
@@ -110,7 +143,7 @@ export function showsStatistics(access: Access | undefined): boolean {
 }
 
 /** The System section's tabs, each for whoever holds its permission (docs/spec/13-admin.md#system). */
-export const SYSTEM_PERMISSIONS = { webhooks: "webhooks.manage", jobs: "jobs.run", handlers: "handlers.manage" } as const;
+export const SYSTEM_PERMISSIONS = { webhooks: "webhooks.manage", jobs: "jobs.run", handlers: "handlers.manage", events: "audit.read" } as const;
 
 export type SystemTab = keyof typeof SYSTEM_PERMISSIONS;
 
@@ -120,7 +153,7 @@ export function systemTabs(access: Access | undefined): SystemTab[] {
   return (Object.keys(SYSTEM_PERMISSIONS) as SystemTab[]).filter((tab) => access.permissions.includes(SYSTEM_PERMISSIONS[tab]));
 }
 
-/** Whether the System section is for the actor: whoever holds webhooks.manage, jobs.run or handlers.manage. */
+/** Whether the System section is for the actor: whoever holds webhooks.manage, jobs.run, handlers.manage or audit.read. */
 export function showsSystem(access: Access | undefined): boolean {
   return systemTabs(access).length > 0;
 }

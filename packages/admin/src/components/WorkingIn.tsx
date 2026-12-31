@@ -207,7 +207,7 @@ export function WorkingInSwitch({ defaultOpen = false }: { defaultOpen?: boolean
                 )}
               </MenuItem>
               {full && changeset !== null ? (
-                <MenuItem id={changeset} className="menu-item" textValue={working.title}>
+                <MenuItem key={changeset} id={changeset} className="menu-item" textValue={working.title}>
                   <Icon name="check" />
                   <span className="menu-item-text">
                     <span className="menu-item-changeset">

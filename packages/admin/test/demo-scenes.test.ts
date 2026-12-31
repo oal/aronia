@@ -138,6 +138,10 @@ describe("the demonstration's scenes", () => {
         await ask(host, "POST", `/changesets/${id}/entries`, { entry, move: true });
       }
       expect(((await ask(host, "GET", `/changesets/${id}`))["entries"] as Body[]).map((e) => e["id"]).sort()).toEqual([...entries].sort());
+      // Who could approve it, before it is asked and in the changeset.
+      const who = (await ask(host, "POST", "/entries/approvers", { entries }))["approvers"];
+      expect(who).toMatchObject({ names: expect.arrayContaining(["Nora Berg"]) });
+      expect(((await ask(host, "GET", `/changesets/${id}`))["review"] as Body)["approvers"]).toEqual(who);
       return id;
     };
     const asked = await make([first!]);
@@ -215,7 +219,7 @@ describe("the demonstration's scenes", () => {
     const host = demoHost().handler;
     const access = await ask(host, "GET", "/access");
     expect(access["preferences"]).toEqual({ language: null });
-    expect(access["permissions"]).toEqual(expect.arrayContaining(["users.manage", "roles.manage", "webhooks.manage", "jobs.run", "handlers.manage"]));
+    expect(access["permissions"]).toEqual(expect.arrayContaining(["users.manage", "roles.manage", "webhooks.manage", "jobs.run", "handlers.manage", "audit.read"]));
     expect((await ask(host, "GET", "/users"))["items"]).toHaveLength(4);
     expect((await ask(host, "GET", "/roles"))["items"]).toHaveLength(4);
     expect(((await ask(host, "GET", "/passkeys"))["items"] as Body[]).length).toBe(2);
@@ -224,6 +228,7 @@ describe("the demonstration's scenes", () => {
     expect(((await ask(host, "GET", "/webhooks"))["items"] as Body[]).length).toBe(5);
     expect(((await ask(host, "GET", "/jobs"))["items"] as Body[]).length).toBe(3);
     expect(((await ask(host, "GET", "/handlers"))["items"] as Body[]).length).toBe(3);
+    expect(((await ask(host, "GET", "/events"))["items"] as Body[]).length).toBeGreaterThan(0);
   });
 
   it("keeps the journal world's people, settings and assets in memory", async () => {
@@ -367,7 +372,7 @@ describe("the demonstration's unsupported features", () => {
 });
 
 describe("the assistant world", () => {
-  it("has the assistant on, grants its use, and answers a turn with a changeset", async () => {
+  it("has the assistant on, grants its use, and answers a turn with a request", async () => {
     const host = assistantWorld();
     const state = await ask(host, "GET", "/assistant");
     expect(state["on"]).toBe(true);

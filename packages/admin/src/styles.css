@@ -157,6 +157,7 @@
   --bar-height: var(--bar-row);
   --panel-width: 340px;
   --content-width: 1160px;
+  --document-width: 960px;
 
   font-family: var(--font);
   font-size: 100%;
@@ -510,7 +511,7 @@ html:has(.bar) {
   z-index: 34;
   background: var(--overlay);
 }
-/* Beside the page, where there is room for both (PANEL_BESIDE in FramePanel.tsx). */
+/* Beside the page, where there is room for both (PANEL_BESIDE in frame.tsx). */
 @media (min-width: 1180px) {
   .app[data-panel="open"] .app-body {
     grid-template-columns: var(--panel-width) minmax(0, 1fr);
@@ -606,6 +607,133 @@ html:has(.bar) {
 /* What a page puts at the top of a tab (PanelSlot): nothing there takes no room. */
 .panel-slot:empty {
   display: none;
+}
+/* A list's filters, in the Site tab in the place of the site's pages (ListPanel.tsx). */
+.panel-slot[hidden] {
+  display: none;
+}
+.list-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.list-panel > :not(.nav-link, .panel-choice, .list-panel-done) {
+  margin-inline: 10px;
+}
+.nav-link.list-panel-back {
+  color: var(--accent);
+}
+.list-panel-back .icon {
+  color: inherit;
+}
+.list-panel-title {
+  margin-block: 0;
+  font-size: var(--text-lg);
+  overflow-wrap: anywhere;
+}
+.panel-filters {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+}
+.panel-filters > .field {
+  width: 100%;
+}
+.list-panel .field {
+  margin-block: 0;
+}
+.list-panel .select-button {
+  width: 100%;
+}
+.panel-search-says {
+  margin: var(--space-2) 0 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.panel-search-says:empty {
+  display: none;
+}
+.panel-choice {
+  display: grid;
+  gap: 2px;
+}
+.panel-choice .nav-link {
+  position: relative;
+}
+.panel-choice .field-label {
+  padding: 0 10px;
+}
+.panel-choice .nav-link {
+  min-height: 36px;
+  cursor: pointer;
+}
+.panel-choice .nav-link[data-selected] {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-semibold);
+}
+.panel-choice .nav-link[data-focus-visible] {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.panel-choice-count {
+  color: var(--text-3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.panel-choice .nav-link[data-selected] .panel-choice-count {
+  color: inherit;
+}
+.panel-choice-mark {
+  display: none;
+  margin-left: auto;
+}
+.panel-choice .nav-link[data-selected] .panel-choice-mark {
+  display: block;
+  color: inherit;
+}
+.list-panel-head {
+  display: grid;
+  gap: var(--space-1);
+}
+.list-panel-set {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-2);
+  color: var(--text);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.list-panel-count {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+/* Over the page, where the panel hides the list. What takes the focus stays clear of it. */
+.side-panel-body:has(.list-panel-done),
+.side-panel:has(.list-panel-done) {
+  scroll-padding-bottom: 80px;
+}
+.list-panel-done {
+  position: sticky;
+  bottom: calc(-1 * var(--space-4));
+  display: grid;
+  margin-bottom: calc(-1 * var(--space-4));
+  padding-block: var(--space-2) var(--space-4);
+  background: var(--surface);
+}
+@media (min-width: 1180px) {
+  .list-panel-done {
+    display: none;
+  }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .panel-choice .nav-link {
+    min-height: 44px;
+  }
 }
 .side-panel-note {
   margin: 0;
@@ -1506,6 +1634,10 @@ html:has(.bar) {
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+.page-actions > .text-link {
+  align-self: center;
+  padding: 0 var(--space-2);
+}
 /* Why a changeset has no Preview (none of its sites has a preview address here): in the button's place, as text. */
 .hash-details {
   margin-top: var(--space-2);
@@ -1585,27 +1717,12 @@ html:has(.bar) {
   font-size: var(--text-md);
   font-weight: var(--weight-semibold);
 }
-.section-subtitle {
-  font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
-}
 .section-text {
   color: var(--text-2);
 }
 .section-head {
   display: grid;
   gap: var(--space-1);
-}
-.section-head-row {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: var(--space-3);
-  margin-bottom: var(--space-3);
-}
-.section-count {
-  color: var(--text-3);
-  font-size: var(--text-sm);
 }
 .buttons {
   display: flex;
@@ -2024,6 +2141,13 @@ a.row-title:hover {
   color: var(--text-3);
   font-size: var(--text-sm);
 }
+.empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  max-width: 100%;
+}
 
 /* ---------- Fields ---------- */
 .field {
@@ -2187,7 +2311,9 @@ a.row-title:hover {
   color: var(--text-3);
 }
 /* The whole label is the target: at least 24 px tall (WCAG 2.5.8), whatever the text's size. */
+/* Positioned: the input in it is hidden with `position: absolute`, and scrolls into view with it only then. */
 .checkbox {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
@@ -2320,6 +2446,18 @@ a.row-title:hover {
   align-items: flex-end;
   gap: var(--space-3) var(--space-4);
   margin-bottom: var(--space-5);
+}
+.event-id-link {
+  display: inline-flex;
+  align-items: center;
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+}
+@media (max-width: 760px) {
+  .event-id-link {
+    min-height: 44px;
+  }
 }
 .filters-clear {
   margin-bottom: 4px;
@@ -2460,9 +2598,6 @@ table.list tbody tr:hover td {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
-}
-.changes > .section-head-row {
-  margin-bottom: 0;
 }
 .entry {
   display: grid;
@@ -2946,8 +3081,59 @@ table.list tbody tr:hover td {
   border-color: var(--danger-line);
 }
 
-/* ---------- Settings ---------- */
+/* ---------- Documents (People, Statistics, System, your settings, the schema plan) ---------- */
+/* One width for the tabs and the page under them, and one distance between the page's parts. */
+.document {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  max-width: var(--document-width);
+
+  .page-header,
+  > .notice {
+    margin: 0;
+  }
+  /* An email address or an address on the web is one long word. */
+  h1,
+  .page-lede {
+    overflow-wrap: anywhere;
+  }
+  h1 .badge {
+    vertical-align: middle;
+  }
+  a.cell-title {
+    color: var(--accent);
+    text-decoration: underline;
+  }
+  [role="status"] > .notice {
+    margin: var(--space-5) 0 0;
+  }
+}
+.document-part {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+
+  .notice {
+    margin: 0;
+  }
+}
+.document-part-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+
+  .section-title {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .buttons {
+    margin-inline-start: auto;
+  }
+}
 .tabs {
+  max-width: var(--document-width);
   display: flex;
   gap: var(--space-1);
   margin-bottom: var(--space-6);
@@ -2977,25 +3163,6 @@ table.list tbody tr:hover td {
 .tab .icon {
   width: 18px;
   height: 18px;
-}
-.settings-page {
-  display: grid;
-  gap: var(--space-5);
-  max-width: 960px;
-}
-.settings-section {
-  display: grid;
-  gap: var(--space-3);
-}
-.settings-section .notice {
-  margin: 0;
-}
-.settings-section-stack {
-  display: grid;
-  gap: var(--space-4);
-}
-.settings-section-stack > .notice {
-  margin: 0;
 }
 .radio-group {
   display: grid;
@@ -3076,6 +3243,10 @@ table.list tbody tr:hover td {
 .facts dd {
   margin: 0;
 }
+/* Hosts and preview addresses are long words. */
+.site-facts dd {
+  overflow-wrap: anywhere;
+}
 /* A list of like things (your passkeys): one panel, its rows apart by hairlines, never cards in a stack. */
 .cards {
   list-style: none;
@@ -3135,22 +3306,6 @@ table.list tbody tr:hover td {
 .passkey-meta {
   color: var(--text-3);
   font-size: var(--text-sm);
-}
-.add-passkey {
-  display: grid;
-  gap: var(--space-3);
-}
-.add-passkey .notice {
-  margin: 0;
-}
-.add-passkey-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-}
-.add-passkey-row .field {
-  flex: 1 1 260px;
 }
 .not-found {
   display: grid;
@@ -3213,6 +3368,21 @@ table.list tbody tr:hover td {
     grid-area: layer;
     align-self: start;
     gap: 4px;
+  }
+  /* A page where nothing goes to a draft: its name alone, in the middle. */
+  &[data-plain] .bar-layer {
+    display: none;
+  }
+  &[data-plain] .crumbs {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+  &[data-plain] .crumb-link {
+    min-height: 44px;
+    translate: 0;
+  }
+  &[data-plain] .crumb-link::after {
+    inset: 0 -8px;
   }
   .bar-save:has(.review-open) {
     min-width: 0;
@@ -3297,6 +3467,11 @@ table.list tbody tr:hover td {
   .crumb-sep {
     display: none;
   }
+  /* The one step back is the last before the page. */
+  .crumb:nth-last-child(n + 3),
+  .crumb:not(:last-child):not(:has(.crumb-link)) {
+    display: none;
+  }
   .crumbs-list {
     gap: var(--space-1);
   }
@@ -3348,11 +3523,13 @@ table.list tbody tr:hover td {
   .bar-save:has(.review-open) + .working-button {
     display: none;
   }
+  /* The whole sentence, on as many short lines as it takes. */
   .review-says {
-    max-width: 38vw;
-    overflow: hidden;
-    line-height: 1.3;
-    text-overflow: ellipsis;
+    max-width: 44vw;
+    font-size: 0.8125rem;
+    line-height: 1.25;
+    white-space: normal;
+    text-wrap: balance;
   }
 }
 /* The modes as one button: lit while the person edits or translates. */
@@ -3529,6 +3706,12 @@ table.list tbody tr:hover td {
   .card {
     padding: var(--space-4);
   }
+  .document-part-head .buttons {
+    margin-inline-start: 0;
+  }
+  .table-caption {
+    display: block;
+  }
   /* A list's rows on a phone: one panel, each row a block of its labelled values, apart by hairlines. */
   .table-card {
     overflow: visible;
@@ -3561,6 +3744,9 @@ table.list tbody tr:hover td {
     color: var(--text-3);
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
+  }
+  table.list td:empty {
+    display: none;
   }
   table.list td:first-child[data-label]::before {
     display: none;
@@ -4133,6 +4319,28 @@ select.input {
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
+}
+/* A chosen picture, file or entry that was deleted: its place, saying so, with the ways on under it. */
+.asset-gone-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 96px;
+  height: 72px;
+  border: 1px dashed var(--control-border);
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+}
+.asset-gone-mark .icon {
+  width: 24px;
+  height: 24px;
+}
+.ref-gone {
+  border-style: dashed;
+}
+.ref-gone > .icon {
+  flex: none;
+  color: var(--attn);
 }
 .asset-chosen:has(> .picture-text) {
   flex-wrap: wrap;
@@ -5673,6 +5881,26 @@ img.ProseMirror-separator {
   min-height: 0;
   container-type: inline-size;
   background: var(--canvas);
+}
+/* An asset's file, as large as the stage lets it be; its fields are in the drawer. */
+.editor-file {
+  display: grid;
+  flex: 1 0 auto;
+  place-items: center;
+  padding: var(--space-6);
+  background: var(--canvas);
+}
+.editor-file[hidden] {
+  display: none;
+}
+.editor-file .focal {
+  justify-items: center;
+}
+.editor-file .focal-frame img {
+  max-height: max(200px, calc(100vh - var(--bar-top) - 170px));
+}
+.editor-file .blob-preview {
+  width: min(480px, 100%);
 }
 /* An earlier version over the page, the document or the form. */
 .editor-cover {
@@ -7330,6 +7558,14 @@ img.ProseMirror-separator {
   min-height: 36px;
   align-items: center;
 }
+/* In the tick's place, for an entry the person can't read. */
+.review-entry-hidden {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  min-height: 36px;
+  color: var(--text-3);
+}
 .review-entry-pick {
   display: grid;
   gap: 2px;
@@ -7839,7 +8075,8 @@ img.ProseMirror-separator {
   left: 0;
   background: var(--canvas);
 }
-:root[data-field-drawer] .bar {
+/* (The frame's: a picker opened from the drawer has a bar of its own.) */
+:root[data-field-drawer] .app .bar {
   visibility: hidden;
 }
 :root[data-field-drawer] .editor-tools {
@@ -8996,15 +9233,6 @@ button.nav-link[aria-current="true"] {
   width: 14px;
   height: 14px;
 }
-.filters-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  padding-bottom: 10px;
-}
-.filters-sort-phone {
-  display: none;
-}
 .cell-action {
   margin-left: var(--space-2);
 }
@@ -9058,6 +9286,29 @@ tr[data-deleted] .cell-title {
   display: grid;
   gap: var(--space-3);
 }
+/* Where an entry is used, in the dialog that deletes or unpublishes it. */
+.uses-list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.uses-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .uses-list .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .entry-action-warnings {
   margin: 0;
   padding-left: var(--space-5);
@@ -9099,12 +9350,6 @@ tr[data-deleted] .cell-title {
   .content-tree-stage .tree-locales {
     margin-left: calc((var(--tree-item-level, 1) - 1) * var(--tree-step) + 40px);
   }
-  .filters-sort-phone {
-    display: block;
-  }
-  .filters-checks {
-    padding-bottom: 0;
-  }
 }
 
 /* ---------- M14-B: assets, the media library, uploads, the focal point, where used, global search ---------- */
@@ -9136,6 +9381,7 @@ tr[data-deleted] .cell-title {
   font-size: var(--text-xs);
   font-weight: var(--weight-semibold);
   letter-spacing: 0.04em;
+  text-align: center;
 }
 .asset-thumb-empty .icon {
   width: 28px;
@@ -9174,18 +9420,6 @@ tr[data-deleted] .cell-title {
   position: relative;
   min-height: 60vh;
 }
-.asset-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-.asset-search {
-  flex: 1 1 280px;
-  max-width: 480px;
-  margin: 0;
-}
 .search-input {
   position: relative;
   display: flex;
@@ -9201,12 +9435,8 @@ tr[data-deleted] .cell-title {
   width: 100%;
   padding-left: calc(var(--space-3) + 26px);
 }
-.asset-toolbar .filters-toggle {
-  margin-bottom: 0;
-}
 .view-toggle {
   display: inline-flex;
-  margin-left: auto;
   padding: 2px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
@@ -9262,13 +9492,41 @@ tr[data-deleted] .cell-title {
     border-color 120ms ease,
     box-shadow 120ms ease;
 }
-a.asset-card:hover {
+.asset-card:is(a, button):hover {
   border-color: var(--border-strong);
   box-shadow: var(--shadow);
 }
-a.asset-card:focus-visible {
+.asset-card:is(a, button):focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+/* In a field's picker a card is a choice (AssetPicker.tsx). */
+button.asset-card {
+  width: 100%;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+button.asset-card[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent);
+}
+button.asset-card[aria-pressed="true"] .asset-card-text {
+  background: var(--accent-soft);
+}
+.asset-row-choice {
+  min-height: 24px;
+  border: 0;
+  padding: 0;
+  background: none;
+  font: inherit;
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+tr[data-chosen] {
+  background: var(--accent-soft);
 }
 .asset-card .asset-thumb {
   border-bottom: 1px solid var(--border);
@@ -9588,57 +9846,109 @@ a.asset-card:focus-visible {
   margin-top: var(--space-4);
 }
 
-/* The asset picker's grid */
-.picker-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
-  gap: var(--space-3);
-  margin: 0;
-  padding: var(--space-1);
-  list-style: none;
+/* The asset picker: the library over the window, with a panel and a bar of its own. */
+.asset-picker-overlay {
+  position: fixed;
+  inset: var(--visible-top) 0 var(--keyboard);
+  z-index: 50;
+  background: var(--bg);
 }
-.picker-tile {
+.asset-picker-modal,
+.asset-picker {
+  height: 100%;
+}
+.asset-picker {
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.asset-picker-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.asset-picker .side-panel {
+  position: absolute;
+  bottom: 0;
+}
+.asset-picker .side-panel-body {
+  padding-top: var(--space-4);
+}
+.asset-picker .panel-scrim {
+  position: absolute;
+  bottom: 0;
+}
+.asset-picker-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow-y: auto;
+  padding: max(var(--space-6), env(safe-area-inset-top, 0px)) max(var(--space-7), env(safe-area-inset-right, 0px)) var(--space-6) max(var(--space-7), env(safe-area-inset-left, 0px));
+  outline: none;
+}
+.asset-picker-bar {
+  position: static;
+}
+.asset-picker-for {
+  display: grid;
+  flex: 1 1 0;
   min-width: 0;
 }
-.picker-tile-choice {
-  display: grid;
-  justify-items: stretch;
-  gap: var(--space-1);
-  width: 100%;
-  height: 100%;
-  min-height: 0;
-  padding: 0 0 var(--space-2);
+.asset-picker-for > * {
   overflow: hidden;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  text-align: left;
-  white-space: normal;
-}
-.picker-tile-choice .asset-thumb {
-  border-bottom: 1px solid var(--border);
-}
-.picker-tile-title {
-  overflow: hidden;
-  padding: 0 var(--space-2);
-  color: var(--text);
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
+  margin: 0;
+  font-size: var(--text-base);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.picker-tile-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-1);
-  padding: 0 var(--space-2);
-  font-size: var(--text-xs);
-  font-weight: normal;
+.asset-picker-chosen {
+  color: var(--bar-dim);
+  font-size: var(--text-sm);
 }
-.picker .upload-list {
-  margin-bottom: 0;
+@media (min-width: 1180px) {
+  .asset-picker .side-panel {
+    position: static;
+    flex: none;
+    width: var(--panel-width);
+  }
 }
-.picker-upload {
-  margin-right: auto;
+/* A phone: what it is for over its buttons. */
+@media (max-width: 640px) {
+  .asset-picker-stage {
+    padding: var(--space-4);
+  }
+  .asset-picker-bar {
+    flex-wrap: wrap;
+    gap: var(--space-2);
+    padding-block: var(--space-2) calc(var(--space-2) + var(--safe-bottom));
+  }
+  .asset-picker-for {
+    flex-basis: 100%;
+  }
+  .asset-picker-bar .button {
+    min-height: 44px;
+  }
+  .asset-picker-bar > .bar-slot {
+    margin-right: auto;
+  }
+  /* Three buttons on one line at 320 px: Upload in one word, the whole of it for assistive technology. */
+  .asset-picker-bar .button {
+    padding-inline: 10px;
+  }
+  .asset-picker-bar .button .icon {
+    display: none;
+  }
+  .asset-picker-bar .bar-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .asset-picker-bar .bar-short {
+    display: inline;
+  }
 }
 
 /* Move to…: the box's label at the rows' inset (a compact row's padding and its transparent border) */
@@ -9845,10 +10155,6 @@ a.asset-card:focus-visible {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: var(--space-3);
   }
-  .asset-search {
-    flex-basis: 100%;
-    max-width: none;
-  }
   .asset-card-text {
     padding: var(--space-2);
   }
@@ -9892,6 +10198,7 @@ a.asset-card:focus-visible {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
+  align-items: start;
 }
 .schedule-zone {
   grid-column: 1 / -1;
@@ -9936,6 +10243,58 @@ select.input.native-select {
 }
 .publish-dialog .dialog-body > * {
   margin: 0;
+}
+/* When it is taken off the site: under its tick, and beside when it goes live. */
+.end-fields,
+.end-when,
+.end-problem:not(:empty) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.end-when,
+.end-languages {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.end-when > legend,
+.end-languages > legend {
+  padding: 0;
+}
+.end-when p,
+.end-time p {
+  margin: 0;
+}
+.end-problem:empty {
+  display: none;
+}
+.end-languages > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+}
+.end-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.end-time,
+.review-end {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-2);
+}
+.end-time + .end-time,
+.review-end + .review-end {
+  margin-top: var(--space-3);
+}
+.end-failed > .icon {
+  color: var(--danger);
+}
+.update-part {
+  display: contents;
 }
 .publish-group {
   display: grid;
@@ -10124,22 +10483,6 @@ select.input.native-select {
 }
 
 /* ---------- M15-B: People ---------- */
-.people-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-.people-search {
-  flex: 1 1 260px;
-  max-width: 420px;
-  margin: 0;
-}
-.people-toolbar .select-field {
-  margin: 0;
-  min-width: 180px;
-}
 /* The person is each row's header: it reads like a cell. */
 table.list tbody th {
   padding: var(--space-3) var(--space-5);
@@ -10166,13 +10509,6 @@ table.list tbody tr:hover th {
   margin: 0;
   padding: 0;
   list-style: none;
-}
-/* A row's menu: a visible control (its border at 3:1), at least 24 px. */
-.people-table .icon-button {
-  width: 32px;
-  height: 32px;
-  border-color: var(--control-border);
-  color: var(--text);
 }
 .role-chip {
   display: inline-flex;
@@ -10334,27 +10670,7 @@ table.list tbody tr:hover th {
   overflow-wrap: anywhere;
 }
 
-/* ---------- System (webhooks, jobs, event handlers) ---------- */
-.system-page {
-  display: grid;
-  gap: var(--space-5);
-  margin-top: var(--space-5);
-}
-.system-tab,
-.system-detail {
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-.system-tab > .section-title,
-.system-detail .section-title {
-  margin: 0;
-}
-.section-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
+/* ---------- System (webhooks, jobs, event handlers, event log) ---------- */
 .system-table .cell-url,
 .facts .cell-url {
   overflow-wrap: anywhere;
@@ -10403,7 +10719,6 @@ table.list tbody tr:hover th {
   gap: var(--space-4);
 }
 .system-form .textarea,
-.system-detail .textarea,
 .dialog .textarea {
   font-family: var(--font-mono);
 }
@@ -10473,22 +10788,17 @@ table.list tbody tr:hover th {
   padding: 0;
   list-style: none;
 }
-.handler-card article {
-  display: grid;
-  gap: var(--space-3);
-  min-width: 0;
-}
-.handler-name {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0;
-  font-size: var(--text-md);
-  overflow-wrap: anywhere;
-}
+/* A handler's parked events, in its own card: to the card's edges, apart by a line. */
 .handler-parked {
-  margin-top: var(--space-2);
+  margin: var(--space-2) calc(-1 * var(--space-5)) calc(-1 * var(--space-5));
+  border-top: 1px solid var(--border);
+  overflow-x: auto;
+}
+@media (max-width: 760px) {
+  .handler-parked {
+    margin-inline: calc(-1 * var(--space-4));
+    margin-bottom: calc(-1 * var(--space-4));
+  }
 }
 .table-caption {
   padding: var(--space-3) var(--space-4);
@@ -10496,13 +10806,6 @@ table.list tbody tr:hover th {
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   text-align: left;
-}
-.system-tab .section-head-row,
-.system-detail .section-head-row,
-.handler-card .section-head-row {
-  flex-wrap: wrap;
-  align-items: center;
-  margin-bottom: 0;
 }
 /* A System dialog taller than the window (the webhook form, a job's input and schema): its body scrolls between the
    title and the actions. */
@@ -10705,6 +11008,18 @@ table.list tbody tr:hover th {
 .assistant-tool-link:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .assistant-tool-link {
+    position: relative;
+  }
+  .assistant-tool-link::after {
+    content: "";
+    position: absolute;
+    inset: 50% 0 auto;
+    height: 44px;
+    transform: translateY(-50%);
+  }
 }
 .assistant-tool-why {
   color: var(--text-2);
@@ -11147,24 +11462,13 @@ table.list tbody tr:hover th {
   }
 }
 
-.stats-period {
-  min-width: 164px;
-}
-.stats .tabs {
-  margin-bottom: var(--space-5);
-}
-.stats-page {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
 /* Strangers' text, however long: it breaks anywhere rather than widen the page. */
-.stats-page :is(code, .stats-term, .stats-bot, .cell-title),
-.stats-finding :is(code, .stats-term),
+.document :is(.stats-term, .stats-bot, .cell-title),
+.stats-finding .stats-term,
 .redirect-facts code {
   overflow-wrap: anywhere;
 }
-.stats-page code,
+.stats-table code,
 .stats-finding code,
 .redirect-facts code {
   font-family: var(--font-mono);
@@ -11197,17 +11501,6 @@ table.list tbody tr:hover th {
 }
 .stats-site-name {
   font-weight: var(--weight-medium);
-}
-.stats-lede {
-  margin: 0;
-  color: var(--text-2);
-}
-.stats-lead {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3) var(--space-5);
 }
 .stats-note {
   margin: 0;
@@ -11322,52 +11615,13 @@ table.list .stats-num {
   overflow-wrap: anywhere;
 }
 
-/* Lists: chips to choose what is shown, and tables whose numbers line up. */
-.stats-filters {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-}
-.stats-filter {
-  flex: none;
-  min-height: 32px;
-  padding: 0 var(--space-3);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius);
-  background: var(--surface);
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.stats-filter:hover {
-  background: var(--surface-2);
-  color: var(--text);
-}
-.stats-filter:focus-visible,
+/* Lists: tables whose numbers line up. */
 .stats-sort:focus-visible,
 .stats-open:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
-.stats-filter[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent-soft-text);
-  font-weight: var(--weight-semibold);
-}
-.stats-filter-count {
-  margin-inline-start: 4px;
-  color: var(--text-3);
-  font-weight: 400;
-  font-variant-numeric: tabular-nums;
-}
-.stats-filter[aria-pressed="true"] .stats-filter-count {
-  color: inherit;
-}
-.stats-sort-field,
 .stats-phone-unit {
   display: none;
 }
@@ -11378,7 +11632,11 @@ table.list .stats-num {
   align-items: start;
 }
 .stats-pages-beside {
-  grid-template-columns: minmax(0, 1fr) 368px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+/* The chosen page's own chart is beside it. */
+.stats-pages-beside .stats-spark-cell {
+  display: none;
 }
 .stats-pages-beside .stats-page-panel {
   position: sticky;
@@ -11534,34 +11792,6 @@ table.stats-pages-table :is(th, td):last-child {
   gap: var(--space-5);
   align-items: start;
 }
-.stats-switch {
-  display: inline-flex;
-  padding: 3px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--surface-3);
-}
-.stats-switch .react-aria-ToggleButton {
-  min-height: 30px;
-  padding: 0 var(--space-3);
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: none;
-  color: var(--text-2);
-  font: inherit;
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  cursor: pointer;
-}
-.stats-switch .react-aria-ToggleButton[data-selected] {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-}
-.stats-switch .react-aria-ToggleButton[data-focus-visible] {
-  outline: 2px solid var(--focus);
-  outline-offset: 1px;
-}
 .stats-drawer {
   width: min(480px, 100vw);
 }
@@ -11621,15 +11851,6 @@ table.stats-pages-table :is(th, td):last-child {
   .stats-actions {
     flex-wrap: wrap;
     gap: 0;
-  }
-  .stats-filters {
-    flex-wrap: nowrap;
-    margin-inline: calc(-1 * var(--space-4));
-    padding: 3px var(--space-4);
-    overflow-x: auto;
-  }
-  .stats-sort-field {
-    display: block;
   }
   .stats-group-lede,
   .stats-pad,
@@ -11701,18 +11922,6 @@ table.stats-pages-table :is(th, td):last-child {
 }
 
 /* ---- Redirects (docs/spec/13-admin.md#redirects) ---- */
-.redirect-toolbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-3);
-  margin-bottom: var(--space-4);
-}
-.redirect-search {
-  flex: 1 1 280px;
-  max-width: 460px;
-  margin: 0;
-}
 .redirect-path {
   padding: 0;
   border: 0;
@@ -11896,10 +12105,6 @@ table.redirect-table th:nth-child(2) {
   }
 }
 @media (max-width: 820px) {
-  .redirect-search {
-    flex-basis: 100%;
-    max-width: none;
-  }
   .redirect-trace {
     padding: var(--space-4);
   }
@@ -12156,7 +12361,7 @@ table.redirect-table th:nth-child(2) {
 :root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) {
   --bar-top: var(--keyboard);
 }
-:root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) .bar {
+:root[data-low][data-keyboard]:has(.editor:not([data-trouble]) .editor-tools .rt-toolbar) .app .bar {
   visibility: hidden;
 }
 /* A shortcut is told where there may be keys to press: not on a device with touch alone. */

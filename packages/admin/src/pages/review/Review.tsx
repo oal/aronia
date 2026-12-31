@@ -7,6 +7,7 @@ import { useQueries } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { mayRun, useAccess, useAnyPreview, useApp, useHasPreview, useSite, type ChangesetRecord } from "../../app.js";
+import { approversText } from "../../components/Approvers.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { BarSlot, PanelSlot, useCompactBar, useLentPanel } from "../../components/frame.js";
 import { fieldNameOf } from "../../components/FieldDiff.js";
@@ -54,6 +55,8 @@ export const NARROW_QUERY = "(max-width: 1099px)";
 /** A phone's screen: a page or its text, and the page drawn at a phone's width unless chosen otherwise. */
 export const PHONE_QUERY = "(max-width: 759px)";
 
+/** What is done with all of the changeset, so the core asks for the right to every entry in it. */
+const WHOLE: ReadonlySet<string> = new Set(["changesets.requestReview", "changesets.publish", "changesets.schedule", "changesets.abandon"]);
 /** Whether the panel shows the wording of the changes beside a page: this tab's last choice. */
 const WORDING_KEY = "aronia:review:wording";
 
@@ -137,11 +140,13 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const onlyChanged = since?.show === "changed";
   const rows = useMemo(() => (since === null || !onlyChanged ? allRows : allRows.filter((r) => since.changed.has(r.id)).map((r) => (r.diff === null ? r : { ...r, diff: sinceDiff(r.diff) }))), [allRows, since, onlyChanged]);
   const done = rows.filter((r) => ticked.has(r.id)).length;
+  const toTick = rows.filter((r) => !r.unreadable).length;
   const wording = published ? "looked" : "reviewed";
   const row = rows.find((r) => r.id === search.entry) ?? rows[0] ?? null;
   const selected = row?.id ?? "";
   const at = rows.findIndex((r) => r.id === selected);
-  const publishedDiff = usePublishedDiff(row?.compared ?? null);
+  const hidden = row?.unreadable === true;
+  const publishedDiff = usePublishedDiff(row === null || row.unreadable ? null : row.compared);
   // An entry whose changes couldn't be read has some, which nothing here says are none.
   const retry = published ? publishedDiff.retry : row !== null && row.diff === null && error !== null ? onRetry : null;
   const diffPending = retry === null && row !== null && (published ? publishedDiff.pending : row.diff === null);
@@ -153,7 +158,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
 
   // Its page, and how it is shown.
   const mayPreview = anyPreview && mayRun(access.data, "preview.createToken");
-  const pagesOn = mayPreview && (published !== null || hasPages(view.state));
+  const pagesOn = mayPreview && !hidden && (published !== null || hasPages(view.state));
   const pages = useReviewPages({ id, row, published: published !== null, search, enabled: pagesOn });
   const page = pages.shown;
   const support = usePreviewSupport(page ? supportKey(page.template, page.site ?? "") : null);
@@ -236,7 +241,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
     tick(row, true);
     for (let step = 1; step < rows.length; step++) {
       const next = rows[(at + step) % rows.length]!;
-      if (!ticked.has(next.id)) return enterRef.current(next.id, "first");
+      if (!next.unreadable && !ticked.has(next.id)) return enterRef.current(next.id, "first");
     }
   };
 
@@ -312,11 +317,17 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   // What the person can do.
   const actions = reviewActions(view.state, view.review);
   const mayApprove = access.data === undefined || (access.data.approve && mayRun(access.data, "changesets.approve"));
-  const canApprove = actions.canApprove && mayApprove;
-  const canReject = actions.canReject && mayRun(access.data, "changesets.reject");
-  const offers = changesetOffers(view.state, (op) => mayRun(access.data, op), view.mayRename);
+  // A decision, and publishing, are about all of it: not for someone who can't read an entry in it.
+  const unreadable = allRows.some((r) => r.unreadable);
+  const approvers = view.review.approvers ?? null;
+  const canApprove = actions.canApprove && mayApprove && !unreadable && approvers?.you !== false;
+  const canReject = actions.canReject && !unreadable && mayRun(access.data, "changesets.reject");
+  const offers = changesetOffers(view.state, (op) => !(unreadable && WHOLE.has(op)) && mayRun(access.data, op), view.mayRename);
   const busy = decision.approve.isPending || decision.reject.isPending || fetching || !complete;
-  const lead = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
+  const leads = reviewMain({ state: view.state, approved: view.review.approved, entries: rows.length, offers, canApprove, canReject, stopped: isStopped(view.conflicts, validation.result) });
+  // Asking for approval is about all of it too: someone who reads it all has to.
+  const askedByReader = view.state === "open" && unreadable && mayRun(access.data, "changesets.requestReview");
+  const lead = askedByReader && leads.says !== null ? { ...leads, says: "review.asksReader.short" as const } : leads;
   const [dialog, setDialog] = useState<ReviewDialog>(null);
   // The page on the site, of the entry on the stage, once this person published it here.
   const own = decision.live.find((p) => p.entry === selected) ?? decision.live[0];
@@ -324,10 +335,10 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const [removing, setRemoving] = useState<Held | null>(null);
   const [takingOut, setTakingOut] = useState<Held | null>(null);
   const touched = view.sites ?? [];
-  const previewable = pagesOn && published === null && rows.length > 0 && (touched.length === 0 || touched.some(hasPreview)) ? entriesWithPages(loaded.entries) : null;
+  const previewable = mayPreview && hasPages(view.state) && published === null && rows.length > 0 && (touched.length === 0 || touched.some(hasPreview)) ? entriesWithPages(loaded.entries.filter((e) => !e.unreadable)) : null;
 
   // To the editor and back: the address keeps the entry, the view and the change, so the browser's Back returns here.
-  const gone = row?.compared?.kind === "deleted";
+  const gone = hidden || row?.compared?.kind === "deleted";
   const edits = !published && offers.workIn;
   const editorSearch = published || view.state === "abandoned" ? {} : { changeset: id, ...(row?.held && openLocale(row.held) ? { locale: openLocale(row.held)! } : {}), ...(edits ? { mode: "edit" as const } : {}) };
   const toEditor = (to: EditorSearch) => {
@@ -346,19 +357,23 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
 
   const builtIn = builtInLabel(t);
   const summaryLine = (r: ReviewRow) => {
+    if (r.unreadable) return null;
     if (onlyChanged && r.diff !== null && r.diff.parts.length === 0) return null;
     const parts = r.diff ? r.diff.parts.map((p) => ({ locale: p.locale, changedFields: [...new Set(p.changes.map((c) => topField(c.path)))] })) : (r.held?.parts ?? null);
     return parts === null ? null : summaryOf({ type: r.type, parts }, model, builtIn, i18n);
   };
-  const unread =
-    retry === null ? null : (
-      <div className="review-unread" data-testid="review-unread">
-        <p>{t("review.unread")}</p>
-        <Button size="sm" onPress={retry} isDisabled={fetching}>
-          {t("common.retry")}
-        </Button>
-      </div>
-    );
+  const unread = hidden ? (
+    <p className="review-note" data-testid="review-unreadable">
+      {t("review.unreadable.text")}
+    </p>
+  ) : retry === null ? null : (
+    <div className="review-unread" data-testid="review-unread">
+      <p>{t("review.unread")}</p>
+      <Button size="sm" onPress={retry} isDisabled={fetching}>
+        {t("common.retry")}
+      </Button>
+    </div>
+  );
   const entryChanges = (level: 3 | 4) =>
     unread ? (
       unread
@@ -370,7 +385,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
       <p className="muted">{t("review.noFieldChanges")}</p>
     );
   const noPage: ReactNode =
-    pages.none === null ? null : pages.none.why === "noPreview" ? (
+    pages.none === null || hidden ? null : pages.none.why === "noPreview" ? (
       <p className="review-no-page" data-testid="compare-no-preview">
         {t("compare.noPreviewOn.text", { site: siteLabelOf(sites, pages.none.site, i18n.lang), key: `Aronia:Sites:${pages.none.site}:PreviewUrl` })}
       </p>
@@ -384,7 +399,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   // Of the selected entry: what of it the last review hadn't, beyond what its changes say.
   const sinceOf = since !== null && row !== null ? (allRows.find((r) => r.id === row.id)?.diff ?? null) : null;
   const sinceNotes =
-    since === null || sinceOf === null || !since.changed.has(sinceOf.entry)
+    since === null || hidden || sinceOf === null || !since.changed.has(sinceOf.entry)
       ? []
       : !sinceOf.since?.read
         ? [t("since.unread")]
@@ -403,10 +418,14 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const noteFirst = compact || (phone && !panelShows);
   const moved = pages.own?.previous ? { from: pages.own.previous, to: pages.own.after ?? pages.own.before ?? "/" } : null;
   const againNote = row?.compared?.changedAgain ? t("compare.note.againShort", { who: actorName(row.compared.changedAgain.by, i18n), when: i18n.dateTime(row.compared.changedAgain.at) }) : null;
-  const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done, count: rows.length });
-  const why = [...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(view.state === "in_review" && !mayApprove ? [t(offers.workIn ? "review.waitsForEditor.edit" : "review.waitsForEditor")] : [])];
+  const progressWords = t(published ? "compare.looked.progress" : "compare.progress", { done, count: toTick });
+  const whyNot = [
+    ...(unreadable ? [t("review.waitsForReader")] : !mayApprove ? [t(offers.workIn ? "review.waitsForEditor.edit" : "review.waitsForEditor")] : []),
+    ...(approvers !== null && !approvers.you ? [approversText(approvers, i18n)] : []),
+  ];
+  const why = [...(askedByReader ? [t("review.asksReader")] : []), ...(actions.why && view.state !== "open" && view.state !== "published" ? [t(actions.why)] : []), ...(view.state === "in_review" && !canApprove ? whyNot : [])];
 
-  const stepsProps: ChangeStepsProps = { index: position, count: total, before, after, onMove: steps.move, hints };
+  const stepsProps: ChangeStepsProps = { index: position, count: total, unknown: hidden, before, after, onMove: steps.move, hints };
   const display: DisplayMenuProps = {
     device,
     onDevice: (next) => replace({ ...searchRef.current, device: next }),
@@ -463,7 +482,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           takingOut={takingOut}
           onTakingOut={setTakingOut}
           onFix={() => panel.show("today", PROBLEMS_ID)}
-          onEdit={edits && row !== null ? () => toEditor(editorSearch) : null}
+          onEdit={edits && row !== null && !hidden ? () => toEditor(editorSearch) : null}
           narrow={phone || compact}
           pages={compact && showsPage ? [{ id: "display", label: t("compare.displayMenu"), icon: "phone", testId: "compare-display", items: () => <DisplayItems {...display} /> }] : []}
         />
@@ -478,10 +497,11 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
           progress={!published && !complete && loaded.consistent ? { loaded: loaded.entries.length, total: loaded.total } : null}
           problems={published || view.state === "abandoned" ? null : <ReviewProblems changeset={id} rows={rows} conflicts={view.conflicts} {...validation} />}
           history={loaded.review ? <ReviewHistory review={loaded.review} /> : null}
-          count={rows.length}
+          count={toTick}
+          empty={rows.length === 0}
           ticked={done}
           wording={wording}
-          onNext={onNext}
+          onNext={hidden ? null : onNext}
           onAdd={offers.addEntry && lead.main !== "addEntry" ? () => setDialog("addEntry") : null}
           showsWording={showsText ? null : showsWording}
           onShowWording={onShowWording}
@@ -519,12 +539,12 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
                     {t(edits ? "review.edit" : "review.open")}
                   </Link>
                 )}
-                {offers.removeEntry && row?.held ? (
+                {offers.removeEntry && !hidden && row?.held ? (
                   <Button size="sm" variant="quiet" onPress={() => setRemoving(row.held)} aria-label={t("csEntries.removeNamed", { title: row.name })} data-testid="review-remove">
                     {t("csEntries.remove")}
                   </Button>
                 ) : null}
-                {offers.takeOut && row?.held ? (
+                {offers.takeOut && !hidden && row?.held ? (
                   <Button size="sm" variant="quiet" onPress={() => setTakingOut(row.held)} aria-label={t("takeOut.actionNamed", { title: row.name })} data-testid="review-take-out">
                     {t("takeOut.action")}
                   </Button>

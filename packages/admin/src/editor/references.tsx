@@ -4,14 +4,15 @@
 // type's own blob. Thumbnails of unpublished files come through the Authoring API (uploads.file) as data URLs, which
 // the page's CSP allows.
 import { useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState } from "react";
+import { useContext, useEffect, useId, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { describeProblem } from "../api.js";
-import { AssetThumb, createAssetEntry, useThumbnail } from "../components/assets.js";
+import { AssetThumb, createAssetEntry, describeUpload, useThumbnail } from "../components/assets.js";
 import { uploadTarget } from "../model/create.js";
 import { SiteQuestion } from "../pages/assets/uploads.js";
-import { kindOf, sizeText, type FocalPoint } from "../model/assets.js";
+import { acceptOf, fileFormat, kindOf, sizeText, type FocalPoint } from "../model/assets.js";
 import { FocalPointPicker } from "./FocalPoint.js";
-import type { JsonValue } from "@aronia-cms/client";
+import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import { isSafeHref } from "@aronia-cms/richtext";
 import { useApp, useSite } from "../app.js";
 import { useNewLayer } from "../components/WorkingIn.js";
@@ -20,7 +21,8 @@ import { Button } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import { isObject, isReference, type JsonObject } from "../model/diff.js";
 import { typeLabel } from "../model/form.js";
-import { useForm, useFormValueAt, type EntryTitle } from "./context.js";
+import { FileStageContext, useForm, useFormValueAt, type EntryTitle } from "./context.js";
+import { AssetPicker } from "./AssetPicker.js";
 import { EntryPicker, type Picked } from "./Picker.js";
 import { PictureText } from "./PictureText.js";
 import type { FieldEditorProps } from "./registry.js";
@@ -32,12 +34,32 @@ function stub(entry: Picked): JsonObject {
   return { id: entry.id, type: entry.type };
 }
 
+/** Why a chosen entry can't be shown: it was deleted, or the core doesn't say it is there (deleted for good, or not the person's to read). */
+type Gone = "deleted" | "unseen";
+
+/**
+ * Whether the chosen entry is gone, once a read of it said so (`error`). The core answers a deleted entry and one the
+ * person can't read alike, but gives the events of a deleted one they could read.
+ */
+function useGone(id: string | null, error: unknown): Gone | null {
+  const { api } = useApp();
+  const missing = id !== null && isAroniaError(error, "not_found") && error.reason === "entry";
+  const events = useQuery({
+    queryKey: ["entry-gone", id],
+    enabled: missing,
+    staleTime: 60_000,
+    retry: false,
+    queryFn: async (): Promise<Gone> => ((await api.call("entries.events", { entry: id!, limit: 20 })).items.some((e) => e.type === "entry.deleted") ? "deleted" : "unseen"),
+  });
+  return !missing || events.isPending ? null : (events.data ?? "unseen");
+}
+
 /**
  * What the form knows of a referenced entry: the stub's own title, else what the picker said, else the entry's draft
  * title in the form's layer. Stubs show published titles only, so an entry that isn't published (an author made
  * yesterday, an image just uploaded) is read once for its title.
  */
-function useTitle(value: JsonValue | undefined): EntryTitle | null {
+function useTitle(value: JsonValue | undefined): (EntryTitle & { gone: Gone | null }) | null {
   const ctx = useForm();
   const { api } = useApp();
   const ref = isReference(value) ? value : null;
@@ -56,8 +78,9 @@ function useTitle(value: JsonValue | undefined): EntryTitle | null {
       return entry.sys.title;
     },
   });
+  const gone = useGone(ref?.id ?? null, draft.error);
   if (!ref) return null;
-  return { title: fromStub ?? remembered ?? draft.data ?? null, type };
+  return { title: fromStub ?? remembered ?? draft.data ?? null, type, gone };
 }
 
 function ReferenceChip({ value }: { value: JsonValue | undefined }) {
@@ -65,6 +88,14 @@ function ReferenceChip({ value }: { value: JsonValue | undefined }) {
   const ctx = useForm();
   const known = useTitle(value);
   if (!known || !isReference(value)) return null;
+  if (known.gone)
+    return (
+      <span className="ref-chip ref-gone" title={value.id} data-testid="ref-gone">
+        <Icon name="alert" />
+        <span className="ref-title">{t(known.gone === "deleted" ? "editor.ref.deleted" : "editor.ref.unseen")}</span>
+        {known.type ? <span className="chip">{typeLabel(ctx.model, known.type)}</span> : null}
+      </span>
+    );
   return (
     <span className="ref-chip" title={value.id}>
       <span className="ref-title">{known.title ?? t("entry.untitled")}</span>
@@ -440,9 +471,11 @@ export function AssetEditor(p: FieldEditorProps) {
   const id = isReference(p.value) ? p.value.id : null;
   const file = useAssetFile(id);
   const known = useTitle(p.value);
+  const gone = useGone(id, file.error);
   const assetTypes = (p.field.targets.length > 0 ? p.field.targets : [...ctx.model.types.values()].filter((ty) => ty.assetKind !== null).map((ty) => ty.key)).filter(
     (key) => ctx.model.types.get(key)?.assetKind !== null,
   );
+  const onlyImages = assetTypes.every((key) => ctx.model.types.get(key)?.assetKind === "image");
   const { sites, ready } = useSite();
   // An uploaded file that waits for the person to say which site its asset belongs to. It waits for the value the field
   // had when the question was asked (`was`): any other value, whoever set it, drops it, so an answer never replaces
@@ -490,7 +523,7 @@ export function AssetEditor(p: FieldEditorProps) {
     try {
       await work();
     } catch (error) {
-      setFailure(describeProblem(error, i18n).message);
+      setFailure(describeUpload(error, ctx.model, assetTypes, i18n).message);
     } finally {
       setBusy(null);
     }
@@ -511,14 +544,24 @@ export function AssetEditor(p: FieldEditorProps) {
       aria-describedby={p.describedBy}
       aria-busy={busy !== null}
     >
-      {id ? (
+      {gone ? (
+        <div className="asset-chosen asset-gone" data-testid="asset-gone">
+          <span className="asset-gone-mark" aria-hidden="true">
+            <Icon name={onlyImages ? "image" : "file"} />
+          </span>
+          <div className="asset-meta">
+            <span className="ref-title">{t(gone === "unseen" ? "editor.ref.unseen" : onlyImages ? "editor.asset.deletedPicture" : "editor.asset.deletedFile")}</span>
+            {p.readOnly ? null : <span className="muted">{t("editor.asset.chooseAnother")}</span>}
+          </div>
+        </div>
+      ) : id ? (
         <div className="asset-chosen">
           <Thumbnail blob={file.data?.blob ?? null} alt="" />
           <div className="asset-meta">
             <span className="ref-title">{name || t("entry.untitled")}</span>
             {file.data?.blob ? (
               <span className="muted">
-                {[file.data.blob.mediaType, file.data.blob.width && file.data.blob.height ? `${file.data.blob.width}×${file.data.blob.height}` : null].filter(Boolean).join(" · ")}
+                {[fileFormat(file.data.blob.mediaType, file.data.blob.name), file.data.blob.width && file.data.blob.height ? `${file.data.blob.width}×${file.data.blob.height}` : null].filter(Boolean).join(" · ")}
               </span>
             ) : null}
           </div>
@@ -548,7 +591,7 @@ export function AssetEditor(p: FieldEditorProps) {
           <Button size="sm" onPress={() => setOpen(true)} isDisabled={busy !== null}>
             {t("editor.asset.library")}
           </Button>
-          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...(assetTypes.every((k) => ctx.model.types.get(k)?.assetKind === "image") ? { accept: "image/*" } : {})} />
+          <FileButton label={t("editor.asset.upload")} disabled={busy !== null} onFile={(f) => void upload(f)} {...acceptOf(ctx.model, assetTypes)} />
           {id ? (
             <Button
               size="sm"
@@ -579,15 +622,16 @@ export function AssetEditor(p: FieldEditorProps) {
           }}
         />
       ) : null}
-      <EntryPicker
+      <AssetPicker
         isOpen={open}
         onOpenChange={setOpen}
-        targets={assetTypes}
+        types={assetTypes}
         model={ctx.model}
         changeset={ctx.changeset}
-        reference={{ site: ctx.site, required: p.field.required }}
-        title={t("editor.asset.pickTitle", { label: p.label })}
-        assets={{ site: ctx.site, locale: ctx.locale }}
+        place={{ from: "reference", site: ctx.site, locale: ctx.locale, required: p.field.required }}
+        title={t(onlyImages ? "editor.asset.pickPicture" : "editor.asset.pickFile", { label: p.label })}
+        readOnly={p.readOnly}
+        takenBy={ctx.takenBy ?? null}
         onPick={(entry) => {
           setAsking(null);
           ctx.titles.remember(entry.id, { title: entry.title, type: entry.type, url: entry.url ?? null });
@@ -599,7 +643,7 @@ export function AssetEditor(p: FieldEditorProps) {
   );
 }
 
-/** An asset type's file: a large preview with the focal point picker for an image, its details, and Replace. */
+/** An asset type's file: large, with the focal point picker for an image (on the stage where the asset is open there), its details, and Replace. */
 export function BlobEditor(p: FieldEditorProps) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -636,15 +680,18 @@ export function BlobEditor(p: FieldEditorProps) {
     if (!blob) return;
     p.onChange({ sha256: blob.sha256, ...(blob.name ? { name: blob.name } : {}), ...(point ? { focalPoint: { x: point.x, y: point.y } } : {}) });
   };
+  const stage = useContext(FileStageContext);
+  const onStage = stage !== null && stage.path === p.path && stage.entry === ctx.session.target.entry ? stage.place : null;
+  const shown = !blob ? null : image && large.data ? (
+    <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
+  ) : (
+    <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
+  );
   return (
     <div className="asset-editor blob-editor" id={p.id} aria-describedby={p.describedBy} aria-busy={busy !== null} data-testid="blob-editor">
+      {onStage ? createPortal(shown ?? <p className="muted">{t("editor.blob.none")}</p>, onStage) : shown}
       {blob ? (
         <>
-          {image && large.data ? (
-            <FocalPointPicker src={large.data} alt={alt} value={blob.focalPoint} readOnly={p.readOnly} onChange={setFocal} onCommit={p.onBlur} describedBy={p.describedBy} />
-          ) : (
-            <AssetThumb file={blob} alt={alt} width={1080} className="blob-preview" />
-          )}
           <div className="asset-meta blob-meta">
             <span className="ref-title">{blob.name ?? blob.sha256.slice(0, 12)}</span>
             <span className="muted" data-testid="blob-facts">

@@ -358,6 +358,21 @@ Make a database restored from another environment this one's (environment.adopt)
 
 The database's environment identity beside the host's, and whether it runs in restored mode (system.status).
 
+## `aronia events`
+
+The event log, newest first, a page at a time (events.list): what happened on the host, who did it, when and its payload. Filter by type, actor, client, entry, changeset or since a time.
+
+| Option | Description |
+|---|---|
+| `--type` `<type>` | An event type, prefix.* or * (for example entry.published, entry.* or *). |
+| `--actor` `<id>` | An actor's id, or me for the signed-in actor. |
+| `--client` `<name>` | The client the event came through, such as aronia-assistant. |
+| `--entry` `<id>` | Only events naming this entry. |
+| `--changeset`, `-c` `<id>` | Only events naming this changeset. |
+| `--since` `<time>` | Only events at this time or later (ISO 8601, such as 2026-01-01T00:00:00Z). |
+| `--limit` `<n>` | How many per page (1 to 100, default 20). |
+| `--cursor` `<cursor>` | The next page: the next of the page before. |
+
 ## `aronia export [ref…]`
 
 Export entries as a plan folder (plan.yaml, and published assets' files in files/): name entries by id, path or URL; each becomes a step that creates it by id with its visibility and its fields per locale, ready for aronia apply in any environment (a plan with a visibility needs the permission content.visibility there). With --into, write them into an existing plan instead.
@@ -373,12 +388,13 @@ Export entries as a plan folder (plan.yaml, and published assets' files in files
 
 ## `aronia find [type]`
 
-Find entries (entries.find): by type, site, title text, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
+Find entries (entries.find): by type, site, parent page, words, status, locale, editor and media type, newest first or sorted, a page at a time (meta.next).
 
 | Option | Description |
 |---|---|
-| `--q`, `-q` `<text>` | Text to look for in titles. |
+| `--q`, `-q` `<text>` | Words to find: all of them in the title, in any order and as parts of words, or in the searchable text as aronia search finds them. |
 | `--site` `<site>` | Only entries of this site. |
+| `--parent` `<id>` | Only the pages right under this page (its id), published or not. |
 | `--locale`, `-l` `<locale>` | Only entries in this locale, each summarised in it. |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
 | `--deleted` | Find deleted entries (to restore one). |
@@ -1005,7 +1021,7 @@ Register a webhook (webhooks.create): its URL, the events it gets and its filter
 |---|---|
 | `--url` `<url>` | Where deliveries are posted (https outside development). Required. |
 | `--kind` `<kind>` | events (the default) or revalidate (the cache tags of each publish). |
-| `--event` `<type>` | An event type it gets: entry.published, entry.* or *; aronia webhooks events lists them (repeat it for several). |
+| `--event` `<type>` | An event type it gets: entry.published, entry.* or *; `aronia webhooks events` lists them (repeat it for several). |
 | `--site` `<site>` | Only events about this site (repeat it for several). |
 | `--type` `<type>` | Only events about entries of this content type (repeat it for several). |
 | `--locale` `<locale>` | Only events in this locale (repeat it for several). |
@@ -1023,7 +1039,7 @@ A webhook's recent deliveries: state, attempts, the last response (webhooks.deli
 
 ## `aronia webhooks events`
 
-The event types a webhook can get: each one's label, retention and the document its deliveries carry with --include document (events.types).
+The event types a webhook can get: each one's label, retention and the document its deliveries carry with --include document (events.types). The event log is `aronia events`.
 
 ## `aronia webhooks ls`
 
@@ -1047,7 +1063,7 @@ Change a webhook (webhooks.update): only the options given change.
 |---|---|
 | `--url` `<url>` | Where deliveries are posted (https outside development). |
 | `--kind` `<kind>` | events (the default) or revalidate (the cache tags of each publish). |
-| `--event` `<type>` | An event type it gets: entry.published, entry.* or *; aronia webhooks events lists them (repeat it for several). |
+| `--event` `<type>` | An event type it gets: entry.published, entry.* or *; `aronia webhooks events` lists them (repeat it for several). |
 | `--site` `<site>` | Only events about this site (repeat it for several). |
 | `--type` `<type>` | Only events about entries of this content type (repeat it for several). |
 | `--locale` `<locale>` | Only events in this locale (repeat it for several). |

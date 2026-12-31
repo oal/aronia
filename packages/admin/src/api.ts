@@ -224,6 +224,7 @@ const REASON_TITLES: { readonly [reason: string]: PlainKey } = {
   createdInChangeset: "reason.createdInChangeset",
   visibilityLeftOut: "reason.visibilityLeftOut",
   treeCycle: "reason.treeCycle",
+  schemaPending: "reason.schemaPending",
 };
 
 /**
@@ -238,6 +239,7 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
   createdInChangeset: { message: "reason.createdInChangeset.text", hint: "reason.createdInChangeset.hint" },
   visibilityLeftOut: { message: "reason.visibilityLeftOut.text", hint: "reason.visibilityLeftOut.hint" },
   draftedChildren: { message: "reason.draftedChildren.text", hint: "reason.draftedChildren.hint" },
+  schemaPending: { message: "reason.schemaPending.text", hint: "reason.schemaPending.hint" },
 };
 
 /**
@@ -248,6 +250,18 @@ const REASON_TEXTS: { readonly [reason: string]: { message: PlainKey; hint: Plai
 export function describeProblem(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
   if (isAroniaError(error)) return fromProblem(error, i18n);
   return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null, pages: [] };
+}
+
+/**
+ * A failure to make a new entry or a copy: where the person's role doesn't reach that place, or a field it needs, in the page's words
+ * alone (the core's name the permission, and speak to an agent).
+ */
+export function describeAdding(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
+  const view = describeProblem(error, i18n);
+  if (view.reason !== "missingPermission") return view;
+  // Only a refusal of the place names what is refused there: one of a field says so in its sentence alone.
+  const place = isAroniaError(error) && error.fieldErrors.some((e) => e.code === "missingPermission");
+  return { ...view, title: i18n.t("refused.add.title"), message: i18n.t(place ? "refused.add.text" : "refused.add.field"), hint: i18n.t(place ? "refused.add.hint" : "refused.add.field.hint") };
 }
 
 /** An address of the CMS's, or the site's own (the core's `addressReserved`), in the page's words: what is there, and what to do. */
@@ -320,6 +334,7 @@ export function errorText(
 ): string {
   if (error.code === "addressReserved") return i18n.t("reason.addressReserved.error");
   if (error.reason === "draftLeased") return i18n.t("refused.leased");
+  if (error.code === "badUpload") return i18n.t("reason.badUpload.text");
   const title = error.title?.[i18n.lang];
   if (title) return title;
   if (field === null) return error.message;
@@ -340,7 +355,9 @@ function fromProblem(error: AroniaError, i18n: Pick<I18n, "t">): ProblemView {
   const stepUp = typeof error.extensions["stepUp"] === "string" ? error.extensions["stepUp"] : null;
   const key = error.reason !== null ? REASON_TITLES[error.reason] : undefined;
   const text = error.reason !== null ? REASON_TEXTS[error.reason] : undefined;
-  const explained = explainProblem(error.reason, error.extensions, i18n);
+  // A file of a kind the asset type doesn't take: the error's own words are its media type alone.
+  const wrongFile = error.fieldErrors.some((e) => e.code === "badUpload");
+  const explained = wrongFile ? { title: i18n.t("reason.badUpload"), message: i18n.t("reason.badUpload.text"), hint: i18n.t("reason.badUpload.hint") } : explainProblem(error.reason, error.extensions, i18n);
   return {
     title: explained ? explained.title : key ? i18n.t(key) : error.title,
     message: explained ? explained.message : text ? i18n.t(text.message) : (error.detail ?? error.title),

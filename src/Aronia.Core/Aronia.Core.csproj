@@ -21,6 +21,8 @@
     <InternalsVisibleTo Include="Aronia.Core.Tests" />
     <InternalsVisibleTo Include="Aronia.AspNetCore" />
     <InternalsVisibleTo Include="Aronia.Forms.Razor" />
+    <!-- Its registered SQLite functions fold text with TextFold. -->
+    <InternalsVisibleTo Include="Aronia.Sqlite" />
     <!-- Its vector indexer is one of the internal event consumers that share EventConsumerLoop. -->
     <InternalsVisibleTo Include="Aronia.Search.Vector" />
     <!-- Its guard of the result types runs each through EntryLoader.Withhold. -->

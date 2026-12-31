@@ -555,6 +555,80 @@ describe("aroniaMiddleware and resolvePage", () => {
     expect(await get()).toEqual({ text: "v2", cache: "miss" });
   });
 
+  it("forgets reads under way before purging, so a page rendered after the webhook reads the new content", async () => {
+    let content = "old";
+    let requests = 0;
+    let release!: () => void;
+    let started!: () => void;
+    const firstStarted = new Promise<void>((resolve) => (started = resolve));
+    const firstGate = new Promise<void>((resolve) => (release = resolve));
+    const fetchImpl = (async () => {
+      const n = ++requests;
+      const heading = content;
+      if (n === 1) {
+        started();
+        await firstGate;
+      }
+      return new Response(JSON.stringify({ items: [{ id: "1", type: "landingPage", locale: "en", fields: { heading } }], meta: { cacheTags: ["e:1"] } }), {
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    const cache = createTagCache();
+    const reader = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: fetchImpl });
+    const middleware = aroniaMiddleware(reader, { baseUrl: "https://cms.example.com", fetch: fetchImpl, revalidateSecret: secret, cache, statistics: false });
+    const render = async (context: ReturnType<typeof contextFor>) => {
+      const { items } = await context.locals.aronia!.client.entries("landingPage");
+      return new Response(items[0]!.fields.heading, { headers: { "content-type": "text/html" } });
+    };
+    const get = (path: string) => {
+      const context = contextFor(new Request(`https://www.example.com${path}`));
+      return middleware(context, () => render(context)) as Promise<Response>;
+    };
+    const a = get("/a");
+    await firstStarted;
+    content = "new";
+    const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:1"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+    const now = Math.floor(Date.now() / 1000);
+    const revalidate = new Request("https://www.example.com/__aronia/revalidate", {
+      method: "POST",
+      body,
+      headers: { "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+    });
+    expect(((await middleware(contextFor(revalidate), async () => new Response("app"))) as Response).status).toBe(204);
+    const b = get("/b");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    release();
+    expect(await (await a).text()).toBe("old");
+    expect(await (await b).text()).toBe("new");
+    const later = await get("/b");
+    expect(await later.text()).toBe("new");
+    expect(later.headers.get("X-Aronia-Cache")).toBe("hit");
+    expect(requests).toBe(2);
+  });
+
+  it("revalidates when the middleware's client has no forgetReads method or it throws", async () => {
+    for (const breakClient of [
+      (legacy: AroniaClient<Schema>) => delete (legacy as { forgetReads?: () => void }).forgetReads,
+      (legacy: AroniaClient<Schema>) => {
+        legacy.forgetReads = () => {
+          throw new Error("another version");
+        };
+      },
+    ]) {
+      const legacy = createClient<Schema>({ baseUrl: "https://cms.example.com", site: "main", fetch: cms });
+      breakClient(legacy);
+      const middleware = aroniaMiddleware(legacy, { ...options, revalidateSecret: secret, cache: createTagCache() });
+      const body = JSON.stringify({ type: "aronia.revalidate", timestamp: "", data: { tags: ["e:0195-home"], event: { id: "e", type: "changeset.published", at: "" }, part: 1, parts: 1 } });
+      const now = Math.floor(Date.now() / 1000);
+      const request = new Request("https://www.example.com/__aronia/revalidate", {
+        method: "POST",
+        body,
+        headers: { "webhook-id": "msg_1", "webhook-timestamp": String(now), "webhook-signature": await signWebhook(secret, "msg_1", now, body) },
+      });
+      expect(((await middleware(contextFor(request), async () => new Response("app"))) as Response).status).toBe(204);
+    }
+  });
+
   it("asks for the path as the visitor wrote it, and redirects to the location as it is", async () => {
     const paths = [...rests.map(({ sent, kept }) => ({ sent: `/old/${sent}`, kept })), ...[...froms, ...misses].map(({ sent }) => ({ sent: `/${sent}`, kept: "" }))];
     for (const { sent, kept } of paths) {

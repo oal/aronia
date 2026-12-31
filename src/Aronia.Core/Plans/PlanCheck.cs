@@ -265,6 +265,7 @@ internal sealed class PlanChecker
         // only in another changeset, also read in bulk.
         var infos = new StepInfo[_plan.Steps.Count];
         var ids = new HashSet<Guid>();
+        var createIds = new HashSet<Guid>();
         for (var i = 0; i < _plan.Steps.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -275,12 +276,15 @@ internal sealed class PlanChecker
                 if (step.Id is { } given)
                 {
                     ids.Add(given);
+                    createIds.Add(given);
                 }
                 else if (step.Key is { } key)
                 {
                     try
                     {
-                        ids.Add(_names.IdOf(key));
+                        var id = _names.IdOf(key);
+                        ids.Add(id);
+                        createIds.Add(id);
                     }
                     catch (ProblemException)
                     {
@@ -321,13 +325,25 @@ internal sealed class PlanChecker
                 _otherChangesets[row.Id] = row;
             }
         }
+        // Entries in a changeset a corrected plan may replace are as good as left behind: applying abandons it first.
+        // Only an entry the plan names can be left behind, and its head was read above: among those, a create step's
+        // entry is what applying looks up to find a replaceable changeset, so nothing walks the plan's fields again.
+        var createHeads = _storedHeads
+            .Where(p => createIds.Contains(p.Key))
+            .Select(p => p.Value)
+            .ToList();
+        var replaceable = createHeads.Count > 0
+            ? await FailedRunChangesets.FindInHeadsAsync(_ctx, createHeads, _layer, _ct).ConfigureAwait(false)
+            : [];
         foreach (var (id, head) in _storedHeads)
         {
             if (head.CreatedIn is { } createdIn && createdIn != _layer)
             {
-                if (!_otherChangesets.TryGetValue(createdIn, out var other) || other.State is ChangesetStates.Abandoned or ChangesetStates.Published)
+                if (!_otherChangesets.TryGetValue(createdIn, out var other)
+                    || other.State is ChangesetStates.Abandoned or ChangesetStates.Published
+                    || replaceable.Contains(createdIn))
                 {
-                    // Left in an abandoned or published changeset: apply removes it and creates the entry afresh.
+                    // Left in an abandoned, published or replaceable changeset: apply removes it and creates the entry afresh.
                     _leftBehind.Add(id);
                 }
                 else

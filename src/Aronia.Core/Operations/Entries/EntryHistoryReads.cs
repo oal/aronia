@@ -155,13 +155,7 @@ internal sealed class ListEntryEventsHandler : IOperationHandler<ListEntryEvents
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry with { Version = null }, lockEntry: false, ct, includeDeleted: true,
             layer: (await ctx.Content.GetEntryAsync(op.Entry.Id, ct).ConfigureAwait(false))?.CreatedIn).ConfigureAwait(false);
         var limit = op.Limit ?? 20;
-        long? before = null;
-        if (op.Cursor is { } cursor)
-        {
-            before = long.TryParse(cursor, NumberStyles.None, CultureInfo.InvariantCulture, out var position) && position > 0 ? position
-                : throw Fail.Usage(UsageReason.BadCursor, "'cursor' isn't a cursor entries.events gave out.", "Pass the 'next' of the previous page, unchanged.",
-                    [new ProblemError("/cursor", "badCursor", "not a cursor from entries.events")]);
-        }
+        var before = CursorPosition.Parse(op.Cursor, "entries.events");
         var rows = await ctx.Content.ListEntryEventsAsync(loaded.Entry.Id, before, limit + 1, ctx.Actor.HasPermission(Access.Permissions.AuditRead), ctx.Actor.Id, ct,
             ChangesetAccess.AudienceOf(ctx.Actor)).ConfigureAwait(false);
         var page = rows.Take(limit).ToList();

@@ -42,6 +42,7 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | 2026-12-22 `641371e8` Kept plans, reads together (#354) | 4.7 s | 401 ms | 189 MB | 69.0 | 19.5 ms | 38.1 ms | 452 ms | 5.37 ms | 720 ms | 72.6 MB | 229 MB | 216 MB |
 | 2026-12-22 `81351f0c` Kept plans, reads one by one | 3.8 s | 445 ms | 188 MB | 72.4 | 26.5 ms | 45.5 ms | 650 ms | 9.96 ms | 702 ms | 72.7 MB | 234 MB | 212 MB |
 | 2026-12-30 `e6ec5a07` Allocation batch | 3.1 s | 365 ms | 127 MB | 56.0 | 16.2 ms | 29.9 ms | 268 ms | 2.86 ms | 717 ms | 76.2 MB | 277 MB | 277 MB |
+| 2026-12-31 `9c709a9d` SQLite search ranks from bytes | 3.6 s | 444 ms | 127 MB | 59.2 | 18.0 ms | 34.9 ms | 573 ms | 5.47 ms | 886 ms | 77.5 MB | 255 MB | 240 MB |
 
 ## small, the small site, AMD Ryzen 9 9950X 16-Core Processor, 32 threads, 123 GB
 
@@ -56,6 +57,7 @@ Times are p50. "Empty", "At most" and "After the work" are the host's memory.
 | 2026-12-22 `5ef5159d` Search text, after | 4.0 s | 765 ms | 189 MB | – | – | – | – | – | 1 000 ms | 60.6 MB | 170 MB | 164 MB |
 | 2026-12-22 `abb47f80` Search text, before | 3.0 s | 522 ms | 188 MB | – | – | – | – | – | 710 ms | 60.5 MB | 169 MB | 161 MB |
 | 2026-12-30 `e6ec5a07` Allocation batch | 2.3 s | 445 ms | 126 MB | – | 16.0 ms | 17.4 ms | 226 ms | 2.72 ms | 660 ms | 62.3 MB | 278 MB | 278 MB |
+| 2026-12-31 `9c709a9d` SQLite search ranks from bytes | 6.7 s | 1 215 ms | 126 MB | – | 52.1 ms | 52.5 ms | 542 ms | 7.21 ms | 996 ms | 65.0 MB | 278 MB | 262 MB |
 
 ## tiny, the small site, AMD Ryzen 9 9950X 16-Core Processor, 32 threads, 123 GB
 

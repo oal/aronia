@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.Data.Sqlite;
+using Aronia.Content;
 using Aronia.Query;
 using Aronia.Schema;
 using SortKey = Aronia.Query.SortKey;
@@ -80,6 +81,8 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         var keys = query.Sort.Select(Sort).ToList();
         var order = Order(keys);
         var limit = Param(Sql.Int(query.Limit + 1));
+        var reach = Param(Sql.Long(query.Reach));
+        var offset = query.Offset > 0 ? " OFFSET " + Param(Sql.Int(query.Offset)) : "";
         var document = query.Fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", query.Fields, Param);
         var page = $"d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}" + string.Concat(keys.Select(k => ", " + k.Text));
         // The rows are sorted and cut first, and the page's documents written out after: SQLite makes a row's result columns
@@ -87,7 +90,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
         const string row = "d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.sort_keys, d.doc, d.head, d.published_at";
         var keyset = query.After is { } after ? Keyset(keys, after.Values, after.EntryId) : "true";
         string Select(string columns, string from, Part part) =>
-            $"SELECT {columns} FROM {from} WHERE {filter} AND {keyset} AND {part.Condition} ORDER BY {(part.Level ? Order(keys.Skip(1)) : order)} LIMIT {limit}";
+            $"SELECT {columns} FROM {from} WHERE {filter} AND {keyset} AND {part.Condition} ORDER BY {(part.Level ? Order(keys.Skip(1)) : order)} LIMIT {reach}";
         var parts = query.Chain.Count == 1 ? Parts(keys) : [new("true")];
         var stack = query.Source is StackSource && query.Chain.Count == 1;
         string all;
@@ -106,7 +109,7 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             }
             all = string.Join(" UNION ALL ", sides.SelectMany(side => parts.Select(part => $"SELECT * FROM ({Select(row, side, part)})")));
         }
-        return ($"SELECT {page} FROM ({all}) d ORDER BY {order} LIMIT {limit}", count, [.. _parameters]);
+        return ($"SELECT {page} FROM ({all}) d ORDER BY {order} LIMIT {limit}{offset}", count, [.. _parameters]);
     }
 
     /// <summary>Postgres's order of NULLs: last ascending, first descending (SQLite's own is the other way round).</summary>
@@ -128,17 +131,26 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
     public static List<T> ReadRanges<T>(SqliteDb db, DocumentQuery query, IReadOnlyList<string> types, Func<SqliteDataReader, T> map) =>
         new QuerySql(db, query).Ranges(types, map);
 
+    /// <summary>
+    /// Whether SQLite runs a listing as one statement instead of merged ranges. With an offset, a listing of one type, one locale and
+    /// the site's own documents reads one statement: the ranges would each read up to the offset, while one statement skips the rows once.
+    /// </summary>
+    public static bool Merges(DocumentQuery query) =>
+        query.RangeTypes is { } types && !(query.Offset > 0 && query.SiteScopedOnly && query.Chain.Count == 1 && types.Count == 1);
+
     private List<T> Ranges<T>(IReadOnlyList<string> types, Func<SqliteDataReader, T> map)
     {
         var filter = Filter();
         var keys = query.Sort.Select(Sort).ToList();
         var order = Order(keys);
         var limit = Param(Sql.Int(query.Limit + 1));
+        var reach = Param(Sql.Long(query.Reach));
+        var offset = query.Offset > 0 ? " OFFSET " + Param(Sql.Int(query.Offset)) : "";
         var site = Param(Sql.Text(query.SiteId));
         (string Where, string Key)[] scopes = query.SiteScopedOnly ? [($"d.site_id = {site}", site)] : [($"d.site_id = {site}", site), ("d.site_id IS NULL", "''")];
         var locales = query.Chain.Select(l => Param(Sql.Text(l))).ToList();
         var parts = After(keys);
-        var full = Param(Sql.Int(query.Limit));
+        var full = Param(Sql.Long((long)query.Offset + query.Limit));
         var candidates = new SqliteParameter { Value = "[]" };
         var chosen = Param(candidates);
         // The rows of the candidates, in the page's order.
@@ -175,20 +187,20 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
                         found.AddRange(db.List(
                             $"SELECT d.rowid FROM published_documents d WHERE {scope.Where} AND d.locale = {locales[i]} AND d.type = {DocumentSql.Literal(type)} "
                             + $"AND {filter} AND {part.Condition}{until}{string.Format(CultureInfo.InvariantCulture, shadowed, scope.Key)} "
-                            + $"ORDER BY {(part.Level ? Order(keys.Skip(1)) : order)} LIMIT {limit}", r => r.GetInt64(0), [.. _parameters]));
+                            + $"ORDER BY {(part.Level ? Order(keys.Skip(1)) : order)} LIMIT {reach}", r => r.GetInt64(0), [.. _parameters]));
                     }
                 }
             }
-            if (found.Count > query.Limit + 1)
+            if (found.Count > query.Reach)
             {
                 Choose();
-                found = db.List($"SELECT d.rowid {among} LIMIT {limit}", r => r.GetInt64(0), [.. _parameters]);
+                found = db.List($"SELECT d.rowid {among} LIMIT {reach}", r => r.GetInt64(0), [.. _parameters]);
             }
         }
         Choose();
         var document = query.Fields is null ? "d.doc" : DocumentCutSql.Expression("d", "d.type", query.Fields, Param);
         var page = $"d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}" + string.Concat(keys.Select(k => ", " + k.Text));
-        return db.List($"SELECT {page} {among} LIMIT {limit}", map, [.. _parameters]);
+        return db.List($"SELECT {page} {among} LIMIT {limit}{offset}", map, [.. _parameters]);
     }
 
     /// <summary>
@@ -471,8 +483,9 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
             // JSON's null comes before every other value on Postgres. A field without a value is none.
             "ne" when c.Values[0] is null => "true",
             "gt" or "gte" when c.Values[0] is null => $"{e} IS NOT NULL",
-            "eq" or "lt" or "lte" or "startsWith" when c.Values[0] is null => "false",
+            "eq" or "lt" or "lte" or "startsWith" or "containsText" when c.Values[0] is null => "false",
             "startsWith" => StartsWith(e, (string)c.Values[0]!),
+            "containsText" => ContainsText(e, (string)c.Values[0]!),
             _ => $"{e} {Operator(c.Operator)} {Json(c.Values[0])}",
         };
     }
@@ -483,8 +496,14 @@ internal sealed class QuerySql(SqliteDb db, DocumentQuery query)
 
     private string StartsWith(string expression, string prefix)
     {
-        var p = Param(Sql.Text(prefix));
-        return $"substr({expression}, 1, length({p})) = {p}";
+        var p = Param(Sql.Text(TextFold.Of(prefix)));
+        return $"text_starts({expression}, {p})";
+    }
+
+    private string ContainsText(string expression, string text)
+    {
+        var p = Param(Sql.Text(TextFold.Of(text)));
+        return $"text_contains({expression}, {p})";
     }
 
     private string SystemComparison(SystemField system, Comparison c)

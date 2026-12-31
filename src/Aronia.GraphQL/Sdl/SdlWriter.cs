@@ -608,7 +608,7 @@ internal static class SdlWriter
             if (entryTypes.Count > 0)
             {
                 sdl.Append("  \"Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged.\"\n");
-                sdl.Append("  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String): EntryConnection\n");
+                sdl.Append("  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection\n");
                 sdl.Append("  \"Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields).\"\n");
                 sdl.Append("  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection\n");
             }
@@ -632,7 +632,7 @@ internal static class SdlWriter
                     var field = _result.Listings.First(s => s.Value == key).Key;
                     sdl.Append("  \"A listing of '").Append(key).Append("' entries, filtered, sorted and paged.\"\n  ").Append(field)
                         .Append("(site: String, locale: String, where: ").Append(name).Append("Where, sort: [").Append(name)
-                        .Append("Sort!], first: Int, after: String): ").Append(name).Append("Connection\n");
+                        .Append("Sort!], first: Int, after: String, offset: Int): ").Append(name).Append("Connection\n");
                 }
                 if (_result.Counts.ContainsValue(key))
                 {
@@ -846,6 +846,7 @@ internal static class SdlWriter
           lte: String
           exists: Boolean
           startsWith: String
+          containsText: String
           match: String
         }
 

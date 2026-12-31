@@ -13,7 +13,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEve
 import { flushSync } from "react-dom";
 import { Button as AriaButton } from "react-aria-components";
 import { describeProblem } from "../api.js";
-import { mayRun, showsPeople, useAccess, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn } from "../app.js";
+import { managesPeople, mayRun, useAccessIn, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn, type Access } from "../app.js";
+import { mayCreate } from "../model/rights.js";
 import { placeOf, siteLabelOf } from "../model/site.js";
 import { tokenInput } from "../editor/preview/frame.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -82,7 +83,7 @@ const SHOWN_BESIDE = 4;
  * The types New … offers: entries and top-level pages that creationTarget says may be created for `place` (in the
  * switcher's site when possible, in the only possible site, or asking in the create step).
  */
-function quickTypes(model: FormModel | null, place: CreationPlace, sites: readonly CreationSite[]): TypeDef[] {
+function quickTypes(model: FormModel | null, access: Access | undefined, place: CreationPlace, sites: readonly CreationSite[]): TypeDef[] {
   if (!model) return [];
   return [...model.types.values()].filter(
     (type) =>
@@ -90,7 +91,7 @@ function quickTypes(model: FormModel | null, place: CreationPlace, sites: readon
       !type.singleton &&
       type.assetKind === null &&
       (!type.tree || type.parentTypes === null) &&
-      creationTarget({ type, place, sites }).offered,
+      creationTarget({ type, place, sites, may: (of, at) => mayCreate(access, at, of) }).offered,
   );
 }
 
@@ -113,6 +114,8 @@ interface Origin {
 export interface FindKey {
   /** How many times the key was pressed: the box takes the focus each time. */
   asked: number;
+  /** The words to find, when a page asked with some; null leaves what is typed. */
+  words?: string | null;
   /** Escape in the empty box: the panel and the focus as they were before the key. False when the person came by themselves. */
   back: () => boolean;
   /** Something was picked: a panel that was closed before the key closes again. */
@@ -121,13 +124,21 @@ export interface FindKey {
   left: () => void;
 }
 
-/** Ctrl/Cmd-K from anywhere in the frame: the panel's Site tab, with the focus in Find. */
-export function useFindKey(panel: PanelState): FindKey {
-  const [asked, setAsked] = useState(0);
+/** Ctrl/Cmd-K from anywhere in the frame: the panel's Site tab, with the focus in Find. `ask` does the same with words of a page's. */
+export function useFindKey(panel: PanelState): FindKey & { ask: (words: string) => void } {
+  const [{ asked, words }, setAsked] = useState<{ asked: number; words: string | null }>({ asked: 0, words: null });
   const origin = useRef<Origin | null>(null);
   const latest = useRef(panel);
   latest.current = panel;
   const mac = isMac();
+  const go = useCallback((next: string | null) => {
+    const { open, tab, select } = latest.current;
+    const focus = document.activeElement;
+    // Pressed again in the box: where the person came from stays.
+    if (!(focus instanceof HTMLElement && focus.closest(".find"))) origin.current = { focus: focus instanceof HTMLElement && focus !== document.body ? focus : null, open, tab };
+    select("site");
+    setAsked((before) => ({ asked: before.asked + 1, words: next }));
+  }, []);
   useEffect(() => {
     // A shortcut handled below it wins: Mod-K in the rich-text editor is its link picker (ProseMirror prevents the
     // default when its keymap takes a key).
@@ -136,16 +147,11 @@ export function useFindKey(panel: PanelState): FindKey {
       event.preventDefault();
       // A dialog keeps the focus until it closes.
       if (document.querySelector(".modal-overlay") !== null) return;
-      const { open, tab, select } = latest.current;
-      const focus = document.activeElement;
-      // Pressed again in the box: where the person came from stays.
-      if (!(focus instanceof HTMLElement && focus.closest(".find"))) origin.current = { focus: focus instanceof HTMLElement && focus !== document.body ? focus : null, open, tab };
-      select("site");
-      setAsked((n) => n + 1);
+      go(null);
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, [mac]);
+  }, [mac, go]);
   const back = useCallback(() => {
     const from = origin.current;
     origin.current = null;
@@ -168,7 +174,7 @@ export function useFindKey(panel: PanelState): FindKey {
   const left = useCallback(() => {
     origin.current = null;
   }, []);
-  return useMemo(() => ({ asked, back, done, left }), [asked, back, done, left]);
+  return useMemo(() => ({ asked, words, back, done, left, ask: go }), [asked, words, back, done, left, go]);
 }
 
 export interface FindProps {
@@ -196,15 +202,16 @@ export function Find({ find, finding, onFinding, onPick, onToday, initialText = 
   const keys = useRef<((event: KeyboardEvent<HTMLInputElement>) => void) | null>(null);
   const listId = useId();
   const [option, setOption] = useState<{ count: number; active: string | undefined }>({ count: 0, active: undefined });
-  const { asked, back, done, left } = find;
+  const { asked, words = null, back, done, left } = find;
   const latestFinding = useRef(onFinding);
   latestFinding.current = onFinding;
   useEffect(() => {
     if (asked === 0) return;
     latestFinding.current(true);
+    if (words !== null) setText(words);
     input.current?.focus();
     input.current?.select();
-  }, [asked]);
+  }, [asked, words]);
   const close = useCallback(() => {
     setText("");
     onFinding(false);
@@ -364,7 +371,7 @@ function Results({
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
-  const access = useAccess();
+  const access = useAccessIn(useWorkingIn().changeset);
   const navigate = useNavigate();
   const { model } = useContentModel();
   const assistant = useAssistantIfAny();
@@ -413,10 +420,10 @@ function Results({
     staleTime: 30_000,
     queryFn: () => api.call("changesets.list", { limit: LATEST_CHANGESETS, ...(scope ? { site: scope } : {}) }),
   });
-  const managesPeople = showsPeople(access.data);
+  const mayFindPeople = managesPeople(access.data);
   const people = useQuery({
     queryKey: ["people", "find", q],
-    enabled: q.length > 0 && managesPeople,
+    enabled: q.length > 0 && mayFindPeople,
     queryFn: () => api.call("users.list", { q, limit: SHOWN_BESIDE }),
   });
   const newPage = useNewPage(model, allSites ? null : site, onCreated, true);
@@ -515,7 +522,7 @@ function Results({
           void navigate({ to: "/changesets/$id", params: { id: item.id }, search: {} });
         },
       });
-    for (const user of managesPeople ? (people.data?.items ?? []) : [])
+    for (const user of mayFindPeople ? (people.data?.items ?? []) : [])
       options.push({
         id: `u:${user.id}`,
         group: "people",
@@ -524,7 +531,7 @@ function Results({
         ...(user.name && user.email ? { description: user.email, detail: <span>{user.email}</span> } : {}),
         run: () => {
           onClose();
-          void navigate({ to: "/people" });
+          void navigate({ to: "/people/$id", params: { id: user.id } });
         },
       });
   }
@@ -565,7 +572,7 @@ function Results({
   }
   if (!address && mayRun(access.data, "entries.create")) {
     const place: CreationPlace = { from: "palette", site: allSites ? null : site, locale: sites.find((s) => s.id === site)?.defaultLocale ?? null };
-    for (const type of quickTypes(model, place, sites)) {
+    for (const type of quickTypes(model, access.data, place, sites)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
     }
@@ -598,7 +605,7 @@ function Results({
   if (nothing && !changesets.isLoading && !people.isLoading) {
     const label = t("palette.newPage", { title: trimmed });
     // Under All sites the create step asks which site the page goes in.
-    const pages = allSites && mayRun(access.data, "entries.create") ? quickTypes(model, { from: "palette", site: null, locale: null }, sites).filter((type) => type.tree) : [];
+    const pages = allSites && mayRun(access.data, "entries.create") ? quickTypes(model, access.data, { from: "palette", site: null, locale: null }, sites).filter((type) => type.tree) : [];
     if (newPage.open !== null) options.push({ id: "new-page", group: "newPage", label, icon: "plus", run: () => newPage.open?.(trimmed) });
     else for (const type of pages) options.push({ id: `p:${type.key}`, group: "newPage", label: t("palette.newOf", { type: asNoun(typeLabel(model!, type.key)), title: trimmed }), icon: "plus", run: () => onCreate(type, trimmed) });
   }

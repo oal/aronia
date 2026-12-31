@@ -2487,7 +2487,17 @@ internal static class ModelParser
                     placeholder = attribute.NamedArguments.FirstOrDefault(a => a.Key == "Placeholder").Value.Value as string;
                     break;
                 case "Aronia.SearchableAttribute":
-                    if (kind is not ("text" or "slug" or "richText"))
+                    if (kind == "asset")
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable",
+                            "a field of an asset type can't hold text to index: an asset's title is often its file name"));
+                    }
+                    else if (kind is "ref" or "refs" && IsAssetReferenceTarget(typeArgument))
+                    {
+                        diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable",
+                            "a reference to an asset type can't hold text to index: an asset's title is often its file name"));
+                    }
+                    else if (kind is not ("text" or "slug" or "richText" or "ref" or "refs"))
                     {
                         diagnostics.Add(DiagnosticInfo.Create(Diagnostics.NotIndexable, location, property.Name, "Searchable", $"a {kind} field can't hold text to index"));
                     }
@@ -3390,6 +3400,10 @@ internal static class ModelParser
 
     private static bool Implements(INamedTypeSymbol type, string interfaceName) =>
         type.AllInterfaces.Any(i => i.ToDisplayString() == interfaceName);
+
+    /// <summary>Whether a reference's type argument names an asset: <c>IAsset</c> itself, or a type or interface implementing it.</summary>
+    private static bool IsAssetReferenceTarget(ITypeSymbol? target) =>
+        target is INamedTypeSymbol type && (type.ToDisplayString() == "Aronia.IAsset" || Implements(type, "Aronia.IAsset"));
 
     /// <summary>An attribute's short name, without <c>Attribute</c> or a generic arity suffix, for messages.</summary>
     private static string AttributeName(INamedTypeSymbol type)

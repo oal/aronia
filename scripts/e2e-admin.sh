@@ -104,8 +104,9 @@
 #  17. Since M21-B (scripts/admin-shots.mjs m21bFlow): grant limits. Liv invited from People as an author under one
 #      section (the limited grant chosen in the dialog, the list saying where it applies); signed in, her page tree
 #      says why part of it is read-only and marks every page outside her section Read-only (no drag handle, no changes
-#      in its menu), the editor opens such a page read-only with the reason and takes no lease, her section's page is
-#      editable; dark. Screenshots in artifacts/admin-shots/m21-b/. E2E_ONLY=m21b.
+#      in its menu), New places a page only under her section, the editor opens a page outside it read-only with the
+#      reason and takes no lease, her section's page is editable; dark. Then, as an editor of one site, a changeset with a
+#      page she can't read. Screenshots in artifacts/admin-shots/m21-b/. E2E_ONLY=m21b.
 #  18. Since M22-A (scripts/admin-shots.mjs m22aFlow): a page by its address (/admin/preview) on the stage. A changeset's
 #      Preview opens its page's entry in Browse, in the changeset; a link followed in the frame opens its page's entry, Back
 #      returns; the heading edited on the page goes into the changeset's draft; a heading changed elsewhere is edited on the
@@ -197,6 +198,10 @@
 #  32. No work left behind (scripts/admin-shots.mjs keptFlow), on a desktop and by touch: a picture uploaded into a published
 #      article goes live with it, and what will be missing is said when it is left out. Screenshots in
 #      artifacts/admin-shots/kept/. E2E_ONLY=kept.
+#  33. When a page is on the site (scripts/admin-shots.mjs endTimesFlow): a page that was never published gets the time it goes live and the
+#      time it is taken off in one dialog, one is changed and the other cancelled, and brought near, it goes live and is gone. An end
+#      time refused by name on a live page, and newer changes taken into what is scheduled. Screenshots in
+#      artifacts/admin-shots/end-times/. E2E_ONLY=end-times.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

@@ -20,17 +20,17 @@ and writes from other processes would never reach webhooks.
     its author.
   - `schema.applied`, `user.*`, `grant.*`, `token.*`, `operation.refused`, and others. As built (M7):
     `authorization.created` and `authorization.revoked` (a connection: user, client, scopes, audience; audit class).
-    As built (M8-A, audit class): `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
+    `user.invited`, `user.joined`, `user.provisioned`, `user.rolesChanged` (grants
     change as part of it, so there is no separate `grant.*`), `user.disabled`, `user.enabled`, `user.recovered`,
     `user.deleted` ([09](09-security.md#audit)); since M11-A2 `user.preferencesChanged` (user, language); since M15-B `user.invitationRevoked` (user); `user.recoveryLinkMade` (user, delivery `email` or `link`, expiry: an administrator's or the host command's recovery link, never the link itself); since M8-C `user.passkeyAdded` and `user.passkeyRemoved` (user, passkey
-id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
+id, name). `client.registered` (a dynamic
     registration or a service client: id, kind, name, roles, scopes, redirect URIs; never a secret),
     `client.secretRotated` and `client.deleted`; `connections.revoke` writes `authorization.revoked`. As built (M8-B2,
     audit class): `changeset.reviewRequested`, `changeset.approved` (the approver as the actor; the content hash, the
     step-up method and the comment), `changeset.rejected` (with the comment), `changeset.approvalDropped` (an edit
     changed what an approval was bound to; the new content hash) and `schema.planApproved` (the plan's hash, from and to
-    which manifests, the step-up method). As built (M9-B2, audit class): `graphql.documentsRegistered` (the trusted
-    documents a registration stored: their ids and operation names). As built (M10-B, audit class): `environment.adopted`
+    which manifests, the step-up method). `graphql.documentsRegistered` (the trusted
+    documents a registration stored: their ids and operation names). `environment.adopted`
     (the new identity, the one it replaced, and how many webhooks, deliveries, job runs and, since M10-B2, recovery
     requests (`recoveryRequestsCleared`) and, before v1, tokens, connections, sessions and service client secrets
     (`tokensRevoked`, `connectionsRevoked`, `sessionsEnded`, `clientSecretsCleared`) adopting quieted; all zeros on a
@@ -96,7 +96,7 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
     A claim holds a transaction-scoped advisory lock (which needs no transaction id, so it doesn't hold the horizon
     back), so two workers of one consumer never get the same batch; `AcknowledgeAsync` moves the cursor (only
     forward).
-  - As built (M6-A): every append also runs `pg_notify('aronia_events')` in its transaction, so the notification
+  - Every append also runs `pg_notify('aronia_events')` in its transaction, so the notification
     arrives when it commits. `PostgresWakeSignals` listens on one dedicated connection (`aronia_events`,
     `aronia_jobs`), reconnects with backoff after a failure, and wakes the worker loops (the search indexer, the
     webhook dispatcher, the jobs scheduler); each loop still polls on its interval, so a lost listener only slows it.
@@ -153,8 +153,8 @@ id, name). As built (M8-B1, audit class): `client.registered` (a dynamic
   request's actor, or `Actor.ForCode` for code it runs as. Passing `Actor.System` makes a handler that listens to what
   it emits feed itself.
 - **Read surfaces built on the log:**
-  - entry history (`GET /entries/{id}/events`);
-  - audit (`GET /events`);
+  - entry history (`GET /entries/{id}/events`, `entries.events`);
+  - audit (`GET /events`, `events.list`: newest first, a page at a time, filtered by type, actor, client, entry, changeset or since a time; site-limited visibility in [09](09-security.md#audit)); `GET /events/types` (`events.types`) describes the types;
   - the change feed (`GET /feed`, published changes only, filtered per site);
   - environment sync ([11 DX](11-dx-testing.md#environment-sync); as built, M10-B, `sync.changes` reads the log in
     transaction order from a cursor the target keeps).
@@ -304,19 +304,24 @@ Decided in M18's design, built in M18-B (as-built notes and deviations after the
   `form.submitted` and `*` includes it. A stored webhook can name a type whose module is no longer installed: it stays
   as it is and the admin shows the type's name. A host without the module still dispatches events of that type from the
   log to matching webhooks, so a rolling deploy loses none.
-- **`events.types`** (a read operation) lists every event type with its document source, retention class and a label
-  (en and nb), for the admin's webhook form and the CLI, including module types.
+- **`events.types`** (a read operation, the `admin` scope) lists every event type with its document source, retention
+  class and a label (en and nb), for the admin's webhook form and the CLI, including module types. Its names, labels
+  and retention classes are documentation, so no further permission is asked.
+- **`events.list`** (a read operation, `audit.read` and the `admin` scope) reads the event log newest first: filters
+  (`type` an exact name, `prefix.*` or `*`; `actor` an id or `me`; `client`; `entry`; `changeset`; `since`), `limit`
+  1 to 100 (default 20) and a `cursor`; each item carries id, type, retention, entry and changeset ids, the actor with
+  its display name, time and payload.
 
 As built (M18-B):
 
 - **Where it lives.** `EventCatalog` (core, `Events/EventCatalog.cs`) is the host's service over the core's rows and the
   event types modules register with `cms.AddEventTypes(…)`: each row holds the document source, whether it is an entry
   event, and its labels in English and Norwegian. A new core event type needs a row there (the catalog throws at startup
-  without one, and `WebhookDocumentTests` checks it). Module types have no document and are not entry events yet; saving
+  without one). Module types have no document and are not entry events yet; saving
   a webhook with `include: document` on a pattern matching one is refused `badInput` for the same reason as any event
   that isn't an entry event. `entry.checkpointSaved` is a *draft* event too (the list above left it out), and
-  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, `webhooks.manage`) returns them all,
-  and `aronia webhooks events` prints them.
+  `draft.leaseTakenOver` a *none* entry event. `events.types` (`GET /events/types`, the `admin` scope) returns them all,
+  and `aronia webhooks events` prints them; `aronia events` reads the log.
 - **Saving.** `webhooks.create` and `webhooks.update` take `include` (`document`; `update` also takes `none`, which
   drops `where` and `select`), `where` (the JSON form; `{}` removes it on `update`) and `select` (an empty string removes
   it). `WebhookDocuments.Check` refuses with the Query API's own typed reasons: `where`/`select` without `include`, an
@@ -434,7 +439,7 @@ A small scheduler kept in the database, with no external dependency.
   `aronia jobs run <name>` exists, and destructive jobs need `--allow-destructive`, which nothing else implies.
 - **Restored databases don't run jobs** until an operator turns the scheduler on for that environment, unless the job sets `RunsWhenRestored = true`. A copy of
   production started on a laptop never empties a recycle bin or sends emails. Local copies need the scheduler off for exactly this reason.
-- As built (M6-A): schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
+- Schedules are five-field cron in UTC (`*`, lists, ranges, steps) or intervals (`30s`, `5m`, `2h`,
   `1d`). The jobs loop (the worker role's `JobService`, with `Aronia:Jobs:Enabled`, default on) turns every
   `Aronia:Jobs:Interval` (default 15 s), when a run is queued, or when a running run ends. After a failed turn, or one
   that finds a run whose outcome couldn't be written, only the interval counts. Each turn moves each due
@@ -524,27 +529,24 @@ on a schedule or queued.
   `needs_confirmation`/`confirmTokenRequired`. With an idempotency key that already stored a result,
   `ExecuteConfirmedAsync` returns it before the dry run; a change between its dry run and its call is
   `conflict`/`approvalStale` and changes nothing. Built-in jobs keep their direct storage access.
-- **As built (M18-A).** A job with input is registered with `cms.AddJob<TJob, TInput>()` and declares
+- **Input.** A job with input is registered with `cms.AddJob<TJob, TInput>()` and declares
   `static JsonTypeInfo<TInput> InputType` (its JSON schema comes from that contract, as operations' do); a job with a
   schedule and input sets `InputOptional = true`. `IJobQueue` is in DI (its own transaction) and is
   `EventHandlerContext.Jobs` in a handler (the handler's); input that doesn't fit the contract throws there, and
   `jobs.run` refuses it with `badInput` and the errors under `/input`. `Key` deduplicates only against a run that is
   queued and was never attempted (`job_runs_waiting_key`), so a run being retried or running doesn't swallow new work.
-  `job_runs` has `input jsonb` and `key text`; the trigger is `schedule`, `manual` or `code` (rows that said `request`
-  became `code`). `Aronia:Jobs:MaxConcurrent` (default 4) caps the runs in progress in the process for the worker loop
+  `job_runs` has `input jsonb` and `key text`; the trigger is `schedule`, `manual` or `code`. `Aronia:Jobs:MaxConcurrent` (default 4) caps the runs in progress in the process for the worker loop
   and for `RunPendingAsync`/`RunDueAsync` too; those direct calls still run queued runs until none is left, and await
   them. They return without waiting for a slot when nothing is runnable, even beside a loop whose slots are all busy,
   and throw `InvalidOperationException` when called from inside a running job, because a job queues work with
   `IJobQueue` instead. A slot freed by a direct call wakes the worker loop. `jobs.get`
-  shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. Deviation:
-  `aronia sync pull` carries no job runs, so there is nothing to scrub there; instead adopting a restored database
-  (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` and
+  shows `inputSchema` and `inputRequired`, a run its `input`, `key`, `concurrencyKey` and `notBefore`. `aronia sync pull`
+  carries no job runs. Adopting a restored database (`aronia env adopt`) empties every run's input, which came from another environment. `JobContext.ExecuteAsync` and
   `JobContext.ExecuteConfirmedAsync` run an operation as `system:{job}` in its own transaction (`Actor.ForCode`).
 
 ## Event handlers
 
-Built in M18-A ([ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)). An **event
-handler** is the site's own code reacting to events after they commit. It never runs before a write and can't veto or
+An **event handler** ([ADR 0030](../adr/0030-event-handlers-commit-with-their-cursor.md)) is the site's own code reacting to events after they commit. It never runs before a write and can't veto or
 change one: rules stay in the core.
 
 ```csharp
@@ -633,7 +635,7 @@ public sealed class NotifySlack : IEventHandler
 - Query API search (`GET /search`) respects site, locale, visibility, a listing's `where` (applied before candidates
   are chosen, in full text and vector search) and preview overlays. Authoring search also
   includes drafts and is filtered by permissions.
-- As built (M4-B): `search_documents` holds one row per published document (shared entries once per locale, like
+- `search_documents` holds one row per published document (shared entries once per locale, like
   published documents). The **search indexer** (`SearchIndexer`, consumer `search`, the worker role's
   `SearchIndexService`, every `Aronia:Worker:SearchIndexInterval`, default 2 s) claims the events after its cursor (in
   transaction order, so a late-committing publish is still indexed), recomputes the search documents of every entry
@@ -680,6 +682,21 @@ public sealed class NotifySlack : IEventHandler
   0.1.0-preview.6, [06](06-api.md#query-api)). For that a search document also keeps its words as written
   (`search_documents.words`: the same expression in the `simple` configuration, with a GIN index of its own; a pass
   rebuilds every search document when one has no words). `pg_trgm` fuzzy title matching and Authoring API search are not built yet.
+- **Referenced titles** (`[Searchable]` on `Ref<T>`/`Refs<T>`, [04](04-schema.md#editor-and-query-metadata)): the
+  title indexed is the target's published title, the first locale of the referrer's reading chain that has one; drafts
+  and preview stacks use it too, so autosaving an author doesn't reindex its entries. Only one level is followed. A
+  target is indexed only when every reader of the referrer can read it (the referrer's effective visibility implies the
+  target's), else nobody finds the referrer by it, members included. A shared referrer indexes only shared targets;
+  self-references and assets reached through a broad reference are skipped, and a shared component is never followed.
+  Each target counts once per document at its highest weight, bounded to 1,000 targets and 10,000 characters in
+  document order. Titles are in the search vector and words, never in the title-only vector, snippet text or vector
+  paragraphs: a hit found only by one shows the start of the entry's own text with no marks, and a rename makes no
+  embedding call. A target's publish, unpublish, delete or visibility change (including one cascaded to descendants)
+  refreshes the entries that refer to it and, for a visibility change, the pages drafted under it; draft referrers are
+  found even when they have no published document. Unchanged referrers are not rewritten: a move or a non-title publish
+  rewrites none. The indexer trails publishing, so a just-restricted target can still find an entry until its next
+  pass. Applying a schema change rebuilds the index, so adding or removing the attribute takes effect without
+  republishing.
 - **The text snippets are excerpted from** is kept with a published document's search document, on both storages: taking it out of a long
   rich text for every hit was most of what a search with snippets cost.
   - `snippet_text` is the entry's searchable text as a snippet has it ([06](06-api.md#query-api)), its first 20 000 characters, and
@@ -699,7 +716,7 @@ public sealed class NotifySlack : IEventHandler
     and their text is read in process by `SearchTexts` (and headlined by Postgres for the page's rows).
   - `SearchSections.Version` and SQLite's `SearchText.Version` were raised when rich text stopped at embedded components;
     Postgres migration `0024` deletes the `search.fts` fingerprint so the index is built again.
-- As built (M10-A), **vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
+- **Vector search** (`Aronia.Search.Vector`, `cms.AddVectorSearch()`, configured by
   `Aronia:Search:Vector`; [ADR 0026](../adr/0026-vector-search-on-pgvector-with-microsoft-extensions-ai.md)):
   - **Embeddings** come from a Microsoft.Extensions.AI `IEmbeddingGenerator<string, Embedding<float>>` (what the spec
     called `IEmbeddingProvider`): the host's own when it registers one (any MEAI generator: OpenAI's SDK, Azure,
@@ -718,7 +735,8 @@ public sealed class NotifySlack : IEventHandler
     `vector_chunks` again (under an advisory lock), and the indexer builds it from the published documents.
   - **Chunks.** A published document's text is its title and its `[Searchable]` fields without personal data (rich text block by block, stopping
     at embedded components; the same nested components and plain objects, skipping shared components and inherited
-    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order), as paragraphs
+    restrictions, and the same 100 000-character limit on nested text per entry, cut in document order; referenced
+    titles are not in it), as paragraphs
     packed into chunks of about `ChunkCharacters` (1500), a longer paragraph cut at words with `ChunkOverlap` (200)
     repeated, at most `MaxChunksPerDocument` (64); one row per (entry, locale, site) chunk. `DocumentText.Version` is
     part of what a chunk is made by (`vector_meta.text_version` and each chunk's text hash), so a change to the rule
@@ -971,8 +989,7 @@ decompression-bomb checks):
   read the header again, so a blob that predates a lower limit is refused too. Animated images render their first
   frame. libvips' operation cache is off, its loaders marked untrusted are blocked (`BlockUntrusted`), and its threads
   per operation are the processors divided by the transform cap (`LibvipsThreads` overrides), so concurrent renders don't
-  each spread over every core. An adversarial set (huge declared dimensions in a few dozen bytes, a thin image, many
-  frames, deep samples) is refused in milliseconds (`MediaAvifTests`).
+  each spread over every core.
 - **Transform policy.** The unsigned space is small enough for a cache to hold: without a signature, a URL may name a
   preset (with an optional `w` bucket and `fmt` among the preset's formats) or a `w` from `Aronia:Media:Widths`
   (64 … 3840, with an optional `fmt` of `avif`, `webp` or `jpeg`), either with `dpr` 1 or 2, and an unsigned transform never
@@ -1400,19 +1417,6 @@ connections as `aronia`, **read-only**, so one statement joins the two.
   and a query with captured parameters changes with it. An `IQueryable` built before the plan and kept, then run
   again after it, still carries the old SQL: after a rename it returns 0 rows, so build the query again. A compiled
   query (`EF.CompileAsyncQuery`) also keeps the SQL it was built with until the process restarts.
-- The tests (`EntityFrameworkBridgeTests` on Postgres and on SQLite, `Aronia.Sqlite.Tests`' `EntityFrameworkTests` for
-  what only SQLite does) check the statement's expressions and, with `EXPLAIN` over 5 000 seeded
-  documents, that a field's filter uses its value index, a direct sort on a `[Sortable]` text field uses its key
-  index, and a join from the app's rows uses `published_documents_key`; the sorting word fixtures in nb, sv and en
-  match the Query API's listing for the same reader (ascending and descending, with nulls, paging, `ThenBy`, joins,
-  several `Published<T>`, the fallback chain's `DISTINCT ON`, a subquery and a compiled query), renamed fields sort
-  by their keys, and no sort key column is exposed; and null tests on JSON nulls, collections and joins between two
-  `Published<T>`, the refusals, `[AllowedIn]`, `Entry` after the context is disposed and while a plan is pending, and
-  queries rebuilt when a schema plan applied while the app runs adds `[Sortable]` or renames a field.
-  `scripts/e2e-efcore.sh` proves it end to end on both storages (`ARONIA_E2E_STORAGE=sqlite`): an app from
-  `dotnet new aronia` on the packed packages, migrated with `dotnet ef`, read over its own endpoints (including a
-  sorted `[Sortable]` text field) while content is edited, published in a changeset, unpublished and renamed, with the
-  CMS publishing while the app writes, and on a compiled model.
 
 ## Statistics
 

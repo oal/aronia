@@ -2,7 +2,7 @@
 // Norwegian, its page tree with drafts, a lease and a deleted page, changesets in every state (an agent's among them),
 // and the people who work on it. Everything answers through the shared fake host (fakeHost.tsx): `libraryHost` is a
 // Handler, with options for where the tab's edits go. Never imported by the app.
-import { ADMIN_CLIENT, accessOf, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
+import { ADMIN_CLIENT, accessOf, hasWords, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -235,6 +235,9 @@ const withEditor: typeof changesetRecords = {
   [changesets.children]: changeset(changesets.children, "The children's corner", people.ola, "open", { reviewRequestedAt: ago(60 * 26) }),
 };
 
+/** Who can approve what Ola asks about, as changesets.get and entries.approvers answer: Nora and Kari, or Ola. */
+export const approvers = { names: ["Kari Nilsen", "Nora Berg"], count: 2, you: true };
+
 /** What changesets.get says beyond the list of one that was asked about: who asked, what came back, and how many entries. */
 function reviewed(record: { [key: string]: Json }): { [key: string]: Json } {
   if (!record["reviewRequestedAt"]) return record;
@@ -251,6 +254,7 @@ function reviewed(record: { [key: string]: Json }): { [key: string]: Json } {
       approvalPath: `/admin/changesets/${record["id"] as string}`,
       history: [],
       authors: [],
+      approvers,
     },
   };
 }
@@ -322,6 +326,8 @@ export function typeList(type: string): Json[] {
 }
 
 export interface LibraryOptions {
+  /** A page that should be off the site by now, and isn't: a live page under it. */
+  stillLive?: boolean;
   /**
    * The second site (events.example.org, without a preview address) beside the library's: the site switcher shows, and
    * Ola reads both, so the tab starts on All sites.
@@ -345,8 +351,8 @@ export interface LibraryOptions {
   nothingInReview?: boolean;
   /** With two sites, a third: City Museum (two words, so two letters in its mark), with its root page. */
   museum?: boolean;
-  /** Ola's grant is limited to this page's subtree (M21-B): the tree says, per page, what he may change there. */
-  limitedTo?: string;
+  /** Ola's grant is limited (M21-B): to a page's subtree, to a type or to a site. The tree says, per page, what he may change there. */
+  limitedTo?: LimitedTo;
   /** Ola may make preview tokens (Today's Compare, with a preview site). */
   previews?: boolean;
 }
@@ -360,26 +366,36 @@ const everyRight = ["content.write", "content.publish", "content.delete"];
 export const unsitedTypes = ["article", "author", "tag", "image"];
 const unsited: Json = unsitedTypes.map((type) => ({ type, permissions: ["content.read", ...everyRight], publishDirectly: true, publishApproval: null, readOnlyFields: [] }));
 
-/** access.mine for an author limited to a page's subtree: content.read everywhere, the rest only under the page. */
-function limitedAccess(subtree: string): { [key: string]: Json } {
-  const pageTypes = (manifest as { types: { key: string; kind: string }[] }).types.filter((t) => t.kind === "page").map((t) => t.key);
+/** What a grant is limited to: a page and what is under it, one type, or one site. */
+export type LimitedTo = string | { type: string } | { site: string };
+
+/**
+ * access.mine for a person whose one grant is limited, as the core answers it: what they may do with every entry of a type, and where
+ * they may make a new one (`create`). Reading is narrowed by a site alone.
+ */
+function limitedAccess(to: LimitedTo, served: readonly string[]): { [key: string]: Json } {
+  const types = (manifest as { types: { key: string; kind: string; route?: { tree?: boolean } | null }[] }).types.filter((t) => t.kind !== "component");
+  const everything = ["content.read", ...everyRight];
+  const row = (type: (typeof types)[number], site: string | null): Json => {
+    const whole = typeof to !== "string" && ("type" in to ? to.type === type.key : to.site === site);
+    const under = typeof to === "string" && site === "main" && type.kind === "page" ? [to] : [];
+    return {
+      type: type.key,
+      permissions: whole ? everything : [],
+      publishDirectly: true,
+      publishApproval: null,
+      readOnlyFields: [],
+      limited: typeof to === "string" ? [{ permissions: everything, subtree: to, locales: null, ownOnly: false }] : [],
+      create: { anywhere: whole, under },
+    };
+  };
+  const reads = typeof to !== "string" && "site" in to ? [to.site] : served;
   return accessOf({
     operations,
     approve: false,
-    permissions: ["content.read", ...everyRight],
-    sites: [
-      {
-        site: "main",
-        types: pageTypes.map((type) => ({
-          type,
-          permissions: ["content.read"],
-          publishDirectly: true,
-          publishApproval: null,
-          readOnlyFields: [],
-          limited: [{ permissions: everyRight, subtree, locales: null, ownOnly: false }],
-        })),
-      },
-    ],
+    permissions: everything,
+    sites: reads.map((site) => ({ site, types: types.map((type) => row(type, site)) })),
+    unsited: types.filter((t) => unsitedTypes.includes(t.key)).map((type) => row(type, null)),
   });
 }
 
@@ -395,6 +411,7 @@ const operations = [
   "entries.update",
   "entries.move",
   "entries.unpublish",
+  "entries.setPublishUntil",
   "entries.delete",
   "entries.restore",
   "entries.duplicate",
@@ -424,6 +441,15 @@ export const brokenFavicon = "data:image/png;base64,bm90IGFuIGltYWdl";
 /** The library's origin (sites.list's `origin` for `main`). */
 export const libraryOrigin = "https://library.example.com";
 
+/** What `stillLive` lists. */
+const stillLive: Json = {
+  id: ids.oldExhibition, type: "landingPage", locale: "en", title: "Winter exhibition", status: "published", site: "main", url: "/winter-exhibition", locales: ["en"], parent: ids.home, updatedAt: ago(60 * 30), publishUntil: ago(90),
+  publishUntilFailed: {
+    title: "The page still has live children", status: 422, code: "validation", reason: "liveChildren", detail: "1 published page(s) sit under it.",
+    errors: [{ pointer: "/children/0", code: "liveChildren", message: "It is a live child in 'en'", target: ids.about, locale: "en" }],
+  },
+};
+
 /** The library as the fake host answers it. */
 export function libraryHost(options: LibraryOptions = {}): Handler {
   return (call: Call) => {
@@ -435,7 +461,7 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     if (path === `${BASE}/access`)
       return ok(
         options.limitedTo
-          ? limitedAccess(options.limitedTo)
+          ? limitedAccess(options.limitedTo, options.twoSites ? ["main", "events"] : ["main"])
           : accessOf({
               operations: options.previews ? [...operations, "preview.createToken"] : operations,
               approve: options.approve ?? true,
@@ -500,8 +526,13 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
       const limitedTo = options.limitedTo;
       if (limitedTo === undefined) return ok({ site: "main", changeset: layer, items, next: null });
       // The core's per-page rights: everything at and under the grant's page, nothing elsewhere.
-      const under = (n: Json) => { const o = n as { id: string; parent: string | null }; return o.id === limitedTo || o.parent === limitedTo; };
-      const rights = (n: Json) => (under(n) ? { variant: everyRight, invariant: everyRight } : { variant: [], invariant: [] });
+      // A copy goes beside its original, so not of the grant's own page.
+      const rights = (n: Json) => {
+        const { id: page, type, parent } = n as { id: string; type: string; parent: string | null };
+        const below = typeof limitedTo === "string" ? parent === limitedTo : "type" in limitedTo ? limitedTo.type === type : limitedTo.site === "main";
+        const all = below || page === limitedTo;
+        return { variant: all ? everyRight : [], invariant: all ? everyRight : [], duplicate: below };
+      };
       return ok({ site: "main", changeset: layer, items: items.map((n) => ({ ...(n as { [key: string]: Json }), rights: rights(n) })), next: null });
     }
     if (path.startsWith(`${BASE}/changesets/`) && call.method === "GET") {
@@ -524,12 +555,23 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
     }
     if (path === `${BASE}/entries`) {
       if (options.empty) return ok({ items: [], next: null });
+      if (q.get("publishUntilFailed") === "true") return ok({ items: options.stillLive ? [stillLive] : [], next: null });
       if (q.get("editedBy") === "me") {
         // entries.find's `status`: `draft` isn't on the site, `changed` is, with edits.
         const status = q.get("status") === "draft" ? "unpublished" : q.get("status");
         return ok({ items: recent(layer).filter((e) => status === null || (e as { status: string }).status === status), next: null });
       }
       const types = q.getAll("type");
+      // The pages under others, themselves too.
+      const within = (q.get("within") ?? "").split(",").filter((id) => id !== "");
+      if (within.length > 0)
+        return ok({
+          items: within.flatMap((id) => [...[treePage(id, layer)].filter((n) => n !== null), ...treeLevel(id, layer)]).filter((n) => {
+            const page = n as { type: string; title: string | null };
+            return q.getAll("type").flatMap((t) => t.split(",")).includes(page.type) && hasWords(page.title, q.get("q") ?? "");
+          }),
+          next: null,
+        });
       if (types.includes("menu"))
         return ok({
           items: [
@@ -543,8 +585,14 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
           items: [{ id: ids.oldExhibition, type: "landingPage", locale: "en", title: "Winter exhibition", status: "published", site: "main", url: null, locales: ["en"], parent: ids.home, updatedAt: ago(60 * 30), deleted: true, unplacedChildren: 2, lastEdit: { at: ago(60 * 30), by: people.nora } }],
           next: null,
         });
-      return ok({ items: typeList(types[0] ?? "article"), next: null });
+      const status = q.get("status") === "draft" ? "unpublished" : q.get("status");
+      const matches = (e: Json) => {
+        const row = e as { title: string | null; status: string; statuses?: { status: string }[] };
+        return hasWords(row.title, q.get("q") ?? "") && (status === null || row.status === status || (row.statuses ?? []).some((s) => s.status === status));
+      };
+      return ok({ items: typeList(types[0] ?? "article").filter(matches), next: null });
     }
+    if (path === `${BASE}/entries/approvers`) return ok({ approvers });
     if (path === `${BASE}/entries/search`) {
       const text = (q.get("q") ?? "").toLowerCase();
       const hits: { id: string; type: string; title: string; url: string | null; site: string | null }[] = [
@@ -623,6 +671,8 @@ export interface EditorOptions {
   problems?: boolean;
   /** The core's answer under grant limits (M21-B): what the reader may change here (empty lists: the page is outside them). */
   rights?: { variant: string[]; invariant: string[] };
+  /** The person asks for an approval instead of publishing. */
+  asks?: boolean;
   /** The page is the events site's (a second site, without a preview address here). */
   site?: "main" | "events";
 }
@@ -707,6 +757,7 @@ const editorOperations = [
   "changesets.validate",
   "entries.validate",
   "changesets.requestReview",
+  "entries.approvers",
   "changesets.publish",
 ];
 
@@ -718,7 +769,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
     const path = url.pathname;
     const locale = url.searchParams.get("locale") === "nb" ? "nb" : "en";
     if (path === `${BASE}/access`)
-      return ok(accessOf({ operations: editorOperations, unsited, ...(options.site === "events" ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }));
+      return ok(accessOf({ operations: options.asks ? [...editorOperations.filter((o) => o !== "changesets.publish"), "changesets.create", "changesets.addEntry"] : editorOperations, unsited, ...(options.asks ? { publishDirectly: false } : {}), ...(options.site === "events" ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }));
     if (path === `${BASE}/entries/${ids.gardenTalk}` && call.method === "GET") return ok(gardenTalk(locale, options));
     if (path === `${BASE}/entries/${ids.gardenTalk}/leases`) {
       if (options.agentLease && locale === "en") return ok({ entry: ids.gardenTalk, locale, changeset: null, held: false, lease: agentLeaseOf(), takenOver: false, renewAfter: 30 });
@@ -778,7 +829,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
     }
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
-    if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/drafts")) return ok({ entry: path.split("/").at(-2)!, items: [] });
+    if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/drafts")) return ok({ entry: path.split("/").at(-2)!, items: [], changes: [] });
     if (path.startsWith(`${BASE}/entries/`) && call.method === "GET" && path.split("/").length === 6) {
       const id = path.split("/")[5]!;
       const titles: { [id: string]: [string, string] } = { "0195f3b0-0000-7000-8000-0000000000a2": ["author", "Ingrid Berg"], "0195f3b0-0000-7000-8000-0000000003a1": ["image", "Snow on a mountain ridge under moving clouds"], [ids.hours]: ["landingPage", "Opening hours"] };
@@ -803,7 +854,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
 const by = (who: { kind: string; id: string; client: string | null; name: string }): Json => ({ kind: who.kind, id: who.id, client: who.client, name: who.name });
 
 /** A changeset's review state; `requested` by Nora (or the owner) with a comment. */
-function reviewOf(id: string, state: string, owner: Json, options: { approved?: boolean; stale?: boolean; rejected?: boolean } = {}): { [key: string]: Json } {
+function reviewOf(id: string, state: string, owner: Json, options: { approved?: boolean; stale?: boolean; rejected?: boolean; approve?: boolean; unreadable?: boolean } = {}): { [key: string]: Json } {
   const requested = state === "in_review" || state === "approved" || state === "scheduled" || options.rejected;
   const requester = owner as { kind: string; id: string; client: string | null; name: string };
   const history: Json[] = [];
@@ -818,6 +869,7 @@ function reviewOf(id: string, state: string, owner: Json, options: { approved?: 
     approvalStale: options.stale ?? false,
     approvalPath: `/admin/changesets/${id}`,
     history,
+    ...(state === "open" || state === "in_review" ? { approvers: { ...approvers, you: (options.approve ?? true) && !options.unreadable } } : {}),
     authors: [{ ...(owner as { [key: string]: Json }), agent: requester.client !== null, firstAt: ago(60 * 24) }, ...(id === changesets.newsletter ? [{ ...people.kari, agent: false, firstAt: ago(60 * 5) }] : [])],
   };
 }
@@ -871,15 +923,19 @@ export interface ChangesetOptions {
   missing?: boolean;
   /** Publishing is refused for want of approval. */
   needsApproval?: boolean;
+  /** Whether the person may approve (default: they may). */
+  approve?: boolean;
+  /** Board members is on a site the person doesn't read: the core says that it is changed, and nothing of it. */
+  unreadable?: boolean;
   /** Its text changes hold lines of code far wider than a phone, and publishing lists this many entries. */
   long?: number;
 }
 
 /** A changeset as changesets.get answers, with its entries, review and conflicts. */
 export function changesetView(id: string, options: ChangesetOptions = {}): { [key: string]: Json } {
-  const record = changesetRecords[id] ?? changesetRecords[changesets.newsletter]!;
+  const record = changesetRecords[id] ?? withEditor[id] ?? changesetRecords[changesets.newsletter]!;
   const state = options.state ?? (record["state"] as string);
-  const entries = changesetEntries(id);
+  const entries = changesetEntries(id).map((e) => ((e as { id: string }).id === ids.board && options.unreadable ? { ...withheld, id: ids.board, type: "landingPage" } : e));
   return {
     ...record,
     state,
@@ -901,6 +957,9 @@ const longCode = {
   before: doc(para(txt("Add the talk to your own calendar:")), codeBlock(longLine(2026)), para(txt("Or ask at the desk.")), codeBlock(longLine(2025))),
   after: doc(para(txt("Add the talk to your own calendar:")), codeBlock(longLine(2027)), para(txt("Or ask at the desk.")), codeBlock(longLine(2025))),
 };
+
+/** An entry of a site the person doesn't read, but for its id and type. */
+const withheld = { title: null, created: false, parts: [], changes: [], unreadable: true };
 
 /** What publishing a changeset changes, by entry and locale (changesets.diff). */
 export function changesetDiff(id: string, options: ChangesetOptions = {}): Json {
@@ -951,6 +1010,7 @@ export function changesetDiff(id: string, options: ChangesetOptions = {}): Json 
             visibility: { before: ["members"], after: ["public"], widens: true, pages: [{ entry: ids.board, before: [["members"]], after: [], widens: true }], count: 3 },
           },
         ];
+  if (options.unreadable) items = items.map((e) => ((e as { entry: string }).entry === ids.board ? { ...withheld, entry: ids.board, type: "landingPage" } : e));
   if (options.endTimes) {
     items = items.map((e) =>
       (e as { entry: string }).entry === ids.gardenTalk
@@ -1078,6 +1138,7 @@ const changesetOperations = [
   "changesets.update",
   "changesets.removeEntry",
   "changesets.requestReview",
+  "entries.approvers",
   "changesets.schedule",
   "changesets.unschedule",
   "changesets.publish",
@@ -1406,7 +1467,7 @@ export function assetHost(options: AssetOptions = {}): Handler {
       if (url.searchParams.get("deleted") === "true" || options.deleted)
         return ok({ items: [assetRow(assetIds.oldBanner, "Winter exhibition banner", "image", assetFile("a1".repeat(32), "winter-banner.jpg", "image/jpeg"), 60 * 24 * 9, { deleted: true, status: "unpublished" })], next: null });
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
-      return ok({ items: assetRows().filter((r) => q === "" || ((r as { title: string | null }).title ?? "").toLowerCase().includes(q)), next: "cursor-2" });
+      return ok({ items: assetRows().filter((r) => hasWords((r as { title: string | null }).title, q)), next: "cursor-2" });
     }
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) {
       const picture = pictures[path.split("/")[5] ?? ""];
@@ -1486,6 +1547,8 @@ export interface PeopleOptions {
   needsStepUp?: boolean;
   /** The host has no email sender: invitations and recovery links by email fail with emailUnavailable. */
   noEmail?: boolean;
+  /** The person may see everyone's connected apps too (tokens.manage). */
+  connections?: boolean;
 }
 
 const peopleOperations = [...operations, "users.list", "users.get", "users.invite", "users.recover", "users.setRoles", "users.disable", "users.enable", "users.delete", "users.revokeInvitation", "roles.list"];
@@ -1504,7 +1567,8 @@ export function peopleHost(options: PeopleOptions = {}): Handler {
     const url = new URL(call.path, "https://cms.example.com");
     const path = url.pathname;
     const dry = url.searchParams.get("dryRun") === "true";
-    if (path === `${BASE}/access`) return ok(accessOf({ operations: peopleOperations, permissions: ["content.read", "content.write", "users.manage", "roles.manage", "changesets.approve"] }));
+    if (path === `${BASE}/access`) return ok(accessOf({ operations: peopleOperations, permissions: ["content.read", "content.write", "users.manage", "roles.manage", "changesets.approve", ...(options.connections ? ["tokens.manage"] : [])] }));
+    if (path === `${BASE}/connections`) return ok(everyonesConnections());
     if (path === `${BASE}/roles`) return ok(roleList);
     if (path === `${BASE}/users` && call.method === "GET") {
       if (options.empty) return ok({ items: [], next: null });
@@ -1515,7 +1579,7 @@ export function peopleHost(options: PeopleOptions = {}): Handler {
     if (path.startsWith(`${BASE}/users/`) && call.method === "GET") {
       const id = decodeURIComponent(path.slice(`${BASE}/users/`.length));
       const found = peopleRows().find((p) => (p as { id: string }).id === id);
-      if (found) return ok(found);
+      return found ? ok(found) : problemOf(404, "not_found", "userNotFound", `There is no user '${id}'.`, "List the users.");
     }
     if (options.needsStepUp && path.startsWith(`${BASE}/users`) && call.method !== "GET" && !/\/(disable|invitation\/revoke)$/.test(path))
       return problemOf(403, "refused", "stepUpRequired", "Changing someone's access from a session needs a step-up.", "Confirm it's you, then try again.", { stepUp: "/auth/step-up?return=%2Fadmin%2Fpeople" });
@@ -1576,6 +1640,12 @@ export function connectionList(): Json {
     ],
     next: null,
   };
+}
+
+/** Everyone's: Ola's, and Claude for Kari. */
+function everyonesConnections(): Json {
+  const { items } = connectionList() as { items: { [key: string]: Json }[] };
+  return { items: [...items, { ...items[0], id: "c4", user: people.kari.id }], next: null };
 }
 
 export interface SettingsOptions {
@@ -1653,7 +1723,7 @@ export function schemaHost(options: { approved?: boolean; upToDate?: boolean } =
               ],
         },
       });
-    if (path === `${BASE}/schema/approve`) return ok({ planHash, approved: true });
+    if (path === `${BASE}/schema/plan/approve`) return ok({ planHash, approved: true });
     return library(call);
   };
 }
@@ -1663,9 +1733,9 @@ export function schemaHost(options: { approved?: boolean; upToDate?: boolean } =
 export interface SystemOptions {
   /** audit.ledger waits for another operation instead of failing, and a parked replay waited too. */
   waiting?: boolean;
-  /** Which System permissions the actor holds (all three by default). */
-  permissions?: readonly ("webhooks.manage" | "jobs.run" | "handlers.manage")[];
-  /** No webhooks, no handlers. */
+  /** Which System permissions the actor holds (all four by default). */
+  permissions?: readonly ("webhooks.manage" | "jobs.run" | "handlers.manage" | "audit.read")[];
+  /** No webhooks, no handlers, no events. */
   empty?: boolean;
   /** A restored database: jobs and handlers held back. */
   restored?: boolean;
@@ -1675,22 +1745,128 @@ export interface SystemOptions {
   testFails?: boolean;
 }
 
-const systemOperations = [...operations, "webhooks.list", "webhooks.get", "webhooks.create", "webhooks.update", "webhooks.delete", "webhooks.test", "webhooks.deliveries", "webhooks.redeliver", "events.types", "jobs.list", "jobs.get", "jobs.run", "jobs.getRun", "handlers.list", "handlers.failures", "handlers.replay", "handlers.skip", "handlers.forget"];
+const systemOperations = [...operations, "webhooks.list", "webhooks.get", "webhooks.create", "webhooks.update", "webhooks.delete", "webhooks.test", "webhooks.deliveries", "webhooks.redeliver", "events.types", "events.list", "jobs.list", "jobs.get", "jobs.run", "jobs.getRun", "handlers.list", "handlers.failures", "handlers.replay", "handlers.skip", "handlers.forget"];
 
 export const eventTypes: Json = {
   items: [
-    ["entry.created", "draft", true, "Entry created", "Oppføring opprettet"],
-    ["entry.draftSaved", "draft", true, "Draft saved", "Utkast lagret"],
-    ["entry.published", "published", true, "Entry published", "Oppføring publisert"],
-    ["entry.unpublished", "none", true, "Entry unpublished", "Oppføring avpublisert"],
-    ["entry.deleted", "none", true, "Entry deleted", "Oppføring slettet"],
-    ["changeset.created", "none", false, "Changeset created", "Endringssett opprettet"],
-    ["changeset.published", "none", false, "Changeset published", "Endringssett publisert"],
-    ["schema.planApproved", "none", false, "Schema plan approved", "Skjemaplan godkjent"],
-    ["user.invited", "none", false, "Person invited", "Person invitert"],
-    ["form.submitted", "none", false, "Form submitted", "Skjema sendt"],
-  ].map(([name, document, entry, en, nb]) => ({ name: name as string, retention: "30 days", document: document as string, entry: entry as boolean, label: { en: en as string, nb: nb as string } })),
+    ["entry.created", "audit", "draft", true, "Entry created", "Oppføring opprettet"],
+    ["entry.draftSaved", "draft", "draft", true, "Draft saved", "Utkast lagret"],
+    ["entry.published", "audit", "published", true, "Entry published", "Oppføring publisert"],
+    ["entry.unpublished", "audit", "none", true, "Entry unpublished", "Oppføring avpublisert"],
+    ["entry.deleted", "audit", "none", true, "Entry deleted", "Oppføring slettet"],
+    ["changeset.created", "audit", "none", false, "Changeset created", "Endringssett opprettet"],
+    ["changeset.published", "audit", "none", false, "Changeset published", "Endringssett publisert"],
+    ["schema.planApproved", "audit", "none", false, "Schema plan approved", "Skjemaplan godkjent"],
+    ["user.invited", "audit", "none", false, "Person invited", "Person invitert"],
+    ["form.submitted", "audit", "none", false, "Form submitted", "Skjema sendt"],
+  ].map(([name, retention, document, entry, en, nb]) => ({ name: name as string, retention: retention as string, document: document as string, entry: entry as boolean, label: { en: en as string, nb: nb as string } })),
 };
+
+const serviceActor = { kind: "service", id: "service:0195f3a2-6666-7000-8000-000000000001", client: "Search index", name: "Search index" };
+
+/**
+ * The System section's event log: a person's act, an agent's, a service's, one refusal and one draft event, then
+ * enough draft saves to have a second page.
+ */
+export const eventLog: Json[] = [
+  {
+    id: "0195f3a2-4444-7000-8000-000000000001",
+    type: "entry.published",
+    retention: "audit",
+    entry: ids.hours,
+    changeset: null,
+    actor: people.ola,
+    at: ago(5),
+    payload: { type: "landingPage", site: "main", parts: [{ locale: "en", version: "0195f3a2-5555-7000-8000-000000000001", number: 2, changedFields: ["title"] }], locales: ["en"], routes: [{ site: "main", locale: "en", path: "/opening-hours" }], moved: [] },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000002",
+    type: "changeset.updated",
+    retention: "audit",
+    entry: null,
+    changeset: changesets.april,
+    actor: people.claude,
+    at: ago(12),
+    payload: { title: "April programme", kind: "named", state: "open", version: 4 },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000003",
+    type: "token.created",
+    retention: "audit",
+    entry: null,
+    changeset: null,
+    actor: serviceActor,
+    at: ago(30),
+    payload: { token: "0195f3a2-6666-7000-8000-000000000002", kind: "service", name: "Search index", user: null, client: null, scopes: ["content:read"], site: "main" },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000004",
+    type: "operation.refused",
+    retention: "audit",
+    entry: ids.hours,
+    changeset: null,
+    actor: people.nora,
+    at: ago(45),
+    payload: { operation: "entries.update", reason: "missingPermission" },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000005",
+    type: "entry.draftSaved",
+    retention: "draft",
+    entry: ids.about,
+    changeset: changesets.claude,
+    actor: people.claude,
+    at: ago(60),
+    payload: { locale: "en", revision: 3, changedFields: ["title"], fields: ["title"] },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000006",
+    type: "gone.submitted",
+    retention: "audit",
+    entry: null,
+    changeset: null,
+    actor: people.ola,
+    at: ago(90),
+    payload: { note: "A type this host no longer knows" },
+  },
+  ...Array.from({ length: 16 }, (_, i) => ({
+    id: `0195f3a2-4444-7000-8000-${String(100 + i).padStart(12, "0")}`,
+    type: "entry.draftSaved",
+    retention: "draft",
+    entry: ids.about,
+    changeset: null,
+    actor: i % 2 === 0 ? people.ola : people.nora,
+    at: ago(120 + i * 30),
+    payload: { locale: "en", revision: i + 1, changedFields: ["title"], fields: ["title"] },
+  })),
+];
+
+/** events.list's answer for a query string, over {@link eventLog}: the filters the admin uses, newest first, paged by offset. */
+export function eventsAnswer(query: URLSearchParams): Json {
+  const type = query.get("type");
+  const actor = query.get("actor");
+  const client = query.get("client");
+  const entry = query.get("entry");
+  const changeset = query.get("changeset");
+  const since = query.get("since");
+  const limit = Math.min(100, Math.max(1, Number(query.get("limit") ?? 20) || 20));
+  const offset = Math.max(0, Number(query.get("cursor") ?? 0) || 0);
+  const rows = eventLog.filter((raw) => {
+    const e = raw as { [key: string]: Json };
+    const kind = String(e["type"]);
+    const who = e["actor"] as { [key: string]: Json };
+    if (type && type !== "*" && !(kind === type || (type.endsWith(".*") && kind.startsWith(type.slice(0, -1))))) return false;
+    if (actor && String(who["id"]) !== (actor === "me" ? people.ola.id : actor)) return false;
+    if (client && who["client"] !== client) return false;
+    if (entry && e["entry"] !== entry) return false;
+    if (changeset && e["changeset"] !== changeset) return false;
+    if (since && String(e["at"]) < since) return false;
+    return true;
+  });
+  const items = rows.slice(offset, offset + limit);
+  const next = offset + limit < rows.length ? String(offset + limit) : null;
+  return { items, next };
+}
 
 const webhookBase = {
   sites: [] as string[],
@@ -1883,10 +2059,10 @@ const busyWait = {
   error: "ProblemException: Another operation held the changeset for longer than a write waits. Nothing was changed.",
 };
 
-/** The System section's host: webhooks, jobs and handlers as an administrator sees them. */
+/** The System section's host: webhooks, jobs, handlers and the event log as an administrator sees them. */
 export function systemHost(options: SystemOptions = {}): Handler {
   const library = libraryHost();
-  const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage"];
+  const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage", "audit.read"];
   const steppedUp = !options.needsStepUp;
   const tests: { [key: string]: Json }[] = [];
   const ledger = options.waiting ? { ...handlers.ledger, waitingOn: { ...handlers.ledger.waitingOn, ...busyWait } } : handlers.ledger;
@@ -1901,6 +2077,7 @@ export function systemHost(options: SystemOptions = {}): Handler {
     const body = (call.body ?? {}) as { [key: string]: Json };
     if (path === `${BASE}/access`) return ok(accessOf({ operations: systemOperations, permissions: ["content.read", "content.write", ...permissions] }));
     if (path === `${BASE}/events/types`) return ok(eventTypes);
+    if (path === `${BASE}/events` && call.method === "GET") return ok(options.empty ? { items: [], next: null } : eventsAnswer(url.searchParams));
     // Webhooks
     if (path === `${BASE}/webhooks` && call.method === "GET") return ok({ items: options.empty ? [] : Object.values(webhooks) });
     if (path === `${BASE}/webhooks` && call.method === "POST") {

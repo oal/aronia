@@ -508,16 +508,21 @@ public interface IPlatformStore
     ValueTask<IReadOnlyList<Guid>> GetSyncConflictsAsync(string source, int limit, CancellationToken ct);
 
     /// <summary>
-    /// Records the hash and state each entry of a sync changeset gone to review will have once it publishes (replacing
-    /// what was recorded for the source before), so the sync after a person publishes it takes them as the bases.
+    /// Records the hash, state and written item of these entries of a sync changeset, replacing only their rows.
     /// </summary>
-    ValueTask ReplaceSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, CancellationToken ct);
+    ValueTask UpsertSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, CancellationToken ct);
 
     /// <summary>The bases recorded for <paramref name="changeset"/> when it went to review (empty when none were).</summary>
     ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, CancellationToken ct);
 
+    /// <summary>The bases recorded for these entries of <paramref name="changeset"/>.</summary>
+    ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncPendingBasesAsync(string source, Guid changeset, IReadOnlyCollection<Guid> entries, CancellationToken ct);
+
     /// <summary>Forgets what was recorded for the source's changesets (once the changeset is settled).</summary>
     ValueTask DeleteSyncPendingBasesAsync(string source, CancellationToken ct);
+
+    /// <summary>Forgets what was recorded for these entries of a source's changesets.</summary>
+    ValueTask DeleteSyncPendingBasesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct);
 
     /// <summary>Replaces a piece of text in the recorded sync bases' state wherever it occurs.</summary>
     ValueTask ReplaceSyncStateTextAsync(string from, string to, CancellationToken ct);
@@ -530,8 +535,8 @@ public interface IPlatformStore
 public sealed record SyncSourceRow(string Name, string Direction, Guid? SourceId, string? SourceName, string? SourceKind, string? Cursor, Guid? PendingChangeset,
     bool CaughtUp, DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt, DateTimeOffset UpdatedAt);
 
-/// <summary>A sync base: the published-state hash, and the published versions and non-value state it was recorded with (both null for bases recorded before they were).</summary>
-public sealed record SyncBaseRow(string Hash, string? State = null);
+/// <summary>A sync base: the published-state hash, and the published versions and non-value state it was recorded with (both null for bases recorded before they were). A pending base also keeps the sync item sync wrote, for telling it from a reviewer's further edit after a model change.</summary>
+public sealed record SyncBaseRow(string Hash, string? State = null, string? Content = null);
 
 /// <summary>
 /// The environment a database belongs to (<c>environment</c>, docs/spec/11-dx-testing.md#environment-sync): an id of its

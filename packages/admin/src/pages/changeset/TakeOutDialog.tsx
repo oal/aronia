@@ -16,6 +16,7 @@ import { Button, Notice } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { mayPass } from "../../editor/publish/sharedMove.js";
 import { changesetTitle } from "../../model/review.js";
+import { entryName } from "../review/entries.js";
 import { EditsGoChoice, NotAsItIsNotice, WiderReadersText, type EditsGo, type WiderReaders } from "./EditsGo.js";
 import { labelOf, summaryOf } from "./ChangesetEntries.js";
 import { PublishProblems, useFormModel } from "./PublishProblems.js";
@@ -70,7 +71,7 @@ function OpenTakeOut({ view, entry, onClose, onDone, onLeft, onNext, mayRequestR
   const [edits, setEdits] = useState<EditsGo | null>("keep");
   const [work] = useState(() => new TakeOut(api, view.id, entry.id));
   const live = useRef(true);
-  const names = (list: readonly Named[]) => i18n.list(list.map((n) => n.title ?? t("entry.untitled")));
+  const names = (list: readonly Named[]) => i18n.list(list.map((n) => entryName(n, model, t)));
   const name = entry.title ?? t("entry.untitled");
   const title = changesetTitle(view, i18n);
   const inZone = (at: string) => formatInZone(at, browserZone(), i18n.lang);

@@ -12,7 +12,7 @@
   limit)`).
 - A listing has two shapes ([05](../../../docs/spec/05-storage.md#read-model-query-api)): merged from index ranges (published,
   named types, sorted by something an index gives, within `MaxRanges` and `MaxRangeTerms`), or one statement over every match. `DocumentQuery.RangeTypes` chooses; each provider's `QuerySql` has one of each
-  (`Merged`, `ReadRanges`). A change to how listings read is a change to both shapes on both providers: `ListingProperties` holds them to each other and to
+  (`Merged`, `ReadRanges`); SQLite reads one type, one locale, site-scoped, with an offset as one statement (`QuerySql.Merges`). A change to how listings read is a change to both shapes on both providers: `ListingProperties` holds them to each other and to
   an in-memory reference, `ListingRangeTests` and the SQLite `ListingTests` count blocks and steps.
 - Reads that don't need each other's answers go in one round trip: `IQueryStore.TogetherAsync` (one batch on one connection on Postgres, in order on
   SQLite), or `DocumentShaper.Alongside` for one that can go with the shaper's next read. Don't start tasks for them inside the engine: a read never
@@ -81,8 +81,9 @@
   `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. It also keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a
   draft write. `AdminReadsBenchmark` (`ARONIA_PERF=1`) measures `entries.search` and `sites.tree` at size,
-  `EntryFindBenchmark` `entries.find` (`editedBy` included).
+  `EntryFindBenchmark` `entries.find` (`editedBy` included), `FindByWordsBenchmark` its `q` on both storages.
   A published document's search document keeps the text its snippets are excerpted from ([10](../../../docs/spec/10-platform.md#search)): `SearchSections.SourceOf`
   makes it, and both storages call `SourceOf` while answering when none is kept (`SearchSnippetTests` compare snippets with the kept text and without). A change to that text or its outline raises
   `SearchSections.Version` and has the index built again (a Postgres migration that deletes `search.fts`; SQLite's `SearchText.Version`). A kept text is read only with the etag and
   fields it was made by: a new read of it goes through `Kept` (both storages' `SearchSql`), and a write that changes a published document but not its texts carries `snippet_etag` along, as a move does.
+  Referenced titles come only from targets' published documents (`ReferencedTitles.Resolve`), in the referrer's reading chain, never from drafts; they go into `tsv` and `words`, never `Parts`, snippets or vector paragraphs (`WithoutReferences`). A target's event cache tags name only published referrers, so `SearchIndexer` also finds draft referrers in `reference_index` (`FindDraftReferrersAsync`) and, after a visibility change, the pages drafted below the changed page (`FindDraftChildrenAsync`); it compares each referrer's `referenced_titles` hash (`FindOutdatedReferencedTitlesAsync`) before rewriting it.

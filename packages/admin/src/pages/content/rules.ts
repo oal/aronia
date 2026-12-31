@@ -98,7 +98,7 @@ export function sharedGroups(model: FormModel, label: (key: string) => string, s
   return { pages: [], entries: all.entries.filter(keep), assets: all.assets.filter(keep), singletons: [], keyed: [] };
 }
 
-/** Whether the site has a tree at all (some type's pages sit in it). */
-export function hasTree(model: FormModel): boolean {
-  return [...model.types.values()].some((t) => t.tree);
+/** Whether the site has a tree at all (some type's pages sit in it), or with no site named, whether any may. */
+export function hasTree(model: FormModel, site: string | null = null): boolean {
+  return [...model.types.values()].some((t) => t.tree && allowedIn(t, site));
 }

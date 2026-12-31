@@ -10,6 +10,8 @@ export interface ChangeStepsProps {
   /** The current change in the entry (from 0), and how many it has. */
   index: number;
   count: number;
+  /** The person can't read the entry, so whether it has changes isn't known here. */
+  unknown?: boolean;
   /** There is one before or after, in this entry or the neighbouring one. */
   before: boolean;
   after: boolean;
@@ -20,7 +22,7 @@ export interface ChangeStepsProps {
   short?: boolean;
 }
 
-export function ChangeSteps({ index, count, before, after, onMove, hints, short = false }: ChangeStepsProps) {
+export function ChangeSteps({ index, count, unknown = false, before, after, onMove, hints, short = false }: ChangeStepsProps) {
   const { t } = useI18n();
   const key = (shortcut: string, title: string) => (hints ? { title, "aria-keyshortcuts": shortcut } : {});
   return (
@@ -39,7 +41,7 @@ export function ChangeSteps({ index, count, before, after, onMove, hints, short 
           </>
         ) : count > 0 ? (
           t("compare.changeOf", { index: index + 1, count })
-        ) : (
+        ) : unknown ? null : (
           t("compare.noChanges")
         )}
       </span>

@@ -189,16 +189,91 @@ export function withoutSlotParam(pathAndQuery: string): string {
 
 /**
  * Reloads the page so the server renders it anew, naming the frame's slot in the URL (a reload of a URL without it would
- * read whatever the selector cookie names). Outside the admin's pane, a plain reload.
+ * read whatever the selector cookie names). Outside the admin's pane, a plain reload. The reload is remembered per window
+ * so an edit starting while it is under way can stop it (`stopReload`) and have the refresh run after the edit.
  */
 export function reloadPreview(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
+  reload(doc, true);
+}
+
+/**
+ * Reloads the page without remembering it as a reload an edit may stop: the preview token expired and the page must go,
+ * whatever is being typed.
+ */
+export function reloadPreviewUnrecorded(doc: Document | undefined = typeof document === "undefined" ? undefined : document): void {
+  reload(doc, false);
+}
+
+function reload(doc: Document | undefined, recorded: boolean): void {
   const win = doc?.defaultView;
   if (!win) return;
   const state = readSlotState(win);
   const slot = state?.slot ?? null;
   const target = slot !== null ? withSlotParam(win.location.href, slot, undefined, state?.locale ?? null) : win.location.href;
-  if (target === win.location.href) win.location.reload();
-  else win.location.replace(target);
+  if (recorded) markReload(win);
+  try {
+    if (target === win.location.href) win.location.reload();
+    else win.location.replace(target);
+  } catch (error) {
+    // The navigation never started: a later edit must not stop a reload that isn't there.
+    if (recorded) reloading.delete(win);
+    throw error;
+  }
+}
+
+const reloading = new WeakMap<Window, object>();
+const watching = new WeakSet<Window>();
+
+/**
+ * Notes that a reload under way on a window may be stopped by an edit starting meanwhile.
+ *
+ * `beforeunload` fires when the navigation starts, before the new document's response arrives (or while it is held),
+ * and the old page stays interactive meanwhile: the note stays unless a handler cancels the navigation. Only then does
+ * the page stay, with no reload left for a later edit to stop. Otherwise the note lives until an edit stops the reload
+ * or the new document replaces the window.
+ */
+function markReload(win: Window): void {
+  reloading.set(win, {});
+  if (watching.has(win)) return;
+  watching.add(win);
+  win.addEventListener(
+    "beforeunload",
+    (event) => {
+      watching.delete(win);
+      const note = reloading.get(win);
+      if (note === undefined) return;
+      const clear = () => {
+        if (reloading.get(win) === note) reloading.delete(win);
+      };
+      if (cancelled(event)) clear();
+      // A handler registered after this one may still cancel it: decide once all have run.
+      else
+        queueMicrotask(() => {
+          if (cancelled(event)) clear();
+        });
+    },
+    { once: true },
+  );
+}
+
+/** Whether a `beforeunload` event cancelled its navigation: a handler prevented it or asked the person to stay. */
+function cancelled(event: Event): boolean {
+  if (event.defaultPrevented) return true;
+  // A plain `Event`'s `returnValue` is a boolean (`true` when not cancelled): only a `BeforeUnloadEvent`'s non-empty
+  // string asks the person to stay.
+  const returnValue = (event as BeforeUnloadEvent).returnValue;
+  return typeof returnValue === "string" && returnValue.length > 0;
+}
+
+/**
+ * Stops a preview reload that is under way, for an edit in place that starts meanwhile: the refresh runs again once the
+ * edit ends. Returns whether one was under way. Only `reloadPreview`'s reloads count, never an expired token's.
+ */
+export function stopReload(doc: Document): boolean {
+  const win = doc.defaultView;
+  if (!win || !reloading.delete(win)) return false;
+  win.stop();
+  return true;
 }
 
 interface Transport {

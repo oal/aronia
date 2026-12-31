@@ -388,6 +388,12 @@ public sealed class OperationContext
     /// </summary>
     internal bool PlacesInSteps { get; set; }
 
+    /// <summary>
+    /// Set while sync takes an entry out of a changeset only to write it again in the same call: no
+    /// <c>changeset.entryRemoved</c> event is emitted for the intermediate removal.
+    /// </summary>
+    internal bool SuppressChangesetEntryRemoved { get; set; }
+
     /// <summary>Changesets this operation created (an agent's first write): nobody else sees them, so their placements need no lock.</summary>
     internal HashSet<Guid> CreatedChangesets { get; } = [];
 
@@ -608,7 +614,7 @@ public sealed record ExecutionOptions(Actor Actor, bool DryRun = false)
 
     /// <summary>
     /// For a call that names entries by path: its input as it was sent (<see cref="OperationExecutor.BindAndRunAsync"/>),
-    /// which the idempotency key is compared by instead of the input the paths resolved to.
+    /// which an idempotency key and a used confirm token are compared by instead of the input the paths resolved to.
     /// </summary>
     internal string? SentHash { get; init; }
 

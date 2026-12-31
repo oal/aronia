@@ -1,5 +1,7 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { AroniaError, type ProblemCode } from "@aronia-cms/client";
+import { schemaHost } from "../../testing/fixtures.js";
+import { StoryRouter } from "../../testing/StoryRouter.js";
 import { Loading, ProblemNotice } from "./Problem.js";
 import { Button } from "./ui.js";
 
@@ -11,7 +13,7 @@ const meta = {
   title: "Building blocks/Problem",
   component: ProblemNotice,
   args: {
-    error: problem("refused", 403, "approvalRequired", "Approval required", "This changeset needs an approval before it publishes.", "Request a review; a reviewer approves it, then publish."),
+    error: problem("refused", 403, "approvalRequired", "Approval required", "This request needs an approval before it publishes.", "Ask for approval, then publish once it is approved."),
   },
 } satisfies Meta<typeof ProblemNotice>;
 
@@ -22,7 +24,7 @@ type Story = StoryObj<typeof meta>;
 export const Refused: Story = {};
 /** A conflict is a refusal too: something to decide. */
 export const Conflict: Story = {
-  args: { error: problem("conflict", 409, "contentChanged", "Content changed", "The changeset changed since you opened it.", "Look at the changes again, then publish.") },
+  args: { error: problem("conflict", 409, "contentChanged", "Content changed", "The request changed since you opened it.", "Look at the changes again, then publish.") },
 };
 /** Anything else is an error: red. */
 export const Failure: Story = { args: { error: problem("unavailable", 0, "unreachable", "Unavailable", "The host can't be reached.", "Check your connection and try again.") } };
@@ -31,6 +33,16 @@ export const UnexpectedError: Story = { args: { error: new Error("Failed to fetc
 /** A reason the admin explains in its own words (for the person, not the permission's name). */
 export const ExplainedReason: Story = {
   args: { error: problem("refused", 409, "lastRoleManager", "Refused", "The last holder of roles.manage keeps it.", "Give roles.manage to someone else first.") },
+};
+/** The content model waits to be changed: the way to its plan. */
+export const SchemaPending: Story = {
+  render: (args) => (
+    <StoryRouter>
+      <ProblemNotice {...args} />
+    </StoryRouter>
+  ),
+  args: { error: problem("unavailable", 503, "schemaPending", "Unavailable", "The content model's schema hasn't been applied to this database yet.", "Run 'schema.apply'.") },
+  parameters: { fakeHost: schemaHost() },
 };
 export const WithAction: Story = {
   args: {

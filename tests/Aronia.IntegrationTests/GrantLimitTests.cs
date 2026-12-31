@@ -44,7 +44,7 @@ public sealed class GrantLimitTests
             configuration: configuration);
     }
 
-    private static async Task<string> TokenForAsync(AroniaTestHost host, string user)
+    internal static async Task<string> TokenForAsync(AroniaTestHost host, string user)
     {
         var access = host.Services.GetRequiredService<AccessOptions>();
         await using var read = await host.Services.GetRequiredService<IStorage>().BeginReadAsync(Ct);
@@ -1060,6 +1060,152 @@ public sealed class GrantLimitTests
         // Without a limited grant nothing is said (access.mine's permissions hold everywhere).
         Assert.Null((await host.Authoring.GetJson($"entries/{site.About}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]);
         Assert.DoesNotContain((await host.Authoring.GetJson("sites/main/tree")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray(), i => i!["rights"] is not null);
+    }
+
+    [Fact]
+    public async Task Access_mine_and_rights_say_where_a_new_entry_and_a_copy_can_be_made_as_the_operations_decide()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        var otherPost = await Entries.CreateAsync(host, Entries.LandingPage("second", "Letters", site: "main", parent: site.Post));
+
+        async Task<JsonNode> CreateAsync(HttpClient client, string? of, string type)
+        {
+            var mine = (await client.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+            var types = of is null ? mine["unsited"]! : mine["sites"]!.AsArray().First(s => (string?)s!["site"] == of)!["types"]!;
+            return types.AsArray().First(t => (string?)t!["type"] == type)!["create"]!;
+        }
+        static string Of(JsonNode create) => (bool)create["anywhere"]! ? "anywhere" : string.Join(' ', JsonAssert.Strings(create["under"])) is { Length: > 0 } under ? under : "nowhere";
+        async Task<bool> MakesAsync(HttpClient client, JsonObject entry) => (await client.PostJson("entries?dryRun=true", entry)).Status != HttpStatusCode.Forbidden;
+        static JsonObject Story() => new() { ["type"] = "story", ["site"] = "main", ["fields"] = new JsonObject { ["heading"] = "News", ["slug"] = "news", ["publishedOn"] = "2027-03-01" } };
+
+        // An editor of one section: pages under it, and what is mounted there. Nothing that belongs to no site.
+        Assert.Equal(site.Blog, Of(await CreateAsync(blogger, "main", "landingPage")));
+        Assert.Equal("anywhere", Of(await CreateAsync(blogger, "main", "story")));
+        Assert.Equal("nowhere", Of(await CreateAsync(blogger, null, "author")));
+        Assert.True(await MakesAsync(blogger, Entries.LandingPage("new", site: "main", parent: site.Post)));
+        Assert.False(await MakesAsync(blogger, Entries.LandingPage("new", site: "main", parent: site.About)));
+        Assert.True(await MakesAsync(blogger, Story()));
+        Assert.False(await MakesAsync(blogger, Entries.Author("Kari")));
+
+        // A copy goes beside its original: not of the section's own top page, which hangs outside it.
+        foreach (var (entry, may) in new[] { (site.Post, true), (site.Blog, false), (site.About, false), (site.Settings, false) })
+        {
+            Assert.Equal(may, (bool)(await blogger.GetJson($"entries/{entry}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!["duplicate"]!);
+            Assert.Equal(may, (await blogger.PostJson($"entries/{entry}/duplicate?dryRun=true")).Status == HttpStatusCode.Created);
+        }
+
+        // The pages to choose among: the section and all under it, drafts too, by any words.
+        async Task<string[]> WithinAsync(string more = "") =>
+            [.. (await blogger.GetJson($"entries?within={site.Blog}{more}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray().Select(i => (string)i!["id"]!).Order(StringComparer.Ordinal)];
+        string[] section = [.. new[] { site.Blog, site.Post, otherPost }.Order(StringComparer.Ordinal)];
+        Assert.Equal(section, await WithinAsync());
+        Assert.Equal(section, await WithinAsync("&sort=-updatedAt"));
+        Assert.Equal(section, await WithinAsync("&sort=title"));
+        Assert.Equal([otherPost], await WithinAsync("&q=letter&site=main"));
+        var changeset = await Cs.CreateAsync(host);
+        (await host.Authoring.PostJson($"entries/{site.Post}/move", new JsonObject { ["parent"] = site.About, ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        Assert.Equal([site.Blog], await WithinAsync($"&changeset={changeset}"));
+        Assert.Equal([site.Blog], await WithinAsync($"&changeset={changeset}&sort=title"));
+        (await blogger.GetJson($"entries?within={site.Blog}&parent={site.Blog}")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await blogger.GetJson($"entries?within={site.Settings}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
+
+        async Task<HttpClient> AsAsync(string user, JsonObject grant)
+        {
+            (await host.Authoring.PostJson("users", new JsonObject { ["email"] = user, ["grants"] = new JsonArray(grant) })).Expect(HttpStatusCode.Created);
+            return host.CreateAuthoringClient(await TokenForAsync(host, user));
+        }
+        // An editor of one site: anything there, and nothing shared.
+        using var ofSite = await AsAsync("site@example.com", Grant("editor", site: "main"));
+        Assert.Equal("anywhere", Of(await CreateAsync(ofSite, "main", "landingPage")));
+        Assert.Equal("nowhere", Of(await CreateAsync(ofSite, null, "author")));
+        Assert.False(await MakesAsync(ofSite, Entries.Author("Kari")));
+        // An editor of one type: that type everywhere, and no other.
+        using var ofType = await AsAsync("type@example.com", Grant("editor", types: ["author"]));
+        Assert.Equal("anywhere", Of(await CreateAsync(ofType, null, "author")));
+        Assert.Equal("nowhere", Of(await CreateAsync(ofType, "main", "landingPage")));
+        Assert.True(await MakesAsync(ofType, Entries.Author("Kari")));
+        Assert.False(await MakesAsync(ofType, Entries.LandingPage("new", site: "main")));
+        // A section that takes no pages is no place for one, and one that takes them only under others is.
+        async Task<string> PageAsync(string type, string? parent) => await Entries.CreateAsync(host, new JsonObject
+        {
+            ["type"] = type, ["site"] = "main", ["parent"] = parent, ["fields"] = new JsonObject { ["heading"] = type },
+        });
+        var (legal, folder) = (await PageAsync("legalPage", site.About), await PageAsync("folderPage", null));
+        using var ofLegal = await AsAsync("legal@example.com", Grant("editor", site: "main", subtree: legal));
+        using var ofFolder = await AsAsync("folder@example.com", Grant("editor", site: "main", subtree: folder));
+        Assert.Equal("nowhere", Of(await CreateAsync(ofLegal, "main", "landingPage")));
+        Assert.Equal(folder, Of(await CreateAsync(ofFolder, "main", "landingPage")));
+        Assert.Equal(folder, Of(await CreateAsync(ofFolder, "main", "legalPage")));
+        // One limited to a language changes no shared part, so makes nothing.
+        var nb = Grant("editor", site: "main");
+        nb["locales"] = new JsonArray("en");
+        using var ofLocale = await AsAsync("locale@example.com", nb);
+        Assert.Equal("nowhere", Of(await CreateAsync(ofLocale, "main", "story")));
+        // Their own entries alone: a new one is theirs, and so is a copy.
+        var own = Grant("editor", site: "main");
+        own["ownOnly"] = true;
+        using var ofOwn = await AsAsync("own@example.com", own);
+        Assert.Equal("anywhere", Of(await CreateAsync(ofOwn, "main", "landingPage")));
+        Assert.True((bool)(await ofOwn.GetJson($"entries/{site.About}")).Expect(HttpStatusCode.OK).Json["sys"]!["rights"]!["duplicate"]!);
+        (await ofOwn.PostJson($"entries/{site.About}/duplicate?dryRun=true")).Expect(HttpStatusCode.Created);
+
+        // Without a limited grant nothing is said.
+        var everything = (await host.Authoring.GetJson("access")).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain("\"create\":", everything.ToJsonString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Access_mine_says_where_a_new_entry_can_be_made_in_the_changeset_asked_for()
+    {
+        await using var host = await StartAsync();
+        var site = await SiteAsync(host);
+        using var blogger = await BloggerAsync(host, site);
+        async Task<string> MountAsync(string changeset, string page)
+        {
+            (await host.Authoring.PatchJson($"entries/{site.Settings}", new JsonObject { ["changeset"] = changeset, ["set"] = new JsonObject { ["newsPage"] = new JsonObject { ["id"] = page } } })).Expect(HttpStatusCode.OK);
+            return changeset;
+        }
+        // Both answers: what access.mine says, and what entries.create does.
+        async Task IsAsync(bool may, string? changeset)
+        {
+            var mine = (await blogger.GetJson("access" + (changeset is null ? "" : $"?changeset={changeset}"))).Expect(HttpStatusCode.OK).Json;
+            var story = mine["sites"]!.AsArray().First(s => (string?)s!["site"] == "main")!["types"]!.AsArray().First(t => (string?)t!["type"] == "story")!;
+            Assert.Equal(may, (bool)story["create"]!["anywhere"]!);
+            var entry = new JsonObject { ["type"] = "story", ["site"] = "main", ["fields"] = new JsonObject { ["heading"] = "News", ["slug"] = "news", ["publishedOn"] = "2027-03-01" } };
+            entry[changeset is null ? "target" : "changeset"] = changeset ?? "shared";
+            Assert.Equal(may ? HttpStatusCode.Created : HttpStatusCode.Forbidden, (await blogger.PostJson("entries?dryRun=true", entry)).Status);
+        }
+
+        // Mounted in the section, and moved out of it in a changeset: the mount itself, or the page it is.
+        var elsewhere = await MountAsync(await Cs.CreateAsync(host), site.About);
+        await IsAsync(true, null);
+        await IsAsync(false, elsewhere);
+        var moved = await MountAsync(await Cs.CreateAsync(host), site.Post);
+        await IsAsync(true, moved);
+        (await host.Authoring.PostJson($"entries/{site.Post}/move", new JsonObject { ["parent"] = site.About, ["changeset"] = moved })).Expect(HttpStatusCode.OK);
+        await IsAsync(false, moved);
+
+        // Outside the section, and mounted in it only in a changeset.
+        (await host.Authoring.PatchJson($"entries/{site.Settings}", new JsonObject { ["set"] = new JsonObject { ["newsPage"] = new JsonObject { ["id"] = site.About } } })).Expect(HttpStatusCode.OK);
+        var into = await MountAsync(await Cs.CreateAsync(host), site.Blog);
+        await IsAsync(false, null);
+        await IsAsync(true, into);
+
+        // One that isn't there, and one of a site they don't read, are as unknown as anywhere.
+        var hidden = await Cs.CreateAsync(host);
+        var away = Entries.LandingPage("away", site: "docs");
+        away["changeset"] = hidden;
+        (await host.Authoring.PostJson("entries", away)).Expect(HttpStatusCode.Created);
+        const string OfMain = "main@example.com";
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = OfMain, ["grants"] = new JsonArray(Grant("editor", site: "main")) })).Expect(HttpStatusCode.Created);
+        using var ofMain = host.CreateAuthoringClient(await TokenForAsync(host, OfMain));
+        foreach (var unknown in new[] { Guid.NewGuid().ToString(), hidden })
+        {
+            (await ofMain.GetJson($"access?changeset={unknown}")).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
+        }
+        (await host.Authoring.GetJson($"access?changeset={hidden}")).Expect(HttpStatusCode.OK);
     }
 
     [Fact]

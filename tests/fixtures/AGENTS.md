@@ -16,6 +16,9 @@ Each rule below has two or three implementations on purpose, held together by th
 - What a visibility group can be called is written twice, on purpose: `CreateToken.Validate` and `visitorHeader` in `@aronia-cms/client`.
   A change to one is a change to both and to `tests/fixtures/visibility/groups.json`, which both suites run (`VisibilityGroupFixtureTests`,
   `visibility.test.ts`). What a model may declare is stricter (`ARN0036`).
+- The text filter fold (`NFC(simple case fold(NFC(x)))` for `startsWith` and `containsText`) exists in the core as `TextFold` (used by
+  SQLite's functions) and in Postgres SQL (`normalize` and `casefold`). Its cases are `tests/fixtures/text-filter/cases.json`, which
+  `TextFoldTests` and `TextFilterTests` (both storages, and the Postgres SQL fold equivalence) run.
 - The link rule exists twice, on purpose: `Markdown.IsSafeHref` (core) and `isSafeHref` in `@aronia-cms/richtext`. A change to one is a
   change to both and to `tests/fixtures/links/cases.json`, which both suites run (`LinkFixtureTests`, `richtext.test.ts`).
 - Markdown is parsed twice, on purpose: `fromMarkdown` in `@aronia-cms/richtext` and `Aronia.Content.Markdown` (server-side

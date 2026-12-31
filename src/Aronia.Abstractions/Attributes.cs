@@ -437,8 +437,10 @@ public enum SearchWeight
 
 /// <summary>
 /// The field is part of the entry's full-text search document, with a weight (docs/spec/10-platform.md#search). Text,
-/// slug and rich-text fields can be searchable, on an entry type's own fields or inside its embedded components and plain
-/// objects (at any depth, in rich text too; a shared component's fields are its own entry's). The entry's title is
+/// slug, rich-text, reference and reference-list fields can be searchable, on an entry type's own fields or inside its
+/// embedded components and plain objects (at any depth, in rich text too; a shared component's fields are its own entry's).
+/// A searchable reference indexes the published title of what it refers to, in the referrer's locale fallback chain,
+/// only when every reader of the referrer can read the target; an asset's title is never indexed. The entry's title is
 /// always indexed with weight A.
 /// </summary>
 [AttributeUsage(AttributeTargets.Property, Inherited = false)]

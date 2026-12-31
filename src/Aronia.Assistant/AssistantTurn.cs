@@ -141,8 +141,8 @@ internal sealed partial class AssistantTurn(
             var changeset = await executor.ExecuteAsync(new GetChangeset { Changeset = id }, new ExecutionOptions(actor), ct).ConfigureAwait(false);
             if (!ChangesetStates.Writable.Contains(changeset.State))
             {
-                throw Fail.Conflict(ConflictReason.ChangesetNotOpen, $"The changeset \"{changeset.Title}\" is {changeset.State.Replace('_', ' ')}.",
-                    "Start a new conversation: its first change makes a changeset of its own.");
+                throw Fail.Conflict(ConflictReason.ChangesetNotOpen, $"The request \"{changeset.Title}\" is {changeset.State.Replace('_', ' ')}.",
+                    "Start a new conversation: its first change makes a request of its own.");
             }
             await executor.ExecuteAsync(new UpdateChangeset { Changeset = id }, new ExecutionOptions(actor, DryRun: true), ct).ConfigureAwait(false);
         }
@@ -217,7 +217,7 @@ internal sealed partial class AssistantTurn(
             run.Problem = new JsonObject
             {
                 ["reason"] = "missingPermission",
-                ["message"] = "You may not use the assistant any more. What it changed is in the changeset; ask an administrator if you should have access.",
+                ["message"] = "You may not use the assistant any more. What it changed is in the request; ask an administrator if you should have access.",
             };
             return "notPermitted";
         }

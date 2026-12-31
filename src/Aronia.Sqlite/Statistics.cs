@@ -42,6 +42,8 @@ internal static class Statistics
         ["entry_find_keys_title"] = ("entry_find_keys", "60000 6000 5700 5400 1800 2 1"),
         ["entry_find_keys_tree"] = ("entry_find_keys", "20000 10000 20 1 1"),
         ["events_actor"] = ("events", "200000 20000"),
+        ["events_changeset"] = ("events", "60000 60 1"),
+        ["events_client"] = ("events", "60000 6000 1"),
         ["events_entry"] = ("events", "200000 10 1"),
         ["events_payload_from"] = ("events", "1000 10"),
         ["events_payload_owner"] = ("events", "1000 10"),

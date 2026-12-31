@@ -64,7 +64,7 @@ describe("comparing a published changeset", () => {
     expect(tokenCalls(fake).some((b) => (b as { published?: unknown }).published === true)).toBe(false);
     expect(new URL(before.src).searchParams.get("path")).toBe("/garden-talk-in-april");
     expect(new URL(after.src).searchParams.get("path")).toBe("/garden-talk-in-april");
-    expect(within(screen.getByTestId("compare-frame-before")).getByText("Before this changeset")).toBeTruthy();
+    expect(within(screen.getByTestId("compare-frame-before")).getByText("Before this request")).toBeTruthy();
     expect(within(screen.getByTestId("compare-frame-after")).getByText("Published version")).toBeTruthy();
     expect(screen.getByTestId("compare-published").textContent).toMatch(/^Published .+ by Kari Nilsen$/);
     expect(screen.queryByTestId("compare-approve")).toBeNull();

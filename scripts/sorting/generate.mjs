@@ -1,13 +1,14 @@
 #!/usr/bin/env node
-// Generates Aronia.Core's sort-key table (src/Aronia.Core/Sorting/SortTable.g.cs) from pinned
-// Unicode 16.0.0 data: UnicodeData.txt for canonical decompositions, compatibility expansions of
-// the Latin presentation ligatures and combining classes, and allkeys.txt (UCA/DUCET) for the
-// collation weights of Latin, Greek, Cyrillic and common punctuation.
+// Generates Aronia.Core's sort-key table (src/Aronia.Core/Sorting/SortTable.g.cs) and text-fold
+// table (src/Aronia.Core/Sorting/FoldTable.g.cs) from pinned Unicode 16.0.0 data: UnicodeData.txt
+// for canonical decompositions, compatibility expansions of the Latin presentation ligatures and
+// combining classes, allkeys.txt (UCA/DUCET) for the collation weights of Latin, Greek, Cyrillic
+// and common punctuation, and CaseFolding.txt and CompositionExclusions.txt for text folding.
 //
-//   node scripts/sorting/generate.mjs             write the table from the committed data extract
-//   node scripts/sorting/generate.mjs --check     fail if the table is stale (no network)
+//   node scripts/sorting/generate.mjs             write the tables from the committed data extracts
+//   node scripts/sorting/generate.mjs --check     fail if either table is stale (no network)
 //   node scripts/sorting/generate.mjs --extract   re-fetch the pinned files, verify their SHA-256
-//                                                 and rewrite the committed data extract
+//                                                 and rewrite the committed data extracts
 //
 // The extract carries only the scalars and weights the table needs, so generation and the test
 // that checks it run without the network. The Unicode data files are used under Unicode License
@@ -19,7 +20,9 @@ import { resolve } from "node:path";
 
 const root = resolve(import.meta.dirname, "../..");
 const extractPath = resolve(import.meta.dirname, "unicode-16.0.0.txt");
+const foldExtractPath = resolve(import.meta.dirname, "fold-16.0.0.txt");
 const outputPath = resolve(root, "src/Aronia.Core/Sorting/SortTable.g.cs");
+const foldOutputPath = resolve(root, "src/Aronia.Core/Sorting/FoldTable.g.cs");
 const licensePath = resolve(root, "src/Aronia.Core/Sorting/UNICODE-LICENSE.txt");
 
 const pins = {
@@ -32,6 +35,16 @@ const pins = {
     version: "16.0.0",
     url: "https://www.unicode.org/Public/UCA/16.0.0/allkeys.txt",
     sha256: "7b47769f4a95615ada83b6812dea1d2a76d74580b1e4d7af48d383eb902017f0",
+  },
+  caseFolding: {
+    version: "16.0.0",
+    url: "https://www.unicode.org/Public/16.0.0/ucd/CaseFolding.txt",
+    sha256: "6f1f9c588eb4a5c718d9e8f93b782685e5c7fec872cf05e8e6878053599e09bb",
+  },
+  compositionExclusions: {
+    version: "16.0.0",
+    url: "https://www.unicode.org/Public/16.0.0/ucd/CompositionExclusions.txt",
+    sha256: "89e83cf9cc8bef6c1f8bf77e42cf6f0341dfa42e66261f4dbe9b492e7a23c8ee",
   },
 };
 
@@ -105,6 +118,31 @@ function parseAllkeys(text) {
 
 const nonzero = (ces) => ces && ces.some(([p, s, t]) => p !== 0 || (s !== 0 && s !== 0x20) || t !== 0);
 
+function parseCaseFolding(text) {
+  const folds = new Map();
+  for (const raw of text.split("\n")) {
+    const line = raw.split("#")[0].trim();
+    if (!line) continue;
+    const fields = line.split(";").map((x) => x.trim());
+    if (fields.length < 3) throw new Error(`Unexpected CaseFolding line: ${raw}`);
+    const [cpText, status, mapping] = fields;
+    if (status !== "C" && status !== "S") continue;
+    if (mapping.includes(" ")) throw new Error(`Simple case fold of U+${cpText} has several code points`);
+    folds.set(parseInt(cpText, 16), parseInt(mapping, 16));
+  }
+  return folds;
+}
+
+function parseCompositionExclusions(text) {
+  const exclusions = new Set();
+  for (const raw of text.split("\n")) {
+    const line = raw.split("#")[0].trim();
+    if (!line) continue;
+    for (const part of line.split(/\s+/)) exclusions.add(parseInt(part, 16));
+  }
+  return exclusions;
+}
+
 function extract() {
   const download = async (pin) => {
     const response = await fetch(pin.url);
@@ -117,6 +155,8 @@ function extract() {
   const run = async () => {
     const unicodeData = parseUnicodeData(await download(pins.unicodeData));
     const ces = parseAllkeys(await download(pins.allkeys));
+    const caseFoldingText = await download(pins.caseFolding);
+    const exclusionsText = await download(pins.compositionExclusions);
     const included = new Set();
     for (const [a, b] of ranges) {
       for (let cp = a; cp <= b; cp++) {
@@ -176,6 +216,54 @@ function extract() {
     }
     writeFileSync(extractPath, lines.join("\n") + "\n");
     console.log(`Wrote ${extractPath} (${sorted.length} scalars, ${Buffer.byteLength(lines.join("\n"))} bytes).`);
+
+    // The text-fold extract: simple case foldings (C and S), canonical decompositions, combining
+    // classes and canonical composition pairs (without the composition exclusions), for all code points.
+    const folds = parseCaseFolding(caseFoldingText);
+    const exclusions = parseCompositionExclusions(exclusionsText);
+    const canonical = (cp, seen = new Set()) => {
+      const u = unicodeData.get(cp);
+      if (!u || u.decomp.length === 0) return [cp];
+      if (seen.has(cp)) throw new Error(`Cyclic canonical decomposition at U+${hex(cp)}`);
+      const next = new Set(seen);
+      next.add(cp);
+      return u.decomp.flatMap((x) => canonical(x, next));
+    };
+    const allCps = [...unicodeData.keys()].sort((a, b) => a - b);
+    const isHangulSyllable = (cp) => cp >= 0xac00 && cp <= 0xd7a3;
+    const foldLines = [
+      "# aronia text-fold data extract",
+      `# UnicodeData ${pins.unicodeData.version} ${pins.unicodeData.url} sha256:${pins.unicodeData.sha256}`,
+      `# CaseFolding ${pins.caseFolding.version} ${pins.caseFolding.url} sha256:${pins.caseFolding.sha256}`,
+      `# CompositionExclusions ${pins.compositionExclusions.version} ${pins.compositionExclusions.url} sha256:${pins.compositionExclusions.sha256}`,
+      "# Unicode data files, copyright © 2024 Unicode, Inc., used under Unicode License V3",
+      "# (src/Aronia.Core/Sorting/UNICODE-LICENSE.txt). Regenerate with --extract; do not edit.",
+    ];
+    // Assigned code points as ranges, for the Postgres fold equivalence test (TextFoldTests/TextFilterTests).
+    const assigned = [];
+    for (const cp of allCps) {
+      if (cp >= 0xd800 && cp <= 0xdfff) continue;
+      if (assigned.length > 0 && assigned.at(-1)[1] + 1 === cp) {
+        assigned.at(-1)[1] = cp;
+      } else {
+        assigned.push([cp, cp]);
+      }
+    }
+    for (const [first, last] of assigned) foldLines.push(`A ${hex(first)} ${hex(last)}`);
+    for (const cp of allCps) {
+      const u = unicodeData.get(cp);
+      if (u.ccc > 0) foldLines.push(`C ${hex(cp)} ${u.ccc}`);
+      if (u.decomp.length > 0 && !isHangulSyllable(cp)) {
+        foldLines.push(`D ${hex(cp)} ${canonical(cp).map(hex).join(" ")}`);
+      }
+      const folded = folds.get(cp);
+      if (folded !== undefined && folded !== cp) foldLines.push(`F ${hex(cp)} ${hex(folded)}`);
+      if (u.decomp.length === 2 && !exclusions.has(cp) && (unicodeData.get(u.decomp[0])?.ccc ?? 0) === 0) {
+        foldLines.push(`P ${hex(u.decomp[0])} ${hex(u.decomp[1])} ${hex(cp)}`);
+      }
+    }
+    writeFileSync(foldExtractPath, foldLines.join("\n") + "\n");
+    console.log(`Wrote ${foldExtractPath} (${allCps.length} scalars, ${Buffer.byteLength(foldLines.join("\n"))} bytes).`);
   };
   return run();
 }
@@ -204,6 +292,28 @@ function parseExtract() {
     }
   }
   return { chars, ces, ignorable, ligatures };
+}
+
+function parseFoldExtract() {
+  if (!existsSync(foldExtractPath)) throw new Error(`${foldExtractPath} is missing; run with --extract (needs the network).`);
+  const folds = new Map();
+  const ccc = new Map();
+  const decomp = new Map();
+  const compose = [];
+  for (const raw of readFileSync(foldExtractPath, "utf8").split("\n")) {
+    if (!raw || raw.startsWith("#")) continue;
+    const f = raw.split(" ");
+    if (f[0] === "F") {
+      folds.set(parseInt(f[1], 16), parseInt(f[2], 16));
+    } else if (f[0] === "C") {
+      ccc.set(parseInt(f[1], 16), parseInt(f[2], 10));
+    } else if (f[0] === "D") {
+      decomp.set(parseInt(f[1], 16), f.slice(2).map((x) => parseInt(x, 16)));
+    } else if (f[0] === "P") {
+      compose.push([parseInt(f[1], 16), parseInt(f[2], 16), parseInt(f[3], 16)]);
+    }
+  }
+  return { folds, ccc, decomp, compose };
 }
 
 // The key alphabet: printable ASCII above the part separator '!', leaving out the single quote
@@ -498,20 +608,216 @@ function buildTable() {
   };
 }
 
+function buildFoldTable() {
+  const { folds, ccc, decomp, compose } = parseFoldExtract();
+  const low = [];
+  for (let cp = 0; cp < 0x300; cp++) {
+    const target = folds.get(cp) ?? cp;
+    if (target > 0xffff) throw new Error(`Fold of U+${hex(cp)} is outside the BMP: U+${hex(target)}`);
+    low.push(target);
+  }
+  const foldCps = [];
+  const foldValues = [];
+  for (const [cp, target] of [...folds.entries()].sort((a, b) => a[0] - b[0])) {
+    if (cp < 0x300 || target === cp) continue;
+    foldCps.push(cp);
+    foldValues.push(target);
+  }
+  const cccCps = [];
+  const cccValues = [];
+  for (const [cp, value] of [...ccc.entries()].sort((a, b) => a[0] - b[0])) {
+    if (value <= 0 || value > 255) throw new Error(`Combining class of U+${hex(cp)} out of range: ${value}`);
+    cccCps.push(cp);
+    cccValues.push(value);
+  }
+  const decompCps = [];
+  const decompOffset = [];
+  const decompLength = [];
+  const decompData = [];
+  let maxDecompLength = 0;
+  for (const [cp, parts] of [...decomp.entries()].sort((a, b) => a[0] - b[0])) {
+    if (parts.length === 0) throw new Error(`Empty decomposition for U+${hex(cp)}`);
+    if (parts.length > 255) throw new Error(`Decomposition of U+${hex(cp)} is too long: ${parts.length}`);
+    decompCps.push(cp);
+    decompOffset.push(decompData.length);
+    decompLength.push(parts.length);
+    decompData.push(...parts);
+    maxDecompLength = Math.max(maxDecompLength, parts.length);
+  }
+  const composeSorted = compose
+    .map(([first, second, composed]) => ({ first, second, composed, key: first * 0x110000 + second }))
+    .sort((a, b) => a.key - b.key);
+  for (let i = 1; i < composeSorted.length; i++) {
+    if (composeSorted[i - 1].key === composeSorted[i].key) {
+      throw new Error(`Two compositions for U+${hex(composeSorted[i].first)} + U+${hex(composeSorted[i].second)}`);
+    }
+  }
+  const composeKeys = composeSorted.map((x) => x.key);
+  const composeValues = composeSorted.map((x) => x.composed);
+  const composedByPair = new Map(composeSorted.map((x) => [x.key, x.composed]));
+  const cccOf = (cp) => ccc.get(cp) ?? 0;
+  const nfcOf = (cps) => {
+    const out = [];
+    for (const cp of cps) out.push(...(decomp.get(cp) ?? [cp]));
+    for (let i = 1; i < out.length; i++) {
+      const ch = out[i];
+      const cls = cccOf(ch);
+      if (cls === 0) continue;
+      let j = i;
+      while (j > 0 && cccOf(out[j - 1]) > cls) {
+        out[j] = out[j - 1];
+        j--;
+      }
+      out[j] = ch;
+    }
+    let starter = 0;
+    let last = 0;
+    let w = 1;
+    for (let i = 1; i < out.length; i++) {
+      const ch = out[i];
+      const cls = cccOf(ch);
+      const composed = last < cls || last === 0 ? composedByPair.get(out[starter] * 0x110000 + ch) : undefined;
+      if (composed !== undefined) {
+        out[starter] = composed;
+      } else {
+        if (cls === 0) starter = w;
+        out[w++] = ch;
+        last = cls;
+      }
+    }
+    return out.slice(0, w);
+  };
+  const isNfc = (cp) => {
+    const normalized = nfcOf([cp]);
+    return normalized.length === 1 && normalized[0] === cp;
+  };
+  // The fast path in TextFold folds characters below U+0300 without normalizing; check its assumptions.
+  for (let cp = 0; cp < 0x300; cp++) {
+    const target = low[cp];
+    if (!isNfc(cp) || !isNfc(target) || (nfcOf([target]).length !== 1) || (folds.get(target) ?? target) !== target) {
+      throw new Error(`U+${hex(cp)} below U+0300 is not stable under the simple fold fast path`);
+    }
+  }
+
+  const license = readFileSync(licensePath, "utf8").trimEnd();
+  const wrap = (arr, perLine, format) => {
+    const out = [];
+    for (let i = 0; i < arr.length; i += perLine) {
+      out.push("        " + arr.slice(i, i + perLine).map(format).join(", ") + (i + perLine < arr.length || arr.length > 0 ? "," : ""));
+    }
+    return out.join("\n");
+  };
+  const dec = (x) => x.toString(10);
+  const hexLit = (x) => "0x" + x.toString(16) + "u";
+  const ulongLit = (x) => `0x${x.toString(16)}uL`;
+  const lines = [
+    "// <auto-generated/>",
+    "// Generated by scripts/sorting/generate.mjs from UnicodeData 16.0.0, CaseFolding 16.0.0 and CompositionExclusions 16.0.0.",
+    "// Do not edit; run the script (or its --check mode) instead.",
+    "//",
+    ...license.split("\n").map((line) => line ? "// " + line : "//"),
+    "",
+    "namespace Aronia.Content;",
+    "",
+    "/// <summary>The generated case foldings, canonical decompositions, combining classes and compositions behind <see cref=\"TextFold\"/>.</summary>",
+    "internal static class FoldTable",
+    "{",
+    `    internal const int MaxDecompLength = ${Math.max(1, maxDecompLength)};`,
+    "",
+    "    internal static readonly ushort[] FoldLow =",
+    "    [",
+    wrap(low, 16, dec),
+    "    ];",
+    "",
+    "    internal static readonly int[] FoldCps =",
+    "    [",
+    wrap(foldCps, 12, dec),
+    "    ];",
+    "",
+    "    internal static readonly int[] FoldValues =",
+    "    [",
+    wrap(foldValues, 12, dec),
+    "    ];",
+    "",
+    "    internal static readonly int[] CccCps =",
+    "    [",
+    wrap(cccCps, 12, dec),
+    "    ];",
+    "",
+    "    internal static readonly byte[] CccValues =",
+    "    [",
+    wrap(cccValues, 24, dec),
+    "    ];",
+    "",
+    "    internal static readonly int[] DecompCps =",
+    "    [",
+    wrap(decompCps, 12, dec),
+    "    ];",
+    "",
+    "    internal static readonly int[] DecompOffset =",
+    "    [",
+    wrap(decompOffset, 12, dec),
+    "    ];",
+    "",
+    "    internal static readonly byte[] DecompLength =",
+    "    [",
+    wrap(decompLength, 24, dec),
+    "    ];",
+    "",
+    "    internal static readonly int[] DecompData =",
+    "    [",
+    wrap(decompData, 12, dec),
+    "    ];",
+    "",
+    "    internal static readonly ulong[] ComposeKeys =",
+    "    [",
+    wrap(composeKeys, 6, ulongLit),
+    "    ];",
+    "",
+    "    internal static readonly int[] ComposeValues =",
+    "    [",
+    wrap(composeValues, 12, dec),
+    "    ];",
+    "",
+    "}",
+    "",
+  ];
+  return {
+    source: lines.join("\n"),
+    stats: {
+      foldMappings: foldCps.length + low.filter((_, cp) => low[cp] !== cp).length,
+      decompositions: decompCps.length,
+      maxDecompLength,
+      combiningClasses: cccCps.length,
+      compositions: composeKeys.length,
+      bytes: Buffer.byteLength(lines.join("\n")),
+    },
+  };
+}
+
 const args = process.argv.slice(2);
 if (args.includes("--extract")) {
   await extract();
 } else {
   const table = buildTable();
+  const foldTable = buildFoldTable();
   if (args.includes("--check")) {
     const current = existsSync(outputPath) ? readFileSync(outputPath, "utf8") : "";
+    const currentFold = existsSync(foldOutputPath) ? readFileSync(foldOutputPath, "utf8") : "";
     if (current !== table.source) {
       console.error("src/Aronia.Core/Sorting/SortTable.g.cs is stale. Run: node scripts/sorting/generate.mjs");
       process.exit(1);
     }
+    if (currentFold !== foldTable.source) {
+      console.error("src/Aronia.Core/Sorting/FoldTable.g.cs is stale. Run: node scripts/sorting/generate.mjs");
+      process.exit(1);
+    }
     console.log(`SortTable.g.cs is current (${table.stats.scalars} scalars, ${table.stats.bytes} bytes).`);
+    console.log(`FoldTable.g.cs is current (${foldTable.stats.foldMappings} foldings, ${foldTable.stats.compositions} compositions, ${foldTable.stats.bytes} bytes).`);
   } else {
     writeFileSync(outputPath, table.source);
+    writeFileSync(foldOutputPath, foldTable.source);
     console.log(`Wrote ${outputPath}: ${JSON.stringify(table.stats)}`);
+    console.log(`Wrote ${foldOutputPath}: ${JSON.stringify(foldTable.stats)}`);
   }
 }

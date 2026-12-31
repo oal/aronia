@@ -35,9 +35,8 @@ public sealed class AroniaPostgres : IAsyncDisposable
     /// <summary>A connection string to a server with pgvector you run, instead of the container.</summary>
     public const string VectorServerEnvironmentVariable = "ARONIA_TEST_PGVECTOR";
 
-    private static readonly SemaphoreSlim StartLock = new(1, 1);
-    private static AroniaPostgres? _shared;
-    private static AroniaPostgres? _vector;
+    private static readonly SharedServerStart<AroniaPostgres> Shared = new();
+    private static readonly SharedServerStart<AroniaPostgres> Vector = new();
 
     private readonly IContainer? _container;
     private readonly ConcurrentDictionary<string, TestDatabase.TemplateEntry> _templates = new();
@@ -56,79 +55,76 @@ public sealed class AroniaPostgres : IAsyncDisposable
     internal string? ContainerId => _container?.Id;
 
     /// <summary>The server shared by every test in the process, started on first use.</summary>
-    public static async Task<AroniaPostgres> GetSharedAsync()
+    public static Task<AroniaPostgres> GetSharedAsync()
     {
-        if (_shared is not null)
-        {
-            return _shared;
-        }
-        await StartLock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            return _shared ??= await StartAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            StartLock.Release();
-        }
+        var image = Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18";
+        return Shared.GetAsync(
+            cancellationToken => StartRawAsync(ServerEnvironmentVariable, image, null, cancellationToken),
+            $"the Postgres test server {image}");
     }
 
     /// <summary>
     /// A second shared server with the pgvector extension, started on first use, for the tests of vector search only (the
     /// shared server stays plain <c>docker.io/library/postgres:18</c>, as production databases without pgvector are).
     /// </summary>
-    public static async Task<AroniaPostgres> GetVectorAsync()
+    public static Task<AroniaPostgres> GetVectorAsync() => GetVectorAsync(Vector);
+
+    internal static Task<AroniaPostgres> GetVectorAsync(
+        SharedServerStart<AroniaPostgres> slot,
+        Func<CancellationToken, Task<AroniaPostgres>>? start = null,
+        TimeSpan? timeout = null,
+        TimeProvider? clock = null,
+        Func<string, string?>? getEnvironmentVariable = null,
+        CancellationToken cancellationToken = default)
     {
-        if (_vector is not null)
-        {
-            return _vector;
-        }
-        await StartLock.WaitAsync().ConfigureAwait(false);
-        try
-        {
-            return _vector ??= await StartAsync(VectorServerEnvironmentVariable, Environment.GetEnvironmentVariable(VectorImageEnvironmentVariable) ?? "docker.io/pgvector/pgvector:pg18")
-                .ConfigureAwait(false);
-        }
-        finally
-        {
-            StartLock.Release();
-        }
+        var getEnv = getEnvironmentVariable ?? Environment.GetEnvironmentVariable;
+        var image = getEnv(VectorImageEnvironmentVariable) ?? "docker.io/pgvector/pgvector:pg18";
+        return slot.GetAsync(
+            start ?? (token => StartRawAsync(VectorServerEnvironmentVariable, image, null, token)),
+            $"the pgvector Postgres test server {image}",
+            timeout,
+            clock,
+            getEnv,
+            cancellationToken);
     }
 
     /// <summary>Stops the shared servers, if they were started. Test frameworks call this when a run ends.</summary>
     public static async Task DisposeSharedAsync()
     {
-        await StartLock.WaitAsync().ConfigureAwait(false);
-        try
+        if (await Shared.DetachAsync().ConfigureAwait(false) is { } shared)
         {
-            if (_shared is { } shared)
-            {
-                _shared = null;
-                await shared.DisposeAsync().ConfigureAwait(false);
-            }
-            if (_vector is { } vector)
-            {
-                _vector = null;
-                await vector.DisposeAsync().ConfigureAwait(false);
-            }
+            await shared.DisposeAsync().ConfigureAwait(false);
         }
-        finally
+        if (await Vector.DetachAsync().ConfigureAwait(false) is { } vector)
         {
-            StartLock.Release();
+            await vector.DisposeAsync().ConfigureAwait(false);
         }
     }
 
-    public static Task<AroniaPostgres> StartAsync() =>
-        StartAsync(ServerEnvironmentVariable, Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18");
+    public static Task<AroniaPostgres> StartAsync()
+    {
+        var image = Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18";
+        return StartWithTimeoutAsync(ServerEnvironmentVariable, image, null);
+    }
 
     /// <summary>
     /// A server of its own with these Postgres settings (<c>max_locks_per_transaction</c>, say) over the shared server's, for
     /// the tests of what a setting decides. It is always a container, and whoever starts it disposes it.
     /// </summary>
-    public static Task<AroniaPostgres> StartAsync(IReadOnlyDictionary<string, string> settings) =>
-        StartAsync(null, Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18", settings);
+    public static Task<AroniaPostgres> StartAsync(IReadOnlyDictionary<string, string> settings)
+    {
+        var image = Environment.GetEnvironmentVariable(ImageEnvironmentVariable) ?? "docker.io/library/postgres:18";
+        return StartWithTimeoutAsync(null, image, settings);
+    }
 
-    private static async Task<AroniaPostgres> StartAsync(string? serverVariable, string image, IReadOnlyDictionary<string, string>? changed = null)
+    private static Task<AroniaPostgres> StartWithTimeoutAsync(string? serverVariable, string image, IReadOnlyDictionary<string, string>? changed) =>
+        TestServerStart.RunAsync(
+            $"the Postgres test server {image}",
+            TestServerStart.Timeout(),
+            TimeProvider.System,
+            cancellationToken => StartRawAsync(serverVariable, image, changed, cancellationToken));
+
+    private static async Task<AroniaPostgres> StartRawAsync(string? serverVariable, string image, IReadOnlyDictionary<string, string>? changed, CancellationToken cancellationToken)
     {
         if (serverVariable is not null && Environment.GetEnvironmentVariable(serverVariable) is { Length: > 0 } server)
         {
@@ -139,13 +135,13 @@ public sealed class AroniaPostgres : IAsyncDisposable
         string[] settings = ["-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300", .. (changed ?? new Dictionary<string, string>()).SelectMany(c => new[] { "-c", $"{c.Key}={c.Value}" })];
         if (ContainerRuntime.UseHostNetwork)
         {
-            return await StartOnHostNetworkAsync(image, settings, FreePort).ConfigureAwait(false);
+            return await StartOnHostNetworkCoreAsync(image, settings, FreePort, cancellationToken).ConfigureAwait(false);
         }
         var container = new PostgreSqlBuilder(image)
             .WithCommand(settings)
             .WithCreateParameterModifier(ContainerRuntime.KeepLog)
             .Build();
-        await ContainerRuntime.StartAsync(container).ConfigureAwait(false);
+        await ContainerRuntime.StartContainerAsync(container, cancellationToken).ConfigureAwait(false);
         AppDomain.CurrentDomain.ProcessExit += (_, _) => container.DisposeAsync().AsTask().GetAwaiter().GetResult();
         var builder = new NpgsqlConnectionStringBuilder(container.GetConnectionString()) { Database = "postgres" };
         return new AroniaPostgres(builder.ConnectionString, container);
@@ -156,11 +152,19 @@ public sealed class AroniaPostgres : IAsyncDisposable
     /// <paramref name="freePort"/> found it, so another process can take it meanwhile: then it starts again on another one.
     /// Any other failure is thrown at once, with the server's log.
     /// </summary>
-    internal static async Task<AroniaPostgres> StartOnHostNetworkAsync(string image, IReadOnlyList<string> settings, Func<int> freePort)
+    internal static Task<AroniaPostgres> StartOnHostNetworkAsync(string image, IReadOnlyList<string> settings, Func<int> freePort) =>
+        TestServerStart.RunAsync(
+            $"the Postgres test server {image}",
+            TestServerStart.Timeout(),
+            TimeProvider.System,
+            cancellationToken => StartOnHostNetworkCoreAsync(image, settings, freePort, cancellationToken));
+
+    private static async Task<AroniaPostgres> StartOnHostNetworkCoreAsync(string image, IReadOnlyList<string> settings, Func<int> freePort, CancellationToken cancellationToken)
     {
         const int Attempts = 5;
         for (var attempt = 1; ; attempt++)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var port = freePort().ToString(System.Globalization.CultureInfo.InvariantCulture);
             // Ready is pg_isready over TCP (the image's init phase listens on its Unix socket only), and the address in this
             // server's own postmaster.pid, written once it has the port: another server that took it answers pg_isready too. (The
@@ -175,7 +179,7 @@ public sealed class AroniaPostgres : IAsyncDisposable
                 .Build();
             try
             {
-                await ContainerRuntime.StartAsync(container).ConfigureAwait(false);
+                await ContainerRuntime.StartContainerAsync(container, cancellationToken).ConfigureAwait(false);
             }
             // "Address already in use", or "Address in use" on Alpine.
             catch (ContainerNotRunningException e) when (attempt < Attempts && e.Message.Contains("could not bind", StringComparison.Ordinal)
@@ -403,19 +407,38 @@ public static class ContainerRuntime
         (parameters.HostConfig ??= new Docker.DotNet.Models.HostConfig()).LogConfig = new Docker.DotNet.Models.LogConfig { Type = "json-file" };
 
     /// <summary>
+    /// Starts a container under the start time limit. A container that does not start within it fails with a message naming the
+    /// container and the ways on (see <see cref="TestServerStart.TimeoutMessage"/>).
+    /// </summary>
+    public static Task StartAsync(IContainer container, CancellationToken cancellationToken = default) =>
+        TestServerStart.RunAsync(
+            $"the test container {container.Image.FullName}",
+            TestServerStart.Timeout(),
+            TimeProvider.System,
+            token => StartContainerAsync(container, token),
+            cancellationToken);
+
+    /// <summary>
     /// Starts a container, starting again from the beginning if Testcontainers lost its reaper (Ryuk) as it started: the reaper
     /// is created and waited for by <c>Started</c> in its log before the first container is, and Podman's journald can drop that
     /// line, after which Ryuk exits by itself and the start fails as a missing container. The failed reaper wasn't kept, so
-    /// a later attempt starts a new one.
+    /// a later attempt starts a new one. The caller's time limit covers every attempt.
     /// </summary>
-    internal static async Task StartAsync(IContainer container, CancellationToken cancellationToken = default)
+    internal static Task StartContainerAsync(IContainer container, CancellationToken cancellationToken = default) =>
+        StartContainerWithCleanupAsync(container.StartAsync, () => container.DisposeAsync().AsTask(), cancellationToken);
+
+    internal static async Task StartContainerWithCleanupAsync(
+        Func<CancellationToken, Task> start,
+        Func<Task> dispose,
+        CancellationToken cancellationToken = default)
     {
+        using var canceled = cancellationToken.Register(static state => DisposeAbandoned((Func<Task>)state!), dispose);
         const int Attempts = 3;
         for (var attempt = 1; ; attempt++)
         {
             try
             {
-                await container.StartAsync(cancellationToken).ConfigureAwait(false);
+                await start(cancellationToken).ConfigureAwait(false);
                 return;
             }
             catch (Docker.DotNet.DockerContainerNotFoundException) when (attempt < Attempts)
@@ -423,6 +446,28 @@ public static class ContainerRuntime
                 await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
             }
         }
+    }
+
+    /// <summary>
+    /// Disposes a container whose start timed out or was cancelled, in the background so the timeout returns at once, ignoring
+    /// cleanup failures.
+    /// </summary>
+    internal static void DisposeAbandoned(IContainer container) =>
+        DisposeAbandoned(() => container.DisposeAsync().AsTask());
+
+    internal static void DisposeAbandoned(Func<Task> dispose)
+    {
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await dispose().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Best effort: the start was abandoned, so a failed cleanup has nothing left to report to.
+            }
+        });
     }
 
     public static void Configure()

@@ -39,7 +39,9 @@ public sealed class PlanOptions
 /// <summary>
 /// Large plans and content migrations as resumable runs (ADR 0020): the steps go into the plan's changeset in chunks,
 /// a transaction each, with the run's checkpoint written in the same transaction; the publish (when the plan asks for
-/// it) is the atomic step at the end. Applying the same plan again after a failure or a cancel resumes its run.
+/// it) is the atomic step at the end. Applying the same plan again after a failure or a cancel resumes its run; a
+/// corrected plan replaces the untouched changeset of a failed or cancelled run of the same actor
+/// (<see cref="FailedRunChangesets"/>), and a failed run that wrote nothing removes the changeset it made.
 /// </summary>
 internal static class PlanRuns
 {
@@ -309,6 +311,50 @@ internal static class PlanRuns
         var warnings = new List<Content.WriteWarning>();
         try
         {
+            // A corrected plan over the untouched changeset of a failed or cancelled run of the same actor replaces that
+            // changeset: its entries are locked and it is abandoned before any chunk runs. Candidates are found in a
+            // read-only session first, so a run with nothing to replace takes no write turn before its first chunk.
+            // SaveAsync fences a worker that lost its lease so the replacement rolls back.
+            var stopped = false;
+            var createdIds = PlanExecutor.CreateIds(plan, key => names.IdOf(key));
+            IReadOnlyList<Guid> candidates;
+            await using (var read = await executor.Storage.BeginReadAsync(ct).ConfigureAwait(false))
+            {
+                var now = clock.GetUtcNow();
+                now = now.AddTicks(-(now.Ticks % 10));
+                candidates = await FailedRunChangesets.FindAsync(read, run.Actor, now, createdIds, changesetId, ct).ConfigureAwait(false);
+            }
+            if (candidates.Count > 0)
+            {
+                await executor.RunInTransactionAsync(operation, actor, input, async (ctx, token) =>
+                {
+                    if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
+                    {
+                        stopped = true;
+                        return;
+                    }
+                    if (row.CancelRequested)
+                    {
+                        current = row with { State = RunStates.Cancelled, LeaseUntil = null, UpdatedAt = ctx.Now, FinishedAt = ctx.Now };
+                        await SaveAsync(ctx, current, run, token).ConfigureAwait(false);
+                        stopped = true;
+                        return;
+                    }
+                    if (await FailedRunChangesets.LockAsync(ctx, candidates, token).ConfigureAwait(false) is { Count: > 0 } replacements)
+                    {
+                        await ctx.Content.LockEntriesAsync([.. replacements.SelectMany(r => r.Entries).Distinct().Order()], token).ConfigureAwait(false);
+                        foreach (var replacement in replacements)
+                        {
+                            await FailedRunChangesets.RemoveAsync(ctx, replacement, token).ConfigureAwait(false);
+                        }
+                        await SaveAsync(ctx, row, run, token).ConfigureAwait(false);
+                    }
+                }, ct).ConfigureAwait(false);
+                if (stopped)
+                {
+                    return;
+                }
+            }
             while ((int)current.Checkpoint["next"]! < plan.Steps.Count)
             {
                 var stop = false;
@@ -385,11 +431,6 @@ internal static class PlanRuns
                 var changeset = await ChangesetRules.LockAsync(ctx, changesetId, exclusive: true, token).ConfigureAwait(false);
                 var changes = await ctx.Content.GetChangesAsync(changesetId, token).ConfigureAwait(false);
                 var hasContent = (await ctx.Content.GetChangesetDraftsAsync(changesetId, token).ConfigureAwait(false)).Count > 0 || changes.Count > 0;
-                // Only a changeset nobody else has touched goes: still as its creation left it, no live lease, no version of a draft discarded in it, no other unfinished run naming it.
-                var deleting = !hasContent && createdHere && changeset.State == ChangesetStates.Open && changeset.Version == 1
-                    && !await ctx.Content.AnyLeaseInChangesetAsync(changesetId, ctx.Now, token).ConfigureAwait(false)
-                    && !await ctx.Content.AnyVersionOfChangesetAsync(changesetId, token).ConfigureAwait(false)
-                    && !await ctx.Session.Operations.HasOtherUnfinishedRunWithChangesetAsync(run.Id, changesetId, token).ConfigureAwait(false);
                 var resultWarnings = new List<Content.WriteWarning>(warnings);
                 if (await PlanExecutor.UnnamedEntriesAsync(ctx, plan, changesetId, KeylessIn(row.Checkpoint), changes, plan.Publish && hasContent, token).ConfigureAwait(false) is { } unnamed)
                 {
@@ -409,14 +450,7 @@ internal static class PlanRuns
                 {
                     await ctx.Session.Schema.RecordContentMigrationAsync(migration, changesetId, ctx.Now, ctx.Actor.ToRef(), token).ConfigureAwait(false);
                 }
-                if (deleting)
-                {
-                    // Nothing drifted: the changeset the run made goes, as in a plan applied in one transaction.
-                    // Its readers learn it is gone from the event, as one abandoned in place.
-                    var abandoned = ChangesetRules.Touch(ctx, changeset) with { State = ChangesetStates.Abandoned, PublishAt = null };
-                    ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
-                    await ctx.Content.DeleteChangesetAsync(changesetId, token).ConfigureAwait(false);
-                }
+                var deleting = await DeleteIfUntouchedAsync(ctx, run, changesetId, createdHere, token).ConfigureAwait(false);
                 var ended = changeset.State is ChangesetStates.Published or ChangesetStates.Abandoned;
                 var result = new PlanApplyResult(deleting || (!hasContent && ended) ? null : changesetId, [], published, false)
                 {
@@ -449,9 +483,70 @@ internal static class PlanRuns
         }
         catch (ProblemException ex)
         {
-            // The changeset keeps what the committed chunks wrote, never published; applying the plan again resumes.
-            await FailAsync(executor, run, TreeCycles.ToStored(ex.Problem), clock, ct).ConfigureAwait(false);
+            // A changeset the run made with nothing in it goes with the failure, so a refused run leaves none behind.
+            // What committed chunks wrote stays, never published; applying the plan again resumes.
+            var problem = TreeCycles.ToStored(ex.Problem);
+            try
+            {
+                await executor.RunInTransactionAsync(operation, actor, input, async (ctx, token) =>
+                {
+                    if (await OwnedAsync(ctx, run, token).ConfigureAwait(false) is not { } row)
+                    {
+                        return;
+                    }
+                    await DeleteIfUntouchedAsync(ctx, run, changesetId, createdHere, token).ConfigureAwait(false);
+                    var now = ctx.Now;
+                    await SaveAsync(ctx, row with { State = RunStates.Failed, Problem = problem, LeaseUntil = null, UpdatedAt = now, FinishedAt = now }, run, token)
+                        .ConfigureAwait(false);
+                }, ct).ConfigureAwait(false);
+            }
+            catch (ProblemException)
+            {
+                // The failure can't be recorded through the executor (its actor was disabled or its token revoked, or a
+                // lock wait ran out, say): record it plainly. Its changeset stays, so applying the plan again resumes it.
+                await FailAsync(executor, run, problem, clock, ct).ConfigureAwait(false);
+            }
+            catch (RunLostException)
+            {
+                // Another worker took the run over meanwhile: its transaction decides what becomes of it and its changeset.
+            }
         }
+    }
+
+    /// <summary>
+    /// The locked changeset, marked abandoned, when the run made it and nobody has touched it: still open, at version 1,
+    /// with no drafts or changes, no live lease, no saved version and no other unfinished run naming it. Null otherwise.
+    /// </summary>
+    private static async ValueTask<ChangesetRow?> AbandonedIfUntouchedAsync(IStorageSession session, DateTimeOffset now, RunRow run, ChangesetRow changeset,
+        Guid changesetId, bool createdHere, CancellationToken ct)
+    {
+        var hasContent = (await session.Content.GetChangesetDraftsAsync(changesetId, ct).ConfigureAwait(false)).Count > 0
+            || (await session.Content.GetChangesAsync(changesetId, ct).ConfigureAwait(false)).Count > 0;
+        var deleting = !hasContent && createdHere && changeset.State == ChangesetStates.Open && changeset.Version == 1
+            && !await session.Content.AnyLeaseInChangesetAsync(changesetId, now, ct).ConfigureAwait(false)
+            && !await session.Content.AnyVersionOfChangesetAsync(changesetId, ct).ConfigureAwait(false)
+            && !await session.Operations.HasOtherUnfinishedRunWithChangesetAsync(run.Id, changesetId, ct).ConfigureAwait(false);
+        return deleting
+            ? changeset with { State = ChangesetStates.Abandoned, PublishAt = null, Version = changeset.Version + 1, UpdatedAt = now }
+            : null;
+    }
+
+    /// <summary>
+    /// Deletes the changeset the run made if nobody has touched it, emitting <c>changeset.abandoned</c>. Returns whether
+    /// it was deleted.
+    /// </summary>
+    private static async ValueTask<bool> DeleteIfUntouchedAsync(OperationContext ctx, RunRow run, Guid changesetId, bool createdHere, CancellationToken ct)
+    {
+        var changeset = await ChangesetRules.LockAsync(ctx, changesetId, exclusive: true, ct).ConfigureAwait(false);
+        if (await AbandonedIfUntouchedAsync(ctx.Session, ctx.Now, run, changeset, changesetId, createdHere, ct).ConfigureAwait(false) is not { } abandoned)
+        {
+            return false;
+        }
+        // Nothing drifted: the changeset the run made goes, as in a plan applied in one transaction.
+        // Its readers learn it is gone from the event, as one abandoned in place.
+        ChangesetRules.EmitTransition(ctx, EventTypes.ChangesetAbandoned, abandoned);
+        await ctx.Content.DeleteChangesetAsync(changesetId, ct).ConfigureAwait(false);
+        return true;
     }
 
     private static async Task<PlanDocument> PlanOfAsync(OperationExecutor executor, RunRow run, CancellationToken ct)

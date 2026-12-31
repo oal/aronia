@@ -30,6 +30,8 @@ interface World {
   /** The fields the shared draft has a text of its own for. */
   shared: string[];
   warned: boolean;
+  /** On a site the person doesn't read: the core says no more than that. */
+  hidden: string[];
   /** A real move or the abandoning of the request that fails once: with a refusal, or its answer lost after it went through. */
   breaks: { at: string; how: "refused" | "lost" } | null;
   /** Runs before a call is answered. */
@@ -37,7 +39,7 @@ interface World {
 }
 
 function start(extra: Partial<World> = {}) {
-  const w: World = { state: "in_review", entries: [ARTICLE], created: [], uses: {}, revision: 2, shared: [], warned: false, breaks: null, before: null, ...extra };
+  const w: World = { state: "in_review", entries: [ARTICLE], created: [], uses: {}, revision: 2, shared: [], hidden: [], warned: false, breaks: null, before: null, ...extra };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
   const at = "2026-12-01T09:00:00Z";
@@ -46,7 +48,7 @@ function start(extra: Partial<World> = {}) {
     return {
       id: CS, title: "Five knots", description: null, kind: "standard", state: w.state, owner: me, publishAt: null, version: 1, contentHash: `h:${w.revision}:${entries.join()}`,
       createdAt: at, updatedAt: at, publishedAt: null, reviewRequestedAt: at, failure: null, conflicts: 0,
-      entries: entries.map((id) => ({ id, type: id === PICTURE ? "image" : "note", title: TITLES[id]!, created: w.created.includes(id), parts: [{ locale: null, revision: id === ARTICLE ? w.revision : 2, changedFields: ["heading"], conflicts: [] }], changes: w.created.includes(id) ? [{ kind: "create", locale: null }] : [] })),
+      entries: entries.map((id) => w.hidden.includes(id) ? { id, type: "note", title: null, created: false, parts: [], changes: [], unreadable: true } : ({ id, type: id === PICTURE ? "image" : "note", title: TITLES[id]!, created: w.created.includes(id), parts: [{ locale: null, revision: id === ARTICLE ? w.revision : 2, changedFields: ["heading"], conflicts: [] }], changes: w.created.includes(id) ? [{ kind: "create", locale: null }] : [] })),
       review: { requested: { by: me, at, contentHash: "h", comment: null }, approvals: w.state === "approved" ? [{ by: kari, at, current: true, contentHash: "h" }] : [], rejected: null, approved: w.state === "approved", approvalStale: false, approvalPath: "", history: [], authors: [] },
       warnings: [],
     };
@@ -85,13 +87,14 @@ function start(extra: Partial<World> = {}) {
     }
     const [, id = "", rest = ""] = /^\/entries\/([^/]+)(?:\/(.*))?$/.exec(path) ?? [];
     if (TITLES[id] === undefined) return undefined;
+    if (w.hidden.includes(id)) return { status: 404, body: { type: "about:blank", status: 404, code: "not_found", reason: "entry", title: "Not found", detail: "Not found", hint: null } };
     if (rest === "references") {
       const out = url.searchParams.get("direction") === "out";
       const ids = out ? (w.uses[id] ?? []) : Object.keys(w.uses).filter((from) => w.uses[from]!.includes(id));
       const stub = (e: string): Json => ({ id: e, type: "note", sys: { title: TITLES[e]!, url: null } });
       return { status: 200, body: { items: ids.map((e) => ({ from: stub(out ? id : e), to: stub(out ? e : id), locale: null, path: "hero", kind: "asset", required: false, published: false, draft: true })), next: null } };
     }
-    if (rest === "drafts") return { status: 200, body: { entry: id, items: [...(id === ARTICLE && w.shared.length > 0 ? [{ changeset: null, locale: null, revision: 3, changedFields: w.shared, conflicts: 0, updatedBy: kari, updatedAt: at }] : []), ...(w.entries.includes(id) ? [{ changeset: { id: CS, title: "Five knots", kind: "standard", state: w.state, owner: me }, locale: null, revision: w.revision, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: at }] : [])] } };
+    if (rest === "drafts") return { status: 200, body: { entry: id, items: [...(id === ARTICLE && w.shared.length > 0 ? [{ changeset: null, locale: null, revision: 3, changedFields: w.shared, conflicts: 0, updatedBy: kari, updatedAt: at }] : []), ...(w.entries.includes(id) ? [{ changeset: { id: CS, title: "Five knots", kind: "standard", state: w.state, owner: me }, locale: null, revision: w.revision, changedFields: ["heading"], conflicts: 0, updatedBy: me, updatedAt: at }] : [])], changes: [] } };
     if (rest === "leases") return { status: 200, body: { entry: id, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };
     if (rest !== "") return undefined;
     return { status: 200, body: { id, type: id === PICTURE ? "image" : "note", locale: null, sys: { site: "main", version: 1, revision: w.revision, status: "changed", title: TITLES[id]!, url: null, locales: [], createdAt: at, updatedAt: at, publishedAt: at, firstPublishedAt: at, parent: null, leases: [] }, fields: { heading: TITLES[id]! } } };
@@ -124,7 +127,18 @@ describe("what goes along", () => {
     fireEvent.click(confirm());
     await waitFor(() => expect(done).toEqual([PICTURE, ARTICLE, "abandon"]));
     await waitFor(() => expect(layer()).toBeUndefined());
-    expect(await toast()).toContain("Five knots is back in the shared draft.");
+    expect(await toast()).toContain("Five knots is back in the draft.");
+  });
+
+  it("offers no tick for what the person can't see, and names it so where it uses what goes", async () => {
+    const { fake } = start({ entries: [ARTICLE, OTHER, LATE], created: [ARTICLE], uses: { [LATE]: [ARTICLE] }, hidden: [LATE] });
+    const dialog = await open();
+    await box("Bread at sea");
+    await ready();
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(1);
+    expect((await within(dialog).findByTestId("take-back-still-use")).textContent).toContain("Something you can't see");
+    expect(dialog.textContent).not.toContain("Untitled");
+    expect(fake.calls.some((c) => c.path.includes(`/entries/${LATE}`))).toBe(false);
   });
 
   it("says what it needs when that isn't ticked", async () => {
@@ -177,14 +191,14 @@ describe("a step that fails", () => {
     await ready();
     fireEvent.click(confirm());
     const stopped = await screen.findByTestId("take-back-stopped");
-    expect(stopped.textContent).toContain("Back in the shared draft: Five knots.");
+    expect(stopped.textContent).toContain("Back in the draft: Five knots.");
     expect(stopped.textContent).toContain("Still in the request: knot.png.");
     expect(layer()).toBeUndefined();
     expect(screen.queryByTestId("approval-note")).toBeNull();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(confirm());
     await waitFor(() => expect(done).toEqual([ARTICLE, PICTURE, "abandon"]));
-    expect(await toast()).toContain("Five knots is back in the shared draft.");
+    expect(await toast()).toContain("Five knots is back in the draft.");
   });
 
   it("leaves the page saying what is where, when the person closes it", async () => {
@@ -194,7 +208,7 @@ describe("a step that fails", () => {
     fireEvent.click(confirm());
     await screen.findByTestId("take-back-stopped");
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    expect(await toast()).toBe("Back in the shared draft: Five knots. Still in the request: knot.png.");
+    expect(await toast()).toBe("Back in the draft: Five knots. Still in the request: knot.png.");
     expect(layer()).toBeUndefined();
   });
 
@@ -203,7 +217,7 @@ describe("a step that fails", () => {
     await open();
     await ready();
     fireEvent.click(confirm());
-    expect((await screen.findByTestId("take-back-stopped")).textContent).toContain("Back in the shared draft: Five knots.");
+    expect((await screen.findByTestId("take-back-stopped")).textContent).toContain("Back in the draft: Five knots.");
     expect(layer()).toBeUndefined();
     fireEvent.click(confirm());
     await waitFor(() => expect(done).toEqual([ARTICLE, "abandon"]));
@@ -235,7 +249,7 @@ describe("what changes while the dialog is open", () => {
     ["it is approved", (w) => (w.state = "approved"), "The request was approved."],
     ["a colleague edits it", (w) => (w.revision = 5), "Edited in the request: Five knots."],
     ["an entry is added", (w) => w.entries.push(LATE), "Added to the request: Added late."],
-    ["the shared draft gets a text of its own", (w) => w.shared.push("heading"), "What happens in the shared draft has changed for Five knots."],
+    ["the shared draft gets a text of its own", (w) => w.shared.push("heading"), "What happens in the draft has changed for Five knots."],
   ])("moves nothing and says so when %s", async (_, change, says) => {
     const { done } = await press({}, change);
     const changed = await screen.findByTestId("take-back-changed");
@@ -262,7 +276,7 @@ describe("what changes while the dialog is open", () => {
     };
     const changed = await screen.findByTestId("take-back-changed");
     expect(changed.textContent).toContain("Edited in the request: Five knots.");
-    expect(changed.textContent).toContain("Back in the shared draft: knot.png.");
+    expect(changed.textContent).toContain("Back in the draft: knot.png.");
     expect(done).toEqual([PICTURE]);
   });
 });
@@ -275,7 +289,7 @@ it("never throws away an entry added as the empty request goes", async () => {
     if (dry && call.path.includes("/abandon")) w.entries.push(LATE);
   };
   fireEvent.click(confirm());
-  expect(await toast()).toContain("Five knots is back in the shared draft.");
+  expect(await toast()).toContain("Five knots is back in the draft.");
   expect(done).toEqual([ARTICLE]);
   expect(w.state).toBe("in_review");
 });

@@ -46,9 +46,12 @@ export interface OrderedFilter<T> {
   exists?: boolean;
 }
 
-/** Text and slugs: the comparisons, a prefix, and full-text `match` (web-search syntax). */
+/** Text and slugs: the comparisons, a prefix, a part of the text, and full-text `match` (web-search syntax). */
 export interface TextFilter<T> extends OrderedFilter<T> {
+  /** Matches the start of the text, ignoring case and Unicode normalization (not accents). */
   startsWith?: string;
+  /** Matches any part of the text, ignoring case and Unicode normalization (not accents); 1 to 256 characters. */
+  containsText?: string;
   match?: string;
 }
 

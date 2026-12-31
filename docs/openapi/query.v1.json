@@ -265,7 +265,7 @@
     "/entries": {
       "get": {
         "operationId": "entries.list",
-        "summary": "List entries: { items, next } (and total with count=exact). where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
+        "summary": "List entries: { items, next } (and total with count=exact). offset skips entries before the page, without cursor. where uses bracket syntax: where[publishedOn][gte]=2027-01-01, where[tags][contains]=…, where[or][0][type]=article.",
         "parameters": [
           {
             "name": "site",
@@ -298,7 +298,7 @@
             "name": "where",
             "in": "query",
             "required": false,
-            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
+            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith, containsText, match.",
             "schema": {
               "type": "object"
             },
@@ -319,6 +319,15 @@
             "in": "query",
             "required": false,
             "description": "Page size, 1 to 500 (default 50).",
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "description": "Entries to skip before the page, 0 to 10 000 (default 0). Not with cursor.",
             "schema": {
               "type": "integer"
             }
@@ -423,7 +432,7 @@
             "name": "where",
             "in": "query",
             "required": false,
-            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
+            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith, containsText, match.",
             "schema": {
               "type": "object"
             },
@@ -1033,7 +1042,7 @@
             "name": "where",
             "in": "query",
             "required": false,
-            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith.",
+            "description": "Filters in bracket syntax on system fields (id, type, parent, ancestor, publishedAt, updatedAt, createdAt, firstPublishedAt, locale) and [Filterable] fields. Operators: eq, ne, in, nin, gt, gte, lt, lte, exists, contains, startsWith, containsText, match.",
             "schema": {
               "type": "object"
             },

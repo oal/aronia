@@ -1,9 +1,9 @@
 // The page to organise a site on (docs/spec/13-admin.md#content): the panel's page tree (PageTree.tsx) over the whole
-// stage, with columns for each locale, the site and who edits, a long section on its own (`?under=<page>`, where the
-// panel's All row leads), the lists of the tree's types, and the deleted pages, with Restore.
+// stage, with columns for each locale, the site and who edits, the order of one long section (`?under=<page>&order=1`,
+// from its list, Section.tsx), the lists of the tree's types, and the deleted pages, with Restore.
 import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Key } from "react-aria-components";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { useBreadcrumbs } from "../../components/frame.js";
@@ -13,18 +13,23 @@ import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { allowedIn, typeLabel, type FormModel } from "../../model/form.js";
 import { limitedIn, mayRead } from "../../model/rights.js";
 import { EntryActionDialog } from "./EntryActions.js";
+import { readListSearch, truthy, type ListSearch } from "./EntryList.js";
 import { PageTree } from "./PageTree.js";
-import { treeStoreFor } from "./treeStore.js";
+import { useSectionOfSite, useSectionPage } from "./Section.js";
 
-/** The page's address: `?under=<page>` one section, `?deleted=1` the deleted pages instead. */
-export interface ContentSearch {
-  deleted?: boolean | undefined;
+/** The page's address: `?under=<page>` one section's list with its filters (`&order=1` its tree), `?deleted=1` the deleted pages. */
+export interface ContentSearch extends Omit<ListSearch, "origin"> {
   under?: string | undefined;
+  order?: boolean | undefined;
 }
 
 export function readContentSearch(search: Record<string, unknown>): ContentSearch {
-  if (search["deleted"] === true || search["deleted"] === "1" || search["deleted"] === 1) return { deleted: true };
-  return typeof search["under"] === "string" && search["under"].length > 0 ? { under: search["under"] } : {};
+  if (truthy(search["deleted"])) return { deleted: true };
+  const under = search["under"];
+  if (typeof under !== "string" || under.length === 0) return {};
+  const { origin: _origin, ...filters } = readListSearch(search);
+  // The order view shows every page of the section, and keeps the list's filters for the way back.
+  return { ...filters, under, ...(truthy(search["order"]) ? { order: true } : {}) };
 }
 
 export function ContentTree({
@@ -51,33 +56,21 @@ export function ContentTree({
   const navigate = useNavigate();
   const page = useRef<HTMLDivElement>(null);
   const under = search.under ?? null;
-  // To another section the path stays too: its heading says which it is.
-  const shownUnder = useRef(under);
   useEffect(() => {
-    const moved = shownUnder.current !== under;
-    shownUnder.current = under;
-    if (!focusHeading && !moved) return;
-    const heading = page.current?.querySelector<HTMLElement>("h1");
-    if (!heading) return;
-    if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
-    heading.focus();
-  }, [focusHeading, under]);
+    if (focusHeading) focusHeadingIn(page.current);
+  }, [focusHeading]);
   const { changeset, checking } = useWorkingIn();
   const access = useAccess();
-  const section = useSection(site, changeset, locale, checking ? null : under);
-  // A section belongs to one site: another site chosen shows that one's tree.
-  const sectionOf = useRef(site);
-  useEffect(() => {
-    if (sectionOf.current === site) return;
-    sectionOf.current = site;
-    if (under !== null) void navigate({ to: "/content", search: {}, replace: true });
-  }, [site, under, navigate]);
+  const scope = useMemo(() => ({ site, changeset, locale }), [site, changeset, locale]);
+  const sectionPage = useSectionPage(scope, checking ? null : under);
+  useSectionOfSite(site, under);
+  const section = sectionPage === null ? null : (sectionPage.title ?? t("entry.untitled"));
   const deleted = search.deleted === true;
   const title = under !== null && section !== null ? t("content.tree.under", { title: section }) : t("content.tree.title");
   useDocumentTitle(title);
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label: title }]);
   const [keys, setKeys] = useState<ReadonlySet<Key> | null>(() => (initialExpanded ? new Set(initialExpanded) : null));
-  const types = [...model.types.values()].filter((type) => type.tree && allowedIn(type, site) && mayRead(access.data, site, type.key));
+  const types = [...model.types.values()].filter((type) => type.tree && allowedIn(type, site) && mayRead(access.data, site));
   return (
     <div className="content-tree-page" ref={page}>
       <PageHeader title={title} lede={changeset ? t("content.tree.ledeChangeset") : t("content.tree.lede")} />
@@ -88,9 +81,14 @@ export function ContentTree({
       ) : null}
       <div className="content-toolbar">
         {under !== null ? (
-          <Link to="/content" search={{}} className="text-link">
-            {t("content.tree.whole")}
-          </Link>
+          <>
+            <Link to="/content" search={{ ...search, order: undefined }} className="text-link">
+              {t("section.list")}
+            </Link>
+            <Link to="/content" search={{}} className="text-link">
+              {t("content.tree.whole")}
+            </Link>
+          </>
         ) : (
           <CheckboxField isSelected={deleted} onChange={(on) => void navigate({ to: "/content", search: on ? { deleted: true } : {}, replace: true })}>
             {t("content.tree.showDeleted")}
@@ -116,7 +114,7 @@ export function ContentTree({
       ) : deleted ? (
         <DeletedPages model={model} site={site} changeset={changeset} />
       ) : (
-        <PageTree model={model} scope={{ site, changeset, locale }} variant="stage" root={under} expansion={{ keys: under !== null && keys === null ? NONE : keys, set: setKeys }} />
+        <PageTree model={model} scope={scope} variant="stage" root={under} expansion={{ keys: under !== null && keys === null ? NONE : keys, set: setKeys }} />
       )}
     </div>
   );
@@ -124,19 +122,12 @@ export function ContentTree({
 
 const NONE: ReadonlySet<Key> = new Set();
 
-/** The title of the page whose section shows, once the tree has it. */
-function useSection(site: string, changeset: string | null, locale: string | null, under: string | null): string | null {
-  const { t } = useI18n();
-  const { api } = useApp();
-  const store = useMemo(() => treeStoreFor(api, { site, changeset, locale }), [api, site, changeset, locale]);
-  useSyncExternalStore(store.subscribe, store.getVersion, store.getVersion);
-  useEffect(() => {
-    if (under === null) return;
-    void store.reveal("section", under);
-    return () => store.release("section");
-  }, [store, under]);
-  const node = under === null ? undefined : store.node(under);
-  return node ? (node.title ?? t("entry.untitled")) : null;
+/** Puts the focus on the heading of a page that shows without a new path, which the shell's own focus follows. */
+export function focusHeadingIn(page: Element | null) {
+  const heading = page?.querySelector<HTMLElement>("h1");
+  if (!heading) return;
+  if (!heading.hasAttribute("tabindex")) heading.setAttribute("tabindex", "-1");
+  heading.focus();
 }
 
 /** Deleted pages (entries.find with deleted, the tree's types), each with Restore. */

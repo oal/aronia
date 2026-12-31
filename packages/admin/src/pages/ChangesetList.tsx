@@ -68,7 +68,7 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
   const navigate = useNavigate();
   const stateLabel = useStateLabel();
   const kindLabel = useKindLabel();
-  const { scope, sites, ready } = useSite();
+  const { scope, sites, ready, mayChooseAll } = useSite();
   useDocumentTitle(t("nav.changesets"));
   const input = listInput(filters, scope);
   const query = useInfiniteQuery({
@@ -101,7 +101,7 @@ export function ChangesetList({ filters }: { filters: ChangesetFilters }) {
     <div className="changesets">
       <PageHeader
         title={t("nav.changesets")}
-        lede={scope ? t("changesets.ledeSite", { site: siteLabelOf(sites, scope, i18n.lang) }) : t("changesets.lede")}
+        lede={scope ? t(mayChooseAll ? "changesets.ledeSite" : "changesets.ledeOnly", { site: siteLabelOf(sites, scope, i18n.lang) }) : t("changesets.lede")}
         actions={
           mayRun(access.data, "changesets.create") ? (
             <Button variant="primary" icon="plus" onPress={() => setCreating(true)} data-testid="new-changeset-button">
