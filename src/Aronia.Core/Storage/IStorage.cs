@@ -190,6 +190,9 @@ public interface IStorageSession : IAsyncDisposable
     /// <summary>The statistics module's totals: its tables are there only on a host with the module.</summary>
     IStatisticsStore Statistics { get; }
 
+    /// <summary>The forms package's submissions: its tables are there only on a host with the package.</summary>
+    IFormsStore Forms => throw new NotSupportedException("This storage session has no forms package.");
+
     /// <summary>What a stack's overlay is built from, read by this session: only <see cref="IStorage.BeginQueryReadAsync"/>'s has it.</summary>
     IStackReads StackReads => throw new NotSupportedException("Only a session of BeginQueryReadAsync reads preview stacks.");
 

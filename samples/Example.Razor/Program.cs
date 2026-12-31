@@ -9,6 +9,8 @@ using Aronia.Postgres;
 using Aronia.Razor;
 using Aronia.Sqlite;
 using Aronia.Statistics;
+using Aronia.Forms;
+using Aronia.Forms.Razor;
 
 // The checklist's item is edited in the admin, not drawn by a site template.
 [assembly: WithoutView(typeof(ChecklistItem))]
@@ -44,6 +46,11 @@ builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIg
     .AddAdmin()
     // How people and AI find and read the site, by page. Counted outside development, or with Aronia:Statistics:Enabled.
     .AddStatistics()
+    // Forms editors build, drawn by the package's Razor views and posted to /__aronia/form.
+    // In development appsettings.Development.json gives the sample's admin role forms.readSubmissions
+    // (which * does not stand for), so the Forms inbox can be opened when running the sample locally.
+    .AddForms()
+    .AddRazorForms()
     .AddRazorSite<App>(site =>
     {
         // For the structured data in every page's head.

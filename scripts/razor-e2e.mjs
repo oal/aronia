@@ -9,6 +9,8 @@
 //   node scripts/razor-e2e.mjs preview        the admin's preview pane on the Razor site (E2E_ADMIN and E2E_SITE may differ)
 //   node scripts/razor-e2e.mjs refused        a page at /admin, where the site and the CMS share a host name
 //   node scripts/razor-e2e.mjs siteonly       a host that serves the site alone, beside the one with the CMS (E2E_ADMIN)
+//   node scripts/razor-e2e.mjs forms          the sample's contact form on a cached page: with and without JavaScript, an error, preview, and a keyboard-only send
+//   node scripts/razor-e2e.mjs forms-down     the contact form on a site-only host whose CMS is stopped: 503, try again, answers kept
 //   node scripts/razor-e2e.mjs production     the Razor site outside development: what it says, what it doesn't, and its policy in a browser
 //   node scripts/razor-e2e.mjs down           the same with its database gone
 import { mkdirSync } from 'node:fs';
@@ -143,7 +145,7 @@ async function comparePages(parser, target) {
     if (razor.status < 300 || razor.status >= 400) {
       // A redirect's body isn't a page, and only the TanStack site reads the menus for one.
       const [razorTags, webTags] = [tagsOf(razor), tagsOf(web)];
-      same(path, 'cache tags only Razor has', [...razorTags].filter((t) => !webTags.has(t)), []);
+      same(path, 'cache tags only Razor has', [...razorTags].filter((t) => !webTags.has(t) && !target.onlyRazor?.(path, t)), []);
       same(path, 'cache tags only TanStack has', [...webTags].filter((t) => !razorTags.has(t) && !onlyWeb(path, t)), []);
       same(path, 'a cache tag', razorTags.size > 0, true);
     }
@@ -154,6 +156,8 @@ async function comparePages(parser, target) {
     const a = await parser.evaluate(readPage, { html: razor.body, base });
     const b = await parser.evaluate(readPage, { html: web.body, base });
     for (const part of Object.keys(a.head)) same(path, part, a.head[part], b.head[part]);
+    // A page that only one of the front ends can draw (the Razor contact form, until the npm package exists): its head is compared, its body is not.
+    if (target.razorOnlyBody?.(path)) continue;
     for (const part of ['lines', 'outline', 'landmarks', 'links', 'images']) {
       if (a[part].length !== b[part].length) differ(path, `${part}: how many`, a[part], b[part]);
       else a[part].forEach((value, i) => same(path, `${part}[${i}]`, value, b[part][i]));
@@ -204,9 +208,17 @@ async function compare() {
   const articleTags = new Set(await entriesOf('article'));
   expect(tagTags.size > 0 && articleTags.size > 3, 'the seed has no tags or too few articles');
   const images = new Set();
-  await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ, onlyWeb: (path, t) => settingsTags(path).includes(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)) });
+  const formPage = (path) => path === '/contact' || path === '/nb/kontakt';
+  await comparePages(parser, { base: SITE, razor: (path) => get(SITE, path), web: (path) => get(WEB, path), paths: [...paths, ...edges], images, same, differ,
+    onlyWeb: (path, t) => settingsTags(path).includes(t) || tagTags.has(t) || ((new URL(path, SITE).pathname === '/' || path === '/nb') && articleTags.has(t)),
+    razorOnlyBody: formPage, onlyRazor: (path) => formPage(path) });
   if (problems.length > 0) fail(`the sites differ:\n    ${problems.join('\n    ')}`);
   ok(`${paths.length + edges.length} addresses say the same on both front ends`);
+  const contact = await get(SITE, '/contact');
+  const contactWeb = await get(WEB, '/contact');
+  expect(contact.status === 200 && contact.body.includes('data-aronia-form') && contact.body.includes(`action="/__aronia/form"`), 'the Razor contact page does not draw the form');
+  expect(contactWeb.status === 200 && !contactWeb.body.includes('data-aronia-form'), 'the TanStack contact page has a form; its package is a later pull request');
+  ok('the contact page is the same but for its form, which only the Razor site draws');
 
   // The help centre (the docs site): both front ends asked for its pages by its host name, as a proxy in front of them
   // would: every page of its own sitemap, an old address of its own, the main site's pages (not there) and nothing at all.
@@ -759,6 +771,232 @@ async function policyHolds(label, site, { react, images }) {
   }
 }
 
+/** The sample's contact form: cached page, JavaScript errors and send, keyboard-only, without JavaScript, and preview. */
+async function forms() {
+  const label = env('E2E_LABEL', 'same-origin');
+  const contact = '/contact';
+  const pageOf = (path) => new URL(path, SITE).pathname;
+  const fill = async (page, { name = 'Ada', email = 'ada@example.com', message = 'Hello from the browser.', groups = true } = {}) => {
+    await page.locator('input[name="answers[name]"]').fill(name);
+    await page.locator('input[name="answers[email]"]').fill(email);
+    if (groups) {
+      await page.getByLabel('An order').check();
+      await page.getByLabel('Clothing').check();
+    }
+    await page.locator('textarea[name="answers[message]"]').fill(message);
+    if (groups) await page.getByLabel('I agree that you may contact me by email.').check();
+  };
+  const first = await get(SITE, contact);
+  expect(first.status === 200 && first.body.includes('data-aronia-form'), `${contact} has no form`);
+  expect(!first.body.includes('aronia-form-errors') && !first.body.includes('aronia-form-sent'), 'the cached form page holds an answer or a message');
+  const cached = await get(SITE, contact);
+  expect(cached.headers.get('x-aronia-cache') === 'hit', `${contact} is not kept in the page cache (${cached.headers.get('x-aronia-cache')})`);
+  ok(`${label}: the contact form's page is kept in the page cache, with no answers or message in it`);
+
+  // With JavaScript: an error in place, then the message in place, and the cached page unchanged.
+  const tab = await open();
+  await tab.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  await axe(tab.page, `${label} contact form`);
+  await fill(tab.page, { email: 'not an email', groups: false });
+  await tab.page.getByRole('button', { name: 'Send' }).click();
+  const summary = tab.page.locator('.aronia-form-errors');
+  await summary.waitFor({ timeout: 15_000 });
+  expect(pageOf(tab.page.url()) === contact, `sending an invalid form navigated to ${tab.page.url()}`);
+  expect((await textOf(summary)).includes('There are problems with your answers.'), `the summary says ${await textOf(summary)}`);
+  expect((await tab.page.locator('input[name="answers[email]"]').inputValue()) === 'not an email', 'the invalid answer was lost');
+  expect((await tab.page.locator('input[name="answers[email]"]').getAttribute('aria-invalid')) === 'true', 'the email field is not marked invalid');
+  expect((await tab.page.locator('input[name="answers[name]"]').getAttribute('aria-invalid')) === null, 'the name field is marked invalid');
+  expect((await tab.page.getByRole('radiogroup').getAttribute('aria-invalid')) === 'true', 'the one-choice group is not marked invalid');
+  expect(await tab.page.evaluate(() => document.activeElement?.classList.contains('aronia-form-errors')), 'the error summary did not take focus');
+  await axe(tab.page, `${label} contact form with errors`);
+  await tab.page.screenshot({ path: `${SHOTS}/forms-error-${label}-desktop.png` });
+  await tab.page.getByLabel('An order').check();
+  await tab.page.getByLabel('Clothing').check();
+  await tab.page.getByLabel('I agree that you may contact me by email.').check();
+  await tab.page.locator('input[name="answers[email]"]').fill('ada@example.com');
+  await tab.page.getByRole('button', { name: 'Send' }).click();
+  const sent = tab.page.locator('.aronia-form-sent');
+  await sent.waitFor({ timeout: 15_000 });
+  expect((await textOf(sent)).includes('Thank you for your message.'), `the sent message says ${await textOf(sent)}`);
+  expect(pageOf(tab.page.url()) === contact, `sending navigated to ${tab.page.url()}`);
+  expect((await tab.page.locator('.aronia-form-errors').count()) === 0, 'the error summary stayed after sending');
+  const after = await get(SITE, contact);
+  expect(after.headers.get('x-aronia-cache') === 'hit' && !after.body.includes('aronia-form-sent') && !after.body.includes('Ada'), 'the sent message reached the cached page or another visitor');
+  expect(tab.errors.filter((e) => !/status of 422/.test(e)).length === 0, `the page logged ${tab.errors.join(' | ')}`);
+  ok(`${label}: with JavaScript the error shows in place and the form sends without loading the page again; the cached page is unchanged`);
+  await tab.context.close();
+
+  // A site's own markup, built the way FormView.ChildContent and FormContext.FieldAttributes make it, with the script running.
+  const custom = await open();
+  await custom.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  await custom.page.evaluate(() => {
+    const old = document.querySelector('form[data-aronia-form]');
+    if (!old) throw new Error('no form');
+    const formId = old.querySelector('input[name="form"]')?.value ?? '';
+    const form = document.createElement('form');
+    form.setAttribute('method', 'post');
+    form.setAttribute('action', '/__aronia/form');
+    form.setAttribute('novalidate', '');
+    form.dataset.aroniaForm = '';
+    form.dataset.aroniaEndpoint = '/__aronia/form';
+    form.dataset.aroniaTryAgain = old.dataset.aroniaTryAgain ?? '';
+    form.dataset.aroniaCannotSend = old.dataset.aroniaCannotSend ?? '';
+    form.dataset.aroniaSummary = old.dataset.aroniaSummary ?? '';
+    form.dataset.aroniaSummaryId = 'custom-e2e-summary';
+    form.dataset.customForm = 'true';
+    const hidden = (name, value) => {
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = name; input.value = value; form.append(input);
+    };
+    hidden('form', formId); hidden('locale', 'en'); hidden('page', '/contact'); hidden('instance', '0');
+    const field = (key, label, html) => {
+      const div = document.createElement('div');
+      div.dataset.aroniaInput = key; div.dataset.aroniaLabel = label; div.dataset.aroniaErrorId = `custom-${key}-error`;
+      div.innerHTML = html;
+      form.append(div);
+    };
+    field('name', 'Your name', '<label>Your name</label><input id="custom-name" name="answers[name]" value="Custom Ada" />');
+    field('email', 'Email', '<label>Email</label><input id="custom-email" name="answers[email]" value="not an email" />');
+    field('topic', 'Topic', '<label><input id="custom-topic" type="radio" name="answers[topic]" value="order" checked /> An order</label>');
+    field('products', 'Products', '<label><input id="custom-products" type="checkbox" name="answers[products]" value="clothing" checked /> Clothing</label>');
+    field('message', 'Message', '<label>Message</label><textarea id="custom-message" name="answers[message]">Custom markup.</textarea>');
+    field('agree', 'I agree', '<label><input id="custom-agree" type="checkbox" name="answers[agree]" value="true" checked /> I agree</label>');
+    const button = document.createElement('button');
+    button.type = 'submit'; button.textContent = 'Send custom'; form.append(button);
+    old.replaceWith(form);
+  });
+  await custom.page.getByRole('button', { name: 'Send custom' }).click();
+  const customSummary = custom.page.locator('.aronia-form-errors');
+  await customSummary.waitFor({ timeout: 15_000 });
+  expect(await custom.page.evaluate(() => document.querySelector('form[data-aronia-form]')?.firstElementChild?.classList.contains('aronia-form-errors')),
+    'the custom form error summary is not first in the form');
+  expect((await textOf(customSummary)).includes('Email: Enter a valid email address.'), `the custom summary says ${await textOf(customSummary)}`);
+  expect((await custom.page.locator('input[name="answers[email]"]').getAttribute('aria-invalid')) === 'true', 'the custom form did not mark its email field invalid');
+  expect((await custom.page.locator('input[name="answers[name]"]').getAttribute('aria-invalid')) === null, 'the custom form marked its name field invalid');
+  await custom.page.locator('input[name="answers[email]"]').fill('custom@example.com');
+  await custom.page.getByRole('button', { name: 'Send custom' }).click();
+  await custom.page.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
+  expect((await textOf(custom.page.locator('.aronia-form-sent'))).includes('Thank you for your message.'), 'the custom form did not show the sent message');
+  expect(custom.errors.filter((e) => !/status of 422/.test(e)).length === 0, `the custom form logged ${custom.errors.join(' | ')}`);
+  ok(`${label}: a site's own form markup shows its 422 errors in place and sends with the script`);
+  await custom.context.close();
+
+  // Keyboard only: Tab to each field, type, Tab to the button, Enter.
+  const keys = await open();
+  await keys.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  const focused = () => keys.page.evaluate(() => ({
+    name: document.activeElement?.getAttribute('name') ?? null,
+    tag: document.activeElement?.tagName ?? null,
+    type: document.activeElement?.getAttribute('type') ?? null,
+  }));
+  const tabTo = async (test) => {
+    for (let i = 0; i < 30; i++) {
+      await keys.page.keyboard.press('Tab');
+      const at = await focused();
+      if (test(at)) return true;
+    }
+    return false;
+  };
+  expect(await tabTo((at) => at.name === 'answers[name]'), 'Tab never reached the name field');
+  await keys.page.keyboard.type('Keyboard Ada');
+  expect(await tabTo((at) => at.name === 'answers[email]'), 'Tab never reached the email field');
+  await keys.page.keyboard.type('keyboard@example.com');
+  expect(await tabTo((at) => at.name === 'answers[topic]'), 'Tab never reached the one-choice group');
+  await keys.page.keyboard.press('Space');
+  expect(await tabTo((at) => at.name === 'answers[products]'), 'Tab never reached the several-choices group');
+  await keys.page.keyboard.press('Space');
+  expect(await tabTo((at) => at.name === 'answers[message]'), 'Tab never reached the message field');
+  await keys.page.keyboard.type('Typed with the keyboard.');
+  expect(await tabTo((at) => at.name === 'answers[agree]'), 'Tab never reached the checkbox');
+  await keys.page.keyboard.press('Space');
+  expect(await tabTo((at) => at.tag === 'BUTTON' && at.type === 'submit'), 'Tab never reached the send button');
+  await keys.page.keyboard.press('Enter');
+  await keys.page.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
+  expect((await textOf(keys.page.locator('.aronia-form-sent'))).includes('Thank you for your message.'), 'the keyboard-only send did not show the message');
+  expect(keys.errors.filter((e) => !/status of 422/.test(e)).length === 0, `the keyboard pass logged ${keys.errors.join(' | ')}`);
+  ok(`${label}: a keyboard-only pass reaches and sends the form`);
+  await keys.context.close();
+
+  // Without JavaScript: the error is the posted page again with 422, the answers and a summary; then the message after 303.
+  const plain = await browser.newContext({ viewport: { width: 1440, height: 900 }, javaScriptEnabled: false });
+  const plainPage = await plain.newPage();
+  await plainPage.goto(SITE + contact);
+  await fill(plainPage, { name: 'Plain Ada', email: 'not an email', message: 'Without JavaScript.', groups: false });
+  await plainPage.getByRole('button', { name: 'Send' }).click();
+  await plainPage.locator('.aronia-form-errors').waitFor({ timeout: 15_000 });
+  expect((await textOf(plainPage.locator('h1'))) === 'Contact us' && (await plainPage.locator('form input[name="page"][value="/contact"]').count()) === 1,
+    `a plain invalid post did not render the form's page: ${plainPage.url()}`);
+  expect((await textOf(plainPage.locator('.aronia-form-errors'))).includes('There are problems with your answers.'), 'the plain form has no error summary');
+  expect((await plainPage.locator('input[name="answers[name]"]').inputValue()) === 'Plain Ada', 'the plain form lost the name');
+  expect((await plainPage.locator('input[name="answers[email]"]').inputValue()) === 'not an email', 'the plain form lost the invalid email');
+  expect(await plainPage.evaluate(() => document.activeElement?.classList.contains('aronia-form-errors')), 'the summary did not take focus without JavaScript');
+  await plainPage.screenshot({ path: `${SHOTS}/forms-error-${label}-no-js.png` });
+  await plainPage.getByLabel('An order').check();
+  await plainPage.getByLabel('Clothing').check();
+  await plainPage.getByLabel('I agree that you may contact me by email.').check();
+  await plainPage.locator('input[name="answers[email]"]').fill('plain@example.com');
+  await plainPage.getByRole('button', { name: 'Send' }).click();
+  await plainPage.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
+  expect(pageOf(plainPage.url()) === contact, `a plain valid post went to ${plainPage.url()}`);
+  expect((await textOf(plainPage.locator('.aronia-form-sent'))).includes('Thank you for your message.'), 'the plain form post did not show the message');
+  ok(`${label}: without JavaScript the page comes back with 422, its errors and answers, and then the message`);
+  await plain.close();
+
+  // Preview: the form says it is a preview, and sending checks and shows the message without storing.
+  const token = await author('POST', 'preview-tokens', { site: 'main', shared: true });
+  const previewTab = await open();
+  await previewTab.page.goto(`${SITE}/__aronia/preview?path=${encodeURIComponent(contact)}#token=${token.secret}`);
+  await previewTab.page.waitForURL((url) => url.pathname === contact, { timeout: 15_000 });
+  const note = previewTab.page.locator('.aronia-form-preview');
+  await note.waitFor({ timeout: 15_000 });
+  expect((await textOf(note)).includes('Preview: nothing is sent or stored.'), `the preview note says ${await textOf(note)}`);
+  await axe(previewTab.page, `${label} contact form in preview`);
+  await previewTab.page.screenshot({ path: `${SHOTS}/forms-preview-${label}-desktop.png` });
+  await fill(previewTab.page, { name: 'Preview Ada', email: 'preview@example.com', message: 'In preview.' });
+  await previewTab.page.getByRole('button', { name: 'Send' }).click();
+  await previewTab.page.locator('.aronia-form-sent').waitFor({ timeout: 15_000 });
+  expect((await textOf(previewTab.page.locator('.aronia-form-sent'))).includes('Thank you for your message.'), 'a preview send did not show the message');
+  expect(previewTab.errors.filter((e) => !/status of 422/.test(e)).length === 0, `the preview page logged ${previewTab.errors.join(' | ')}`);
+  ok(`${label}: in preview the form says so and a send shows the message`);
+  await previewTab.context.close();
+}
+
+/** The contact form on a site-only host whose CMS host is stopped: 503 and the try-again message, with and without JavaScript. */
+async function formsDown() {
+  const contact = '/contact';
+  const first = await get(SITE, contact);
+  expect(first.status === 200 && first.body.includes('data-aronia-form'), `${contact} on the site-only host has no form`);
+  const tab = await open();
+  await tab.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  for (const [selector, value] of [['input[name="answers[name]"]', 'Offline Ada'], ['input[name="answers[email]"]', 'offline@example.com'], ['textarea[name="answers[message]"]', 'The CMS is stopped.']]) {
+    await tab.page.locator(selector).fill(value);
+  }
+  await tab.page.getByLabel('An order').check();
+  await tab.page.getByLabel('Clothing').check();
+  await tab.page.getByLabel('I agree that you may contact me by email.').check();
+  await tab.page.getByRole('button', { name: 'Send' }).click();
+  const notice = tab.page.locator('.aronia-form-notice');
+  await notice.waitFor({ timeout: 20_000 });
+  expect((await textOf(notice)).includes('Something went wrong. Your answers are still here. Please try again.'), `the notice says ${await textOf(notice)}`);
+  expect((await tab.page.locator('input[name="answers[name]"]').inputValue()) === 'Offline Ada' && (await tab.page.locator('input[name="answers[email]"]').inputValue()) === 'offline@example.com',
+    'the answers were not kept when the CMS was stopped');
+  await tab.context.close();
+  const plain = await browser.newContext({ viewport: { width: 1440, height: 900 }, javaScriptEnabled: false });
+  const plainPage = await plain.newPage();
+  await plainPage.goto(SITE + contact);
+  for (const [selector, value] of [['input[name="answers[name]"]', 'Offline Plain Ada'], ['input[name="answers[email]"]', 'offline@example.com'], ['textarea[name="answers[message]"]', 'The CMS is stopped.']]) {
+    await plainPage.locator(selector).fill(value);
+  }
+  await plainPage.getByLabel('An order').check();
+  await plainPage.getByLabel('Clothing').check();
+  await plainPage.getByLabel('I agree that you may contact me by email.').check();
+  await Promise.all([plainPage.waitForNavigation(), plainPage.getByRole('button', { name: 'Send' }).click()]);
+  expect((await textOf(plainPage.locator('.aronia-form-notice'))).includes('Something went wrong. Your answers are still here. Please try again.'), 'a plain post with the CMS stopped did not ask to try again');
+  expect((await plainPage.locator('input[name="answers[name]"]').inputValue()) === 'Offline Plain Ada', 'a plain post with the CMS stopped lost its answers');
+  ok('with the CMS stopped, the site-only host asks the visitor to try again and keeps the answers, with and without JavaScript');
+  await plain.close();
+}
+
 async function production() {
   const article = '/journal/2026/layering-for-autumn-hikes';
   const parser = await browser.newPage();
@@ -811,7 +1049,7 @@ async function down() {
 
 try {
   const flow =
-    { compare, policy: () => policyHolds('the built TanStack site', WEB, { react: true, images: false }), docs: docsPreview, look, preview, refused, siteonly, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
+    { compare, policy: () => policyHolds('the built TanStack site', WEB, { react: true, images: false }), docs: docsPreview, look, preview, refused, siteonly, forms, 'forms-down': formsDown, production, down }[process.argv[2]] ?? fail(`no flow ${process.argv[2]}`);
   await flow();
 } catch (error) {
   console.error(`FAIL: ${error.stack ?? error}`);

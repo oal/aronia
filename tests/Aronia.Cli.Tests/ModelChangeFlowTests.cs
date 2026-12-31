@@ -14,9 +14,10 @@ public sealed class ModelChangeFlowTests
     private static string[] Model() =>
         [.. new[] { "ExampleModel.cs", "Article.cs" }.Select(f => File.ReadAllText(Repo.PathOf("samples", "Example.Model", f))), "global using System;", "global using System.Collections.Generic;"];
 
-    /// <summary>The sample model's label translations, which its build passes to the generator.</summary>
+    /// <summary>The label translations of the sample's model and of the forms package, which its build passes to the generator.</summary>
     private static (string Path, string Text)[] Labels() =>
-        [(Repo.PathOf("samples", "Example.Model", "Labels.nb.resx"), File.ReadAllText(Repo.PathOf("samples", "Example.Model", "Labels.nb.resx")))];
+        [.. new[] { Repo.PathOf("samples", "Example.Model", "Labels.nb.resx"), Repo.PathOf("src", "Aronia.Forms", "Labels.en.resx"), Repo.PathOf("src", "Aronia.Forms", "Labels.nb.resx") }
+            .Select(path => (path, File.ReadAllText(path)))];
 
     private const string PublishedOn = "    public required DateOnly PublishedOn { get; init; }\n";
 

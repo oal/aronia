@@ -958,9 +958,10 @@ internal sealed class MatchedModel
                     }
                 }
             }
-            // The write comes after: its entering rights and leases are checked before the patch is applied.
+            // The write comes after: its entering rights and leases are checked before the patch is applied. A published
+            // language's lease is checked later, because a write that changes nothing leaves it out.
             var earlyLeased = entering.Count(l => _leases.TryGetValue((true, l), out var owner) && owner != command.Actor);
-            if (blockingLeases && earlyLeased > 0)
+            if (blockingLeases && !_published[locale] && earlyLeased > 0)
             {
                 outcome.Reason = "draftLeased";
                 return outcome;
@@ -1022,6 +1023,12 @@ internal sealed class MatchedModel
             if (reason is not null)
             {
                 outcome.Reason = reason;
+                return outcome;
+            }
+            // A published language only receives when it enters. When nobody received and the write changes nothing, it stays out.
+            if (_published[locale] && written.Count == 0 && ChangedFieldsOf(writerStart, writerAfter).Count == 0)
+            {
+                outcome.Unchanged = true;
                 return outcome;
             }
             if (HasCarriage(writerStart.Inputs, writerAfter.Inputs))

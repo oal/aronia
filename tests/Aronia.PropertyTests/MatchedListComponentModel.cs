@@ -152,15 +152,8 @@ internal sealed class MatchedListComponentModel
         }
         if (after is null || SameItems(before, after))
         {
-            if (layer == 1 && !View(true, locale).HasDraft)
-            {
-                View(true, locale).HasDraft = true;
-                outcome.Unchanged = false;
-            }
-            else
-            {
-                outcome.Unchanged = true;
-            }
+            // Every language here is published, so it stays out of a changeset when a write changes nothing.
+            outcome.Unchanged = true;
             return;
         }
         if (command.BaseAgo > 0)

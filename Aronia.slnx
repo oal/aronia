@@ -20,6 +20,8 @@
     <Project Path="src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
     <Project Path="src/Aronia.Assistant/Aronia.Assistant.csproj" />
     <Project Path="src/Aronia.Statistics/Aronia.Statistics.csproj" />
+    <Project Path="src/Aronia.Forms/Aronia.Forms.csproj" />
+    <Project Path="src/Aronia.Forms.Razor/Aronia.Forms.Razor.csproj" />
     <Project Path="src/Aronia.EntityFrameworkCore/Aronia.EntityFrameworkCore.csproj" />
     <Project Path="src/Aronia.EntityFrameworkCore.Postgres/Aronia.EntityFrameworkCore.Postgres.csproj" />
     <Project Path="src/Aronia.EntityFrameworkCore.Sqlite/Aronia.EntityFrameworkCore.Sqlite.csproj" />
@@ -46,6 +48,8 @@
     <Project Path="tests/Aronia.TestPackage/Aronia.TestPackage.csproj" />
     <Project Path="tests/Aronia.PackageModel/Aronia.PackageModel.csproj" />
     <Project Path="tests/Aronia.TestPackageModel/Aronia.TestPackageModel.csproj" />
+    <Project Path="tests/Aronia.FormsModel/Aronia.FormsModel.csproj" />
+    <Project Path="tests/Aronia.FormsPackageModel/Aronia.FormsPackageModel.csproj" />
     <Project Path="tests/Aronia.TestPackage.Dependent/Aronia.TestPackage.Dependent.csproj" />
     <Project Path="tests/Aronia.PackageModel.Host/Aronia.PackageModel.Host.csproj" />
   </Folder>

@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Aronia.AspNetCore;
+using Aronia.Forms;
 using Aronia.Operations;
 using Aronia.Statistics;
 
@@ -12,8 +13,9 @@ namespace Aronia.IntegrationTests;
 /// </summary>
 public sealed class OpenApiTests
 {
-    /// <summary>The core's operations and the statistics module's: what the document and the typed client describe.</summary>
-    private static OperationCatalog Catalog() => new([.. CoreOperations.Descriptors, .. StatisticsOperations.Descriptors], [StatisticsJsonContext.Default]);
+    /// <summary>The core's operations and the statistics and forms modules': what the document and the typed client describe.</summary>
+    private static OperationCatalog Catalog() => new([.. CoreOperations.Descriptors, .. StatisticsOperations.Descriptors, .. FormsOperations.Descriptors],
+        [StatisticsJsonContext.Default, FormsJsonContext.Default]);
 
     private static string RepoRoot()
     {
@@ -77,8 +79,16 @@ public sealed class OpenApiTests
             Assert.Equal(operation.Metadata.Reasons.Count, item["x-aronia-reasons"]!.AsArray().Count);
         }
         // A module's operations say whose they are, and the document says what that means.
-        Assert.Equal(StatisticsOperations.Descriptors.Select(d => d.Name).Order(StringComparer.Ordinal),
-            document["paths"]!.AsObject().SelectMany(p => p.Value!.AsObject()).Where(o => (string?)o.Value!["x-aronia-module"] == "statistics").Select(o => (string?)o.Value!["operationId"]).Order(StringComparer.Ordinal));
+        foreach (var (module, descriptors) in new[]
+        {
+            ("statistics", StatisticsOperations.Descriptors),
+            ("forms", FormsOperations.Descriptors),
+        })
+        {
+            Assert.Equal(descriptors.Select(d => d.Name).Order(StringComparer.Ordinal),
+                document["paths"]!.AsObject().SelectMany(p => p.Value!.AsObject()).Where(o => (string?)o.Value!["x-aronia-module"] == module)
+                    .Select(o => (string?)o.Value!["operationId"]).Order(StringComparer.Ordinal));
+        }
         Assert.Contains("x-aronia-module", (string?)document["info"]!["description"], StringComparison.Ordinal);
         Assert.DoesNotContain("x-aronia-module", OpenApiDocument.Build(new OperationCatalog(CoreOperations.Descriptors)).ToJsonString(), StringComparison.Ordinal);
         // If-Match is an entry's draft revision or a changeset's version, and each says its own.

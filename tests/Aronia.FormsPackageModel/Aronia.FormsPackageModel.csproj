@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A model that includes only the forms package: its manifest is the package's manifest for the release check. -->
+  <PropertyGroup>
+    <AroniaModelProject>true</AroniaModelProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Aronia.Forms/Aronia.Forms.csproj" />
+  </ItemGroup>
+</Project>

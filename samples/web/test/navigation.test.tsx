@@ -101,7 +101,7 @@ const about: LandingPage = {
     parent: "0195f3a2-0000-7000-8000-000000000011",
     requestedLocale: "en",
   },
-  fields: { slug: "workshop", heading: "Our workshop", summary: null, body: { type: "doc", attrs: { schemaVersion: 1 }, content: [] } },
+  fields: { slug: "workshop", heading: "Our workshop", summary: null, body: { type: "doc", attrs: { schemaVersion: 1 }, content: [] }, form: null },
 };
 const workshop: ResolvedEntry<LandingPage> = {
   kind: "entry",

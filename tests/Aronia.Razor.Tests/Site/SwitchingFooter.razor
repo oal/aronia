@@ -1,0 +1,13 @@
+@using Aronia.Forms
+<FormView Value="_form" />
+
+@code {
+    // Shows one form first, and another once it has waited.
+    private Ref<FormEntry> _form = new(SiteHost.Id("newsletter-form"));
+
+    protected override async Task OnInitializedAsync()
+    {
+        await Task.Delay(20);
+        _form = new(SiteHost.Id("contact-form"));
+    }
+}

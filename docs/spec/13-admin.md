@@ -43,7 +43,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 | **Today** | [What needs the person now](#today), with the number of reviews that wait for them |
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
-Its foot, under every tab, has [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
+Its foot, under every tab, has [Forms](#forms), [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
 and the person's menu with [Settings](#settings) and Sign out.
 
 - **Beside the page from 1180 px, over it below that.** Over the page it is closed on every load, and the page behind it is `inert`.
@@ -333,8 +333,7 @@ assets never use the document, and a region of the page can't be edited in place
   pointer only, so a list gains no tab stop per gap.
 - **A value that can't be sent yet** (half a number, JSON that doesn't parse, an unsafe link) stays in the field, marked, and is sent once it is
   valid.
-- **The slug follows the title at every key press**, by a copy of the core's rule. Shared cases hold the two together
-  (`tests/fixtures/slugs`).
+- **The slug follows the title at every key press**, by a copy of the core's rule. Shared cases hold the two together.
 - **A text that is emptied** is stored as `null` when the field is nullable, else as an empty text.
 - **References** show the title in the form's layer, so an entry that isn't published has its draft's title.
 
@@ -944,6 +943,20 @@ first of them. A page opened by hand without its permission says so. The forms s
   aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
   `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the form locale's origin host.
 
+## Forms
+
+Only with the [forms package](10-platform.md#forms).
+
+- **The list** (`/admin/forms`) has one row per form: title, site when several, state, the unhandled count standing out, the total muted and spam only when nonzero. Deleted says Deleted only. A row opens the inbox; Edit form is its second action. Forms with unhandled items come first.
+- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line, cut with an ellipsis. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only when three days away or less, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in it. It opens on `handled: false`; a filter shows handled ones or all.
+- **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one and offers **Undo**. Deleting runs the dry run, says how many and sends its confirm token. A colleague's change says so.
+- **A failed email** has a quiet mark on its row with screen-reader text, and a notice in the opened one with a sentence for each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`), what to do, and that the submission is safe.
+- **Spam** has **Not spam**, which sends its email and event then.
+- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's editor. An empty list says nobody gets an email. With recipients and `emailSender` false, a notice says nobody gets an email until the host is set up to send.
+- **Access** comes from `forms.list`'s `access`: `none` closes the inbox once and says the person sees the number but not the submissions, and to ask for `forms.readSubmissions` on their role; `locales` reads the person's languages only, with no export or recipients; `whole` reads all three. Export gives the answers as CSV.
+- **Answers are strangers' text**: text only, never HTML, an address never a link, long text and lines wrap, and no answer goes in the address, browser storage, a log or the assistant's context.
+- **Deleting a form** with submissions says how many there are and that they stay readable here until their time is out, from `forms.list`.
+
 ## Statistics
 
 Only on a host with the optional [statistics module](10-platform.md#statistics), which the admin sees by `statistics.findings` being among `access.mine`'s
@@ -1057,7 +1070,6 @@ components, is `packages/admin/DESIGN.md`.
 - **Light and dark** follow the system.
 - **The host's own pages** (sign-in, invitations, consent) have the admin's tokens, font and mark, from files of their own under `/auth/assets/`, since their CSP allows no inline style.
 
-**Storybook.** Every component has stories, on the fake host the tests use, in both languages and themes. They are local, not published.
 
 ## Accessibility
 
@@ -1079,31 +1091,6 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 - `packages/admin` is private, built by `Aronia.Admin` and embedded, never committed ([AGENTS.md](../../AGENTS.md)); its files are under `/admin/static/`, all other `/admin/…` addresses are the router's.
 - The page is configured by the `aronia-config` meta tag (shipped languages, assistant). Each site's preview address is `sites.list`'s; the admin origin in a preview link is the page's own, which the host confirms from `Aronia:Admin:Origin` or its issuer.
 - Heavy parts load when first opened ([above](#pages-that-load-when-opened)); the script every page waits for holds none.
-
-## New operations and model attributes
-
-Each is an ordinary catalog operation, so the CLI and MCP have it too, or a model attribute.
-
-| What | Purpose |
-|---|---|
-| `[Display]` (types, fields, computed values, enum members), `[Hidden]`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, `.resx` labels | Labels, help, grouping, hints in the manifest ([04](04-schema.md#editor-and-query-metadata)) |
-| `sites.list`, `sites.tree` | Sites, and a layer's tree, drafts included |
-| `redirects.list`, `redirects.check` | Site redirects, and where an address leads ([06](06-api.md#redirects)) |
-| `entries.search` | Full-text search over a layer's drafts and published content, filtered by read rights |
-| `entries.find` additions | Sort, status, locale, `editedBy`, media-type filters; rows with status, locales, last edit, leases |
-| `changesets.addEntry` `move` | Fork the shared draft into a changeset and discard it, atomically |
-| `changesets.list` additions | Kind, owner, author filters; `awaitingMyReview` |
-| `uploads.file` | Blob file or unsigned transform for unpublished assets |
-| `users.setPreferences`, `users.invite` `language` | Person's and invitation's language |
-
-- **`awaitingMyReview`** asks the approve gate's own rules, and leaves out changesets the caller wrote to, whether four-eyes is on or not.
-- **Duplicating** copies every part as the layer has it into a new draft, validated like any new entry and never published, right after the original. A page's slug is the first of `{slug}-copy`,
-  `{slug}-copy-2`, … whose path no page holds, published or drafted. While a draft moves what the path hangs off, it is checked as drafted and as it would publish now, so the copy and move can publish in either order. Its `[Unique]` fields are left
-  empty. A singleton isn't duplicated.
-- **Discarding** writes a checkpoint of each part's draft first, because it is the one draft write that loses work; `entries.restoreVersion` gets it back. Agents confirm a discard, and people aren't asked
-  twice. `changesets.addEntry`'s `move` writes the same checkpoint of the shared draft it moves.
-- **Events** (`entries.events`): content events for anyone who reads content, the rest with `audit.read` or to the actor who did it ([09](09-security.md#audit)).
-- **`uploads.file`** serves with `content:read`, sandboxed and as an attachment for active types, and a transform only within the unsigned policy.
 
 ## Later
 

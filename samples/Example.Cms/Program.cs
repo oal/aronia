@@ -3,6 +3,7 @@ using Aronia.Admin;
 using Aronia.AspNetCore;
 using Aronia.Assistant;
 using Aronia.Blobs.S3;
+using Aronia.Forms;
 using Aronia.Mcp;
 using Aronia.Media.NetVips;
 using Aronia.Postgres;
@@ -83,6 +84,10 @@ builder.AddAronia(cms =>
     // How people and AI find and read the sites, by page (docs/spec/10-platform.md#statistics). It counts outside development, or with
     // Aronia:Statistics:Enabled; the front end sends its counts with a token that can do nothing else (ARONIA_STATISTICS_TOKEN).
     cms.AddStatistics();
+    // Forms editors build, with their submissions, inbox, export and recipients in the admin.
+    // In development appsettings.Development.json gives the sample's admin role forms.readSubmissions
+    // (which * does not stand for), so the Forms inbox can be opened when running the sample locally.
+    cms.AddForms();
     // A demonstration event handler and job with input for the admin's System section (Reactions.cs), off by default.
     if (builder.Configuration.GetValue<bool>("Example:Reactions:Enabled"))
     {

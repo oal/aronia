@@ -292,11 +292,12 @@ public static class AroniaHostingExtensions
         var siteOnly = services.GetRequiredService<IOptions<AroniaHostOptions>>().Value.SiteOnly;
         if (services.GetService<RenderedSite>() is not null)
         {
-            var site = endpoints.MapGroup("").WithMetadata(new SiteSurface());
             foreach (var surface in surfaces.OfType<ISiteEndpoints>())
             {
-                surface.Map(site);
+                // A site's own surfaces map their groups on the root, so each can name its own rate limit.
+                surface.Map(endpoints);
             }
+            var site = endpoints.MapGroup("").WithMetadata(new SiteSurface());
             QueryEndpoints.Map(site, RenderedSite.Path);
             MapHealth(site, RenderedSite.Path);
         }

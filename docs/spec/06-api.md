@@ -181,7 +181,7 @@ The catalog today:
 | `sites.list` | Read | `GET /sites` (each served site's `id`, `locales`, `defaultLocale` and `urlStrategy`, and its `label` (`[Display]` on the site's class, null without one) with `labels`, its translations by language; and from this environment's configuration its `origin` (null when none), `aliases`, `indexable`, and `preview`, the template the site is previewed at (`Aronia:Sites:{site}:PreviewUrl`, else its origin with `/__aronia/preview?path=/#token={token}`; null without a preview), with `previews` per locale beside `origins`, [03](03-content-model.md#sites); with a grant limited to some sites only those, and `limited: true`, [09](09-security.md#grant-limits-m21)) |
 | `sites.tree` | Read | `GET /sites/{site}/tree` (`root`, `depth`, `changeset`, `locale`, `limit` 1–200, default 50, `cursor`, `count`; the site's pages as the shared drafts or a changeset have them, depth first, [below](#searching-entries-and-the-authoring-tree)) |
 | `entries.search` | Read | `GET /entries/search` (`q`, `locale`, `type`, `site`, `changeset`, `limit` 1–50, default 20, `cursor`; full text over the layer's view, drafts included, [below](#searching-entries-and-the-authoring-tree)) |
-| `entries.duplicate` | Write | `POST /entries/{entry}/duplicate` (201; `id`, `changeset`, `target`; every part as the layer has it, into a new entry written as a draft, never published; a page's slug is the first of `{slug}-copy`, `{slug}-copy-2`, … no page's path holds, published or drafted in the shared drafts or the layer (after 50, `-copy-` and six hex digits); the copy goes right after the original (in a changeset as a recorded place, in the shared drafts as its draft place,
+| `entries.duplicate` | Write | `POST /entries/{entry}/duplicate` (201; `id`, `changeset`, `target`; every part as the layer has it, into a new entry written as a draft, never published; a page's slug is the first of `{slug}-copy`, `{slug}-copy-2`, … no page's path holds, published or drafted in the shared drafts or the layer (after 50, `-copy-` and six hex digits); while a draft moves what the path hangs off, it is checked both as drafted and as it would publish now; the copy goes right after the original (in a changeset as a recorded place, in the shared drafts as its draft place,
 M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the slug are left empty in the copy, each named in a `uniqueCleared` warning: a unique value identifies one entry, so the copy's would be refused when it publishes, and a made-up variant (a suffixed code, email or ISBN) could publish unnoticed as wrong data or break the field's pattern, while empty is valid in a draft and never a duplicate; retired fields aren't copied, being read-only) |
 | `entries.diff` | Read | `GET /entries/{entry}/diff` (`from` and `to`, each a version id, `draft` or `published`, by default `published` to `draft`; since M24-B2 either may be `none`, nothing: from `none` every field the other side has is new; `changeset` (whose draft `draft` means), `locale`; per part, field by field as `changesets.diff` reports changes; two versions of different parts are `usage`/`badInput`) |
 | `entries.events` | Read | `GET /entries/{entry}/events` (`limit` 1–100, default 20, `cursor`; newest first, with each actor's display name; content events for anyone who reads content, the rest of what the log has about the entry with `audit.read` or to the actor who did it; events of changesets the actor doesn't see are left out before paging, [09](09-security.md#changesets-and-sites)) |
@@ -191,6 +191,15 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `drafts.lease` | Write | `POST /entries/{entry}/leases` (`locale`, `changeset`, `takeOver`; takes or renews the caller's edit lease on the variant (and the invariant part) in the layer, or answers who holds it (`held: false`, the holder's `lease`) instead of failing; `takeOver: true` takes it and writes `draft.leaseTakenOver`; `renewAfter` in seconds; the holder taken over from sees `takenOver: true` on its next call; `target` (`"shared"`), and without `changeset` or `target` the layer the caller's writes go to, an agent's per-client changeset for an agent; `target` pairs with `changeset` as a write's does, so `target: "changeset"` without `changeset` and `changeset` with `target: "shared"` are `usage`/`badInput` (`drafts.releaseLease` too); [13](13-admin.md#edit-leases)) |
 | `drafts.releaseLease` | Write | `POST /entries/{entry}/leases/release` (`locale`, `changeset`; `released` only for the caller's own live lease; someone else's is left alone) |
 | `uploads.file` | Read | `GET /uploads/{sha256}/file` (`w`, `fmt`, `preset`, `dpr`; a blob's file, or a transform within the unsigned policy, with `content:read`: the file itself, `nosniff`, `Content-Security-Policy: sandbox; default-src 'none'`, an attachment for active types, cached privately; a width outside the policy is `refused`/`signatureRequired`) |
+| `forms.list` | Read | `GET /forms`: forms with non-spam `submissions`/`unhandled`, `spam`, `live`, `deleted`, `access` (`none`/`locales`/`whole`); deleted under last title; counts null outside; shared forms only without site limit, counts 0 |
+| `forms.listSubmissions` | Read | `GET /forms/{form}/submissions` (`form`, `spam`, `handled`, `limit` 1-100 default 20, `cursor`): newest first; `handled` optional; `deleteAt`, `handledBy` (`ActorView`), `summary` (first three non-empty answers: label and first line up to 120 characters, choice labels, no checkboxes) |
+| `forms.getSubmission` | Read | `GET /forms/{form}/submissions/{submission}` (`form`, `submission`): answers, labels, `summary`, `handledBy` (`ActorView`); past, outside or shared: `not_found`/`submission` |
+| `forms.exportSubmissions` | Read | `GET /forms/{form}/submissions/export` (`form`, `spam`): streamed CSV (BOM, ETag): `received`, `locale`, then input columns by key/header; options joined `; `, checkboxes agreed; formula-safe; whole-form grant |
+| `forms.setHandled` | Write | `POST /forms/{form}/submissions/handled` (`form`, `submissions` up to 1 000, `handled` default true): marks or unmarks; ids and count |
+| `forms.setSpam` | Write | `POST /forms/{form}/submissions/spam` (`form`, `submissions`, `spam` default true): sets `delete_at` to the earlier of `normal_delete_at` and 7 days after marking; `LeftSpam` names those that left; ids, count |
+| `forms.deleteSubmissions` | Write (destructive) | `POST /forms/{form}/submissions/delete` (`form`, `submissions`): irreversible; confirm token observes ids and received times; ids, count |
+| `forms.getRecipients` | Read | `GET /forms/{form}/recipients`: emails from `forms_recipients`; whole-form grant; shared or gone is `not_found`/`entry` |
+| `forms.setRecipients` | Write | `PUT /forms/{form}/recipients` (`form`, `recipients` up to 50 emails, `expected` optional: the list read; differs in any order is `conflict`/`concurrentChange`): replaces, serialized per form; result: form, count; `form.recipientsChanged` has `form`, `site`, `count`, actor, no address |
 | `users.setPreferences` | Write | `PUT /users/me/preferences` (`language`, `en` or `nb`, or null; a stored user's own; anyone else `refused`/`userRequired`, an agent `refused`/`personRequired`; writes `user.preferencesChanged`) |
 | `passkeys.list` | Read | `GET /passkeys` (your own, and how else you sign in) |
 | `passkeys.beginRegistration` | Write | `POST /passkeys/options` (WebAuthn creation options; a person in a session on the host's pages) |
@@ -210,8 +219,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 
 Outside the catalog: `GET /meta`, `GET /operations`, `GET /operations/{name}`, `GET /openapi.json`, and
 `POST /auth/local` (the local developer identity, below). `GET /operations` shows each operation's `noAgents` and
-`file` flags (its answer is a file, as `uploads.file`; Content-Type can't tell, since an uploaded JSON file is also
-`application/json`) and describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from
+`file` flags (its answer is a file, as `uploads.file`; Content-Type can't tell) and describes its MCP tool (`mcpTool: { name, title, description, annotations, assistant }`, from
 `[McpTool]`; the annotations are `McpToolRules`'s, the same both MCP servers use): the core's curated tools and modules'
 own; an operation with `noAgents: true` is not offered as a tool by either MCP server or the assistant. With
 `AddIdentity()`/`AddMcp()` the host also serves the OAuth endpoints (`/oauth/authorize`, `/oauth/token`,
@@ -219,7 +227,7 @@ own; an operation with `noAgents: true` is not offered as a tool by either MCP s
 `POST /oauth/register` for dynamic client registration, `POST /oauth/device_authorization` and the device page
 `/oauth/device` for the device flow, and the client credentials grant at `/oauth/token`) and their metadata, the pages
 built-in users reach by email (`/auth/invitation`, `/auth/recovery`, `/auth/recover`, `/auth/done`; `/auth/recover`
-only queues the request, which the `users.recovery` job mails), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
+only queues the `users.recovery` job), the host's own pages' session ([ADR 0025](../adr/0025-the-admin-calls-the-authoring-api-with-session-bound-tokens.md):
 `GET /auth/signin?return=` signs a person in to the host itself and returns to the path; `POST /auth/session/token`
 gives a page on the host, same origin with the session cookie, a bearer token for the Authoring API bound to the
 session, at most 15 minutes, with the user and the session's step-up; `GET /auth/step-up?return=` and its posts
@@ -288,10 +296,10 @@ protocol of its own, and nothing stops a host from mapping its own endpoints bes
 ([13](13-admin.md#comparing-on-the-pages-m24)). The admin compares a changeset on its pages, before and after, in two preview frames.
 Published-only tokens are built, and version overlays and `changesets.compare`.
 
-- **`preview.createToken`'s other forms** (M24-A and M24-B). `published: true` makes a token that reads what is published now, as
+- **`preview.createToken`'s other forms**. `published: true` makes a token that reads what is published now, as
   a preview (`private, no-store`, stega marks, a reader admitted to every visibility, the overlay's features): it reads the published
   source with a preview's behaviour, not a stack with no layers, and is the before side of an open changeset. `published` beside
-  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (M24-B1;
+  `changesets` or `shared: true` is `usage`/`badInput`; like any preview it has no feed. `versions: { changeset, side }` (
   `side` is `before` or `after`) makes a token that reads a
   [version overlay](03-content-model.md#preview) of a published changeset: everything as published now, except the changeset's
   entries, at the versions it published (`after`) or at the versions those replaced (`before`). Making the token builds and stores the
@@ -539,7 +547,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 ```
 
 - `code` is one of a small, stable set. `reason` comes from a **typed enum per code** that is documented and
-  published in the OpenAPI document, so clients can switch on it (as built: every reason with its description and
+  published in the OpenAPI document, so clients can switch on it (every reason with its description and
   hint in the `Problem` schema's `x-aronia-reasons`, and per operation in `GET /operations`). Reasons that are free strings described
   only in prose can't be switched on.
 - `hint` tells a person or an agent what to do next. `fix`, when present, is a machine-applicable next step: an
@@ -698,7 +706,7 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   The view's current revision needs no lookup; an older one is found by reading the entry's events back to it.
 - **Where a write goes:** the named `changeset`, or `target: "shared"` for the shared draft. With neither, people's
   clients write to the shared draft and agent clients write to the actor's per-client changeset (policy-configurable,
-  see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). As built, `entries.create`,
+  see [03 Content model](03-content-model.md#changesets-planned-and-reviewable-changes)). `entries.create`,
   `entries.update` and `entries.addLocale` take both; `entries.get` takes `changeset` to read through one;
   `entries.unpublish`, `entries.delete` and `entries.restore` take `changeset` to record the change in it instead of
   applying it. A token carries its client's name and whether it is an agent (set when it is issued, and a service client's token takes the client's mark); the development
@@ -944,7 +952,7 @@ and field path, capped at 100 with the total, plus what it did not check ([08](0
 | Meta | `GET /meta` | Version, environment kind, catalog hash, schema hash, features, the current actor and its scopes |
 | Catalog | `GET /operations`, `GET /operations/{name}` | Describe |
 | Schema | `GET /schema`, `GET /schema/types/{type}` (JSON Schema), `GET /schema/plan`, `POST /schema/apply`, `POST /schema/prune` | `schema.*` |
-| Entries | `GET /entries`, `GET /entries/{ref}` (`version`, `locale`, `changeset` overlay), `POST /entries`, `PATCH /entries/{id}`, `PUT /entries/{id}/parts/{locale}`, `POST /entries/{id}/publish`, `…/unpublish`, `…/move`, `…/delete`, `…/restore`, `…/duplicate`, `…/locales` (add a variant) | `entries.*`, with each row's status, locales, last edit and leases ([13](13-admin.md#new-operations-and-model-attributes), [Finding entries](#finding-entries)); `editedBy` is an index range over the keys' last writer |
+| Entries | `GET /entries`, `GET /entries/{ref}` (`version`, `locale`, `changeset` overlay), `POST /entries`, `PATCH /entries/{id}`, `PUT /entries/{id}/parts/{locale}`, `POST /entries/{id}/publish`, `…/unpublish`, `…/move`, `…/delete`, `…/restore`, `…/duplicate`, `…/locales` (add a variant) | `entries.*`, with each row's status, locales, last edit and leases ([13](13-admin.md), [Finding entries](#finding-entries)); `editedBy` is an index range over the keys' last writer |
 | History | `GET /entries/{id}/versions`, `GET /entries/{id}/versions/{v}`, `POST /entries/{id}/versions/{v}/restore`, `GET /entries/{id}/diff?from=&to=`, `GET /entries/{id}/events` | `entries.versions` (newest first, `locale`, `kind`, `changeset`, paged; with `together`, one item for each save or publish), `entries.getVersion` (the part's fields through the key history, references as stubs), `entries.restoreVersion` (a patch into the shared draft or a changeset, of one part or `with` the other; [03](03-content-model.md#history)); `entries.diff` (`from`/`to`, each a version, `draft` or `published`) and `entries.events` (one entry's, paged, visibility as in [09](09-security.md#audit)); unseen changesets' checkpoints and events are left out before paging ([09](09-security.md#changesets-and-sites)) |
 | References | `GET /entries/{id}/references?direction=in\|out&published=&changeset=&limit=&cursor=` (`{ items: [{ from, to, locale, path, kind, required, published, draft, changeset, summary }], next }`, stubs for both ends; `locale` is the referring part's, `null` for the invariant part; [Where used](#where-used)) | `entries.whereUsed` |
 | Components | `POST /entries/{id}/components/{key}/extract`, `POST /entries/{id}/components/{key}/inline` | `components.*` |
@@ -1010,7 +1018,7 @@ objects' fields (`seo.title`) and items of component lists and lists of plain ob
 `baseRevision`, and `changeset` or `target`; `changes` reports each path, and every path a write result or
 `changesets.diff` reports (except a list's `#order`, which ops change) can be sent back in `set`. A path inside a value
 the patch also writes applies on top of it (`seo` and `seo.title` together: the object, then its field).
-`ops` (insert, move, remove, as built in M3) are applied in order after `set`: each names a list (a component list or
+`ops` (insert, move, remove) are applied in order after `set`: each names a list (a component list or
 a list of plain objects, also nested: `sections[k:7Hq2].items`), and `insert` takes a `value` (after or before a key,
 or at the end; without a key, or with a null one, it gets a new key), `move` a `key` (after or before
 another, or to the end), `remove` a `key`. They become a set of the whole list, so normalisation, references and
@@ -1559,7 +1567,7 @@ The REST endpoints are declared once (route, parameters, engine call), and route
 | `GET /sites/{site}/tree?root=&depth=&locale=&select=&limit=&cursor=` | `{ items: [{ …entry, depth, hasChildren }], next, meta: { treeVersion } }`: a page of a depth-first walk from `root` (the site's root page by default) down to `depth` levels (unlimited by default, at most 64), at most `limit` items (default 50, at most 500); see [Trees](#trees) |
 | `GET /sites/{site}/singletons/{type}?key=&locale=&select=` | The site's singleton (a keyed one, such as a menu, with `key`); `404` (`not_found`/`singleton`) when none is published, `usage`/`unknownType` for a type the site doesn't allow (`[AllowedIn]`), as a listing of it there answers |
 | `GET /sites/{site}/routes?locale=&limit=&cursor=` | `{ items: [{ path, locale, id, type, lastModified, alternates }], next }`: canonical routes (fallback routes left out), a sitemap feed by locale and then entry id, not by path: each page is one range of the canonical-routes index after the cursor, each route's anchored full path and document read for that route alone, so a page costs the same at any site size. Routes of pages the reader can't see are left out. A preview stack merges the published routes no layer touches with its own routes, each in that order and limited on its own |
-| `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: for every entry whose published state changed since the cursor (read from the event log, so a late commit is never skipped), an `upsert` per site locale where it is live now and a `remove` where it isn't, was ever published in that locale and the reader could read it before (as it was last live, its parents' visibility then included, or before a visibility change among the events read: `entry.visibilityChanged` carries the `previous` effective visibility, `null` for an entry that never was live): an entry the reader never could read isn't named. When it can't be told (an event without `previous`, which an older host wrote) the `remove` is kept. A variant never published gets no `remove`, a type without variants goes by its invariant part, and when that can't be told (the entry's parts can't be read, or the host doesn't know its type) the `remove` is kept. `since=latest` starts at the end of the log now: `{ items: [], next, more: false }`, where `next` is the cursor after the last event of transactions finished before every transaction in flight (a cursor is signed text, so the word can't be mistaken for one). A page whose URL moved without its own publish is named too: a tree page's descendants when its route changed (the `moved` of `entry.published` and `entry.moved`), and every page below an anchor (a mount page or a reference prefix) that moved, whether a publish moved it or a schema plan did (a pattern's literals before a reference segment changed: `schema.applied` carries the anchors' tags). The entries that refer to a changed entry are named too when its title or URL they show changes (including going live, being unpublished or deleted) or its visibility changes: their published answer shows its stub, or null for it, and changed with it. A response names at most `limit` entries: an event naming more (a parent with thousands of descendants, a moved mount, an entry with thousands of referrers) is named over several responses, `next` resuming inside the event after the last entry named (in id order) and `more` true, so a response's size and cost stay bounded. An id is named once per response, but may be named again in a later response when several events of one publish name it (its own event and `changeset.published` can both carry an anchor's tag): consumers treat items as idempotent upserts and removes. The feed reads only each entry's type, site, its parts' first publish times and its visibility, never its documents. A cursor read before a reset (`system.reset`, whose `content.reset` the log starts with) is refused with `usage`/`badCursor` once the read reaches that event: the feed names none of what the reset deleted, so a reader reads every route again and the feed from the start (`@aronia-cms/astro`'s loader does). A cursor from before the database was restored on another Postgres server is refused too ([10](10-platform.md#event-log)). `next` is always set; `Cache-Control: no-store` |
+| `GET /feed?site=&since=&limit=` | `{ items: [{ kind: "upsert" \| "remove", id, type, locale, at }], next, more }`: entries whose published state changed since the cursor, read from the event log so a late commit isn't skipped. An `upsert` per site locale where it is live; a `remove` where it isn't, was ever published there and the reader could read it before (as last live, parents' visibility then included, or before a visibility change in the events; `entry.visibilityChanged` carries the previous effective visibility). Unreadable entries and never-published variants aren't named; when it can't be told (no `previous`, missing parts or type) the `remove` is kept. Moved pages' descendants, pages below a moved mount or anchor, and entries showing a changed entry's title, URL or visibility are named too. `since=latest` starts at the log's end; a page is at most `limit` entries, `next` resuming inside an event in id order with `more: true`; an id may repeat later and items are idempotent. It reads only type, site, parts' first publish times and visibility, never documents. A cursor from before a reset or another Postgres server's restore is `usage`/`badCursor` ([10](10-platform.md#event-log)). `next` is always set; `Cache-Control: no-store` |
 | `GET /health` | `{ status: "ready" \| "schemaPending", schema, readSchema }`, always 200 |
 | `GET /openapi.json` | The Query API's OpenAPI document |
 
@@ -2007,7 +2015,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   `posts` (whose stem `post` it begins). The rank adds the two parts. Snippets mark the words the prefix matched (and the other forms of their stems). A prefix search's
   cursor is its own (another search refuses it with `badCursor`), and vector modes rank their vector side as before.
 
-Authoring API tokens are separate from Query API tokens. As built, the Authoring API accepts personal access
+Authoring API tokens are separate from Query API tokens. The Authoring API accepts personal access
 tokens (`aru_`) and service tokens (`ars_`); read (`arr_`) and preview (`arp_`) tokens are refused there
 (`unauthenticated`/`invalidToken`) and are enforced by the Query API from M4. `Aronia:Authoring:DevelopmentToken` still
 signs in as the local developer identity, from loopback in a `development` environment only (configuring it elsewhere
@@ -2249,7 +2257,7 @@ and M9-B's plan), and since M9-B1 served:
   undefined fragment, included; every step of the walk is a counted selection, so it takes at most 1 000 steps and any
   fragment bomb costs no more than the cap) and depth (16); Hot Chocolate's validator then runs with its
   merge-comparison and fragment-visit caps tied to those; after variables are bound, root fields (10), page size and
-  expansion depth (the engine's checks) and the [cost budget](#the-cost-budget) over the root fields together. `GraphQLLimitTests` times an adversarial set against them. Shared with REST and
+  expansion depth (the engine's checks) and the [cost budget](#the-cost-budget) over the root fields together. Shared with REST and
   batch: a `where` has at most `Aronia:Query:MaxWhereTerms` terms (1 000: conditions, the `and`/`or`/`not`
   holding them and the values of `in`, `nin` and `contains`), counted in the engine before it is parsed, and a Query API
   POST body (a batch, a GraphQL request) at most `Aronia:Query:MaxRequestBytes` (64 KiB); both `usage`/`tooComplex`.
@@ -2307,8 +2315,7 @@ has no such field; the endpoint ignores the header). A field withheld from the r
 permission or personal-data gate where one applies, or a field only the applied model knows) is absent from
 the shaped document and is never reported as empty, top level or nested; write permissions don't filter
 hints. Hints add no cache tags. The response says `Aronia-Hints: on` and `Vary` names `Aronia-Hints` beside
-`Aronia-Stega` when both were asked for. Tests: `PreviewHintTests`, `HintMarkerTests`, the shared
-`tests/fixtures/hints` fixture.
+`Aronia-Stega` when both were asked for.
 
 ### Caching
 

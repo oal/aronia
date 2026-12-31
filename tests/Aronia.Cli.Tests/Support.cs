@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Net;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.CSharp;
 using Aronia.Generators;
 
@@ -95,7 +96,7 @@ internal static class ModelCompiler
             References,
             new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, nullableContextOptions: NullableContextOptions.Enable));
         GeneratorDriver driver = CSharpGeneratorDriver.Create([new ModelGenerator().AsSourceGenerator()],
-            additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: parse);
+            additionalTexts: [.. additionalFiles.Select(f => (AdditionalText)new InMemoryText(f.Path, f.Text))], parseOptions: parse, optionsProvider: new LabelOptions());
         driver = driver.RunGeneratorsAndUpdateCompilation(compilation, out var output, out _);
         var result = driver.GetRunResult();
         Assert.Empty(output.GetDiagnostics().Where(d => d.Severity == DiagnosticSeverity.Error));
@@ -105,6 +106,26 @@ internal static class ModelCompiler
             throw new InvalidOperationException("The generator emitted no manifest.");
         }
         return (generated is null ? "" : ExtractManifest(generated), [.. result.Diagnostics.Select(d => d.Id)]);
+    }
+
+    /// <summary>Names the package a label file belongs to, as the build does: the folder of its project, unless it is the model's own.</summary>
+    private sealed class LabelOptions : AnalyzerConfigOptionsProvider
+    {
+        public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(null);
+
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => GlobalOptions;
+
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) =>
+            new Options(Path.GetFileName(Path.GetDirectoryName(textFile.Path)) is "Aronia.Forms" ? "Aronia.Forms" : null);
+
+        private sealed class Options(string? package) : AnalyzerConfigOptions
+        {
+            public override bool TryGetValue(string key, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out string? value)
+            {
+                value = key == "build_metadata.AdditionalFiles.AroniaPackageAssembly" ? package : null;
+                return value is not null;
+            }
+        }
     }
 
     private sealed class InMemoryText(string path, string text) : AdditionalText
@@ -131,6 +152,8 @@ internal static class ModelCompiler
             .Where(p => Path.GetFileName(p).StartsWith("System.", StringComparison.Ordinal) || Path.GetFileName(p) is "mscorlib.dll" or "netstandard.dll")
             .ToList();
         paths.Add(typeof(Aronia.RichText).Assembly.Location);
+        // The sample's model has the forms package's types.
+        paths.Add(typeof(Aronia.Forms.FormEntry).Assembly.Location);
         return [.. paths.Distinct().Select(p => (MetadataReference)MetadataReference.CreateFromFile(p))];
     }
 }

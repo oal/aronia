@@ -126,6 +126,10 @@ internal sealed class MatchedListPublishingModel
     private readonly bool[] _sharedShell = [false, false, false];
     private readonly bool[] _sharedDefault = [false, false, false];
     private readonly List<PubItem>?[] _changeset = [null, null, null];
+    // Whether the layer holds a title, which publishing requires. No command here writes one, so a never-published
+    // language loses it with the only draft that has it: moved into a changeset and taken out again.
+    private readonly bool[] _sharedTitle = [true, true, true];
+    private readonly bool[] _changesetTitle = [true, true, true];
     private readonly bool[] _changesetCarried = [false, false, false];
     private readonly List<PubItem>?[] _lastPublished = [null, null, null];
     private readonly HashSet<int> _unpublishedInChangeset = [];
@@ -435,6 +439,7 @@ internal sealed class MatchedListPublishingModel
             {
                 // From the published version: its own difference is empty, it only receives.
                 _changeset[locale] = Copy(_published[locale]!);
+                _changesetTitle[locale] = true;
                 _changesetCarried[locale] = false;
                 entering.Add(locale);
             }
@@ -442,12 +447,14 @@ internal sealed class MatchedListPublishingModel
             {
                 // From the shared draft: it brings every shared draft with it.
                 _changeset[locale] = Copy(_shared[locale]);
+                _changesetTitle[locale] = _sharedTitle[locale];
                 _changesetCarried[locale] = false;
                 entering.Add(locale);
                 foreach (var other in Enumerable.Range(0, 3).Where(l => l != locale && _changeset[l] is null &&
                     !_unpublishedInChangeset.Contains(l) && HasSharedChanges(l)))
                 {
                     _changeset[other] = Copy(_shared[other]);
+                    _changesetTitle[other] = _sharedTitle[other];
                     _changesetCarried[other] = _sharedCarried[other];
                     entering.Add(other);
                     outcome.Entered.Add(other);
@@ -456,6 +463,7 @@ internal sealed class MatchedListPublishingModel
             else
             {
                 _changeset[locale] = [];
+                _changesetTitle[locale] = false;
                 _changesetCarried[locale] = false;
             }
             if (entering.Count > 0)
@@ -471,15 +479,22 @@ internal sealed class MatchedListPublishingModel
             outcome.Reason = layerReason;
             return;
         }
-        if (layerAfter is null || (entering.Count == 0 && SameItems(viewBefore, layerAfter)))
+        // A published language only receives when it enters, and so does one taken down without changes since, when it brings
+        // nobody. When nobody received and the write changes nothing, it stays out.
+        var onlyReceives = _live[locale] || (_sharedShell[locale] && _lastPublished[locale] is not null && entering.Count == 1);
+        var staysOut = entering.Count == 0 || (onlyReceives && Enumerable.Range(0, 3).All(l => l == locale
+            ? SameItems(viewBefore, layerBefore)
+            : _changeset[l] is null == saved[l] is null && (saved[l] is null || SameItems(saved[l]!, _changeset[l]!))));
+        if (layerAfter is null || (staysOut && SameItems(layerBefore, layerAfter)))
         {
             UndoChanges();
             outcome.Unchanged = true;
             return;
         }
+        List<int> liveTargets = [];
         if (StructureChanged(layerBefore, layerAfter))
         {
-            var liveTargets = Enumerable.Range(0, 3)
+            liveTargets = Enumerable.Range(0, 3)
                 .Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l))
                 .OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
             if (liveTargets.Count > 0)
@@ -487,6 +502,7 @@ internal sealed class MatchedListPublishingModel
                 foreach (var l in liveTargets)
                 {
                     _changeset[l] = Copy(_published[l]!);
+                    _changesetTitle[l] = true;
                     _changesetCarried[l] = true;
                 }
                 var existedBefore = Enumerable.Range(0, 3).Where(l => !liveTargets.Contains(l) && _changeset[l] is not null).ToList();
@@ -498,6 +514,12 @@ internal sealed class MatchedListPublishingModel
         if (StructureChanged(layerBefore, layerAfter))
         {
             CarryToOthers(layerBefore, layerAfter, layer: 1, writer: locale, outcome, inResponse: true);
+        }
+        // A live language that nothing reached stays out of the changeset.
+        foreach (var l in liveTargets.Where(l => SameItems(_changeset[l]!, _published[l]!)))
+        {
+            _changeset[l] = null;
+            _changesetCarried[l] = false;
         }
     }
 
@@ -605,7 +627,7 @@ internal sealed class MatchedListPublishingModel
         var publishedBefore = _published[locale];
         var before = publishedBefore;
         var after = Copy(_shared[locale]);
-        if (after.Any(i => string.IsNullOrEmpty(i.Label)))
+        if (!_sharedTitle[locale] || after.Any(i => string.IsNullOrEmpty(i.Label)))
         {
             outcome.Reason = "requiredMissing";
             return;
@@ -644,6 +666,7 @@ internal sealed class MatchedListPublishingModel
             _shared[locale] = Copy(_lastPublished[locale] ?? []);
         }
         _sharedCarried[locale] = false;
+        _sharedTitle[locale] = _everPublished[locale];
     }
 
     private void RunRemove(int locale, PubOutcome outcome)
@@ -681,6 +704,7 @@ internal sealed class MatchedListPublishingModel
             }
             var fromShared = !fork.Published && _sharedDraft[l];
             _changeset[l] = fromShared ? Copy(_shared[l]) : Copy(_published[l] ?? _lastPublished[l] ?? []);
+            _changesetTitle[l] = fromShared ? _sharedTitle[l] : _everPublished[l];
             _changesetCarried[l] = fromShared ? _sharedCarried[l] : false;
             forked.Add(l);
             entering.Add(l);
@@ -694,6 +718,7 @@ internal sealed class MatchedListPublishingModel
             foreach (var l in Enumerable.Range(0, 3).Where(l => _changeset[l] is null && !_unpublishedInChangeset.Contains(l) && HasSharedChanges(l)))
             {
                 _changeset[l] = Copy(_shared[l]);
+                _changesetTitle[l] = _sharedTitle[l];
                 _changesetCarried[l] = _sharedCarried[l];
                 entering.Add(l);
                 forked.Add(l);
@@ -844,7 +869,7 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         var toPublish = pending.Where(l => !(_sharedCarried[l] && !LiveForPublish(l))).ToList();
-        if (toPublish.Any(l => _shared[l].Any(i => string.IsNullOrEmpty(i.Label))))
+        if (toPublish.Any(l => !_sharedTitle[l] || _shared[l].Any(i => string.IsNullOrEmpty(i.Label))))
         {
             outcome.Reason = "requiredMissing";
             return;
@@ -906,7 +931,7 @@ internal sealed class MatchedListPublishingModel
             .ToList();
         var toPublish = included.Where(l => !(_changesetCarried[l] && !LiveForPublish(l))).ToList();
         var skipped = included.Where(l => !toPublish.Contains(l)).ToList();
-        if (toPublish.Any(l => !Completes(_changeset[l])))
+        if (toPublish.Any(l => !_changesetTitle[l] || !Completes(_changeset[l])))
         {
             outcome.Reason = "requiredMissing";
             return;
@@ -920,6 +945,7 @@ internal sealed class MatchedListPublishingModel
             _published[l] = next;
             _live[l] = true;
             _everPublished[l] = true;
+            _sharedTitle[l] = true;
             // As production rebases it: a shared draft with items of its own stays, with a conflict marker.
             if (!_sharedDraft[l] || _sharedShell[l] || SameItems(_shared[l], next) || (old is null && _shared[l].Count == 0))
             {
@@ -1024,7 +1050,7 @@ internal sealed class MatchedListPublishingModel
         var drafted = Enumerable.Range(0, 3).Where(l => _changeset[l] is not null).Order().ToList();
         var scheduled = drafted.Where(l => !_unpublishedInChangeset.Contains(l))
             .Where(l => !(_changesetCarried[l] && !LiveForPublish(l))).ToList();
-        if (scheduled.Any(l => !Completes(_changeset[l])))
+        if (scheduled.Any(l => !_changesetTitle[l] || !Completes(_changeset[l])))
         {
             outcome.Reason = "requiredMissing";
             return;
@@ -1042,6 +1068,8 @@ internal sealed class MatchedListPublishingModel
         // Candidate drafts after taking shared in (not written yet).
         var candidate = new List<PubItem>?[3];
         var candidateCarried = new bool[3];
+        var candidateTitle = Enumerable.Range(0, 3)
+            .Select(l => (_changeset[l] is not null && _changesetTitle[l]) || (taken.Contains(l) && _sharedTitle[l])).ToArray();
         for (var l = 0; l < 3; l++)
         {
             if (taken.Contains(l))
@@ -1058,7 +1086,7 @@ internal sealed class MatchedListPublishingModel
         var wouldPublish = Enumerable.Range(0, 3)
             .Where(l => candidate[l] is not null && !_unpublishedInChangeset.Contains(l) && !(candidateCarried[l] && !LiveForPublish(l)))
             .ToList();
-        if (wouldPublish.Any(l => !Completes(candidate[l])))
+        if (wouldPublish.Any(l => !candidateTitle[l] || !Completes(candidate[l])))
         {
             outcome.UpdateReason = "requiredMissing";
             return;
@@ -1074,6 +1102,7 @@ internal sealed class MatchedListPublishingModel
         {
             _changeset[l] = candidate[l];
             _changesetCarried[l] = candidateCarried[l];
+            _changesetTitle[l] = candidateTitle[l];
             DiscardShared(l);
             if (existing.Contains(l))
             {

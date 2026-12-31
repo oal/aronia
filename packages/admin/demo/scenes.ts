@@ -6,6 +6,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 import type { Answer, Call, Handler, Json } from "../testing/fakeHost.js";
+import type { FormsOptions } from "../testing/formsFixtures.js";
 import { accessOf, hasWords } from "../testing/fakeHost.js";
 import {
   ago,
@@ -36,6 +37,8 @@ import { createPeopleHost } from "./people.js";
 import { createSettingsHost, type SettingsState } from "./settings.js";
 import { createRedirectStore } from "../testing/redirectFixtures.js";
 import { createDemoStatistics, statisticsOperations, withRedirects } from "./statistics.js";
+import { createDemoForms, demoFormEntries, formTypeDef, formsOperations, withFormType } from "./forms.js";
+import { formIds } from "../testing/formsFixtures.js";
 import { createSystemHost } from "./system.js";
 import { comparePath, editorPath } from "./DemoSwitch.js";
 import { assistantChangeset, assistantChangesetView, assistantConfig, shortenTurn } from "../testing/assistantFixtures.js";
@@ -54,11 +57,13 @@ const demoPhotos: { [sha: string]: string } = {
 
 const BASE = "/api/authoring/v1";
 
-export type World = "journal" | "library" | "assistant";
+export type World = "journal" | "library" | "library-closed" | "assistant";
 export interface Scene {
   world: World;
   /** The admin path it opens at, after /admin. */
   path: string;
+  /** Forms host options for a scene that shows one of the inbox's states. */
+  forms?: FormsOptions;
 }
 
 const library = (path: string): Scene => ({ world: "library", path });
@@ -78,6 +83,10 @@ export const scenes = {
   "media-list": library("/assets?view=list"),
   asset: library(`/entries/${assetIds.blossom}`),
   people: library("/people"),
+  forms: library("/forms"),
+  "forms-closed": { world: "library-closed", path: `/forms/${formIds.contact}` },
+  "forms-email-failed": { world: "library", path: `/forms/${formIds.contact}`, forms: { emailFailure: "sendFailed", failedRecipients: 2 } },
+  "forms-no-sender": { world: "library", path: `/forms/${formIds.contact}/recipients`, forms: { emailSender: false } },
   statistics: library("/statistics"),
   "statistics-pages": library("/statistics/pages"),
   handlers: library("/system/handlers"),
@@ -417,7 +426,7 @@ type ListedRow = {
 const redirects = (withRedirects({ types: [] }) as { types: Json[] }).types;
 
 const manifestTypes = (): Map<string, { localized: boolean; kind: string; assetKind: string | null; hasRoute: boolean }> => {
-  const types = [...((manifest as { types?: Json[] }).types ?? []), ...redirects] as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
+  const types = [...((manifest as { types?: Json[] }).types ?? []), ...redirects, formTypeDef] as { key: string; kind: string; localized?: boolean; assetKind?: string | null; route?: Json; singleton?: boolean }[];
   return new Map(
     types.map((t) => [t.key, { localized: t.localized === true, kind: t.kind, assetKind: typeof t.assetKind === "string" ? t.assetKind : null, hasRoute: typeof t.route === "object" && t.route !== null }]),
   );
@@ -637,7 +646,7 @@ function directoryHost(directory: Map<string, ListedRow>): Handler {
  * own actions work (saving, publishing, moving, creating, inviting, webhooks, jobs, handlers, events, deciding a changeset) and
  * are gone on the next load: every section answers from memory, as a real admin would.
  */
-export function libraryWorld(): Handler {
+export function libraryWorld(options: { forms?: FormsOptions } = {}): Handler {
   const tree = libraryHost();
   const editor = editorHost();
   const assets = assetHost();
@@ -651,12 +660,19 @@ export function libraryWorld(): Handler {
     fields: ["title", "summary", "slug", "place", "starts", "seats", "body", "image", "speaker", "signUp", "alt"],
   });
   const statistics = createDemoStatistics("library");
+  const forms = createDemoForms(options.forms);
   const review = changesetHost(changesets.newsletter);
   const assetIdSet = new Set<string>(Object.values(assetIds));
   const directory = libraryDirectory();
   const redirectStore = createRedirectStore({ titleOf: (id) => directory.get(id)?.title ?? null });
   for (const row of redirectStore.rows())
     directory.set(row.id, { id: row.id, type: "redirect", locale: null, title: row.title, status: row.status, site: "main", url: null, locales: [], parent: null, updatedAt: row.updatedAt, deleted: row.deleted, fields: row.fields });
+  for (const row of demoFormEntries)
+    directory.set(row.id, {
+      id: row.id, type: "form", locale: "en", title: row.title, status: row.deleted ? "unpublished" : "published", site: "main", url: null,
+      locales: ["en", "nb"], parent: null, updatedAt: ago(60 * 24), deleted: row.deleted,
+      fields: { title: row.title, submitText: "Send", successMessage: row.successMessage },
+    });
   const directoryBase = directoryHost(directory);
   const editableById = new Map<string, Editable>();
   /** Whose shared draft went into a changeset: not among the shared draft's edits any more. */
@@ -976,7 +992,7 @@ export function libraryWorld(): Handler {
     answer?.body?.operations?.forEach((o) => ops.add(o));
     answer?.body?.permissions?.forEach((p) => permissions.add(p));
   }
-  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences", "redirects.list", "redirects.check", ...statisticsOperations]) ops.add(op);
+  for (const op of ["passkeys.list", "passkeys.delete", "passkeys.beginRegistration", "passkeys.register", "connections.list", "connections.revoke", "users.setPreferences", "redirects.list", "redirects.check", ...statisticsOperations, ...formsOperations]) ops.add(op);
   permissions.add("roles.manage");
 
   return async (call: Call): Promise<Answer> => {
@@ -996,7 +1012,7 @@ export function libraryWorld(): Handler {
     if (path === "/schema") {
       const answer = await assets(call);
       const body = bodyOf(answer);
-      return body === null ? answer : ok({ ...body, manifest: withRedirects(body["manifest"] ?? null) });
+      return body === null ? answer : ok({ ...body, manifest: withFormType(withRedirects(body["manifest"] ?? null)) });
     }
     if (path === "/uploads" && call.method === "POST") {
       const name = call.file ?? "upload.jpg";
@@ -1027,6 +1043,7 @@ export function libraryWorld(): Handler {
     if (path.startsWith("/users") || path.startsWith("/roles")) return peopleState(call);
     if (path.startsWith("/passkeys") || path.startsWith("/connections")) return settingsStateHost(call);
     if (path.startsWith("/statistics/")) return statistics(call);
+    if (path === "/forms" || path.startsWith("/forms/")) return forms(call);
     if (/^\/(webhooks|jobs|handlers|events)(\/|$)/.test(path)) return system(call);
     if (path.startsWith("/redirects")) return redirectStore.handler(call);
     if (path === "/entries" && call.method === "POST") {

@@ -203,7 +203,7 @@ A page the visitor isn't admitted to is answered with `Challenge` or `Forbid` th
 
 ### Forms
 
-A form is an ordinary endpoint of the app. A page with an antiforgery token is one visitor's, so it is `no-store`. Put such a form on a page of its own where the page is read a lot.
+An editor's form posts to `POST /__aronia/form`; an ordinary endpoint's form uses an antiforgery token and is `no-store`. The contract is in [14 Forms](14-forms.md#forms).
 
 ### Page endpoints
 
@@ -242,7 +242,7 @@ In the host that serves the admin, or in a [site-only host](02-architecture.md#s
 [one each](02-architecture.md#one-process-two-host-names-m19) is recommended ([09](09-security.md#a-site-and-the-admin-on-one-host-name)). On a shared one the CMS's own addresses can't be pages
 ([03](03-content-model.md#reserved-addresses-m19)). Pages take images from `/__aronia`, so they never need the CMS's host name.
 
-Not included: form and membership features, static export, and a .NET client over HTTP.
+Not included: membership features, static export, and a .NET client over HTTP.
 
 ## Cache limits
 

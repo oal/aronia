@@ -542,7 +542,7 @@ html:has(.bar) {
     border-top: 1px solid var(--border-strong);
     border-right: 0;
   }
-  .app[data-pointing] :is(.panel-tabs, .assistant > :not(.assistant-compose), .assistant-compose > :not(.assistant-pointing)) {
+  .app[data-pointing] :is(.panel-tabs, .side-panel-foot, .assistant > :not(.assistant-compose), .assistant-compose > :not(.assistant-pointing)) {
     display: none;
   }
 }
@@ -797,6 +797,10 @@ html:has(.bar) {
 .panel-nav-foot .nav-link .icon {
   width: 16px;
   height: 16px;
+}
+/* Four sections fit on one line in both languages by their names alone. */
+.panel-nav-foot .nav-list:has(> :nth-child(4)) .icon {
+  display: none;
 }
 /* A low window (a phone on its side, a zoomed one): the tab and the foot scroll as one under the tabs, which stay. */
 @media (max-height: 560px) {
@@ -3539,7 +3543,7 @@ table.list tbody tr:hover td {
     padding-block: 4px 6px;
   }
 }
-/* Three places and the person on one line on the narrowest phones: the icons over their names. */
+/* The places and the person on one line on the narrowest phones: the icons over their names. */
 @media (max-width: 367px) {
   .panel-nav-foot .nav-list {
     flex-wrap: nowrap;
@@ -12532,5 +12536,558 @@ table.redirect-table th:nth-child(2) {
 @media not all and (any-pointer: fine) {
   .keys-only {
     display: none;
+  }
+}
+
+/* ---------- Forms (docs/spec/13-admin.md#forms) ---------- */
+.forms-list-page,
+.forms-form-page,
+.forms-view {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  min-width: 0;
+}
+.forms-list-page > .notice,
+.forms-form-page > .notice {
+  margin: 0;
+}
+.forms-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0;
+  overflow: hidden;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+.forms-form-meta {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.forms-form-site {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.forms-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.tab[aria-current="page"] .forms-tab-count {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.forms-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.forms-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forms-filter {
+  min-height: 36px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text-2);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+}
+.forms-filter:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+.forms-filter:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.forms-filter[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+  font-weight: var(--weight-semibold);
+}
+.forms-list-heading {
+  margin: 0;
+}
+.forms-detail .panel-title:focus-visible,
+.forms-list-heading:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+.forms-submissions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+.forms-submissions-beside {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.forms-submissions-beside .forms-detail {
+  position: sticky;
+  top: var(--space-4);
+  max-height: calc(100dvh - var(--bar-top) - 2 * var(--space-4));
+  overflow: auto;
+}
+.forms-detail {
+  min-width: 0;
+}
+.forms-detail .panel-header {
+  align-items: flex-start;
+}
+.forms-detail .panel-title {
+  min-width: 0;
+  padding-top: 5px;
+  overflow-wrap: anywhere;
+}
+.forms-detail-body {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+}
+.forms-detail-body > :is(.loading, .notice) {
+  margin: 0;
+}
+.forms-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forms-detail-section {
+  margin: 0;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.forms-facts {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+}
+.forms-facts > div {
+  display: grid;
+  gap: 2px;
+}
+.forms-facts dt {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+.forms-facts dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.forms-answers {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+}
+.forms-answer {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+.forms-answer-label {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.forms-answer-value {
+  margin: 0;
+  min-width: 0;
+}
+.forms-answer-text {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  unicode-bidi: plaintext;
+}
+.forms-answer-text + .forms-answer-text {
+  margin-top: var(--space-2);
+}
+.forms-recipients {
+  display: grid;
+  gap: var(--space-4);
+  max-width: 720px;
+  min-width: 0;
+}
+.forms-recipients-form {
+  display: grid;
+  gap: var(--space-4);
+}
+.forms-field-errors {
+  margin: 0;
+  padding-inline-start: var(--space-5);
+}
+.forms-recipients-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.forms-drawer {
+  width: min(480px, 100vw);
+}
+.forms-drawer-dialog {
+  outline: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.forms-drawer .forms-detail {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+@media (max-width: 760px) {
+  .forms-filters {
+    flex-wrap: nowrap;
+    margin-inline: calc(-1 * var(--space-4));
+    padding: 3px var(--space-4);
+    overflow-x: auto;
+  }
+  .forms-submissions-beside {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .forms-detail {
+    position: static;
+    max-height: none;
+  }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .forms-filter {
+    min-height: 44px;
+  }
+}
+
+/* Forms: the compact forms list and the email-like inbox */
+.forms-view-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  min-width: 0;
+}
+.forms-list .forms-form-item {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+}
+.forms-form-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 44px;
+  color: inherit;
+  text-decoration: none;
+}
+.forms-form-open:hover .forms-form-title {
+  color: var(--accent);
+}
+.forms-form-open-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-4);
+  min-width: 0;
+}
+.forms-form-titles {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.forms-list .forms-form-title {
+  margin: 0;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+.forms-list .forms-form-site {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.forms-list .forms-form-counts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+  margin: 0;
+}
+.forms-form-unhandled {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--text);
+}
+.forms-unhandled-number {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.forms-list .forms-form-total,
+.forms-list .forms-form-spam {
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.forms-form-state {
+  flex: none;
+}
+.forms-form-edit {
+  flex: none;
+  white-space: nowrap;
+}
+.forms-inbox-list {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.forms-inbox-list .forms-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-3) 0 var(--space-2);
+}
+.forms-inbox-list .forms-row-current {
+  background: var(--accent-soft);
+}
+.forms-inbox-list .forms-row-current .forms-row-open,
+.forms-inbox-list .forms-row-current .forms-row-open:hover {
+  background: none;
+}
+.forms-inbox-list .forms-row:last-child {
+  border-bottom: none;
+}
+.forms-row-open {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  width: 100%;
+  min-height: 52px;
+  padding: var(--space-2);
+}
+.forms-row-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.forms-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.forms-row-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.forms-row-first {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text);
+  font-size: var(--text-base);
+  font-weight: 400;
+}
+.forms-row-first-unhandled {
+  font-weight: var(--weight-semibold);
+}
+.forms-row-time {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.forms-row-email {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  color: var(--attn);
+}
+.forms-row-email .icon {
+  width: 14px;
+  height: 14px;
+}
+.forms-row-second {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  white-space: nowrap;
+}
+.forms-row-second > :not(.forms-row-rest) {
+  flex: none;
+}
+.forms-row-rest {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.forms-row-sep {
+  flex: none;
+  margin-inline: 1px;
+  white-space: pre;
+}
+.forms-row-deletes {
+  color: var(--attn);
+  font-weight: var(--weight-medium);
+}
+.forms-row-action {
+  width: 36px;
+  padding: 0;
+  justify-content: center;
+}
+.forms-tip {
+  z-index: 60;
+  max-width: min(320px, 90vw);
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow-lg);
+}
+.forms-detail-head {
+  align-items: flex-start;
+}
+.forms-detail-heading {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.forms-detail-time {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+.forms-detail-actions {
+  align-items: center;
+}
+.forms-detail-actions-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+.forms-facts-small {
+  gap: var(--space-2);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+.forms-facts-small dt {
+  font-size: var(--text-xs);
+}
+@media (max-width: 760px) {
+  .forms-list .forms-form-item {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .forms-form-open {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-2);
+  }
+  .forms-form-edit {
+    justify-self: start;
+  }
+  .forms-detail-actions-end {
+    margin-inline-start: 0;
+  }
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .forms-row-action {
+    width: 44px;
+    min-height: 44px;
+  }
+  .forms-row-open {
+    min-height: 56px;
+  }
+}
+
+/* Forms on a phone: the form's own header and the list take less room, so six rows fit above the bar. */
+@media (max-width: 760px) {
+  .forms-form-page {
+    gap: var(--space-3);
+  }
+  .forms-form-page > .page-header {
+    margin-bottom: 0;
+    align-items: center;
+    gap: var(--space-2) var(--space-3);
+  }
+  .forms-form-page > .page-header .page-header-text {
+    flex: 1 1 140px;
+    gap: var(--space-1);
+  }
+  .forms-form-page > .page-header .page-actions {
+    flex: none;
+  }
+  .forms-form-page .tabs {
+    margin-bottom: 0;
+  }
+  .forms-view,
+  .forms-view-body {
+    gap: var(--space-2);
+  }
+  .forms-toolbar {
+    gap: var(--space-2);
+  }
+  .forms-inbox-list .forms-row {
+    padding: 0 var(--space-3) 0 var(--space-1);
+  }
+  .forms-row-open {
+    min-height: 50px;
+    padding: var(--space-1) var(--space-2);
+  }
+  .forms-list-heading {
+    font-size: var(--text-sm);
   }
 }

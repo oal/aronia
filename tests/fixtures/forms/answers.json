@@ -1,0 +1,208 @@
+{
+  "note": "The answers of /__aronia/form, for a fetch sending JSON and for a plain form post, and the sent-message cookie.",
+  "endpoint": "/__aronia/form",
+  "sentCookie": {
+    "name": "aronia_form_sent",
+    "value": "<formId>:<instance>",
+    "maxAgeSeconds": 60,
+    "path": "/",
+    "httpOnly": true,
+    "sameSite": "Lax",
+    "bypassesPageCache": true
+  },
+  "responses": [
+    {
+      "name": "JSON sent with a message",
+      "kind": "json",
+      "outcome": "sent-message",
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store",
+      "body": {
+        "status": "sent",
+        "successMessage": "Thank you for your message.",
+        "successPage": null
+      }
+    },
+    {
+      "name": "JSON sent with a page",
+      "kind": "json",
+      "outcome": "sent-page",
+      "status": 200,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store",
+      "body": {
+        "status": "sent",
+        "successMessage": "Thank you for your message.",
+        "successPage": "/thanks"
+      }
+    },
+    {
+      "name": "JSON problems",
+      "kind": "json",
+      "outcome": "problems",
+      "status": 422,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store",
+      "body": {
+        "status": "problems",
+        "problems": {
+          "email": "Enter a valid email address."
+        }
+      }
+    },
+    {
+      "name": "JSON too many before the body is read",
+      "kind": "json",
+      "outcome": "too-many",
+      "status": 429,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store",
+      "body": {
+        "status": "retry"
+      }
+    },
+    {
+      "name": "JSON CMS unavailable",
+      "kind": "json",
+      "outcome": "cms-unavailable",
+      "status": 503,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store",
+      "body": {
+        "status": "retry",
+        "message": "Something went wrong. Your answers are still here. Please try again."
+      }
+    },
+    {
+      "name": "JSON form unavailable",
+      "kind": "json",
+      "outcome": "unavailable",
+      "status": 404,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store",
+      "body": {
+        "status": "unavailable"
+      }
+    },
+    {
+      "name": "JSON from another origin",
+      "kind": "json",
+      "outcome": "cross-origin",
+      "status": 403,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "JSON malformed",
+      "kind": "json",
+      "outcome": "malformed",
+      "status": 400,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "JSON too large",
+      "kind": "json",
+      "outcome": "too-large",
+      "status": 413,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "Plain form sent with a message",
+      "kind": "html",
+      "outcome": "sent-message",
+      "status": 303,
+      "cacheControl": "no-store",
+      "location": "<posted page> with aronia_form=<random>",
+      "setsSentCookie": true
+    },
+    {
+      "name": "Plain form sent with a page",
+      "kind": "html",
+      "outcome": "sent-page",
+      "status": 303,
+      "cacheControl": "no-store",
+      "location": "<success page>",
+      "setsSentCookie": false
+    },
+    {
+      "name": "Plain form problems",
+      "kind": "html",
+      "outcome": "problems",
+      "status": 422,
+      "cacheControl": "no-store",
+      "page": "<posted page>"
+    },
+    {
+      "name": "Plain form too many",
+      "kind": "html",
+      "outcome": "too-many",
+      "status": 429,
+      "cacheControl": "no-store",
+      "page": "<posted page>"
+    },
+    {
+      "name": "Plain form CMS unavailable",
+      "kind": "html",
+      "outcome": "cms-unavailable",
+      "status": 503,
+      "cacheControl": "no-store",
+      "page": "<posted page>"
+    },
+    {
+      "name": "Plain form unavailable",
+      "kind": "html",
+      "outcome": "unavailable",
+      "status": 404,
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "Plain form from another origin",
+      "kind": "html",
+      "outcome": "cross-origin",
+      "status": 403,
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "Plain form malformed",
+      "kind": "html",
+      "outcome": "malformed",
+      "status": 400,
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "Plain form too large",
+      "kind": "html",
+      "outcome": "too-large",
+      "status": 413,
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "JSON unsupported media type",
+      "kind": "json",
+      "outcome": "unsupported-media-type",
+      "status": 415,
+      "contentType": "application/json; charset=utf-8",
+      "cacheControl": "no-store"
+    },
+    {
+      "name": "Plain form unsupported media type",
+      "kind": "html",
+      "outcome": "unsupported-media-type",
+      "status": 415,
+      "cacheControl": "no-store"
+    }
+  ],
+  "sentQuery": {
+    "name": "aronia_form",
+    "value": "<random>",
+    "after": "<posted page>?aronia_form=<random>",
+    "noStore": true,
+    "bypassesPageCache": true,
+    "canonicalWithoutParameter": true,
+    "reason": "A new random query parameter per post gives the page after the 303 an address no cache has, so a cache in front cannot answer with its copy of the empty form. Vary: Cookie would keep every page with a form out of shared caches for everyone with any cookie. The message shows only when the address has the parameter and the request has the sent cookie, so a shared address and a footer form on other pages show only the form.",
+    "messageNeedsCookieAndParameter": true
+  }
+}

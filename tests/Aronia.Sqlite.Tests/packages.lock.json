@@ -479,6 +479,13 @@
           "Microsoft.EntityFrameworkCore.Sqlite.Core": "[10.0.15, )"
         }
       },
+      "aronia.forms": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Aronia.AspNetCore": "[0.1.0, )"
+        }
+      },
       "aronia.graphql": {
         "type": "Project",
         "dependencies": {
@@ -548,7 +555,8 @@
       "example.model": {
         "type": "Project",
         "dependencies": {
-          "Aronia.Abstractions": "[0.1.0, )"
+          "Aronia.Abstractions": "[0.1.0, )",
+          "Aronia.Forms": "[0.1.0, )"
         }
       },
       "HotChocolate.Language": {

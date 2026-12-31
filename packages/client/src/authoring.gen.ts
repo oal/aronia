@@ -6502,6 +6502,174 @@ export interface EventsTypesResult {
   })[];
 }
 
+export interface FormsDeleteSubmissionsInput {
+  form: string;
+  submissions: string[];
+}
+
+export interface FormsDeleteSubmissionsResult {
+  form: string;
+  submissions: string[];
+  changed: number;
+}
+
+export interface FormsExportSubmissionsInput {
+  form: string;
+  spam?: boolean | null;
+}
+
+export interface FormsExportSubmissionsResult {
+  form: string;
+}
+
+export interface FormsGetRecipientsInput {
+  form: string;
+}
+
+export interface FormsGetRecipientsResult {
+  form: string;
+  site: string | null;
+  recipients: string[];
+}
+
+export interface FormsGetSubmissionInput {
+  form: string;
+  submission: string;
+}
+
+export interface FormsGetSubmissionResult {
+  id: string;
+  form: string;
+  site: string;
+  locale: string;
+  formTitle: string;
+  answers: ({
+    key: string;
+    label: string;
+    name: string | null;
+    values: string[];
+    options: ({
+      key: string;
+      label: string;
+    })[];
+    agreedText: string | null;
+  })[];
+  receivedAt: string;
+  deleteAt: string;
+  spam: boolean;
+  handled: boolean;
+  handledBy: {
+    kind: "user" | "service" | "system";
+    id: string;
+    client: string | null;
+    name: string | null;
+  } | null;
+  handledAt: string | null;
+  successMessage: string;
+  successPage: string | null;
+  summary: ({
+    label: string;
+    text: string;
+  })[];
+  emailFailure: {
+    reason: string;
+    recipients: number | null;
+  } | null;
+}
+
+export type FormsListInput = { [key: string]: JsonValue };
+
+export interface FormsListResult {
+  items: ({
+    id: string;
+    site: string | null;
+    title: string;
+    live: boolean;
+    deleted: boolean;
+    access: "none" | "locales" | "whole";
+    submissions: number | null;
+    unhandled: number | null;
+    spam: number | null;
+    hasRecipients: boolean;
+  })[];
+  emailSender: boolean;
+}
+
+export interface FormsListSubmissionsInput {
+  form: string;
+  spam?: boolean | null;
+  handled?: boolean | null;
+  limit?: number | null;
+  cursor?: string | null;
+}
+
+export interface FormsListSubmissionsResult {
+  items: ({
+    id: string;
+    form: string;
+    site: string;
+    formTitle: string;
+    locale: string;
+    receivedAt: string;
+    deleteAt: string;
+    spam: boolean;
+    handled: boolean;
+    handledBy: {
+      kind: "user" | "service" | "system";
+      id: string;
+      client: string | null;
+      name: string | null;
+    } | null;
+    handledAt: string | null;
+    summary: ({
+      label: string;
+      text: string;
+    })[];
+    emailFailure: {
+      reason: string;
+      recipients: number | null;
+    } | null;
+  })[];
+  next: string | null;
+  emailSender: boolean;
+  hasRecipients: boolean;
+}
+
+export interface FormsSetHandledInput {
+  form: string;
+  submissions: string[];
+  handled?: boolean | null;
+}
+
+export interface FormsSetHandledResult {
+  form: string;
+  submissions: string[];
+  changed: number;
+}
+
+export interface FormsSetRecipientsInput {
+  form: string;
+  recipients: string[];
+  expected?: string[] | null;
+}
+
+export interface FormsSetRecipientsResult {
+  form: string;
+  count: number;
+}
+
+export interface FormsSetSpamInput {
+  form: string;
+  submissions: string[];
+  spam?: boolean | null;
+}
+
+export interface FormsSetSpamResult {
+  form: string;
+  submissions: string[];
+  changed: number;
+}
+
 export interface GraphqlListDocumentsInput {
   text?: boolean | null;
   limit?: number | null;
@@ -9221,6 +9389,24 @@ export interface AuthoringOperations {
   "events.list": { input: EventsListInput; result: EventsListResult };
   /** List every event type: its retention class, the document a webhook delivery of it carries with include: document (published, draft or none), whether it is about an entry (where and select are allowed only on webhooks whose events all are), and its label in English and Norwegian. */
   "events.types": { input: EventsTypesInput; result: EventsTypesResult };
+  /** Delete a form's submissions now. It can't be undone. The result holds only the ids removed and their count. Agents may not run it. */
+  "forms.deleteSubmissions": { input: FormsDeleteSubmissionsInput; result: FormsDeleteSubmissionsResult };
+  /** Export a form's submissions as CSV: one row per submission, one column per input as it was, with an input's name as header or else its label. Cells a spreadsheet would read as a formula are made plain text. Agents may not run it. */
+  "forms.exportSubmissions": { input: FormsExportSubmissionsInput; result: Blob };
+  /** The email addresses a form passes its submissions on to. Agents may not run it. */
+  "forms.getRecipients": { input: FormsGetRecipientsInput; result: FormsGetRecipientsResult };
+  /** Read one of a form's submissions: its answers with the labels they had, when it was received and will be deleted, and whether it is handled or spam. Agents may not run it. */
+  "forms.getSubmission": { input: FormsGetSubmissionInput; result: FormsGetSubmissionResult };
+  /** List the forms with how many submissions each has, how many are unhandled and how many are spam. Submissions and unhandled leave out suspected spam, which spam counts. A deleted form stays in the list under the title its latest submission kept while it still has submissions, and each says whether it is live. */
+  "forms.list": { input: FormsListInput; result: FormsListResult };
+  /** List a form's submissions across languages, newest first, a page at a time, with optional filters for spam and handled state. A cursor belongs to its filters. Each submission says when it will be deleted. Agents may not run it. */
+  "forms.listSubmissions": { input: FormsListSubmissionsInput; result: FormsListSubmissionsResult };
+  /** Mark a form's submissions as handled, or take that back. The result holds only the ids changed and their count. Agents may not run it. */
+  "forms.setHandled": { input: FormsSetHandledInput; result: FormsSetHandledResult };
+  /** Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. With expected, the list the caller read, it refuses with a conflict if the stored list differs (whatever the order). The event log records who changed them, never the addresses. Agents may not run it. */
+  "forms.setRecipients": { input: FormsSetRecipientsInput; result: FormsSetRecipientsResult };
+  /** Move a form's submissions into spam or out of it. Spam is deleted at the earlier of the normal time and 7 days after marking, and marking it again does not extend that; not spam restores the normal time. The result holds only the ids changed and their count. Agents may not run it. */
+  "forms.setSpam": { input: FormsSetSpamInput; result: FormsSetSpamResult };
   /** List the trusted GraphQL documents, newest first, each checked against the current schema: valid is false (with the problem) for one a schema change broke, which the Query API refuses until a front end registers a fixed one. */
   "graphql.listDocuments": { input: GraphqlListDocumentsInput; result: GraphqlListDocumentsResult };
   /** Register trusted GraphQL documents, which the Query API runs in production by id (GET /api/query/v1/graphql?id=<sha256>): a front end's deploy pipeline sends the documents aronia codegen extracted (aronia graphql register). Each is checked against the current schema (parsed, within the limits, valid) and stored by the SHA-256 of its text, so registering one again changes nothing. One that doesn't check refuses the whole call. */
@@ -9431,6 +9617,15 @@ export const AUTHORING_ROUTES = {
   "environment.adopt": { method: "POST", path: "environment/adopt", params: [], status: 200, dryRun: true, file: false },
   "events.list": { method: "GET", path: "events", params: [], status: 200, dryRun: false, file: false },
   "events.types": { method: "GET", path: "events/types", params: [], status: 200, dryRun: false, file: false },
+  "forms.deleteSubmissions": { method: "POST", path: "forms/{form}/submissions/delete", params: ["form"], status: 200, dryRun: true, file: false },
+  "forms.exportSubmissions": { method: "GET", path: "forms/{form}/submissions/export", params: ["form"], status: 200, dryRun: false, file: true },
+  "forms.getRecipients": { method: "GET", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: false, file: false },
+  "forms.getSubmission": { method: "GET", path: "forms/{form}/submissions/{submission}", params: ["form", "submission"], status: 200, dryRun: false, file: false },
+  "forms.list": { method: "GET", path: "forms", params: [], status: 200, dryRun: false, file: false },
+  "forms.listSubmissions": { method: "GET", path: "forms/{form}/submissions", params: ["form"], status: 200, dryRun: false, file: false },
+  "forms.setHandled": { method: "POST", path: "forms/{form}/submissions/handled", params: ["form"], status: 200, dryRun: true, file: false },
+  "forms.setRecipients": { method: "PUT", path: "forms/{form}/recipients", params: ["form"], status: 200, dryRun: true, file: false },
+  "forms.setSpam": { method: "POST", path: "forms/{form}/submissions/spam", params: ["form"], status: 200, dryRun: true, file: false },
   "graphql.listDocuments": { method: "GET", path: "graphql/documents", params: [], status: 200, dryRun: false, file: false },
   "graphql.registerDocuments": { method: "POST", path: "graphql/documents", params: [], status: 200, dryRun: true, file: false },
   "handlers.failures": { method: "GET", path: "handlers/failures", params: [], status: 200, dryRun: false, file: false },

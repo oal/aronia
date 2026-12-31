@@ -10,6 +10,7 @@ import { assistantChangeset } from "../testing/assistantFixtures.js";
 import { fakeHost, type Handler, type Json } from "../testing/fakeHost.js";
 import { publishingTogether } from "../testing/publishTogether.js";
 import { assetIds, changesetRecords, changesets, ids } from "../testing/fixtures.js";
+import { formIds } from "../testing/formsFixtures.js";
 
 type Body = { [key: string]: Json };
 const BASE = "/api/authoring/v1";
@@ -298,6 +299,48 @@ describe("the demonstration's scenes", () => {
     expect(done["dryRun"]).toBe(false);
     expect(done["published"]).not.toBeNull();
     expect((await ask(host, "GET", `/entries/${ids.about}?locale=en`))["sys"]).toMatchObject({ status: "published" });
+  });
+
+  it("answers the Forms scene, and works its inbox offline", async () => {
+    expect(sceneOf("?scene=forms")).toEqual({ world: "library", path: "/forms" });
+    const host = libraryWorld();
+    expect((await ask(host, "GET", "/access"))["operations"]).toEqual(expect.arrayContaining(["forms.list", "forms.listSubmissions", "forms.setHandled", "forms.setRecipients"]));
+    const list = await ask(host, "GET", "/forms");
+    const form = (list["items"] as Body[]).find((item) => item["title"] === "Contact us")!;
+    const formId = String(form["id"]);
+    const inbox = await ask(host, "GET", `/forms/${formId}/submissions?spam=false&handled=false`);
+    const first = (inbox["items"] as Body[])[0]!;
+    const submissionId = String(first["id"]);
+    const read = await ask(host, "GET", `/forms/${formId}/submissions/${submissionId}`);
+    expect((read["answers"] as Body[]).map((a) => a["label"])).toContain("Message");
+    await ask(host, "POST", `/forms/${formId}/submissions/handled`, { submissions: [submissionId], handled: true });
+    expect(((await ask(host, "GET", `/forms/${formId}/submissions?handled=true`))["items"] as Body[]).map((row) => row["id"])).toContain(submissionId);
+    const spam = ((await ask(host, "GET", `/forms/${formId}/submissions?spam=true`))["items"] as Body[])[0]!;
+    await ask(host, "POST", `/forms/${formId}/submissions/spam`, { submissions: [spam["id"] as string], spam: false });
+    expect((await ask(host, "GET", `/forms/${formId}/submissions?spam=true`))["items"]).toEqual([]);
+    await ask(host, "PUT", `/forms/${formId}/recipients`, { recipients: ["inbox@example.com"] });
+    expect((await ask(host, "GET", `/forms/${formId}/recipients`))["recipients"]).toEqual(["inbox@example.com"]);
+    await ask(host, "POST", `/forms/${formId}/submissions/delete?dryRun=true`, { submissions: [submissionId] });
+    const dry = await host({ method: "POST", path: `${BASE}/forms/${formId}/submissions/delete?dryRun=true`, body: { submissions: [submissionId] }, authorization: null, idempotencyKey: null, file: null, confirmToken: null });
+    expect(dry?.status).toBe(200);
+    const token = "headers" in dry! ? dry.headers?.["aronia-confirm-token"] : null;
+    const real = await host({ method: "POST", path: `${BASE}/forms/${formId}/submissions/delete`, body: { submissions: [submissionId] }, authorization: null, idempotencyKey: null, file: null, confirmToken: token ?? null });
+    expect(real?.status).toBe(200);
+    const entry = await ask(host, "GET", `/entries/${formId}?locale=en`);
+    expect((entry["fields"] as Body)["title"]).toBe("Contact us");
+  });
+
+  it("has scenes for a failed email and an inbox without an email sender", async () => {
+    expect(sceneOf("?scene=forms-email-failed")).toMatchObject({ world: "library", path: `/forms/${formIds.contact}` });
+    expect(sceneOf("?scene=forms-no-sender")).toMatchObject({ world: "library", path: `/forms/${formIds.contact}/recipients` });
+    const failed = libraryWorld({ forms: { emailFailure: "sendFailed", failedRecipients: 2 } });
+    const inbox = await ask(failed, "GET", `/forms/${formIds.contact}/submissions?spam=false&handled=false`);
+    const first = (inbox["items"] as Body[])[0]!;
+    expect(first["emailFailure"]).toEqual({ reason: "sendFailed", recipients: 2 });
+    const read = await ask(failed, "GET", `/forms/${formIds.contact}/submissions/${String(first["id"])}`);
+    expect(read["emailFailure"]).toEqual({ reason: "sendFailed", recipients: 2 });
+    const noSender = libraryWorld({ forms: { emailSender: false } });
+    expect((await ask(noSender, "GET", "/forms"))["emailSender"]).toBe(false);
   });
 
   it("shows the seeded media as the starter blog's real photos", async () => {
