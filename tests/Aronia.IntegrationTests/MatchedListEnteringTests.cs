@@ -870,6 +870,68 @@ public sealed class MatchedListEnteringTests
     }
 
     [Fact]
+    public async Task UpdateScheduled_gives_a_shared_items_return_to_every_language_and_refuses_missing_text()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        (await AddLocaleAsync(host, id, "nb", Fields("Form", Input("a", "A nb")), "en")).Expect(HttpStatusCode.Created);
+        (await AddLocaleAsync(host, id, "de", Fields("Form", Input("a", "A de")), "en")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en", "nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Merge brings an item back");
+        (await AddEntryAsync(host, changeset, id, ["nb", "de"], move: true)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Empty(Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "Gamma" })).Expect(HttpStatusCode.OK);
+        (await RemoveEntryAsync(host, changeset, id, "nb")).Expect(HttpStatusCode.OK);
+        await ScheduleAsync(host, changeset);
+
+        var problem = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled", new JsonObject()))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredMissing");
+        Assert.Contains(problem["errors"]!.AsArray(), e =>
+            (string?)e!["locale"] == "de" && (string?)e["code"] == "requiredMissing");
+    }
+
+    [Fact]
+    public async Task UpdateScheduled_carries_a_merge_that_brings_an_item_back_to_every_language()
+    {
+        static JsonObject Note(string key, string? text) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formNote",
+            ["fields"] = new JsonObject { ["text"] = text, ["code"] = "code-" + key },
+        };
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "Form", Note("a", "A en"));
+        (await AddLocaleAsync(host, id, "de", Fields("Form", Note("a", "A de")), "en")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Merge brings an item back");
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Note("c", "C en") }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].text"] = "Gamma" })).Expect(HttpStatusCode.OK);
+        await ScheduleAsync(host, changeset);
+
+        (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled", new JsonObject()))
+            .Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "de" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(["a", "c"], Keys(entry));
+            Assert.Equal("code-a", (string?)FieldsOf(InputAt(entry, "a"))["code"]);
+            Assert.Equal("code-c", (string?)FieldsOf(InputAt(entry, "c"))["code"]);
+        }
+        var en = await EntryAsync(host, id, "en", changeset);
+        var de = await EntryAsync(host, id, "de", changeset);
+        Assert.Equal("Gamma", (string?)FieldsOf(InputAt(en, "a"))["text"]);
+        Assert.Equal("C en", (string?)FieldsOf(InputAt(en, "c"))["text"]);
+        Assert.Equal("A de", (string?)FieldsOf(InputAt(de, "a"))["text"]);
+        Assert.Null((string?)FieldsOf(InputAt(de, "c"))["text"]);
+    }
+
+    [Fact]
     public async Task Differences_of_languages_published_alone_stay_in_the_changeset()
     {
         // addEntry for the whole entry after nb was published alone: b stays in live nb and en's shared draft.

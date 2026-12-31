@@ -626,7 +626,8 @@ internal static class MatchedWrites
     /// loaded entry has each changed draft's view updated in memory; nothing is saved.
     /// </summary>
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
-        IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true)
+        IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true,
+        IReadOnlyDictionary<string, JsonObject>? bases = null)
     {
         var type = loaded.Type;
         if (!type.HasMatchedList || !type.HasVariants || loaded.Layer is null || target.Layer is null || ctx.MatchedCarryDisabled)
@@ -706,9 +707,9 @@ internal static class MatchedWrites
                 pending[locale] = new ReconcileWrite(locale, loaded.Variant(locale)!, (JsonObject)before.DeepClone(), (JsonObject)current[locale].DeepClone(), changed, lostFields);
             }
         }
-        void CarryFrom(string sourceLocale, IEnumerable<string> toLocales)
+        void CarryFrom(string sourceLocale, IEnumerable<string> toLocales, JsonObject? sourceFrom = null)
         {
-            var sourceBase = baseFields[sourceLocale];
+            var sourceBase = sourceFrom ?? baseFields[sourceLocale];
             var sourceCurrent = current[sourceLocale];
             foreach (var locale in toLocales)
             {
@@ -749,10 +750,16 @@ internal static class MatchedWrites
             CarryFrom(source, enteringSet);
         }
         // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts
-        // and the live languages without a changeset draft.
+        // and the live languages without a changeset draft. A language merged by changesets.updateScheduled also
+        // carries what its merge brought back, dropped or reordered since its view before the merge.
         foreach (var source in enteringSet)
         {
-            CarryFrom(source, targets.Where(l => l != source));
+            var otherTargets = targets.Where(l => l != source).ToList();
+            CarryFrom(source, otherTargets);
+            if (bases is not null && bases.TryGetValue(source, out var mergeBase))
+            {
+                CarryFrom(source, otherTargets, mergeBase);
+            }
         }
         void AlignTo(string locale, string source, IReadOnlyCollection<FieldSchema> onlyFields)
         {
@@ -912,9 +919,9 @@ internal static class MatchedWrites
     /// </summary>
     public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> ReconcileEnteringAsync(
         OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, IReadOnlyList<string> entering, IReadOnlyList<string> existing,
-        long revision, Guid? parentId, CancellationToken ct)
+        long revision, Guid? parentId, CancellationToken ct, IReadOnlyDictionary<string, JsonObject>? bases = null)
     {
-        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct).ConfigureAwait(false);
+        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct, bases: bases).ConfigureAwait(false);
         return await SaveEnteringAsync(ctx, target, plan, revision, parentId, ct).ConfigureAwait(false);
     }
 

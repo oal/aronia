@@ -802,7 +802,8 @@ internal sealed class MatchedListPublishingModel
         }
     }
 
-    private void ReconcileChangeset(PubOutcome outcome, IReadOnlyList<int> enteringIn, IReadOnlyList<int> existingIn, bool inResponse)
+    private void ReconcileChangeset(PubOutcome outcome, IReadOnlyList<int> enteringIn, IReadOnlyList<int> existingIn, bool inResponse,
+        IReadOnlyDictionary<int, List<PubItem>>? bases = null)
     {
         var entering = enteringIn.Where(l => _changeset[l] is not null)
             .Distinct().OrderBy(l => l).ToList();
@@ -815,9 +816,9 @@ internal sealed class MatchedListPublishingModel
         // Decided before anything is carried, as production does: a list that receives items here stays untouched.
         var untouched = Enumerable.Range(0, 3).Where(IsUntouched).ToHashSet();
         List<PubItem> Base(int locale) => untouched.Contains(locale) ? [] : BaseItems(locale);
-        void CarryInto(int source, IEnumerable<int> targetList)
+        void CarryInto(int source, IEnumerable<int> targetList, List<PubItem>? sourceFrom = null)
         {
-            var sourceBase = Base(source);
+            var sourceBase = sourceFrom ?? Base(source);
             var sourceCurrent = Copy(_changeset[source]!);
             if (!StructureChanged(sourceBase, sourceCurrent))
             {
@@ -866,6 +867,10 @@ internal sealed class MatchedListPublishingModel
                 .Concat(Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l)))
                 .Distinct().OrderBy(l => l).ToList();
             CarryInto(source, targets);
+            if (bases is not null && bases.TryGetValue(source, out var mergeBase))
+            {
+                CarryInto(source, targets, mergeBase);
+            }
         }
         // Last, untouched never-published entering drafts take the language already there, or a live one,
         // while items that differ only because published versions differ stay different.
@@ -1312,6 +1317,11 @@ internal sealed class MatchedListPublishingModel
         var savedEntered = outcome.Entered.Count;
         var savedTaken = outcome.UpdateTaken.Count;
         var existing = drafted.Where(l => !taken.Contains(l)).Order().ToList();
+        var mergeBases = new Dictionary<int, List<PubItem>>();
+        foreach (var l in taken)
+        {
+            mergeBases[l] = Copy(oldViews[l]);
+        }
         foreach (var l in taken)
         {
             _changeset[l] = candidate[l];
@@ -1319,7 +1329,7 @@ internal sealed class MatchedListPublishingModel
             _changesetTitle[l] = candidateTitle[l];
             DiscardShared(l);
         }
-        ReconcileChangeset(outcome, taken, existing, inResponse: true);
+        ReconcileChangeset(outcome, taken, existing, inResponse: true, mergeBases);
         // The scheduled changeset is validated after the taken shared drafts and their reconciliation.
         var afterTaken = Enumerable.Range(0, 3)
             .Where(l => _changeset[l] is not null && !_unpublishedInChangeset.Contains(l) && !(_changesetCarried[l] && !LiveForPublish(l)))
@@ -1399,7 +1409,7 @@ internal static class MatchedListPublishingPrograms
             .Select(p => (PubCommand)new PubFork(p.Item1, Move: true, Others: [p.Item2]))),
         (1, Gen.Select(Gen.Int[1, 2], l => (PubCommand)new PubUnpublishInChangeset(l))),
         (1, Gen.Const<PubCommand>(new PubPublishWith())),
-        (2, Gen.Const<PubCommand>(new PubUpdateScheduled())));
+        (4, Gen.Const<PubCommand>(new PubUpdateScheduled())));
 
     /// <summary>Half the programs end with changesets.updateScheduled, after the edits they made.</summary>
     public static Gen<PubCommand[]> Program() => Gen.Select(Command().Array[1, 8], Gen.Bool,
@@ -1408,6 +1418,26 @@ internal static class MatchedListPublishingPrograms
     /// <summary>Programs whose changeset publish took a live item away that nobody had removed.</summary>
     public static PubCommand[][] LiveItems() =>
     [
+        // Seed 3f2aFnj9c5Ha: updateScheduled publishes two live languages from equal versions with different items.
+        [
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "c", "Alpha"),
+            new PubPublish(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Beta"),
+            new PubUnpublish(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Insert, "c", "Alpha"),
+            new PubPublishWith(),
+            new PubUpdateScheduled(),
+        ],
+        // Seed 7xx0D2uML50c: updateScheduled brings back a shared item the changeset removed.
+        [
+            new PubFork(MatchedListPublishingModel.Nb, Move: true, Others: [MatchedListPublishingModel.De]),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "b", "Alpha"),
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "a", "Gamma"),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Gamma"),
+            new PubRemove(MatchedListPublishingModel.Nb),
+            new PubUpdateScheduled(),
+        ],
         // Seed 04MekvAVeya4: a live language enters by carry and ends where it was.
         [
             new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Insert, "b", null),

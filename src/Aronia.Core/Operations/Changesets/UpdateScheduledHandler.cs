@@ -449,9 +449,16 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             var forked = new List<string?>();
             var merged = new List<DraftCompletion.PartWrite>();
             var discarded = new List<(PartState Part, DraftRow Shared)>();
+            var mergeBases = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
             foreach (var take in group.Parts)
             {
                 var part = take.Part;
+                if (!part.IsInvariant)
+                {
+                    // The merge's difference from the view before it is what reconciliation must carry to the
+                    // entry's other languages.
+                    mergeBases[part.Locale] = (JsonObject)part.CurrentFields.DeepClone();
+                }
                 if (part.Draft is null)
                 {
                     var forkedState = Forking.Fork(ctx, part, Forking.FromShared, draftRevision, out _);
@@ -505,7 +512,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             if (takenIn.Count > 0)
             {
                 loaded = (await MatchedWrites.ReconcileEnteringAsync(ctx, target, loaded, takenIn, existing, draftRevision,
-                    loaded.CurrentParent, ct).ConfigureAwait(false)).Loaded;
+                    loaded.CurrentParent, ct, mergeBases).ConfigureAwait(false)).Loaded;
             }
 
             var entryChanges = await ctx.Content.GetEntryChangesAsync(group.EntryId, ct).ConfigureAwait(false);
