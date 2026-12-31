@@ -731,7 +731,7 @@ export function editorHost(options: EditorOptions = {}): Handler {
     const path = url.pathname;
     const locale = url.searchParams.get("locale") === "nb" ? "nb" : "en";
     if (path === `${BASE}/access`)
-      return ok(accessOf({ operations: options.asks ? [...editorOperations, "changesets.create", "changesets.addEntry"] : editorOperations, unsited, ...(options.asks ? { publishDirectly: false } : {}), ...(options.site === "events" ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }));
+      return ok(accessOf({ operations: options.asks ? [...editorOperations.filter((o) => o !== "changesets.publish"), "changesets.create", "changesets.addEntry"] : editorOperations, unsited, ...(options.asks ? { publishDirectly: false } : {}), ...(options.site === "events" ? { sites: [{ site: "main", types: [] }, { site: "events", types: [] }] } : {}) }));
     if (path === `${BASE}/entries/${ids.gardenTalk}` && call.method === "GET") return ok(gardenTalk(locale, options));
     if (path === `${BASE}/entries/${ids.gardenTalk}/leases`) {
       if (options.agentLease && locale === "en") return ok({ entry: ids.gardenTalk, locale, changeset: null, held: false, lease: agentLeaseOf(), takenOver: false, renewAfter: 30 });

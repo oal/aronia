@@ -111,11 +111,13 @@ export function Passkeys({ resume = null }: { resume?: string | null }) {
       setAdding(true);
       setResumed(true);
     }
-    const passkey = kept?.["act"] === "remove" ? list.data?.items.find((p) => p.id === kept["passkey"]) : undefined;
-    if (passkey === undefined || !list.data) return;
+    if (kept === null) return false;
+    const passkey = kept["act"] === "remove" ? list.data?.items.find((p) => p.id === kept["passkey"]) : undefined;
+    if (passkey === undefined || !list.data) return true;
     setResumed(true);
     if (isLastSignInMethod(list.data)) setConfirmingLast(passkey.id);
     else setConfirming(passkey);
+    return true;
   });
 
   const supported = passkeysSupported();

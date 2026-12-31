@@ -4389,6 +4389,18 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await shoot(narrow.page, "delete-in-use-nb-dark-320");
   await narrow.page.goto(`${host}/admin/settings`);
   await narrow.context.close();
+  // A request that gives the article another picture first: nothing in it needs this one, and the dialog says so.
+  const swapped = (await asOla("POST", "changesets", { title: "Another harvest picture" })).id;
+  const blossom = (await asDev("GET", "entries?type=image&limit=50")).items.find((i) => i.title === "Apple blossom along the fence")?.id ?? fail("no picture of the blossom");
+  await asOla("PATCH", `entries/${harvest}`, { locale: "en", changeset: swapped, set: { hero: { id: blossom } } });
+  const inRequest = await open({ working: swapped });
+  await inRequest.page.goto(`${host}/admin/entries/${crates}?changeset=${swapped}`);
+  await inRequest.page.getByRole("button", { name: "More actions" }).first().click({ timeout: 15_000 });
+  await inRequest.page.getByRole("menuitem", { name: "Delete" }).click();
+  await inRequest.page.getByTestId("uses-none").filter({ hasText: "in this request" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't know that the request took the picture away: ${await inRequest.page.getByTestId("entry-action-dialog").textContent().catch(() => "")}`));
+  await inRequest.page.goto(`${host}/admin/settings`);
+  await inRequest.context.close();
+  await asOla("POST", `changesets/${swapped}/abandon`, {});
   const gone = await open();
   await askToDelete(gone.page, "More actions", "Delete");
   await check(gone.page, gone.errors, "delete a picture in use (en, light, desktop)");

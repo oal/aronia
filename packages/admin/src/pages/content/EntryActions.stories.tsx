@@ -71,6 +71,15 @@ export const DeleteRequiredOutOfSight = used({ refused: true });
 export const DeleteChecking = used({ reading: "waits" });
 export const DeleteUnchecked = used({ reading: "fails" });
 
+/** What must have it comes first, by its type where it has no title. */
+export const DeleteRequiredUntitled = used({ refused: true, uses: [useOf(garden, "Garden talk in April"), useOf(about, "About us"), useOf(home, "Home"), useOf(board, null, { required: true })] });
+/** There was more than it reads, and no use the person can see in what it read. */
+export const DeleteUnfinished = used({ more: true });
+/** Refused for something else: what uses it, without what would happen. */
+export const DeleteRefusedOtherwise = used({ liveChildren: true, uses: [useOf(garden, "Garden talk in April")] });
+/** Linked from a draft's text alone. */
+export const DeleteLinkedInDraft = used({ uses: [useOf(garden, "Garden talk in April", { kind: "richTextLink", published: false })] });
+
 /** In a request nothing happens before that is published. */
 export const DeleteInRequest: Story = {
   render: () => (

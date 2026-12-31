@@ -68,10 +68,10 @@ export function PeopleSection({ resume = null, children = <Outlet /> }: { resume
     const intent = takePeopleIntent(me, nonce);
     if (intent === null || intent.kind === "invite") {
       void navigate({ to: "/people", search: {}, replace: true });
-      if (intent === null) return;
+      if (intent === null) return false;
       setResumed(intent);
       setInviting(true);
-      return;
+      return true;
     }
     void navigate({ to: "/people/$id", params: { id: intent.user }, search: {}, replace: true });
     // The person as they are now, not as they were when the form was left.
@@ -82,6 +82,7 @@ export function PeopleSection({ resume = null, children = <Outlet /> }: { resume
         setAction({ kind: intent.kind, user });
       })
       .catch((err: unknown) => setProblem(err));
+    return true;
   });
   const closeInvite = () => {
     setInviting(false);

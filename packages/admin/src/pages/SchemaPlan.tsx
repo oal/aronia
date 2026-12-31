@@ -55,7 +55,9 @@ export function SchemaPlan({ hash, resume = null }: { hash: string; resume?: str
   // Back from the step-up page: approve once, only the plan this tab asked to approve, while it is still the one that waits.
   useResume(resume, plan.data !== undefined && !plan.isFetching, (nonce, user) => {
     void navigate({ to: "/schema/plans/$hash", params: { hash }, search: {}, replace: true });
-    if (takeKept("plan", user, nonce)?.["hash"] === hash && waits) approve.mutate();
+    if (takeKept("plan", user, nonce)?.["hash"] !== hash) return false;
+    if (waits) approve.mutate();
+    return true;
   });
   return (
     <DocumentPage

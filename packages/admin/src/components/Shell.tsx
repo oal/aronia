@@ -15,6 +15,7 @@ import { Icon } from "./icons.js";
 import { useKeyboardRoom } from "./keyboard.js";
 import { SignOutProblem, useSignOut } from "./PersonMenu.js";
 import { SECTIONS } from "./sections.js";
+import { Toast } from "./Toast.js";
 import { Button } from "./ui.js";
 import { WorkingInClosed, WorkingInLeft, useWorkingState } from "./WorkingIn.js";
 
@@ -121,8 +122,13 @@ export function Frame({ children }: { children: ReactNode }) {
     latestSelect.current(tab, true);
     requestAnimationFrame(() => (document.getElementById(target ?? "") ?? panelRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'))?.focus());
   }, []);
+  // On the page it was said on, until it is closed.
+  const [lapsedAt, setLapsedAt] = useState<string | null>(null);
+  const latestPath = useRef(pathname);
+  latestPath.current = pathname;
+  const lapsed = useCallback(() => setLapsedAt(latestPath.current), []);
   const shownTab = panel.open ? panel.tab : null;
-  const controls = useMemo(() => ({ barSize, setCrumbs, setPlain, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take }, findText }), [barSize, slots, shownTab, lend, show, picked, taken, findText]);
+  const controls = useMemo(() => ({ barSize, setCrumbs, setPlain, setStaged, setStagedTitle, slots, panel: { shown: shownTab, lend, show, picked, taken, take }, findText, lapsed }), [barSize, slots, shownTab, lend, show, picked, taken, findText, lapsed]);
   return (
     <ShellContext.Provider value={controls}>
       <div className="app" data-layer={layer} data-panel={panel.open ? "open" : "closed"} data-pointing={pointing ? "" : undefined}>
@@ -141,6 +147,7 @@ export function Frame({ children }: { children: ReactNode }) {
           </Stage>
         </div>
         <Bar ref={barRef} crumbs={trail} plain={plain} panelOpen={panel.open} onTogglePanel={toggle} toggleRef={toggleRef} waits={waits} waiting={waiting.count} onSize={setBarSize} slotRef={slotRef} />
+        <Toast message={lapsedAt === pathname ? { id: 1, text: t("stepUp.lapsed") } : null} onClose={() => setLapsedAt(null)} />
         {/* Said once when a turn ends out of sight; the panel says the rest while the person is there. */}
         <div className="visually-hidden" role="status" data-testid="assistant-waits">
           {waitsWords}

@@ -9265,6 +9265,20 @@ tr[data-deleted] .cell-title {
   list-style: none;
   overflow-wrap: anywhere;
 }
+.uses-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+@media (max-width: 760px), (pointer: coarse) {
+  .uses-list .text-link {
+    display: inline-flex;
+    align-items: center;
+    min-width: 44px;
+    min-height: 44px;
+  }
+}
 .entry-action-warnings {
   margin: 0;
   padding-left: var(--space-5);

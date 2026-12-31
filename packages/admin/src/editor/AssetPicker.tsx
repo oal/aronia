@@ -112,6 +112,7 @@ function PickerFrame({ types, model, changeset, place, title, readOnly = false, 
       setCrumbs: nothing,
       setPlain: nothing,
       findText: nothing,
+      lapsed: nothing,
       slots: { ...NO_SLOTS, site, action },
       panel: {
         shown: open ? "site" : null,

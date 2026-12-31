@@ -56,6 +56,8 @@ function effectsOf(result: Result): string[] {
   return (result.sideEffects ?? []).map((e) => e.path);
 }
 
+const isReferenced = (error: unknown) => isAroniaError(error) && error.reason === "referenced";
+
 export function EntryActionDialog({
   action,
   entry,
@@ -88,7 +90,9 @@ export function EntryActionDialog({
   const client = useQueryClient();
   // The one that takes the entry off the site, when it is one.
   const takes = action === "unpublish" || action === "delete" ? action : null;
-  const uses = useUses(entry, changeset, takes !== null);
+  // Where the act goes, once that is known: the uses are read there. A request that was sent takes only what changes it already.
+  const [into, setInto] = useState<{ changeset: string | null } | null>(null);
+  const uses = useUses(entry, into?.changeset ?? null, takes !== null && into !== null);
   const layerOf = async (act: EntryAction): Promise<NewLayer> => (act === "duplicate" ? newLayer(changeset, entry) : { changeset: await layerFor(changeset, entry), joins: null });
   const run = (act: EntryAction, { changeset: into }: NewLayer, options: AuthoringCallOptions): Promise<Result> => {
     const input = { entry, ...(into ? { changeset: into } : { target: "shared" }) };
@@ -108,10 +112,14 @@ export function EntryActionDialog({
     if (action === null) return;
     let live = true;
     setDry(null);
+    setInto(null);
     setError(null);
     setBusy(false);
     layerOf(action)
-      .then((into) => tryOut(action, into))
+      .then((to) => {
+        if (live) setInto(to);
+        return tryOut(action, to);
+      })
       .then((tried) => {
         if (live) setDry(tried);
       })
@@ -131,6 +139,7 @@ export function EntryActionDialog({
       .then(async (into) => {
         // The changeset was sent since the dialog said where this goes: it says so again first.
         if (into.changeset !== dry.into.changeset || (into.joins === null) !== (dry.into.joins === null)) {
+          setInto(into);
           setDry(await tryOut(action, into));
           setBusy(false);
           return;
@@ -141,14 +150,16 @@ export function EntryActionDialog({
         onClose();
         onDone(action, result, into.changeset);
       })
-      .catch((err: unknown) => {
+      .catch(async (err: unknown) => {
+        // What must have it may have come since the dialog opened.
+        if (takes !== null && isReferenced(err)) await uses.refetch();
         setError(err);
         setBusy(false);
       });
   };
   // Published content must have it: said with the uses, in the page's words, once they are read.
-  const referenced = takes !== null && isAroniaError(error) && error.reason === "referenced";
-  const explained = referenced && uses.data !== undefined && (uses.data.complete || uses.data.users.some((u) => u.required));
+  const referenced = takes !== null && isReferenced(error);
+  const explained = referenced && !uses.isError && uses.data !== undefined && (uses.data.complete || uses.data.users.some((u) => u.required));
   const effects = dry ? effectsOf(dry.result) : [];
   const warnings = dry?.result.warnings ?? [];
   // A delete that hides pages under it (never published, or taken down) says so in the UI language, with the count.
@@ -175,7 +186,7 @@ export function EntryActionDialog({
                 ) : (
                   <p className="muted">{(dry ? dry.into.changeset : changeset) ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
                 )}
-                {takes ? <UsedBy uses={uses} act={takes} request={(dry ? dry.into.changeset : changeset) !== null} changeset={changeset} refused={referenced} onLeave={onClose} /> : null}
+                {takes ? <UsedBy uses={uses} act={takes} request={(into ? into.changeset : changeset) !== null} changeset={into ? into.changeset : changeset} refused={referenced} failed={error !== null} onLeave={onClose} /> : null}
                 {takes ? <RecentUse entry={entry} /> : null}
                 {dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {effects.length > 0 ? (

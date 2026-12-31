@@ -53,4 +53,14 @@ export const None: Story = { parameters: { fakeHost: settingsHost({ passkeys: 0 
 /** Back from confirming it's you, to what the person was doing: nothing has been removed or added yet. */
 export const RemoveResumed: Story = { render: () => <Back doing={{ act: "remove", passkey: "Zm9vYmFyMTI" }} /> };
 export const RemoveLastResumed: Story = { render: () => <Back doing={{ act: "remove", passkey: "q83vEjRWeJA" }} />, parameters: { fakeHost: settingsHost({ passkeys: 1 }) } };
+/** Back too late, or as somebody else: nothing was kept to go on with. */
+export const Lapsed: Story = {
+  render: () => (
+    <StoryRouter path="/settings/passkeys" outlet={<Passkeys resume="0123456789abcdef0123456789abcdef" />}>
+      <Frame>
+        <SettingsSection />
+      </Frame>
+    </StoryRouter>
+  ),
+};
 export const AddResumed: Story = { render: () => <Back doing={{ act: "add", name: "Office computer" }} /> };

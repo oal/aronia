@@ -703,6 +703,7 @@ describe("confirming it's you", () => {
     const intent = { kind: "delete", user: "nora@example.com" } as const;
     renderAt("/admin/people?resume=0123456789abcdef0123456789abcdef", fakeHost(libraryPeople()));
     await screen.findByTestId("people-list");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     const nonce = keepPeopleIntent(OLA, intent, 1_000);
     expect(takePeopleIntent(OLA, nonce, 1_000 + 16 * 60_000)).toBeNull();
