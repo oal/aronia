@@ -610,6 +610,12 @@ internal static class MatchedWrites
         List<string> ChangedFields, List<string> LostFields)
     {
         public List<(string Field, string Item)> LostItems { get; } = [];
+
+        /// <summary>
+        /// The values field rules compare the write with, when items came back first: their protected values are stored
+        /// already, so putting them back writes none.
+        /// </summary>
+        public JsonObject? Restored { get; init; }
     }
 
     /// <summary>What reconciling languages that enter a changeset plans, before anything is saved.</summary>
@@ -742,6 +748,7 @@ internal static class MatchedWrites
                 {
                     current[locale] = after;
                     Note(locale, before, changed, []);
+                    pending[locale] = pending[locale] with { Restored = (JsonObject)after.DeepClone() };
                 }
             }
         }
@@ -924,7 +931,7 @@ internal static class MatchedWrites
                     "Give the item another key, or remove the item in that language that holds it.",
                     [new ProblemError(duplicate.Pointer, "fieldInvalid", $"The key '{duplicate.Key}' is already used in '{write.Locale}'")]);
             }
-            EntryWrites.CheckFieldWrites(ctx, loaded.Type, write.Before, write.After, write.ChangedFields);
+            EntryWrites.CheckFieldWrites(ctx, loaded.Type, write.Restored ?? write.Before, write.After, write.ChangedFields);
             var part = write.Part;
             var checkpointPart = part;
             var carriedOnly = part.Draft is { ChangedFields.Count: > 0 } ? part.Draft.CarriedOnly : true;
@@ -976,6 +983,25 @@ internal static class MatchedWrites
             }
         }
         return part.BaseFields;
+    }
+
+    /// <summary>
+    /// A language's base list with what the languages published after it carried into its shared draft: the list that
+    /// draft has when nobody edited it.
+    /// </summary>
+    internal static JsonArray? WithPublishedCarries(OperationContext ctx, LoadedEntry loaded, PartState part, FieldSchema field, JsonArray? ownBase)
+    {
+        var own = part.Published ?? part.LastPublished ?? EntryLoader.EntryLocales(ctx.Schema, loaded.Entry)
+            .Select(l => loaded.Variant(l)?.Published).FirstOrDefault(p => p is not null);
+        var list = ownBase;
+        foreach (var other in loaded.Variants.Values
+            .Where(p => !p.IsInvariant && p.Locale != part.Locale && own is not null && (p.Published ?? p.LastPublished)?.CreatedAt > own.CreatedAt)
+            .OrderBy(p => (p.Published ?? p.LastPublished)!.CreatedAt))
+        {
+            list = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, ownBase,
+                part.Schema.Upgrade((other.Published ?? other.LastPublished)!.Data)[field.Key] as JsonArray, list).List;
+        }
+        return list;
     }
 
     /// <summary>

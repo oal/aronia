@@ -725,14 +725,13 @@ relations.
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Updating what is scheduled.** `changesets.updateScheduled` takes shared drafts' changes into a scheduled
-  changeset, keeping its time, in one transaction. Where both changed a field, the shared draft's value wins, and the
-  changeset's old draft is checkpointed. A matched list merges by item key: shared changes apply and win a
+  changeset, keeping its time, in one transaction. Where both changed a field, the shared value wins, with the
+  changeset's old draft checkpointed. A matched list merges by item key: shared changes apply and win a
   conflict, and changeset-only items keep their texts. When a taken shared draft changed an item the changeset
-  removed, the item comes back in every language at its place, each from its own shared draft if that has it, else
-  its published version, else empty; nested matched lists and single components follow the same rule. A field put
-  back to its published value stays changed in the changeset. An unresolved conflict in either draft refuses. It takes
-  the parts the changeset drafts, or `locales` names. A differing part left out warns, since the changeset publishes without
-  it; an unpublished part is skipped with a warning, refused when asked for. The actor becomes the scheduler, needing
+  removed, the item comes back in every language at its place, from the language's shared draft, else its
+  published version, else empty. Carried changes and a never-published language's texts don't count, and an
+  item the changeset replaced stays replaced (`textsLost`). A field put back to its published value stays changed. An unresolved conflict in either draft refuses. It takes
+  the parts the changeset drafts, or `locales` names. A differing part left out warns; an unpublished part is skipped with a warning, refused when asked for. The actor becomes the scheduler, needing
   scheduling's rights and confirmation for all of it. A later scheduled changeset blocks it only if the new content
   breaks it. With approval required, it validates at its time, leaves the schedule (refused if a later one breaks)
   and goes to `in_review` with `wantedPublishAt`. The worker never publishes at a wanted time; edits and approvals

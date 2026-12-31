@@ -695,11 +695,11 @@ public static class MatchedLists
         {
             return current ?? [];
         }
-        return BringBackList(schema, field, context, current, missing, templates, shared, published, template);
+        return BringBackList(schema, field, context, current, missing, present, templates, shared, published, template);
     }
 
     private static JsonArray BringBackList(ContentSchema schema, FieldSchema field, MatchedContext context,
-        JsonArray? current, IReadOnlyCollection<string> keys, IReadOnlyDictionary<string, JsonObject> templates,
+        JsonArray? current, IReadOnlyCollection<string> keys, HashSet<string> present, IReadOnlyDictionary<string, JsonObject> templates,
         JsonArray? shared, JsonArray? published, JsonArray? template)
     {
         var result = new JsonArray();
@@ -714,7 +714,7 @@ public static class MatchedLists
         {
             foreach (var (key, _) in ByKey(source))
             {
-                if (keys.Contains(key) && !candidateKeys.Contains(key) && !result.OfType<JsonObject>().Any(i => Text(i["key"]) == key))
+                if (keys.Contains(key) && !candidateKeys.Contains(key) && !present.Contains(key))
                 {
                     candidateKeys.Add(key);
                 }
@@ -734,7 +734,10 @@ public static class MatchedLists
             {
                 continue;
             }
-            InsertItem(result, (JsonObject)item.DeepClone(), key, sourceList ?? order);
+            // What the changeset moved out of the item stays where it is.
+            item = PruneItem(schema, field, context, item, present.Contains);
+            InsertItem(result, item, key, sourceList ?? order);
+            CollectKeys(schema, field, context, new JsonArray([item.DeepClone()]), present);
         }
         for (var i = 0; i < result.Count; i++)
         {
@@ -754,7 +757,7 @@ public static class MatchedLists
             {
                 EnsureFields(schema, set, field.ChildContext(context), fields,
                     sharedItem?["fields"] as JsonObject, publishedItem?["fields"] as JsonObject, templateItem?["fields"] as JsonObject,
-                    keys, templates);
+                    keys, present, templates);
             }
         }
         return result;
@@ -762,7 +765,7 @@ public static class MatchedLists
 
     private static bool EnsureFields(ContentSchema schema, IFieldSet set, MatchedContext context, JsonObject fields,
         JsonObject? sharedFields, JsonObject? publishedFields, JsonObject? templateFields,
-        IReadOnlyCollection<string> keys, IReadOnlyDictionary<string, JsonObject> templates)
+        IReadOnlyCollection<string> keys, HashSet<string> present, IReadOnlyDictionary<string, JsonObject> templates)
     {
         var changed = false;
         foreach (var child in set.Fields)
@@ -774,7 +777,7 @@ public static class MatchedLists
             if (child.IsMatchedList(context))
             {
                 var nested = fields[child.Key] as JsonArray;
-                var ensured = BringBackList(schema, child, context, nested, keys, templates,
+                var ensured = BringBackList(schema, child, context, nested, keys, present, templates,
                     sharedFields?[child.Key] as JsonArray, publishedFields?[child.Key] as JsonArray, templateFields?[child.Key] as JsonArray);
                 if (!SameNode(nested, ensured))
                 {
@@ -791,7 +794,7 @@ public static class MatchedLists
                 if (currentComponent is null)
                 {
                     var key = Text(sharedComponent?["key"]) ?? Text(publishedComponent?["key"]) ?? Text(templateComponent?["key"]);
-                    if (key is not null && keys.Contains(key))
+                    if (key is not null && keys.Contains(key) && !present.Contains(key))
                     {
                         JsonObject? restored = sharedComponent ?? publishedComponent;
                         if (restored is null && templateComponent is not null)
@@ -800,7 +803,9 @@ public static class MatchedLists
                         }
                         if (restored is not null)
                         {
-                            fields[child.Key] = restored.DeepClone();
+                            restored = PruneItem(schema, child, context, restored, present.Contains);
+                            fields[child.Key] = restored;
+                            CollectKeys(schema, child, context, new JsonArray([restored.DeepClone()]), present);
                             changed = true;
                         }
                     }
@@ -810,14 +815,14 @@ public static class MatchedLists
                 {
                     changed |= EnsureFields(schema, componentSet, child.ChildContext(context), componentFields,
                         sharedComponent?["fields"] as JsonObject, publishedComponent?["fields"] as JsonObject,
-                        templateComponent?["fields"] as JsonObject, keys, templates);
+                        templateComponent?["fields"] as JsonObject, keys, present, templates);
                 }
             }
             else if (child.Kind == FieldKind.Object && child.Object is { } objectSchema && fields[child.Key] is JsonObject currentObject)
             {
                 changed |= EnsureFields(schema, objectSchema, child.ChildContext(context), currentObject,
                     sharedFields?[child.Key] as JsonObject, publishedFields?[child.Key] as JsonObject, templateFields?[child.Key] as JsonObject,
-                    keys, templates);
+                    keys, present, templates);
             }
         }
         return changed;

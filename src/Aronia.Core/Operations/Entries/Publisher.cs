@@ -215,6 +215,12 @@ internal static class Publisher
         return outcomes;
     }
 
+    /// <summary>The way out of a language without a required text, in a changeset that takes writes.</summary>
+    internal const string TakeOut = " Or take that language out with changesets.removeEntry, with parts naming it.";
+
+    /// <summary>The same in a scheduled changeset, which takes no writes.</summary>
+    internal const string TakeOutScheduled = " The changeset is scheduled: unschedule it first (changesets.unschedule), take that language out with changesets.removeEntry and parts naming it, then schedule it and update it again.";
+
     /// <summary>
     /// Validates the publish as a whole against <paramref name="state"/> (the future published state before it), which
     /// it then holds the publish's after-states and planned routes. Without <paramref name="problems"/> it throws the first
@@ -403,11 +409,11 @@ internal static class Publisher
                     string.Join(", ", missing.Select(m => (m.Item is null ? "the language" : $"item '{m.Item}' in") + $" '{m.Locale}'")) + ".";
                 if (incompleteFix?.Operation == "changesets.unschedule")
                 {
-                    hint += " The changeset is scheduled: unschedule it first (changesets.unschedule), then add the item with its text in the changeset draft, or take that language out with changesets.removeEntry and parts naming it.";
+                    hint += TakeOutScheduled;
                 }
                 else if (incompleteFix?.Operation == "changesets.removeEntry")
                 {
-                    hint += " Or take that language out with changesets.removeEntry, with parts naming it.";
+                    hint += TakeOut;
                 }
             }
             hint += parts.SelectMany(p => RetiredTexts(p, p.CurrentFields)).Any()
