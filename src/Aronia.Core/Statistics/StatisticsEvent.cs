@@ -33,7 +33,7 @@ public enum StatisticsEventType
 }
 
 /// <summary>
-/// One thing to count, as the site's server sends it (docs/plans/statistics.md, item 2). Its texts are typed by strangers:
+/// One thing to count, as the site's server sends it (docs/spec/10-platform.md#statistics). Its texts are typed by strangers:
 /// they are cleaned where they are counted, and never logged. Nothing in it says who the reader was; a
 /// <see cref="UserAgent"/> is only ever a bot's, and only its name is kept.
 /// </summary>
@@ -78,7 +78,7 @@ public sealed record StatisticsEvent
 }
 
 /// <summary>
-/// The wire form of a <see cref="StatisticsEvent"/> (docs/plans/statistics.md, items 1 and 2), read and written in one place:
+/// The wire form of a <see cref="StatisticsEvent"/> (docs/spec/07-frontend.md#statistics, docs/spec/10-platform.md#statistics), read and written in one place:
 /// the browser's body, which knows no site, host or fetch, and the site's, which has them.
 /// </summary>
 public static class StatisticsEventJson
@@ -180,7 +180,7 @@ public static class StatisticsEventJson
 
     /// <summary>
     /// A browser's event has every field, null where it may be, and no empty text: anybody can post one, and what our own scripts
-    /// send always has them (docs/plans/statistics.md, item 1; <c>browserEvent</c> in <c>@aronia-cms/client/collector</c>).
+    /// send always has them (docs/spec/07-frontend.md#statistics; <c>browserEvent</c> in <c>@aronia-cms/client/collector</c>).
     /// </summary>
     private sealed class Reader(JsonObject obj, bool browser)
     {

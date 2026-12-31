@@ -1,4 +1,4 @@
-// The Statistics section's answers (docs/plans/statistics.md), made from a few made-up pages, searches and addresses, for
+// The Statistics section's answers (docs/spec/10-platform.md#statistics), made from a few made-up pages, searches and addresses, for
 // the stories, the tests and the demonstration (demo/statistics.ts). It keeps what is dismissed in memory; which findings
 // there are is written here, not worked out: the rules are the core's.
 import type { AuthoringResult } from "@aronia-cms/client/authoring";

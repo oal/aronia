@@ -1494,14 +1494,18 @@ connections as `aronia`, **read-only**, so one statement joins the two.
 ## Statistics
 
 `Aronia.Statistics`, an optional module (`cms.AddStatistics()`), counts how people and AI find and read a site, by entry, and turns the counts into
-things to do in the [admin](13-admin.md#statistics). The exact contract is the [plan](../plans/statistics.md).
+things to do in the [admin](13-admin.md#statistics).
 
 - **What is counted.** Views and entrances per entry, referrer hosts, searches on the site with their results and clicks, missing pages, and fetches by
   bots. People are counted by their browser and bots by the site's server, in front of its page cache, and the two are never added together
   ([ADR 0039](../adr/0039-people-are-counted-in-the-browser-bots-on-the-server.md), [07](07-frontend.md#statistics)).
+- **What counts as what.** A **view** counts once the page is visible, also after navigation without a load, but not for another query string alone. An
+  **entrance** is the first view of a page load that came from outside the site: never a reload or the back button. A **search** counts when it settles, with at
+  most one click. A **missing page** is an address answered with the not-found page. Members-only pages count when they were shown.
+- **Change** compares averages per whole day, today left out, so a day just begun isn't a fall. It is null when the period before had no views or counting began within it.
 - **What is stored.** Totals per UTC day in the module's own tables, made at startup on both storages. No events, cookies, IP addresses or visitor ids. Terms and
   missing addresses that look like personal data are dropped before they are stored, and a term shows only when it was searched for three times.
-  Terms, missing addresses and fetches per page are kept for 90 days, the rest for 25 months; `statistics.prune` removes them. Counts aren't in the
+  Terms, missing addresses and fetches per page are kept for 90 days, the rest for 25 months; `statistics.prune` removes them, and those of an entry that no longer exists. An unpublished entry keeps its own. Counts aren't in the
   event log and aren't synced between environments.
 - **What bots are.** What they identify as, from their user agent. The name is stored; whether it fetches for a person, for AI search, for training or for a
   search engine is looked up when reading. `Aronia:Statistics:KnownBots` adds to the list.
@@ -1513,6 +1517,8 @@ things to do in the [admin](13-admin.md#statistics). The exact contract is the [
   [a site-only host](02-architecture.md#site-only-hosts-m19) posts like any other front end.
 - **Reading.** `statistics.findings` (the things to do, the same list in the admin, the CLI, MCP and the assistant), `.dismiss`, `.site`, `.entry`, `.pages`,
   `.searches`, `.missing`, `.referrers` and `.bots`. All need `statistics.read`.
+- **Findings** are about the last 28 days, each kind with a least count (`FindingRules`), ordered by the count over that times the kind's weight. An address that leads somewhere now is
+  none. A dismissed one stays away until its count has doubled, 90 days have passed or its counts are gone.
 - **What it can't see.** Fetches a CDN answers from its own cache, and fully static sites.
 
 ## Observability

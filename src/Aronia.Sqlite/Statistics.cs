@@ -99,7 +99,7 @@ internal static class Statistics
         ["search_documents_newest"] = ("search_documents", "20000 10000 2 1 1"),
         ["search_documents_titleless"] = ("search_documents", "20000 2"),
         ["search_documents_wordless"] = ("search_documents", "10000 10000"),
-        // The statistics module's (docs/plans/statistics.md, item 8), made by it at startup (SqliteStatisticsStore): a few hundred pages a day.
+        // The statistics module's (docs/spec/10-platform.md#statistics), made by it at startup (SqliteStatisticsStore): a few hundred pages a day.
         ["statistics_bot_pages_entry"] = ("statistics_bot_pages", "50000 100 5"),
         ["statistics_search_clicks_entry"] = ("statistics_search_clicks", "50000 100 5"),
         ["statistics_views_entry"] = ("statistics_views", "200000 400 2"),

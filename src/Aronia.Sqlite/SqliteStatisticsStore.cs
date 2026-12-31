@@ -6,7 +6,7 @@ using Aronia.Storage;
 namespace Aronia.Sqlite;
 
 /// <summary>
-/// The statistics module's totals on SQLite (docs/plans/statistics.md, item 8): the same tables and answers as
+/// The statistics module's totals on SQLite (docs/spec/10-platform.md#statistics): the same tables and answers as
 /// <c>PostgresStatisticsStore</c>, which a change here is a change to too. A day is text, <c>yyyy-MM-dd</c>, so it compares as a day.
 /// </summary>
 internal sealed class SqliteStatisticsStore(SqliteSession session) : SqliteStoreBase(session), IStatisticsStore

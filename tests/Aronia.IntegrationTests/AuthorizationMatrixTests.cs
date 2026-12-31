@@ -271,7 +271,7 @@ public sealed partial class AuthorizationMatrixTests
                     var problem = CheckShape(reply, label, failures);
                     var actual = problem is null ? (Outcome)new Allowed() : problem;
                     counts[$"{(expected is Allowed ? "allowed" : "refused")}"] = counts.GetValueOrDefault(expected is Allowed ? "allowed" : "refused") + 1;
-                    // Numbers about a whole site need the permission on all of it (docs/plans/statistics.md, item 9).
+                    // Numbers about a whole site need the permission on all of it (docs/spec/09-security.md#statistics).
                     if (credential.Label == "editor limited to tags" && WholeSite.Contains(operation.Name) && expected is Allowed)
                     {
                         expected = new Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
