@@ -165,6 +165,8 @@ function article(noIndex: boolean): ResolvedEntry<Article> {
         kind: "story",
         author: null,
         hero: null,
+        video: null,
+        audio: null,
         tags: [],
         sections: [],
         factBox: null,

@@ -5513,13 +5513,18 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
 async function reviewAct(page, testId) {
   const button = page.locator(`.bar button[data-testid="${testId}"]:enabled`);
   const item = page.locator(`[role="menuitem"][data-testid="${testId}"]:not([aria-disabled="true"])`);
+  const clicked = (target) => target.click({ timeout: 2_000 }).then(() => true, () => false);
   await page.getByTestId("compare").waitFor({ timeout: 20_000 });
   await page.waitForLoadState("networkidle").catch(() => {});
   for (const deadline = Date.now() + 15_000; Date.now() < deadline; await page.waitForTimeout(250)) {
-    if (await button.count()) return button.click();
+    // An answer that arrives now can move the action from the menu to the bar or back, so a click that finds nothing looks again.
+    if (await button.count()) {
+      if (await clicked(button)) return;
+      continue;
+    }
     if (!(await page.getByTestId("review-more").count())) continue;
-    await page.getByTestId("review-more").click();
-    if (await item.waitFor({ timeout: 1_000 }).then(() => true, () => false)) return item.click();
+    if (!(await clicked(page.getByTestId("review-more")))) continue;
+    if ((await item.waitFor({ timeout: 1_000 }).then(() => true, () => false)) && (await clicked(item))) return;
     await page.keyboard.press("Escape");
   }
   fail(`the review doesn't offer ${testId}; its bar says: ${await page.locator(".bar").innerText().catch(() => "")}`);
