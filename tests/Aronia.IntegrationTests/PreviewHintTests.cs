@@ -191,7 +191,7 @@ public sealed class PreviewHintTests
         Hint(Hints((await host.Query.GetJson(path, Marked(local))).Expect(HttpStatusCode.OK).Json), article, "summary", "Summary", "Say what it's about in a sentence or two", "text");
 
         // An unknown language is a typed refusal like other inputs.
-        var refused = (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true, ["language"] = "de" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        var refused = (await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true, ["language"] = "es" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         Assert.Equal("/language", (string?)Assert.Single(refused["errors"]!.AsArray())!["pointer"]);
     }
 

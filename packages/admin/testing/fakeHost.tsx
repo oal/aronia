@@ -6,7 +6,7 @@ import type { ReactNode } from "react";
 import { authoringFor, previewCheckerFor, previewResolverFor, uploaderFor } from "../src/api.js";
 import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
-import type { UiLanguage } from "../src/i18n/i18n.js";
+import { BUNDLED_LANGUAGES, type UiLanguage } from "../src/i18n/i18n.js";
 import { faviconsFor, type Favicons } from "../src/model/favicons.js";
 import { presenceAnswer, quietStream } from "./live.js";
 import { publishingTogether } from "./publishTogether.js";
@@ -254,7 +254,7 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
   return {
     session,
     api: authoringFor(session, fetchImpl),
-    config: { languages: options.languages ?? ["en", "nb"], assistant: options.assistant ?? null, live: options.live ?? true },
+    config: { languages: options.languages ?? BUNDLED_LANGUAGES, assistant: options.assistant ?? null, live: options.live ?? true },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),

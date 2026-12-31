@@ -81,26 +81,42 @@ public sealed partial class HostTextTests
         var at = new DateTimeOffset(2026, 12, 5, 14, 7, 0, TimeSpan.Zero);
         Assert.Equal("2026-12-05 14:07 UTC", HostText.DateTime(at, "en"));
         Assert.Equal("05.12.2026 kl. 14:07 UTC", HostText.DateTime(at, "nb"));
+        Assert.Equal("05.12.2026 kl. 14.07 UTC", HostText.DateTime(at, "da"));
+        Assert.Equal("2026-12-05 14:07 UTC", HostText.DateTime(at, "sv"));
+        Assert.Equal("05.12.2026, 14:07 UTC", HostText.DateTime(at, "de"));
+        Assert.Equal("05/12/2026 à 14:07 UTC", HostText.DateTime(at, "fr"));
         Assert.Equal("Dex, Entra or Okta", HostText.Or(["Dex", "Entra", "Okta"], "en"));
         Assert.Equal("Dex eller Entra", HostText.Or(["Dex", "Entra"], "nb"));
+        Assert.Equal("Dex eller Entra", HostText.Or(["Dex", "Entra"], "da"));
+        Assert.Equal("Dex eller Entra", HostText.Or(["Dex", "Entra"], "sv"));
+        Assert.Equal("Dex oder Entra", HostText.Or(["Dex", "Entra"], "de"));
+        Assert.Equal("Dex ou Entra", HostText.Or(["Dex", "Entra"], "fr"));
         Assert.Equal("Du er invitert til cms.example.com", HostText.Format("Email.Invitation.Subject", "nb", "cms.example.com"));
         // A language the host doesn't ship is English.
-        Assert.Equal("You're invited to cms.example.com", HostText.Format("Email.Invitation.Subject", "de", "cms.example.com"));
+        Assert.Equal("You're invited to cms.example.com", HostText.Format("Email.Invitation.Subject", "es", "cms.example.com"));
     }
 
     [Theory]
     [InlineData("nb", "en-US,en;q=0.9", "nb")]
     [InlineData("en", "nb-NO", "en")]
+    [InlineData("da", "en-US", "da")]
+    [InlineData("sv", "en-US", "sv")]
+    [InlineData("de", "en-US", "de")]
+    [InlineData("fr", "en-US", "fr")]
     [InlineData(null, "nb-NO,nb;q=0.9,en;q=0.8", "nb")]
+    [InlineData(null, "da-DK,en;q=0.8", "da")]
+    [InlineData(null, "sv-SE,en;q=0.8", "sv")]
+    [InlineData(null, "de-DE,en;q=0.8", "de")]
+    [InlineData(null, "fr-FR,en;q=0.8", "fr")]
     [InlineData(null, "no", "nb")]
     [InlineData(null, "nn-NO", "nb")]
-    [InlineData(null, "de-DE,de;q=0.9,nb;q=0.7,en;q=0.8", "en")]
-    [InlineData(null, "de-DE,nb;q=0.5", "nb")]
+    [InlineData(null, "es-ES,es;q=0.9,nb;q=0.7,en;q=0.8", "en")]
+    [InlineData(null, "es-ES,nb;q=0.5", "nb")]
     [InlineData(null, "en;q=0,nb;q=0.1", "nb")]
-    [InlineData(null, "fr, *;q=0.5", "en")]
+    [InlineData(null, "ja, *;q=0.5", "en")]
     [InlineData(null, "", "en")]
     [InlineData(null, null, "en")]
-    [InlineData("de", "nb", "nb")]
+    [InlineData("es", "nb", "nb")]
     public void A_page_s_language_is_the_preference_then_the_browser_s_then_english(string? preference, string? acceptLanguage, string expected) =>
         Assert.Equal(expected, UiLanguages.Negotiate(preference, acceptLanguage));
 

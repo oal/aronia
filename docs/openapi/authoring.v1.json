@@ -14067,7 +14067,7 @@
     "/users/me/preferences": {
       "put": {
         "operationId": "users.setPreferences",
-        "summary": "Set your own preferences: the language of the host's pages, the admin and the emails you get (en or nb; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.",
+        "summary": "Set your own preferences: the language of the host's pages, the admin and the emails you get (en, nb, da, sv, de or fr; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.",
         "tags": [
           "users"
         ],
@@ -64307,8 +64307,8 @@
           {
             "code": "conflict",
             "reason": "noRoomBetween",
-            "description": "No sort key fits between the two neighbours' keys: they are equal, or adjacent (as 'b' and 'b0').",
-            "hint": "Move one of the neighbours (it gets a new key), then try again."
+            "description": "No sort key fits between the two neighbors' keys: they are equal, or adjacent (as 'b' and 'b0').",
+            "hint": "Move one of the neighbors (it gets a new key), then try again."
           },
           {
             "code": "conflict",
@@ -64373,7 +64373,7 @@
           {
             "code": "conflict",
             "reason": "runFinished",
-            "description": "The run has finished, so it can't be cancelled.",
+            "description": "The run has finished, so it can't be canceled.",
             "hint": "Read the run's result instead."
           },
           {

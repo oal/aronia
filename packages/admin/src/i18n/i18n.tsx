@@ -2,12 +2,16 @@
 // through Intl.PluralRules, and dates, times, relative times, numbers and lists through Intl, all in the UI language.
 import { createContext, Fragment, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { I18nProvider as AriaI18nProvider } from "react-aria-components";
+import { da } from "./da.js";
+import { de } from "./de.js";
 import { en } from "./en.js";
+import { fr } from "./fr.js";
 import { nb } from "./nb.js";
+import { sv } from "./sv.js";
 import type { Catalog, Message, MessageKey, ParamsOf, Placeholders, Plural } from "./types.js";
 
 /** The catalogs this bundle ships, by language (the host's `UiLanguages` lists the same ones). */
-export const catalogs = { en, nb } as const satisfies { readonly [language: string]: Catalog };
+export const catalogs = { en, nb, da, sv, de, fr } as const satisfies { readonly [language: string]: Catalog };
 
 export type UiLanguage = keyof typeof catalogs;
 
@@ -18,7 +22,7 @@ export function isUiLanguage(value: unknown): value is UiLanguage {
 }
 
 /** The locale React Aria's own strings and formatting use for a UI language. */
-const ARIA_LOCALES: { readonly [L in UiLanguage]: string } = { en: "en-US", nb: "nb-NO" };
+const ARIA_LOCALES: { readonly [L in UiLanguage]: string } = { en: "en-US", nb: "nb-NO", da: "da-DK", sv: "sv-SE", de: "de-DE", fr: "fr-FR" };
 
 /** A message's values in rich text: any React node in place of each placeholder. */
 export type RichParams<K extends MessageKey> = { readonly [P in Placeholders<K>]: ReactNode };

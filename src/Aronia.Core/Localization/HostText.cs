@@ -14,7 +14,7 @@ public static class HostText
 {
     private static readonly ResourceManager Resources = new("Aronia.Localization.HostText", typeof(HostText).Assembly);
 
-    /// <summary>The culture a language's text and dates are written in (<c>en</c> or <c>nb</c>; anything else is English).</summary>
+    /// <summary>The culture a language's text and dates are written in (<c>en</c>, <c>nb</c>, <c>da</c>, <c>sv</c>, <c>de</c> or <c>fr</c>; anything else is English).</summary>
     public static CultureInfo Culture(string? language) =>
         CultureInfo.GetCultureInfo(language is not null && UiLanguages.All.Contains(language) ? language : UiLanguages.Default);
 

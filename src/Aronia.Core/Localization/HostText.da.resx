@@ -1,0 +1,633 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The host's own text in Danish (docs/spec/13-admin.md#the-admins-own-text): every key of HostText.resx, with
+  the same placeholders. Ordvalg som i administrationen: changeset = anmodning, shared draft = kladde, entry = post, passkey = adgangsnøgle.
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Format.DateTime" xml:space="preserve">
+    <value>dd.MM.yyyy 'kl.' HH:mm 'UTC'</value>
+  </data>
+  <data name="List.Or" xml:space="preserve">
+    <value>{0} eller {1}</value>
+  </data>
+  <data name="Page.Refused" xml:space="preserve">
+    <value>Afvist</value>
+  </data>
+  <data name="Page.BadRequest" xml:space="preserve">
+    <value>Ugyldig forespørgsel</value>
+  </data>
+  <data name="Page.BadParameters" xml:space="preserve">
+    <value>En parameter indeholder et NUL-tegn, eller formularen kan ikke læses.</value>
+  </data>
+  <data name="Page.MisdirectedTitle" xml:space="preserve">
+    <value>Forkert adresse</value>
+  </data>
+  <data name="Page.Misdirected" xml:space="preserve">
+    <value>Uden Aronia:Identity:Issuer svarer login- og OAuth-endepunkterne kun på en loopback-adresse (localhost, 127.0.0.1, [::1]). Angiv udstederen til værtens offentlige URL.</value>
+  </data>
+  <data name="Field.Email" xml:space="preserve">
+    <value>E-mail</value>
+  </data>
+  <data name="Field.Password" xml:space="preserve">
+    <value>Adgangskode</value>
+  </data>
+  <data name="Form.FromPage" xml:space="preserve">
+    <value>Formularen skal sendes fra denne side.</value>
+  </data>
+  <data name="Form.StaleReopen" xml:space="preserve">
+    <value>Formularen er forældet eller blev ikke sendt fra denne side. Åbn siden igen.</value>
+  </data>
+  <data name="Local.Note" xml:space="preserve">
+    <value>udvikling, på denne maskine</value>
+  </data>
+  <data name="Passkey.Unsupported" xml:space="preserve">
+    <value>Denne browser understøtter ikke adgangsnøgler her. Brug en opdateret browser.</value>
+  </data>
+  <data name="Passkey.Waiting" xml:space="preserve">
+    <value>Venter på din adgangsnøgle…</value>
+  </data>
+  <data name="Passkey.ServerRefused" xml:space="preserve">
+    <value>Serveren afviste anmodningen.</value>
+  </data>
+  <data name="Passkey.Refused" xml:space="preserve">
+    <value>Adgangsnøglen blev afvist.</value>
+  </data>
+  <data name="Passkey.Cancelled" xml:space="preserve">
+    <value>Annulleret, eller ingen adgangsnøgle blev valgt.</value>
+  </data>
+  <data name="Passkey.NotUsed" xml:space="preserve">
+    <value>Adgangsnøgler bruges ikke her.</value>
+  </data>
+  <data name="SignIn.SessionTitle" xml:space="preserve">
+    <value>Log ind på {0}</value>
+  </data>
+  <data name="SignIn.SessionLede" xml:space="preserve">
+    <value>Log ind for at gennemgå og godkende ændringer her.</value>
+  </data>
+  <data name="SignIn.ConnectTitle" xml:space="preserve">
+    <value>Log ind for at tilslutte {0}</value>
+  </data>
+  <data name="SignIn.ConnectLede" xml:space="preserve">
+    <value>{0} fra {1} vil oprette forbindelse til denne Aronia-installation. Log ind først; derefter vælger du, hvad den må gøre.</value>
+  </data>
+  <data name="SignIn.Local" xml:space="preserve">
+    <value>Fortsæt som lokal udvikler</value>
+  </data>
+  <data name="SignIn.Passkey" xml:space="preserve">
+    <value>Log ind med en adgangsnøgle</value>
+  </data>
+  <data name="SignIn.OrPassword" xml:space="preserve">
+    <value>Eller med din adgangskode:</value>
+  </data>
+  <data name="SignIn.Submit" xml:space="preserve">
+    <value>Log ind</value>
+  </data>
+  <data name="SignIn.OrProvider" xml:space="preserve">
+    <value>Eller via din organisation:</value>
+  </data>
+  <data name="SignIn.Provider" xml:space="preserve">
+    <value>Log ind med {0}</value>
+  </data>
+  <data name="SignIn.Lost" xml:space="preserve">
+    <value>Mistet din adgangsnøgle? {0}.</value>
+  </data>
+  <data name="SignIn.LostLink" xml:space="preserve">
+    <value>Opret en ny via e-mail</value>
+  </data>
+  <data name="SignIn.NothingTitle" xml:space="preserve">
+    <value>Intet at logge ind på</value>
+  </data>
+  <data name="SignIn.NoRequest" xml:space="preserve">
+    <value>Denne side kræver en login-anmodning. Start forfra fra appen.</value>
+  </data>
+  <data name="SignIn.CantGoOnTitle" xml:space="preserve">
+    <value>Dette login kan ikke fortsætte</value>
+  </data>
+  <data name="SignIn.UnknownProviderTitle" xml:space="preserve">
+    <value>Ukendt identitetsudbyder</value>
+  </data>
+  <data name="SignIn.UnknownProvider" xml:space="preserve">
+    <value>Denne Aronia-installation har ingen sådan identitetsudbyder. Start forfra fra appen.</value>
+  </data>
+  <data name="SignIn.FormFromPage" xml:space="preserve">
+    <value>Login-formularen skal sendes fra denne side.</value>
+  </data>
+  <data name="SignIn.FormStale" xml:space="preserve">
+    <value>Login-formularen er forældet eller blev ikke sendt fra denne side.</value>
+  </data>
+  <data name="SignIn.LocalOnly" xml:space="preserve">
+    <value>Den lokale udvikleridentitet kan kun logge ind under udvikling, over loopback, på en vært uden identitetsudbyder.</value>
+  </data>
+  <data name="SignIn.FromPage" xml:space="preserve">
+    <value>Dette skal sendes fra login-siden.</value>
+  </data>
+  <data name="SignIn.SendJson" xml:space="preserve">
+    <value>Send anmodningen og dens CSRF-værdi som JSON.</value>
+  </data>
+  <data name="SignIn.PageStale" xml:space="preserve">
+    <value>Login-siden er forældet. Start forfra fra appen.</value>
+  </data>
+  <data name="SignIn.NotConfiguredTitle" xml:space="preserve">
+    <value>Login er ikke konfigureret</value>
+  </data>
+  <data name="SignIn.NotConfigured" xml:space="preserve">
+    <value>Denne Aronia-installation har ingen identitetsudbyder (Aronia:Identity:Oidc eller Aronia:Identity:Providers) og ingen indbyggede brugere, så ingen kan logge ind for at tilslutte apps.</value>
+  </data>
+  <data name="SignIn.FailedTitle" xml:space="preserve">
+    <value>Login mislykkedes</value>
+  </data>
+  <data name="SignIn.NoProvider" xml:space="preserve">
+    <value>Ingen identitetsudbyder svarer her. Start forfra fra appen.</value>
+  </data>
+  <data name="SignIn.ProviderAnswer" xml:space="preserve">
+    <value>Svaret fra identitetsudbyderen kunne ikke behandles. Start forfra fra appen.</value>
+  </data>
+  <data name="SignIn.ProviderNoSubject" xml:space="preserve">
+    <value>Identitetsudbyderen oplyste ikke, hvem der loggede ind. Start forfra fra appen.</value>
+  </data>
+  <data name="SignIn.UsualWayTitle" xml:space="preserve">
+    <value>Log ind på vanlig vis</value>
+  </data>
+  <data name="SignIn.RefusedTitle" xml:space="preserve">
+    <value>Login afvist</value>
+  </data>
+  <data name="SignIn.RemoteFailure" xml:space="preserve">
+    <value>Login hos identitetsudbyderen blev ikke gennemført. Start forfra fra appen; sker det igen, så bed en administrator tjekke værtens log.</value>
+  </data>
+  <data name="App.CantSignInTitle" xml:space="preserve">
+    <value>Denne app kan ikke logge ind</value>
+  </data>
+  <data name="Consent.Title" xml:space="preserve">
+    <value>Tilslut {0}?</value>
+  </data>
+  <data name="Consent.PageTitle" xml:space="preserve">
+    <value>Tilslut {0}</value>
+  </data>
+  <data name="Consent.FromTerminal" xml:space="preserve">
+    <value>{0} fra {1} vil handle som {2} i denne Aronia-installation fra din terminal.</value>
+  </data>
+  <data name="Consent.FromAgent" xml:space="preserve">
+    <value>{0} fra {1} vil handle som {2} i denne Aronia-installation, som en agent.</value>
+  </data>
+  <data name="Consent.RegisteredTerminal" xml:space="preserve">
+    <value>{0} (en app, der har registreret sig selv i denne Aronia-installation; dens navn er ikke bekræftet, og den returnerer til {1}) vil handle som {2} i denne Aronia-installation fra din terminal.</value>
+  </data>
+  <data name="Consent.RegisteredAgent" xml:space="preserve">
+    <value>{0} (en app, der har registreret sig selv i denne Aronia-installation; dens navn er ikke bekræftet, og den returnerer til {1}) vil handle som {2} i denne Aronia-installation, som en agent.</value>
+  </data>
+  <data name="Consent.DeviceCode" xml:space="preserve">
+    <value>Tjek, at din terminal viser denne kode: {0}. Hvis den ikke gør, eller du ikke selv lige kørte {1}, så afvis.</value>
+  </data>
+  <data name="Consent.After" xml:space="preserve">
+    <value>Når du godkender, sendes du videre til {0}.</value>
+  </data>
+  <data name="Consent.Loopback" xml:space="preserve">
+    <value>Det er en app på denne computer. Godkend kun, hvis du selv lige startede tilslutningen: enhver app kan udgive sig for at være {0} på en lokal adresse.</value>
+  </data>
+  <data name="Consent.ProviderRemoved" xml:space="preserve">
+    <value>Dine roller fra {0} gælder ikke længere, og {0} giver dem ikke her mere, så et nyt login kan ikke gendanne dem. Du kan godkende dette, men appen kan ikke bruge dem. Bed en administrator om en lokal rolle.</value>
+  </data>
+  <data name="Consent.SignInAgain" xml:space="preserve">
+    <value>Dine roller fra {0} gælder ikke for forbindelser lige nu: det er for længe siden, du sidst loggede ind via den. Du kan godkende dette, men appen kan ikke bruge dem, før du logger ud her og logger ind via {0} igen.</value>
+  </data>
+  <data name="Consent.NoRole" xml:space="preserve">
+    <value>Din konto ({0}) har ingen rolle her, så der er intet at give adgang til. Bed en administrator om at tildele dig en rolle.</value>
+  </data>
+  <data name="Consent.MayDo" xml:space="preserve">
+    <value>Den må:</value>
+  </data>
+  <data name="Consent.Changeset" xml:space="preserve">
+    <value>Dens ændringer havner i sin egen anmodning, som du gennemgår og udgiver. Du kan tilbagekalde forbindelsen når som helst.</value>
+  </data>
+  <data name="Consent.Approve" xml:space="preserve">
+    <value>Godkend</value>
+  </data>
+  <data name="Consent.Deny" xml:space="preserve">
+    <value>Afvis</value>
+  </data>
+  <data name="Consent.NothingTitle" xml:space="preserve">
+    <value>Intet at godkende</value>
+  </data>
+  <data name="Consent.CantApproveTitle" xml:space="preserve">
+    <value>Denne anmodning kan ikke godkendes</value>
+  </data>
+  <data name="Consent.FormFromPage" xml:space="preserve">
+    <value>Samtykkeformularen skal sendes fra denne side.</value>
+  </data>
+  <data name="Consent.NoRequest" xml:space="preserve">
+    <value>Formularen angiver ingen anmodning.</value>
+  </data>
+  <data name="Consent.FormStale" xml:space="preserve">
+    <value>Samtykkeformularen er forældet eller blev ikke sendt fra denne side.</value>
+  </data>
+  <data name="Scope.content:read" xml:space="preserve">
+    <value>Læse indhold, kladder og anmodninger</value>
+  </data>
+  <data name="Scope.content:write" xml:space="preserve">
+    <value>Redigere indhold (i sin egen anmodning, medmindre den angiver en anden)</value>
+  </data>
+  <data name="Scope.content:publish" xml:space="preserve">
+    <value>Udgive anmodninger (hver udgivelse bekræftes)</value>
+  </data>
+  <data name="Scope.content:delete" xml:space="preserve">
+    <value>Slette og gendanne poster (hver sletning bekræftes)</value>
+  </data>
+  <data name="Scope.schema:apply" xml:space="preserve">
+    <value>Anvende skemaplaner og køre indholdsmigreringer</value>
+  </data>
+  <data name="Scope.admin" xml:space="preserve">
+    <value>Administrere denne Aronia-installation i det omfang dine roller tillader det (brugere, roller, tokens, webhooks)</value>
+  </data>
+  <data name="Device.Title" xml:space="preserve">
+    <value>Log ind på Aronia CLI</value>
+  </data>
+  <data name="Device.Lede" xml:space="preserve">
+    <value>Indtast koden, som din terminal viser ({0}). Derefter logger du ind og bekræfter koden én gang til.</value>
+  </data>
+  <data name="Device.Code" xml:space="preserve">
+    <value>Kode</value>
+  </data>
+  <data name="Device.Continue" xml:space="preserve">
+    <value>Fortsæt</value>
+  </data>
+  <data name="Device.SignedInTitle" xml:space="preserve">
+    <value>Logget ind</value>
+  </data>
+  <data name="Device.SignedIn" xml:space="preserve">
+    <value>Aronia CLI med koden {0} er logget ind som {1}. Du kan lukke denne side og vende tilbage til terminalen.</value>
+  </data>
+  <data name="Device.DeclinedTitle" xml:space="preserve">
+    <value>Ikke logget ind</value>
+  </data>
+  <data name="Device.Declined" xml:space="preserve">
+    <value>Du afviste: terminalen har fået besked. Du kan lukke denne side.</value>
+  </data>
+  <data name="Link.BrokenTitle" xml:space="preserve">
+    <value>Dette link virker ikke</value>
+  </data>
+  <data name="Link.AskInvitation" xml:space="preserve">
+    <value>Bed om en ny invitation.</value>
+  </data>
+  <data name="Link.AskLink" xml:space="preserve">
+    <value>Bed om et nyt link.</value>
+  </data>
+  <data name="Link.WrongPage" xml:space="preserve">
+    <value>Dette link hører til på en anden side. Åbn det igen fra e-mailen.</value>
+  </data>
+  <data name="Link.RevokeOthers" xml:space="preserve">
+    <value>Fjern også mine andre adgangsnøgler og min adgangskode, og log ud alle andre steder (mine tokens og tilsluttede apps tilbagekaldes)</value>
+  </data>
+  <data name="Link.RecoveryTitle" xml:space="preserve">
+    <value>Opret en ny adgangsnøgle til {0}</value>
+  </data>
+  <data name="Link.WelcomeTitle" xml:space="preserve">
+    <value>Velkommen til {0}</value>
+  </data>
+  <data name="Link.YouAre" xml:space="preserve">
+    <value>Du er {0}.</value>
+  </data>
+  <data name="Link.Register" xml:space="preserve">
+    <value>Registrer en adgangsnøgle: denne enhed eller din adgangskodeadministrator gemmer den, og du logger ind med den fremover.</value>
+  </data>
+  <data name="Link.RegisterButton" xml:space="preserve">
+    <value>Registrer en adgangsnøgle</value>
+  </data>
+  <data name="Link.OrPassword" xml:space="preserve">
+    <value>Eller vælg en adgangskode (mindst {0} tegn):</value>
+  </data>
+  <data name="Link.SetPassword" xml:space="preserve">
+    <value>Gem adgangskode</value>
+  </data>
+  <data name="Link.WorksOnce" xml:space="preserve">
+    <value>Dette link kan bruges én gang, indtil {0}.</value>
+  </data>
+  <data name="Flow.FromPage" xml:space="preserve">
+    <value>Dette skal sendes fra den side, linket åbnede.</value>
+  </data>
+  <data name="Flow.NoLink" xml:space="preserve">
+    <value>Denne side angiver intet link. Åbn det igen fra e-mailen.</value>
+  </data>
+  <data name="Flow.Stale" xml:space="preserve">
+    <value>Denne side er forældet. Åbn linket igen fra e-mailen.</value>
+  </data>
+  <data name="Flow.CantGoOnTitle" xml:space="preserve">
+    <value>Kan ikke fortsætte</value>
+  </data>
+  <data name="Flow.SendForm" xml:space="preserve">
+    <value>Send formularen fra den side, linket åbnede.</value>
+  </data>
+  <data name="Recover.Title" xml:space="preserve">
+    <value>Opret en ny adgangsnøgle</value>
+  </data>
+  <data name="Recover.UnavailableTitle" xml:space="preserve">
+    <value>Gendannelse er ikke tilgængelig</value>
+  </data>
+  <data name="Recover.Lede" xml:space="preserve">
+    <value>Har du mistet din adgangsnøgle, eller skal du oprette denne installations første? Indtast din e-mailadresse: hvis den tilhører en bruger her, sender vi et link til at registrere en ny adgangsnøgle.</value>
+  </data>
+  <data name="Recover.Send" xml:space="preserve">
+    <value>Send mig et link</value>
+  </data>
+  <data name="Recover.Sent" xml:space="preserve">
+    <value>Hvis {0} tilhører en bruger her, er et link på vej. Det kan bruges én gang i en kort periode.</value>
+  </data>
+  <data name="Recover.FormStale" xml:space="preserve">
+    <value>Formularen er forældet eller blev ikke sendt fra denne side. Åbn den igen.</value>
+  </data>
+  <data name="Done.Title" xml:space="preserve">
+    <value>Du er klar</value>
+  </data>
+  <data name="Done.SignedInAs" xml:space="preserve">
+    <value>Du er logget ind som {0}.</value>
+  </data>
+  <data name="Done.OpenAdmin" xml:space="preserve">
+    <value>Åbn editoren</value>
+  </data>
+  <data name="Done.Developers" xml:space="preserve">
+    <value>For udviklere: tilslut en AI-assistent eller kommandolinjen</value>
+  </data>
+  <data name="Done.Connect" xml:space="preserve">
+    <value>Tilslut det værktøj, du redigerer med:</value>
+  </data>
+  <data name="Done.Assistant" xml:space="preserve">
+    <value>En assistent (f.eks. Claude): tilføj MCP-serveren {0} og log ind med din adgangsnøgle.</value>
+  </data>
+  <data name="Done.Cli" xml:space="preserve">
+    <value>Kommandolinjen {0}: {1}.</value>
+  </data>
+  <data name="Done.Close" xml:space="preserve">
+    <value>Du kan lukke denne fane.</value>
+  </data>
+  <data name="Session.NotSignedInTitle" xml:space="preserve">
+    <value>Ikke logget ind</value>
+  </data>
+  <data name="Session.NotSignedIn" xml:space="preserve">
+    <value>Denne browser er ikke logget ind her.</value>
+  </data>
+  <data name="StepUp.Title" xml:space="preserve">
+    <value>Bekræft din identitet</value>
+  </data>
+  <data name="StepUp.Lede" xml:space="preserve">
+    <value>Du er logget ind som {0}. Bekræft igen, at det er dig, for at fortsætte.</value>
+  </data>
+  <data name="StepUp.Local" xml:space="preserve">
+    <value>Bekræft som lokal udvikler</value>
+  </data>
+  <data name="StepUp.Passkey" xml:space="preserve">
+    <value>Bekræft med din adgangsnøgle</value>
+  </data>
+  <data name="StepUp.Provider" xml:space="preserve">
+    <value>Bekræft med {0}</value>
+  </data>
+  <data name="StepUp.NoWay" xml:space="preserve">
+    <value>Din bruger har ingen måde at bekræfte din identitet på her (en adgangsnøgle eller en identitetsudbyder, der kræver totrinsbekræftelse). Registrer en adgangsnøgle først.</value>
+  </data>
+  <data name="StepUp.Stale" xml:space="preserve">
+    <value>Denne side er forældet eller blev ikke sendt fra denne vært. Åbn den igen.</value>
+  </data>
+  <data name="StepUp.SessionEnded" xml:space="preserve">
+    <value>Sessionen udløb. Log ind igen.</value>
+  </data>
+  <data name="StepUp.SendForm" xml:space="preserve">
+    <value>Send formularen fra bekræftelsessiden.</value>
+  </data>
+  <data name="StepUp.LocalOnly" xml:space="preserve">
+    <value>Kun den lokale udvikler under udvikling på denne maskine kan bekræfte på denne måde.</value>
+  </data>
+  <data name="StepUp.CantTitle" xml:space="preserve">
+    <value>Kan ikke bekræfte her</value>
+  </data>
+  <data name="StepUp.Cant" xml:space="preserve">
+    <value>Log ind først, og bekræft derefter med en identitetsudbyder på denne vært.</value>
+  </data>
+  <data name="StepUp.NotSameTitle" xml:space="preserve">
+    <value>Ikke den samme person</value>
+  </data>
+  <data name="StepUp.NotSame" xml:space="preserve">
+    <value>Identitetsudbyderen loggede en anden ind end den bruger, der er logget ind her.</value>
+  </data>
+  <data name="StepUp.NotConfirmedTitle" xml:space="preserve">
+    <value>Ikke bekræftet</value>
+  </data>
+  <data name="StepUp.NoAuthTime" xml:space="preserve">
+    <value>Identitetsudbyderen oplyste ikke, hvornår du loggede ind (ID-tokenet mangler auth_time), og kan derfor ikke bekræfte et nyt login, hvilket godkendelse kræver. Bekræft med din adgangsnøgle i stedet; har du ingen, kan en administrator sende dig et gendannelseslink til at oprette en.</value>
+  </data>
+  <data name="StepUp.NoSecondFactor" xml:space="preserve">
+    <value>Identitetsudbyderen bekræftede ikke et nyt login med en anden faktor, hvilket godkendelse kræver. Prøv igen, eller bekræft med din adgangsnøgle. Hvis udbyderen aldrig sender dette (nogle sender ikke feltet), kan en administrator opsætte en step-up-regel (StepUpAmr, StepUpAcr eller StepUpAnySignIn) eller give dig en adgangsnøgle.</value>
+  </data>
+  <data name="StepUp.SignedOutTitle" xml:space="preserve">
+    <value>Logget ud</value>
+  </data>
+  <data name="StepUp.EndedMeanwhile" xml:space="preserve">
+    <value>Sessionen udløb i mellemtiden. Log ind igen.</value>
+  </data>
+  <data name="Account.RecoveryUnavailable" xml:space="preserve">
+    <value>Gendannelse via e-mail er ikke tilgængelig her. Spørg en administrator.</value>
+  </data>
+  <data name="Account.NotAnEmail" xml:space="preserve">
+    <value>Det er ikke en gyldig e-mailadresse.</value>
+  </data>
+  <data name="Account.RecoveryThrottled" xml:space="preserve">
+    <value>For mange gendannelsesanmodninger herfra. Prøv igen om en time.</value>
+  </data>
+  <data name="Account.ProviderOnly" xml:space="preserve">
+    <value>Denne installation logger kun brugere ind via sin identitetsudbyder.</value>
+  </data>
+  <data name="Account.LinkInvalid" xml:space="preserve">
+    <value>Dette link er ikke gyldigt.</value>
+  </data>
+  <data name="Account.LinkUsed" xml:space="preserve">
+    <value>Dette link er allerede blevet brugt.</value>
+  </data>
+  <data name="Account.LinkExpired" xml:space="preserve">
+    <value>Dette link er udløbet.</value>
+  </data>
+  <data name="Account.LinkUsedOrExpired" xml:space="preserve">
+    <value>Dette link er allerede blevet brugt eller er udløbet.</value>
+  </data>
+  <data name="Account.InvitationDone" xml:space="preserve">
+    <value>Du har logget ind, siden denne invitation blev sendt, så den virker ikke længere. Log ind på din sædvanlige måde.</value>
+  </data>
+  <data name="Account.Disabled" xml:space="preserve">
+    <value>Denne bruger kan ikke logge ind her. Spørg en administrator.</value>
+  </data>
+  <data name="Account.LocalDeveloperInvitation" xml:space="preserve">
+    <value>Denne invitation blev sendt af den lokale udvikler i et udviklingsmiljø og virker derfor ikke her. Bed en administrator om at invitere dig igen.</value>
+  </data>
+  <data name="Account.LocalDeveloperRecovery" xml:space="preserve">
+    <value>Dette gendannelseslink blev oprettet af den lokale udvikler i et udviklingsmiljø og virker derfor ikke her. Bed en administrator om et nyt.</value>
+  </data>
+  <data name="Link.RevokeOthersMade" xml:space="preserve">
+    <value>{0} oprettede dette link til dig, så dine andre adgangsnøgler og din adgangskode fjernes, og du logges ud alle andre steder (dine tokens og tilsluttede apps tilbagekaldes).</value>
+  </data>
+  <data name="Account.RecoveryDone" xml:space="preserve">
+    <value>Du har logget ind, siden dette gendannelseslink blev sendt, så det virker ikke længere. Log ind på din sædvanlige måde, eller bed om et nyt link.</value>
+  </data>
+  <data name="Account.FlowGone" xml:space="preserve">
+    <value>Denne side er ikke længere gyldig i denne browser. Åbn linket igen fra e-mailen.</value>
+  </data>
+  <data name="Account.RecoverAtProvider" xml:space="preserve">
+    <value>Denne bruger logger ind via en identitetsudbyder: gendan adgangen der, eller spørg en administrator.</value>
+  </data>
+  <data name="Account.NoPasswords" xml:space="preserve">
+    <value>Adgangskoder bruges ikke her.</value>
+  </data>
+  <data name="Account.NoPasswordsRegister" xml:space="preserve">
+    <value>Adgangskoder bruges ikke her: registrer en adgangsnøgle.</value>
+  </data>
+  <data name="Account.PasswordTooShort" xml:space="preserve">
+    <value>Brug mindst {0} tegn.</value>
+  </data>
+  <data name="Account.PasswordTooLong" xml:space="preserve">
+    <value>Brug højst 256 tegn.</value>
+  </data>
+  <data name="Account.PasskeyUnknown" xml:space="preserve">
+    <value>Denne adgangsnøgle er ikke registreret her.</value>
+  </data>
+  <data name="Account.PasskeyNotYours" xml:space="preserve">
+    <value>Denne adgangsnøgle tilhører ikke dig: bekræft med adgangsnøglen for den bruger, der er logget ind her.</value>
+  </data>
+  <data name="Account.PasswordThrottled" xml:space="preserve">
+    <value>For mange forsøg herfra. Prøv igen om 15 minutter.</value>
+  </data>
+  <data name="Account.BadPassword" xml:space="preserve">
+    <value>E-mail eller adgangskode er forkert. Efter flere mislykkede forsøg spærres adgangskoden midlertidigt: prøv igen senere, eller bed om et gendannelseslink via e-mail.</value>
+  </data>
+  <data name="Account.NotInvited" xml:space="preserve">
+    <value>Der findes ingen bruger for {0} her. Bed en administrator om en invitation.</value>
+  </data>
+  <data name="Account.NoUsableKey" xml:space="preserve">
+    <value>Identitetsudbyderen sendte ingen bekræftet e-mail, og dens subject ligner en e-mailadresse, så den kan ikke bruges som brugernøgle her. Spørg en administrator.</value>
+  </data>
+  <data name="Account.ReservedKey" xml:space="preserve">
+    <value>Identitetsudbyderen sendte ingen bekræftet e-mail, og dens subject er et navn, som Aronia selv bruger, så den kan ikke bruges som brugernøgle her. Spørg en administrator.</value>
+  </data>
+  <data name="Account.Indistinct" xml:space="preserve">
+    <value>Dette login kan ikke skelnes fra brugeren {0}, som logger ind på en anden måde. Spørg en administrator.</value>
+  </data>
+  <data name="Account.SignInElsewhere" xml:space="preserve">
+    <value>Der findes allerede en konto til denne adresse her, og den logger ind på en anden måde. Log ind på din sædvanlige måde, eller bed en administrator om at sammenkæde dette login.</value>
+  </data>
+  <data name="Account.JustLinked" xml:space="preserve">
+    <value>Dette login blev netop sammenkædet med en anden bruger. Prøv igen.</value>
+  </data>
+  <data name="Account.CeremonyGone" xml:space="preserve">
+    <value>Start adgangsnøglen igen: serveren har ingen igangværende bekræftelse for dette svar.</value>
+  </data>
+  <data name="Account.SignInCeremonyGone" xml:space="preserve">
+    <value>Start login med adgangsnøgle igen: serveren har ingen igangværende bekræftelse for dette svar.</value>
+  </data>
+  <data name="Account.PasskeyRejected" xml:space="preserve">
+    <value>Adgangsnøglen blev ikke accepteret ({0}).</value>
+  </data>
+  <data name="Account.PasskeyOtherUser" xml:space="preserve">
+    <value>den tilhører en anden bruger</value>
+  </data>
+  <data name="OAuth.CodeThrottled" xml:space="preserve">
+    <value>Der er prøvet for mange koder herfra. Vent 15 minutter, og prøv igen.</value>
+  </data>
+  <data name="OAuth.CodeInvalid" xml:space="preserve">
+    <value>Koden er ugyldig eller udløbet. Tjek koden i din terminal, eller kør aronia login --device igen.</value>
+  </data>
+  <data name="OAuth.NoRole" xml:space="preserve">
+    <value>Din bruger ({0}) har ingen rolle i denne Aronia-installation. Bed en administrator om at tildele dig en.</value>
+  </data>
+  <data name="OAuth.Answered" xml:space="preserve">
+    <value>Denne anmodning er allerede besvaret.</value>
+  </data>
+  <data name="OAuth.CodeAnswered" xml:space="preserve">
+    <value>Denne kode er allerede besvaret eller udløbet. Kør aronia login --device igen.</value>
+  </data>
+  <data name="OAuth.RequestGone" xml:space="preserve">
+    <value>Denne login-anmodning er ikke længere gyldig i denne browser. Start forfra fra appen.</value>
+  </data>
+  <data name="OAuth.OtherAddress" xml:space="preserve">
+    <value>Denne login-anmodning blev startet på en anden adresse. Start forfra fra appen.</value>
+  </data>
+  <data name="OAuth.TookTooLong" xml:space="preserve">
+    <value>Login tog for lang tid, eller anmodningen findes ikke længere. Start forfra fra appen.</value>
+  </data>
+  <data name="OAuth.SignInFirst" xml:space="preserve">
+    <value>Log ind først. Start forfra fra appen.</value>
+  </data>
+  <data name="OAuth.ConnectionRevoked" xml:space="preserve">
+    <value>Forbindelsen blev netop tilbagekaldt eller afsluttet. Start forfra fra appen.</value>
+  </data>
+  <data name="OAuth.UserGone" xml:space="preserve">
+    <value>Din bruger findes ikke længere her. Spørg en administrator.</value>
+  </data>
+  <data name="Email.Greeting" xml:space="preserve">
+    <value>Hej{0},</value>
+  </data>
+  <data name="Email.Invitation.Subject" xml:space="preserve">
+    <value>Du er inviteret til {0}</value>
+  </data>
+  <data name="Email.Invitation.Body" xml:space="preserve">
+    <value>{0} har inviteret dig til at redigere indhold på {1}.
+
+Konfigurer, hvordan du logger ind (en adgangsnøgle på denne enhed eller i din adgangskodeadministrator) her:
+
+{2}
+
+Linket kan bruges én gang, indtil {3}. Hvis du ikke forventede denne invitation, kan du ignorere denne e-mail.</value>
+  </data>
+  <data name="Email.InvitationProvider.Body" xml:space="preserve">
+    <value>{0} har givet dig adgang til at redigere indhold på {1} ({2}).
+
+Log ind med {3} som {4}, når du tilslutter en app (en assistent eller aronia CLI) til det.</value>
+  </data>
+  <data name="Email.InvitationProvider.Default" xml:space="preserve">
+    <value>din organisations login</value>
+  </data>
+  <data name="Email.Recovery.Subject" xml:space="preserve">
+    <value>Opret en ny adgangsnøgle til {0}</value>
+  </data>
+  <data name="Email.Recovery.Body" xml:space="preserve">
+    <value>Nogen (forhåbentlig dig) bad om at gendanne login til {0} som {1}.
+
+Registrer en ny adgangsnøgle her:
+
+{2}
+
+Linket kan bruges én gang, indtil {3}. Hvis du ikke bad om det, kan du ignorere denne e-mail: intet ændres.</value>
+  </data>
+  <data name="Email.RecoveryByAdmin.Body" xml:space="preserve">
+    <value>{0} har oprettet et gendannelseslink til dig, så du igen kan logge ind på {1} som {2}.
+
+Registrer en ny adgangsnøgle her:
+
+{3}
+
+Linket kan bruges én gang, indtil {4}. Når du bruger det, erstatter det dine andre adgangsnøgler og din adgangskode og logger dig ud alle andre steder. Hvis du ikke forventede det, så ignorer denne e-mail og giv {0} besked: intet ændres, før linket bruges.</value>
+  </data>
+  <data name="Email.SignInChanged.Subject" xml:space="preserve">
+    <value>Dit login til {0} blev ændret</value>
+  </data>
+  <data name="Email.SignInChanged.Passkey" xml:space="preserve">
+    <value>En ny adgangsnøgle blev oprettet for {0} på {1} med et gendannelseslink den {2}.</value>
+  </data>
+  <data name="Email.SignInChanged.Password" xml:space="preserve">
+    <value>En ny adgangskode blev oprettet for {0} på {1} med et gendannelseslink den {2}.</value>
+  </data>
+  <data name="Email.SignInChanged.Revoked" xml:space="preserve">
+    <value>Dine andre adgangsnøgler blev fjernet, og dine andre logins, tokens og tilsluttede apps blev tilbagekaldt.</value>
+  </data>
+  <data name="Email.SignInChanged.Kept" xml:space="preserve">
+    <value>Dine andre adgangsnøgler, logins, tokens og tilsluttede apps virker stadig.</value>
+  </data>
+  <data name="Email.SignInChanged.NotYou" xml:space="preserve">
+    <value>Hvis det ikke var dig, så kontakt en administrator med det samme: de kan deaktivere brugeren.</value>
+  </data>
+</root>
