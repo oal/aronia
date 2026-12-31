@@ -41,6 +41,7 @@ internal static class Statistics
         ["entry_find_keys_status_title"] = ("entry_find_keys", "60000 6000 5700 5400 1800 900 2 1"),
         ["entry_find_keys_title"] = ("entry_find_keys", "60000 6000 5700 5400 1800 2 1"),
         ["entry_find_keys_tree"] = ("entry_find_keys", "20000 10000 20 1 1"),
+        ["entry_find_keys_view_edited"] = ("entry_find_keys", "20000 19000 10000 1 1 1"),
         ["events_actor"] = ("events", "200000 20000"),
         ["events_changeset"] = ("events", "60000 60 1"),
         ["events_client"] = ("events", "60000 6000 1"),

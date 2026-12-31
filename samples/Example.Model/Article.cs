@@ -19,10 +19,8 @@ public sealed partial record Article : IPage<Article>
     public static StartingContent<Article> StartingContent { get; } = StartingContent.For<Article>()
         .Markdown(a => a.Body, """
             ## Overview
-            Start with what the reader will learn.
 
             ## Details
-            Then the details that back it up.
             """);
 
     [Title, MaxLength(120), Display("Heading", Description = "Shown at the top of the article and in listings.", Placeholder = "Give it a heading")]
@@ -96,7 +94,7 @@ public sealed partial record LandingPage : IPage<LandingPage>
 /// A guide in the help centre (the docs site only): how to wash, mend or pitch something. Its author and tags are the
 /// shared entries the journal's articles use too.
 /// </summary>
-[Page("docPage"), Localized, AllowedIn<DocsSite>, WriteMode, Display("Guide", Description = "A page of the help centre.")]
+[Page("docPage"), Localized, AllowedIn<DocsSite>, WriteMode, Display("Guide", Description = "A page of the help center.")]
 public sealed partial record DocPage : IPage<DocPage>
 {
     [Title, MaxLength(120), Display("Heading", Placeholder = "What does this guide help with?")]

@@ -128,8 +128,9 @@ The catalog today:
 
 | Operation | Effect | HTTP |
 |---|---|---|
-| `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; issue 242: fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
+| `entries.create` | Write | `POST /entries` (201, `Location`; a tree page takes `after` or `before`, a sibling, for its place, else it goes last; in the shared draft too, as its draft sort key, [03](03-content-model.md#entries); `publishedAt`, an imported entry's [original publish time](03-content-model.md#original-publish-time), which its first publish records, not later than now and needing `content.backdate`; fields left out of `fields` take the type's starting content, written as this call's own input, [03](03-content-model.md#starting-content)) |
 | `entries.get` | Read | `GET /entries/{entry}` (`sys.conflicts`, the conflict markers on the drafts the read shows, `{ field, base, published, theirs, mine, at, locale }` as write results' `draft.conflicts`, with references in `theirs` and `mine` expanded to stubs as the fields are; empty when none) |
+| `entries.getMany` | Read | `POST /entries/get-many` (up to 100 `entries`): each shared draft in every locale as `entries.get`, references as id and type only; unreadable ids left out, overflow in `rest` |
 | `entries.find` | Read | `GET /entries` (`type`, `site`, `q` (words, drafts included), `locale`, `changeset`, `deleted`, `limit`, `cursor`; newest first, summaries; `select` adds each summary's `fields`; also `parent`, `sort`, `status`, `editedBy`, `mediaType`, `publishUntilFailed`, [below](#finding-entries)) |
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
@@ -205,7 +206,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `forms.deleteSubmissions` | Write (destructive) | `POST /forms/{form}/submissions/delete` (`form`, `submissions`): irreversible; confirm token observes ids and received times; ids, count |
 | `forms.getRecipients` | Read | `GET /forms/{form}/recipients`: emails from `forms_recipients`; whole-form grant; shared or gone is `not_found`/`entry` |
 | `forms.setRecipients` | Write | `PUT /forms/{form}/recipients` (`form`, `recipients` up to 50 emails, `expected` optional: the list read; differs in any order is `conflict`/`concurrentChange`): replaces, serialized per form; result: form, count; `form.recipientsChanged` has `form`, `site`, `count`, actor, no address |
-| `users.setPreferences` | Write | `PUT /users/me/preferences` (`language`, `en` or `nb`, or null; a stored user's own; anyone else `refused`/`userRequired`, an agent `refused`/`personRequired`; writes `user.preferencesChanged`) |
+| `users.setPreferences` | Write | `PUT /users/me/preferences` (`language`, a UI language or null; a stored user's own; anyone else `refused`/`userRequired`, an agent `refused`/`personRequired`; writes `user.preferencesChanged`) |
 | `passkeys.list` | Read | `GET /passkeys` (your own, and how else you sign in) |
 | `passkeys.beginRegistration` | Write | `POST /passkeys/options` (WebAuthn creation options; a person in a session on the host's pages) |
 | `passkeys.register` | Write | `POST /passkeys` (201; `credential`, the browser's answer, and `name`) |
@@ -580,7 +581,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 |---|---|---|---|
 | `usage` | 400 | 1 | `badInput`, `unknownField`, `unknownType`, `notFilterable`, `notSortable`, `badRef`, `badPath`, `badSelect`, `badCursor`, `notSupported`, `readOnlyField`, `badConfirmToken`, `methodNotAllowed` (HTTP 405, with `Allow`) |
 | `unauthenticated` | 401 | 8 | `missingToken`, `invalidToken`, `tokenExpired`, `tokenRevoked` |
-| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `agentNotAllowed` (issue 833: an agent or the admin assistant on an operation marked `NoAgents`, and an agent or the assistant rotating a service client not marked as an agent's), `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove`, `serviceClient`, `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser`, `lastRoleManager`, `draftLeased` (only when leases are blocking), `liveOff`, `outsideChangeset` (the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
+| `refused` | 403 | 3 | `missingPermission`, `providerSignInRequired` (a role from an identity provider that stopped counting, [09](09-security.md#mapped-roles-and-connections)), `syncPushNotAccepted`, `missingScope`, `agentNotAllowed` (an agent or the admin assistant on an operation marked `NoAgents`, and an agent or the assistant rotating a service client not marked as an agent's), `environmentPolicy`, `approvalRequired`, `personRequired`, `stepUpRequired`, `authorCannotApprove`, `serviceClient`, `publishingDisabled`, `destructiveNotAllowed`, `localIdentityNotAllowed`, `ownUser`, `lastRoleManager`, `draftLeased` (only when leases are blocking), `liveOff`, `outsideChangeset` (the admin assistant writing content outside its conversation's changeset, [08](08-agents.md#its-tools)) |
 | `not_found` | 404 | 2 | `entry`, `version`, `changeset`, `route`, `site`, `operation`, `gone`, `singleton`, `run`, `token`, `migration`, `component`, `user`, `endpoint` (content the actor can't read is also `not_found`) |
 | `conflict` | 409 | 5 | `revisionMismatch`, `fieldConflict`, `routeTaken`, `entryExists`, `entryInAnotherChangeset` (a plan's create step), `variantExists`, `concurrentChange`, `changesetNotOpen`, `contentChanged`, `approvalStale`, `idempotencyKeyReused`, `singletonExists`, `runFinished`, `userExists`, `noRoomBetween`, `turnRunning` (the assistant is already answering the person, [08](08-agents.md#one-turn-at-a-time)), `tooManyRuns` ([runs](#long-running-operations)), `syncChangesetWaiting` (a sync source's pending changeset in sites the actor doesn't read is still waiting, [09](09-security.md#changesets-and-sites)) |
 | `validation` | 422 | 5 | `fieldInvalid`, `requiredMissing`, `invariantNotPublished`, `requiredRefNotLive`, `targetLanguageMissing`, `notAllowedChild`, `treeCycle` (a move under the page itself or one of its descendants, as the target layer has the tree, [03](03-content-model.md#entries)), `parentNotLive`, `referenced`, `liveChildren`, `draftedChildren` (removing a page created in a changeset with pages under it there, created in it or moved there by environment sync, [03](03-content-model.md#as-built-m2-b)), `createdInChangeset` (moving an entry out of a changeset before what it needs there), `visibilityLeftOut` (moving one out that fewer may read there), `notUnique`, `breaksScheduled`, `entryDeleted`, `crossSite`, `addressReserved` ([03](03-content-model.md#reserved-addresses-m19)), `pathTooLong`, `treeTooDeep` ([03](03-content-model.md#routes)), `checkFailed` (a publish check of the content type, [04](04-schema.md#validation)) |
@@ -773,35 +774,33 @@ the first one's id and number at the top for single-part entries, the locales th
 }
 ```
 
-- `draft.changedFields` lists the top-level fields the draft changes relative to its base, the unit of merging in v1.
+- `draft.changedFields` lists the top-level fields the draft changes from its base, the unit of merging in v1.
   `otherLocales` lists each other language whose draft this write changed by carrying a matched list's change or
   entering with the shared drafts ([03](03-content-model.md#components)): its locale, the part's new revision (one
-  revision for every part it changes), and the fields its draft changes, empty when a carry returns the language to
-  its published version and deletes the draft. Every entry write result carries it; `entries.create`,
-  `entries.duplicate` and `entries.addLocale` with `from` report it empty, and a dry run matches the real call. A
-  matched-list carry warns `matchedListKeys`, and `textsLost` naming each language whose texts it removed or
-  replaced, as [03](03-content-model.md#components) says. A publish leaving out a non-live
-  carried-only language warns `languageNotLive`; its carry warns `textsLost` on lost texts.
+  for all parts it changes), and its changed fields, empty when a carry returns it to its published version and
+  deletes the draft. Every entry write carries it; creates, duplicates and `entries.addLocale`
+  with `from` report it empty; dry runs match. A carry warns `matchedListKeys`, and `textsLost` naming each language
+  whose texts it removed or replaced ([03](03-content-model.md#components)). A non-live
+  carried-only language left out warns `languageNotLive`; its carry `textsLost`.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
-  `changesets.diff`: list ops and a list set whole show up as the items inserted (`before` null), removed (`after`
-  null) and changed inside, and the list's order (`sections#order`) unless the list is the old one with removed items
-  dropped and new ones appended at the end (so an item inserted anywhere else, or a move, reports it).
-- `sideEffects` shows what hooks changed. Always empty, since the hooks (`IBeforeSave<T>`,
+  `changesets.diff`: list ops and a list set whole show the items inserted (`before` null), removed (`after` null)
+  and changed inside, and the list's order (`sections#order`) unless it is the old list with removed items dropped
+  and new ones appended (so an insert elsewhere, or a move, reports it).
+- `sideEffects` shows what hooks changed: always empty, since hooks (`IBeforeSave<T>`,
   [10](10-platform.md#modules)) are not built yet.
-- `undo` is an operation call that reverses this one.
+- `undo` is an operation call that reverses this one. For matched lists, `restoreTexts` maps each changed language to the version holding its texts, or null if none was lost; it carries no text. A gone version brings items back empty, warned `textsNotRestored`; `textsKept` names a language changed since, keeping its changes.
 - `leasedBy` comes on every result that carries `warnings` (entry writes, `changesets.addEntry`,
   `changesets.removeEntry`, `drafts.discard` and `plans.apply`) when the write met someone else's edit lease
   ([13](13-admin.md#edit-leases)): one on the whole part, or a claim on a field it changes. `entries.replacePart` and a
   move of a component list meet every claim on the part. The CLI's envelope and both MCP servers pass `warnings` on.
-- A warning may carry `count` and `entries` (ids). `entries.delete` of a tree page with pages
-  under it that aren't placed (never published or unpublished: they live in its drafted children, [05](05-storage.md#drafted-places))
-  warns `unplacedChildren` with how many and the first 20 ids, in the shared draft and when the delete is recorded in a
-  changeset (the changeset's view of its children), on the dry run and the real call alike: deleted, it hides them
-  from the tree until it is restored or they are moved under another page. They stay drafts and aren't deleted.
-- A plan written into an existing open changeset warns `unnamedEntries` for entries created in
-  that changeset that no step of the plan names or touches, with `count` and the first 10 ids in `entries`, on the dry
-  run and the real call alike and once at the end of a run ([08](08-agents.md#plans)); the message names each entry by
-  its type and id only.
+- A warning may carry `count` and `entries` (ids). `entries.delete` of a tree page with unplaced pages under it
+  (never published or unpublished: they live in its drafted children, [05](05-storage.md#drafted-places)) warns
+  `unplacedChildren` with how many and the first 20 ids, in the shared draft and when recorded in a changeset (its
+  view of its children), on dry runs and real calls alike: deleting hides them from the tree until it is restored or
+  they are moved. They stay drafts and aren't deleted.
+- A plan written into an existing open changeset warns `unnamedEntries` for entries created there that no step names
+  or touches, with `count` and the first 10 ids in `entries`, on dry runs and real calls alike and once at the end of a
+  run ([08](08-agents.md#plans)); the message names each entry by its type and id only.
 - `plans.apply` and `plans.check` warn `assetValueConflict` once for each file whose `$asset` values set a field
   (the same field after renamed keys, except a computed value's whole key, and for a localized field only in the same
   locale with the default filled in; compared after `$key` is resolved) and a later value overrides it with a
@@ -879,7 +878,7 @@ authenticated, for MCP too):
   Metadata Document): 30 per host fetched from. `assistant` (`Aronia:RateLimits:Assistant`, the admin
   assistant's turns, [08](08-agents.md#the-admin-assistant-m22)): 20 per actor. And 20 per network
   for requests without a token it accepts (so made-up tokens can't make the host read storage without limit); it accepts
-  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. *Issue 833:* `forms`
+  what `authoring` accepts; the package's endpoint names it with `RequireRateLimit("assistant")`. `forms`
   (`Aronia:RateLimits:Forms`, form submissions, [09](09-security.md#permissions)): 600 per service token and 10 per visitor's
   network (both configurable), counted as below. The window is `Aronia:RateLimits:Window` (a minute; fixed windows).
 - **Keys.** A request with a valid Aronia token **that the policy's API accepts** counts against its **actor** (the
@@ -895,7 +894,7 @@ authenticated, for MCP too):
   its network has requests left, so made-up tokens can't make the host read storage without limit. Kestrel on a Unix
   socket or a named pipe has no client address: every request there counts as one network (`local-socket`) unless a known proxy
   (`Aronia:ForwardedHeaders`) names the client.
-- **Visitor addresses** (issue 833). On `forms`, a service token with `forms:submit` is shared by all of a site's visitors,
+- **Visitor addresses.** On `forms`, a service token with `forms:submit` is shared by all of a site's visitors,
   so its requests also count against the visitor address the site sends in the header `Aronia-Visitor-Address`: its
   network and prefix key, made with `ClientNetwork.Of` and `ClientNetwork.PrefixOf` as for any other network and
   prefixed `visitor:` so they never share a counter with the sender's networks. A header that is missing or isn't an
@@ -1463,7 +1462,7 @@ published under an older manifest is served in the current manifest's shape (mis
 values stored under a renamed field's earlier key read as the field), and a renamed field's earlier keys are served
 beside it with the same value, as deprecated aliases, while `[RenamedFrom]` stays ([ADR 0021](../adr/0021-schema-expand-contract.md)).
 
-Resolve as built matches a path in the locale its prefix names: a canonical route (a full path, or the longest
+Resolve matches a path in the locale its prefix names: a canonical route (a full path, or the longest
 anchor prefix and the rest below it), then a fallback route, then a manual redirect, a redirect from route history,
 then the longest prefix redirect. A redirect is `{ "kind": "redirect", "location": "/new", "status": 301 }` (HTTP 200,
 with `Cache-Tag` naming the target entry and `r:{site}:{locale}`; a manual redirect's response also names its own
@@ -1823,8 +1822,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   budget runs out first: each page steps over at most `Aronia:Query:TreeBudget` pages (2 000 by default) that the
   reader can't see, and probes at most that many children for `hasChildren`. Pages not live in the locale cost
   nothing: they have no row in the tree index. So a page's cost follows the page and the budget, never the size or
-  shape of the tree (about 1–4 ms of statement for a page of 500 on a site of
-  100 000 or 960 000 pages, at any position in the walk).
+  shape of the tree.
 - **Cursors** are sealed like listings' (`Aronia:Query:CursorKey`) but binary and compressed, since a position is the
   path of (sort key, id) pairs from the root down to where the page ended, up to 64 levels: about 140 characters one
   level down, about 700 at depth 40. A cursor is bound to the site, locale, `root` and `depth`; `limit` and `select`
@@ -1845,7 +1843,7 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   the stack, not the site) into temporary tables of the read's transaction, indexed by (parent, sort key, id) and by
   id; every read of a page's children merges the published tree index, without the pages the stack has rows of, with
   the stack's rows, each side read in index order and limited on its own. So the walk costs the same for a stack of
-  any size, and loading the rows follows the stack (about 1.6 ms per 1 000 rows). Layers can together put a page under its own descendant (a changeset's move against a later publish,
+  any size, and loading the rows follows the stack. Layers can together put a page under its own descendant (a changeset's move against a later publish,
   [03](03-content-model.md#entries)): a child already on the walk's path is left out, so a `root` inside such a loop lists
   each page at most once, and from the top the loop's pages are in no tree.
 - **Cache tags:** `r:{site}:{locale}` and `e:{id}` for each page returned.
@@ -2330,7 +2328,7 @@ hints. Hints add no cache tags. The response says `Aronia-Hints: on` and `Vary` 
     live in), because a list's filter and sort can depend on any field and a list never names an entry it doesn't show;
   - `r:{site}:{locale}` for route sets (resolve misses, redirects and gone answers, trees, sitemaps and the routes listing); a publish emits it when a
     path in the locale changes or a tree page's placement does (a new parent, or a new place among its siblings);
-  - `a:{anchorRouteId}` (as built) for a page whose route hangs off an anchor (a mount or a reference prefix), and
+  - `a:{anchorRouteId}` for a page whose route hangs off an anchor (a mount or a reference prefix), and
     for a response showing such a page's URL in a stub or link: moving the anchor changes those URLs in one row, so the
     publish that moves it emits this tag instead of one per page below it;
   - `s:{site}` for singletons, and as the catch-all tag described below; a singleton read also carries

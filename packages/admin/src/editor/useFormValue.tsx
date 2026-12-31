@@ -55,6 +55,7 @@ export function useFormValue({
   otherLanguages = EMPTY_LANGUAGES,
   otherValues = EMPTY_OTHER_VALUES,
   readOtherValues,
+  onMatchedRemoved,
   checked = [],
   changed = null,
   patchPage,
@@ -79,6 +80,7 @@ export function useFormValue({
   otherLanguages?: readonly string[];
   otherValues?: ReadonlyMap<string, JsonObject>;
   readOtherValues?: () => Promise<ReadonlyMap<string, JsonObject>>;
+  onMatchedRemoved?: (name: string) => void;
   /** Problems a check (the problems panel) found here, shown on their fields beside the last write's warnings. */
   checked?: readonly PlacedProblem[];
   /** Top fields changed in the working changeset, marked on their rows. */
@@ -175,7 +177,7 @@ export function useFormValue({
     };
     // One answer may have several for a place (two references of a list, a list's own and how many more items).
     for (const p of session.placedWarnings) {
-      if (p.warning.code === "languagesEntered" || p.warning.code === "textsLost") continue;
+      if (p.warning.code === "languagesEntered" || p.warning.code === "textsLost" || p.warning.code === "textsKept" || p.warning.code === "textsNotRestored") continue;
       const label = pointerLabel(model, type, session.buffer.server, p.warning.path, builtInLabel(t));
       add({ ...p, warning: { ...p.warning, message: errorText(p.warning, i18n, label) } }, () => false);
     }
@@ -276,6 +278,7 @@ export function useFormValue({
     otherLanguages,
     otherValues,
     readOtherValues: readOthers,
+    onMatchedRemoved,
     takenBy,
     goesOn: session.goesOn,
     claims,

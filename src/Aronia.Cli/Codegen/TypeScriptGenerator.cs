@@ -368,7 +368,7 @@ internal static partial class TypeScriptGenerator
             {
                 "email" => "An email address.",
                 "url" => "An absolute https or http URL.",
-                "color" => "A colour, #rgb or #rrggbb.",
+                "color" => "A color, #rgb or #rrggbb.",
                 _ => $"Format: {textFormat}.",
             });
         }

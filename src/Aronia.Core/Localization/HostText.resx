@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   The host's own text (docs/spec/13-admin.md#the-admins-own-text): its sign-in, consent, device, invitation, recovery and
-  step-up pages, the problems they show and its emails, in English (the default). HostText.nb.resx gives every key in
-  Norwegian Bokmål with the same placeholders (HostTextTests checks). {0}, {1}, … are composite-format placeholders.
+  step-up pages, the problems they show and its emails, in American English (the default). HostText.{language}.resx gives every key in
+  each shipped language with the same placeholders (HostTextTests checks). {0}, {1}, … are composite-format placeholders.
 -->
 <root>
   <resheader name="resmimetype">
@@ -66,7 +66,7 @@
     <value>The passkey was refused.</value>
   </data>
   <data name="Passkey.Cancelled" xml:space="preserve">
-    <value>Cancelled, or no passkey was chosen.</value>
+    <value>Canceled, or no passkey was chosen.</value>
   </data>
   <data name="Passkey.NotUsed" xml:space="preserve">
     <value>Passkeys aren't used here.</value>
@@ -96,7 +96,7 @@
     <value>Sign in</value>
   </data>
   <data name="SignIn.OrProvider" xml:space="preserve">
-    <value>Or through your organisation:</value>
+    <value>Or through your organization:</value>
   </data>
   <data name="SignIn.Provider" xml:space="preserve">
     <value>Sign in with {0}</value>
@@ -198,7 +198,7 @@
     <value>That is an app on this computer. Approve only if you just started connecting it yourself: any app can claim to be {0} on a local address.</value>
   </data>
   <data name="Consent.ProviderRemoved" xml:space="preserve">
-    <value>Your roles from {0} don't count now, and {0} doesn't give them here any more, so signing in can't bring them back. You can approve this, but it can't use them. Ask an administrator for a role given here.</value>
+    <value>Your roles from {0} don't count now, and {0} doesn't give them here anymore, so signing in can't bring them back. You can approve this, but it can't use them. Ask an administrator for a role given here.</value>
   </data>
   <data name="Consent.SignInAgain" xml:space="preserve">
     <value>Your roles from {0} don't count for connections now: it is too long since you last signed in through it. You can approve this, but it can't use them until you sign out here and sign in through {0} again.</value>
@@ -477,7 +477,7 @@
     <value>You have signed in since this recovery link was sent, so it no longer works. Sign in the way you usually do, or ask for a new link.</value>
   </data>
   <data name="Account.FlowGone" xml:space="preserve">
-    <value>This page isn't valid in this browser any more. Open the link from the email again.</value>
+    <value>This page isn't valid in this browser anymore. Open the link from the email again.</value>
   </data>
   <data name="Account.RecoverAtProvider" xml:space="preserve">
     <value>This user signs in through an identity provider: recover access there, or ask an administrator.</value>
@@ -552,7 +552,7 @@
     <value>This code was answered already, or it has expired. Run aronia login --device again.</value>
   </data>
   <data name="OAuth.RequestGone" xml:space="preserve">
-    <value>This sign-in request isn't valid in this browser any more. Start again from the app.</value>
+    <value>This sign-in request isn't valid in this browser anymore. Start again from the app.</value>
   </data>
   <data name="OAuth.OtherAddress" xml:space="preserve">
     <value>This sign-in request was started at another address. Start again from the app.</value>
@@ -590,7 +590,7 @@ The link works once, until {3}. If you didn't expect this invitation, ignore thi
 Sign in with {3} as {4} when you connect an app (an assistant, or the aronia CLI) to it.</value>
   </data>
   <data name="Email.InvitationProvider.Default" xml:space="preserve">
-    <value>your organisation's sign-in</value>
+    <value>your organization's sign-in</value>
   </data>
   <data name="Email.Recovery.Subject" xml:space="preserve">
     <value>Set up a new passkey for {0}</value>

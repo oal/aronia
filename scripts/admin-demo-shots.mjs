@@ -20,6 +20,7 @@ import { createReadStream, existsSync, mkdtempSync, renameSync, rmSync, writeFil
 import { createServer } from "node:http";
 import { extname, join, normalize, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
+import { quiet, trackNetwork } from "./quiet.mjs";
 
 /** 2027-03-30, a Tuesday morning: the content's dates (April's talks, the March article) read as near. */
 const NOW = new Date("2027-03-30T08:00:00Z");
@@ -176,6 +177,7 @@ try {
     // A context each: the panel remembers its tab, and a scene shows what a first visit does.
     const context = await browser.newContext({ viewport: VIEWPORT, deviceScaleFactor: SCALE, reducedMotion: "reduce", colorScheme: "light", locale: "en-GB", timezoneId: "Europe/Oslo" });
     const page = await context.newPage();
+    trackNetwork(page);
     const errors = [];
     page.on("pageerror", (e) => errors.push(e.message));
     await page.clock.setFixedTime(NOW);
@@ -226,7 +228,7 @@ console.log(`${Object.keys(manifest.shots).length} shots in ${shotsDir}`);
 
 /** Fonts loaded, images decoded, nothing fetching, and two frames drawn. */
 async function settle(page) {
-  await page.waitForLoadState("networkidle");
+  await quiet(page);
   await page.evaluate(async () => {
     await document.fonts.ready;
     await Promise.all([...document.images].map((img) => (img.complete ? null : img.decode().catch(() => null))));

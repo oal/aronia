@@ -494,6 +494,122 @@ public sealed class PublishUntilTests
         Assert.NotNull(product);
     }
 
+    /// <summary>An author and an article requiring it, both live in en and nb in the docs site.</summary>
+    private static async Task<(string Author, string Article, string Root)> BilingualRequiredPairAsync(AroniaTestHost host, string? root = null)
+    {
+        var suffix = Guid.NewGuid().ToString("N")[..8];
+        if (root is null)
+        {
+            var rootAuthor = await Entries.CreateAndPublishAsync(host, Entries.Author("Root " + suffix));
+            root = await Entries.CreateAndPublishAsync(host, Entries.Article("home-" + suffix, "Home", rootAuthor));
+            (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject
+            {
+                ["locale"] = "nb", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "home-" + suffix },
+            })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson($"entries/{root}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        }
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Bilingual " + suffix, "Skriver"));
+        (await host.Authoring.PostJson($"entries/{author}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Tospråklig" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{author}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var article = await Entries.CreateAsync(host, Entries.Article("needs-" + suffix, "Needs", author, parent: root));
+        (await host.Authoring.PostJson($"entries/{article}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["fields"] = new JsonObject { ["heading"] = "Trenger", ["slug"] = "needs-" + suffix },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+        return (author, article, root);
+    }
+
+    private static Task<Reply> UnpublishLocaleAsync(AroniaTestHost host, string entry, string locale, string? changeset = null)
+    {
+        var body = new JsonObject { ["locales"] = new JsonArray(locale) };
+        if (changeset is null)
+        {
+            body["target"] = "shared";
+        }
+        else
+        {
+            body["changeset"] = changeset;
+        }
+        return host.Authoring.PostJson($"entries/{entry}/unpublish", body);
+    }
+
+    [Fact]
+    public async Task Unpublishing_the_last_fallback_language_that_keeps_a_required_entry_live_is_refused_with_publishUntilConflict()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, article, _) = await BilingualRequiredPairAsync(host);
+        var until = At(host, TimeSpan.FromHours(1));
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.True(await LiveAsync(host, author, "docs", "nb"));
+        Assert.True(await LiveAsync(host, article, "docs", "en"));
+        Assert.True(await LiveAsync(host, article, "docs", "nb"));
+
+        // End B's English at T, then A's English at T: both accepted, since B's Norwegian still falls back to A's Norwegian.
+        (await SetUntilAsync(host, article, until, ["en"])).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, author, until, ["en"])).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(until), await StoredUntilAsync(host, article, "en"));
+        Assert.Equal(Parse(until), await StoredUntilAsync(host, author, "en"));
+
+        // Unpublishing A's Norwegian now makes B's Norwegian read A's English, which ends at T while B's Norwegian has no end.
+        AssertProblem(await UnpublishLocaleAsync(host, author, "nb"), article, "publishUntilConflict");
+        Assert.True(await LiveAsync(host, author, "docs", "nb"));
+    }
+
+    [Fact]
+    public async Task Unpublishing_the_last_fallback_language_in_a_changeset_is_refused_with_publishUntilConflict()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, article, _) = await BilingualRequiredPairAsync(host);
+        var until = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, article, until, ["en"])).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, author, until, ["en"])).Expect(HttpStatusCode.OK);
+
+        var changeset = await Cs.CreateAsync(host, "Unpublish A nb");
+        (await UnpublishLocaleAsync(host, author, "nb", changeset)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{changeset}/publish"), article, "publishUntilConflict");
+        Assert.True(await LiveAsync(host, author, "docs", "nb"));
+
+        var scheduled = await Cs.CreateAsync(host, "Unpublish A nb later");
+        (await UnpublishLocaleAsync(host, author, "nb", scheduled)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{scheduled}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromMinutes(30)) }),
+            article, "publishUntilConflict");
+    }
+
+    [Fact]
+    public async Task Unpublishing_a_language_keeps_its_existing_rules_for_whole_takedowns_and_unreferenced_entries()
+    {
+        await using var host = await Hosts.StartAsync();
+        // Unpublishing a language nothing requires still succeeds and leaves the other language live.
+        var free = await Entries.CreateAndPublishAsync(host, Entries.Author("Unreferenced", "Fri"));
+        (await host.Authoring.PostJson($"entries/{free}/locales", new JsonObject { ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Ledig" } }))
+            .Expect(HttpStatusCode.Created);
+        (await host.Authoring.PostJson($"entries/{free}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        (await UnpublishLocaleAsync(host, free, "nb")).Expect(HttpStatusCode.OK);
+        Assert.True(await LiveAsync(host, free, "docs", "en"));
+        Assert.False(await LiveAsync(host, free, "docs", "nb"));
+
+        // A whole-entry takedown leaves nothing live, so it keeps its existing referenced refusal.
+        var (author, article, root) = await BilingualRequiredPairAsync(host);
+        var until = At(host, TimeSpan.FromHours(1));
+        (await SetUntilAsync(host, article, until, ["en"])).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, author, until, ["en"])).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"entries/{author}/unpublish"), author, "referenced");
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.True(await LiveAsync(host, author, "docs", "nb"));
+
+        // When the requiring entry ends no later than the remaining language, the language may be unpublished.
+        var (other, relies, _) = await BilingualRequiredPairAsync(host, root);
+        (await SetUntilAsync(host, relies, until, ["en", "nb"])).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, other, until, ["en"])).Expect(HttpStatusCode.OK);
+        (await UnpublishLocaleAsync(host, other, "nb")).Expect(HttpStatusCode.OK);
+        Assert.True(await LiveAsync(host, other, "docs", "en"));
+        Assert.False(await LiveAsync(host, other, "docs", "nb"));
+    }
+
     [Fact]
     public async Task Rule7_mounts_in_a_changeset_see_pages_unpublished_and_newly_published_under_them()
     {
@@ -643,6 +759,29 @@ public sealed class PublishUntilTests
         var refused = (await host.Authoring.PostJson($"changesets/{cs}/publish")).Problem(HttpStatusCode.UnprocessableEntity, "validation", "publishUntilConflict");
         Assert.Contains(author, (string?)refused["detail"], StringComparison.Ordinal);
         Assert.Contains(root, (string?)refused["detail"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Rule8_a_time_on_a_language_that_is_not_live_is_checked_alike_directly_and_through_a_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await DocsAsync(host);
+        (await host.Authoring.PostJson($"entries/{root}/locales", new JsonObject { ["locale"] = "nb", ["target"] = "shared", ["fields"] = new JsonObject { ["heading"] = "Hjem", ["slug"] = "home" } }))
+            .Expect(HttpStatusCode.Created);
+        var end = At(host, TimeSpan.FromHours(1));
+        // Written past the rules: the author ends while the live English page that requires it has no end.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = ''", Parse(end), Guid.Parse(author));
+
+        AssertProblem(await SetUntilAsync(host, root, end, ["nb"]), author, "publishUntilConflict");
+        var cs = await Cs.CreateAsync(host, "End the Norwegian page");
+        (await SetUntilAsync(host, root, end, ["nb"], cs)).Expect(HttpStatusCode.OK);
+        AssertProblem(await host.Authoring.PostJson($"changesets/{cs}/publish"), author, "publishUntilConflict");
+
+        // A time on the live language too ends the page with its author, so both go through.
+        (await SetUntilAsync(host, root, end, ["en"], cs)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{cs}/publish")).Expect(HttpStatusCode.OK);
+        Assert.Equal(Parse(end), await StoredUntilAsync(host, root, "en"));
+        Assert.Equal(Parse(end), await StoredUntilAsync(host, root, "nb"));
     }
 
     [Fact]
@@ -1302,6 +1441,78 @@ public sealed class PublishUntilTests
         await RunDueAsync(third);
         Assert.Equal("published", (string?)(await Cs.GetAsync(third, scheduled))["state"]);
         Assert.False(await LiveAsync(third, scheduledEntry));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_passed_end_time_is_reported_before_a_referrer_refusal_for_a_direct_publish_and_a_changeset(bool changeset)
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await DocsAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("needs-author", "Needs", author, parent: root));
+        var cs = changeset ? await Cs.CreateAsync(host, "Passed end time") : null;
+        if (changeset)
+        {
+            // The author's nb variant exists but is not live: the changeset's end time on it reaches rule 7.
+            (await host.Authoring.PostJson($"entries/{author}/locales", new JsonObject
+            {
+                ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Tospråklig" },
+            })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson($"entries/{author}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+            (await UnpublishLocaleAsync(host, author, "nb")).Expect(HttpStatusCode.OK);
+        }
+        // Stored directly, as a later deploy can: the author's en variant ends while the article still requires it.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = 'en'",
+            Parse(At(host, TimeSpan.FromMinutes(-1))), Guid.Parse(author));
+        if (changeset)
+        {
+            (await Cs.PatchAsync(host, author, cs!, new JsonObject { ["bio"] = "Changed" })).Expect(HttpStatusCode.OK);
+            (await SetUntilAsync(host, author, At(host, TimeSpan.FromHours(2)), ["nb"], changeset: cs)).Expect(HttpStatusCode.OK);
+        }
+
+        var versions = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author));
+        var reply = changeset
+            ? await host.Authoring.PostJson($"changesets/{cs}/publish")
+            : await PublishUntilAsync(host, author, At(host, TimeSpan.FromHours(2)));
+        AssertProblem(reply, "end time", "publishUntilPassed");
+        Assert.DoesNotContain("referenced", reply.Json.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(versions, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author)));
+        Assert.Null(await StoredUntilAsync(host, author, ""));
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.True(await LiveAsync(host, article, "docs", "en"));
+        if (changeset)
+        {
+            Assert.Null(await StoredUntilAsync(host, author, "nb"));
+            Assert.Equal("open", (string?)(await Cs.GetAsync(host, cs!))["state"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_passed_end_time_without_a_referrer_is_still_refused_as_publishUntilPassed(bool changeset)
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Free"));
+        // Stored directly, as a later deploy can: the author's en variant has an end time that has passed.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = 'en'",
+            Parse(At(host, TimeSpan.FromMinutes(-1))), Guid.Parse(author));
+        var cs = changeset ? await Cs.CreateAsync(host, "Passed end time, no referrer") : null;
+        if (changeset)
+        {
+            (await Cs.PatchAsync(host, author, cs!, new JsonObject { ["bio"] = "Changed" })).Expect(HttpStatusCode.OK);
+            (await SetUntilAsync(host, author, At(host, TimeSpan.FromHours(2)), changeset: cs)).Expect(HttpStatusCode.OK);
+        }
+
+        var versions = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author));
+        var reply = changeset
+            ? await host.Authoring.PostJson($"changesets/{cs}/publish")
+            : await PublishUntilAsync(host, author, At(host, TimeSpan.FromHours(2)));
+        AssertProblem(reply, "end time", "publishUntilPassed");
+        Assert.Equal(versions, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author)));
+        Assert.Null(await StoredUntilAsync(host, author, ""));
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
     }
 
     private static async Task<long> CountStatementsAsync(AroniaTestHost host, Func<Task> action)

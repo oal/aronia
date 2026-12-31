@@ -1,0 +1,634 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Die eigenen Texte des Hosts auf Deutsch (docs/spec/13-admin.md#the-admins-own-text): Anmelde-, Einwilligungs-, Geräte-,
+  Einladungs-, Wiederherstellungs- und Bestätigungsseiten, deren Fehlermeldungen und E-Mails. Jeder Schlüssel entspricht
+  HostText.resx mit denselben Platzhaltern ({0}, {1}, …).
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Format.DateTime" xml:space="preserve">
+    <value>dd.MM.yyyy, HH:mm 'UTC'</value>
+  </data>
+  <data name="List.Or" xml:space="preserve">
+    <value>{0} oder {1}</value>
+  </data>
+  <data name="Page.Refused" xml:space="preserve">
+    <value>Abgelehnt</value>
+  </data>
+  <data name="Page.BadRequest" xml:space="preserve">
+    <value>Ungültige Anfrage</value>
+  </data>
+  <data name="Page.BadParameters" xml:space="preserve">
+    <value>Ein Parameter enthält ein NUL-Zeichen, oder das Formular kann nicht gelesen werden.</value>
+  </data>
+  <data name="Page.MisdirectedTitle" xml:space="preserve">
+    <value>Falsche Adresse</value>
+  </data>
+  <data name="Page.Misdirected" xml:space="preserve">
+    <value>Ohne Aronia:Identity:Issuer antworten die Anmelde- und OAuth-Endpunkte nur auf einer Loopback-Adresse (localhost, 127.0.0.1, [::1]). Setzen Sie den Issuer auf die öffentliche URL des Hosts.</value>
+  </data>
+  <data name="Field.Email" xml:space="preserve">
+    <value>E-Mail</value>
+  </data>
+  <data name="Field.Password" xml:space="preserve">
+    <value>Passwort</value>
+  </data>
+  <data name="Form.FromPage" xml:space="preserve">
+    <value>Das Formular muss von dieser Seite gesendet werden.</value>
+  </data>
+  <data name="Form.StaleReopen" xml:space="preserve">
+    <value>Das Formular ist veraltet oder wurde nicht von dieser Seite gesendet. Öffnen Sie die Seite erneut.</value>
+  </data>
+  <data name="Local.Note" xml:space="preserve">
+    <value>Entwicklung, auf diesem Computer</value>
+  </data>
+  <data name="Passkey.Unsupported" xml:space="preserve">
+    <value>Dieser Browser kann hier keine Passkeys verwenden: Nutzen Sie einen aktuellen Browser.</value>
+  </data>
+  <data name="Passkey.Waiting" xml:space="preserve">
+    <value>Wartet auf Ihren Passkey…</value>
+  </data>
+  <data name="Passkey.ServerRefused" xml:space="preserve">
+    <value>Der Server hat abgelehnt.</value>
+  </data>
+  <data name="Passkey.Refused" xml:space="preserve">
+    <value>Der Passkey wurde abgelehnt.</value>
+  </data>
+  <data name="Passkey.Cancelled" xml:space="preserve">
+    <value>Abgebrochen oder kein Passkey ausgewählt.</value>
+  </data>
+  <data name="Passkey.NotUsed" xml:space="preserve">
+    <value>Passkeys werden hier nicht verwendet.</value>
+  </data>
+  <data name="SignIn.SessionTitle" xml:space="preserve">
+    <value>Bei {0} anmelden</value>
+  </data>
+  <data name="SignIn.SessionLede" xml:space="preserve">
+    <value>Melden Sie sich an, um Änderungen hier zu prüfen und freizugeben.</value>
+  </data>
+  <data name="SignIn.ConnectTitle" xml:space="preserve">
+    <value>Anmelden, um {0} zu verbinden</value>
+  </data>
+  <data name="SignIn.ConnectLede" xml:space="preserve">
+    <value>{0} von {1} möchte sich mit diesem Aronia verbinden. Melden Sie sich zuerst an; danach wählen Sie, was die App tun darf.</value>
+  </data>
+  <data name="SignIn.Local" xml:space="preserve">
+    <value>Als lokaler Entwickler fortfahren</value>
+  </data>
+  <data name="SignIn.Passkey" xml:space="preserve">
+    <value>Mit einem Passkey anmelden</value>
+  </data>
+  <data name="SignIn.OrPassword" xml:space="preserve">
+    <value>Oder mit Ihrem Passwort:</value>
+  </data>
+  <data name="SignIn.Submit" xml:space="preserve">
+    <value>Anmelden</value>
+  </data>
+  <data name="SignIn.OrProvider" xml:space="preserve">
+    <value>Oder über Ihre Organisation:</value>
+  </data>
+  <data name="SignIn.Provider" xml:space="preserve">
+    <value>Mit {0} anmelden</value>
+  </data>
+  <data name="SignIn.Lost" xml:space="preserve">
+    <value>Passkey verloren? {0}.</value>
+  </data>
+  <data name="SignIn.LostLink" xml:space="preserve">
+    <value>Neuen per E-Mail einrichten</value>
+  </data>
+  <data name="SignIn.NothingTitle" xml:space="preserve">
+    <value>Keine Anmeldung offen</value>
+  </data>
+  <data name="SignIn.NoRequest" xml:space="preserve">
+    <value>Diese Seite benötigt eine Anmeldeanfrage. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="SignIn.CantGoOnTitle" xml:space="preserve">
+    <value>Diese Anmeldung kann nicht fortgesetzt werden</value>
+  </data>
+  <data name="SignIn.UnknownProviderTitle" xml:space="preserve">
+    <value>Unbekannter Identitätsanbieter</value>
+  </data>
+  <data name="SignIn.UnknownProvider" xml:space="preserve">
+    <value>Dieses Aronia hat keinen solchen Identitätsanbieter. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="SignIn.FormFromPage" xml:space="preserve">
+    <value>Das Anmeldeformular muss von dieser Seite gesendet werden.</value>
+  </data>
+  <data name="SignIn.FormStale" xml:space="preserve">
+    <value>Das Anmeldeformular ist veraltet oder wurde nicht von dieser Seite gesendet.</value>
+  </data>
+  <data name="SignIn.LocalOnly" xml:space="preserve">
+    <value>Die lokale Entwickleridentität meldet sich nur in der Entwicklung, über Loopback, auf einem Host ohne Identitätsanbieter an.</value>
+  </data>
+  <data name="SignIn.FromPage" xml:space="preserve">
+    <value>Dies muss von der Anmeldeseite gesendet werden.</value>
+  </data>
+  <data name="SignIn.SendJson" xml:space="preserve">
+    <value>Senden Sie die Anfrage und ihren CSRF-Wert als JSON.</value>
+  </data>
+  <data name="SignIn.PageStale" xml:space="preserve">
+    <value>Die Anmeldeseite ist veraltet. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="SignIn.NotConfiguredTitle" xml:space="preserve">
+    <value>Anmeldung ist nicht konfiguriert</value>
+  </data>
+  <data name="SignIn.NotConfigured" xml:space="preserve">
+    <value>Dieses Aronia hat keinen Identitätsanbieter (Aronia:Identity:Oidc oder Aronia:Identity:Providers) und keine integrierten Benutzer, daher kann sich niemand anmelden, um Apps zu verbinden.</value>
+  </data>
+  <data name="SignIn.FailedTitle" xml:space="preserve">
+    <value>Anmeldung fehlgeschlagen</value>
+  </data>
+  <data name="SignIn.NoProvider" xml:space="preserve">
+    <value>Hier antwortet kein Identitätsanbieter. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="SignIn.ProviderAnswer" xml:space="preserve">
+    <value>Die Antwort des Identitätsanbieters konnte nicht verarbeitet werden. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="SignIn.ProviderNoSubject" xml:space="preserve">
+    <value>Der Identitätsanbieter hat nicht angegeben, wer sich angemeldet hat. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="SignIn.UsualWayTitle" xml:space="preserve">
+    <value>Wie gewohnt anmelden</value>
+  </data>
+  <data name="SignIn.RefusedTitle" xml:space="preserve">
+    <value>Anmeldung abgelehnt</value>
+  </data>
+  <data name="SignIn.RemoteFailure" xml:space="preserve">
+    <value>Die Anmeldung beim Identitätsanbieter wurde nicht abgeschlossen. Starten Sie erneut aus der App; wenn es weiterhin auftritt, bitten Sie die Administration, im Host-Protokoll nachzusehen.</value>
+  </data>
+  <data name="App.CantSignInTitle" xml:space="preserve">
+    <value>Diese App kann sich nicht anmelden</value>
+  </data>
+  <data name="Consent.Title" xml:space="preserve">
+    <value>{0} verbinden?</value>
+  </data>
+  <data name="Consent.PageTitle" xml:space="preserve">
+    <value>{0} verbinden</value>
+  </data>
+  <data name="Consent.FromTerminal" xml:space="preserve">
+    <value>{0} von {1} möchte in diesem Aronia über Ihr Terminal als {2} handeln.</value>
+  </data>
+  <data name="Consent.FromAgent" xml:space="preserve">
+    <value>{0} von {1} möchte in diesem Aronia als Agent im Namen von {2} handeln.</value>
+  </data>
+  <data name="Consent.RegisteredTerminal" xml:space="preserve">
+    <value>{0} (eine App, die sich selbst bei diesem Aronia registriert hat; ihr Name ist nicht verifiziert und sie leitet zurück zu {1}) möchte in diesem Aronia über Ihr Terminal als {2} handeln.</value>
+  </data>
+  <data name="Consent.RegisteredAgent" xml:space="preserve">
+    <value>{0} (eine App, die sich selbst bei diesem Aronia registriert hat; ihr Name ist nicht verifiziert und sie leitet zurück zu {1}) möchte in diesem Aronia als Agent im Namen von {2} handeln.</value>
+  </data>
+  <data name="Consent.DeviceCode" xml:space="preserve">
+    <value>Prüfen Sie, ob Ihr Terminal diesen Code anzeigt: {0}. Falls nicht, oder falls Sie {1} nicht gerade selbst ausgeführt haben, lehnen Sie ab.</value>
+  </data>
+  <data name="Consent.After" xml:space="preserve">
+    <value>Nach der Zustimmung werden Sie zu {0} weitergeleitet.</value>
+  </data>
+  <data name="Consent.Loopback" xml:space="preserve">
+    <value>Dies ist eine App auf diesem Computer. Stimmen Sie nur zu, wenn Sie die Verbindung gerade selbst gestartet haben: Jede App kann auf einer lokalen Adresse behaupten, {0} zu sein.</value>
+  </data>
+  <data name="Consent.ProviderRemoved" xml:space="preserve">
+    <value>Ihre Rollen von {0} gelten derzeit nicht, und {0} vergibt sie hier nicht mehr, daher stellt eine Anmeldung sie nicht wieder her. Sie können zustimmen, aber die App kann sie nicht nutzen. Bitten Sie die Administration um eine lokal vergebene Rolle.</value>
+  </data>
+  <data name="Consent.SignInAgain" xml:space="preserve">
+    <value>Ihre Rollen von {0} gelten derzeit nicht für Verbindungen: Ihre letzte Anmeldung darüber liegt zu lange zurück. Sie können zustimmen, aber die App kann sie erst nutzen, wenn Sie sich hier abmelden und erneut über {0} anmelden.</value>
+  </data>
+  <data name="Consent.NoRole" xml:space="preserve">
+    <value>Ihr Konto ({0}) hat hier keine Rolle, daher gibt es nichts zu gewähren. Bitten Sie die Administration, Ihnen eine zuzuweisen.</value>
+  </data>
+  <data name="Consent.MayDo" xml:space="preserve">
+    <value>Sie darf:</value>
+  </data>
+  <data name="Consent.Changeset" xml:space="preserve">
+    <value>Ihre Änderungen gehen in eine eigene Anfrage, die Sie prüfen und veröffentlichen. Sie können die Verbindung jederzeit widerrufen.</value>
+  </data>
+  <data name="Consent.Approve" xml:space="preserve">
+    <value>Zustimmen</value>
+  </data>
+  <data name="Consent.Deny" xml:space="preserve">
+    <value>Ablehnen</value>
+  </data>
+  <data name="Consent.NothingTitle" xml:space="preserve">
+    <value>Nichts zu genehmigen</value>
+  </data>
+  <data name="Consent.CantApproveTitle" xml:space="preserve">
+    <value>Diese Anfrage kann nicht genehmigt werden</value>
+  </data>
+  <data name="Consent.FormFromPage" xml:space="preserve">
+    <value>Das Einwilligungsformular muss von dieser Seite gesendet werden.</value>
+  </data>
+  <data name="Consent.NoRequest" xml:space="preserve">
+    <value>Das Formular nennt keine Anfrage.</value>
+  </data>
+  <data name="Consent.FormStale" xml:space="preserve">
+    <value>Das Einwilligungsformular ist veraltet oder wurde nicht von dieser Seite gesendet.</value>
+  </data>
+  <data name="Scope.content:read" xml:space="preserve">
+    <value>Inhalte, Entwürfe und Anfragen lesen</value>
+  </data>
+  <data name="Scope.content:write" xml:space="preserve">
+    <value>Inhalte bearbeiten (in einer eigenen Anfrage, sofern keine andere genannt wird)</value>
+  </data>
+  <data name="Scope.content:publish" xml:space="preserve">
+    <value>Anfragen veröffentlichen (jede Veröffentlichung wird bestätigt)</value>
+  </data>
+  <data name="Scope.content:delete" xml:space="preserve">
+    <value>Einträge löschen und wiederherstellen (jedes Löschen wird bestätigt)</value>
+  </data>
+  <data name="Scope.schema:apply" xml:space="preserve">
+    <value>Schemapläne anwenden und Inhaltsmigrationen ausführen</value>
+  </data>
+  <data name="Scope.admin" xml:space="preserve">
+    <value>Dieses Aronia im Rahmen Ihrer Rollen verwalten (Benutzer, Rollen, Tokens, Webhooks)</value>
+  </data>
+  <data name="Device.Title" xml:space="preserve">
+    <value>Aronia CLI anmelden</value>
+  </data>
+  <data name="Device.Lede" xml:space="preserve">
+    <value>Geben Sie den Code ein, den Ihr Terminal anzeigt ({0}). Anschließend melden Sie sich an und bestätigen den Code noch einmal.</value>
+  </data>
+  <data name="Device.Code" xml:space="preserve">
+    <value>Code</value>
+  </data>
+  <data name="Device.Continue" xml:space="preserve">
+    <value>Weiter</value>
+  </data>
+  <data name="Device.SignedInTitle" xml:space="preserve">
+    <value>Angemeldet</value>
+  </data>
+  <data name="Device.SignedIn" xml:space="preserve">
+    <value>Die Aronia CLI, die {0} angezeigt hat, ist als {1} angemeldet. Sie können diese Seite schließen und zum Terminal zurückkehren.</value>
+  </data>
+  <data name="Device.DeclinedTitle" xml:space="preserve">
+    <value>Nicht angemeldet</value>
+  </data>
+  <data name="Device.Declined" xml:space="preserve">
+    <value>Sie haben abgelehnt; das Terminal wurde informiert. Sie können diese Seite schließen.</value>
+  </data>
+  <data name="Link.BrokenTitle" xml:space="preserve">
+    <value>Dieser Link funktioniert nicht</value>
+  </data>
+  <data name="Link.AskInvitation" xml:space="preserve">
+    <value>Bitten Sie um eine neue Einladung.</value>
+  </data>
+  <data name="Link.AskLink" xml:space="preserve">
+    <value>Bitten Sie um einen neuen Link.</value>
+  </data>
+  <data name="Link.WrongPage" xml:space="preserve">
+    <value>Dieser Link gehört zu einer anderen Seite. Öffnen Sie ihn erneut aus der E-Mail.</value>
+  </data>
+  <data name="Link.RevokeOthers" xml:space="preserve">
+    <value>Auch meine anderen Passkeys und mein Passwort entfernen und überall sonst abmelden (meine Tokens und verbundenen Apps werden widerrufen)</value>
+  </data>
+  <data name="Link.RecoveryTitle" xml:space="preserve">
+    <value>Neuen Passkey für {0} einrichten</value>
+  </data>
+  <data name="Link.WelcomeTitle" xml:space="preserve">
+    <value>Willkommen bei {0}</value>
+  </data>
+  <data name="Link.YouAre" xml:space="preserve">
+    <value>Sie sind {0}.</value>
+  </data>
+  <data name="Link.Register" xml:space="preserve">
+    <value>Registrieren Sie einen Passkey: Dieses Gerät oder Ihr Passwortmanager speichert ihn, und Sie melden sich künftig damit an.</value>
+  </data>
+  <data name="Link.RegisterButton" xml:space="preserve">
+    <value>Passkey registrieren</value>
+  </data>
+  <data name="Link.OrPassword" xml:space="preserve">
+    <value>Oder ein Passwort festlegen (mindestens {0} Zeichen):</value>
+  </data>
+  <data name="Link.SetPassword" xml:space="preserve">
+    <value>Passwort festlegen</value>
+  </data>
+  <data name="Link.WorksOnce" xml:space="preserve">
+    <value>Dieser Link funktioniert einmalig bis {0}.</value>
+  </data>
+  <data name="Flow.FromPage" xml:space="preserve">
+    <value>Dies muss von der Seite gesendet werden, die der Link geöffnet hat.</value>
+  </data>
+  <data name="Flow.NoLink" xml:space="preserve">
+    <value>Diese Seite nennt keinen Link. Öffnen Sie ihn erneut aus der E-Mail.</value>
+  </data>
+  <data name="Flow.Stale" xml:space="preserve">
+    <value>Diese Seite ist veraltet. Öffnen Sie den Link erneut aus der E-Mail.</value>
+  </data>
+  <data name="Flow.CantGoOnTitle" xml:space="preserve">
+    <value>Dies kann nicht fortgesetzt werden</value>
+  </data>
+  <data name="Flow.SendForm" xml:space="preserve">
+    <value>Senden Sie das Formular von der Seite, die der Link geöffnet hat.</value>
+  </data>
+  <data name="Recover.Title" xml:space="preserve">
+    <value>Neuen Passkey einrichten</value>
+  </data>
+  <data name="Recover.UnavailableTitle" xml:space="preserve">
+    <value>Wiederherstellung ist nicht verfügbar</value>
+  </data>
+  <data name="Recover.Lede" xml:space="preserve">
+    <value>Passkey verloren oder richten Sie den ersten dieser Installation ein? Geben Sie Ihre E-Mail-Adresse ein: Wenn sie zu einem Benutzerkonto hier gehört, wird ein Link zur Registrierung eines neuen Passkeys dorthin gesendet.</value>
+  </data>
+  <data name="Recover.Send" xml:space="preserve">
+    <value>Link senden</value>
+  </data>
+  <data name="Recover.Sent" xml:space="preserve">
+    <value>Wenn {0} zu einem Benutzerkonto hier gehört, ist ein Link unterwegs. Er funktioniert einmalig für kurze Zeit.</value>
+  </data>
+  <data name="Recover.FormStale" xml:space="preserve">
+    <value>Das Formular ist veraltet oder wurde nicht von dieser Seite gesendet. Öffnen Sie es erneut.</value>
+  </data>
+  <data name="Done.Title" xml:space="preserve">
+    <value>Einrichtung abgeschlossen</value>
+  </data>
+  <data name="Done.SignedInAs" xml:space="preserve">
+    <value>Sie sind angemeldet als {0}.</value>
+  </data>
+  <data name="Done.OpenAdmin" xml:space="preserve">
+    <value>Editor öffnen</value>
+  </data>
+  <data name="Done.Developers" xml:space="preserve">
+    <value>Für Entwickler: KI-Assistenten oder Befehlszeile verbinden</value>
+  </data>
+  <data name="Done.Connect" xml:space="preserve">
+    <value>Verbinden Sie Ihre Bearbeitungswerkzeuge:</value>
+  </data>
+  <data name="Done.Assistant" xml:space="preserve">
+    <value>Einen Assistenten (z. B. Claude): Fügen Sie den MCP-Server {0} hinzu und melden Sie sich mit Ihrem Passkey an.</value>
+  </data>
+  <data name="Done.Cli" xml:space="preserve">
+    <value>Die {0}-Befehlszeile: {1}.</value>
+  </data>
+  <data name="Done.Close" xml:space="preserve">
+    <value>Sie können diesen Tab schließen.</value>
+  </data>
+  <data name="Session.NotSignedInTitle" xml:space="preserve">
+    <value>Nicht angemeldet</value>
+  </data>
+  <data name="Session.NotSignedIn" xml:space="preserve">
+    <value>Dieser Browser ist hier nicht angemeldet.</value>
+  </data>
+  <data name="StepUp.Title" xml:space="preserve">
+    <value>Identität bestätigen</value>
+  </data>
+  <data name="StepUp.Lede" xml:space="preserve">
+    <value>Sie sind als {0} angemeldet. Um fortzufahren, bestätigen Sie erneut Ihre Identität.</value>
+  </data>
+  <data name="StepUp.Local" xml:space="preserve">
+    <value>Als lokaler Entwickler bestätigen</value>
+  </data>
+  <data name="StepUp.Passkey" xml:space="preserve">
+    <value>Mit Ihrem Passkey bestätigen</value>
+  </data>
+  <data name="StepUp.Provider" xml:space="preserve">
+    <value>Mit {0} bestätigen</value>
+  </data>
+  <data name="StepUp.NoWay" xml:space="preserve">
+    <value>Ihr Konto hat hier keine Möglichkeit zur Identitätsbestätigung (einen Passkey oder einen Identitätsanbieter mit zweitem Faktor). Registrieren Sie zuerst einen Passkey.</value>
+  </data>
+  <data name="StepUp.Stale" xml:space="preserve">
+    <value>Diese Seite ist veraltet oder wurde nicht von diesem Host gesendet. Öffnen Sie sie erneut.</value>
+  </data>
+  <data name="StepUp.SessionEnded" xml:space="preserve">
+    <value>Die Sitzung wurde beendet. Melden Sie sich erneut an.</value>
+  </data>
+  <data name="StepUp.SendForm" xml:space="preserve">
+    <value>Senden Sie das Formular von der Bestätigungsseite.</value>
+  </data>
+  <data name="StepUp.LocalOnly" xml:space="preserve">
+    <value>Nur der lokale Entwickler, in der Entwicklung auf diesem Computer, bestätigt auf diese Weise.</value>
+  </data>
+  <data name="StepUp.CantTitle" xml:space="preserve">
+    <value>Bestätigung hier nicht möglich</value>
+  </data>
+  <data name="StepUp.Cant" xml:space="preserve">
+    <value>Melden Sie sich zuerst an und bestätigen Sie dann über einen Identitätsanbieter dieses Hosts.</value>
+  </data>
+  <data name="StepUp.NotSameTitle" xml:space="preserve">
+    <value>Nicht dieselbe Person</value>
+  </data>
+  <data name="StepUp.NotSame" xml:space="preserve">
+    <value>Der Identitätsanbieter hat jemand anderen angemeldet als die hier angemeldete Person.</value>
+  </data>
+  <data name="StepUp.NotConfirmedTitle" xml:space="preserve">
+    <value>Nicht bestätigt</value>
+  </data>
+  <data name="StepUp.NoAuthTime" xml:space="preserve">
+    <value>Der Identitätsanbieter hat nicht angegeben, wann Sie sich angemeldet haben (sein ID-Token enthält kein auth_time), sodass er keine frische Anmeldung bestätigen kann, die für eine Freigabe erforderlich ist. Bestätigen Sie stattdessen mit Ihrem Passkey; falls Sie keinen haben, kann die Administration Ihnen einen Wiederherstellungslink zum Erstellen senden.</value>
+  </data>
+  <data name="StepUp.NoSecondFactor" xml:space="preserve">
+    <value>Der Identitätsanbieter hat keine frische Anmeldung mit einem zweiten Faktor bestätigt, die für eine Freigabe erforderlich ist. Versuchen Sie es erneut oder bestätigen Sie mit Ihrem Passkey. Falls der Anbieter dies nie übermittelt (einige senden den Claim nicht), legt die Administration dessen Step-Up-Regel fest (StepUpAmr, StepUpAcr oder StepUpAnySignIn) oder richtet Ihnen einen Passkey ein.</value>
+  </data>
+  <data name="StepUp.SignedOutTitle" xml:space="preserve">
+    <value>Abgemeldet</value>
+  </data>
+  <data name="StepUp.EndedMeanwhile" xml:space="preserve">
+    <value>Die Sitzung wurde inzwischen beendet. Melden Sie sich erneut an.</value>
+  </data>
+  <data name="Account.RecoveryUnavailable" xml:space="preserve">
+    <value>Wiederherstellung per E-Mail ist hier nicht verfügbar. Wenden Sie sich an die Administration.</value>
+  </data>
+  <data name="Account.NotAnEmail" xml:space="preserve">
+    <value>Das ist keine E-Mail-Adresse.</value>
+  </data>
+  <data name="Account.RecoveryThrottled" xml:space="preserve">
+    <value>Zu viele Wiederherstellungsanfragen von hier. Versuchen Sie es in einer Stunde erneut.</value>
+  </data>
+  <data name="Account.ProviderOnly" xml:space="preserve">
+    <value>Diese Installation meldet Benutzer ausschließlich über ihren Identitätsanbieter an.</value>
+  </data>
+  <data name="Account.LinkInvalid" xml:space="preserve">
+    <value>Dieser Link ist ungültig.</value>
+  </data>
+  <data name="Account.LinkUsed" xml:space="preserve">
+    <value>Dieser Link wurde bereits verwendet.</value>
+  </data>
+  <data name="Account.LinkExpired" xml:space="preserve">
+    <value>Dieser Link ist abgelaufen.</value>
+  </data>
+  <data name="Account.LinkUsedOrExpired" xml:space="preserve">
+    <value>Dieser Link wurde bereits verwendet oder ist abgelaufen.</value>
+  </data>
+  <data name="Account.InvitationDone" xml:space="preserve">
+    <value>Sie haben sich seit dem Versand dieser Einladung bereits angemeldet, daher funktioniert sie nicht mehr. Melden Sie sich wie gewohnt an.</value>
+  </data>
+  <data name="Account.Disabled" xml:space="preserve">
+    <value>Dieses Benutzerkonto kann sich hier nicht anmelden. Wenden Sie sich an die Administration.</value>
+  </data>
+  <data name="Account.LocalDeveloperInvitation" xml:space="preserve">
+    <value>Diese Einladung wurde vom lokalen Entwickler einer Entwicklungsumgebung gesendet und funktioniert hier nicht. Bitten Sie die Administration um eine neue Einladung.</value>
+  </data>
+  <data name="Account.LocalDeveloperRecovery" xml:space="preserve">
+    <value>Dieser Wiederherstellungslink wurde vom lokalen Entwickler einer Entwicklungsumgebung erstellt und funktioniert hier nicht. Bitten Sie die Administration um einen neuen.</value>
+  </data>
+  <data name="Link.RevokeOthersMade" xml:space="preserve">
+    <value>{0} hat diesen Link für Sie erstellt, daher werden Ihre anderen Passkeys und Ihr Passwort entfernt und Sie werden überall sonst abgemeldet (Ihre Tokens und verbundenen Apps werden widerrufen).</value>
+  </data>
+  <data name="Account.RecoveryDone" xml:space="preserve">
+    <value>Sie haben sich seit dem Versand dieses Wiederherstellungslinks bereits angemeldet, daher funktioniert er nicht mehr. Melden Sie sich wie gewohnt an oder bitten Sie um einen neuen Link.</value>
+  </data>
+  <data name="Account.FlowGone" xml:space="preserve">
+    <value>Diese Seite ist in diesem Browser nicht mehr gültig. Öffnen Sie den Link erneut aus der E-Mail.</value>
+  </data>
+  <data name="Account.RecoverAtProvider" xml:space="preserve">
+    <value>Dieses Benutzerkonto meldet sich über einen Identitätsanbieter an: Stellen Sie den Zugang dort wieder her oder wenden Sie sich an die Administration.</value>
+  </data>
+  <data name="Account.NoPasswords" xml:space="preserve">
+    <value>Passwörter werden hier nicht verwendet.</value>
+  </data>
+  <data name="Account.NoPasswordsRegister" xml:space="preserve">
+    <value>Passwörter werden hier nicht verwendet: Registrieren Sie einen Passkey.</value>
+  </data>
+  <data name="Account.PasswordTooShort" xml:space="preserve">
+    <value>Verwenden Sie mindestens {0} Zeichen.</value>
+  </data>
+  <data name="Account.PasswordTooLong" xml:space="preserve">
+    <value>Verwenden Sie höchstens 256 Zeichen.</value>
+  </data>
+  <data name="Account.PasskeyUnknown" xml:space="preserve">
+    <value>Dieser Passkey ist hier nicht registriert.</value>
+  </data>
+  <data name="Account.PasskeyNotYours" xml:space="preserve">
+    <value>Dieser Passkey gehört Ihnen nicht: Bestätigen Sie mit dem Passkey der hier angemeldeten Person.</value>
+  </data>
+  <data name="Account.PasswordThrottled" xml:space="preserve">
+    <value>Zu viele Versuche von hier. Versuchen Sie es in 15 Minuten erneut.</value>
+  </data>
+  <data name="Account.BadPassword" xml:space="preserve">
+    <value>E-Mail-Adresse oder Passwort stimmt nicht. Nach mehreren fehlgeschlagenen Versuchen funktioniert ein Passwort vorübergehend nicht mehr: Versuchen Sie es später erneut oder fordern Sie einen Wiederherstellungslink per E-Mail an.</value>
+  </data>
+  <data name="Account.NotInvited" xml:space="preserve">
+    <value>Für {0} gibt es hier kein Benutzerkonto. Bitten Sie die Administration um eine Einladung.</value>
+  </data>
+  <data name="Account.NoUsableKey" xml:space="preserve">
+    <value>Der Identitätsanbieter hat keine verifizierte E-Mail-Adresse geliefert und sein Subject sieht wie eine E-Mail-Adresse aus, sodass es hier kein Benutzerkonto identifizieren kann. Wenden Sie sich an die Administration.</value>
+  </data>
+  <data name="Account.ReservedKey" xml:space="preserve">
+    <value>Der Identitätsanbieter hat keine verifizierte E-Mail-Adresse geliefert und sein Subject ist ein Name, den Aronia selbst verwendet, sodass es hier kein Benutzerkonto identifizieren kann. Wenden Sie sich an die Administration.</value>
+  </data>
+  <data name="Account.Indistinct" xml:space="preserve">
+    <value>Diese Anmeldung lässt sich nicht vom Benutzerkonto {0} unterscheiden, das sich auf andere Weise anmeldet. Wenden Sie sich an die Administration.</value>
+  </data>
+  <data name="Account.SignInElsewhere" xml:space="preserve">
+    <value>Für diese Adresse existiert hier bereits ein Konto, das sich auf andere Weise anmeldet. Melden Sie sich wie gewohnt an oder bitten Sie die Administration, diese Anmeldung zu verknüpfen.</value>
+  </data>
+  <data name="Account.JustLinked" xml:space="preserve">
+    <value>Diese Anmeldung wurde gerade mit einem anderen Benutzerkonto verknüpft. Versuchen Sie es erneut.</value>
+  </data>
+  <data name="Account.CeremonyGone" xml:space="preserve">
+    <value>Starten Sie den Passkey-Vorgang erneut: Der Server hat keinen offenen Vorgang für diese Antwort.</value>
+  </data>
+  <data name="Account.SignInCeremonyGone" xml:space="preserve">
+    <value>Starten Sie die Passkey-Anmeldung erneut: Der Server hat keinen offenen Vorgang für diese Antwort.</value>
+  </data>
+  <data name="Account.PasskeyRejected" xml:space="preserve">
+    <value>Der Passkey wurde nicht akzeptiert ({0}).</value>
+  </data>
+  <data name="Account.PasskeyOtherUser" xml:space="preserve">
+    <value>er wurde für ein anderes Benutzerkonto erstellt</value>
+  </data>
+  <data name="OAuth.CodeThrottled" xml:space="preserve">
+    <value>Von hier wurden zu viele Codes ausprobiert. Warten Sie 15 Minuten und versuchen Sie es erneut.</value>
+  </data>
+  <data name="OAuth.CodeInvalid" xml:space="preserve">
+    <value>Dieser Code ist ungültig oder abgelaufen. Prüfen Sie den Code in Ihrem Terminal oder führen Sie aronia login --device erneut aus.</value>
+  </data>
+  <data name="OAuth.NoRole" xml:space="preserve">
+    <value>Ihr Benutzerkonto ({0}) hat keine Rolle in diesem Aronia. Bitten Sie die Administration, Ihnen eine zuzuweisen.</value>
+  </data>
+  <data name="OAuth.Answered" xml:space="preserve">
+    <value>Diese Anfrage wurde bereits beantwortet.</value>
+  </data>
+  <data name="OAuth.CodeAnswered" xml:space="preserve">
+    <value>Dieser Code wurde bereits beantwortet oder ist abgelaufen. Führen Sie aronia login --device erneut aus.</value>
+  </data>
+  <data name="OAuth.RequestGone" xml:space="preserve">
+    <value>Diese Anmeldeanfrage ist in diesem Browser nicht mehr gültig. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="OAuth.OtherAddress" xml:space="preserve">
+    <value>Diese Anmeldeanfrage wurde unter einer anderen Adresse gestartet. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="OAuth.TookTooLong" xml:space="preserve">
+    <value>Die Anmeldung hat zu lange gedauert oder die Anfrage existiert nicht mehr. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="OAuth.SignInFirst" xml:space="preserve">
+    <value>Melden Sie sich zuerst an. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="OAuth.ConnectionRevoked" xml:space="preserve">
+    <value>Die Verbindung wurde gerade widerrufen oder beendet. Starten Sie erneut aus der App.</value>
+  </data>
+  <data name="OAuth.UserGone" xml:space="preserve">
+    <value>Ihr Benutzerkonto existiert hier nicht mehr. Wenden Sie sich an die Administration.</value>
+  </data>
+  <data name="Email.Greeting" xml:space="preserve">
+    <value>Hallo{0},</value>
+  </data>
+  <data name="Email.Invitation.Subject" xml:space="preserve">
+    <value>Sie wurden zu {0} eingeladen</value>
+  </data>
+  <data name="Email.Invitation.Body" xml:space="preserve">
+    <value>{0} hat Sie eingeladen, Inhalte auf {1} zu bearbeiten.
+
+Richten Sie hier Ihre Anmeldung ein (einen Passkey auf diesem Gerät oder in Ihrem Passwortmanager):
+
+{2}
+
+Der Link funktioniert einmalig bis {3}. Wenn Sie diese Einladung nicht erwartet haben, ignorieren Sie diese E-Mail.</value>
+  </data>
+  <data name="Email.InvitationProvider.Body" xml:space="preserve">
+    <value>{0} hat Ihnen Zugriff zum Bearbeiten von Inhalten auf {1} ({2}) gegeben.
+
+Melden Sie sich mit {3} als {4} an, wenn Sie eine App (einen Assistenten oder die Aronia CLI) damit verbinden.</value>
+  </data>
+  <data name="Email.InvitationProvider.Default" xml:space="preserve">
+    <value>der Anmeldung Ihrer Organisation</value>
+  </data>
+  <data name="Email.Recovery.Subject" xml:space="preserve">
+    <value>Neuen Passkey für {0} einrichten</value>
+  </data>
+  <data name="Email.Recovery.Body" xml:space="preserve">
+    <value>Jemand (hoffentlich Sie) hat die Wiederherstellung der Anmeldung bei {0} als {1} angefordert.
+
+Registrieren Sie hier einen neuen Passkey:
+
+{2}
+
+Der Link funktioniert einmalig bis {3}. Wenn Sie ihn nicht angefordert haben, ignorieren Sie diese E-Mail: Es ändert sich nichts.</value>
+  </data>
+  <data name="Email.RecoveryByAdmin.Body" xml:space="preserve">
+    <value>{0} hat einen Wiederherstellungslink für Sie erstellt, damit Sie sich wieder bei {1} als {2} anmelden können.
+
+Registrieren Sie hier einen neuen Passkey:
+
+{3}
+
+Der Link funktioniert einmalig bis {4}. Die Verwendung ersetzt Ihre anderen Passkeys und Ihr Passwort und meldet Sie überall sonst ab. Wenn Sie ihn nicht erwartet haben, ignorieren Sie diese E-Mail und informieren Sie {0}: Bis der Link verwendet wird, ändert sich nichts.</value>
+  </data>
+  <data name="Email.SignInChanged.Subject" xml:space="preserve">
+    <value>Ihre Anmeldung bei {0} wurde geändert</value>
+  </data>
+  <data name="Email.SignInChanged.Passkey" xml:space="preserve">
+    <value>Am {2} wurde mit einem Wiederherstellungslink ein neuer Passkey für {0} bei {1} eingerichtet.</value>
+  </data>
+  <data name="Email.SignInChanged.Password" xml:space="preserve">
+    <value>Am {2} wurde mit einem Wiederherstellungslink ein neues Passwort für {0} bei {1} eingerichtet.</value>
+  </data>
+  <data name="Email.SignInChanged.Revoked" xml:space="preserve">
+    <value>Ihre anderen Passkeys wurden entfernt und Ihre anderen Anmeldungen, Tokens und verbundenen Apps wurden widerrufen.</value>
+  </data>
+  <data name="Email.SignInChanged.Kept" xml:space="preserve">
+    <value>Ihre anderen Passkeys, Anmeldungen, Tokens und verbundenen Apps funktionieren weiterhin.</value>
+  </data>
+  <data name="Email.SignInChanged.NotYou" xml:space="preserve">
+    <value>Wenn Sie das nicht waren, informieren Sie sofort die Administration: Sie kann das Benutzerkonto deaktivieren.</value>
+  </data>
+</root>

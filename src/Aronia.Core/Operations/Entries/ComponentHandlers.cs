@@ -88,7 +88,9 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
         };
         foreach (var locale in locales.Where(l => l != writerLocale))
         {
-            if (FieldOps.FindComponentIn(loaded.Type, loaded.WriterFields(locale), op.Key) is not { } other || !other.Matched)
+            // Read through the locale's reading chain: a shared reference holds its language's text in the shared entry.
+            var read = await InlineComponentHandler.ReadAsync(ctx, loaded, target, locale, ct).ConfigureAwait(false);
+            if (FieldOps.FindComponentIn(loaded.Type, read.Fields, op.Key) is not { } other || !other.Matched)
             {
                 continue;
             }
@@ -106,8 +108,17 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
         var step = await UpdateEntryHandler.EnterLocalesAsync(ctx, target, loaded, writerLocale, components.Keys, changes, ct).ConfigureAwait(false);
         foreach (var locale in step.Entering)
         {
-            if (FieldOps.FindComponentIn(loaded.Type, step.Loaded.WriterFields(locale), op.Key) is { Matched: true } entered &&
-                entered.Component["ref"] is not JsonValue && (string?)entered.Component["type"] == componentType.Key)
+            var found = FieldOps.FindComponentIn(loaded.Type, step.Loaded.WriterFields(locale), op.Key);
+            if (locale != writerLocale && components.TryGetValue(locale, out var before) && IsSharedComponent(before.Component) &&
+                found is { Matched: true } kept && (string?)kept.Component["type"] == componentType.Key)
+            {
+                // Reconciliation can replace a shared reference with an embedded component without pairing
+                // their texts; the shared entry's text for this language is what extraction keeps.
+                components[locale] = (kept.Path, before.Component);
+                continue;
+            }
+            if (found is { Matched: true } entered && !IsSharedComponent(entered.Component) &&
+                (string?)entered.Component["type"] == componentType.Key)
             {
                 components[locale] = (entered.Path, entered.Component);
             }
@@ -191,6 +202,12 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
         {
             foreach (var locale in components.Keys.Where(l => l != writerLocale).Order(StringComparer.Ordinal))
             {
+                // A language that read the old shared entry in another language has no text of its own there: the new entry
+                // gets no variant for it either, so it reads the same language as before.
+                if ((string?)components[locale].Component["sys"]?["locale"] is { } readIn && readIn != locale && components.ContainsKey(readIn))
+                {
+                    continue;
+                }
                 var fieldsAll = components[locale].Component["fields"] as JsonObject ?? new JsonObject();
                 var localized = new JsonObject();
                 foreach (var field in componentType.Variant.Fields)
@@ -224,6 +241,9 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
 
     private static JsonNode? ComponentField(JsonObject component, string key) =>
         component["fields"] is JsonObject fields && fields.TryGetPropertyValue(key, out var value) ? value : null;
+
+    private static bool IsSharedComponent(JsonObject component) =>
+        component["ref"] is JsonValue || component["sys"]?["ref"] is JsonValue;
 }
 
 /// <summary>components.inline: a shared component reference becomes an embedded copy of the shared entry's fields.</summary>
@@ -346,7 +366,7 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
 
     /// <summary>The entry as the write in <paramref name="locale"/> starts from: a variant only in the shared drafts reads
     /// from the shared drafts, which writing it in the changeset forks.</summary>
-    private static async ValueTask<EntryView> ReadAsync(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, string? locale, CancellationToken ct)
+    internal static async ValueTask<EntryView> ReadAsync(OperationContext ctx, LoadedEntry loaded, ResolvedTarget target, string? locale, CancellationToken ct)
     {
         var sharedOnly = target.Layer is not null && loaded.Variant(locale) is { Draft: null, Published: null, SharedDraft: not null };
         return await new GetEntryHandler().Handle(new GetEntry

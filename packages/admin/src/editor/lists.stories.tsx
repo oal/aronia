@@ -84,13 +84,13 @@ export const Component = story({
 });
 
 export const Objects = story({
-  label: "Programme",
+  label: "Program",
   field: { kind: "objects", object: "Session", default: [] },
   value: [
     { key: "s1", fields: { title: "Welcome and coffee", starts: "17:30" } },
     { key: "s2", fields: { title: "Spring planting", starts: "18:00" } },
   ],
-  problem: "Programme needs at least one session.",
+  problem: "Program needs at least one session.",
   objects,
 });
 

@@ -125,9 +125,9 @@
       "datatype": "string",
       "parameters": {
         "cases": [
-          { "condition": "(frontend == \"razor\")", "value": "each content type has a template in the `Cms` project's `Templates` folder. The colours, the type and the widths are at the top of `wwwroot/site.css`. The blog's name for search engines is `SiteName` in `Program.cs`." },
+          { "condition": "(frontend == \"razor\")", "value": "each content type has a template in the `Cms` project's `Templates` folder. The colors, the type and the widths are at the top of `wwwroot/site.css`. The blog's name for search engines is `SiteName` in `Program.cs`." },
           { "condition": "(frontend == \"none\")", "value": "every front end reads it over the Query API." },
-          { "condition": "", "value": "each content type has a template in `web/src/templates`. The colours, the type and the widths are at the top of `web/src/styles/site.css`." }
+          { "condition": "", "value": "each content type has a template in `web/src/templates`. The colors, the type and the widths are at the top of `web/src/styles/site.css`." }
         ]
       },
       "replaces": "BLOG_TEMPLATES"

@@ -128,6 +128,35 @@ public sealed class NestedFieldRuleTests
         Assert.Equal(["b", "c"], (await FieldsAsync(host, page))["links"]!.AsArray().Select(l => (string?)l!["key"]));
     }
 
+    /// <summary>No write gives a part two components with one key; content from before that rule, or written around it, may have them.</summary>
+    [Fact]
+    public async Task Duplicate_component_keys_already_stored_stop_only_a_write_to_a_field_that_holds_keys()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var article = await Entries.CreateAsync(host, Entries.Article("sections", "Sections", author, parent: root,
+            extra: new JsonObject { ["sections"] = new JsonArray(Hero("a", "A"), Hero("b", "B")) }));
+        await Database.ExecuteAsync(host, """UPDATE aronia.drafts SET data = jsonb_set(data, '{sections,1,key}', '"a"') WHERE entry_id = $1::uuid AND data ? 'sections'""", article);
+
+        (await host.Authoring.PatchJson($"entries/{article}", Set("en", ("summary", "Edited")))).Expect(HttpStatusCode.OK);
+        var fields = await FieldsAsync(host, article, "en");
+        Assert.Equal("Edited", (string?)fields["summary"]);
+        Assert.Equal(["a", "a"], fields["sections"]!.AsArray().Select(s => (string?)s!["key"]));
+
+        var insert = new JsonObject
+        {
+            ["locale"] = "en",
+            ["set"] = new JsonObject { ["summary"] = "Edited again" },
+            ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "sections", ["value"] = Hero("c", "C") }),
+        };
+        (await host.Authoring.PatchJson($"entries/{article}", insert)).Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
+        Assert.Equal("Edited", (string?)(await FieldsAsync(host, article, "en"))["summary"]);
+
+        // Giving each its own key puts it right.
+        (await host.Authoring.PatchJson($"entries/{article}", Set("en", ("sections", new JsonArray(Hero("a", "A"), Hero("b", "B")))))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{article}", insert)).Expect(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task A_retired_field_on_a_component_is_read_only()
     {

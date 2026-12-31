@@ -144,14 +144,14 @@ public sealed class AdminFoundationTests : IDisposable
         // The invitation's language becomes the person's.
         var invited = (await host.Authoring.PostJson("users", new JsonObject { ["email"] = Editor, ["language"] = "nb" })).Expect(HttpStatusCode.Created).Json;
         Assert.Equal("nb", (string?)invited["user"]!["preferences"]!["language"]);
-        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com", ["language"] = "sv" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Authoring.PostJson("users", new JsonObject { ["email"] = "ola@example.com", ["language"] = "es" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         Assert.Null((string?)(await host.Authoring.PostJson("users", new JsonObject { ["email"] = "kari@example.com" })).Expect(HttpStatusCode.Created).Json["user"]!["preferences"]!["language"]);
 
         using var editor = await ClientAsync(host, Editor);
         Assert.Equal("nb", (string?)(await editor.GetJson("access")).Expect(HttpStatusCode.OK).Json["preferences"]!["language"]);
         Assert.Equal("en", (string?)(await editor.PutJson("users/me/preferences", new JsonObject { ["language"] = "en" })).Expect(HttpStatusCode.OK).Json["language"]);
         Assert.Equal("en", (string?)(await host.Authoring.GetJson($"users/{Editor}")).Expect(HttpStatusCode.OK).Json["preferences"]!["language"]);
-        (await editor.PutJson("users/me/preferences", new JsonObject { ["language"] = "de" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await editor.PutJson("users/me/preferences", new JsonObject { ["language"] = "es" })).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
         // Null clears it: the browser's language counts again.
         (await editor.PutJson("users/me/preferences", new JsonObject { ["language"] = null })).Expect(HttpStatusCode.OK);
         Assert.Null((string?)(await editor.GetJson("access")).Expect(HttpStatusCode.OK).Json["preferences"]!["language"]);

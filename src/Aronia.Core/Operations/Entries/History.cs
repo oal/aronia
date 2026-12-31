@@ -161,19 +161,19 @@ internal static class Checkpoints
     /// interval: the draft as it stood becomes a checkpoint with reason <see cref="CheckpointReasons.Autosave"/>, unless
     /// a checkpoint already holds it. A part with nothing yet (no published version or draft) has nothing to keep.
     /// </summary>
-    public static async ValueTask RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct, JsonObject? before = null)
+    public static async ValueTask<VersionRow?> RemovalAsync(OperationContext ctx, PartState part, Guid? parentId, CancellationToken ct, JsonObject? before = null)
     {
         if (part.Draft is not { } draft)
         {
-            return;
+            return null;
         }
         var data = before is null ? Snapshot(part) : part.Schema.Carry(part.Schema.Upgrade(before), part.RawCurrent);
         var latest = await ctx.Content.GetLatestCheckpointAsync(part.Part.EntryId, part.Locale, part.Layer, ct).ConfigureAwait(false);
         if (latest is not null && StoredJson.Same(Stored(ctx, part, latest), data))
         {
-            return;
+            return latest;
         }
-        await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct,
+        return await WriteAsync(ctx, part, CheckpointReasons.Autosave, null, part.IsInvariant ? parentId : draft.ParentId, draft.UpdatedBy, draft.UpdatedAt, ct,
             before is null ? null : data).ConfigureAwait(false);
     }
 

@@ -18,6 +18,7 @@ import { request } from 'node:http';
 import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
 import { LAUNCH, checkSite } from './site-browser.mjs';
+import { gotoQuiet } from './quiet.mjs';
 
 const env = (name, fallback) => process.env[name] ?? fallback;
 const SITE = env('E2E_SITE', 'http://localhost:5197');
@@ -575,7 +576,7 @@ async function look() {
         // The TanStack site's images are the CMS host's, which a proxy in front of both serves.
         await context.route(`${WEB}/api/query/**`, async (route) => route.fulfill({ response: await route.fetch({ url: route.request().url().replace(WEB, SITE) }) }));
         for (const path of pages) {
-          await page.goto(base + path, { waitUntil: 'networkidle' });
+          await gotoQuiet(page, base + path);
           // Every lazy image, then back to the top for the picture.
           await page.evaluate(async () => {
             for (let y = 0; y < document.body.scrollHeight; y += 400) {
@@ -671,7 +672,7 @@ async function refused() {
   await page.getByTestId('editor-publish').click();
   const problems = page.getByTestId('publish-problems');
   await problems.waitFor({ timeout: 15_000 });
-  expect(/This address belongs to the CMS or to the site itself/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
+  expect(/This address is reserved by the CMS or the site/.test(await problems.textContent()), `the dialog says ${await problems.textContent()}`);
   await page.screenshot({ path: `${SHOTS}/address-reserved.png` });
   // The pane asks for the page at /admin, which is the CMS's own there and never framed: the browser says so, sooner or later.
   const logged = errors.filter((e) => !/status of 422/.test(e) && !/^Framing .*frame-ancestors 'none'/.test(e) && !isFaviconLook(e));
@@ -791,7 +792,7 @@ async function forms() {
 
   // With JavaScript: an error in place, then the message in place, and the cached page unchanged.
   const tab = await open();
-  await tab.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  await gotoQuiet(tab.page, SITE + contact);
   await axe(tab.page, `${label} contact form`);
   await fill(tab.page, { email: 'not an email', groups: false });
   await tab.page.getByRole('button', { name: 'Send' }).click();
@@ -824,7 +825,7 @@ async function forms() {
 
   // A site's own markup, built the way FormView.ChildContent and FormContext.FieldAttributes make it, with the script running.
   const custom = await open();
-  await custom.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  await gotoQuiet(custom.page, SITE + contact);
   await custom.page.evaluate(() => {
     const old = document.querySelector('form[data-aronia-form]');
     if (!old) throw new Error('no form');
@@ -879,7 +880,7 @@ async function forms() {
 
   // Keyboard only: Tab to each field, type, Tab to the button, Enter.
   const keys = await open();
-  await keys.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  await gotoQuiet(keys.page, SITE + contact);
   const focused = () => keys.page.evaluate(() => ({
     name: document.activeElement?.getAttribute('name') ?? null,
     tag: document.activeElement?.tagName ?? null,
@@ -963,7 +964,7 @@ async function formsDown() {
   const first = await get(SITE, contact);
   expect(first.status === 200 && first.body.includes('data-aronia-form'), `${contact} on the site-only host has no form`);
   const tab = await open();
-  await tab.page.goto(SITE + contact, { waitUntil: 'networkidle' });
+  await gotoQuiet(tab.page, SITE + contact);
   for (const [selector, value] of [['input[name="answers[name]"]', 'Offline Ada'], ['input[name="answers[email]"]', 'offline@example.com'], ['textarea[name="answers[message]"]', 'The CMS is stopped.']]) {
     await tab.page.locator(selector).fill(value);
   }
@@ -1036,7 +1037,7 @@ async function down() {
     expect(text === 'Something went wrong', `${path} says ${text}`);
   }
   const tab = await open();
-  await tab.page.goto(`${SITE}/about`, { waitUntil: 'networkidle' });
+  await gotoQuiet(tab.page, `${SITE}/about`);
   await axe(tab.page, 'the error page');
   await tab.page.screenshot({ path: `${SHOTS}/error-page.png` });
   await tab.context.close();

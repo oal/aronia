@@ -260,13 +260,17 @@ function KeyedList({
     });
   };
   // Focus goes to the next item (or the one before, or Add), not to the page.
-  const removeItem = (key: string) => {
+  const removeItem = (key: string, name?: string) => {
     const at = items.findIndex((item) => item.key === key);
     if (at < 0) return;
     const item = items[at]!;
     const next = items[at + 1] ?? items[at - 1];
+    const label = name ?? nameOf(item);
+    if (matched && isObject(item.source) && ctx.session.trackRemoval(itemPath(p.path, item.key), item.source, p.path, item.key)) {
+      ctx.onMatchedRemoved?.(label);
+    }
     ctx.op({ op: "remove", path: p.path, key: item.key });
-    ctx.announce(t("editor.list.removed", { name: nameOf(item) }));
+    ctx.announce(t("editor.list.removed", { name: label }));
     refocusAfterRemove(root.current, next ? `${p.id}-${next.key}` : null);
   };
   const askRemove = (index: number) => {
@@ -288,7 +292,7 @@ function KeyedList({
         (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
       );
       if (languages.length > 0) setRemoving({ key: item.key, name: nameOf(item), languages });
-      else removeItem(item.key);
+      else removeItem(item.key, nameOf(item));
     })();
   };
   // The item's controls always see the list as it is now, even from an item that wasn't rendered again.
@@ -352,8 +356,7 @@ function KeyedList({
         confirmLabel={t("matched.removeConfirm")}
         onConfirm={() => {
           if (removing === null) return;
-          ctx.session.noteRemovedTexts(itemPath(p.path, removing.key), removing.languages);
-          removeItem(removing.key);
+          removeItem(removing.key, removing.name);
           setRemoving(null);
         }}
       >
@@ -458,11 +461,17 @@ export function ComponentsEditor(p: FieldEditorProps) {
       </Button>
     ) : (
       <MenuTrigger>
-        <Button size="sm" icon="plus" isDisabled={locked} {...(locked ? { "aria-describedby": limitId } : {})}>
-          {t("editor.components.addMenu")}
+        <Button
+          size="sm"
+          icon="plus"
+          aria-label={t("editor.components.addMenu", { label: p.label })}
+          isDisabled={locked}
+          {...(locked ? { "aria-describedby": limitId } : {})}
+        >
+          {t("editor.list.add")}
         </Button>
         <Popover className="popover" placement="bottom start" offset={6}>
-          <Menu className="menu" aria-label={t("editor.components.addMenu")} onAction={(key) => add(String(key))}>
+          <Menu className="menu" aria-label={t("editor.components.addMenu", { label: p.label })} onAction={(key) => add(String(key))}>
             {allowed.map((type) => (
               <MenuItem key={type} id={type} className="menu-item" textValue={typeLabel(ctx.model, type)}>
                 {typeLabel(ctx.model, type)}
@@ -568,6 +577,9 @@ export function ComponentEditor(p: FieldEditorProps) {
   const limitId = matchedLimitId(p.id);
   const [removing, setRemoving] = useState<readonly string[] | null>(null);
   const remove = () => {
+    if (matched && value !== null && ctx.session.trackRemoval(p.path, value)) {
+      ctx.onMatchedRemoved?.(p.label);
+    }
     p.onChange(null);
     p.onBlur();
   };

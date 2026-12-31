@@ -1,6 +1,6 @@
 Most sourdough recipes assume you have a free Saturday. This one assumes you have a job, and that some evenings you will open the fridge, look at the dough and go to bed instead.
 
-That turns out to be good for it. Cold dough ferments slowly, and a day more or less changes the flavour a little and the loaf hardly at all.
+That turns out to be good for it. Cold dough ferments slowly, and a day more or less changes the flavor a little and the loaf hardly at all.
 
 :::box{#ingredients title="For one loaf"}
 - 500 g strong flour

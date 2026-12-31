@@ -433,7 +433,7 @@ export class InPlaceEdit {
     if (focused) element.blur();
     this.options.post(phase, value);
     const { messages, target } = this.options;
-    this.options.announce(fill((phase === "commit" ? messages.commit : messages.cancel) ?? (phase === "commit" ? "{label} changed." : "Edit cancelled."), target.field.label));
+    this.options.announce(fill((phase === "commit" ? messages.commit : messages.cancel) ?? (phase === "commit" ? "{label} changed." : "Edit canceled."), target.field.label));
     this.options.onEnd({ phase, value: asRendered ? this.rendered! : value, node, lead: this.lead, trail: this.trail });
   }
 }

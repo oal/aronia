@@ -135,12 +135,16 @@ public sealed class NoteModel
         /// <summary>The changesets that record the entry's unpublish: they can't draft it, and publishing one takes it down.</summary>
         public HashSet<int> UnpublishedIn { get; } = [];
 
+        /// <summary>The changesets that record an unpublish of one variant, as (slot, part): they can't draft that part, and publishing one takes it down.</summary>
+        public HashSet<(int Slot, int Part)> UnpublishedPartsIn { get; } = [];
+
         public Entry Clone()
         {
             var copy = new Entry { Parts = [.. Parts.Select(p => p.Clone())], Deleted = Deleted };
             copy.RestoredIn.UnionWith(RestoredIn);
             copy.DeletedIn.UnionWith(DeletedIn);
             copy.UnpublishedIn.UnionWith(UnpublishedIn);
+            copy.UnpublishedPartsIn.UnionWith(UnpublishedPartsIn);
             return copy;
         }
     }
@@ -227,7 +231,8 @@ public sealed class NoteModel
     /// <summary>Whether a changeset holds a foreign entry: a draft or end-time change of one of its parts, or a recorded delete or restore.</summary>
     private bool HoldsForeign(int slot) =>
         Foreign.Any(e => Entries[e].Parts.Any(p => p.Changesets.ContainsKey(slot) || p.PublishUntilIn.ContainsKey(slot))
-            || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot));
+            || Entries[e].DeletedIn.Contains(slot) || Entries[e].RestoredIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot)
+            || Entries[e].UnpublishedPartsIn.Any(p => p.Slot == slot));
 
     // Edit leases (docs/spec/13-admin.md#edit-leases). Actor 0 is the writer (every write command is its); actor 1 is
     // another editor, who only takes, renews, takes over and releases leases on a variant (part 1 or 2) in a layer; actor 2
@@ -291,7 +296,12 @@ public sealed class NoteModel
         trial._writes = [];
         var reason = write(trial);
         Saved = trial._writes.Count > 0;
-        if (reason is null && trial._writes.Any(w => Foreign.Contains(w.Entry)))
+        if (reason is not null)
+        {
+            leasedBy = false;
+            return reason;
+        }
+        if (trial._writes.Any(w => Foreign.Contains(w.Entry)))
         {
             leasedBy = false;
             return Limited;
@@ -614,6 +624,11 @@ public sealed class NoteModel
             // A changeset can't both draft a part and take it down.
             return "badInput";
         }
+        if (slot is { } partial && given.Any(g => e.UnpublishedPartsIn.Contains((partial, g.Part))))
+        {
+            // A changeset can't both draft a part and take it down.
+            return "badInput";
+        }
         foreach (var (_, field, value) in given.Where(g => g.Field == "target"))
         {
             if (value is null || !int.TryParse(value, out var target) || Entries[target].Deleted)
@@ -836,7 +851,7 @@ public sealed class NoteModel
         }
         var e = Entries[entry];
         var parts = Enumerable.Range(0, 3).Where(i => e.Parts[i].Published is not null || e.Parts[i].Shared is not null || e.Parts[i].Changesets.ContainsKey(slot)).ToList();
-        if (parts.Count > 0 && (e.DeletedIn.Contains(slot) || e.UnpublishedIn.Contains(slot)))
+        if (parts.Count > 0 && (e.DeletedIn.Contains(slot) || e.UnpublishedIn.Contains(slot) || parts.Any(i => e.UnpublishedPartsIn.Contains((slot, i)))))
         {
             return "badInput";
         }
@@ -927,6 +942,7 @@ public sealed class NoteModel
         e.DeletedIn.Remove(slot);
         e.RestoredIn.Remove(slot);
         e.UnpublishedIn.Remove(slot);
+        e.UnpublishedPartsIn.RemoveWhere(p => p.Slot == slot);
         foreach (var p in e.Parts)
         {
             p.PublishUntilIn.Remove(slot);
@@ -1052,6 +1068,7 @@ public sealed class NoteModel
 
     private bool ChangesetTouches(int entry, int slot) =>
         Entries[entry].DeletedIn.Contains(slot) || Entries[entry].RestoredIn.Contains(slot) || Entries[entry].UnpublishedIn.Contains(slot)
+        || Entries[entry].UnpublishedPartsIn.Any(p => p.Slot == slot)
         || Entries[entry].Parts.Any(p => p.Changesets.ContainsKey(slot) || p.PublishUntilIn.ContainsKey(slot));
 
     /// <summary>
@@ -1070,7 +1087,8 @@ public sealed class NoteModel
         {
             trial.EndTimesAt(publishAt);
         }
-        if (Enumerable.Range(0, Entries.Length).Any(e => Entries[e].UnpublishedIn.Contains(slot) && Entries[e].Parts.Any(p => p.PublishUntilIn.ContainsKey(slot))))
+        if (Enumerable.Range(0, Entries.Length).Any(e => (Entries[e].UnpublishedIn.Contains(slot) || Entries[e].UnpublishedPartsIn.Any(p => p.Slot == slot))
+            && Entries[e].Parts.Any(p => p.PublishUntilIn.ContainsKey(slot))))
         {
             Counts["changesetUnpublishAndUntil"] = Counts.GetValueOrDefault("changesetUnpublishAndUntil") + 1;
         }
@@ -1086,14 +1104,6 @@ public sealed class NoteModel
             {
                 return problem;
             }
-            // At a due moment the state may already have lost the entry's last variant to an end time that a live
-            // referrer refuses; a changeset that takes the entry down on the stored state still can't.
-            var wasLive = Enumerable.Range(1, 2).Any(part => LiveIn(entry, part))
-                || (beforeDue is not null && Enumerable.Range(1, 2).Any(part => beforeDue.LiveIn(entry, part)));
-            if (wasLive && !Enumerable.Range(1, 2).Any(part => trial.LiveIn(entry, part)) && trial.ReferrerProblem(trial, entry) is { } lost)
-            {
-                return lost;
-            }
             if (trial.RequiredReferenceProblem(entry) is { } required)
             {
                 return required;
@@ -1102,6 +1112,26 @@ public sealed class NoteModel
             {
                 AddCount(targetLanguage);
                 return targetLanguage;
+            }
+            // A passed time can't go live again: publishing now is refused with publishUntilPassed, as the publisher
+            // refuses it, before the refusals of the unpublish it would cause (a referrer, live children, a mount).
+            for (var part = 1; part < 3; part++)
+            {
+                if (trial.LiveIn(entry, part) && trial.EffectiveEnd(entry, part) is { } end && end <= publishAt)
+                {
+                    AddCount("publishUntilPassed");
+                    return "publishUntilPassed";
+                }
+            }
+            // At a due moment the state may already have lost the entry's last variant to an end time that a live
+            // referrer refuses; a changeset that takes the entry down on the stored state still can't.
+            var wasLive = Enumerable.Range(1, 2).Any(part => LiveIn(entry, part))
+                || (beforeDue is not null && Enumerable.Range(1, 2).Any(part => beforeDue.LiveIn(entry, part)));
+            var takesDown = Entries[entry].UnpublishedIn.Contains(slot) || Entries[entry].DeletedIn.Contains(slot)
+                || Enumerable.Range(1, 2).Any(part => Entries[entry].UnpublishedPartsIn.Contains((slot, part)));
+            if (takesDown && wasLive && trial.ReferrerProblem(trial, entry) is { } lost)
+            {
+                return lost;
             }
             foreach (var part in Enumerable.Range(0, 3))
             {
@@ -1113,20 +1143,19 @@ public sealed class NoteModel
                     return timed;
                 }
             }
-            // A passed time can't go live again: publishing now is refused with publishUntilPassed, as the publisher refuses it.
-            for (var part = 1; part < 3; part++)
-            {
-                if (trial.LiveIn(entry, part) && trial.EffectiveEnd(entry, part) is { } end && end <= publishAt)
-                {
-                    AddCount("publishUntilPassed");
-                    return "publishUntilPassed";
-                }
-            }
-            // Rule 8 guards publishing and setting an end time (and moves, which a note doesn't have); an entry the
-            // changeset only holds without changing its published fields doesn't gain a conflict.
+            // Rule 8 guards publishing and setting an end time (and moves, which a note doesn't have), and an unpublish
+            // that leaves the entry live in another language; an entry the changeset only holds without changing its
+            // published fields doesn't gain a conflict.
             var changesetPublish = ChangesetPending(entry, slot, beforeDue);
-            var changesetTime = Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null && Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot));
-            if ((changesetPublish.Count > 0 || changesetTime) && trial.PublishUntilConflictProblem(entry) is { } conflict)
+            // A time the changeset sets or clears is kept on a part that isn't live too, while any part of the entry is
+            // live, so it counts as setting an end time whatever part it names.
+            var changesetTime = Enumerable.Range(0, 3).Any(p => Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot))
+                && Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null);
+            var leavesLive = Enumerable.Range(1, 2).Any(part => trial.LiveIn(entry, part));
+            // An unpublish of a language that isn't live takes nothing down.
+            var changesetUnpublishes = leavesLive && Enumerable.Range(1, 2).Any(part => Entries[entry].Parts[part].Published is not null
+                && (Entries[entry].UnpublishedIn.Contains(slot) || Entries[entry].UnpublishedPartsIn.Contains((slot, part))));
+            if ((changesetPublish.Count > 0 || changesetTime || changesetUnpublishes) && trial.PublishUntilConflictProblem(entry) is { } conflict)
             {
                 AddCount(conflict);
                 return conflict;
@@ -1170,19 +1199,24 @@ public sealed class NoteModel
                 // already unpublished wasn't taken down, and a time on it still applies as for any other change.
                 for (var i = 0; i < 3; i++)
                 {
-                    var part = e.Parts[i];
-                    if (part.Published is null)
+                    if (e.Parts[i].Published is null)
                     {
                         continue;
                     }
                     takenDown.Add(i);
-                    part.LastPublished = part.Published;
-                    part.Published = null;
-                    part.PublishUntil = null;
-                    part.PublishUntilFailure = null;
-                    part.PublishUntilAttempts = 0;
-                    part.PublishUntilRetryAt = null;
-                    part.Shared ??= new Draft();
+                    TakeDownOne(e.Parts[i]);
+                }
+            }
+            if (!deletedHere)
+            {
+                // An unpublish of one language takes only that variant down.
+                for (var i = 1; i < 3; i++)
+                {
+                    if (e.UnpublishedPartsIn.Contains((slot, i)) && e.Parts[i].Published is not null)
+                    {
+                        takenDown.Add(i);
+                        TakeDownOne(e.Parts[i]);
+                    }
                 }
             }
             // A part that isn't live keeps the time for its next publish, while any part of the entry is live.
@@ -1206,6 +1240,7 @@ public sealed class NoteModel
             e.RestoredIn.Remove(slot);
             e.DeletedIn.Remove(slot);
             e.UnpublishedIn.Remove(slot);
+            e.UnpublishedPartsIn.RemoveWhere(p => p.Slot == slot);
         }
         DropLeases(slot);
         Slots[slot].State = SlotState.Open;
@@ -1752,11 +1787,8 @@ public sealed class NoteModel
         {
             return targetLanguage;
         }
-        if (timePart is { } part && time is { } at && after.EndSetProblem(entry, part, at) is { } endSet)
-        {
-            return endSet;
-        }
-        // A passed end time can't go live again by a publish at now, even when only another part's time is being set.
+        // A passed end time can't go live again by a publish at now, even when only another part's time is being set,
+        // and is reported before the refusals of the unpublish it would cause.
         for (var livePart = 1; livePart < 3; livePart++)
         {
             if (after.LiveIn(entry, livePart) && after.EffectiveEnd(entry, livePart) is { } end && end <= Now)
@@ -1764,6 +1796,10 @@ public sealed class NoteModel
                 AddCount("publishUntilPassed");
                 return "publishUntilPassed";
             }
+        }
+        if (timePart is { } part && time is { } at && after.EndSetProblem(entry, part, at) is { } endSet)
+        {
+            return endSet;
         }
         if (after.PublishUntilConflictProblem(entry) is { } conflict)
         {
@@ -1943,18 +1979,27 @@ public sealed class NoteModel
     /// <summary>Set on the copy a review request validates: it validates as publishing would, without the publisher's limits.</summary>
     private bool _reviewing;
 
+    private static void TakeDownOne(Part part)
+    {
+        if (part.Published is null)
+        {
+            return;
+        }
+        part.LastPublished = part.Published;
+        part.Published = null;
+        part.PublishUntil = null;
+        part.PublishUntilFailure = null;
+        part.PublishUntilAttempts = 0;
+        part.PublishUntilRetryAt = null;
+        part.Shared ??= new Draft();
+    }
+
     private void TakeDown(int entry, bool delete)
     {
         var e = Entries[entry];
-        foreach (var part in e.Parts.Where(p => p.Published is not null))
+        foreach (var part in e.Parts)
         {
-            part.LastPublished = part.Published;
-            part.Published = null;
-            part.PublishUntil = null;
-            part.PublishUntilFailure = null;
-            part.PublishUntilAttempts = 0;
-            part.PublishUntilRetryAt = null;
-            part.Shared ??= new Draft();
+            TakeDownOne(part);
         }
         if (delete)
         {
@@ -1968,6 +2013,10 @@ public sealed class NoteModel
         {
             return "entry";
         }
+        if (Entries[entry].Parts.All(p => p.Published is null))
+        {
+            return null;
+        }
         if (Foreign.Contains(entry))
         {
             return Limited;
@@ -1979,6 +2028,38 @@ public sealed class NoteModel
             return referenced;
         }
         return Change(_ => null, m => m.TakeDown(entry, delete: false));
+    }
+
+    /// <summary>
+    /// entries.unpublish of one language variant (Part 1: en, 2: nb): takes that part down, checking that what still
+    /// requires the entry is live and that what stays live doesn't outlive a referrer's end.
+    /// </summary>
+    public string? UnpublishPart(int entry, int part)
+    {
+        if (Entries[entry].Deleted)
+        {
+            return "entry";
+        }
+        // With nothing to take down, the answer is a warning and nothing is written, whoever asks.
+        if (Entries[entry].Parts[part].Published is null)
+        {
+            return null;
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
+        var after = Clone();
+        TakeDownOne(after.Entries[entry].Parts[part]);
+        if (after.ReferrerProblem(after, entry) is { } referenced)
+        {
+            return referenced;
+        }
+        if (Enumerable.Range(1, 2).Any(p => after.LiveIn(entry, p)) && after.PublishUntilConflictProblem(entry) is { } conflict)
+        {
+            return conflict;
+        }
+        return Change(_ => null, m => TakeDownOne(m.Entries[entry].Parts[part]));
     }
 
     public string? Delete(int entry)
@@ -2035,6 +2116,7 @@ public sealed class NoteModel
         }
         e.DeletedIn.Add(slot);
         e.UnpublishedIn.Remove(slot);
+        e.UnpublishedPartsIn.RemoveWhere(p => p.Slot == slot);
         return null;
     }
 
@@ -2062,6 +2144,33 @@ public sealed class NoteModel
             return "badInput";
         }
         e.UnpublishedIn.Add(slot);
+        return null;
+    }
+
+    /// <summary>
+    /// entries.unpublish of one language variant recorded in a changeset: refused (<c>badInput</c>) while the
+    /// changeset drafts that part; applied when the changeset publishes.
+    /// </summary>
+    public string? UnpublishPartIn(int slot, int entry, int part)
+    {
+        if (Slots[slot].State != SlotState.Open)
+        {
+            return "changesetNotOpen";
+        }
+        var e = Entries[entry];
+        if (!Visible(entry, slot))
+        {
+            return "entry";
+        }
+        if (Foreign.Contains(entry))
+        {
+            return Limited;
+        }
+        if (e.Parts[part].Changesets.ContainsKey(slot))
+        {
+            return "badInput";
+        }
+        e.UnpublishedPartsIn.Add((slot, part));
         return null;
     }
 
@@ -2108,6 +2217,7 @@ public sealed class NoteModel
             entry.RestoredIn.Remove(slot);
             entry.DeletedIn.Remove(slot);
             entry.UnpublishedIn.Remove(slot);
+            entry.UnpublishedPartsIn.RemoveWhere(p => p.Slot == slot);
         }
         DropLeases(slot);
         Slots[slot].State = SlotState.Open;
@@ -2312,7 +2422,7 @@ public sealed class NoteModel
                 {
                     continue;
                 }
-                if (Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot))
+                if (Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot) || Entries[e].UnpublishedPartsIn.Contains((slot, part)))
                 {
                     if (entry is not null)
                     {
@@ -2439,7 +2549,8 @@ public sealed class NoteModel
         foreach (var entry in Entries)
         {
             sb.Append(entry.Deleted ? 'D' : 'A').Append('r').Append(string.Join(",", entry.RestoredIn.Order())).Append('d').Append(string.Join(",", entry.DeletedIn.Order()))
-                .Append('n').Append(string.Join(",", entry.UnpublishedIn.Order()));
+                .Append('n').Append(string.Join(",", entry.UnpublishedIn.Order()))
+                .Append('p').Append(string.Join(",", entry.UnpublishedPartsIn.Order().Select(p => $"{p.Slot}:{p.Part}")));
             foreach (var part in entry.Parts)
             {
                 sb.Append('|').Append(part.Exists).Append(';').Append(string.Join("/", part.History.Select(Values))).Append(';').Append(Values(part.Published)).Append(';').Append(Values(part.LastPublished))

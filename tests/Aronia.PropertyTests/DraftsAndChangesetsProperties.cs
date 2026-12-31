@@ -102,6 +102,68 @@ public sealed class DraftsAndChangesetsProperties(ITestOutputHelper output)
         await runner.RunAsync(program);
     }
 
+    /// <summary>
+    /// The program CsCheck found for seed 6fBUzxKDT4z8: a changeset setting an end time on an entry whose other
+    /// language's end time has passed, while a live entry still requires it: publishUntilPassed comes before
+    /// referenced (#1125).
+    /// </summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_handles_seed_6fBUzxKDT4z8()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(0, 2, 600),
+            new Tick(),
+            new Unpublish(0),
+            new Set(null, 0, 0, "sections", "f1"),
+            new SectionOp(0, 0, "move", "f1", null, true),
+            new SectionOp(0, 0, "move", "f1", "f1", true),
+            new Checkpoint(null, 0, 1),
+            new SetPublishUntil(0, 1, 1, 3000),
+            new ResolveAll(null, 0, 0, false),
+            new UpdateScheduled(0, 1, ["en", "nb"]),
+            new RestoreVersion(1, 0, 1, 6),
+            new SetPublishUntil(null, 1, 0, null),
+            new BasedSet(new Set(null, 1, 0, "tagline", "Ålesund"), 6),
+            new CreateIn(0),
+            new SetTarget(1, 0, 0),
+            new SetPublishUntil(1, 0, 2, 600),
+            new RestoreVersion(1, 1, 2, 7),
+            new Set(null, 1, 1, "summary", ""),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>
+    /// Unpublishing a required entry's fallback language while it stays live is refused when the referrer outlives
+    /// it, directly or through a changeset (#1114).
+    /// </summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_refuse_unpublishing_a_fallback_language_that_leaves_a_referrer_without_an_end()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new PublishEntry(1),
+            new SetPublishUntil(null, 1, 1, 600),
+            new SetPublishUntil(null, 0, 1, 600),
+            new UnpublishPart(0, 2),
+            new UnpublishPartIn(1, 0, 2),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
+    }
+
     /// <summary>An entry ending while a changeset that only holds it unchanged comes due: it still comes down (#996).</summary>
     [Fact]
     public async Task Drafts_changesets_and_publishes_take_down_an_entry_ending_beside_an_unchanged_changeset()
@@ -172,6 +234,55 @@ public sealed class BlockingLeaseProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The program CsCheck found for seed 8mhiTtPnC9Bk, shortened: a changeset unpublishes a language that was never published, of an entry
+    /// whose required target has ended. There is nothing to take down, so publishUntilPassed of the target is the answer
+    /// whichever entry comes first.
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_handles_seed_8mhiTtPnC9Bk()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(0, 2, 600),
+            new Tick(),
+            new PublishEntryUntil(1, 600),
+            new PublishEntryUntil(1, 3000),
+            new Tick(),
+            new SetMany(0, 0, 2, "Ålesund", "Beta", "Aasen"),
+            new UnpublishPartIn(0, 1, 2),
+            new PublishChangeset(0),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>
+    /// The reduced program for seed dinHbVgMotc8: updateScheduled takes a shared invariant draft into a scheduled
+    /// changeset's invariant part and discards the shared one, which is a write to the invariant part and meets every
+    /// whole-part lease on that entry in the layer (docs/spec/13-admin.md#edit-leases); a lease on the shared nb variant
+    /// therefore refuses it under blocking leases.
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_handle_seed_dinHbVgMotc8()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+        Command[] program =
+        [
+            new Set(1, 0, 0, "tagline", "Later"),
+            new Schedule(1),
+            new Set(null, 0, 0, "tagline", "Shared"),
+            new TakeLease(1, null, 0, 2, false),
+            new UpdateScheduled(1, 0),
+        ];
+        await runner.RunAsync(program);
+    }
 }
 
 /// <summary>
@@ -194,6 +305,25 @@ public sealed class AssistantWriterProperties
             iter: DraftsAndChangesetsProperties.Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// A reduced version of the program CsCheck found for seed 2FDNCPcvDrHb: an end time set on a language that isn't live is still kept
+    /// for the entry's next publish of it, so publishing the changeset validates the entry's other live language too.
+    /// </summary>
+    [Fact]
+    public async Task The_assistant_is_not_held_back_by_its_persons_own_leases_handles_seed_2FDNCPcvDrHb()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true, assistant: true);
+        var runner = new ProgramRunner(host, blockingLeases: true, assistantWriter: true);
+        Command[] program =
+        [
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new DirectUntil(0, 1, 600),
+            new SetPublishUntil(1, 1, 2, 600),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
     }
 }
 

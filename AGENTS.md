@@ -53,6 +53,7 @@ what becomes a file here.
   glossary first.
 - **Record hard-to-reverse decisions** as an ADR in [docs/adr/](docs/adr/). Write one only when the decision is hard to reverse, surprising without context, and
   the result of a real trade-off.
+- **Use American English in user-facing text.** The admin UI, host pages and emails (`HostText.resx`), preview overlay, CLI output, validation and error messages, demos, samples, and starters use American spelling (`color`, `canceled`, `organization`, `organize`, `center`, `program`, `catalog`, `gray`).
 - **Keep examples generic.** Use made-up hosts (`example.com`, `docs.example.org`) and generic content (articles, authors, landing pages). Never name a client
   or real site.
 - **Out of scope unless the spec changes:** commerce, GraphQL mutations, conversations stored by the host (the admin assistant keeps them in the browser tab),

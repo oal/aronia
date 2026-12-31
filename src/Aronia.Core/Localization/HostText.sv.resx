@@ -1,0 +1,633 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The host's own text in Swedish (docs/spec/13-admin.md#the-admins-own-text): every key of HostText.resx, with
+  the same placeholders. Ordval som i admin: request (changeset) = begäran (begäranden), draft = utkast, entry = post (poster), review = granskning, passkey = lösennyckel (lösennycklar).
+-->
+<root>
+  <resheader name="resmimetype">
+    <value>text/microsoft-resx</value>
+  </resheader>
+  <resheader name="version">
+    <value>2.0</value>
+  </resheader>
+  <resheader name="reader">
+    <value>System.Resources.ResXResourceReader, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <resheader name="writer">
+    <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
+  </resheader>
+  <data name="Format.DateTime" xml:space="preserve">
+    <value>yyyy-MM-dd HH:mm 'UTC'</value>
+  </data>
+  <data name="List.Or" xml:space="preserve">
+    <value>{0} eller {1}</value>
+  </data>
+  <data name="Page.Refused" xml:space="preserve">
+    <value>Nekad</value>
+  </data>
+  <data name="Page.BadRequest" xml:space="preserve">
+    <value>Ogiltig förfrågan</value>
+  </data>
+  <data name="Page.BadParameters" xml:space="preserve">
+    <value>En parameter innehåller ett NUL-tecken, eller så kan formuläret inte läsas.</value>
+  </data>
+  <data name="Page.MisdirectedTitle" xml:space="preserve">
+    <value>Fel adress</value>
+  </data>
+  <data name="Page.Misdirected" xml:space="preserve">
+    <value>Utan Aronia:Identity:Issuer svarar inloggnings- och OAuth-slutpunkterna endast på en loopback-adress (localhost, 127.0.0.1, [::1]). Ange utfärdaren till värdens publika URL.</value>
+  </data>
+  <data name="Field.Email" xml:space="preserve">
+    <value>E-post</value>
+  </data>
+  <data name="Field.Password" xml:space="preserve">
+    <value>Lösenord</value>
+  </data>
+  <data name="Form.FromPage" xml:space="preserve">
+    <value>Formuläret måste skickas från den här sidan.</value>
+  </data>
+  <data name="Form.StaleReopen" xml:space="preserve">
+    <value>Formuläret är inaktuellt eller skickades inte från den här sidan. Öppna sidan igen.</value>
+  </data>
+  <data name="Local.Note" xml:space="preserve">
+    <value>utveckling, på den här datorn</value>
+  </data>
+  <data name="Passkey.Unsupported" xml:space="preserve">
+    <value>Den här webbläsaren kan inte använda lösennycklar här: använd en modern webbläsare.</value>
+  </data>
+  <data name="Passkey.Waiting" xml:space="preserve">
+    <value>Väntar på din lösennyckel…</value>
+  </data>
+  <data name="Passkey.ServerRefused" xml:space="preserve">
+    <value>Servern nekade förfrågan.</value>
+  </data>
+  <data name="Passkey.Refused" xml:space="preserve">
+    <value>Lösennyckeln nekades.</value>
+  </data>
+  <data name="Passkey.Cancelled" xml:space="preserve">
+    <value>Avbröts, eller ingen lösennyckel valdes.</value>
+  </data>
+  <data name="Passkey.NotUsed" xml:space="preserve">
+    <value>Lösennycklar används inte här.</value>
+  </data>
+  <data name="SignIn.SessionTitle" xml:space="preserve">
+    <value>Logga in på {0}</value>
+  </data>
+  <data name="SignIn.SessionLede" xml:space="preserve">
+    <value>Logga in för att granska och godkänna ändringar här.</value>
+  </data>
+  <data name="SignIn.ConnectTitle" xml:space="preserve">
+    <value>Logga in för att ansluta {0}</value>
+  </data>
+  <data name="SignIn.ConnectLede" xml:space="preserve">
+    <value>{0} från {1} vill ansluta till den här Aronia-installationen. Logga in först; därefter väljer du vad den får göra.</value>
+  </data>
+  <data name="SignIn.Local" xml:space="preserve">
+    <value>Fortsätt som lokal utvecklare</value>
+  </data>
+  <data name="SignIn.Passkey" xml:space="preserve">
+    <value>Logga in med en lösennyckel</value>
+  </data>
+  <data name="SignIn.OrPassword" xml:space="preserve">
+    <value>Eller med ditt lösenord:</value>
+  </data>
+  <data name="SignIn.Submit" xml:space="preserve">
+    <value>Logga in</value>
+  </data>
+  <data name="SignIn.OrProvider" xml:space="preserve">
+    <value>Eller via din organisation:</value>
+  </data>
+  <data name="SignIn.Provider" xml:space="preserve">
+    <value>Logga in med {0}</value>
+  </data>
+  <data name="SignIn.Lost" xml:space="preserve">
+    <value>Har du tappat bort din lösennyckel? {0}.</value>
+  </data>
+  <data name="SignIn.LostLink" xml:space="preserve">
+    <value>Skapa en ny via e-post</value>
+  </data>
+  <data name="SignIn.NothingTitle" xml:space="preserve">
+    <value>Inget att logga in på</value>
+  </data>
+  <data name="SignIn.NoRequest" xml:space="preserve">
+    <value>Den här sidan behöver en inloggningsförfrågan. Börja om från appen.</value>
+  </data>
+  <data name="SignIn.CantGoOnTitle" xml:space="preserve">
+    <value>Den här inloggningen kan inte fortsätta</value>
+  </data>
+  <data name="SignIn.UnknownProviderTitle" xml:space="preserve">
+    <value>Okänd identitetsleverantör</value>
+  </data>
+  <data name="SignIn.UnknownProvider" xml:space="preserve">
+    <value>Den här Aronia-installationen har ingen sådan identitetsleverantör. Börja om från appen.</value>
+  </data>
+  <data name="SignIn.FormFromPage" xml:space="preserve">
+    <value>Inloggningsformuläret måste skickas från den här sidan.</value>
+  </data>
+  <data name="SignIn.FormStale" xml:space="preserve">
+    <value>Inloggningsformuläret är inaktuellt eller skickades inte från den här sidan.</value>
+  </data>
+  <data name="SignIn.LocalOnly" xml:space="preserve">
+    <value>Identiteten för lokal utvecklare loggar bara in i utvecklingsläge, över loopback, på en värd utan identitetsleverantör.</value>
+  </data>
+  <data name="SignIn.FromPage" xml:space="preserve">
+    <value>Det här måste skickas från inloggningssidan.</value>
+  </data>
+  <data name="SignIn.SendJson" xml:space="preserve">
+    <value>Skicka förfrågan och dess CSRF-värde som JSON.</value>
+  </data>
+  <data name="SignIn.PageStale" xml:space="preserve">
+    <value>Inloggningssidan är inaktuell. Börja om från appen.</value>
+  </data>
+  <data name="SignIn.NotConfiguredTitle" xml:space="preserve">
+    <value>Inloggning är inte konfigurerad</value>
+  </data>
+  <data name="SignIn.NotConfigured" xml:space="preserve">
+    <value>Den här Aronia-installationen har ingen identitetsleverantör (Aronia:Identity:Oidc eller Aronia:Identity:Providers) och inga inbyggda användare, så ingen kan logga in för att ansluta appar.</value>
+  </data>
+  <data name="SignIn.FailedTitle" xml:space="preserve">
+    <value>Inloggningen misslyckades</value>
+  </data>
+  <data name="SignIn.NoProvider" xml:space="preserve">
+    <value>Ingen identitetsleverantör svarar här. Börja om från appen.</value>
+  </data>
+  <data name="SignIn.ProviderAnswer" xml:space="preserve">
+    <value>Identitetsleverantörens svar kunde inte hanteras. Börja om från appen.</value>
+  </data>
+  <data name="SignIn.ProviderNoSubject" xml:space="preserve">
+    <value>Identitetsleverantören angav inte vem som loggade in. Börja om från appen.</value>
+  </data>
+  <data name="SignIn.UsualWayTitle" xml:space="preserve">
+    <value>Logga in på vanligt sätt</value>
+  </data>
+  <data name="SignIn.RefusedTitle" xml:space="preserve">
+    <value>Inloggningen nekades</value>
+  </data>
+  <data name="SignIn.RemoteFailure" xml:space="preserve">
+    <value>Inloggningen hos identitetsleverantören slutfördes inte. Börja om från appen; om det fortsätter hända, be en administratör kontrollera värdens logg.</value>
+  </data>
+  <data name="App.CantSignInTitle" xml:space="preserve">
+    <value>Den här appen kan inte logga in</value>
+  </data>
+  <data name="Consent.Title" xml:space="preserve">
+    <value>Ansluta {0}?</value>
+  </data>
+  <data name="Consent.PageTitle" xml:space="preserve">
+    <value>Anslut {0}</value>
+  </data>
+  <data name="Consent.FromTerminal" xml:space="preserve">
+    <value>{0} från {1} vill agera som {2} i den här Aronia-installationen från din terminal.</value>
+  </data>
+  <data name="Consent.FromAgent" xml:space="preserve">
+    <value>{0} från {1} vill agera som {2} i den här Aronia-installationen, som en agent.</value>
+  </data>
+  <data name="Consent.RegisteredTerminal" xml:space="preserve">
+    <value>{0} (en app som registrerat sig själv hos den här Aronia-installationen; dess namn är inte verifierat och den återvänder till {1}) vill agera som {2} i den här Aronia-installationen från din terminal.</value>
+  </data>
+  <data name="Consent.RegisteredAgent" xml:space="preserve">
+    <value>{0} (en app som registrerat sig själv hos den här Aronia-installationen; dess namn är inte verifierat och den återvänder till {1}) vill agera som {2} i den här Aronia-installationen, som en agent.</value>
+  </data>
+  <data name="Consent.DeviceCode" xml:space="preserve">
+    <value>Kontrollera att din terminal visar koden: {0}. Om den inte gör det, eller om du inte själv nyss körde {1}, ska du neka.</value>
+  </data>
+  <data name="Consent.After" xml:space="preserve">
+    <value>När du har godkänt skickas du till {0}.</value>
+  </data>
+  <data name="Consent.Loopback" xml:space="preserve">
+    <value>Det är en app på den här datorn. Godkänn bara om du själv nyss startade anslutningen: vilken app som helst kan utge sig för att vara {0} på en lokal adress.</value>
+  </data>
+  <data name="Consent.ProviderRemoved" xml:space="preserve">
+    <value>Dina roller från {0} gäller inte längre, och {0} ger dem inte här längre, så inloggning kan inte återställa dem. Du kan godkänna detta, men appen kan inte använda dem. Be en administratör om en lokal roll här.</value>
+  </data>
+  <data name="Consent.SignInAgain" xml:space="preserve">
+    <value>Dina roller från {0} gäller inte för anslutningar just nu: det har gått för lång tid sedan du senast loggade in via den. Du kan godkänna detta, men appen kan inte använda dem förrän du loggar ut här och loggar in via {0} igen.</value>
+  </data>
+  <data name="Consent.NoRole" xml:space="preserve">
+    <value>Ditt konto ({0}) har ingen roll här, så det finns inget att ge behörighet till. Be en administratör ge dig en roll.</value>
+  </data>
+  <data name="Consent.MayDo" xml:space="preserve">
+    <value>Den får:</value>
+  </data>
+  <data name="Consent.Changeset" xml:space="preserve">
+    <value>Dess ändringar hamnar i en egen begäran som du granskar och publicerar. Du kan återkalla anslutningen när som helst.</value>
+  </data>
+  <data name="Consent.Approve" xml:space="preserve">
+    <value>Godkänn</value>
+  </data>
+  <data name="Consent.Deny" xml:space="preserve">
+    <value>Neka</value>
+  </data>
+  <data name="Consent.NothingTitle" xml:space="preserve">
+    <value>Inget att godkänna</value>
+  </data>
+  <data name="Consent.CantApproveTitle" xml:space="preserve">
+    <value>Denna begäran kan inte godkännas</value>
+  </data>
+  <data name="Consent.FormFromPage" xml:space="preserve">
+    <value>Samtyckesformuläret måste skickas från den här sidan.</value>
+  </data>
+  <data name="Consent.NoRequest" xml:space="preserve">
+    <value>Formuläret anger ingen förfrågan.</value>
+  </data>
+  <data name="Consent.FormStale" xml:space="preserve">
+    <value>Samtyckesformuläret är inaktuellt eller skickades inte från den här sidan.</value>
+  </data>
+  <data name="Scope.content:read" xml:space="preserve">
+    <value>Läsa innehåll, utkast och begäranden</value>
+  </data>
+  <data name="Scope.content:write" xml:space="preserve">
+    <value>Redigera innehåll (i en egen begäran om den inte anger en annan)</value>
+  </data>
+  <data name="Scope.content:publish" xml:space="preserve">
+    <value>Publicera begäranden (varje publicering bekräftas)</value>
+  </data>
+  <data name="Scope.content:delete" xml:space="preserve">
+    <value>Ta bort och återställa poster (varje borttagning bekräftas)</value>
+  </data>
+  <data name="Scope.schema:apply" xml:space="preserve">
+    <value>Tillämpa schemaplaner och köra innehållsmigreringar</value>
+  </data>
+  <data name="Scope.admin" xml:space="preserve">
+    <value>Administrera den här Aronia-installationen så långt dina roller tillåter (användare, roller, token, webhooks)</value>
+  </data>
+  <data name="Device.Title" xml:space="preserve">
+    <value>Logga in Aronia CLI</value>
+  </data>
+  <data name="Device.Lede" xml:space="preserve">
+    <value>Ange koden som din terminal visar ({0}). Därefter loggar du in och bekräftar koden en gång till.</value>
+  </data>
+  <data name="Device.Code" xml:space="preserve">
+    <value>Kod</value>
+  </data>
+  <data name="Device.Continue" xml:space="preserve">
+    <value>Fortsätt</value>
+  </data>
+  <data name="Device.SignedInTitle" xml:space="preserve">
+    <value>Inloggad</value>
+  </data>
+  <data name="Device.SignedIn" xml:space="preserve">
+    <value>Aronia CLI som visade {0} är nu inloggad som {1}. Du kan stänga den här sidan och gå tillbaka till terminalen.</value>
+  </data>
+  <data name="Device.DeclinedTitle" xml:space="preserve">
+    <value>Inte inloggad</value>
+  </data>
+  <data name="Device.Declined" xml:space="preserve">
+    <value>Du nekade: terminalen har meddelats. Du kan stänga den här sidan.</value>
+  </data>
+  <data name="Link.BrokenTitle" xml:space="preserve">
+    <value>Den här länken fungerar inte</value>
+  </data>
+  <data name="Link.AskInvitation" xml:space="preserve">
+    <value>Be om en ny inbjudan.</value>
+  </data>
+  <data name="Link.AskLink" xml:space="preserve">
+    <value>Be om en ny länk.</value>
+  </data>
+  <data name="Link.WrongPage" xml:space="preserve">
+    <value>Den här länken hör hemma på en annan sida. Öppna den från mejlet igen.</value>
+  </data>
+  <data name="Link.RevokeOthers" xml:space="preserve">
+    <value>Ta även bort mina andra lösennycklar och lösenord och logga ut överallt annars (mina token och anslutna appar återkallas)</value>
+  </data>
+  <data name="Link.RecoveryTitle" xml:space="preserve">
+    <value>Skapa en ny lösennyckel för {0}</value>
+  </data>
+  <data name="Link.WelcomeTitle" xml:space="preserve">
+    <value>Välkommen till {0}</value>
+  </data>
+  <data name="Link.YouAre" xml:space="preserve">
+    <value>Du är {0}.</value>
+  </data>
+  <data name="Link.Register" xml:space="preserve">
+    <value>Registrera en lösennyckel: den här enheten eller din lösenordshanterare sparar den, och du loggar in med den framöver.</value>
+  </data>
+  <data name="Link.RegisterButton" xml:space="preserve">
+    <value>Registrera en lösennyckel</value>
+  </data>
+  <data name="Link.OrPassword" xml:space="preserve">
+    <value>Eller ange ett lösenord (minst {0} tecken):</value>
+  </data>
+  <data name="Link.SetPassword" xml:space="preserve">
+    <value>Ange lösenord</value>
+  </data>
+  <data name="Link.WorksOnce" xml:space="preserve">
+    <value>Den här länken fungerar en gång, till {0}.</value>
+  </data>
+  <data name="Flow.FromPage" xml:space="preserve">
+    <value>Det här måste skickas från sidan som länken öppnade.</value>
+  </data>
+  <data name="Flow.NoLink" xml:space="preserve">
+    <value>Den här sidan anger ingen länk. Öppna den från mejlet igen.</value>
+  </data>
+  <data name="Flow.Stale" xml:space="preserve">
+    <value>Den här sidan är inaktuell. Öppna länken från mejlet igen.</value>
+  </data>
+  <data name="Flow.CantGoOnTitle" xml:space="preserve">
+    <value>Det går inte att fortsätta</value>
+  </data>
+  <data name="Flow.SendForm" xml:space="preserve">
+    <value>Skicka formuläret från sidan som länken öppnade.</value>
+  </data>
+  <data name="Recover.Title" xml:space="preserve">
+    <value>Skapa en ny lösennyckel</value>
+  </data>
+  <data name="Recover.UnavailableTitle" xml:space="preserve">
+    <value>Återställning är inte tillgänglig</value>
+  </data>
+  <data name="Recover.Lede" xml:space="preserve">
+    <value>Har du tappat bort din lösennyckel, eller ställer du in installationens första? Ange din e-postadress: om den tillhör en användare här skickas en länk för att registrera en ny lösennyckel.</value>
+  </data>
+  <data name="Recover.Send" xml:space="preserve">
+    <value>Skicka en länk till mig</value>
+  </data>
+  <data name="Recover.Sent" xml:space="preserve">
+    <value>Om {0} tillhör en användare här är en länk på väg. Den fungerar en gång, under en kort tid.</value>
+  </data>
+  <data name="Recover.FormStale" xml:space="preserve">
+    <value>Formuläret är inaktuellt eller skickades inte från den här sidan. Öppna den igen.</value>
+  </data>
+  <data name="Done.Title" xml:space="preserve">
+    <value>Allt är klart</value>
+  </data>
+  <data name="Done.SignedInAs" xml:space="preserve">
+    <value>Du är inloggad som {0}.</value>
+  </data>
+  <data name="Done.OpenAdmin" xml:space="preserve">
+    <value>Öppna redigeraren</value>
+  </data>
+  <data name="Done.Developers" xml:space="preserve">
+    <value>För utvecklare: anslut en AI-assistent eller kommandoraden</value>
+  </data>
+  <data name="Done.Connect" xml:space="preserve">
+    <value>Anslut det du redigerar med:</value>
+  </data>
+  <data name="Done.Assistant" xml:space="preserve">
+    <value>En assistent (till exempel Claude): lägg till MCP-servern {0} och logga in med din lösennyckel.</value>
+  </data>
+  <data name="Done.Cli" xml:space="preserve">
+    <value>Kommandoraden {0}: {1}.</value>
+  </data>
+  <data name="Done.Close" xml:space="preserve">
+    <value>Du kan stänga den här fliken.</value>
+  </data>
+  <data name="Session.NotSignedInTitle" xml:space="preserve">
+    <value>Inte inloggad</value>
+  </data>
+  <data name="Session.NotSignedIn" xml:space="preserve">
+    <value>Den här webbläsaren är inte inloggad här.</value>
+  </data>
+  <data name="StepUp.Title" xml:space="preserve">
+    <value>Bekräfta att det är du</value>
+  </data>
+  <data name="StepUp.Lede" xml:space="preserve">
+    <value>Du är inloggad som {0}. Bekräfta att det är du igen för att fortsätta.</value>
+  </data>
+  <data name="StepUp.Local" xml:space="preserve">
+    <value>Bekräfta som lokal utvecklare</value>
+  </data>
+  <data name="StepUp.Passkey" xml:space="preserve">
+    <value>Bekräfta med din lösennyckel</value>
+  </data>
+  <data name="StepUp.Provider" xml:space="preserve">
+    <value>Bekräfta med {0}</value>
+  </data>
+  <data name="StepUp.NoWay" xml:space="preserve">
+    <value>Din användare har inget sätt att bekräfta att det är du här (en lösennyckel eller en identitetsleverantör som ber om en andra faktor). Registrera en lösennyckel först.</value>
+  </data>
+  <data name="StepUp.Stale" xml:space="preserve">
+    <value>Den här sidan är inaktuell eller skickades inte från den här värden. Öppna den igen.</value>
+  </data>
+  <data name="StepUp.SessionEnded" xml:space="preserve">
+    <value>Sessionen avslutades. Logga in igen.</value>
+  </data>
+  <data name="StepUp.SendForm" xml:space="preserve">
+    <value>Skicka formuläret från bekräftelsesidan.</value>
+  </data>
+  <data name="StepUp.LocalOnly" xml:space="preserve">
+    <value>Endast lokal utvecklare, i utvecklingsläge på den här datorn, bekräftar på det här sättet.</value>
+  </data>
+  <data name="StepUp.CantTitle" xml:space="preserve">
+    <value>Kan inte bekräfta här</value>
+  </data>
+  <data name="StepUp.Cant" xml:space="preserve">
+    <value>Logga in först och bekräfta sedan med en identitetsleverantör som den här värden har.</value>
+  </data>
+  <data name="StepUp.NotSameTitle" xml:space="preserve">
+    <value>Inte samma person</value>
+  </data>
+  <data name="StepUp.NotSame" xml:space="preserve">
+    <value>Identitetsleverantören loggade in någon annan än användaren som är inloggad här.</value>
+  </data>
+  <data name="StepUp.NotConfirmedTitle" xml:space="preserve">
+    <value>Inte bekräftad</value>
+  </data>
+  <data name="StepUp.NoAuthTime" xml:space="preserve">
+    <value>Identitetsleverantören angav inte när du loggade in (dess ID-token saknar auth_time), så den kan inte bekräfta en färsk inloggning, vilket krävs för godkännande. Bekräfta med din lösennyckel i stället; om du inte har någon kan en administratör skicka en återställningslänk så att du kan skapa en.</value>
+  </data>
+  <data name="StepUp.NoSecondFactor" xml:space="preserve">
+    <value>Identitetsleverantören bekräftade inte en färsk inloggning med en andra faktor, vilket krävs för godkännande. Försök igen eller bekräfta med din lösennyckel. Om leverantören aldrig gör det (vissa skickar inte påståendet) kan en administratör ange dess regel (StepUpAmr, StepUpAcr eller StepUpAnySignIn) eller ge dig en lösennyckel.</value>
+  </data>
+  <data name="StepUp.SignedOutTitle" xml:space="preserve">
+    <value>Utloggad</value>
+  </data>
+  <data name="StepUp.EndedMeanwhile" xml:space="preserve">
+    <value>Sessionen avslutades under tiden. Logga in igen.</value>
+  </data>
+  <data name="Account.RecoveryUnavailable" xml:space="preserve">
+    <value>Återställning via e-post är inte tillgänglig här. Fråga en administratör.</value>
+  </data>
+  <data name="Account.NotAnEmail" xml:space="preserve">
+    <value>Det där är inte en e-postadress.</value>
+  </data>
+  <data name="Account.RecoveryThrottled" xml:space="preserve">
+    <value>För många återställningsförfrågningar härifrån. Försök igen om en timme.</value>
+  </data>
+  <data name="Account.ProviderOnly" xml:space="preserve">
+    <value>Den här installationen loggar bara in användare via sin identitetsleverantör.</value>
+  </data>
+  <data name="Account.LinkInvalid" xml:space="preserve">
+    <value>Den här länken är inte giltig.</value>
+  </data>
+  <data name="Account.LinkUsed" xml:space="preserve">
+    <value>Den här länken har redan använts.</value>
+  </data>
+  <data name="Account.LinkExpired" xml:space="preserve">
+    <value>Den här länken har gått ut.</value>
+  </data>
+  <data name="Account.LinkUsedOrExpired" xml:space="preserve">
+    <value>Den här länken har redan använts eller har gått ut.</value>
+  </data>
+  <data name="Account.InvitationDone" xml:space="preserve">
+    <value>Du har loggat in sedan den här inbjudan skickades, så den fungerar inte längre. Logga in som du brukar.</value>
+  </data>
+  <data name="Account.Disabled" xml:space="preserve">
+    <value>Den här användaren kan inte logga in här. Fråga en administratör.</value>
+  </data>
+  <data name="Account.LocalDeveloperInvitation" xml:space="preserve">
+    <value>Den här inbjudan skickades av den lokala utvecklaren i en utvecklingsmiljö, så den fungerar inte här. Be en administratör bjuda in dig igen.</value>
+  </data>
+  <data name="Account.LocalDeveloperRecovery" xml:space="preserve">
+    <value>Den här återställningslänken skapades av den lokala utvecklaren i en utvecklingsmiljö, så den fungerar inte här. Be en administratör om en ny.</value>
+  </data>
+  <data name="Link.RevokeOthersMade" xml:space="preserve">
+    <value>{0} skapade den här länken åt dig, så dina andra lösennycklar och lösenord tas bort och du loggas ut överallt annars (dina token och anslutna appar återkallas).</value>
+  </data>
+  <data name="Account.RecoveryDone" xml:space="preserve">
+    <value>Du har loggat in sedan den här återställningslänken skickades, så den fungerar inte längre. Logga in som du brukar eller be om en ny länk.</value>
+  </data>
+  <data name="Account.FlowGone" xml:space="preserve">
+    <value>Den här sidan är inte längre giltig i den här webbläsaren. Öppna länken från mejlet igen.</value>
+  </data>
+  <data name="Account.RecoverAtProvider" xml:space="preserve">
+    <value>Den här användaren loggar in via en identitetsleverantör: återställ åtkomsten där eller fråga en administratör.</value>
+  </data>
+  <data name="Account.NoPasswords" xml:space="preserve">
+    <value>Lösenord används inte här.</value>
+  </data>
+  <data name="Account.NoPasswordsRegister" xml:space="preserve">
+    <value>Lösenord används inte här: registrera en lösennyckel.</value>
+  </data>
+  <data name="Account.PasswordTooShort" xml:space="preserve">
+    <value>Använd minst {0} tecken.</value>
+  </data>
+  <data name="Account.PasswordTooLong" xml:space="preserve">
+    <value>Använd högst 256 tecken.</value>
+  </data>
+  <data name="Account.PasskeyUnknown" xml:space="preserve">
+    <value>Den lösennyckeln är inte registrerad här.</value>
+  </data>
+  <data name="Account.PasskeyNotYours" xml:space="preserve">
+    <value>Den lösennyckeln är inte din: bekräfta med lösennyckeln för användaren som är inloggad här.</value>
+  </data>
+  <data name="Account.PasswordThrottled" xml:space="preserve">
+    <value>För många försök härifrån. Försök igen om 15 minuter.</value>
+  </data>
+  <data name="Account.BadPassword" xml:space="preserve">
+    <value>E-postadressen eller lösenordet stämmer inte. Efter flera misslyckade försök slutar ett lösenord fungera en stund: försök igen senare eller be om en återställningslänk via e-post.</value>
+  </data>
+  <data name="Account.NotInvited" xml:space="preserve">
+    <value>Det finns ingen användare här för {0}. Be en administratör om en inbjudan.</value>
+  </data>
+  <data name="Account.NoUsableKey" xml:space="preserve">
+    <value>Identitetsleverantören skickade ingen verifierad e-postadress och dess subjekt ser ut som en e-postadress, så den kan inte identifiera en användare här. Fråga en administratör.</value>
+  </data>
+  <data name="Account.ReservedKey" xml:space="preserve">
+    <value>Identitetsleverantören skickade ingen verifierad e-postadress och dess subjekt är ett namn som Aronia använder själv, så den kan inte identifiera en användare här. Fråga en administratör.</value>
+  </data>
+  <data name="Account.Indistinct" xml:space="preserve">
+    <value>Den här inloggningen kan inte skiljas från användaren {0}, som loggar in på ett annat sätt. Fråga en administratör.</value>
+  </data>
+  <data name="Account.SignInElsewhere" xml:space="preserve">
+    <value>Det finns redan ett konto för den här adressen här, och det loggar in på ett annat sätt. Logga in som du brukar, eller be en administratör koppla den här inloggningen.</value>
+  </data>
+  <data name="Account.JustLinked" xml:space="preserve">
+    <value>Den här inloggningen kopplades nyss till en annan användare. Försök igen.</value>
+  </data>
+  <data name="Account.CeremonyGone" xml:space="preserve">
+    <value>Starta lösennyckeln igen: servern har ingen aktiv process för det här svaret.</value>
+  </data>
+  <data name="Account.SignInCeremonyGone" xml:space="preserve">
+    <value>Starta inloggningen med lösennyckel igen: servern har ingen aktiv process för det här svaret.</value>
+  </data>
+  <data name="Account.PasskeyRejected" xml:space="preserve">
+    <value>Lösennyckeln accepterades inte ({0}).</value>
+  </data>
+  <data name="Account.PasskeyOtherUser" xml:space="preserve">
+    <value>den skapades för en annan användare</value>
+  </data>
+  <data name="OAuth.CodeThrottled" xml:space="preserve">
+    <value>För många koder har prövats härifrån. Vänta 15 minuter och försök igen.</value>
+  </data>
+  <data name="OAuth.CodeInvalid" xml:space="preserve">
+    <value>Den koden är inte giltig eller har gått ut. Kontrollera koden i din terminal, eller kör aronia login --device igen.</value>
+  </data>
+  <data name="OAuth.NoRole" xml:space="preserve">
+    <value>Din användare ({0}) har ingen roll i den här Aronia-installationen. Be en administratör ge dig en roll.</value>
+  </data>
+  <data name="OAuth.Answered" xml:space="preserve">
+    <value>Den här förfrågan har redan besvarats.</value>
+  </data>
+  <data name="OAuth.CodeAnswered" xml:space="preserve">
+    <value>Den här koden har redan besvarats eller har gått ut. Kör aronia login --device igen.</value>
+  </data>
+  <data name="OAuth.RequestGone" xml:space="preserve">
+    <value>Den här inloggningsförfrågan är inte längre giltig i den här webbläsaren. Börja om från appen.</value>
+  </data>
+  <data name="OAuth.OtherAddress" xml:space="preserve">
+    <value>Den här inloggningsförfrågan startades på en annan adress. Börja om från appen.</value>
+  </data>
+  <data name="OAuth.TookTooLong" xml:space="preserve">
+    <value>Inloggningen tog för lång tid eller så är förfrågan borta. Börja om från appen.</value>
+  </data>
+  <data name="OAuth.SignInFirst" xml:space="preserve">
+    <value>Logga in först. Börja om från appen.</value>
+  </data>
+  <data name="OAuth.ConnectionRevoked" xml:space="preserve">
+    <value>Anslutningen återkallades eller avslutades nyss. Börja om från appen.</value>
+  </data>
+  <data name="OAuth.UserGone" xml:space="preserve">
+    <value>Din användare finns inte längre här. Fråga en administratör.</value>
+  </data>
+  <data name="Email.Greeting" xml:space="preserve">
+    <value>Hej{0},</value>
+  </data>
+  <data name="Email.Invitation.Subject" xml:space="preserve">
+    <value>Du är inbjuden till {0}</value>
+  </data>
+  <data name="Email.Invitation.Body" xml:space="preserve">
+    <value>{0} har bjudit in dig att redigera innehåll på {1}.
+
+Ställ in hur du loggar in (en lösennyckel på den här enheten eller i din lösenordshanterare) här:
+
+{2}
+
+Länken fungerar en gång, till {3}. Om du inte förväntade dig den här inbjudan kan du ignorera mejlet.</value>
+  </data>
+  <data name="Email.InvitationProvider.Body" xml:space="preserve">
+    <value>{0} har gett dig åtkomst att redigera innehåll på {1} ({2}).
+
+Logga in med {3} som {4} när du ansluter en app (en assistent eller aronia CLI) till den.</value>
+  </data>
+  <data name="Email.InvitationProvider.Default" xml:space="preserve">
+    <value>din organisations inloggning</value>
+  </data>
+  <data name="Email.Recovery.Subject" xml:space="preserve">
+    <value>Skapa en ny lösennyckel för {0}</value>
+  </data>
+  <data name="Email.Recovery.Body" xml:space="preserve">
+    <value>Någon (förhoppningsvis du) begärde att återställa inloggningen till {0} som {1}.
+
+Registrera en ny lösennyckel här:
+
+{2}
+
+Länken fungerar en gång, till {3}. Om du inte begärde den kan du ignorera mejlet: inget ändras.</value>
+  </data>
+  <data name="Email.RecoveryByAdmin.Body" xml:space="preserve">
+    <value>{0} skapade en återställningslänk åt dig för att logga in på {1} som {2} igen.
+
+Registrera en ny lösennyckel här:
+
+{3}
+
+Länken fungerar en gång, till {4}. När du använder den ersätts dina andra lösennycklar och lösenord och du loggas ut överallt annars. Om du inte förväntade dig den, ignorera mejlet och meddela {0}: inget ändras förrän länken används.</value>
+  </data>
+  <data name="Email.SignInChanged.Subject" xml:space="preserve">
+    <value>Din inloggning till {0} har ändrats</value>
+  </data>
+  <data name="Email.SignInChanged.Passkey" xml:space="preserve">
+    <value>En ny lösennyckel skapades för {0} på {1} med en återställningslänk, {2}.</value>
+  </data>
+  <data name="Email.SignInChanged.Password" xml:space="preserve">
+    <value>Ett nytt lösenord skapades för {0} på {1} med en återställningslänk, {2}.</value>
+  </data>
+  <data name="Email.SignInChanged.Revoked" xml:space="preserve">
+    <value>Dina andra lösennycklar togs bort, och dina andra inloggningar, token och anslutna appar återkallades.</value>
+  </data>
+  <data name="Email.SignInChanged.Kept" xml:space="preserve">
+    <value>Dina andra lösennycklar, inloggningar, token och anslutna appar fungerar fortfarande.</value>
+  </data>
+  <data name="Email.SignInChanged.NotYou" xml:space="preserve">
+    <value>Om det inte var du, meddela en administratör direkt: de kan inaktivera användaren.</value>
+  </data>
+</root>

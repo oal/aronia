@@ -104,6 +104,10 @@ public sealed class WithheldResultTests
             {
                 (input["from"], input["to"]) = ("published", "draft");
             }
+            else if (operation.Name == "entries.getMany")
+            {
+                input["entries"] = new JsonArray(author.ToString());
+            }
             foreach (var absent in input.Where(p => p.Value is null).Select(p => p.Key).ToList())
             {
                 input.Remove(absent);
@@ -140,7 +144,7 @@ public sealed class WithheldResultTests
         // These show it to a person, so the check above says something about them.
         string[] expected =
         [
-            "entries.get", "entries.update", "entries.replacePart", "entries.diff", "entries.getVersion",
+            "entries.get", "entries.getMany", "entries.update", "entries.replacePart", "entries.diff", "entries.getVersion",
             "changesets.get", "changesets.diff", "changesets.validate", "changesets.publish",
         ];
         Assert.True(expected.All(shown.Contains), $"Shown by: {string.Join(", ", shown)}");
@@ -268,6 +272,47 @@ public sealed class WithheldResultTests
     }
 
     [Fact]
+    public async Task The_undo_of_a_matched_list_carries_no_other_languages_texts()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "form", "inputs")["personalData"] = true);
+        await using var host = await EditedModel.StartAsync();
+        static JsonObject Item(string key, string label) => new()
+        {
+            ["key"] = key, ["type"] = "formInput", ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Item("a", "Personal en a"), Item("b", "Personal en b")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (Guid)created["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Item("a", "Personal nb a"), Item("b", "Personal nb b")) },
+        })).Expect(HttpStatusCode.Created);
+
+        var result = await host.Executor.ExecuteAsync(new UpdateEntry
+        {
+            Entry = new EntryRef(id), Locale = "en", Target = "shared",
+            Set = new JsonObject { ["title"] = "Changed en" },
+            Ops = [new FieldOp("remove", "inputs", Key: "b")],
+        }, new ExecutionOptions(Withholding), Ct);
+        var json = JsonSerializer.Serialize(result, host.Services.GetRequiredService<OperationCatalog>().ResultInfo(
+            host.Services.GetRequiredService<OperationCatalog>().Get(typeof(UpdateEntry))));
+        foreach (var text in new[] { "Personal en a", "Personal en b", "Personal nb a", "Personal nb b" })
+        {
+            Assert.DoesNotContain(text, json, StringComparison.Ordinal);
+        }
+        Assert.Contains("inputs", result.Entry.Withheld ?? []);
+        Assert.NotNull(result.Undo);
+        Assert.Null(result.Undo!.Input["otherLocales"]);
+        var restore = result.Undo.Input["restoreTexts"]!.AsObject();
+        Assert.Equal(["nb"], restore.Select(p => p.Key));
+        Assert.True(Guid.TryParse((string?)restore["nb"], out _));
+    }
+
+    [Fact]
     public async Task A_conflict_markers_reference_stubs_keep_no_title_where_the_reader_may_not_see_it()
     {
         // The referenced entry's title is personal data in the model.
@@ -302,7 +347,7 @@ public sealed class WithheldResultTests
     /// <summary>The result types with field values, or with words about them, that <c>EntryLoader.Withhold</c> has a case for.</summary>
     private static readonly HashSet<string> Withheld = new(StringComparer.Ordinal)
     {
-        "EntryView", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
+        "EntryView", "EntryReads", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
         "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "ChangesetUpdateScheduledResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
         "EntryList", "EntrySearchResult", "RedirectList", "AddressCheck", "ReferenceList",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
@@ -362,6 +407,9 @@ public sealed class WithheldResultTests
         ["errors"] = new JsonArray(new JsonObject { ["pointer"] = "/fields/email", ["code"] = "notUnique", ["message"] = Refusal }),
     };
 
+    /// <summary>How deep <see cref="Make"/> fills a value in: past a lease's actor in a list of entries with their locales.</summary>
+    private const int Deepest = 10;
+
     /// <summary>A value of a type with every property set: the author's email and text that names it where values and messages go.</summary>
     private static object? Make(Type type, Type owner, string name, int depth)
     {
@@ -415,7 +463,7 @@ public sealed class WithheldResultTests
             {
                 return Activator.CreateInstance(type.IsInterface ? typeof(Dictionary<,>).MakeGenericType(items) : type);
             }
-            var one = depth < 8 ? Make(items[0], owner, name, depth + 1) : null;
+            var one = depth < Deepest ? Make(items[0], owner, name, depth + 1) : null;
             var list = Array.CreateInstance(items[0], one is null ? 0 : 1);
             if (one is not null)
             {
@@ -423,7 +471,7 @@ public sealed class WithheldResultTests
             }
             return list;
         }
-        if (depth >= 8)
+        if (depth >= Deepest)
         {
             return null;
         }

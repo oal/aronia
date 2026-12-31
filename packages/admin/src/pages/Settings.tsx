@@ -31,7 +31,14 @@ export function SettingsSection() {
 }
 
 /** Each language's own name, so a person finds theirs whatever language the page is in. */
-const AUTONYMS: { readonly [L in UiLanguage]: string } = { en: "English", nb: "Norsk bokmål" };
+const AUTONYMS: { readonly [L in UiLanguage]: string } = {
+  en: "English",
+  nb: "Norsk bokmål",
+  da: "Dansk",
+  sv: "Svenska",
+  de: "Deutsch",
+  fr: "Français",
+};
 
 const BROWSER = "browser";
 

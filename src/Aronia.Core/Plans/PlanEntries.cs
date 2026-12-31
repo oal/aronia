@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
@@ -56,6 +57,33 @@ internal sealed class PlanEntries
 
     /// <summary>The inputs read for the entry in bulk, when they are still held (the entry wasn't written since).</summary>
     public bool TryGetInputs(Guid id, [NotNullWhen(true)] out EntryInputs? inputs) => _inputs.TryGetValue(id, out inputs);
+
+    /// <summary>
+    /// Inputs that were read whole with only the values under some keys, as <see cref="IContentStore.GetEntryInputsAsync"/> cuts them in
+    /// storage for <see cref="EntryLoader.SummaryInputsAsync"/>: what is loaded from them copies those values, not whole documents.
+    /// </summary>
+    internal static EntryInputs Cut(EntryInputs inputs, IReadOnlySet<string> keys)
+    {
+        return inputs with
+        {
+            Drafts = [.. inputs.Drafts.Select(d => d with { Data = Only(d.Data) })],
+            Versions = [.. inputs.Versions.Select(v => v with { Data = Only(v.Data) })],
+            LastVersions = [.. inputs.LastVersions.Select(v => v with { Data = Only(v.Data) })],
+        };
+
+        JsonObject Only(JsonObject data)
+        {
+            var cut = new JsonObject();
+            foreach (var (key, value) in data)
+            {
+                if (keys.Contains(key))
+                {
+                    cut[key] = value?.DeepClone();
+                }
+            }
+            return cut;
+        }
+    }
 
     /// <summary>The site of an entry that was read (null: it has none). An entry never changes site, so writes keep this.</summary>
     public bool TryGetSite(Guid id, out string? site) => Sites.TryGetValue(id, out site);

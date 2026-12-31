@@ -83,6 +83,57 @@ internal sealed class EntryOutcome(EntryPlan plan, LoadedEntry after, IReadOnlyL
     /// <summary>The computed values of the documents the entry will have, computed during validation (<see cref="Publishing.CheckComputed"/>).</summary>
     public IReadOnlyDictionary<DocumentKey, JsonObject?>? Computed { get; set; }
 
+    /// <summary>The references of the documents the entry will have, found during validation.</summary>
+    public Publishing.EntryReferences? References { get; private set; }
+
+    private readonly Dictionary<DocumentKey, (JsonObject? Invariant, JsonObject? Variant)> _looked = [];
+
+    /// <summary>
+    /// Finds the references of the entry's documents in <paramref name="live"/>, and gives those of the published parts whose target's type
+    /// must be read (<see cref="FieldValues.DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/>). They look through one copy
+    /// (<see cref="LoadedEntry.ToLookThrough"/>), which is kept for the field rules (<see cref="Looked"/>) until <see cref="LetGo"/>.
+    /// </summary>
+    public IReadOnlyList<Guid> FindReferences(OperationContext ctx, IReadOnlyList<DocumentKey> live)
+    {
+        foreach (var key in live)
+        {
+            _looked[key] = Stored(After, key);
+        }
+        _copy = After.ToLookThrough();
+        References = Publishing.ReferencesIn(ctx, _copy, live);
+        foreach (var (_, part) in Published)
+        {
+            _versionReferences[part.Published!.Data] = [.. ValueWalker.References(ctx.Schema, part.Schema, Looked(part.Locale))];
+        }
+        return [.. Published.SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, Looked(p.After.Locale)))];
+    }
+
+    /// <summary>What the field rules say of its published parts, when they could be checked as its references were found.</summary>
+    public IReadOnlyList<(PartState Part, FieldIssue Issue)>? Issues { get; set; }
+
+    private LoadedEntry? _copy;
+
+    private readonly Dictionary<JsonObject, IReadOnlyList<ReferenceOccurrence>> _versionReferences = new(ReferenceEqualityComparer.Instance);
+
+    /// <summary>A published part's version values, to be looked through and not changed: the copy its references were found in, until <see cref="LetGo"/>.</summary>
+    public JsonObject Looked(string locale) => (_copy ??= After.ToLookThrough()).AllParts.First(p => p.Locale == locale).Published!.Data;
+
+    /// <summary>Lets go of the copy: a publish holds its outcomes until the last entry is written.</summary>
+    public void LetGo() => _copy = null;
+
+    /// <summary>The references in a version the publish makes, as validation found them.</summary>
+    public IReadOnlyList<ReferenceOccurrence> VersionReferences(ContentSchema schema, PartSchema part, VersionRow version) =>
+        _versionReferences.TryGetValue(version.Data, out var found) ? found : [.. ValueWalker.References(schema, part, (JsonObject)version.Data.DeepClone())];
+
+    /// <summary>The entries a document refers to, found during validation, while <paramref name="entry"/> has the versions that were validated.</summary>
+    public IReadOnlyList<Guid>? TargetsOf(LoadedEntry entry, DocumentKey key) =>
+        _looked.TryGetValue(key, out var looked) && Stored(entry, key) is var (invariant, variant)
+            && ReferenceEquals(looked.Invariant, invariant) && ReferenceEquals(looked.Variant, variant)
+            ? References?.Targets.GetValueOrDefault(key) : null;
+
+    private static (JsonObject? Invariant, JsonObject? Variant) Stored(LoadedEntry entry, DocumentKey key) =>
+        (entry.Invariant.Published?.Data, entry.Type.HasVariants ? entry.Variant(key.Locale)?.Published?.Data : null);
+
     /// <summary>The canonical routes the entry will have.</summary>
     public IReadOnlyList<RouteRow> CanonicalRoutes => [.. Routes.Where(r => r.Kind == RouteRow.Canonical)];
 
@@ -215,6 +266,12 @@ internal static class Publisher
         return outcomes;
     }
 
+    /// <summary>The way out of a language without a required text, in a changeset that takes writes.</summary>
+    internal const string TakeOut = " Or take that language out with changesets.removeEntry, with parts naming it.";
+
+    /// <summary>The same in a scheduled changeset, which takes no writes.</summary>
+    internal const string TakeOutScheduled = " The changeset is scheduled: unschedule it first (changesets.unschedule), take that language out with changesets.removeEntry and parts naming it, then schedule it and update it again.";
+
     /// <summary>
     /// Validates the publish as a whole against <paramref name="state"/> (the future published state before it), which
     /// it then holds the publish's after-states and planned routes. Without <paramref name="problems"/> it throws the first
@@ -253,31 +310,39 @@ internal static class Publisher
             await state.PrefetchRoutedChildrenAsync(routed, ct).ConfigureAwait(false);
         }
 
-        await state.PrefetchTargetTypesAsync(outcomes.Where(o => !o.Plan.OnlyReroutes)
-            .SelectMany(o => o.Published).SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, p.After.Published!.Data)), ct).ConfigureAwait(false);
+        var judged = outcomes.Where(o => !o.Plan.OnlyReroutes).ToList();
+        var doubtful = new List<Guid>();
+        foreach (var outcome in judged)
+        {
+            var targets = outcome.FindReferences(ctx, state.LiveKeys(outcome.After));
+            outcome.Issues = null;
+            if (targets.Count == 0)
+            {
+                // Nothing to read before its fields are checked: they are while its values are open, which then aren't held.
+                outcome.Issues = FieldIssues(ctx, state, outcome);
+                outcome.LetGo();
+            }
+            doubtful.AddRange(targets);
+        }
+        await state.PrefetchTargetTypesAsync(doubtful, ct).ConfigureAwait(false);
 
-        await Publishing.PrefetchReferrersAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
-        await PublishUntilRules.PrefetchAsync(ctx, state, outcomes.Where(o => !o.Plan.OnlyReroutes), ct).ConfigureAwait(false);
+        await Publishing.PrefetchReferrersAsync(ctx, state, judged, ct).ConfigureAwait(false);
+        await PublishUntilRules.PrefetchAsync(ctx, state, judged, ct).ConfigureAwait(false);
 
         var holdingThemselves = await Publishing.FindHoldingThemselvesAsync(state, outcomes, ct).ConfigureAwait(false);
 
-        var references = new Dictionary<Guid, (IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> Required, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguage)>();
-        foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))
-        {
-            references[outcome.After.Entry.Id] = Publishing.References(ctx, outcome.After, state.LiveKeys(outcome.After));
-        }
         // [RequiresTargetLanguage] is judged only when the entry's content is published: an unpublish, an end time or a move
         // of an entry that was live before the mark was added isn't refused.
-        await state.PrefetchEntryVariantsAsync(outcomes.Where(o => !o.Plan.OnlyReroutes && o.Plan.Publish.Count > 0)
-            .SelectMany(o => references[o.After.Entry.Id].TargetLanguage).Select(x => x.Ref.Target), changesetId, ct).ConfigureAwait(false);
+        await state.PrefetchEntryVariantsAsync(judged.Where(o => o.Plan.Publish.Count > 0)
+            .SelectMany(o => o.References!.TargetLanguage).Select(x => x.Ref.Target), changesetId, ct).ConfigureAwait(false);
 
         // A page whose routes alone are recomputed isn't published: what is published stays under rules that came after it
         // (a target's new minimum visibility, [Unique]) until it is published again, as with every schema change.
-        foreach (var outcome in outcomes.Where(o => !o.Plan.OnlyReroutes))
+        foreach (var outcome in judged)
         {
             try
             {
-                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, references, outcomes.Count, changesetId, publishMoment ?? ctx.Now, validationScope, ct).ConfigureAwait(false);
+                await ValidateEntryAsync(ctx, state, outcome, holdingThemselves, outcomes.Count, changesetId, publishMoment ?? ctx.Now, validationScope, ct).ConfigureAwait(false);
             }
             catch (ProblemException ex) when (!Fail.IsBusy(ex))
             {
@@ -295,6 +360,7 @@ internal static class Publisher
                 }
                 problems.Add(new ChangesetProblem(named.Entry, named.Problem));
             }
+            outcome.LetGo();
         }
 
         if (problems is { Count: > 0 })
@@ -306,8 +372,7 @@ internal static class Publisher
         await Routing.PlanAsync(ctx, state, outcomes, ct, problems).ConfigureAwait(false);
     }
 
-    private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyDictionary<Guid, Guid> holdingThemselves,
-        IReadOnlyDictionary<Guid, (IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> Required, IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> TargetLanguage)> references, int count,
+    private static async ValueTask ValidateEntryAsync(OperationContext ctx, FutureState state, EntryOutcome outcome, IReadOnlyDictionary<Guid, Guid> holdingThemselves, int count,
         Guid? changesetId, DateTimeOffset publishMoment, ValidationScope validationScope, CancellationToken ct)
     {
         var before = outcome.Before;
@@ -365,35 +430,53 @@ internal static class Publisher
 
         // Field rules on every published part's merged result: exactly the fields each draft changed, over what is
         // published now.
-        var issues = parts
-            .SelectMany(p =>
-            {
-                var fields = p.CurrentFields;
-                return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Concat(RetiredTexts(p, fields)).Select(i => (Part: p, Issue: i));
-            })
-            .ToList();
+        var issues = outcome.Issues ?? FieldIssues(ctx, state, outcome);
         if (issues.Count > 0)
         {
             var reason = issues.Any(i => i.Issue.Code == "requiredMissing") ? ValidationReason.RequiredMissing : ValidationReason.FieldInvalid;
+            var changesetState = changesetId is { } stateId
+                ? (await ctx.Content.GetChangesetAsync(stateId, ct).ConfigureAwait(false))?.State
+                : null;
             ProblemFix? incompleteFix = null;
             if (changesetId is { } incompleteChangeset && issues.FirstOrDefault(i => i.Issue.Code == "requiredMissing").Part is { } incompletePart)
             {
-                incompleteFix = new ProblemFix("changesets.removeEntry", new JsonObject
-                {
-                    ["changeset"] = incompleteChangeset.ToString(),
-                    ["entry"] = entry.Id.ToString(),
-                    ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
-                    // Without it the draft is thrown away for good. An entry created in the changeset refuses it and says why.
-                    ["move"] = true,
-                });
+                incompleteFix = changesetState is not (ChangesetStates.Open or ChangesetStates.InReview or ChangesetStates.Approved)
+                    ? new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = incompleteChangeset.ToString() })
+                    : new ProblemFix("changesets.removeEntry", new JsonObject
+                    {
+                        ["changeset"] = incompleteChangeset.ToString(),
+                        ["entry"] = entry.Id.ToString(),
+                        ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
+                        // Without it the draft is thrown away for good. An entry created in the changeset refuses it and says why.
+                        ["move"] = true,
+                    });
             }
+            static string Describe((PartState Part, FieldIssue Issue) i) =>
+                i.Issue.Message + (i.Issue.Item is { } item ? $" in item '{item}'" : "") + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'");
+            var missing = issues.Where(i => i.Issue.Code == "requiredMissing" && !i.Part.IsInvariant)
+                .Select(i => (i.Issue.Item, i.Part.Locale)).Distinct().ToList();
+            var hint = "Set the fields listed in 'errors' on the draft, then publish again.";
+            if (missing.Count > 0)
+            {
+                hint += " The required text is missing in " +
+                    string.Join(", ", missing.Select(m => (m.Item is null ? "the language" : $"item '{m.Item}' in") + $" '{m.Locale}'")) + ".";
+                if (incompleteFix?.Operation == "changesets.unschedule")
+                {
+                    hint += TakeOutScheduled;
+                }
+                else if (incompleteFix?.Operation == "changesets.removeEntry")
+                {
+                    hint += TakeOut;
+                }
+            }
+            hint += parts.SelectMany(p => RetiredTexts(p, p.CurrentFields)).Any()
+                ? " A retired field can't be set: discard the draft if the entry is published, or leave [Filterable] (on a slug, [Sortable] too) off the field in the model."
+                : "";
             throw Fail.Validation(reason, "The entry can't be published",
-                string.Join(" ", issues.Select(i => i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'") + ".")) +
+                string.Join(" ", issues.Select(i => Describe(i) + ".")) +
                     (count > 1 ? $" (entry '{entry.Id}')" : ""),
-                "Set the fields listed in 'errors' on the draft, then publish again." + (parts.SelectMany(p => RetiredTexts(p, p.CurrentFields)).Any()
-                    ? " A retired field can't be set: discard the draft if the entry is published, or leave [Filterable] (on a slug, [Sortable] too) off the field in the model."
-                    : ""),
-                [.. issues.Select(i => new ProblemError(i.Issue.Path, i.Issue.Code, i.Issue.Message + (i.Part.IsInvariant ? "" : $" in '{i.Part.Locale}'"))
+                hint,
+                [.. issues.Select(i => new ProblemError(i.Issue.Path, i.Issue.Code, Describe(i))
                 {
                     Entry = entry.Id,
                     Locale = i.Part.IsInvariant ? null : i.Part.Locale,
@@ -407,13 +490,16 @@ internal static class Publisher
         {
             throw Publishing.HoldsItself(ctx.Schema, after, through);
         }
-        var (required, targetLanguage) = references[entry.Id];
+        var (required, targetLanguage) = (outcome.References!.Required, outcome.References.TargetLanguage);
         await Publishing.CheckRequiredReferencesAsync(ctx, state, after, required, ct).ConfigureAwait(false);
         if (parts.Count > 0)
         {
             Publishing.CheckTargetLanguages(ctx, state, after, targetLanguage, changesetId);
         }
         await Publishing.CheckReferenceVisibilityAsync(ctx, state, before, after, required, ct).ConfigureAwait(false);
+
+        // A passed end time is reported before the refusals of the unpublish it would cause: the time can't succeed whatever else changes.
+        PublishUntilRules.ValidatePassed(ctx, state, outcome, publishMoment);
 
         var liveBefore = state.LiveKeys(before);
         var liveAfter = state.LiveKeys(after);
@@ -423,13 +509,21 @@ internal static class Publisher
             await Publishing.CheckChildrenAsync(ctx, state, before, after, ct).ConfigureAwait(false);
         }
 
-        await PublishUntilRules.ValidateAsync(ctx, state, outcome, required, publishMoment, ct).ConfigureAwait(false);
+        await PublishUntilRules.ValidateAsync(ctx, state, outcome, required, ct).ConfigureAwait(false);
 
         // Last: a field that breaks a rule says more than the model's code failing on it.
         outcome.Computed = Publishing.CheckComputed(ctx, state, after);
         // And after every core check: the host's own publish checks, once for each language this publish makes live.
         ctx.Validators.Validate(state, outcome, validationScope, ct);
     }
+
+    /// <summary>What the field rules say of the versions the publish makes of an entry's parts.</summary>
+    private static IReadOnlyList<(PartState Part, FieldIssue Issue)> FieldIssues(OperationContext ctx, FutureState state, EntryOutcome outcome) =>
+        [.. outcome.Plan.Publish.SelectMany(p =>
+        {
+            var fields = outcome.Looked(p.Locale);
+            return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Concat(RetiredTexts(p, fields)).Select(i => (p, i));
+        })];
 
     /// <summary>
     /// The texts in a part's retired fields that their indexes can't hold. Nobody can shorten one, so what is published already may be again:
@@ -1426,11 +1520,13 @@ internal static class Publisher
             {
                 version = version with { ParentVersionIds = [.. version.ParentVersionIds, checkpoint.Id] };
             }
-            await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
-
-            var oldBase = beforePart.BaseFields;
-            var newBase = publishedPart.Schema.Upgrade(version.Data);
-            var publishedChanged = publishedPart.Schema.ChangedFields(newBase, oldBase);
+            // The version's values are in the part's shape already (Prepare made them so), and the old ones are copied only for a draft to rebase.
+            // A copy is written and looked through (LoadedEntry.ToLookThrough): the version, and the changes told of below, last until the whole
+            // publish is written, and SQLite looks inside what it writes.
+            var newBase = (JsonObject)version.Data.DeepClone();
+            await ctx.Content.InsertVersionAsync(version with { Data = newBase }, ct).ConfigureAwait(false);
+            var publishedChanged = publishedPart.Schema.ChangedFrom(newBase, beforePart.BaseStored);
+            JsonObject? oldBase = null;
             var row = publishedPart.Part;
             if (publishedChanged.Count > 0)
             {
@@ -1444,7 +1540,7 @@ internal static class Publisher
             foreach (var draft in drafts.Where(d => d.Locale == publishedPart.Locale && d.ChangesetId != changesetId))
             {
                 hasShared |= draft.ChangesetId is null;
-                row = await RebaseAsync(ctx, publishedPart, row, draft, oldBase, newBase, version.Id, Revision, ct).ConfigureAwait(false);
+                row = await RebaseAsync(ctx, publishedPart, row, draft, oldBase ??= beforePart.BaseFields, newBase, version.Id, Revision, ct).ConfigureAwait(false);
             }
             if (changesetId is not null && !hasShared && publishedChanged.Count > 0)
             {
@@ -1455,12 +1551,14 @@ internal static class Publisher
 
             await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
             await ctx.Content.InsertVersionReferencesAsync(
-                EntryWrites.VersionReferences(ctx.Schema, publishedPart.Schema, entry.Id, publishedPart.Locale, version.Id, version.Data), ct).ConfigureAwait(false);
+                EntryWrites.VersionReferences(entry.Id, publishedPart.Locale, version.Id, outcome.VersionReferences(ctx.Schema, publishedPart.Schema, version)), ct).ConfigureAwait(false);
             await ctx.Content.SetPublishedReferencesAsync(entry.Id, publishedPart.Locale, version.Id, version.Id, beforePart.Base?.Id, ct).ConfigureAwait(false);
             after = after.WithPart(publishedPart with { Part = row, Published = version });
 
             var changed = publishedChanged;
-            changes.AddRange(FieldChanges.Between(beforePart.Schema, beforePart.Published is null ? null : oldBase, newBase, changed));
+            changes.AddRange(beforePart.Published is null
+                ? FieldChanges.Between(beforePart.Schema, null, version.Data, changed)
+                : FieldChanges.Between(beforePart.Schema, oldBase ?? beforePart.BaseOf(changed), newBase, changed));
             publishedParts.Add(new PublishedPart(publishedPart.IsInvariant ? null : publishedPart.Locale, version.Id, version.Number, changed));
         }
 
@@ -1582,7 +1680,7 @@ internal static class Publisher
             };
         }
         // The routes just written are the planned ones (when the entry has documents).
-        var stubsAfter = await Publishing.ProjectAsync(ctx, after, ct, type.IsPage ? outcome.CanonicalRoutes : [], outcome.Computed).ConfigureAwait(false);
+        var stubsAfter = await Publishing.ProjectAsync(ctx, after, ct, type.IsPage ? outcome.CanonicalRoutes : [], outcome.Computed, outcome).ConfigureAwait(false);
 
         var cacheTags = new List<string> { $"e:{entry.Id}" };
         cacheTags.AddRange(routeChanges.CacheTags);

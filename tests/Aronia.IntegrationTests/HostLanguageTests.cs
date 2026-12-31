@@ -113,9 +113,13 @@ public sealed partial class RemoteMcpTests
         // Accept-Language's order and quality count; no and nn choose nb; a language the host doesn't ship is skipped.
         Assert.Equal("nb", (await PageAsync(host, "/auth/recover", "no")).Lang);
         Assert.Equal("nb", (await PageAsync(host, "/auth/recover", "nn-NO,en;q=0.5")).Lang);
-        Assert.Equal("nb", (await PageAsync(host, "/auth/recover", "de-DE,de;q=0.9,nb;q=0.8")).Lang);
-        Assert.Equal("en", (await PageAsync(host, "/auth/recover", "de-DE,en;q=0.9,nb;q=0.8")).Lang);
-        Assert.Equal("en", (await PageAsync(host, "/auth/recover", "fr-FR")).Lang);
+        Assert.Equal("da", (await PageAsync(host, "/auth/recover", "da-DK,en;q=0.8")).Lang);
+        Assert.Equal("sv", (await PageAsync(host, "/auth/recover", "sv-SE,en;q=0.8")).Lang);
+        Assert.Equal("de", (await PageAsync(host, "/auth/recover", "de-DE,en;q=0.8")).Lang);
+        Assert.Equal("fr", (await PageAsync(host, "/auth/recover", "fr-FR,en;q=0.8")).Lang);
+        Assert.Equal("nb", (await PageAsync(host, "/auth/recover", "es-ES,es;q=0.9,nb;q=0.8")).Lang);
+        Assert.Equal("en", (await PageAsync(host, "/auth/recover", "es-ES,en;q=0.9,nb;q=0.8")).Lang);
+        Assert.Equal("en", (await PageAsync(host, "/auth/recover", "ja-JP")).Lang);
         Assert.Equal("en", (await PageAsync(host, "/auth/recover", null)).Lang);
         var recover = await PageAsync(host, "/auth/recover", "nb");
         Assert.Contains("<title>Sett opp en ny passnøkkel</title>", recover.Html, StringComparison.Ordinal);

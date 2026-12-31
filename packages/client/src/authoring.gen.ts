@@ -4229,6 +4229,70 @@ export interface EntriesGetResult {
   withheld?: string[] | null;
 }
 
+export interface EntriesGetManyInput {
+  entries: string[];
+}
+
+export interface EntriesGetManyResult {
+  items: ({
+    id: string;
+    locales: ({
+      id: string;
+      type: string;
+      locale: string | null;
+      sys: {
+        site: string | null;
+        visibility?: string[];
+        effectiveVisibility?: (string[])[];
+        publishUntil?: string | null;
+        publishUntilEntry?: string | null;
+        publishUntilLocale?: string | null;
+        publishUntilFailed?: { [key: string]: JsonValue } | null;
+        publishUntilChanged?: boolean | null;
+        visibilityChanged?: boolean;
+        version: string | null;
+        revision: number;
+        status: "unpublished" | "published" | "changed";
+        title: string | null;
+        url: string | null;
+        address?: string | null;
+        addressNeeds?: string[] | null;
+        alternates?: { [key: string]: string };
+        locales?: string[];
+        createdAt: string;
+        updatedAt: string;
+        publishedAt: string | null;
+        firstPublishedAt: string | null;
+        parent: string | null;
+        leases?: ({
+          locale: string | null;
+          layer: string | null;
+          field: string | null;
+          actor: {
+            kind: "user" | "service" | "system";
+            id: string;
+            client: string | null;
+            origin?: string | null;
+          };
+          name: string | null;
+          since: string;
+          expiresAt: string;
+        })[] | null;
+        conflicts?: JsonValue[] | null;
+        rights?: {
+          variant: string[];
+          invariant: string[];
+          matchedItems: boolean;
+          duplicate?: boolean;
+        } | null;
+      };
+      fields: { [key: string]: JsonValue };
+      withheld?: string[] | null;
+    })[];
+  })[];
+  rest?: string[];
+}
+
 export interface EntriesGetVersionInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
@@ -6040,6 +6104,8 @@ export interface EntriesUpdateInput {
     before?: string | null;
     value?: JsonValue;
   })[] | null;
+  /** For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders. */
+  restoreTexts?: { [key: string]: string | null } | null;
   /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
   baseRevision?: number | null;
   changeset?: string | null;
@@ -8529,6 +8595,7 @@ export interface SyncSourcesResult {
     } | null;
     cursor: string | null;
     pendingChangeset: string | null;
+    /** True when the last sync read this source's change feed to its end, whether its sync changeset is still waiting or has already been published; false otherwise. */
     caughtUp: boolean;
     lastSyncedAt: string | null;
     lastPublishedAt: string | null;
@@ -9473,6 +9540,8 @@ export interface AuthoringOperations {
   "entries.find": { input: EntriesFindInput; result: EntriesFindResult };
   /** Read an entry as the Authoring API sees it in a locale: the invariant part and the locale's variant, each a shared draft's changed fields over the published version. References come back as stubs. */
   "entries.get": { input: EntriesGetInput; result: EntriesGetResult };
+  /** Read many entries whole, each in every locale it has, as the shared draft has them: what an export reads. Each read is what entries.get returns, except that a reference names only its target's id and type (no title or URL), and leases, conflicts and rights are left out. An entry that isn't there is left out; those the answer had no room for come back in rest. */
+  "entries.getMany": { input: EntriesGetManyInput; result: EntriesGetManyResult };
   /** Read one version of an entry (published or a checkpoint): the part's fields as it holds them, read through the key history into the current schema's shape. */
   "entries.getVersion": { input: EntriesGetVersionInput; result: EntriesGetVersionResult };
   /** Move a tree page: to another parent (or to be a root with root: true), and/or among its siblings (after/before a sibling, published or not). Its subtree's URLs follow it, and the old ones redirect. Refused when the parent doesn't take the page type, is the page or one of its descendants, or was created in the same changeset (only pages created there can be under it: publish the parent first, or create the page under it in this changeset). A published page moved in the shared draft moves on the live site now, so the call needs the confirm token from its dry run, whose 'moved' lists the URLs it changes. A page that isn't published gets a new place in the shared draft (it takes it when it publishes). With a changeset (or for an agent), the move is recorded there and happens when it publishes. A move under a more public parent makes its pages more public: that needs content.visibility and the dry run's confirm token, in a changeset too ('visibility' lists the pages). */
@@ -9661,7 +9730,7 @@ export interface AuthoringOperations {
   "users.recover": { input: UsersRecoverInput; result: UsersRecoverResult };
   /** Revoke an invited user's pending invitation: its link stops working. The user stays invited, with their roles, so users.invite sends a new link; users.delete removes them. You need every permission the user has. */
   "users.revokeInvitation": { input: UsersRevokeInvitationInput; result: UsersRevokeInvitationResult };
-  /** Set your own preferences: the language of the host's pages, the admin and the emails you get (en or nb; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't. */
+  /** Set your own preferences: the language of the host's pages, the admin and the emails you get (en, nb, da, sv, de or fr; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't. */
   "users.setPreferences": { input: UsersSetPreferencesInput; result: UsersSetPreferencesResult };
   /** Set the roles assigned to a user (replacing the assigned ones; roles from configuration and from an identity provider stay): roles everywhere, and grants of roles limited to a site, a subtree (a page id), content types, locales or the user's own entries. Each grant added or removed must give only permissions you have, from grants of yours with limits no narrower than its own, and you can't take roles.manage away from yourself (nobody might be left to give it back), nor from the last user who has signed in and holds it through stored roles when no configuration grant gives it to someone who isn't disabled. */
   "users.setRoles": { input: UsersSetRolesInput; result: UsersSetRolesResult };
@@ -9729,6 +9798,7 @@ export const AUTHORING_ROUTES = {
   "entries.events": { method: "GET", path: "entries/{entry}/events", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
   "entries.find": { method: "GET", path: "entries", params: [], status: 200, dryRun: false, file: false, stream: false },
   "entries.get": { method: "GET", path: "entries/{entry}", params: ["entry"], status: 200, dryRun: false, file: false, stream: false },
+  "entries.getMany": { method: "POST", path: "entries/get-many", params: [], status: 200, dryRun: false, file: false, stream: false },
   "entries.getVersion": { method: "GET", path: "entries/{entry}/versions/{version}", params: ["entry", "version"], status: 200, dryRun: false, file: false, stream: false },
   "entries.move": { method: "POST", path: "entries/{entry}/move", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
   "entries.publish": { method: "POST", path: "entries/{entry}/publish", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },

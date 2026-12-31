@@ -52,11 +52,24 @@ describe("t", () => {
   it("fills placeholders, picks plural forms and formats numbers in the language", () => {
     const en = createI18n("en");
     const nb = createI18n("nb");
+    const da = createI18n("da");
+    const sv = createI18n("sv");
+    const de = createI18n("de");
+    const fr = createI18n("fr");
     expect(en.t("review.count", { count: 1 })).toBe("1 entry.");
     expect(en.t("review.count", { count: 1200 })).toBe("1,200 entries.");
     expect(nb.t("review.count", { count: 1 })).toBe("1 oppføring.");
     expect(nb.t("review.count", { count: 3 })).toBe("3 oppføringer.");
     expect(nb.t("passkeys.added", { name: "Telefon" })).toBe("La til Telefon.");
+    expect(da.t("review.count", { count: 1 })).toBe("1 post.");
+    expect(da.t("review.count", { count: 3 })).toBe("3 poster.");
+    expect(sv.t("review.count", { count: 1 })).toBe("1 post.");
+    expect(sv.t("review.count", { count: 3 })).toBe("3 poster.");
+    expect(de.t("review.count", { count: 1 })).toBe("1 Eintrag.");
+    expect(de.t("review.count", { count: 3 })).toBe("3 Einträge.");
+    expect(fr.t("review.count", { count: 1 })).toBe("1 entrée.");
+    expect(fr.t("review.count", { count: 3 })).toBe("3 entrées.");
+    expect(fr.t("review.count", { count: 1_000_000 })).toContain("entrées.");
   });
 
   it("formats relative times and lists in the language", () => {
@@ -69,24 +82,32 @@ describe("t", () => {
 });
 
 describe("pickLanguage", () => {
-  const shipped = ["en", "nb"];
+  const shipped = ["en", "nb", "da", "sv", "de", "fr"];
   it("takes the person's preference first", () => {
     expect(pickLanguage("nb", ["en-US"], shipped)).toBe("nb");
+    expect(pickLanguage("da", ["en-US"], shipped)).toBe("da");
+    expect(pickLanguage("sv", ["en-US"], shipped)).toBe("sv");
+    expect(pickLanguage("de", ["en-US"], shipped)).toBe("de");
+    expect(pickLanguage("fr", ["en-US"], shipped)).toBe("fr");
     expect(pickLanguage("en", ["nb-NO"], shipped)).toBe("en");
   });
   it("else the browser's languages in order, by their primary subtag", () => {
     expect(pickLanguage(null, ["nb-NO", "en"], shipped)).toBe("nb");
-    expect(pickLanguage(null, ["de-DE", "nb", "en"], shipped)).toBe("nb");
+    expect(pickLanguage(null, ["da-DK", "en"], shipped)).toBe("da");
+    expect(pickLanguage(null, ["sv-SE", "en"], shipped)).toBe("sv");
+    expect(pickLanguage(null, ["de-AT", "en"], shipped)).toBe("de");
+    expect(pickLanguage(null, ["fr-CA", "en"], shipped)).toBe("fr");
+    expect(pickLanguage(null, ["es-ES", "nb", "en"], shipped)).toBe("nb");
     expect(pickLanguage(null, ["en-GB", "nb"], shipped)).toBe("en");
   });
   it("reads Norwegian without a written standard, and Nynorsk, as Bokmål in the browser's order", () => {
     expect(pickLanguage(null, ["no"], shipped)).toBe("nb");
-    expect(pickLanguage(null, ["nn-NO", "de"], shipped)).toBe("nb");
+    expect(pickLanguage(null, ["nn-NO", "es"], shipped)).toBe("nb");
     expect(pickLanguage(null, ["nn", "en"], shipped)).toBe("nb");
     expect(pickLanguage(null, ["en", "nn"], shipped)).toBe("en");
   });
   it("else English, and never a language the host doesn't ship", () => {
-    expect(pickLanguage(null, ["de-DE", "fr"], shipped)).toBe("en");
+    expect(pickLanguage(null, ["es-ES", "ja"], shipped)).toBe("en");
     expect(pickLanguage("nb", ["nb-NO"], ["en"])).toBe("en");
     expect(pickLanguage("xx", [], shipped)).toBe("en");
   });
@@ -99,5 +120,19 @@ describe("messages that come from elsewhere", () => {
     expect(ceremonyMessage(new NoPasskeyError(), createI18n("nb"))).toBe("Ingen passnøkkel ble opprettet. Prøv igjen.");
     const nb = Object.values(catalogs.nb).flatMap((m) => (typeof m === "string" ? [m] : Object.values(m)));
     expect(nb.filter((text) => typeof text === "string" && /tilgangsnøk/i.test(text))).toEqual([]);
+  });
+
+  it("formats scheduled times and weekdays in every shipped UI language", async () => {
+    const { formatInZone, weekdayOf } = await import("../src/pages/changeset/zones.js");
+    expect(weekdayOf("2026-12-08", "en")).toBe("Tuesday");
+    expect(weekdayOf("2026-12-08", "nb")).toBe("tirsdag");
+    expect(weekdayOf("2026-12-08", "da")).toBe("tirsdag");
+    expect(weekdayOf("2026-12-08", "sv")).toBe("tisdag");
+    expect(weekdayOf("2026-12-08", "de")).toBe("Dienstag");
+    expect(weekdayOf("2026-12-08", "fr")).toBe("mardi");
+    expect(formatInZone("2026-12-08T08:00:00Z", "Europe/Berlin", "de")).toContain("Dienstag");
+    expect(formatInZone("2026-12-08T08:00:00Z", "Europe/Paris", "fr")).toContain("mardi");
+    expect(formatInZone("2026-12-08T08:00:00Z", "Europe/Copenhagen", "da")).toContain("tirsdag");
+    expect(formatInZone("2026-12-08T08:00:00Z", "Europe/Stockholm", "sv")).toContain("tisdag");
   });
 });

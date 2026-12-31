@@ -10,7 +10,7 @@ type Page = { [key: string]: Json };
 const idOf = (n: number) => `0195f3b0-0000-7000-8000-0000001${n.toString(16).padStart(5, "0")}`;
 
 const SECTIONS: readonly (readonly [string, readonly (readonly [string, readonly string[]])[]])[] = [
-  ["Visit us", [["Opening hours", []], ["Branches", ["Main library", "Harbour branch", "Hillside branch", "The book bus"]], ["Getting here", ["By bus and tram", "Parking", "Step-free access and wheelchair loans at every branch"]], ["Rooms to book", ["Study rooms", "Meeting rooms", "The recording studio"]]]],
+  ["Visit us", [["Opening hours", []], ["Branches", ["Main library", "Harbor branch", "Hillside branch", "The book bus"]], ["Getting here", ["By bus and tram", "Parking", "Step-free access and wheelchair loans at every branch"]], ["Rooms to book", ["Study rooms", "Meeting rooms", "The recording studio"]]]],
   ["Borrow and read", [["Become a member", ["Children", "Students", "Visitors"]], ["E-books and audiobooks", ["On a phone", "On an e-reader"]], ["Loans and renewals", []], ["Request a book we don't have from another library in the country", []]]],
   ["What's on", [["Talks", ["Garden talk in April", "An evening about maps"]], ["Courses", ["Beginner's bookbinding", "Family history"]], ["For children", ["Story time", "Coding club", "Summer reading"]]]],
   ["For schools", [["Class visits", []], ["Book boxes", []], ["Reading weeks", ["Year 3", "Year 5", "Year 7"]]]],
@@ -52,7 +52,7 @@ function build(): BigSite {
   for (let i = 1; i <= 2140; i++) add(`Reading list ${i}`, catalogue);
   const about = add("About the library", home);
   for (const name of ["Staff", "Board members", "Annual reports", "Jobs", "Press"]) add(name, about);
-  const edited = new Set(["Opening hours", "Harbour branch", "News story 2", "News story 47", "Reading list 45", "Jobs"].map((t) => ids[t]));
+  const edited = new Set(["Opening hours", "Harbor branch", "News story 2", "News story 47", "Reading list 45", "Jobs"].map((t) => ids[t]));
   const inApril = new Set(["What's on", "Garden talk in April", "News story 1"].map((t) => ids[t]));
   const off = new Set(["Coding club", "Annual reports"].map((t) => ids[t]));
   const members = ids["Board members"];

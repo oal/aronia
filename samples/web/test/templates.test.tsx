@@ -45,6 +45,8 @@ const article: Article = {
     kind: "guide",
     author: { id: "0195f3a2-0000-7000-8000-000000000003", type: "author", sys: { title: "Ingrid", url: null } },
     hero: null,
+    video: null,
+    audio: null,
     tags: [{ id: "0195f3a2-0000-7000-8000-000000000004", type: "tag", sys: { title: "Hiking", url: null } }],
     sections: [
       {

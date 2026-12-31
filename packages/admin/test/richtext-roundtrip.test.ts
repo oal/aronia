@@ -101,6 +101,83 @@ describe("the editor's schema is the document format", () => {
     }
   });
 
+  const heading = (level: number, text: string): JsonObject => ({ type: "heading", attrs: { level }, content: [{ type: "text", text }] });
+  const paragraph = (text: string): JsonObject => ({ type: "paragraph", content: [{ type: "text", text }] });
+  const storedDoc = (...content: JsonObject[]): JsonObject => ({ type: "doc", attrs: { schemaVersion: 1 }, content });
+  const typesOf = (node: ReturnType<typeof toEditorNode>) => [...Array(node.childCount)].map((_, index) => node.child(index).type.name);
+
+  it("keeps a paragraph right after a heading and adds no slot", () => {
+    const stored = storedDoc(heading(2, "Overview"), paragraph("The first sentence."));
+    const loaded = toEditorNode(schema, stored);
+    expect(typesOf(loaded)).toEqual(["heading", "paragraph"]);
+    expect(loaded.child(1).textContent).toBe("The first sentence.");
+    expect(fromEditorNode(loaded)).toEqual(stored);
+  });
+
+  it("puts a slot between headings and keeps the paragraph that follows them", () => {
+    const stored = storedDoc(heading(2, "Overview"), heading(2, "Details"), paragraph("The details."));
+    const loaded = toEditorNode(schema, stored);
+    expect(typesOf(loaded)).toEqual(["heading", "paragraph", "heading", "paragraph"]);
+    expect(loaded.child(1).textContent).toBe("");
+    expect(loaded.child(3).textContent).toBe("The details.");
+    expect(fromEditorNode(loaded)).toEqual(stored);
+  });
+
+  it("gives headings-only content (and a trailing heading) a slot after every heading, never stored", () => {
+    const headingsOnly = storedDoc(heading(2, "Overview"), heading(2, "Details"));
+    const loaded = toEditorNode(schema, headingsOnly);
+    expect(typesOf(loaded)).toEqual(["heading", "paragraph", "heading", "paragraph"]);
+    expect(fromEditorNode(loaded)).toEqual(headingsOnly);
+
+    const trailing = storedDoc(heading(2, "Only"));
+    expect(typesOf(toEditorNode(schema, trailing))).toEqual(["heading", "paragraph"]);
+    expect(fromEditorNode(toEditorNode(schema, trailing))).toEqual(trailing);
+  });
+
+  it("handles heading levels 1 and 3", () => {
+    const stored = storedDoc(heading(1, "One"), heading(3, "Three"), paragraph("Text."));
+    const loaded = toEditorNode(schema, stored);
+    expect(typesOf(loaded)).toEqual(["heading", "paragraph", "heading", "paragraph"]);
+    expect(fromEditorNode(loaded)).toEqual(stored);
+  });
+
+  it("leaves a document without headings as it is", () => {
+    const stored = storedDoc(paragraph("One."), paragraph("Two."));
+    const loaded = toEditorNode(schema, stored);
+    expect(typesOf(loaded)).toEqual(["paragraph", "paragraph"]);
+    expect(fromEditorNode(loaded)).toEqual(stored);
+  });
+
+  it.each([
+    ["blockquote", { type: "blockquote", content: [paragraph("Quoted.")] }],
+    ["bulletList", { type: "bulletList", content: [{ type: "listItem", content: [paragraph("One.")] }] }],
+    ["orderedList", { type: "orderedList", content: [{ type: "listItem", content: [paragraph("One.")] }] }],
+    ["codeBlock", { type: "codeBlock", content: [{ type: "text", text: "const a = 1;" }] }],
+    ["horizontalRule", { type: "horizontalRule" }],
+    ["table", { type: "table", content: [{ type: "tableRow", content: [{ type: "tableCell", content: [paragraph("Cell.")] }] }] }],
+    ["component", { type: "component", attrs: { key: "c1", componentType: "callout", fields: {} } }],
+  ] as [string, JsonObject][])("gives a heading followed by %s a writing slot, never stored", (_name, block) => {
+    const stored = storedDoc(heading(2, "Overview"), block);
+    const loaded = toEditorNode(schema, stored);
+    expect(typesOf(loaded)).toEqual(["heading", "paragraph", loaded.child(2).type.name]);
+    expect(loaded.child(1).textContent).toBe("");
+    expect(fromEditorNode(loaded)).toEqual(stored);
+  });
+
+  it("stores typed text in the slot and drops empty slots", () => {
+    const typed = schema.nodes["doc"]!.create(null, [
+      schema.nodes["heading"]!.create({ level: 2 }, schema.text("Overview")),
+      schema.nodes["paragraph"]!.create(null, schema.text("The first sentence.")),
+      schema.nodes["heading"]!.create({ level: 2 }, schema.text("Details")),
+      schema.nodes["paragraph"]!.create(),
+    ]);
+    expect(fromEditorNode(typed)["content"]).toEqual([
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Overview" }] },
+      { type: "paragraph", content: [{ type: "text", text: "The first sentence." }] },
+      { type: "heading", attrs: { level: 2 }, content: [{ type: "text", text: "Details" }] },
+    ]);
+  });
+
   it("writes the attributes a node didn't have only when they differ from their defaults", () => {
     const doc = toEditorNode(schema, { type: "doc", attrs: { schemaVersion: 1 }, content: [] });
     expect(fromEditorNode(doc)).toEqual({ type: "doc", attrs: { schemaVersion: 1 }, content: [] });

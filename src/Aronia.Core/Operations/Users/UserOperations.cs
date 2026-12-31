@@ -97,11 +97,15 @@ public static class UiLanguages
 {
     public const string English = "en";
     public const string NorwegianBokmal = "nb";
+    public const string Danish = "da";
+    public const string Swedish = "sv";
+    public const string German = "de";
+    public const string French = "fr";
 
     /// <summary>The default when a person has chosen none and the browser asks for none of these.</summary>
     public const string Default = English;
 
-    public static readonly IReadOnlyList<string> All = [English, NorwegianBokmal];
+    public static readonly IReadOnlyList<string> All = [English, NorwegianBokmal, Danish, Swedish, German, French];
 
     public static ProblemError? Check(string? language, string pointer) =>
         language is null || All.Contains(language) ? null : new ProblemError(pointer, "badInput", $"'{pointer.TrimStart('/')}' must be one of {string.Join(", ", All)}");
@@ -335,7 +339,7 @@ public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation
 }
 
 [Operation("users.setPreferences", Effect = Effect.Write, Scope = Scopes.ContentRead, Idempotent = true,
-    Summary = "Set your own preferences: the language of the host's pages, the admin and the emails you get (en or nb; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.")]
+    Summary = "Set your own preferences: the language of the host's pages, the admin and the emails you get (en, nb, da, sv, de or fr; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.")]
 [HttpEndpoint("PUT", "users/me/preferences")]
 [OperationExample("Norwegian", """{ "language": "nb" }""")]
 [OperationExample("Back to the browser's language", """{ "language": null }""")]
@@ -343,7 +347,7 @@ public sealed record InviteUser : IOperation<UserInvited>, IValidatableOperation
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record SetUserPreferences : IOperation<UserPreferences>, IValidatableOperation
 {
-    /// <summary>One of the languages the host ships (<c>en</c>, <c>nb</c>), or null for none.</summary>
+    /// <summary>One of the languages the host ships (<c>en</c>, <c>nb</c>, <c>da</c>, <c>sv</c>, <c>de</c>, <c>fr</c>), or null for none.</summary>
     public string? Language { get; init; }
 
     public IEnumerable<ProblemError> Validate()

@@ -7,9 +7,11 @@ import { useApp, usePreviewTemplates, useSite } from "../../app.js";
 import { entryPlaces } from "../../editor/preview/changesetPage.js";
 import { previewOrigin, samePath, sitePath } from "../../editor/preview/link.js";
 import { useI18n } from "../../i18n/i18n.js";
+import type { EntryChange } from "../../model/changes.js";
 import { addressOf, usesByEntry } from "../../model/uses.js";
 import { publishedPlace, useChangesetComparison, type PublishedPlace } from "../compare/published.js";
 import type { CompareSearch } from "../compare/search.js";
+import type { EntryDiff } from "../changeset/decision.js";
 import type { ReviewRow } from "./entries.js";
 
 /** How many entries that use the selected one are looked at (one step out). */
@@ -66,8 +68,21 @@ export interface ReviewPages {
   isNew: boolean | null;
 }
 
-/** `enabled`: this person may read previews here and the changeset has pages to compare. */
-export function useReviewPages({ id, row, published, search, enabled }: { id: string; row: ReviewRow | null; published: boolean; search: CompareSearch; enabled: boolean }): ReviewPages {
+/**
+ * The locale the review's page is read in: the locale of the change the person is on, else the first changed part's in
+ * the changeset's order, else null (the site's default).
+ */
+export function reviewLocale(diff: EntryDiff | undefined, current: EntryChange | null): string | null {
+  if (diff === undefined) return null;
+  if (current !== null && current.part >= 0) {
+    const locale = diff.parts[current.part]?.locale ?? null;
+    if (locale !== null) return locale;
+  }
+  return diff.parts.find((p) => (p.changes.length > 0 || (p.conflicts?.length ?? 0) > 0) && p.locale !== null)?.locale ?? null;
+}
+
+/** `enabled`: this person may read previews here and the changeset has pages to compare. `locale`: the locale of the change the person is on. */
+export function useReviewPages({ id, row, published, search, enabled, locale }: { id: string; row: ReviewRow | null; published: boolean; search: CompareSearch; enabled: boolean; locale: string | null }): ReviewPages {
   const { t } = useI18n();
   const { api } = useApp();
   const { sites } = useSite();
@@ -75,10 +90,10 @@ export function useReviewPages({ id, row, published, search, enabled }: { id: st
   const selected = row?.id ?? null;
   const down = row?.down ?? false;
   const places = useQuery({
-    queryKey: ["compare-places", id, selected, down],
-    enabled: enabled && selected !== null && !published,
+    queryKey: ["compare-places", id, selected, down, locale],
+    enabled: enabled && selected !== null && !published && row?.diff != null,
     retry: false,
-    queryFn: () => entryPlaces(api, id, selected!, null, down, row?.created === true),
+    queryFn: () => entryPlaces(api, id, selected!, locale, down, row?.created === true),
   });
   const publishedOwn = useMemo(() => (row?.compared ? publishedPlace(row.compared) : null), [row]);
   const own = published ? publishedOwn : (places.data ?? null);

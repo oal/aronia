@@ -9,8 +9,12 @@ using Aronia.Serialization;
 
 namespace Aronia.Content;
 
-/// <summary>A validation finding on one field, with a JSON Pointer into the entry.</summary>
-public sealed record FieldIssue(string Path, string Code, string Message);
+/// <summary>A validation finding on one field, with a JSON Pointer into the entry and the item holding it, when it is in a list or component.</summary>
+public sealed record FieldIssue(string Path, string Code, string Message)
+{
+    /// <summary>The key of the item whose field the finding is about, when the field is inside a component or list item.</summary>
+    public string? Item { get; init; }
+}
 
 /// <summary>
 /// Shape and validation rules for field values. Values are checked for their kind on every write (a number field
@@ -69,7 +73,7 @@ public static class FieldValues
             FieldKind.Geo => Geo(field, pointer, value),
             FieldKind.Json => Json(field, pointer, value),
             FieldKind.List => List(field, pointer, value),
-            _ => throw Invalid(field, pointer, "has a structured kind; normalise it with a ValueNormalizer"),
+            _ => throw Invalid(field, pointer, "has a structured kind; normalize it with a ValueNormalizer"),
         };
     }
 
@@ -476,7 +480,9 @@ public static class FieldValues
     {
         if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type)
         {
-            Check(type, fields, schema, pointer + "/fields", issues, allowed, patterns);
+            var itemKey = item["key"] is JsonValue key && key.GetValueKind() == JsonValueKind.String ? key.GetValue<string>() : null;
+            Action<FieldIssue> report = issue => issues(itemKey is not null && issue.Item is null ? issue with { Item = itemKey } : issue);
+            Check(type, fields, schema, pointer + "/fields", report, allowed, patterns);
         }
     }
 
@@ -538,7 +544,7 @@ public static class FieldValues
                     ? null
                     : "isn't an absolute https or http URL (https://example.com/page)";
             case TextFormats.Color:
-                return text.Length is 4 or 7 && text[0] == '#' && text.Skip(1).All(Uri.IsHexDigit) ? null : "isn't a colour as #rgb or #rrggbb (#1a7f5a)";
+                return text.Length is 4 or 7 && text[0] == '#' && text.Skip(1).All(Uri.IsHexDigit) ? null : "isn't a color as #rgb or #rrggbb (#1a7f5a)";
             default:
                 return null;
         }

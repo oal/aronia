@@ -1,15 +1,15 @@
 # 14 Forms
 
-The contract between a page's form and the site, and how Razor draws and sends it. The CMS keeps submissions in `Aronia.Forms`; what is stored, the admin's inbox and the email are in [10 Platform](10-platform.md#forms).
+The contract between a page's form and the site, and how Razor, TanStack Start and Astro draw and send it. The CMS keeps submissions in `Aronia.Forms`; what is stored, the admin's inbox and the email are in [10 Platform](10-platform.md#forms).
 
 ## Forms
 
 There are two kinds of forms, for different things:
 
-- **An editor's form** is a `FormEntry` of the optional `Aronia.Forms` package, built in the admin without a deploy. Front-end components draw it, and it posts to `/__aronia/form` on the site. Its page stays cacheable and it has no antiforgery token. Razor sites add `Aronia.Forms.Razor` (`AddRazorForms()`): `<FormView Value="Entry.Form" />` draws it with a view per input (`FormInputView<T>`). A site replaces one input's view or the whole form. A form that isn't live draws nothing.
+- **An editor's form** is a `FormEntry` of the optional `Aronia.Forms` package, built in the admin without a deploy. Front-end components draw it, and it posts to `/__aronia/form` on the site. Its page stays cacheable and it has no antiforgery token. Razor sites add `Aronia.Forms.Razor` (`AddRazorForms()`): `<FormView Value="Entry.Form" />` draws it with a view per input (`FormInputView<T>`). Astro sites draw it with `<Form value={form} />` from the forms package. A site replaces one input's view or the whole form. A form that isn't live draws nothing.
 - **An ordinary endpoint's form** is for typed input for business logic. It posts to the app's own endpoint with an antiforgery token, so the page is `no-store`; put it on a page of its own read a lot. It never posts to `/__aronia/form`.
 
-The contract for sending is written for every front end (Razor and TanStack Start now, Astro later). `tests/fixtures/forms` holds its cases: `bodies.json`, `origin.json`, `answers.json` and `messages.json`.
+The contract for sending is written for every front end (Razor, TanStack Start and Astro). `tests/fixtures/forms` holds its cases: `bodies.json`, `origin.json`, `answers.json` and `messages.json`.
 
 ### Address and origin
 
@@ -84,7 +84,7 @@ Messages that the site writes itself come from `FormMessages`: English and Norwe
 
 ### Two forms on one page
 
-The copies of one form are numbered in render order (`0`, `1`, …), taken before the view awaits anything. Each form is counted for itself, since a layout and a page may render in a different order when the page is drawn again, and the answers would then land on the wrong form. Razor numbers the copies itself (`FormRenderSession`). A React site numbers them with the `instance` prop on each `<Form>` (`0`, `1`, …), and reads each copy's state with `formStateOf(formId, instance)`; a state that names another instance is ignored by that form, so two copies given the same state still put answers and errors on the posted one only. In development, two mounted forms with the same id and instance warn once in the console to set `instance`. Input ids include the form's id, its instance and the input's place, so two forms or the same form twice have unique ids. A `422` page puts the answers and errors on the posted instance only.
+The copies of one form are numbered in render order (`0`, `1`, …), taken before the view awaits anything. Each form is counted for itself, since a layout and a page may render in a different order when the page is drawn again, and the answers would then land on the wrong form. Razor numbers the copies itself (`FormRenderSession`). A React site numbers them with the `instance` prop on each `<Form>` (`0`, `1`, …), and reads each copy's state with `formStateOf(formId, instance)`; a state that names another instance is ignored by that form, so two copies given the same state still put answers and errors on the posted one only. In development, two mounted forms with the same id and instance warn once in the console to set `instance`. Astro sites number them the same way: each copy takes its `instance` prop (`0` when left out), and in development two copies of one form with the same instance warn in the console, naming the form and the instance. Input ids include the form's id, its instance and the input's place, so two forms or the same form twice have unique ids. A `422` page puts the answers and errors on the posted instance only.
 
 ### Accessibility and appearance
 
@@ -137,4 +137,14 @@ A site replaces the whole form with `FormView.ChildContent`, a `RenderFragment<F
 - How a JavaScript front end gets a site's own message texts: English and Norwegian are built in (`FormMessages`), and a site passes other languages or changed texts as `messages` by locale to `<Form>` and to the handler's `forms.messages`, or a function of the locale. A locale with none falls back to English. The built-in texts are the same as `Aronia.Forms.FormMessages`, held by `tests/fixtures/forms/messages.json`.
 - In preview the form shows `FormMessages.Preview`, the handler sends the preview token the site resolved from its cookie, and the CMS checks every answer and stores and sends nothing. When the preview can't be checked, the post is not sent on and answers `503`.
 
-The trial of status 422 on Astro comes with its own pull request.
+### Astro
+
+Astro sites draw a form with the forms package's `<Form>` component and mount the endpoint with the middleware's `forms` option. `value` is the form entry read whole; a reference stub, a draft or `null` draws nothing. `instance` says which copy of the form on the page it is: `0` when left out, `1`, ...; in development two copies of one form with the same instance warn in the console, naming the form and the instance. `components` replaces one input's markup by type (`{ formEmailInput: MyEmailInput }`, which gets `field` and `context`); `form` replaces the whole form with an Astro component that gets `context`; `messages` adds languages or changes texts, and `class` adds a class to the wrapper. The markup is the React and Razor markup: the same classes, ids, labels, required indicators, `aria-describedby`, `aria-invalid`, honeypot and error summary with `tabindex="-1"` and `autofocus`. A form that isn't live draws nothing.
+
+The site is `forms.site`, else the middleware's `site`, else `main`; in preview it is the preview's site. The visitor's address is Astro's `clientAddress`, sent in `Aronia-Visitor-Address` for the rate limit and a spam check only, never a request header. Visitor groups come from the middleware's `visitor` hook (`signedIn` for an empty list), never in preview. The service token is `forms.token` or `ARONIA_FORMS_TOKEN` (scope `forms:submit`), the wait for the CMS is at most ten seconds, `forms.messages` adds visitor messages and `forms.path` moves the address from `/__aronia/form`.
+
+**The trial: Astro can draw the posted page again with status `422`.** A plain post with problems is answered with the posted page's HTML and status `422`; `429` and `503` likewise with the try-again notice and the kept answers. The answer is `no-store`, has the protective headers, `Retry-After` on `429`, and no cache tag. A page that can't be drawn (one that is prerendered, fails or is gone) answers the status with an empty body. A posted page that rewrites to another address keeps the post's state, and so does the sent message after a `303`. The posted page is rendered as a `GET` through the site's whole middleware chain, with the post's state for the posted form and copy, and it is never read from or put into the page cache. Astro has no public way to tell a page route from an endpoint before rendering, so an endpoint at a posted page address runs as a `GET` of that address, never as a `POST` to the forms address; a page's own effects on `GET` are the site's responsibility. With JavaScript, the form's external script puts the posted page's address back in the browser when it is still the forms address; there is no inline script. Without JavaScript the browser's address stays the forms address.
+
+A request with the sent cookie or the `aronia_form` query parameter is never read from or put into the page cache, is `no-store`, and carries no cache tag; it shows the sent message only when both the cookie of that form and copy and the parameter are present. An ordinary page with a form stays cacheable.
+
+Behind a proxy that ends TLS, the site's public host is in Astro's `security.allowedDomains` and the proxy sends `X-Forwarded-Proto: https` (and `X-Forwarded-Host` when it changes the host); Astro's own origin check stays on and refuses a plain form post without `Sec-Fetch-Site` otherwise.

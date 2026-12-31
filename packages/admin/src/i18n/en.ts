@@ -1,4 +1,4 @@
-// The admin's own text in English: this catalog defines every key. Placeholders are {name}; a message that depends on a
+// The admin's own text in American English: this catalog defines every key. Placeholders are {name}; a message that depends on a
 // number gives its plural forms ({ one, other }) and takes {count}. Keep it plain and short; say what to do.
 import type { Message } from "./types.js";
 
@@ -516,6 +516,7 @@ export const en = {
   "editor.entry": "This entry",
   "editor.details": "Details",
   "editor.inspector": "Fields, problems, and details",
+  "editor.strip": "Notices",
   "editor.tab.fields": "Fields",
 
   // The preview pane
@@ -737,6 +738,7 @@ export const en = {
   "editor.list.remove": "Remove {name}",
   "editor.list.moved": "Moved {name} to position {position} of {count}.",
   "editor.list.removed": "Removed {name}.",
+  "editor.list.undo": "Undo",
   "editor.list.itemMenu": "More actions for {name}",
   "editor.list.addBefore": "Add above",
   "editor.list.addAfter": "Add below",
@@ -899,7 +901,7 @@ export const en = {
   "editor.media.noPicture": "No picture to show. The file has only sound, or this browser can't show its video.",
   "editor.media.download": "Download",
   "editor.components.add": "Add {type}",
-  "editor.components.addMenu": "Add component",
+  "editor.components.addMenu": "Add to {label}",
   "editor.components.added": "Added {type}.",
   "editor.components.none": "No components yet.",
   "editor.objects.add": "Add item",
@@ -938,7 +940,8 @@ export const en = {
   "matched.removeTitle": "Remove {name} from all languages?",
   "matched.removeQuestion": "This removes the item and its text in {languages}. You can still restore it from History or the published version.",
   "matched.removeConfirm": "Remove from all languages",
-  "matched.undoLostTexts": "Restored with empty text in {languages}. Previous text can be recovered from History or the published version.",
+  "matched.undoFailed": "Couldn't undo the removal. Try again.",
+  "matched.undoNotRestored": "Restored without text in {languages}. That version is gone, so the text can't be recovered.",
   "conflict.changedBy": "{name} edited this while you were working.",
   "conflict.elsewhere": "The draft has a different value here.",
   "conflict.changed": "Someone else edited this while you were working.",
@@ -1810,7 +1813,7 @@ export const en = {
   "shared.only": "Draft only",
   "shared.onlyText": "Never published and not in this request (shown from draft).",
   "shared.add": "Add to request",
-  "shared.addNamed": "Add {title} to request",
+  "shared.addNamed": "Add to request: {title}",
   "shared.adding": "Adding…",
   "shared.added": "Added {title} to request.",
   "shared.addThenChoose": "Selecting this adds it to the request",
@@ -1936,6 +1939,8 @@ export const en = {
   "changeset.warning.title": "Check these languages",
   "changeset.warning.languagesEntered": "Drafts in {languages} will also move into this request. All drafted languages of an entry move together.",
   "changeset.warning.textsLost": "Some content in {languages} is replaced or removed. Previous content is preserved in History or the published version.",
+  "changeset.warning.textsKept": "Changes made later in {languages} were kept.",
+  "changeset.warning.textsNotRestored": "The version for {languages} is gone, so the restored items have no text.",
   "changeset.fix.takeOut": "Remove {languages} from request",
   "changeset.fix.takeOutShared": "Remove shared fields from request",
   "changeset.fix.text": "Removed items return to the draft.",

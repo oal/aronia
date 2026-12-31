@@ -36,7 +36,7 @@ const fields = (editable = [{ path: "heading", label: "Heading", multiLine: fals
   entry: "e1",
   locale: "en",
   editable,
-  messages: { start: "Editing {label}", startMultiLine: "Editing {label}", commit: "{label} changed", cancel: "Cancelled" },
+  messages: { start: "Editing {label}", startMultiLine: "Editing {label}", commit: "{label} changed", cancel: "Canceled" },
 });
 const edits = (posted: { data: unknown }[]) =>
   posted.map((p) => p.data as { type: string; phase?: string; value?: string; path?: string }).filter((d) => d.type === "aronia:edit").map((d) => `${d.phase}:${d.path}:${d.value}`);

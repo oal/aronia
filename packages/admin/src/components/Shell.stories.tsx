@@ -171,7 +171,7 @@ export const FilledSmallPhone: Story = { ...Filled, globals: { viewport: { value
 export const LargeSite: Story = { args: { path: "/content", page: "tree" }, parameters: { fakeHost: bigSiteHost({ twoSites: true }), site: "main" } };
 
 /** An entry's address: the panel's tree marks the page and has opened those above it. */
-export const LargeSiteAPageOpen: Story = { args: { path: `/entries/${bigSite.ids["Harbour branch"]}` }, parameters: { fakeHost: bigSiteHost({ twoSites: true }), site: "main" } };
+export const LargeSiteAPageOpen: Story = { args: { path: `/entries/${bigSite.ids["Harbor branch"]}` }, parameters: { fakeHost: bigSiteHost({ twoSites: true }), site: "main" } };
 
 /** At phone width: the page first, the panel closed, the bar small. */
 export const Phone: Story = {

@@ -178,6 +178,12 @@ public sealed class OperationContext
     /// <summary>Entries whose place grant limits were checked up front (a create, by its parent): their draft writes in this operation aren't asked again.</summary>
     internal HashSet<Guid> LimitChecked { get; } = [];
 
+    /// <summary>
+    /// What a plan's steps have drafted in its changeset, while its projection waits for the last step
+    /// (<see cref="Entries.DraftProjection.ProjectDeferredAsync"/>); null when each write projects what it wrote.
+    /// </summary>
+    internal Entries.DeferredProjections? DeferredProjections { get; set; }
+
     /// <summary>The layers whose draft-routes lock a batch projection has already chosen and taken, while it runs.</summary>
     internal HashSet<Guid>? DraftRouteLocksDecided { get; set; }
 

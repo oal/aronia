@@ -19,6 +19,7 @@ import { Button, Notice, SelectField } from "../components/ui.js";
 import { useReadChangeset, useWorkingChangeset, useWorkingState } from "../components/WorkingIn.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
 import { useHints } from "../live/LiveProvider.js";
+import { touchesForm } from "../live/invalidate.js";
 import { useLivePoll } from "../live/poll.js";
 import { usePresence, usePresent, useReportPresence } from "../live/presence.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
@@ -90,6 +91,7 @@ import type { EndScope } from "./endTime/EndTimeFields.js";
 import { allEndFailures, allEndTimes, EndFailedNotes } from "./endTime/EndTimes.js";
 import { PublishEntryDialog, publishActionFor, publishesDirectly, type Released } from "./PublishEntry.js";
 import { useReleasedToast } from "./publish/released.js";
+import { useMatchedRemovalUndo } from "./matchedUndo.js";
 import { refreshAfterChange } from "../components/refresh.js";
 import { Toast } from "../components/Toast.js";
 import { mayDuplicate, rightsFor, writes } from "../model/rights.js";
@@ -362,6 +364,14 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     carried.key === last.current?.key &&
     (changeset === carried.to || (working.changeset === carried.to && changeset === carried.from));
   const loaded = goesOn || (settled && belongs && !schema.isPending && !entry.isPending && !entry.isFetching);
+  // No form is open that could read the entry again: the page does, once something happened to it.
+  const nothingOpen = settled && !goesOn && !entry.isFetching && (entry.isError || found?.open === false);
+  useHints(
+    (hint) => hint.kind === "change" && (sameId(hint.entry, id) || (hint.entry === null && changeset !== null && sameId(hint.changeset, changeset))),
+    () => {
+      if (nothingOpen) void entry.refetch();
+    },
+  );
   if (schema.isError) return <ProblemNotice error={schema.error} />;
   if (settled && !goesOn && found !== undefined && !found.open) {
     return (
@@ -623,7 +633,7 @@ function Editor({
   // show (an answer older than what the form has is ignored).
   const reread = useCallback(() => session.reread(), [session]);
   useHints(
-    (hint) => hint.kind === "change" && sameId(hint.entry, target.entry) && sameId(hint.changeset, target.changeset) && (hint.locale === null || target.locale === null || hint.locale === target.locale),
+    (hint) => touchesForm(hint, target),
     () => void saving.refresh(),
   );
   const pollMs = useLivePoll(REFRESH_MS);
@@ -847,6 +857,7 @@ function Editor({
   // The field the pane's page is editing in place (M17-C): its row is marked while the page has it.
   const [onPage, setOnPage] = useState<string | null>(null);
   const pageLocale = type.localized ? target.locale : null;
+  const matchedUndo = useMatchedRemovalUndo(session);
   const ctx = useFormValue({
     saving,
     onPage,
@@ -862,6 +873,7 @@ function Editor({
     otherLanguages: otherLocaleCodes,
     otherValues,
     readOtherValues,
+    onMatchedRemoved: matchedUndo.onMatchedRemoved,
     checked,
     sharedHint: target.locale !== null && defaultLocale !== null && target.locale !== defaultLocale,
     // The page in the pane follows a plain text field as the editor types (M17-B): only to an overlay that takes
@@ -1797,6 +1809,7 @@ function Editor({
       ) : null}
       {asking !== null ? <RequestReviewDialog view={asking} isOpen onClose={() => setAsking(null)} onAsked={async () => {}} onFollow={onFollow} onDone={() => announce(t("manage.reviewRequested"))} /> : null}
       <Toast message={earlier.message} onClose={earlier.closeMessage} />
+      <Toast message={matchedUndo.message} onClose={matchedUndo.onClose} />
       {leaving}
     </FormContext.Provider>
   );

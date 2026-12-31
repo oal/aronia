@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:75a31f0ad382b559d79f7532dea17385f6677d4a93ba216b614ac5ef47256382"
+    "x-aronia-catalog-hash": "sha256:04cb40a565012501b53ce0f926d7a4c5afcab13ff534f2fc5b9b63a85e913c41"
   },
   "servers": [
     {
@@ -3251,6 +3251,72 @@
         "x-aronia-reasons": [
           "not_found/entry",
           "refused/missingPermission",
+          "usage/badInput"
+        ]
+      }
+    },
+    "/entries/get-many": {
+      "post": {
+        "operationId": "entries.getMany",
+        "summary": "Read many entries whole, each in every locale it has, as the shared draft has them: what an export reads. Each read is what entries.get returns, except that a reference names only its target's id and type (no title or URL), and leases, conflicts and rights are left out. An entry that isn't there is left out; those the answer had no room for come back in rest.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesGetManyInput"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Two entries in all their locales",
+                  "value": {
+                    "entries": [
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                      "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f91"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesGetManyResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "read",
+        "x-aronia-scope": "content:read",
+        "x-aronia-permissions": [
+          "content.read"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": false,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
           "usage/badInput"
         ]
       }
@@ -14001,7 +14067,7 @@
     "/users/me/preferences": {
       "put": {
         "operationId": "users.setPreferences",
-        "summary": "Set your own preferences: the language of the host's pages, the admin and the emails you get (en or nb; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.",
+        "summary": "Set your own preferences: the language of the host's pages, the admin and the emails you get (en, nb, da, sv, de or fr; null clears it, and then your browser's language counts, else English). Only a stored user has preferences, and only the person sets them: a service, an agent acting for the person, or the local developer before it signs in on the host's pages, can't.",
         "tags": [
           "users"
         ],
@@ -37023,6 +37089,376 @@
           "fields"
         ]
       },
+      "EntriesGetManyInput": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 100
+          }
+        },
+        "required": [
+          "entries"
+        ],
+        "additionalProperties": false
+      },
+      "EntriesGetManyResult": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "locales": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "type": {
+                        "type": "string"
+                      },
+                      "locale": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "sys": {
+                        "type": "object",
+                        "properties": {
+                          "site": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "visibility": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "effectiveVisibility": {
+                            "type": "array",
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "publishUntil": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "publishUntilEntry": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "publishUntilLocale": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "publishUntilFailed": {
+                            "type": [
+                              "object",
+                              "null"
+                            ]
+                          },
+                          "publishUntilChanged": {
+                            "type": [
+                              "boolean",
+                              "null"
+                            ]
+                          },
+                          "visibilityChanged": {
+                            "type": "boolean"
+                          },
+                          "version": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
+                          "revision": {
+                            "type": "integer"
+                          },
+                          "status": {
+                            "enum": [
+                              "unpublished",
+                              "published",
+                              "changed"
+                            ]
+                          },
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "url": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "address": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
+                          "addressNeeds": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "alternates": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          "locales": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "createdAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "updatedAt": {
+                            "type": "string",
+                            "format": "date-time"
+                          },
+                          "publishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "firstPublishedAt": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "date-time"
+                          },
+                          "parent": {
+                            "type": [
+                              "string",
+                              "null"
+                            ],
+                            "format": "uuid"
+                          },
+                          "leases": {
+                            "type": [
+                              "array",
+                              "null"
+                            ],
+                            "items": {
+                              "type": "object",
+                              "properties": {
+                                "locale": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "layer": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ],
+                                  "format": "uuid"
+                                },
+                                "field": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "actor": {
+                                  "type": "object",
+                                  "properties": {
+                                    "kind": {
+                                      "enum": [
+                                        "user",
+                                        "service",
+                                        "system"
+                                      ]
+                                    },
+                                    "id": {
+                                      "type": "string"
+                                    },
+                                    "client": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    },
+                                    "origin": {
+                                      "type": [
+                                        "string",
+                                        "null"
+                                      ]
+                                    }
+                                  },
+                                  "required": [
+                                    "kind",
+                                    "id",
+                                    "client"
+                                  ]
+                                },
+                                "name": {
+                                  "type": [
+                                    "string",
+                                    "null"
+                                  ]
+                                },
+                                "since": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                },
+                                "expiresAt": {
+                                  "type": "string",
+                                  "format": "date-time"
+                                }
+                              },
+                              "required": [
+                                "locale",
+                                "layer",
+                                "field",
+                                "actor",
+                                "name",
+                                "since",
+                                "expiresAt"
+                              ]
+                            }
+                          },
+                          "conflicts": {
+                            "type": [
+                              "array",
+                              "null"
+                            ]
+                          },
+                          "rights": {
+                            "type": [
+                              "object",
+                              "null"
+                            ],
+                            "properties": {
+                              "variant": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "invariant": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              },
+                              "matchedItems": {
+                                "type": "boolean"
+                              },
+                              "duplicate": {
+                                "type": "boolean"
+                              }
+                            },
+                            "required": [
+                              "variant",
+                              "invariant",
+                              "matchedItems"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "site",
+                          "version",
+                          "revision",
+                          "status",
+                          "title",
+                          "url",
+                          "createdAt",
+                          "updatedAt",
+                          "publishedAt",
+                          "firstPublishedAt",
+                          "parent"
+                        ]
+                      },
+                      "fields": {
+                        "type": "object"
+                      },
+                      "withheld": {
+                        "type": [
+                          "array",
+                          "null"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "type",
+                      "locale",
+                      "sys",
+                      "fields"
+                    ]
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "locales"
+              ]
+            }
+          },
+          "rest": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
       "EntriesGetVersionInput": {
         "type": "object",
         "properties": {
@@ -46264,6 +46700,20 @@
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
             "maxItems": 1000
           },
+          "restoreTexts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders."
+          },
           "baseRevision": {
             "type": [
               "integer",
@@ -47291,6 +47741,20 @@
             },
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
             "maxItems": 1000
+          },
+          "restoreTexts": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version. A dry run's ids are placeholders."
           },
           "baseRevision": {
             "type": [
@@ -58581,7 +59045,8 @@
                   "format": "uuid"
                 },
                 "caughtUp": {
-                  "type": "boolean"
+                  "type": "boolean",
+                  "description": "True when the last sync read this source's change feed to its end, whether its sync changeset is still waiting or has already been published; false otherwise."
                 },
                 "lastSyncedAt": {
                   "type": [
@@ -63870,8 +64335,8 @@
           {
             "code": "conflict",
             "reason": "noRoomBetween",
-            "description": "No sort key fits between the two neighbours' keys: they are equal, or adjacent (as 'b' and 'b0').",
-            "hint": "Move one of the neighbours (it gets a new key), then try again."
+            "description": "No sort key fits between the two neighbors' keys: they are equal, or adjacent (as 'b' and 'b0').",
+            "hint": "Move one of the neighbors (it gets a new key), then try again."
           },
           {
             "code": "conflict",
@@ -63936,7 +64401,7 @@
           {
             "code": "conflict",
             "reason": "runFinished",
-            "description": "The run has finished, so it can't be cancelled.",
+            "description": "The run has finished, so it can't be canceled.",
             "hint": "Read the run's result instead."
           },
           {
