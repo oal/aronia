@@ -377,15 +377,15 @@ two can never collide:
 ```
 
 - A reference that isn't selected comes back as a **stub**: `id`, `type`, and `sys` with `title`, `url` and `locale`,
-  the locale the URL is in (`null` with the URL). Enough to render a link. A selected reference comes back whole. The type follows from the selection,
+  the locale the URL is in (`null` with the URL). A selected reference comes back whole. The type follows from the selection,
   so there is never a `string | Asset` union (a `MediaRef`-style union).
 - `type` is always top-level, so TS discriminated unions narrow on it.
-- Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
-  type has no optional member.) As read (the Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
+- Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. As read (the
+  Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
   shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
   entry ([07](07-frontend.md#visual-editing)).
 - An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `decorative`, `focalPoint` and `placeholder` to it.
-  They come from the asset's published fields (`null` while it has none, or isn't published);
+  The others come from the asset's published fields (`null` while it has none, or isn't published); `decorative` is always a boolean, `false` when unset or not live.
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
   `placeholder` (a ThumbHash) is v1. An asset read whole (or expanded by `select`) carries the same URL as its
   `fields.blob.url`. Authoring reads build the same stubs.

@@ -21,8 +21,8 @@ CREATE TABLE draft_documents (
     CONSTRAINT draft_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT draft_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
-INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, doc)
-    SELECT layer_id, site_id, entry_id, locale, tombstone, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, doc FROM draft_documents_old;
+INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, sort_keys, doc)
+    SELECT layer_id, site_id, entry_id, locale, tombstone, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, sort_keys, doc FROM draft_documents_old;
 DROP TABLE draft_documents_old;
 CREATE UNIQUE INDEX draft_documents_key ON draft_documents (layer_id, coalesce(site_id, ''), entry_id, locale);
 CREATE INDEX draft_documents_entry ON draft_documents (entry_id);
@@ -49,8 +49,8 @@ CREATE TABLE published_documents (
     CONSTRAINT published_documents_entry_id_fkey FOREIGN KEY (entry_id) REFERENCES entries(id) DEFERRABLE INITIALLY DEFERRED,
     CONSTRAINT published_documents_site_id_fkey FOREIGN KEY (site_id) REFERENCES sites(id) DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
-INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, doc)
-    SELECT site_id, entry_id, locale, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, doc FROM published_documents_old;
+INSERT INTO published_documents (site_id, entry_id, locale, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, sort_keys, doc)
+    SELECT site_id, entry_id, locale, type, visibility, ref_ids, cache_tags, schema_hash, published_at, etag, parent_id, sort_key, sort_keys, doc FROM published_documents_old;
 DROP TABLE published_documents_old;
 CREATE UNIQUE INDEX published_documents_key ON published_documents (coalesce(site_id, ''), entry_id, locale);
 CREATE INDEX published_documents_entry ON published_documents (entry_id);
@@ -75,7 +75,7 @@ CREATE TABLE overlay_documents (
     doc TEXT NOT NULL,
     CONSTRAINT overlay_documents_layer_id_fkey FOREIGN KEY (layer_id) REFERENCES version_overlays(layer_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED
 ) STRICT;
-INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, published_at, sort_key, doc)
-    SELECT layer_id, site_id, entry_id, locale, tombstone, type, visibility, published_at, sort_key, doc FROM overlay_documents_old;
+INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, tombstone, type, visibility, published_at, sort_key, sort_keys, doc)
+    SELECT layer_id, site_id, entry_id, locale, tombstone, type, visibility, published_at, sort_key, sort_keys, doc FROM overlay_documents_old;
 DROP TABLE overlay_documents_old;
 CREATE UNIQUE INDEX overlay_documents_key ON overlay_documents (layer_id, entry_id, locale, coalesce(site_id, ''));

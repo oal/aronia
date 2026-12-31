@@ -470,11 +470,11 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 
 ## Images
 
-- **An asset stub has what an image needs**: `url`, size as displayed, media type, `alt`, `decorative` and focal point. The URL changes with the file, so it is immutable. A decorative stub renders `alt=""`, even with alt text.
-- **What the policy allows needs no signature**: a named preset, or a width bucket in AVIF, WebP or JPEG, never larger than the file. A static build can then write `srcset`. Anything else is signed on the server ([10](10-platform.md#media)). Nothing in a browser signs, so no image waits for hydration.
-- **Presets are declared in code.** An unknown name is a compile error, or an exception in Razor.
+- **An asset stub has what an image needs**: `url`, size as displayed, media type, `alt`, `decorative` and focal point. The URL changes with the file, so it is immutable. A decorative stub renders `alt=""`, even with alt text, unless an explicit `alt` wins.
+- **What the policy allows needs no signature**: a named preset, or an AVIF, WebP or JPEG width bucket, never larger than the file. A static build can write `srcset`. Anything else is signed on the server ([10](10-platform.md#media)). Nothing in a browser signs, so no image waits for hydration.
+- **Presets are declared in code:** an unknown name is a compile error, or an exception in Razor.
 - A `srcset` names each file's width.
-- **A share image** is JPEG or PNG, since not every reader of Open Graph tags takes AVIF or WebP. The public must be able to reach its address: `Aronia:Media:BaseUrl`, else the site's origin, where a headless site's proxy sends `/api/query/v1/assets` to the CMS.
+- **A share image** is JPEG or PNG: not every Open Graph reader takes AVIF or WebP. The public must reach its address: `Aronia:Media:BaseUrl`, else the site's origin, where a headless site's proxy sends `/api/query/v1/assets` to the CMS.
 
 ### Images in a preview
 

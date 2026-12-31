@@ -294,6 +294,41 @@ public sealed class MigrationTests : IDisposable
     }
 
     [Fact]
+    public async Task An_upgrade_keeps_sort_keys_in_every_document_table()
+    {
+        var head = Migration.All.Single(m => m.Name.EndsWith("_document_head_decorative", StringComparison.Ordinal));
+        using (var old = new SqliteStorage(new SqliteStorageOptions
+        {
+            Path = Database, LockTimeout = TimeSpan.Zero, Migrations = [.. Migration.All.Where(m => m.Version < head.Version)],
+        }))
+        {
+            await old.MigrateAsync(Ct);
+        }
+        Tool(Database, """
+            INSERT INTO sites (id, config_hash, updated_at) VALUES ('main', 'x', '2027-01-01T00:00:00.000000Z');
+            INSERT INTO entries (id, type, created_at, created_by) VALUES ('kept', 'article', '2027-01-01T00:00:00.000000Z', '{}');
+            INSERT INTO changesets (id, title, kind, owner, state, created_at, updated_at)
+                VALUES ('cs', 'Kept', 'named', '{}', 'open', '2027-01-01T00:00:00.000000Z', '2027-01-01T00:00:00.000000Z');
+            INSERT INTO version_overlays (layer_id, changeset_id, side, site_id, schema_hash, built_at, last_used_at)
+                VALUES ('layer', 'cs', 'before', 'main', 'x', '2027-01-01T00:00:00.000000Z', '2027-01-01T00:00:00.000000Z');
+            INSERT INTO published_documents (site_id, entry_id, locale, type, doc, schema_hash, published_at, etag, sort_keys)
+                VALUES ('main', 'kept', 'en', 'article', '{"fields":{}}', 'x', '2027-01-01T00:00:00.000000Z', 't', '{"published":["p"]}');
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, doc, schema_hash, etag, sort_keys)
+                VALUES ('00000000-0000-0000-0000-000000000000', 'main', 'kept', 'en', 'article', '{"fields":{}}', 'x', 't', '{"draft":["d"]}');
+            INSERT INTO overlay_documents (layer_id, site_id, entry_id, locale, type, doc, sort_key, sort_keys)
+                VALUES ('layer', 'main', 'kept', 'en', 'article', '{"fields":{}}', 'k', '{"overlay":["o"]}');
+            """);
+
+        await MigrateAsync();
+
+        foreach (var (table, expected) in new[] { ("published_documents", """{"published":["p"]}"""), ("draft_documents", """{"draft":["d"]}"""), ("overlay_documents", """{"overlay":["o"]}""") })
+        {
+            Assert.Equal(expected, Tool(Database, $"SELECT sort_keys FROM {table}"));
+        }
+        Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
+    }
+
+    [Fact]
     public async Task The_upgrade_marks_the_last_published_versions_rows_as_latest()
     {
         var latest = Migration.All.Single(m => m.Name.EndsWith("_reference_index_latest", StringComparison.Ordinal));
