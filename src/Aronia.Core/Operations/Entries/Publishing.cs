@@ -87,7 +87,10 @@ internal static class Publishing
         IReadOnlyDictionary<DocumentKey, IReadOnlyList<Guid>> Targets);
 
     /// <summary>The references of the content an entry will be live with, in <paramref name="live"/>'s documents.</summary>
-    public static EntryReferences References(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
+    public static EntryReferences References(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live) => ReferencesIn(ctx, after.ToLookThrough(), live);
+
+    /// <summary><see cref="References"/> of an entry the caller copied to be looked through (<see cref="LoadedEntry.ToLookThrough"/>).</summary>
+    public static EntryReferences ReferencesIn(OperationContext ctx, LoadedEntry after, IReadOnlyList<DocumentKey> live)
     {
         var required = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
         var targetLanguage = new List<(DocumentKey Key, ReferenceOccurrence Ref)>();
@@ -780,7 +783,7 @@ internal static class Publishing
     /// Projects an entry's published documents from its state: one per (site, locale) where it is live, with the
     /// invariant part and the variant merged, references kept as ids, and its URL and alternates. Documents in
     /// locales where it is no longer live are removed. <paramref name="computed"/> are the computed values validation found
-    /// (<see cref="CheckComputed"/>); without them they are computed here. <paramref name="planned"/> has what else it kept of the documents.
+    /// (<see cref="CheckComputed"/>); without them they are computed here. <paramref name="planned"/> has the references it found.
     /// </summary>
     public static async ValueTask<IReadOnlyList<DocumentStub>> ProjectAsync(OperationContext ctx, LoadedEntry after, CancellationToken ct, IReadOnlyList<RouteRow>? canonicalRoutes = null,
         IReadOnlyDictionary<DocumentKey, JsonObject?>? computed = null, EntryOutcome? planned = null)
@@ -813,8 +816,7 @@ internal static class Publishing
         var result = new List<(PublishedDocumentRow, DocumentStub)>();
         foreach (var key in live)
         {
-            var document = planned?.TakeDocument(after, key);
-            var values = document is { } kept ? DocumentAssembly.MergePublished(type, kept.Values) : DocumentAssembly.Merge(after, key.Locale, draft: false);
+            var values = DocumentAssembly.Merge(after, key.Locale, draft: false);
             var main = type.HasVariants ? after.Variant(key.Locale)! : after.Invariant;
             var url = routes.FirstOrDefault(r => r.SiteId == key.SiteId && r.Locale == key.Locale)?.Path;
             var alternates = routes.Where(r => r.SiteId == key.SiteId && r.Locale != key.Locale).ToDictionary(r => r.Locale, r => r.Path, StringComparer.Ordinal);
@@ -826,7 +828,7 @@ internal static class Publishing
                 alternates,
                 updatedAtPublish ? publishedAt : ctx.Now,
                 publishedAt,
-                main.Part.FirstPublishedAt ?? publishedAt), computed, document?.Targets);
+                main.Part.FirstPublishedAt ?? publishedAt), computed, planned?.TargetsOf(after, key));
             // The row's publish time (what listings sort and filter on as publishedAt) is the document's sys.publishedAt,
             // not the projection's time: a document projected again without its parts publishing (another locale's
             // publish, a schema action) keeps its place.

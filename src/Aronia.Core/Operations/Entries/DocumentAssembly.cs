@@ -46,9 +46,6 @@ internal static class DocumentAssembly
     public static Values Merge(LoadedEntry entry, string locale, bool draft) =>
         MergeValues(entry.Type, draft ? entry.RawCurrent(locale) : Publishing.PublishedValues(entry, locale), draft);
 
-    /// <summary><see cref="Merge"/> of <see cref="Publishing.PublishedValues"/> read earlier, which it takes the values out of.</summary>
-    public static Values MergePublished(ContentTypeSchema type, JsonObject stored) => MergeValues(type, stored, draft: false);
-
     private static Values MergeValues(ContentTypeSchema type, JsonObject raw, bool draft)
     {
         var carriesUnknown = raw.Any(p => type.IsUnknownKey(p.Key));

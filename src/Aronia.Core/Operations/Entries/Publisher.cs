@@ -86,38 +86,29 @@ internal sealed class EntryOutcome(EntryPlan plan, LoadedEntry after, IReadOnlyL
     /// <summary>The references of the documents the entry will have, found during validation.</summary>
     public Publishing.EntryReferences? References { get; private set; }
 
-    private readonly Dictionary<DocumentKey, (JsonObject Values, JsonObject? Invariant, JsonObject? Variant)> _documents = [];
+    private readonly Dictionary<DocumentKey, (JsonObject? Invariant, JsonObject? Variant)> _looked = [];
 
     /// <summary>
-    /// Finds the references of the entry's documents in <paramref name="live"/>. The documents' values are kept first, before anything looks
-    /// inside them: stored values nobody has looked inside are copied by reference and written as the bytes they were read as.
+    /// Finds the references of the entry's documents in <paramref name="live"/>, and gives those of the published parts whose target's type
+    /// must be read (<see cref="FieldValues.DoubtfulTargets(ContentSchema, IFieldSet, JsonObject)"/>). Both look through one copy, which nothing
+    /// holds afterwards (<see cref="LoadedEntry.ToLookThrough"/>).
     /// </summary>
-    public void FindReferences(OperationContext ctx, IReadOnlyList<DocumentKey> live)
+    public IReadOnlyList<Guid> FindReferences(OperationContext ctx, IReadOnlyList<DocumentKey> live)
     {
-        foreach (var key in live.Where(k => !Holds(After, k)))
+        foreach (var key in live)
         {
-            var (invariant, variant) = Stored(After, key);
-            _documents[key] = (Publishing.PublishedValues(After, key.Locale), invariant, variant);
+            _looked[key] = Stored(After, key);
         }
-        References = Publishing.References(ctx, After, live);
+        var copy = After.ToLookThrough();
+        References = Publishing.ReferencesIn(ctx, copy, live);
+        return [.. Published.SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, copy.AllParts.First(c => c.Locale == p.After.Locale).Published!.Data))];
     }
 
-    /// <summary>
-    /// What validation kept of a document: its stored values, which the caller may change, and the entries it refers to. Given once, and only
-    /// while <paramref name="after"/> has the versions that were validated.
-    /// </summary>
-    public (JsonObject Values, IReadOnlyList<Guid>? Targets)? TakeDocument(LoadedEntry after, DocumentKey key)
-    {
-        if (!Holds(after, key))
-        {
-            return null;
-        }
-        _documents.Remove(key, out var document);
-        return (document.Values, References?.Targets.GetValueOrDefault(key));
-    }
-
-    private bool Holds(LoadedEntry entry, DocumentKey key) => _documents.TryGetValue(key, out var held) && Stored(entry, key) is var (invariant, variant)
-        && ReferenceEquals(held.Invariant, invariant) && ReferenceEquals(held.Variant, variant);
+    /// <summary>The entries a document refers to, found during validation, while <paramref name="entry"/> has the versions that were validated.</summary>
+    public IReadOnlyList<Guid>? TargetsOf(LoadedEntry entry, DocumentKey key) =>
+        _looked.TryGetValue(key, out var looked) && Stored(entry, key) is var (invariant, variant)
+            && ReferenceEquals(looked.Invariant, invariant) && ReferenceEquals(looked.Variant, variant)
+            ? References?.Targets.GetValueOrDefault(key) : null;
 
     private static (JsonObject? Invariant, JsonObject? Variant) Stored(LoadedEntry entry, DocumentKey key) =>
         (entry.Invariant.Published?.Data, entry.Type.HasVariants ? entry.Variant(key.Locale)?.Published?.Data : null);
@@ -293,13 +284,8 @@ internal static class Publisher
         }
 
         var judged = outcomes.Where(o => !o.Plan.OnlyReroutes).ToList();
-        foreach (var outcome in judged)
-        {
-            outcome.FindReferences(ctx, state.LiveKeys(outcome.After));
-        }
-
-        await state.PrefetchTargetTypesAsync(outcomes.Where(o => !o.Plan.OnlyReroutes)
-            .SelectMany(o => o.Published).SelectMany(p => FieldValues.DoubtfulTargets(ctx.Schema, p.After.Schema, p.After.Published!.Data)), ct).ConfigureAwait(false);
+        var doubtful = judged.SelectMany(o => o.FindReferences(ctx, state.LiveKeys(o.After))).ToList();
+        await state.PrefetchTargetTypesAsync(doubtful, ct).ConfigureAwait(false);
 
         await Publishing.PrefetchReferrersAsync(ctx, state, judged, ct).ConfigureAwait(false);
         await PublishUntilRules.PrefetchAsync(ctx, state, judged, ct).ConfigureAwait(false);
@@ -407,8 +393,8 @@ internal static class Publisher
         var issues = parts
             .SelectMany(p =>
             {
-                // The version made of it, in the part's shape: nothing is copied to be checked.
-                var fields = outcome.Published.First(made => made.After.Locale == p.Locale).After.Published!.Data;
+                // The version made of it, in the part's shape, copied to be looked through.
+                var fields = (JsonObject)outcome.Published.First(made => made.After.Locale == p.Locale).After.Published!.Data.DeepClone();
                 return FieldValues.Check(p.Schema, fields, ctx.Schema, ctx.Patterns, targetType: state.TargetType).Concat(RichTextNodes(ctx, p, fields)).Concat(RetiredTexts(p, fields)).Select(i => (Part: p, Issue: i));
             })
             .ToList();
@@ -1469,7 +1455,8 @@ internal static class Publisher
             await ctx.Content.InsertVersionAsync(version, ct).ConfigureAwait(false);
 
             // The version's values are in the part's shape already (Prepare made them so), and the old ones are copied only for a draft to rebase.
-            var newBase = version.Data;
+            // Copies are looked through (LoadedEntry.ToLookThrough): the version, and the changes told of below, last until the whole publish is written.
+            var newBase = (JsonObject)version.Data.DeepClone();
             var publishedChanged = publishedPart.Schema.ChangedFrom(newBase, beforePart.BaseStored);
             JsonObject? oldBase = null;
             var row = publishedPart.Part;
@@ -1496,12 +1483,14 @@ internal static class Publisher
 
             await ctx.Content.UpdatePartAsync(row, ct).ConfigureAwait(false);
             await ctx.Content.InsertVersionReferencesAsync(
-                EntryWrites.VersionReferences(ctx.Schema, publishedPart.Schema, entry.Id, publishedPart.Locale, version.Id, version.Data, upgraded: true), ct).ConfigureAwait(false);
+                EntryWrites.VersionReferences(ctx.Schema, publishedPart.Schema, entry.Id, publishedPart.Locale, version.Id, (JsonObject)version.Data.DeepClone(), upgraded: true), ct).ConfigureAwait(false);
             await ctx.Content.SetPublishedReferencesAsync(entry.Id, publishedPart.Locale, version.Id, version.Id, beforePart.Base?.Id, ct).ConfigureAwait(false);
             after = after.WithPart(publishedPart with { Part = row, Published = version });
 
             var changed = publishedChanged;
-            changes.AddRange(FieldChanges.Between(beforePart.Schema, beforePart.Published is null ? null : oldBase ?? beforePart.BaseOf(changed), newBase, changed));
+            changes.AddRange(beforePart.Published is null
+                ? FieldChanges.Between(beforePart.Schema, null, version.Data, changed)
+                : FieldChanges.Between(beforePart.Schema, oldBase ?? beforePart.BaseOf(changed), newBase, changed));
             publishedParts.Add(new PublishedPart(publishedPart.IsInvariant ? null : publishedPart.Locale, version.Id, version.Number, changed));
         }
 

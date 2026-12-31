@@ -132,7 +132,7 @@ public sealed class DocumentAssemblyTests
     }
 
     [Fact]
-    public void A_document_kept_from_validation_is_the_one_built_without_it()
+    public void A_document_with_the_references_validation_found_is_the_one_built_without_them()
     {
         var schema = ContentSchema.Parse(ManifestFor("sha256:kept", computed: true));
         var ctx = NewContext(schema, [new ContentTypeInfo<JsonObject>("page", v => v, f => f, Line)]);
@@ -151,12 +151,38 @@ public sealed class DocumentAssemblyTests
         // The computed value went into the document, not into the version.
         Assert.Equal(stored, loaded.Invariant.Published!.Data.ToJsonString());
 
-        // It is given once, and never for a version that wasn't validated.
-        Assert.Null(outcome.TakeDocument(loaded, Key));
-        outcome.FindReferences(ctx, [Key]);
+        // They are never given for a version that wasn't validated.
         var variant = loaded.Variant("en")!;
-        Assert.Null(outcome.TakeDocument(loaded.WithPart(variant with { Published = variant.Published! with { Data = new JsonObject { ["heading"] = "Other" } } }), Key));
-        Assert.NotNull(outcome.TakeDocument(loaded.WithPart(variant with { Published = variant.Published! with { Number = 7 } }), Key));
+        Assert.Null(outcome.TargetsOf(loaded.WithPart(variant with { Published = variant.Published! with { Data = new JsonObject { ["heading"] = "Other" } } }), Key));
+        Assert.Equal([TargetId], outcome.TargetsOf(loaded.WithPart(variant with { Published = variant.Published! with { Number = 7 } }), Key));
+    }
+
+    [Fact]
+    public void Validation_looks_through_copies_so_what_is_stored_stays_as_small_as_it_was_read()
+    {
+        var schema = ContentSchema.Parse(ManifestFor("sha256:unopened", computed: false));
+        var ctx = NewContext(schema);
+        var many = "{ " + string.Join(", ", Enumerable.Range(0, 500).Select(i => $"\"k{i}\": {{ \"v\": {i} }}")) + " }";
+        var data = JsonNode.Parse($$"""{ "slug": "a", "related": { "id": "{{TargetId}}", "type": "page", "more": {{many}} } }""")!.AsObject();
+        var loaded = Loaded(schema, sharedDrafts: false, invariantData: data);
+        var outcome = new EntryOutcome(new EntryPlan(loaded), loaded, [(loaded.Invariant, loaded.Invariant)]);
+        CopyOf(data); // compiled
+
+        outcome.FindReferences(ctx, [Key]);
+        Assert.Equal([TargetId], outcome.References!.Targets[Key]);
+        Publishing.References(ctx, loaded, [Key]);
+
+        // Copying a value nobody looked inside allocates the same however much is in it.
+        Assert.InRange(CopyOf(data), 0, 4_000);
+        Assert.Equal(500 * 499 / 2, data["related"]!["more"]!.AsObject().Sum(p => (int)p.Value!["v"]!));
+        Assert.InRange(CopyOf(data), 40_000, long.MaxValue);
+
+        static long CopyOf(JsonObject value)
+        {
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            value.DeepClone();
+            return GC.GetAllocatedBytesForCurrentThread() - before;
+        }
     }
 
     [Fact]

@@ -139,6 +139,9 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
         return ([.. keys.Where(k => !Drafts.SameValue(after[k], before[k]))], before, after);
     }
 
+    /// <summary>The part with a copy of its published values (<see cref="LoadedEntry.ToLookThrough"/>).</summary>
+    public PartState ToLookThrough() => Published is null ? this : this with { Published = Published with { Data = (JsonObject)Published.Data.DeepClone() } };
+
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
     public JsonObject CurrentFields => Schema.UpgradeTaking(RawCurrent);
 
@@ -247,6 +250,17 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
             yield return variant;
         }
     }
+
+    /// <summary>
+    /// The entry with copies of its published values, for a caller that looks inside them and lets go of the copy. Looking inside a value read
+    /// from storage makes a node of everything in it, many times its size, and they last as long as the value: a publish holds its entries'
+    /// values until the last is written. The copy of a value nobody has looked inside shares its bytes.
+    /// </summary>
+    public LoadedEntry ToLookThrough() => this with
+    {
+        Invariant = Invariant.ToLookThrough(),
+        Variants = Variants.ToDictionary(v => v.Key, v => v.Value.ToLookThrough(), StringComparer.Ordinal),
+    };
 
     /// <summary>The authoring view of the entry in a locale, from stored values (unknown keys included).</summary>
     public JsonObject RawCurrent(string? locale) => Raw(locale, null);
