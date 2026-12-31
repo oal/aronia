@@ -90,6 +90,7 @@ Each of these has several implementations on purpose, held together by shared ca
 | Structured data | `jsonld` | core, `client` |
 | Page cache limits; protective headers | `cache`; `security` | `client`, `Aronia.Razor` |
 | Preview, images, head, rich text | `preview`, `images`, `seo`, `richtext` | npm packages, `Aronia.Razor` |
+| Text filters (`startsWith`, `containsText`) | `text-filter` | core, Postgres, SQLite |
 | What looks automated | `statistics/bots.json` | core, `client` |
 
 ## Build and test
