@@ -414,6 +414,181 @@ public sealed class MatchedListPartTests
     }
 
     [Fact]
+    public async Task Never_published_language_starts_again_with_the_other_languages_items_after_move_and_remove()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular"))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Move German in and out");
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject
+        {
+            ["entry"] = id, ["from"] = "shared", ["parts"] = new JsonArray("de"), ["move"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("de") })).Expect(HttpStatusCode.OK);
+
+        // Writing only a title gives German the other languages' items with empty texts, so it can't publish an empty list.
+        (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Formular" })).Expect(HttpStatusCode.OK);
+        var de = await EntryAsync(host, id, "de");
+        Assert.Equal(["a"], Keys(de));
+        Assert.Null((string?)ItemFields(de, "a")["label"]);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en")));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb")));
+        (await host.Authoring.PostJson($"entries/{id}/publish", new JsonObject { ["locales"] = new JsonArray("de") }))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredMissing");
+
+        // A new item in German keeps all three languages' items the same, and the others keep their texts.
+        (await PatchAsync(host, id, "de", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B de", "inv-b") }))).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, locale)));
+        }
+        var en = await EntryAsync(host, id, "en");
+        var nb = await EntryAsync(host, id, "nb");
+        de = await EntryAsync(host, id, "de");
+        Assert.Equal("A en", (string?)ItemFields(en, "a")["label"]);
+        Assert.Equal("A nb", (string?)ItemFields(nb, "a")["label"]);
+        Assert.Null((string?)ItemFields(en, "b")["label"]);
+        Assert.Null((string?)ItemFields(nb, "b")["label"]);
+        Assert.Null((string?)ItemFields(de, "a")["label"]);
+        Assert.Equal("B de", (string?)ItemFields(de, "b")["label"]);
+    }
+
+    [Fact]
+    public async Task Never_published_language_replace_part_starts_again_with_items_and_a_given_empty_list_stays_empty()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular"))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Move German in and out for replacePart");
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject
+        {
+            ["entry"] = id, ["from"] = "shared", ["parts"] = new JsonArray("de"), ["move"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("de") })).Expect(HttpStatusCode.OK);
+
+        var revision = (long)(await EntryAsync(host, id, "de"))["sys"]!["revision"]!;
+        (await host.Authoring.PutJson($"entries/{id}/parts/de", new JsonObject
+        {
+            ["fields"] = new JsonObject { ["title"] = "Formular" },
+            ["baseRevision"] = revision,
+            ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK);
+        var de = await EntryAsync(host, id, "de");
+        Assert.Equal(["a"], Keys(de));
+        Assert.Null((string?)ItemFields(de, "a")["label"]);
+
+        // A list given as empty is the person's choice: it stays empty in every language.
+        revision = (long)de["sys"]!["revision"]!;
+        (await host.Authoring.PutJson($"entries/{id}/parts/de", new JsonObject
+        {
+            ["fields"] = new JsonObject { ["title"] = "Formular", ["inputs"] = new JsonArray() },
+            ["baseRevision"] = revision,
+            ["target"] = "shared",
+        })).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Empty(Keys(await EntryAsync(host, id, locale)));
+        }
+    }
+
+    /// <summary>An entry live in en and nb with the item a, whose German was moved into a changeset and removed there: it reads as empty.</summary>
+    private static async Task<string> WithGermanStartingAgainAsync(AroniaTestHost host)
+    {
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular"))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Move German in and out");
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject
+        {
+            ["entry"] = id, ["from"] = "shared", ["parts"] = new JsonArray("de"), ["move"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("de") })).Expect(HttpStatusCode.OK);
+        Assert.Empty(Keys(await EntryAsync(host, id, "de")));
+        return id;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Sending_back_the_empty_list_of_a_language_that_starts_again_removes_no_items(bool inChangeset)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        foreach (var how in new[] { "replacePart", "set", "unset" })
+        {
+            var id = await WithGermanStartingAgainAsync(host);
+            var changeset = inChangeset ? await CreateChangesetAsync(host, "German again") : null;
+            var read = await EntryAsync(host, id, "de", changeset);
+            var body = how switch
+            {
+                "replacePart" => new JsonObject
+                {
+                    ["fields"] = new JsonObject { ["title"] = "Formular", ["inputs"] = Inputs(read).DeepClone() },
+                    ["baseRevision"] = (long)read["sys"]!["revision"]!,
+                },
+                "set" => new JsonObject { ["locale"] = "de", ["set"] = new JsonObject { ["title"] = "Formular", ["inputs"] = Inputs(read).DeepClone() } },
+                _ => new JsonObject { ["locale"] = "de", ["set"] = new JsonObject { ["title"] = "Formular" }, ["unset"] = new JsonArray("inputs") },
+            };
+            body[inChangeset ? "changeset" : "target"] = changeset ?? "shared";
+            var written = (how == "replacePart"
+                ? await host.Authoring.PutJson($"entries/{id}/parts/de", body)
+                : await host.Authoring.PatchJson($"entries/{id}", body)).Expect(HttpStatusCode.OK).Json;
+            Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+            Assert.Equal("A en", (string?)ItemFields(await EntryAsync(host, id, "en", changeset), "a")["label"]);
+            Assert.Equal("A nb", (string?)ItemFields(await EntryAsync(host, id, "nb", changeset), "a")["label"]);
+            Assert.Equal(["a"], Keys(await EntryAsync(host, id, "de", changeset)));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_list_given_whole_in_a_language_that_starts_again_keeps_the_items_it_was_not_shown(bool inChangeset)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithGermanStartingAgainAsync(host);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "German again") : null;
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs"] = new JsonArray(Input("b", "B de", "inv-b")) }, changeset)).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+        Assert.Equal("A en", (string?)ItemFields(await EntryAsync(host, id, "en", changeset), "a")["label"]);
+        Assert.Equal("B de", (string?)ItemFields(await EntryAsync(host, id, "de", changeset), "b")["label"]);
+
+        // Now that German shows a, a list without it removes it everywhere.
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs"] = new JsonArray(Input("b", "B de", "inv-b")) }, changeset)).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["b"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
+    [Fact]
+    public async Task A_list_based_on_a_read_from_before_a_language_started_again_conflicts()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithGermanStartingAgainAsync(host);
+        var revision = (long)(await EntryAsync(host, id, "de"))["sys"]!["revision"]!;
+        (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Formular" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{id}", new JsonObject
+        {
+            ["locale"] = "de", ["target"] = "shared", ["baseRevision"] = revision, ["set"] = new JsonObject { ["inputs"] = new JsonArray() },
+        })).Problem(HttpStatusCode.Conflict, "conflict", "fieldConflict");
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en")));
+    }
+
+    [Fact]
     public async Task Rule_9_discarding_one_language_in_a_changeset_keeps_the_items_and_discarding_all_discards_it()
     {
         await using var host = await Hosts.StartAsync();
@@ -484,6 +659,64 @@ public sealed class MatchedListPartTests
         }
         // The shared entry stays.
         Assert.Equal("Hero nb", (string?)(await EntryAsync(host, sharedId, "nb"))["fields"]!["headline"]);
+    }
+
+    [Fact]
+    public async Task Extracting_a_component_again_in_a_changeset_keeps_a_language_taken_out_of_it()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", "Hero nb"))), "en"))
+            .Expect(HttpStatusCode.Created);
+        var extracted = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json;
+        var sharedId = (string)extracted["component"]!;
+        await PublishAsync(host, sharedId);
+        await PublishAsync(host, id);
+
+        var changeset = await CreateChangesetAsync(host, "Inline then extract again");
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject { ["locale"] = "en", ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            var embedded = Item(await EntryAsync(host, id, locale, changeset), "a")["fields"]!["shared"]!.AsObject();
+            Assert.Null(embedded["sys"]?["ref"]);
+            Assert.Equal("Hero " + locale, (string?)embedded["fields"]!["headline"]);
+        }
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb") }))
+            .Expect(HttpStatusCode.OK);
+
+        var again = (await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.OK).Json;
+        var newSharedId = (string)again["component"]!;
+        Assert.NotEqual(sharedId, newSharedId);
+        Assert.Equal("Hero en", (string?)(await EntryAsync(host, newSharedId, "en", changeset))["fields"]!["headline"]);
+        Assert.Equal("Hero nb", (string?)(await EntryAsync(host, newSharedId, "nb", changeset))["fields"]!["headline"]);
+    }
+
+    [Fact]
+    public async Task Extracting_a_component_again_gives_a_language_that_read_another_ones_text_no_variant()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", shared: Hero("s1", "Hero en")));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a", shared: Hero("s1", null))), "en")).Expect(HttpStatusCode.Created);
+        var sharedId = (string)(await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["target"] = "shared" }))
+            .Expect(HttpStatusCode.OK).Json["component"]!;
+        await PublishAsync(host, sharedId, new JsonObject { ["locales"] = new JsonArray("en") });
+        await PublishAsync(host, id);
+        var changeset = await CreateChangesetAsync(host, "Inline then extract again");
+        (await host.Authoring.PostJson($"entries/{id}/components/s1/inline", new JsonObject { ["locale"] = "en", ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+
+        var again = (string)(await host.Authoring.PostJson($"entries/{id}/components/s1/extract", new JsonObject { ["locale"] = "en", ["changeset"] = changeset }))
+            .Expect(HttpStatusCode.OK).Json["component"]!;
+        // The English text isn't stored as a Norwegian one.
+        Assert.Null((string?)(await EntryAsync(host, again, "nb", changeset))["fields"]!["headline"]);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        var shown = Item(await EntryAsync(host, id, "nb"), "a")["fields"]!["shared"]!;
+        Assert.Equal(again, (string?)shown["sys"]!["ref"]);
+        Assert.Equal("en", (string?)shown["sys"]!["locale"]);
+        Assert.Equal("Hero en", (string?)shown["fields"]!["headline"]);
     }
 
     [Fact]

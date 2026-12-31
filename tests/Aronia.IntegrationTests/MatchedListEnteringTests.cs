@@ -775,6 +775,101 @@ public sealed class MatchedListEnteringTests
     }
 
     [Fact]
+    public async Task AddLocale_in_a_changeset_for_a_shared_only_language_seeds_its_matched_list()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        (await AddLocaleAsync(host, id, "de", new JsonObject { ["title"] = "Formular" })).Expect(HttpStatusCode.Created);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "de")));
+
+        var changeset = await CreateChangesetAsync(host, "German in changeset");
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "de", ["changeset"] = changeset, ["fields"] = new JsonObject { ["title"] = "Formular" },
+        })).Expect(HttpStatusCode.Created);
+        var de = await EntryAsync(host, id, "de", changeset);
+        Assert.Equal(["a"], Keys(de));
+        Assert.Null((string?)FieldsOf(InputAt(de, "a"))["label"]);
+        Assert.Equal("inv-a", (string?)FieldsOf(InputAt(de, "a"))["name"]);
+    }
+
+    [Fact]
+    public async Task Texts_lost_when_a_shared_only_language_enters_a_changeset_names_the_shared_draft()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        var input = Input("a", "A de");
+        input["fields"]!["extra"] = new JsonObject
+        {
+            ["key"] = "x", ["type"] = "formExtra", ["fields"] = new JsonObject { ["note"] = "Note de" },
+        };
+        (await AddLocaleAsync(host, id, "de", Fields("Formular", input))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Edit German component");
+        var written = (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["inputs[k:a].extra"] = new JsonObject
+            {
+                ["key"] = "y", ["type"] = "formExtra", ["fields"] = new JsonObject { ["note"] = "Note de edited" },
+            },
+        }, changeset)).Expect(HttpStatusCode.OK).Json;
+        var warning = written["warnings"]!.AsArray().OfType<JsonObject>().SingleOrDefault(w =>
+            (string?)w["code"] == "textsLost" && ((string?)w["message"] ?? "").Contains("'de'", StringComparison.Ordinal));
+        Assert.True(warning is not null, written.ToJsonString());
+        var message = (string?)warning!["message"] ?? "";
+        Assert.Contains("kept in the shared draft", message, StringComparison.Ordinal);
+        Assert.DoesNotContain("checkpoint", message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "de", changeset)));
+    }
+
+    [Fact]
+    public async Task A_live_language_entering_a_changeset_by_carry_receives_the_existing_difference_first()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await BothLiveAsync(host, ["a"]);
+        (await AddLocaleAsync(host, id, "de", Fields("Formular", Input("a", "A de")), from: "en")).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Carry after another language left");
+        (await PatchAsync(host, id, "de", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        (await RemoveEntryAsync(host, changeset, id, "en")).Expect(HttpStatusCode.OK);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en", changeset)));
+        Assert.Empty(Keys(await EntryAsync(host, id, "nb", changeset)));
+
+        // Inserting b in nb brings live en in: en first gets the changeset's removal of a, then b.
+        (await PatchAsync(host, id, "nb", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B nb") }))).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["b"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+        var en = await EntryAsync(host, id, "en");
+        Assert.Equal(["a"], Keys(en));
+        Assert.Equal("A en", (string?)FieldsOf(InputAt(en, "a"))["label"]);
+    }
+
+    [Fact]
+    public async Task A_live_language_that_a_carry_changes_and_changes_back_stays_out_of_the_changeset()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb")), from: "en")).Expect(HttpStatusCode.Created);
+        (await AddLocaleAsync(host, id, "de", Fields("Formular", Input("a", "A de")), from: "en")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en", "nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Carry that changes back");
+
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", null, "inv-b") }))).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["de"], move: true)).Expect(HttpStatusCode.OK);
+        (await RemoveEntryAsync(host, changeset, id, "nb")).Expect(HttpStatusCode.OK);
+
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "b" }))).Expect(HttpStatusCode.OK);
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(drafts["items"]!.AsArray().OfType<JsonObject>(),
+            d => (string?)d["locale"] == "nb" && (string?)d["changeset"]?["id"] == changeset);
+    }
+
+    [Fact]
     public async Task Differences_of_languages_published_alone_stay_in_the_changeset()
     {
         // addEntry for the whole entry after nb was published alone: b stays in live nb and en's shared draft.
