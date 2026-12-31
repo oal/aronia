@@ -52,7 +52,7 @@ internal static class VariantCreation
         {
             // The part first (versions belong to it), then its version, then the part pointing at it.
             var revisions = CreateEntryHandler.Revisions(variantFields, revision);
-            var part = new PartRow(id, locale, null, null, null, revision, revisions, ctx.Now, ctx.Now);
+            var part = new PartRow(id, locale, null, null, null, revision, revisions, ctx.Now, ctx.Now) { CreatedRevision = revision };
             await ctx.Content.InsertPartAsync(part, ct).ConfigureAwait(false);
             if (baseVersion is null)
             {

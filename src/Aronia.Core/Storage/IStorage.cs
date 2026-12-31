@@ -688,12 +688,6 @@ public interface IContentStore
         ChangesetAudience? audience = null);
 
     /// <summary>
-    /// The locales of variants created in the entry after the write at <paramref name="revision"/>: its
-    /// <c>entry.variantCreated</c> events newer than the first event of that revision.
-    /// </summary>
-    ValueTask<IReadOnlyList<string>> GetVariantLocalesAddedAfterRevisionAsync(Guid entryId, long revision, CancellationToken cancellationToken);
-
-    /// <summary>
     /// The event log, newest first (<c>position</c> descending), before <paramref name="before"/> (a position), at most
     /// <paramref name="limit"/> rows, matching <paramref name="filter"/>; for a reader limited to some sites, only events
     /// of changesets they see and of entries of sites they read (filtered before the limit).

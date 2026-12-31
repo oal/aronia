@@ -115,9 +115,9 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
             PartRow row;
             if (existing is null)
             {
-                row = target.Layer is null
+                row = (target.Layer is null
                     ? new PartRow(loaded.Entry.Id, locale, null, null, null, revision, CreateEntryHandler.Revisions(variantFields, revision), ctx.Now, ctx.Now)
-                    : new PartRow(loaded.Entry.Id, locale, null, null, null, 0, [], ctx.Now, ctx.Now);
+                    : new PartRow(loaded.Entry.Id, locale, null, null, null, 0, [], ctx.Now, ctx.Now)) with { CreatedRevision = revision };
             }
             else
             {
