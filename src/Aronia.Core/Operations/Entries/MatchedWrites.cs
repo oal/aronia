@@ -628,7 +628,8 @@ internal static class MatchedWrites
     /// </summary>
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true,
-        IReadOnlyDictionary<string, JsonObject>? bases = null)
+        IReadOnlyDictionary<string, Dictionary<string, JsonObject>>? bringBack = null,
+        IReadOnlyDictionary<string, JsonArray>? bringBackTemplates = null)
     {
         var type = loaded.Type;
         if (!type.HasMatchedList || !type.HasVariants || loaded.Layer is null || target.Layer is null || ctx.MatchedCarryDisabled)
@@ -708,9 +709,45 @@ internal static class MatchedWrites
                 pending[locale] = new ReconcileWrite(locale, loaded.Variant(locale)!, (JsonObject)before.DeepClone(), (JsonObject)current[locale].DeepClone(), changed, lostFields);
             }
         }
-        void CarryFrom(string sourceLocale, IEnumerable<string> toLocales, JsonObject? sourceFrom = null)
+        if (bringBack is { Count: > 0 })
         {
-            var sourceBase = sourceFrom ?? baseFields[sourceLocale];
+            foreach (var locale in enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal)
+                .OrderBy(Order).ThenBy(l => l, StringComparer.Ordinal))
+            {
+                if (loaded.Variant(locale) is not { } part)
+                {
+                    continue;
+                }
+                var before = current[locale];
+                var after = (JsonObject)before.DeepClone();
+                var changed = new List<string>();
+                foreach (var field in fields)
+                {
+                    if (!bringBack.TryGetValue(field.Key, out var items) || items.Count == 0)
+                    {
+                        continue;
+                    }
+                    var result = MatchedLists.BringBack(ctx.Schema, field, MatchedContext.Entry,
+                        before[field.Key] as JsonArray, items.Keys, items,
+                        part.SharedDraft is { } shared ? part.Schema.Upgrade(shared.Data)[field.Key] as JsonArray : null,
+                        part.BaseFields[field.Key] as JsonArray,
+                        bringBackTemplates?.GetValueOrDefault(field.Key));
+                    if (!JsonNode.DeepEquals(result, before[field.Key]))
+                    {
+                        after[field.Key] = result;
+                        changed.Add(field.Key);
+                    }
+                }
+                if (changed.Count > 0)
+                {
+                    current[locale] = after;
+                    Note(locale, before, changed, []);
+                }
+            }
+        }
+        void CarryFrom(string sourceLocale, IEnumerable<string> toLocales)
+        {
+            var sourceBase = baseFields[sourceLocale];
             var sourceCurrent = current[sourceLocale];
             foreach (var locale in toLocales)
             {
@@ -751,16 +788,10 @@ internal static class MatchedWrites
             CarryFrom(source, enteringSet);
         }
         // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts
-        // and the live languages without a changeset draft. A language merged by changesets.updateScheduled also
-        // carries what its merge brought back, dropped or reordered since its view before the merge.
+        // and the live languages without a changeset draft.
         foreach (var source in enteringSet)
         {
-            var otherTargets = targets.Where(l => l != source).ToList();
-            CarryFrom(source, otherTargets);
-            if (bases is not null && bases.TryGetValue(source, out var mergeBase))
-            {
-                CarryFrom(source, otherTargets, mergeBase);
-            }
+            CarryFrom(source, targets.Where(l => l != source).ToList());
         }
         void AlignTo(string locale, string source, IReadOnlyCollection<FieldSchema> onlyFields)
         {
@@ -921,9 +952,12 @@ internal static class MatchedWrites
     /// </summary>
     public static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> ReconcileEnteringAsync(
         OperationContext ctx, ResolvedTarget target, LoadedEntry loaded, IReadOnlyList<string> entering, IReadOnlyList<string> existing,
-        long revision, Guid? parentId, CancellationToken ct, IReadOnlyDictionary<string, JsonObject>? bases = null)
+        long revision, Guid? parentId, CancellationToken ct,
+        IReadOnlyDictionary<string, Dictionary<string, JsonObject>>? bringBack = null,
+        IReadOnlyDictionary<string, JsonArray>? bringBackTemplates = null)
     {
-        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct, bases: bases).ConfigureAwait(false);
+        var plan = await PlanEnteringAsync(ctx, target, loaded, entering, existing, ct,
+            bringBack: bringBack, bringBackTemplates: bringBackTemplates).ConfigureAwait(false);
         return await SaveEnteringAsync(ctx, target, plan, revision, parentId, ct).ConfigureAwait(false);
     }
 

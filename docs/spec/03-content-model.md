@@ -726,8 +726,10 @@ relations.
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Updating what is scheduled.** `changesets.updateScheduled` takes shared drafts' changes into a scheduled
   changeset, keeping its time, in one transaction. Where both changed a field, the shared draft's value wins, and the
-  changeset's old draft is kept as a checkpoint. A matched list merges by item key: shared changes apply,
-  changeset-only items keep their texts, and a value both changed takes the shared one and is replaced. A field put
+  changeset's old draft is checkpointed. A matched list merges by item key: shared changes apply and win a
+  conflict, and changeset-only items keep their texts. When a taken shared draft changed an item the changeset
+  removed, the item comes back in every language at its place, each from its own shared draft if that has it, else
+  its published version, else empty; nested matched lists and single components follow the same rule. A field put
   back to its published value stays changed in the changeset. An unresolved conflict in either draft refuses. It takes
   the parts the changeset drafts, or `locales` names. A differing part left out warns, since the changeset publishes without
   it; an unpublished part is skipped with a warning, refused when asked for. The actor becomes the scheduler, needing
@@ -984,8 +986,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     each entering one's into the rest. Afterwards every language in the changeset has the same items, order and
     invariant values, except differences only between published versions (one published alone), which stay until
     shared drafts publish; those already hold the pending item. An item that is live only goes away when someone
-    removed it. The changeset's value wins a conflict, with the shared value checkpointed and a `textsLost` warning
-    naming the item. A write then applies and carries as any other there. Live languages
+    removed it. In a changeset entered by `changesets.addEntry` or a write, the changeset's value wins a conflict,
+    with the shared value checkpointed and a `textsLost` warning naming the item; `changesets.updateScheduled` lets the
+    shared value win instead, checkpointing the changeset's old draft. A write then applies and carries as any other there. Live languages
     outside get a difference as from any write there. A carry is one edit: one revision, one approval
     drop; shared carries drop none.
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named
@@ -1007,13 +1010,14 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     other changesets' drafts stay untouched. It asks no grant of a language it carries to: the change was allowed when
     made. An edit lease on a carried-to language never refuses it; it warns
     `leasedBy` naming it, and its holder saving an older base gets `conflict`/`fieldConflict`.
-    A language taken down by the same publish gets the carry as carried-only, so it stays down; a skipped
-    carried-only draft gives nothing to shared drafts by itself.
+    A language taken down by the same publish gets the carry as carried-only and stays down; a skipped
+    carried-only draft gives nothing to shared drafts.
     `changesets.updateScheduled` keeps a merged draft carried only when both drafts are. Sync writes every language as
-    the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`; the
-    fix is `changesets.removeEntry` with `parts` naming it. A carried-only draft publishes its
+    the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`,
+    naming the item and language; a scheduled one is unscheduled first, then `changesets.removeEntry` with `parts`
+    takes that language out. A carried-only draft publishes its
     language only while it is live at the publish moment (a scheduled one's time); else it is kept,
-    the language left out, and `languageNotLive` warns only for the target, never another scheduled changeset. A written draft publishes as today, and a never-live one may come in
+    the language left out, and `languageNotLive` warns only for the target, never another scheduled changeset. A written draft publishes, and a never-live one may come in
     on first publish.
   - **Restore and discard.** Restoring a version returns its tree, then every node added since (key absent anywhere in
     the part) with current values, keys matched over the whole field, singles and plain objects too. An added node goes into its current container by its key; if gone or a single

@@ -230,7 +230,9 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     private sealed record PartTake(PartState Part, JsonObject MergedRaw, JsonObject MergedBases,
         IReadOnlyList<string> ViewChanged, IReadOnlyList<string> Taken, IReadOnlyList<string> Replaced, IReadOnlyList<string> UnknownChanged);
 
-    private sealed record EntryTakes(Guid EntryId, LoadedEntry Loaded, IReadOnlyList<PartTake> Parts);
+    private sealed record EntryTakes(Guid EntryId, LoadedEntry Loaded, IReadOnlyList<PartTake> Parts,
+        IReadOnlyDictionary<string, Dictionary<string, JsonObject>> BringBack,
+        IReadOnlyDictionary<string, JsonArray> BringBackTemplates);
 
     private sealed record TakePlan(List<EntryTakes> Entries, List<ConflictInfo> Conflicts, List<WriteWarning> Warnings);
 
@@ -270,6 +272,64 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             // Rule 1: when one language's shared draft is taken in, every language with a shared draft is too.
             var bringsLanguages = !ctx.MatchedCarryDisabled && entry.Type.HasMatchedList && entry.Type.HasVariants &&
                 candidates.Any(c => c.Down is null && !c.Part.IsInvariant && IsAllowed(c.Part, requested));
+            // Which items come back: all taken shared drafts together decide, before any merge or carry, the items
+            // they changed that the changeset removed. A language that lacks such an item gets it from its shared
+            // draft if that has it, else its published version, else empty, at the item's place.
+            var bringBack = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.Ordinal);
+            var bringBackTemplates = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
+            if (!ctx.MatchedCarryDisabled && entry.Type.HasMatchedList && entry.Type.HasVariants)
+            {
+                var matchedFields = entry.Type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)).ToList();
+                var takenShared = candidates.Where(c => !c.Part.IsInvariant && c.Down is null &&
+                    (IsAllowed(c.Part, requested) || bringsLanguages) && c.Shared.Conflicts.Count == 0 && (c.Part.Draft?.Conflicts.Count ?? 0) == 0).ToList();
+                if (takenShared.Count > 0)
+                {
+                    var removed = matchedFields.ToDictionary(f => f.Key, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
+                    foreach (var part in entry.Variants.Values.Where(p => p.Draft is not null).OrderBy(p => p.Locale, StringComparer.Ordinal))
+                    {
+                        var baseFields = MatchedWrites.BaseFieldsFor(ctx, entry, part);
+                        foreach (var field in matchedFields)
+                        {
+                            var beforeKeys = new HashSet<string>(StringComparer.Ordinal);
+                            MatchedLists.CollectKeys(ctx.Schema, field, MatchedContext.Entry, baseFields[field.Key] as JsonArray, beforeKeys);
+                            var nowKeys = new HashSet<string>(StringComparer.Ordinal);
+                            MatchedLists.CollectKeys(ctx.Schema, field, MatchedContext.Entry, part.CurrentFields[field.Key] as JsonArray, nowKeys);
+                            foreach (var key in beforeKeys.Where(k => !nowKeys.Contains(k)))
+                            {
+                                removed[field.Key].Add(key);
+                            }
+                        }
+                    }
+                    foreach (var (part, shared, _) in takenShared)
+                    {
+                        var sharedView = part.Schema.Upgrade(shared.Data);
+                        var baseFields = MatchedWrites.BaseFieldsFor(ctx, entry, part);
+                        var neverPublished = part.Published is null && part.LastPublished is null;
+                        foreach (var field in matchedFields)
+                        {
+                            var sharedList = sharedView[field.Key] as JsonArray;
+                            if (sharedList is not null && !bringBackTemplates.ContainsKey(field.Key))
+                            {
+                                bringBackTemplates[field.Key] = (JsonArray)sharedList.DeepClone();
+                            }
+                            if (removed[field.Key].Count == 0)
+                            {
+                                continue;
+                            }
+                            if (!bringBack.TryGetValue(field.Key, out var items))
+                            {
+                                bringBack[field.Key] = items = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+                            }
+                            MatchedLists.CollectBringBack(ctx.Schema, field, MatchedContext.Entry,
+                                baseFields[field.Key] as JsonArray, sharedList, removed[field.Key], items, ignoreTexts: neverPublished);
+                        }
+                    }
+                    foreach (var empty in bringBack.Where(p => p.Value.Count == 0).Select(p => p.Key).ToList())
+                    {
+                        bringBack.Remove(empty);
+                    }
+                }
+            }
             var takes = new List<PartTake>();
             var companions = new List<string>();
             var invariantTaken = false;
@@ -291,6 +351,16 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         listBase ??= MatchedWrites.BaseFieldsFor(ctx, entry, part);
                         var merge = MatchedLists.Merge(ctx.Schema, schemaField, MatchedContext.Entry,
                             listBase[field] as JsonArray, sharedList, changesetList);
+                        if (bringBack.TryGetValue(field, out var brought) && brought.Count > 0)
+                        {
+                            var ensured = MatchedLists.BringBack(ctx.Schema, schemaField, MatchedContext.Entry,
+                                merge.List, brought.Keys, brought, sharedList, part.BaseFields[field] as JsonArray,
+                                bringBackTemplates.GetValueOrDefault(field));
+                            if (!JsonNode.DeepEquals(ensured, merge.List))
+                            {
+                                merge = merge with { List = ensured, Changed = true, Replaced = true };
+                            }
+                        }
                         mergedLists[field] = merge;
                         mergedRaw[field] = merge.List;
                     }
@@ -393,7 +463,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             }
             if (takes.Count > 0)
             {
-                plan.Entries.Add(new EntryTakes(id, entry, takes));
+                plan.Entries.Add(new EntryTakes(id, entry, takes, bringBack, bringBackTemplates));
             }
         }
         if (withheld)
@@ -449,17 +519,9 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             var forked = new List<string?>();
             var merged = new List<DraftCompletion.PartWrite>();
             var discarded = new List<(PartState Part, DraftRow Shared)>();
-            var mergeBases = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
             foreach (var take in group.Parts)
             {
                 var part = take.Part;
-                if (!part.IsInvariant && part.Draft is not null)
-                {
-                    // The merge's difference from the draft before it is what reconciliation must carry to the
-                    // entry's other languages. A language without a draft had no list of its own here: comparing with
-                    // its empty view would count every item as added, and undo what the changeset removed, moved or set.
-                    mergeBases[part.Locale] = (JsonObject)part.CurrentFields.DeepClone();
-                }
                 if (part.Draft is null)
                 {
                     var forkedState = Forking.Fork(ctx, part, Forking.FromShared, draftRevision, out _);
@@ -513,7 +575,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             if (takenIn.Count > 0)
             {
                 loaded = (await MatchedWrites.ReconcileEnteringAsync(ctx, target, loaded, takenIn, existing, draftRevision,
-                    loaded.CurrentParent, ct, mergeBases).ConfigureAwait(false)).Loaded;
+                    loaded.CurrentParent, ct, group.BringBack, group.BringBackTemplates).ConfigureAwait(false)).Loaded;
             }
 
             var entryChanges = await ctx.Content.GetEntryChangesAsync(group.EntryId, ct).ConfigureAwait(false);
