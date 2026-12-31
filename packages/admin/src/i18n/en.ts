@@ -899,7 +899,7 @@ export const en = {
   "editor.media.noPicture": "No picture to show. The file has only sound, or this browser can't show its video.",
   "editor.media.download": "Download",
   "editor.components.add": "Add {type}",
-  "editor.components.addMenu": "Add component",
+  "editor.components.addMenu": "Add to {label}",
   "editor.components.added": "Added {type}.",
   "editor.components.none": "No components yet.",
   "editor.objects.add": "Add item",

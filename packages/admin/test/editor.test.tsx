@@ -804,7 +804,7 @@ describe("component lists", () => {
   it("adds from the allowed types, moves and removes items as list operations by key", async () => {
     const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
     await open(fake);
-    fireEvent.click(screen.getByRole("button", { name: "Add component" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to Sections" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
     const quotation = await screen.findByRole("textbox", { name: "Quotation" });
     fireEvent.change(quotation, { target: { value: "To be." } });
@@ -874,7 +874,7 @@ describe("component lists", () => {
     const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
     await open(fake);
     expect(screen.queryByRole("button", { name: "Collapse all" })).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Add component" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to Sections" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
     await screen.findByRole("textbox", { name: "Quotation" });
 
@@ -978,12 +978,12 @@ describe("removing a list item", () => {
     // The save stays out, so the form shows only what was typed.
     const fake = host({ update: () => new Promise<Answer>(() => {}) });
     await open(fake);
-    fireEvent.click(screen.getByRole("button", { name: "Add component" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to Sections" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
     await screen.findByRole("textbox", { name: "Quotation" });
     fireEvent.click(screen.getByRole("button", { name: "Remove Hero: Welcome" }));
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: /^Collapse Quote/ })));
     fireEvent.click(screen.getByRole("button", { name: /^Remove Quote/ }));
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add component" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add to Sections" })));
   });
 });
