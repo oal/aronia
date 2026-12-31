@@ -19,7 +19,7 @@ internal static class CliRunner
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            var problem = new CliProblem("cancelled", "cancelled", "Cancelled.");
+            var problem = new CliProblem("cancelled", "cancelled", "Canceled.");
             if (output.IsJson)
             {
                 output.Problem(problem);

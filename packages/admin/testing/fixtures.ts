@@ -224,7 +224,7 @@ function changeset(id: string, title: string, owner: Json, state: string, extra:
 
 /** Every changeset the stories know, by id. */
 export const changesetRecords: { [id: string]: { [key: string]: Json } } = {
-  [changesets.april]: changeset(changesets.april, "April programme", people.ola, "open", { description: "The talks and courses for April, and the spring opening hours.", sites: ["events", "main"] }),
+  [changesets.april]: changeset(changesets.april, "April program", people.ola, "open", { description: "The talks and courses for April, and the spring opening hours.", sites: ["events", "main"] }),
   [changesets.claude]: changeset(changesets.claude, "", people.claude, "open", { kind: "agent", authors: [{ ...people.claude, agent: true, firstAt: ago(40) }] }),
   [changesets.newsletter]: changeset(changesets.newsletter, "Autumn newsletter", people.nora, "in_review", { reviewRequestedAt: ago(50) }),
   [changesets.summer]: changeset(changesets.summer, "Summer reading", people.ola, "scheduled", { publishAt: inHours(50), sites: ["events"] }),
@@ -295,7 +295,7 @@ export function typeList(type: string): Json[] {
       ["Five books for a rainy weekend", "published", "published"],
       ["How to borrow e-books", "changed", "published"],
       ["Reading circles for beginners", "unpublished", null],
-      ["Our favourite picture books", "published", "changed"],
+      ["Our favorite picture books", "published", "changed"],
     ],
     author: [
       ["Ingrid Berg", "published", null],
@@ -1558,7 +1558,7 @@ export function assetRows(): Json[] {
     assetRow(assetIds.readingRoom, "Flour-dusted loaves in a basket", "image", assetFile("a2".repeat(32), "loaf.jpg", "image/jpeg", { width: 1400, height: 934, size: 78_084 }), 90),
     assetRow(assetIds.childrensCorner, "Garlic bulbs and rosemary in a metal bowl", "image", assetFile("a3".repeat(32), "garlic.jpg", "image/jpeg", { width: 1400, height: 934, size: 153_218 }), 60 * 5, { status: "changed" }),
     assetRow(assetIds.courtyard, "A cluttered workshop lit by two lamps", "image", assetFile("a4".repeat(32), "chisel.jpg", "image/jpeg", { width: 1400, height: 934, size: 119_947 }), 30, { status: "unpublished", lastEdit: { by: people.claude, at: ago(30) } }),
-    assetRow(assetIds.programme, "Spring programme", "document", assetFile("a5".repeat(32), "spring-programme.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30, { visibility: ["members"] }),
+    assetRow(assetIds.programme, "Spring program", "document", assetFile("a5".repeat(32), "spring-program.pdf", "application/pdf", { width: null, height: null, size: 1_204_224 }), 60 * 30, { visibility: ["members"] }),
     assetRow(assetIds.video, "Reading room tour", "video", assetFile("a6".repeat(32), "reading-room-tour.webm", "video/webm", { width: 64, height: 36, size: fixtureWebm().length }), 45),
     assetRow(assetIds.audio, "Interview at the kitchen table", "audio", assetFile("a7".repeat(32), "interview.wav", "audio/wav", { width: null, height: null, size: fixtureWav().length }), 75),
   ];
@@ -1945,7 +1945,7 @@ export const eventLog: Json[] = [
     changeset: changesets.april,
     actor: people.claude,
     at: ago(12),
-    payload: { title: "April programme", kind: "named", state: "open", version: 4 },
+    payload: { title: "April program", kind: "named", state: "open", version: 4 },
   },
   {
     id: "0195f3a2-4444-7000-8000-000000000003",

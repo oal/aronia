@@ -146,7 +146,7 @@ internal static class OperationCaller
                 var problem = run["problem"] as JsonObject;
                 throw new CliProblemException(problem is not null
                     ? HostClient.FromServerProblem((int?)problem["status"] ?? 500, problem.ToJsonString(), HttpMethod.Get, new Uri(connection.BaseUrl, path.TrimStart('/')))
-                    : new CliProblem("cancelled", "runCancelled", $"The run {(string?)run["id"]} was cancelled.", Hint: "Apply it again to resume it."));
+                    : new CliProblem("cancelled", "runCancelled", $"The run {(string?)run["id"]} was canceled.", Hint: "Apply it again to resume it."));
             }
             await connection.Context.Delay(delay, cancellationToken).ConfigureAwait(false);
             delay = TimeSpan.FromMilliseconds(Math.Min(delay.TotalMilliseconds * 2, 2000));
