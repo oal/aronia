@@ -242,9 +242,11 @@ public sealed class FieldSchema
         }
         Targets = field.Targets ?? [];
         Components = field.Components ?? [];
-        if (Kind is FieldKind.Ref or FieldKind.Refs or FieldKind.Asset && Targets.Count == 0)
+        // An optional package reference may have no target type in the site's model: it stays with no targets and
+        // refuses every value. A required one can never be satisfied.
+        if (Kind is FieldKind.Ref or FieldKind.Refs or FieldKind.Asset && Targets.Count == 0 && field.Required)
         {
-            throw new InvalidManifestException($"The reference field '{owner}.{field.Key}' has no targets.");
+            throw new InvalidManifestException($"The required reference field '{owner}.{field.Key}' has no targets.");
         }
         if (Kind is FieldKind.Component or FieldKind.Components && Components.Count == 0)
         {

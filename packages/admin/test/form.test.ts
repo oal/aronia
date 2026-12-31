@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { enumLabel, fieldLabel, groupLabel, readForm, sections, typeLabel } from "../src/model/form.js";
+import { writeLayout } from "../src/model/writeMode.js";
 import { pointerToPath } from "../src/model/problems.js";
 import { fromLocalInput, toLocalInput } from "../src/editor/fields.js";
 
@@ -86,6 +87,41 @@ describe("the form model", () => {
       ["SEO", ["seo"]],
     ]);
     expect(article.fields.find((f) => f.key === "readingTime")!.computed).toBe(true);
+  });
+
+  it("hides references with no target type, in the form and in write mode, while keeping a link and a reference with targets", () => {
+    const model = readForm(
+      {
+        types: [
+          {
+            key: "form",
+            kind: "entry",
+            writeMode: true,
+            fields: [
+              { key: "title", kind: "text", label: "Title" },
+              { key: "successPage", kind: "ref", label: "Page after sending", nullable: true, targets: [] },
+              { key: "attachments", kind: "refs", label: "Attachments", default: [], targets: [] },
+              { key: "hero", kind: "asset", label: "Hero", nullable: true, targets: [] },
+              { key: "link", kind: "link", label: "Link", nullable: true, targets: [] },
+              { key: "author", kind: "ref", label: "Author", nullable: true, targets: ["author"] },
+            ],
+          },
+        ],
+      },
+      "en",
+    );
+    const form = model.types.get("form")!;
+    expect(form.fields.map((f) => [f.key, f.hidden])).toEqual([
+      ["title", false],
+      ["successPage", true],
+      ["attachments", true],
+      ["hero", true],
+      ["link", false],
+      ["author", false],
+    ]);
+    expect(sections(form.fields).flatMap((s) => s.fields.map((f) => f.key))).toEqual(["title", "link", "author"]);
+    const layout = writeLayout(form);
+    expect([...layout.places, ...layout.chips.flatMap((group) => group.fields)].map((place) => place.field.key)).toEqual(["title", "link", "author"]);
   });
 
   it("places a validation pointer on the form's path by item key", () => {

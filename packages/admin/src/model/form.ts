@@ -163,6 +163,9 @@ export function readField(f: JsonObject, index: number, computed = false): Field
   const kind = str(f["kind"]);
   if (key === null || kind === null) return null;
   const item = isObject(f["item"]) ? { kind: str(f["item"]["kind"]) ?? "text", format: str(f["item"]["format"]), enum: str(f["item"]["enum"]) } : null;
+  const targets = strings(f["targets"]);
+  // A reference with no target type in this site's model (an optional field of a content package) is left out.
+  const targetless = (kind === "ref" || kind === "refs" || kind === "asset") && targets.length === 0;
   return {
     key,
     kind,
@@ -182,12 +185,12 @@ export function readField(f: JsonObject, index: number, computed = false): Field
     group: str(f["group"]),
     order: num(f["order"]) ?? null,
     index,
-    hidden: f["hidden"] === true,
+    hidden: f["hidden"] === true || targetless,
     readOnly: f["readOnly"] === true,
     retired: f["retired"] === true,
     computed,
     multiLine: f["multiLine"] === true,
-    targets: strings(f["targets"]),
+    targets,
     components: strings(f["components"]),
     object: str(f["object"]),
     enum: str(f["enum"]),

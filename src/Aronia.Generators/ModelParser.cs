@@ -63,7 +63,9 @@ internal sealed record FieldModel(
     bool MatchedInvariant = false,
     // [Invariant] on a standalone component type's field: its item meaning is recorded only where the type is an item of a matched list.
     bool InvariantDeclared = false,
-    bool RequiresTargetLanguage = false);
+    bool RequiresTargetLanguage = false,
+    // The package assembly that declares the field, when it comes from a content package.
+    string? PackageAssembly = null);
 
 /// <summary>
 /// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
@@ -2639,13 +2641,22 @@ internal static class ModelParser
             Editor: editor.IsEmpty ? null : editor,
             NoStega: noStega,
             Visibility: visibility.ToEquatableArray(),
-            RequiresTargetLanguage: requiresTargetLanguage);
+            RequiresTargetLanguage: requiresTargetLanguage,
+            PackageAssembly: PackageAssemblyOf(property, context));
         if (context.Package is { Metadata: false } package)
         {
             CheckPackageInitializer(property, fieldModel, context, package, diagnostics);
         }
         return fieldModel;
     }
+
+    /// <summary>The package assembly that declares a field, or null for the site's own type.</summary>
+    private static string? PackageAssemblyOf(IPropertySymbol property, FieldContext context) =>
+        context.Package is { Metadata: true } package
+            ? package.AssemblyName
+            : property.ContainingAssembly is { } assembly && HasContentPackage(assembly) && !AroniaAssemblies(context.Compilation).Contains(assembly)
+                ? assembly.Name
+                : null;
 
     /// <summary>The permission a field's or a computed value's <c>[RequiresPermission&lt;T&gt;]</c> names, or null.</summary>
     private static string? PermissionOf(IPropertySymbol property) => FieldDeclarations.EffectiveAttributes(property).Select(a => a.AttributeClass)

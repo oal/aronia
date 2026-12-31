@@ -478,7 +478,10 @@ public static class SelectParser
         {
             case FieldKind.Ref or FieldKind.Refs or FieldKind.Asset or FieldKind.Link:
             {
-                var targets = schemaField.Targets.Select(schema.FindType).OfType<ContentTypeSchema>().ToList();
+                // A link may point to any entry type; a reference may point only to its targets, and none when it has none.
+                var targets = schemaField.Kind == FieldKind.Link
+                    ? schema.Types.Where(t => t.CanBeEntry).ToList()
+                    : schemaField.Targets.Select(schema.FindType).OfType<ContentTypeSchema>().ToList();
                 var expanded = CheckTargets(inner, context, targets, path, depth + 1);
                 return field with { Expand = expanded, Nested = null };
             }
@@ -520,20 +523,23 @@ public static class SelectParser
         {
             return selection;
         }
+        if (targets.Count == 0)
+        {
+            if (selection.IncludesAll || selection.Fields.Count > 0 || selection.Fragments.Count > 0)
+            {
+                throw Error(path, $"'{path}' has no target types, so nothing in it can be selected");
+            }
+            return selection;
+        }
         // Per entry type (M9-A): each fragment must name a type the field may point to, and is checked against it with
         // the shared fields merged in (the shaper picks a referenced entry's by its type, ForEntryType).
         var checkedFragments = new Dictionary<string, Selection>(StringComparer.Ordinal);
         foreach (var (type, fragment) in selection.Fragments)
         {
-            var target = (targets.Count == 0 ? schema.FindType(type) is { CanBeEntry: true } any ? any : null : targets.FirstOrDefault(t => t.Key == type))
-                ?? throw Error(path, $"'{path}' can't point to an entry of type '{type}'", targets.Count == 0 ? schema.Types.Where(t => t.CanBeEntry).Select(t => t.Key) : targets.Select(t => t.Key));
+            var target = targets.FirstOrDefault(t => t.Key == type)
+                ?? throw Error(path, $"'{path}' can't point to an entry of type '{type}'", targets.Select(t => t.Key));
             var shared = new Selection(selection.IncludesAll, selection.Sys, selection.Fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
             checkedFragments[type] = CheckTargets(Selection.Merge(shared, fragment), context, [target], path, depth);
-        }
-        if (targets.Count == 0)
-        {
-            // Ref<IEntry> and the like: any type; the fields are checked when the entry is shaped.
-            return checkedFragments.Count == 0 ? selection : new Selection(selection.IncludesAll, selection.Sys, selection.Fields, checkedFragments);
         }
         var fields = new Dictionary<string, FieldSelection>(StringComparer.Ordinal);
         foreach (var (name, field) in selection.Fields)

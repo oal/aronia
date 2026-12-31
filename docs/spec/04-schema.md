@@ -264,10 +264,9 @@ public sealed partial class SiteModel : IContentModel;
   of any kind, a type that implements `IEntry` or `IComponent`, every base of those, and every plain object and enum
   reachable from a stored field or computed property of those. Generic definitions, types nested in generic types and types nested in
   interfaces count too. Whatever can't be supported is refused with a diagnostic, never skipped. Every other public type
-  in the package is out of scope: an options class, an event record, a DTO with a dictionary or a `JsonObject`, an
-  attribute, a subclass of `List<string>` and an exception all build without a diagnostic. A package named `Aronia.*` is
-  a package like any other: what is Aronia's own is decided by the assemblies that declare the content contracts
-  (`IEntry` and the others), found by symbol, and never by the assembly name.
+  in the package is out of scope: an options class, a DTO, an attribute or an exception all build without a diagnostic.
+  A package named `Aronia.*` is a package like any other: what is Aronia's own is decided by the assemblies that declare
+  the content contracts, found by symbol, never by the assembly name.
 - **The package's side.** `[assembly: ContentPackage("prefix")]` declares that the assembly is a package of content types
   and the prefix its type keys start with: the prefix itself, or the prefix followed by an uppercase letter (`form` or
   `formEmailInput`). It writes no manifest and doesn't get `ARN0018`. Its own build refuses what a compiled assembly
@@ -302,12 +301,11 @@ public sealed partial class SiteModel : IContentModel;
   `IsImplicitlyDeclared` (a record's compiler-made copy constructor aside). Every declared instance constructor and
   primary constructor is refused, whatever its accessibility, with a message that suggests an initializer or a static
   factory method. A public base record is checked by the same rules whether or not a type in the package derives from
-  it. Whatever the package's build accepts, the value the site records is the value a new C# instance has. The generator
+  it. The generator
   reads `[Default]` for a site's own types too. A site's own list field with a constant collection initializer such as
   `= ["b", "c"]` records that collection as its default, without `[Default]`. A package that declares a visibility
-  group (`[assembly: VisibilityGroup]`), a site (`[Site]`) or a type's `[AllowedIn<T>]` is refused (`ARN0044`): groups
-  and sites belong to the site's model assembly, and the site's model limits a package's type with
-  `[AllowedIn(typeof(T), typeof(Site)…)]`. A site reading such a package is refused the same way.
+  group (`[assembly: VisibilityGroup]`), a site (`[Site]`) or a type's `[AllowedIn<T>]` is refused (`ARN0044`): the
+  site's model limits a package's type with `[AllowedIn(typeof(T), typeof(Site)…)]`. A site reading such a package is refused the same way.
 - **The site's side.** `[ContentModel(Include = typeof(T))]` on the class that implements `IContentModel` names any
   public type of the package's assembly; a site with several packages repeats the attribute. The generator reads the
   named assemblies' content types, and the plain object types and enums they use, from metadata together with the
@@ -319,11 +317,12 @@ public sealed partial class SiteModel : IContentModel;
   from a package keeps its warning severity and names the package where the diagnostic needs it, such as `ARN0023`; a
   package's own build reports its warnings too. A site that uses a package's type outside the checked scope as a base
   or a field's type is `ARN0044`, naming the type and the package. That holds for a content type's base, a site type's
-  own base chain and a plain object's base. A site type can't override or hide a field of a package base either: it is
-  `ARN0044`. A field declared on a type outside the scope is refused before its kind or default is read, nullable
-  fields and lists of plain objects included, so it cannot record a value even if a new way to reach it is added. A
+  own base chain and a plain object's base. A field declared on a type outside the scope is refused before its kind or default is read, nullable
+  fields and lists of plain objects included, so it cannot record a value. A
   struct used as a field is `ARN0044` saying structs
-  aren't supported, and a type parameter used as a field's type is `ARN0001` saying so.
+  aren't supported, and a type parameter used as a field's type is `ARN0001` saying so. An optional reference in a package's type with no target in
+  the site's model is accepted: it stays in the manifest with no targets, the admin leaves it out, and writes to it are refused. A required
+  package reference, or a site's own with no target, is still `ARN0020` (`ARN0044` in a package).
 - **Sites and leaving types out.** `[AllowedIn(typeof(T), typeof(Site)…)]` on the model class limits a package's entry
   type `T` to those sites; without it every site allows the type. `T` must be an entry type of an included package, and
   each site is declared with `[Site]`. Naming a type twice unions its sites; invalid uses are `ARN0048`. Creating an
@@ -628,7 +627,7 @@ only with plain objects.
 | `fields[].default` | The value a field has when nothing set it, in wire form (`"Welcome"`, `0`, `false`, the empty rich-text document, `[]` for lists, an array for a list with `[Default(…)]`, an object of its fields' defaults for a plain object with `= new()`), or `null` when the field has no default (required and nullable fields). `[Default(…)]` takes a value the manifest records for a compiled assembly, and a site's own types may use it too. |
 | `fields[].constraints` | Only the declared ones: `minLength`, `maxLength` (text, in characters), `min`, `max` (numbers and decimals), *M2* `pattern` (text, a .NET regular expression, except that `$` is the end of the text: .NET's own also matches before a final newline. In multiline mode (`(?m)`, or `(?m:…)` for one group) it is the end of a line. For that, a value that ends with a line break is matched against a pattern with a `$` as it is and with one more after it, and both must match, so a pattern that counts or forbids line breaks in a row may judge it wrongly; `\z` is always exact), `maxItems` (`refs`, `components` and `list`), `unique: true` (text, number, decimal, enum, slug or date fields of entry types). On a `list`, all but `maxItems` apply to each item. Enforced when a publish is validated. A pattern is matched with .NET's backtracking engine, which can take exponential time on some patterns and texts, so a match has a limit: 250 ms, then once more with 1 s, since a busy machine can pause a match that is fast. A value whose match reaches both limits is refused with a message that the check took too long, not that it doesn't match. The second tries of one pattern in one operation share about a second (never more than two); once it is spent, 250 ms a match alone decides for that pattern. A text over its `maxLength` isn't matched, so declare one beside a pattern that can be slow. |
 | `fields[].builtIn` | `true` for fields Aronia adds (the page `slug`), which have no C# property |
-| `fields[].targets` | *M2*, `ref`, `refs` and `asset` only: the type keys the reference may point to. An interface (`Ref<IPage>`) expands to every type implementing it. |
+| `fields[].targets` | *M2*, `ref`, `refs` and `asset` only: the type keys the reference may point to. An interface (`Ref<IPage>`) expands to every type implementing it. An optional package reference with no target has an empty list and refuses writes. |
 | `fields[].components` | *M2*, `component`, `components` and (when it allows any) `richText`: the component type keys allowed, from the interface in `Components<T>`/`RichText<T>` or from `[AllowComponents<…>]` |
 | `fields[].object` | *M2*, `object` and `objects`: the plain object's name in `objects[]` |
 | `fields[].interface` | *M9-B1*, a reference or component field declared with an interface (`Ref<IPage>`, `Components<ISection>`; not `IEntry`, `IComponent` or an `[AllowComponents<…>]` set): its name in `interfaces[]` |

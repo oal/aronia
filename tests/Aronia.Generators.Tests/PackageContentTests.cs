@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Microsoft.CodeAnalysis;
 
 namespace Aronia.Generators.Tests;
@@ -378,6 +379,107 @@ public sealed class PackageContentTests
         Assert.Contains("\"default\": 7", manifest, StringComparison.Ordinal);
         Assert.Contains("\"default\": \"Hello\"", manifest, StringComparison.Ordinal);
         Assert.Contains("\"default\": [\"a\", \"b\"]", manifest, StringComparison.Ordinal);
+    }
+
+    private static string ManifestJson(GeneratorHarness.Run run)
+    {
+        const string start = "ManifestJson = \"\"\"\"\n";
+        var generated = run.Source("aronia.schema.g.cs");
+        var from = generated.IndexOf(start, StringComparison.Ordinal) + start.Length;
+        var to = generated.IndexOf("\"\"\"\";", from, StringComparison.Ordinal);
+        return generated[from..to];
+    }
+
+    [Theory]
+    [InlineData("public Ref<IPage>? Page { get; init; }")]
+    [InlineData("public Refs<IPage> Pages { get; init; } = [];")]
+    public void An_optional_package_reference_without_a_target_stays_in_the_manifest_with_no_targets(string field)
+    {
+        var package = GeneratorHarness.CompileAssembly("Sample.Package", $$"""
+            using Aronia;
+            [assembly: ContentPackage("survey")]
+            namespace Sample.Package;
+            [Entry("surveyForm")]
+            public sealed record SurveyForm : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                {{field}}
+            }
+            """);
+
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [package], """
+            using Aronia;
+            using Sample.Package;
+            namespace Sample.Model;
+            [ContentModel(Include = typeof(SurveyForm))]
+            public sealed partial class PackageModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            """);
+
+        Assert.Empty(run.GeneratorDiagnostics);
+        Assert.Empty(run.CompileErrors);
+        var manifest = JsonNode.Parse(ManifestJson(run))!;
+        var form = manifest["types"]!.AsArray().OfType<JsonObject>().Single(t => (string?)t["key"] == "surveyForm")!;
+        var written = form["fields"]!.AsArray().OfType<JsonObject>().Single(f => (string?)f["key"] is "page" or "pages")!;
+        Assert.Empty(written["targets"]!.AsArray());
+        Assert.Equal("IPage", (string?)written["interface"]);
+        Assert.False((bool?)written["required"]!);
+        var declaredInterface = manifest["interfaces"]!.AsArray().OfType<JsonObject>().Single(i => (string?)i["name"] == "IPage")!;
+        Assert.Empty(declaredInterface["types"]!.AsArray());
+    }
+
+    [Fact]
+    public void A_required_package_reference_without_a_target_is_an_error()
+    {
+        var package = GeneratorHarness.CompileAssembly("Sample.Package", """
+            using Aronia;
+            [assembly: ContentPackage("survey")]
+            namespace Sample.Package;
+            [Entry("surveyForm")]
+            public sealed record SurveyForm : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public required Ref<IPage> Page { get; init; }
+            }
+            """);
+
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), [package], """
+            using Aronia;
+            using Sample.Package;
+            namespace Sample.Model;
+            [ContentModel(Include = typeof(SurveyForm))]
+            public sealed partial class PackageModel : IContentModel;
+            [Site("main", "en")] public sealed partial class MainSite : ISite;
+            """);
+
+        var error = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0044", error.Id);
+        var message = error.GetMessage(System.Globalization.CultureInfo.InvariantCulture);
+        Assert.Contains("SurveyForm", message, StringComparison.Ordinal);
+        Assert.Contains("Sample.Package", message, StringComparison.Ordinal);
+        Assert.Contains("ARN0020", message, StringComparison.Ordinal);
+        Assert.Contains("no content type in the model is or implements 'Aronia.IPage'", message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_optional_reference_in_a_sites_own_type_without_a_target_is_still_an_error()
+    {
+        var run = GeneratorHarness.RunGenerator(new ModelGenerator(), """
+            using Aronia;
+            namespace Sample.Model;
+            public sealed partial class SampleModel : IContentModel;
+            public interface INothing : IEntry;
+            [Entry("thing")]
+            public sealed partial record Thing : IEntry
+            {
+                [Title] public required string Name { get; init; }
+                public Ref<INothing>? Other { get; init; }
+            }
+            """);
+
+        var error = Assert.Single(run.GeneratorDiagnostics);
+        Assert.Equal("ARN0020", error.Id);
+        Assert.Contains("no content type in the model is or implements 'Sample.Model.INothing'", error.GetMessage(System.Globalization.CultureInfo.InvariantCulture), StringComparison.Ordinal);
     }
 
     [Fact]

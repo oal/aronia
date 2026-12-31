@@ -212,9 +212,17 @@ public sealed partial class FormSubmissions(
     /// The URL of the form's page after sending, when it is live on the site in the visitor's language and the visitor
     /// may see it; null otherwise.
     /// </summary>
-    private static async ValueTask<string?> SuccessPageAsync(SiteReader reader, FormEntry form, string locale, CancellationToken cancellationToken)
+    private async ValueTask<string?> SuccessPageAsync(SiteReader reader, FormEntry form, string locale, CancellationToken cancellationToken)
     {
         if (form.SuccessPage is not { } reference || reference.Id == Guid.Empty)
+        {
+            return null;
+        }
+        // A site with no page type, or none allowed in this site, has no page the form could send the visitor to.
+        var schema = reader.Scope.View?.ReadSchema ?? registry.ReadSchema;
+        var site = reader.Scope.Site;
+        if (!registry.Model.Types.Any(t => typeof(IPage).IsAssignableFrom(t.ClrType)
+            && schema.FindType(t.Key) is { CanBeEntry: true } type && type.AllowedIn(site.Id)))
         {
             return null;
         }
