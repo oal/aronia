@@ -1,15 +1,16 @@
-import { isAroniaError, type AroniaClient, type PageEntry } from "@aronia-cms/client";
+import type { AroniaClient, PageEntry } from "@aronia-cms/client";
 import { notFound } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { loadPage, pathInput, withRequest } from "@aronia-cms/tanstack-start/server";
 import type { Schema } from "../aronia.gen";
+import { maxPages, pageCount, pageNumber, sliceOf } from "../paging";
 import { cms } from "./cms";
 import { countTags, newestPosts, type CountedTag, type PostCard, type PostFilter } from "./posts";
 
 /** What a template shows beside its own entry. */
 export interface Beside {
-  /** A list's posts; `next` is the cursor of the page after, `first` whether this is the first page. */
-  posts: { items: PostCard[]; next: string | null; first: boolean };
+  /** A list's posts: the page shown, how many pages there are, and whether the first post leads. */
+  posts: { items: PostCard[]; page: number; pages: number; lead: boolean };
   /** The front page's tag cloud. */
   tags: CountedTag[];
   /** A post's "Read next". */
@@ -26,35 +27,53 @@ export interface Beside {
  */
 export const resolvePage = createServerFn({ method: "GET" })
   // Checked, as it arrives over the wire when a visitor follows a link.
-  .validator((input: { path: string; after?: string | undefined }) => ({
+  .validator((input: { path: string; page?: string | undefined }) => ({
     path: pathInput(input.path),
-    after: typeof input.after === "string" ? input.after : undefined,
+    page: typeof input.page === "string" ? input.page : undefined,
   }))
-  .handler(async ({ data: { path, after } }) => {
+  .handler(async ({ data: { path, page } }) => {
     const loaded = await loadPage(cms, path);
-    try {
-      return { ...loaded, beside: await withRequest(cms, (client) => readBeside(client, loaded.page.entry, after)) };
-    } catch (error) {
-      // An ?after= that isn't a cursor of this list: the 404 page.
-      if (isAroniaError(error, "usage") && error.reason === "badCursor") throw notFound();
-      throw error;
-    }
+    return { ...loaded, beside: await withRequest(cms, (client) => readBeside(client, loaded.page.entry, page)) };
   });
 
-const nothing: Beside = { posts: { items: [], next: null, first: true }, tags: [], readNext: [], bio: null, credit: null };
+const nothing: Beside = { posts: { items: [], page: 1, pages: 1, lead: false }, tags: [], readNext: [], bio: null, credit: null };
 
-async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>, after: string | undefined): Promise<Beside> {
-  const list = async (options: { where?: PostFilter; limit: number }) => ({ ...(await newestPosts(client, { ...options, after })), first: after === undefined });
+async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>, pageValue: string | undefined): Promise<Beside> {
+  // Checked before anything is read (countTags too): an invalid value or one over the offset limit is the 404 page.
+  const pageOf = (lead: boolean) => {
+    const page = pageNumber(pageValue);
+    if (page === null) throw notFound();
+    // Over the offset limit before any read: the Query API would refuse the offset (usage/badInput).
+    if (page > maxPages(lead)) throw notFound();
+    return page;
+  };
+  const list = async (page: number, options: { where?: PostFilter; lead: boolean }) => {
+    const { offset, limit } = sliceOf(page, options.lead);
+    const { items, total } = await newestPosts(client, {
+      ...(options.where ? { where: options.where } : {}),
+      offset,
+      limit,
+      count: true,
+    });
+    const pages = pageCount(total, options.lead);
+    if (page > pages) throw notFound();
+    return { items, page, pages, lead: options.lead && page === 1 };
+  };
   switch (entry.type) {
     case "frontPage": {
       // Seven on the first page: the one that leads, and two rows of three.
-      const [posts, tags] = await Promise.all([list({ limit: after ? 9 : 7 }), countTags(client)]);
+      const page = pageOf(true);
+      const [posts, tags] = await Promise.all([list(page, { lead: true }), countTags(client)]);
       return { ...nothing, posts, tags };
     }
-    case "category":
-      return { ...nothing, posts: await list({ where: { category: entry.id }, limit: 9 }) };
-    case "tag":
-      return { ...nothing, posts: await list({ where: { tags: { contains: entry.id } }, limit: 9 }) };
+    case "category": {
+      const page = pageOf(false);
+      return { ...nothing, posts: await list(page, { where: { category: entry.id }, lead: false }) };
+    }
+    case "tag": {
+      const page = pageOf(false);
+      return { ...nothing, posts: await list(page, { where: { tags: { contains: entry.id } }, lead: false }) };
+    }
     case "post": {
       const { category, author, hero } = entry.fields;
       const [newest, authors, photos] = await Promise.all([

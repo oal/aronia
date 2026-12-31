@@ -25,12 +25,13 @@ export const LAUNCH = { args: ['--disable-features=LocalNetworkAccessChecks'] };
  * @param options.images Whether the images answer at the site: false where its CMS gives them addresses of its own host only.
  * @param options.react Whether React takes the pages over in the browser (TanStack Start).
  * @param options.click A link to follow, from the first page: `{ href, h1, soft }`; soft when the page's scripts do it without a new document.
+ * @param options.pager A list with numbered pages (`"/"`): at 320px wide the page doesn't scroll sideways, and Next moves [aria-current=page] to page 2.
  * @param options.preview The preview pane: `{ cms, token, path, h1 }`, the CMS's origin, a preview token, and the draft's heading.
  * @param options.edit Hot reload: `{ file, from, to, selector }`, a change to a source file that must show in the open page.
  */
-export async function checkSite(browser, { label, site, pages, strict = true, images = true, react = false, click, preview, edit }) {
-  const open = async () => {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+export async function checkSite(browser, { label, site, pages, strict = true, images = true, react = false, click, pager, preview, edit }) {
+  const open = async (viewport = { width: 1280, height: 900 }) => {
+    const context = await browser.newContext({ viewport });
     const errors = [];
     await context.exposeBinding('aroniaViolation', (_, text) => errors.push(`CSP: ${text}`));
     await context.addInitScript(() => document.addEventListener('securitypolicyviolation', (e) => window.aroniaViolation(`${e.violatedDirective} ${e.blockedURI} on ${location.href}`)));
@@ -109,6 +110,22 @@ export async function checkSite(browser, { label, site, pages, strict = true, im
     await page.waitForLoadState('networkidle');
     quiet(errors, 'following a link');
     ok(`${label}: a link is followed${same ? ' by the page\'s own scripts' : ''}`);
+  }
+
+  if (pager) {
+    const phone = await open({ width: 320, height: 800 });
+    await phone.page.goto(site + pager, { waitUntil: 'networkidle' });
+    const sideways = await phone.page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth);
+    expect(!sideways, `${label}: ${pager} scrolls sideways at 320px`);
+    const current = () => phone.page.locator('nav[aria-label="Pages"] span[aria-current="page"]').first().textContent().then((text) => clean(text));
+    expect((await current()) === '1', `${label}: ${pager} starts on page ${await current()}, not 1`);
+    await phone.page.locator('nav[aria-label="Pages"] a.next').first().click();
+    await phone.page.locator('nav[aria-label="Pages"] span[aria-current="page"]', { hasText: '2' }).waitFor({ timeout: 15_000 });
+    expect((await current()) === '2', `${label}: Next shows page ${await current()}, not 2`);
+    expect(new URL(phone.page.url()).searchParams.get('page') === '2', `${label}: Next didn't address ?page=2 (${phone.page.url()})`);
+    quiet(phone.errors, 'the pager at 320px');
+    await phone.context.close();
+    ok(`${label}: at 320px the pager doesn't scroll sideways, and Next moves to page 2`);
   }
 
   if (edit) {

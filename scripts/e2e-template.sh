@@ -28,7 +28,7 @@
 #      the next request; its `dotnet publish` output in Production over the same database; then under its own AppHost.
 #  10. The blog starter (`--starter blog`) with each front end, Razor, TanStack Start and Astro: built with zero warnings and a
 #      current manifest, types and skill, tested, then under aronia dev with the same checks for all three: the seeded front page with
-#      its photos and older posts, a post with its box, a category, a tag, search, the feed, the 404 page and preview, with no error in
+#      its photos and numbered pages, a post with its box, a category, a tag, search, the feed, the 404 page and preview, with no error in
 #      the log. The built TanStack Start and Astro servers then run in production: a cached category that publishing a post purges, a
 #      feed no forged host gets into, and a 404 page from a CMS with nothing published.
 #  11. In 5 and 8 to 10, every front end in headless Chromium (scripts/site-browser.mjs): its pages, a missing one and the preview framed
@@ -907,13 +907,53 @@ check_blog_skills() {
   fi
 }
 
-# expect_status STATUS URL FILE: the page at URL, saved to FILE.
+# expect_status STATUS URL FILE [HEADERS]: the page at URL, saved to FILE (and its headers to HEADERS).
 expect_status() {
   local status
-  status="$(curl -sS --max-time 5 -o "$3" -w '%{http_code}' "$2")"
+  if [[ -n "${4:-}" ]]; then
+    status="$(curl -sS --max-time 5 -D "$4" -o "$3" -w '%{http_code}' "$2")"
+  else
+    status="$(curl -sS --max-time 5 -o "$3" -w '%{http_code}' "$2")"
+  fi
   [[ "$status" == "$1" ]] || { head -c 2000 "$3" >&2; fail "$2 answered $status, not $1"; }
   # Astro's dev server names each element's source, which a build doesn't.
   sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$3"
+}
+
+# pager_of FILE: the blog's pager in a page, reduced to its texts, addresses and current page, so every front end is held
+# to one literal string. A page without a pager prints "none".
+pager_of() {
+  node -e '
+const fs = require("fs");
+const html = fs.readFileSync(process.argv[1], "utf8");
+const nav = /<nav[^>]*aria-label="Pages"[^>]*>([\s\S]*?)<\/nav>/.exec(html);
+if (!nav) { console.log("none"); process.exit(0); }
+const items = [];
+const re = /<a\b([^>]*)>([\s\S]*?)<\/a>|<span\b([^>]*)>([\s\S]*?)<\/span>|>([^<]+)</g;
+let match;
+while ((match = re.exec(nav[1])) !== null) {
+  if (match[1] !== undefined) {
+    const href = /href="([^"]*)"/.exec(match[1])?.[1];
+    const text = match[2].replace(/<[^>]*>/g, "").trim();
+    items.push(text + " -> " + href);
+  } else if (match[3] !== undefined) {
+    const text = match[4].replace(/<[^>]*>/g, "").trim();
+    items.push(/aria-current="page"/.test(match[3]) ? "[" + text + "]" : text);
+  } else {
+    const text = match[5].trim();
+    if (text) items.push(text);
+  }
+}
+console.log(items.join(" | "));
+' "$1"
+}
+
+# expect_pager FILE EXPECTED: the page's pager is the expected reduced string, inside the exact nav.
+expect_pager() {
+  grep -qF '<nav class="wrap pager" aria-label="Pages">' "$1" || { grep -oE '<nav[^>]*>' "$1" >&2; fail "$1 has no <nav class=\"wrap pager\" aria-label=\"Pages\">"; }
+  local got
+  got="$(pager_of "$1")"
+  [[ "$got" == "$2" ]] || { echo "  pager of $1: $got" >&2; fail "the pager isn't $2"; }
 }
 
 pass_blog() {
@@ -981,12 +1021,25 @@ pass_blog() {
   image="$(grep -oE "$CMS/[^\" ]*preset=photo[^\" ]*" "$WORK/blog.html" | sed -n 1p | sed 's/&amp;/\&/g')"
   [[ -n "$image" ]] && curl -fsS -o "$WORK/blog-image" -w '%{content_type}' "$image" | grep -q '^image/' || fail "a seeded photo isn't served ($image)"
   ok "the seeded photos are served in the preset's crop"
-  next="$(grep -oE 'href="/?\?after=[^"]+"' "$WORK/blog.html" | sed -n 1p | sed 's|^href="/*||; s/"$//')"
-  expect_status 200 "$site/$next" "$WORK/blog-older.html"
-  [[ "$(grep -o '<article class="post' "$WORK/blog-older.html" | wc -l)" == 3 ]] || fail "the older posts aren't the other three"
-  expect_contains "$WORK/blog-older.html" "/posts/a-bench-from-one-plank" "older posts are a cursor away, a post without a photo among them"
-  grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-older.html" | grep -qF "/$next\"" || { grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-older.html" >&2; fail "the older posts' canonical URL isn't their own (/$next)"; }
-  expect_status 404 "$site/?after=nonsense" "$WORK/blog-cursor.html"
+  expect_status 200 "$site/?page=2" "$WORK/blog-page2.html"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-page2.html" | wc -l)" == 3 ]] || fail "the front page's second page isn't the other three posts"
+  expect_contains "$WORK/blog-page2.html" "/posts/a-bench-from-one-plank" "the second page has a post without a photo"
+  grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-page2.html" | grep -qF "href=\"$site/?page=2\"" || { grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-page2.html" >&2; fail "page 2's canonical URL isn't its own"; }
+  expect_contains "$WORK/blog-page2.html" "<title>Loose Ends, page 2</title>" "page 2's title names its page"
+  grep -qF '?page=1' "$WORK/blog-page2.html" && fail "page 2 links to ?page=1"
+  expect_status 200 "$site/?page=1" "$WORK/blog-page1.html"
+  grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-page1.html" | grep -qF "href=\"$site/\"" || { grep -oE '<link [^>]*rel="canonical"[^>]*>' "$WORK/blog-page1.html" >&2; fail "?page=1's canonical URL isn't the page's own"; }
+  expect_contains "$WORK/blog-page1.html" "<title>Loose Ends</title>" "?page=1 has the page's own title"
+  expect_pager "$WORK/blog.html" '[1] | 2 -> /?page=2 | Next -> /?page=2'
+  expect_pager "$WORK/blog-page2.html" 'Previous -> / | 1 -> / | [2]'
+  expect_status 200 "$site/?page=3&page=2" "$WORK/blog-repeat.html"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-repeat.html" | wc -l)" == 3 ]] || fail "a repeated ?page= doesn't use the last value"
+  for bad in 0 -1 abc '' 02 +2 2.0 3 99999999999 1112 1113; do
+    expect_status 404 "$site/?page=$bad" "$WORK/blog-bad-page.html"
+  done
+  expect_status 404 "$site/?page=2&page=abc" "$WORK/blog-repeat-bad.html"
+  expect_status 200 "$site/about?page=abc" "$WORK/blog-about.html"
+  ok "numbered pages: 7 and 3 posts, canonical and title per page, and bad pages are 404s"
   expect_status 200 "$site/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post.html"
   # Without scripts (TanStack Start sends what it loaded in one too) and React's comments between texts: what is rendered.
   perl -0pe 's/<script\b.*?<\/script>//gs; s/<!-- -->//g' "$WORK/blog-post.html" >"$WORK/blog-post-text.html"
@@ -1000,6 +1053,7 @@ pass_blog() {
   expect_contains "$WORK/blog-post-text.html" "/posts/three-soups-from-one-pumpkin" "its category's other post is under Read next"
   expect_status 200 "$site/kitchen" "$WORK/blog-category.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-category.html" | wc -l)" == 2 ]] || fail "the category doesn't list its two posts"
+  ! grep -qF 'aria-label="Pages"' "$WORK/blog-category.html" || fail "a category that fits on one page has a pager"
   expect_status 200 "$site/tags/walks" "$WORK/blog-tag.html"
   [[ "$(grep -o '<article class="post' "$WORK/blog-tag.html" | wc -l)" == 3 ]] || fail "the tag doesn't list its three posts"
   ok "a category and a tag list their own posts"
@@ -1029,8 +1083,63 @@ pass_blog() {
   [[ "$frontend" == tanstack ]] && react=true
   local blog_pages='{"/":"Weekend projects, finished or not","/posts/the-loaf-that-survives-a-busy-week":"The loaf that survives a busy week","/kitchen":"Kitchen","/search?q=sourdough":"Search","/no-such-page":"Page not found"}'
   local blog_preview='{"cms":"'"$CMS"'","token":"'"$token"'","path":"/posts/a-bench-from-one-plank","h1":"A bench from one plank"}'
-  in_browser '{"label":"the '"$frontend"' blog under aronia dev","site":"'"$site"'","strict":false,"react":'"$react"',"pages":'"$blog_pages"',"preview":'"$blog_preview"'}'
+  in_browser '{"label":"the '"$frontend"' blog under aronia dev","site":"'"$site"'","strict":false,"react":'"$react"',"pages":'"$blog_pages"',"pager":"/","preview":'"$blog_preview"'}'
   check_blog_skills
+  step "The blog ($frontend) with 79 posts: nine numbered pages"
+  local garden plan confirm
+  garden="$(curl -fsS "$CMS/api/query/v1/sites/main/resolve?path=/garden" | json '$.entry.id')"
+  [[ -n "$garden" ]] || fail "the garden category has no id"
+  plan="$WORK/blog-garden-posts.yaml"
+  node -e '
+const fs = require("fs");
+const [id, out] = process.argv.slice(1);
+let yaml = "version: 1\nnamespace: 8c2f6a1d-3b4e-4f5a-9c7d-2e1f0a3b4c5d\nchangeset:\n  title: More posts for the blog\x27s pages\npublish: true\nsteps:\n";
+for (let n = 1; n <= 69; n++) {
+  const day = new Date(Date.UTC(2025, 0, n)).toISOString().slice(0, 10);
+  yaml += "  - create: post\n    key: garden-" + n + "\n    site: main\n    locale: en\n    fields:\n      slug: garden-notes-" + n + "\n      heading: Garden notes " + n + "\n      summary: A note from the garden, number " + n + ".\n      publishedOn: \"" + day + "\"\n      category: { id: \"" + id + "\" }\n";
+}
+fs.writeFileSync(out, yaml);
+' "$garden" "$plan"
+  if ! (cd "$project" && dotnet aronia apply "$plan") >"$WORK/blog-garden-apply.json" 2>"$WORK/blog-garden-apply.log"; then
+    confirm="$(json '$.error.details.confirmToken' <"$WORK/blog-garden-apply.json")" || true
+    [[ -n "$confirm" && "$confirm" != "null" && "$confirm" != "undefined" ]] || { cat "$WORK/blog-garden-apply.json" "$WORK/blog-garden-apply.log" >&2; fail "the garden posts weren't applied, and no confirm token was given"; }
+    (cd "$project" && dotnet aronia apply "$plan" --confirm "$confirm") >"$WORK/blog-garden-apply.json" 2>"$WORK/blog-garden-apply.log" || { cat "$WORK/blog-garden-apply.json" "$WORK/blog-garden-apply.log" >&2; fail "the garden posts weren't applied"; }
+  fi
+  ok "69 more posts were applied in Garden"
+
+  # The front page has 79 posts: 7 on page 1 and 8 pages of 9, nine pages in all.
+  local page1='[1] | 2 -> /?page=2 | … | 9 -> /?page=9 | Next -> /?page=2'
+  local page5='Previous -> /?page=4 | 1 -> / | … | 4 -> /?page=4 | [5] | 6 -> /?page=6 | … | 9 -> /?page=9 | Next -> /?page=6'
+  local page9='Previous -> /?page=8 | 1 -> / | … | 8 -> /?page=8 | [9]'
+  expect_status 200 "$site/" "$WORK/blog-page1.html" "$WORK/blog-page1.headers"
+  expect_status 200 "$site/?page=2" "$WORK/blog-page2-all.html"
+  expect_status 200 "$site/?page=5" "$WORK/blog-page5.html"
+  expect_status 200 "$site/?page=9" "$WORK/blog-page9.html" "$WORK/blog-page9.headers"
+  expect_status 404 "$site/?page=10" "$WORK/blog-page10.html" "$WORK/blog-page10.headers"
+  expect_status 404 "$site/?page=2000" "$WORK/blog-too-far.html"
+  expect_status 404 "$site/?page=1112" "$WORK/blog-page1112.html" "$WORK/blog-page1112.headers"
+  expect_status 404 "$site/?page=1113" "$WORK/blog-page1113.html" "$WORK/blog-page1113.headers"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-page1.html" | wc -l)" == 7 && "$(grep -o 'class="post lead"' "$WORK/blog-page1.html" | wc -l)" == 1 ]] || fail "the front page's first page doesn't have seven posts, one of them the lead"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-page2-all.html" | wc -l)" == 9 ]] || fail "the front page's second page isn't nine posts"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-page5.html" | wc -l)" == 9 ]] || fail "the front page's fifth page isn't nine posts"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-page9.html" | wc -l)" == 9 ]] || fail "the front page's ninth page isn't nine posts"
+  expect_contains "$WORK/blog-page9.html" "<title>Loose Ends, page 9</title>" "page 9's title names its page"
+  expect_pager "$WORK/blog-page1.html" "$page1"
+  expect_pager "$WORK/blog-page5.html" "$page5"
+  expect_pager "$WORK/blog-page9.html" "$page9"
+  grep -qi '^cache-tag:.*l:main:post:en' "$WORK/blog-page9.headers" || { cat "$WORK/blog-page9.headers" >&2; fail "page 9's answer doesn't carry the list's cache tag"; }
+  grep -qi '^cache-tag:.*l:main:post:en' "$WORK/blog-page10.headers" || { cat "$WORK/blog-page10.headers" >&2; fail "the 404 for a page past the end doesn't carry the list's cache tag"; }
+  grep -qi '^cache-tag:.*l:main:post:en' "$WORK/blog-page1112.headers" || { cat "$WORK/blog-page1112.headers" >&2; fail "page 1112, within the offset limit, doesn't carry the list's cache tag"; }
+  ok "the front page's 79 posts make nine pages, and the 404 keeps the list's cache tag at the offset boundary"
+  # Garden has 71 posts (2 seeded and 69 applied): 9 on page 1 without a lead, 8 on page 8, and page 9 is 404.
+  expect_status 200 "$site/garden" "$WORK/blog-garden.html"
+  expect_status 200 "$site/garden?page=8" "$WORK/blog-garden8.html"
+  expect_status 404 "$site/garden?page=9" "$WORK/blog-garden9.html"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-garden.html" | wc -l)" == 9 ]] || fail "Garden's first page isn't nine posts"
+  ! grep -qF 'class="post lead"' "$WORK/blog-garden.html" || fail "Garden's first page has a lead post"
+  [[ "$(grep -o '<article class="post' "$WORK/blog-garden8.html" | wc -l)" == 8 ]] || fail "Garden's last page isn't eight posts"
+  expect_pager "$WORK/blog-garden8.html" 'Previous -> /garden?page=7 | 1 -> /garden | … | 7 -> /garden?page=7 | [8]'
+  ok "Garden's 71 posts make eight pages without a lead"
   if [[ "$frontend" != razor ]]; then
     # The built server (npm start) keeps a page cache, which a publish purges for the lists a post is in.
     local prod="http://localhost:$ASTRO_PROD_PORT" secret server stub
@@ -1047,7 +1156,7 @@ pass_blog() {
     curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
     curl -fsS -o "$WORK/blog-prod-feed.xml" "$prod/feed.xml?z=1"
     ! grep -q "other.example" "$WORK/blog-prod-feed.xml" || fail "the feed was cached with another request's host in its links"
-    in_browser '{"label":"the built '"$frontend"' blog","site":"'"$prod"'","react":'"$react"',"pages":'"$blog_pages"',"preview":'"$blog_preview"',"click":{"href":"/about","h1":"About","soft":'"$react"'}}'
+    in_browser '{"label":"the built '"$frontend"' blog","site":"'"$prod"'","react":'"$react"',"pages":'"$blog_pages"',"pager":"/","preview":'"$blog_preview"',"click":{"href":"/about","h1":"About","soft":'"$react"'}}'
     file="$(cd "$project" && dotnet aronia cs publish "$changeset" 2>/dev/null | json '$.error.details.confirmToken')" || true
     (cd "$project" && dotnet aronia cs publish "$changeset" --confirm "$file") >/dev/null
     for _ in $(seq 1 60); do curl -fsS --max-time 3 -o "$WORK/blog-prod.html" "$prod/workshop" && grep -q ">A drafted summary.<" "$WORK/blog-prod.html" && break; sleep 0.5; done

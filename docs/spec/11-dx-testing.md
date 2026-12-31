@@ -42,7 +42,7 @@ Example/
   that turns non-identifier characters into `_`), and `--frontend none` leaves out `web/` and everything in
   `aronia.json` and the AppHost that names it (`codegen`, `dev.web`; the AppHost runs no `codegen --watch`).
 - **The blog (`--starter blog`), as built:** the same project with another model, seed, site and tests: posts with a photo, a
-  category, tags and an author, the front page, category and tag pages with cursor paging, a tag cloud with counts, search, an RSS feed
+  category, tags and an author, the front page, category and tag pages with numbered pages, a tag cloud with counts, search, an RSS feed
   and structured data. The menu is the site's tree. One stylesheet of some eighty lines and one font file are all its design.
   - `--frontend` works as for the minimal starter: the same blog, from one stylesheet, with TanStack Start, Astro or Razor; with `none`
     the model, the seed and a test of the model. The three are small projects to compare, and each does it its framework's own way.

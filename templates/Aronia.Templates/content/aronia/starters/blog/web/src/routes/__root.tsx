@@ -52,7 +52,7 @@ function SiteHeader({ name, home, pages }: Menu) {
       </Link>
       <nav className="row" aria-label="Main">
         {pages.map((page) => (
-          // The router marks the link to the current page (aria-current), whatever ?after= says.
+          // The router marks the link to the current page (aria-current), whatever ?page= says.
           <Link key={page.id} to={page.url} activeOptions={{ exact: true, includeSearch: false }}>
             {page.title}
           </Link>

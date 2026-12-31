@@ -1,33 +1,32 @@
 ---
-// Posts, newest first, a page at a time: ?after= holds the cursor of the page before. Cursors stay right while posts are
-// published; one that isn't valid is the site's 404 page (middleware.ts).
-import type { Where } from "@aronia-cms/client";
-import type { Schema } from "../aronia.gen";
-import { cardSelect } from "../blog";
+// Posts, newest first, a page at a time: src/blog.ts reads the page (readPosts), and this renders it. ?page= is the
+// page number, absent for page 1.
+import { pageLinks, pageQuery } from "../paging";
 import PostList from "./PostList.astro";
 
-interface Props {
-  /** Which posts: { category: id }. Default: all of them. */
-  where?: Where<Schema, "post">;
-  /** Whether the newest post is shown larger, on the first page. */
-  lead?: boolean;
-}
-
-const { where = {}, lead = false } = Astro.props;
-const after = Astro.url.searchParams.get("after");
-const isLead = lead && !after;
-const { items, next } = await Astro.locals.aronia.client.entries("post", {
-  where,
-  sort: ["-publishedOn"],
-  limit: isLead ? 7 : 9,
-  select: cardSelect,
-  ...(after ? { cursor: after } : {}),
-});
+const posts = Astro.locals.posts;
+if (!posts) throw new Error("PostPages needs a list page: readPosts in src/blog.ts");
+const { items, page, pages, lead } = posts;
+const base = Astro.url.pathname;
+const href = (n: number) => `${base}${pageQuery(n) ?? ""}`;
 ---
-{items.length === 0 ? <p class="wrap muted empty">Nothing here yet.</p> : <PostList posts={items} lead={isLead} />}
-{items.length > 0 && (after || next) && (
-  <nav class="wrap row pager" aria-label="Pages">
-    {after && <a href={Astro.url.pathname}>Newest posts</a>}
-    {next && <a class="next" href={`?after=${encodeURIComponent(next)}`}>Older posts</a>}
-  </nav>
+{items.length === 0 ? (
+  <p class="wrap muted empty">Nothing here yet.</p>
+) : (
+  <>
+    <PostList posts={items} lead={lead} />
+    {pages > 1 && (
+      <nav class="wrap pager" aria-label="Pages">
+        {page > 1 && <a class="prev" rel="prev" href={href(page - 1)}>Previous</a>}
+        <ol>
+          {pageLinks(page, pages).map((link) => (
+            <li>
+              {link === null ? "…" : link === page ? <span aria-current="page">{link}</span> : <a href={href(link)}>{link}</a>}
+            </li>
+          ))}
+        </ol>
+        {page < pages && <a class="next" rel="next" href={href(page + 1)}>Next</a>}
+      </nav>
+    )}
+  </>
 )}
