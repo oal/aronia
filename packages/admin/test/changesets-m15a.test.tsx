@@ -390,6 +390,22 @@ describe("a request under review", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("says when a date can't be read in Norwegian too", async () => {
+    const fake = host("open");
+    renderAt(`/admin/changesets/${CS}`, fake, { browserLanguages: ["nb-NO"] });
+    await act("manage-schedule");
+    const dialog = await screen.findByTestId("schedule-dialog");
+    const date = within(dialog).getByTestId<HTMLInputElement>("schedule-date");
+    fireEvent.change(date, { target: { value: "" } });
+    Object.defineProperty(date, "validity", { configurable: true, value: { badInput: true } });
+    fireEvent.input(date);
+    fireEvent.keyUp(date);
+    fireEvent.blur(date);
+    expect(within(dialog).getByTestId("schedule-date-unreadable").textContent).toBe("Skriv en dato som finnes, med dag, måned og år.");
+    expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(true);
+    expect(await axeViolations()).toEqual([]);
+  });
+
   it("warns when the scheduler's right to publish won't count by then, and says so when it failed for that", async () => {
     let lapses = true;
     let removed = false;
