@@ -1,0 +1,18 @@
+---
+import Form from "@aronia-cms/forms/astro";
+import { resolvePage } from "../../../../src/index.js";
+
+const result = await resolvePage(Astro, { select: { "*": true } });
+if (result.kind !== "page") return result.response;
+const { page, preview } = result;
+const fields = page.entry.fields as { heading: string; form: unknown };
+const path = Astro.url.pathname;
+---
+<html lang={page.entry.locale}>
+  <head><meta charset="utf-8" /><title>{fields.heading}</title></head>
+  <body>
+    <h1>{fields.heading}</h1>
+    <p id="own-path">{(Astro.locals as { ownPath?: string }).ownPath ?? ""}</p>
+    <Form value={fields.form} locale={page.entry.locale} page={path} preview={preview !== null} />
+  </body>
+</html>

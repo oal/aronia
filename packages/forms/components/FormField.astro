@@ -1,0 +1,31 @@
+---
+// One input of a form: the wrapper the send script finds its controls, label and error by, then the control (the
+// site's own component for its type, or the built-in one) and its error text.
+import { isRichText, type FormContext, type FormField } from "../dist/index.js";
+import FormInput from "./FormInput.astro";
+
+interface Props {
+  field: FormField;
+  context: FormContext;
+  components?: Readonly<Record<string, ((props: { field: FormField; context: FormContext }) => unknown) | null | undefined>>;
+}
+
+const { field, context, components = {} } = Astro.props;
+const custom = components[field.input.type];
+const Custom = typeof custom === "function" ? custom : null;
+const attributes = context.fieldAttributes(field.key);
+---
+
+<div
+  class={isRichText(field.input) ? "aronia-form-field aronia-form-text" : "aronia-form-field"}
+  data-aronia-input={attributes["data-aronia-input"]}
+  data-aronia-label={attributes["data-aronia-label"]}
+  data-aronia-error-id={attributes["data-aronia-error-id"]}
+>
+  {Custom !== null ? <Custom field={field} context={context} /> : <FormInput field={field} context={context} />}
+  {!isRichText(field.input) && field.error !== null && (
+    <p id={field.errorId} class="aronia-form-error" data-aronia-error={field.key}>
+      {field.error}
+    </p>
+  )}
+</div>

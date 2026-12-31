@@ -60,6 +60,7 @@ public sealed class FormsSiteTests
               { "type": "formMultipleChoiceInput", "key": "topics", "fields": { "label": "More topics", "helpText": "Pick any that fit.", "required": true, "name": "topics", "options": [
                 { "type": "formOption", "key": "tips", "fields": { "label": "Tips" } },
                 { "type": "formOption", "key": "repairs", "fields": { "label": "Repairs" } } ] } },
+              { "type": "formLongTextInput", "key": "message", "fields": { "label": "Message", "required": false, "name": "message" } },
               { "type": "formCheckboxInput", "key": "agree", "fields": { "label": "I agree", "required": true, "name": "agree" } }
             ] } }
         """;
@@ -371,6 +372,20 @@ public sealed class FormsSiteTests
         // Another form's cookie doesn't show this one's message.
         var other = await host.GetAsync("/en/contact", headers: ("Cookie", $"{FormSentCookie.Name}={Guid.CreateVersion7():D}:0"));
         Assert.DoesNotContain("aronia-form-sent", other.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_long_answer_that_starts_with_a_line_break_keeps_it_when_the_page_is_drawn_again()
+    {
+        await using var host = await StartAsync();
+        List<KeyValuePair<string, string>> fields = [.. PlainFields("not an email"), new("answers[message]", "\nHello <b>")];
+        var reply = await PostFormAsync(host, fields);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, reply.Status);
+        // A browser drops the first line break after <textarea>, also one written as a character reference.
+        var written = Regex.Match(reply.Text, "<textarea[^>]*>([^<]*)</textarea>").Groups[1].Value;
+        Assert.Equal("\n\nHello <b>", WebUtility.HtmlDecode(written));
+        var empty = await host.GetAsync("/en/contact");
+        Assert.Matches("<textarea[^>]*></textarea>", empty.Text);
     }
 
     [Fact]

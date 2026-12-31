@@ -3,7 +3,7 @@
 // PageTemplate.astro, AroniaPreview.astro, AroniaStatistics.astro, SearchStatistics.astro and SeoHead.astro. The content layer loader is @aronia-cms/astro/loader.
 
 export { aroniaMiddleware } from "./middleware.js";
-export type { AroniaMiddlewareOptions } from "./middleware.js";
+export type { AroniaMiddlewareOptions, FormsMiddlewareOptions } from "./middleware.js";
 export { aroniaOf, pageOf } from "./locals.js";
 export type { AroniaLocals } from "./locals.js";
 export { resolvePage } from "./page.js";
@@ -23,6 +23,8 @@ export type { ComponentViewExtras, ComponentViews } from "./components.js";
 export type { ComponentViewProps, Edit } from "@aronia-cms/preview";
 export { createTagCache, pictureOf } from "@aronia-cms/client";
 export { RestrictedError, isRestrictedError } from "@aronia-cms/client";
+export { bypassesPageCacheForForm, currentFormPost, formStateOf } from "@aronia-cms/forms/server";
+export type { FormContext, FormPost, FormState } from "@aronia-cms/forms";
 export type { TagCache, Visitor } from "@aronia-cms/client";
 export type { PreviewSession } from "@aronia-cms/preview";
 export { stegaClean, stegaDecode, stegaEncode, stegaSplit } from "@aronia-cms/preview";
