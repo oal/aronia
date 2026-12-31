@@ -30,8 +30,8 @@ public sealed record CheckPlan : IOperation<PlanCheckResult>
 {
     public required PlanDocument Plan { get; init; }
 
-    /// <summary>Check the plan as if the database had no entries: stored content is ignored, and every key and id must come from the plan itself.</summary>
-    public bool Empty { get; init; }
+    /// <summary>Check the plan as if the database had no entries (true): stored content is ignored, and every key and id must come from the plan itself. Null or false checks against stored content.</summary>
+    public bool? Empty { get; init; }
 }
 
 /// <summary>
@@ -44,7 +44,7 @@ public sealed record CheckPlan : IOperation<PlanCheckResult>
 /// </summary>
 public sealed record PlanCheckResult(bool Valid, IReadOnlyList<PlanCheckProblem> Problems, int ProblemCount)
 {
-    /// <summary>What the check does not cover, in plain words.</summary>
+    /// <summary>What the check does not cover, in plain words; with <c>empty</c> the shorter list from <see cref="PlanCheck.NotCheckedWhenEmpty"/>.</summary>
     public IReadOnlyList<string> NotChecked { get; init; } = [];
 
     /// <summary>Warnings a plan carries (at most 100; <see cref="WarningCount"/> is all), publishing-only and advisory.</summary>
@@ -115,7 +115,7 @@ public static class PlanCheck
 internal sealed class CheckPlanHandler(PlanOptions options) : IOperationHandler<CheckPlan, PlanCheckResult>
 {
     public ValueTask<PlanCheckResult> Handle(CheckPlan op, OperationContext ctx, CancellationToken ct) =>
-        PlanChecker.CheckAsync(ctx, op.Plan, options.CheckStepLimit, op.Empty, ct);
+        PlanChecker.CheckAsync(ctx, op.Plan, options.CheckStepLimit, op.Empty == true, ct);
 }
 
 internal sealed class PlanChecker
@@ -1255,7 +1255,8 @@ internal sealed class PlanChecker
         }
         // Apply refuses taking down an entry created in this changeset (or by this plan, before its steps run) before
         // it looks at drafts.
-        if (_known.ContainsKey(targetId) || (_states.TryGetValue(targetId, out var created) && created.Fresh) || _layerCreated.Contains(targetId))
+        if (_known.ContainsKey(targetId) || (_states.TryGetValue(targetId, out var created) && created.Fresh) || _layerCreated.Contains(targetId)
+            || (_empty && _assetMakers.ContainsKey(targetId)))
         {
             Add(index, path, "usage", "badInput", "The entry was created in this changeset, so there is nothing to take down.");
             return;

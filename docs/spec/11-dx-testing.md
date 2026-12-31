@@ -247,7 +247,7 @@ Then the loop is:
   again and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later
   starts skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it.
   `aronia reset` drops and reseeds the database, and is refused unless the environment is `development` or `test`.
-  It checks the seed as if the database were empty before deleting anything.
+  It checks the seed as empty before deleting anything.
   `aronia seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and
   publishes nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users
   and tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
@@ -940,12 +940,13 @@ Sync comes in v1 (M10-B). The v0 dogfood cut leaves it out.
     for a published language. For an entry that won't be live, the state is recorded with the hash, so a change made
     here since is a conflict. A changeset with no pending bases at all (published without waiting, or from before they
     were recorded) has nothing sync wrote recorded: its entries keep their earlier bases, or none, and what it published
-    is not adopted. An entry in the open sync changeset that the source changes again is taken out of it and compared
+    is not adopted. An entry in the open sync changeset that the source changes again is taken out and compared
     with the published state, so a source that reverses a change, changes it again, deletes, unpublishes or clears an
-    end time gets the published state as its base. An entry created in the changeset is written over while the source
-    has it live, taking out only the languages the source no longer has. Once the source no longer has it live, it and
-    what still refers to it or sits under it leave together, after the page's own changes; reviewer work in that set
-    makes it a conflict and keeps it, while work sync wrote that only goes because of it is set aside and reported.
+    end time gets the published state as its base. A created entry is written over while the source has it live,
+    taking out only the languages the source no longer has. Once the source no longer has it live, it and what still
+    refers to it or sits under it leave together after the page's own changes; reviewer work in that set
+    makes it a conflict and keeps it, while work sync wrote that only goes because of it is set aside and reported,
+    except one already settled as unchanged here, which leaves unreported.
     A conflict keeps exactly what the changeset had. Pending bases keep only the state the comparison needs, not blob
     metadata or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
     publish step with a dry run's token.

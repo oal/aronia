@@ -29,7 +29,7 @@ internal static class PlanCommands
         var title = Title();
         var description = Description();
         var check = new Option<bool>("--check") { Description = "Check the plan without applying it (plans.check): report every problem from the plan and the model (unknown types, fields, values, components, rich text, keys and references) with its step and field, and say what was not checked. Nothing is uploaded, written or published; there is no transaction or dry-run limit (the host's Aronia:Plans:CheckStepLimit caps steps, 50,000 by default). Exits 5 when it finds problems." };
-        var empty = new Option<bool>("--empty") { Description = "Check the plan as if the database had no entries (plans.check with empty: true), as a seed is applied after aronia reset: stored entries, changesets and drafts are ignored, and every key and id must come from the plan itself. Needs --check." };
+        var empty = new Option<bool>("--empty") { Description = "Check the plan as if the database had no entries (plans.check with empty: true), as a seed is applied after aronia reset: stored entries, changesets, changes and drafts are ignored, and every key and id must come from the plan itself. Needs --check." };
         var command = new Command("apply",
             "Apply a plan file (plans.apply): its steps upsert into one changeset by deterministic id, published when the plan says so. A dry run is the real run rolled back; large plans apply as a run, followed to the end. With --check, check the plan without applying it (no transaction or dry-run limit; the host's check step cap applies, no uploads); with --empty it checks it against an empty database.")
         {
@@ -258,11 +258,40 @@ internal static class PlanCommands
         {
             if ((string?)step!["outcome"] != "unchanged")
             {
-                text.Append($"\n  {step["index"]}: {step["action"]} {step["entry"]} {step["outcome"]}");
+                text.Append($"\n  {step["index"]}: {step["action"]}");
+                if ((string?)step["type"] is { Length: > 0 } type)
+                {
+                    text.Append($" {OneLine(type)}");
+                }
+                if ((string?)step["title"] is { Length: > 0 } title)
+                {
+                    text.Append($" '{StepTitle(title)}'");
+                }
+                if ((string?)step["key"] is { Length: > 0 } key)
+                {
+                    text.Append($" ({OneLine(key)})");
+                }
+                text.Append($" {step["entry"]} {step["outcome"]}");
             }
         }
         return text.ToString();
     }
+
+    /// <summary>A step's title on one line, safe for a terminal and cut to 80 characters.</summary>
+    private static string StepTitle(string title)
+    {
+        var safe = OneLine(title);
+        if (safe.Length <= 80)
+        {
+            return safe;
+        }
+        var cut = char.IsHighSurrogate(safe[78]) ? 78 : 79;
+        return string.Concat(safe.AsSpan(0, cut), "…");
+    }
+
+    /// <summary>Text with line breaks folded to spaces, safe for a terminal.</summary>
+    private static string OneLine(string text) =>
+        TerminalText.Safe(text.Replace("\r\n", " ", StringComparison.Ordinal).Replace('\r', ' ').Replace('\n', ' '));
 
     private static Command Seed(CliContext context, Func<CliOutput> output)
     {
