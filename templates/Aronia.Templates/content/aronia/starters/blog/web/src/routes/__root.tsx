@@ -6,6 +6,7 @@ import { endpointUrl, localeOfPath, wordsOf, type Words } from "../words";
 import stylesheet from "../styles/site.css?url";
 
 export const Route = createRootRoute({
+  shouldReload: true,
   loader: ({ location }) => readMenu({ data: location.pathname }),
   head: ({ loaderData }) => ({
     meta: [

@@ -1,32 +1,34 @@
 @* Search, under each language's front page, at the word each language gives it (/search, /nb/sok): a page of the app's
    own rather than an entry (BlogEndpoints maps it), kept out of search engines. *@
 @inherits SiteComponent
-@inject NavigationManager Navigation
 
 @{
     var words = Words.Of(Request.Locale);
 }
 
-<PageHead Title="@words.Search" NoIndex />
-<header class="wrap intro">
-    <h1>@words.Search</h1>
-    <form action="@_search" role="search">
-        <input type="search" name="q" value="@Query" maxlength="@MaxLength" aria-label="@words.SearchPosts" />
-        <button>@words.Search</button>
-    </form>
-    @if (_posts is not null)
-    {
-        <p role="status">@(_more ? words.SearchBestMatches(_posts.Count) : words.SearchFound(_posts.Count))</p>
-    }
-</header>
-@* Counts what people search for, how much they find and what they open, for the CMS's statistics. *@
-<SearchStatistics Term="@Query" Results="_posts?.Count ?? 0">
-    @if (_posts is { Count: > 0 })
-    {
-        <PostList Posts="_posts" />
-    }
-</SearchStatistics>
-<TagCloud />
+@if (!_redirect)
+{
+    <PageHead Title="@words.Search" NoIndex />
+    <header class="wrap intro">
+        <h1>@words.Search</h1>
+        <form action="@_search" role="search">
+            <input type="search" name="q" value="@Query" maxlength="@MaxLength" aria-label="@words.SearchPosts" />
+            <button>@words.Search</button>
+        </form>
+        @if (_posts is not null)
+        {
+            <p role="status">@(_more ? words.SearchBestMatches(_posts.Count) : words.SearchFound(_posts.Count))</p>
+        }
+    </header>
+    @* Counts what people search for, how much they find and what they open, for the CMS's statistics. *@
+    <SearchStatistics Term="@Query" Results="_posts?.Count ?? 0">
+        @if (_posts is { Count: > 0 })
+        {
+            <PostList Posts="_posts" />
+        }
+    </SearchStatistics>
+    <TagCloud />
+}
 
 @code {
     private const int MaxLength = 100;
@@ -34,21 +36,26 @@
     private IReadOnlyList<EntryRead<Post>>? _posts;
     private bool _more;
     private string _search = "/search";
+    private bool _redirect;
 
     /// <summary>What to search for: the address's <c>q</c>.</summary>
     [Parameter]
     public string? Query { get; set; }
 
-    /// <summary>The address's last part, on a route of the app's own: it must be this language's word for search.</summary>
+    /// <summary>The search word this route answers, to check it is this language's.</summary>
     [Parameter]
-    public string? Address { get; set; }
+    public string? Word { get; set; }
 
     protected override async Task OnInitializedAsync()
     {
+        CacheAtMost(TimeSpan.Zero);
         var words = Words.Of(Request.Locale);
-        if (Address is not null && !string.Equals(Address, words.SearchPath, StringComparison.OrdinalIgnoreCase))
+        if (Word is not null && !string.Equals(Word, words.SearchPath, StringComparison.OrdinalIgnoreCase))
         {
-            Navigation.NotFound();
+            var target = SiteRequest.EndpointUrl(await BlogEndpoints.HomeAsync(Request), words.SearchPath) ?? "/" + words.SearchPath;
+            Request.HttpContext.Response.StatusCode = StatusCodes.Status307TemporaryRedirect;
+            Request.HttpContext.Response.Headers.Location = target + Request.HttpContext.Request.QueryString.Value;
+            _redirect = true;
             return;
         }
         Query = Query?.Trim();

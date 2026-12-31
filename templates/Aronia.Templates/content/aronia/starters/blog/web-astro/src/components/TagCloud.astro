@@ -5,11 +5,17 @@ import { wordsOf, type Locale } from "../words";
 
 interface Props {
   locale?: Locale;
+  /** Count only posts in this locale, as the search page does. */
+  onlyLocale?: boolean;
 }
 
 const locale = Astro.props.locale ?? (await requestLocale(Astro, Astro.locals.aronia?.page));
 const words = wordsOf(locale);
-const { items } = await Astro.locals.aronia.client.counts("post", "tags", { locale, where: { locale } });
+const { items } = await Astro.locals.aronia.client.counts(
+  "post",
+  "tags",
+  Astro.props.onlyLocale ? { locale, where: { locale } } : { locale },
+);
 // The 50 most used, in alphabetical order.
 const tags = items.sort((a, b) => (a.value.sys.title ?? "").localeCompare(b.value.sys.title ?? ""));
 ---

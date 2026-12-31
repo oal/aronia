@@ -1,6 +1,7 @@
 import { resolvePage, stegaClean } from "@aronia-cms/astro";
+import { siteOrigin } from "@aronia-cms/client";
 import type { APIRoute } from "astro";
-import { cardSelect } from "../blog";
+import { cardSelect, requestLocale } from "../blog";
 import { endpointUrl, type Locale } from "../words";
 
 /** A text in XML, without the marks it carries in the admin's preview pane. */
@@ -10,6 +11,7 @@ const text = (value: string | null | undefined) => stegaClean(value ?? "").repla
 export const GET: APIRoute = async (context) => {
   const path = new URL(context.request.url).pathname;
   const parent = path.lastIndexOf("/") > 0 ? path.slice(0, path.lastIndexOf("/")) : "/";
+  await requestLocale(context, null);
   const front = await resolvePage(context, { path: parent, select: { name: true, intro: true } });
   if (front.kind === "redirect") {
     const location = front.response.headers.get("Location");
@@ -22,7 +24,8 @@ export const GET: APIRoute = async (context) => {
   if (page.entry.type !== "frontPage") return new Response(null, { status: 404 });
   const { name, intro } = page.entry.fields;
   const locale = page.route.locale as Locale;
-  const link = (to: string | null) => text(new URL(to ?? "/", site?.origin ?? context.url).href);
+  const origin = (site ? siteOrigin(site, locale) : null) ?? context.url;
+  const link = (to: string | null) => text(new URL(to ?? "/", origin).href);
 
   const { items } = await client.entries("post", { sort: ["-publishedOn"], limit: 20, select: cardSelect, locale, where: { locale } });
   const posts = items.map(({ id, sys, fields }) => `

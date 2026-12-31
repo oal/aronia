@@ -1,4 +1,4 @@
-import { isAroniaError } from "@aronia-cms/client";
+import { isAroniaError, siteOrigin } from "@aronia-cms/client";
 import { escapeText } from "@aronia-cms/richtext";
 import { stegaClean } from "@aronia-cms/tanstack-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
@@ -12,6 +12,7 @@ export function feedResponse(request: Request): Promise<Response> {
   const parent = path.lastIndexOf("/") > 0 ? path.slice(0, path.lastIndexOf("/")) : "/";
   return withRequest(cms, async (client, preview) => {
     const site = await client.site();
+    if (site.urlStrategy === "hostPerLocale") setResponseHeader("Vary", "Host");
     // Without an origin (Sites in the host's configuration) links follow the address asked for, which no other visitor may be given.
     if (site.origin === null) setResponseHeader("Cache-Control", "no-store");
     const requestLocale = localeOfRequest(site, request, parent, preview !== null);
@@ -36,7 +37,8 @@ export function feedResponse(request: Request): Promise<Response> {
       locale,
       where: { locale },
     });
-    const link = (to: string | null) => tag("link", new URL(to ?? "/", site.origin ?? request.url).href);
+    const origin = siteOrigin(site, locale) ?? request.url;
+    const link = (to: string | null) => tag("link", new URL(to ?? "/", origin).href);
     const posts = stegaClean(items).map(
       ({ id, sys, fields }) =>
         `\n<item>${tag("title", fields.heading)}${link(sys.url)}<guid isPermaLink="false">${id}</guid>` +

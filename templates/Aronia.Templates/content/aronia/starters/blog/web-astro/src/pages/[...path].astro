@@ -12,29 +12,29 @@ import { shell } from "../shell";
 import { templates } from "../templates";
 import { endpointUrl, mayBeSearchPath, wordsOf, type Locale } from "../words";
 
-const result = await resolvePage(Astro, { select: pageSelect, shell });
 const path = Astro.url.pathname;
 let searchLocale: Locale | null = null;
-if (result.kind === "notFound" && mayBeSearchPath(path)) {
+if (mayBeSearchPath(path)) {
   const locale = await requestLocale(Astro, null);
   if (endpointUrl(await frontPageUrl(Astro.locals.aronia.client, locale), wordsOf(locale).searchPath) === path) {
     searchLocale = locale;
   }
 }
-if (result.kind !== "page" && searchLocale === null) return result.response;
 
 let head: Partial<AroniaHead> = {};
 let page: ResolvedPage<Schema, typeof pageSelect> | null = null;
-if (searchLocale === null && result.kind === "page") {
+if (searchLocale === null) {
+  const result = await resolvePage(Astro, { select: pageSelect, shell });
+  if (result.kind !== "page") return result.response;
   page = result.page;
   // A page value that isn't valid, or a page past the end: an empty 404 from here, so the middleware keeps the tags of what read.
-  const posts = await readPosts(Astro.locals.aronia.client, page.entry, Astro.url);
+  const posts = await readPosts(Astro.locals.aronia.client, page.entry, Astro.url, page.route.locale as Locale);
   if (posts === null) return new Response(null, { status: 404 });
   if (posts !== undefined) Astro.locals.posts = posts;
   // An older page of a list (src/blog.ts readPosts) is no copy of the first: its canonical URL and title name its page.
   const current = posts?.page ?? 1;
   const own = pageHead<Schema, typeof pageSelect>(templates, page);
-  const title = current > 1 && own.title ? wordsOf(page.entry.locale).pageTitle(own.title, current) : undefined;
+  const title = current > 1 && own.title ? wordsOf(page.route.locale).pageTitle(own.title, current) : undefined;
   head = seoHead(page, {
     ...own,
     ...(title ? { title } : {}),

@@ -12,6 +12,7 @@ interface Props {
 }
 
 const { locale } = Astro.props;
+Astro.locals.aronia.cacheAtMost(0, "SearchPage");
 const words = wordsOf(locale);
 const query = Astro.url.searchParams.get("q")?.trim() ?? "";
 // Nothing the form sends, but an address can have it.
@@ -32,7 +33,7 @@ const status = found?.next ? words.searchBestMatches(posts.length) : words.searc
 {/* Counts what people search for, how much they find and what they open, for the CMS's statistics. */}
 {query !== "" && (
   <SearchStatistics term={query} locale={locale} results={posts.length}>
-    {posts.length > 0 && <PostList posts={posts} />}
+    {posts.length > 0 && <PostList posts={posts} locale={locale} />}
   </SearchStatistics>
 )}
-<TagCloud locale={locale} />
+<TagCloud locale={locale} onlyLocale />

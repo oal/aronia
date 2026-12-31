@@ -7,9 +7,9 @@ import { wordsOf } from "../words";
 
 type Props = PageProps<"tag">;
 
-const { entry } = Astro.props;
+const { entry, page } = Astro.props;
 const editable = editableFor(Astro.locals.aronia.preview);
-const words = wordsOf(entry.locale);
+const words = wordsOf(page.route.locale);
 ---
 <header class="wrap intro">
   <p class="meta">{words.tagged}</p>

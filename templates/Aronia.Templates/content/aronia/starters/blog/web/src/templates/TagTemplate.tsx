@@ -1,12 +1,13 @@
 import { useEditable, type TemplateHead, type TemplateProps } from "@aronia-cms/tanstack-start";
 import type { Schema, Tag } from "../aronia.gen";
 import { PostPages } from "../components/PostPages";
+import { useLocale } from "../locale";
 import { wordsOf } from "../words";
 
 /** A tag and its posts. */
 export function TagTemplate({ entry }: TemplateProps<Schema, "tag">) {
   const editable = useEditable();
-  const words = wordsOf(entry.locale);
+  const words = wordsOf(useLocale());
   return (
     <>
       <header className="wrap intro">
@@ -18,4 +19,4 @@ export function TagTemplate({ entry }: TemplateProps<Schema, "tag">) {
   );
 }
 
-TagTemplate.head = (entry: Tag): TemplateHead => ({ description: wordsOf(entry.locale).postsTagged(entry.fields.label) });
+TagTemplate.head = (entry: Tag): TemplateHead => ({ description: wordsOf(entry.sys.requestedLocale).postsTagged(entry.fields.label) });

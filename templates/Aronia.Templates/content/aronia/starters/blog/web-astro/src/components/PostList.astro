@@ -10,9 +10,11 @@ interface Props {
   posts: readonly PostCard[];
   /** Whether the first post is shown larger. */
   lead?: boolean;
+  /** The route's language, for the dates. */
+  locale: string;
 }
 
-const { posts, lead = false } = Astro.props;
+const { posts, lead = false, locale } = Astro.props;
 const editable = editableFor(Astro.locals.aronia.preview);
 const sizes = "(min-width: 72rem) 22rem, (min-width: 40rem) 45vw, 100vw";
 const leadSizes = "(min-width: 72rem) 41rem, (min-width: 40rem) 60vw, 100vw";
@@ -28,7 +30,7 @@ const leadSizes = "(min-width: 72rem) 41rem, (min-width: 40rem) 60vw, 100vw";
           /* Decorative here: the heading beside it is the link, and says what the post is. */
           : <Image asset={hero} preset={presets.photo} sizes={isLead ? leadSizes : sizes} alt="" priority={isLead} />}
         <div>
-          <p class="meta"><a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} locale={post.locale} /></p>
+          <p class="meta"><a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} locale={locale} /></p>
           <h2 data-aronia-entry={post.id} {...editable(post, "heading")}><a href={post.sys.url}>{heading}</a></h2>
           {hero != null && <p class="muted" {...editable(post, "summary")}>{summary}</p>}
         </div>

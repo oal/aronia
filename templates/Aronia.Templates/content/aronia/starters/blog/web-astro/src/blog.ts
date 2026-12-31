@@ -7,17 +7,18 @@ import { localeOfPath, type Locale } from "./words";
 
 // What the pages share.
 
-/** The locale of the page being shown: the entry's, else the request host's or the address's. */
+/** The locale of the page being shown: the route's, else the request host's or the address's. */
 export async function requestLocale(
-  astro: { locals: { aronia?: { client: AroniaClient<Schema>; preview: unknown; url?: URL } }; url: URL; request?: { headers: Headers } },
-  page: { entry: { locale: string } } | null | undefined,
+  astro: { locals: { aronia?: { client: AroniaClient<Schema>; preview: unknown; url?: URL; responseHeaders?: Headers } }; url: URL; request?: { headers: Headers } },
+  page: { entry: { locale: string }; route?: { locale: string } } | null | undefined,
 ): Promise<Locale> {
-  if (page) return page.entry.locale as Locale;
+  if (page) return (page.route?.locale ?? page.entry.locale) as Locale;
   const aronia = astro.locals.aronia;
   if (!aronia) return localeOfPath(astro.url.pathname);
   const url = aronia.url ?? astro.url;
   try {
     const site = await aronia.client.site();
+    if (site.urlStrategy === "hostPerLocale") aronia.responseHeaders?.set("Vary", "Host");
     return (
       addressLocale(site, { url: url.href, headers: astro.request?.headers ?? new Headers() }, { path: url.pathname, preview: aronia.preview !== null }) ??
       site.defaultLocale
@@ -66,6 +67,7 @@ export async function readPosts(
   client: AroniaClient<Schema>,
   entry: Pick<PageEntry<Schema>, "type" | "id">,
   url: URL,
+  locale: Locale,
 ): Promise<Posts | null | undefined> {
   let where: Where<Schema, "post">;
   let lead = false;
@@ -97,6 +99,7 @@ export async function readPosts(
     limit,
     select: cardSelect,
     count: "exact",
+    locale,
   });
   const pages = pageCount(total ?? 0, lead);
   if (page > pages) return null;

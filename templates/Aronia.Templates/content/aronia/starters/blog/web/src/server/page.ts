@@ -4,6 +4,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { loadPage, pathInput, withRequest } from "@aronia-cms/tanstack-start/server";
 import type { Schema } from "../aronia.gen";
 import { maxPages, pageCount, pageNumber, sliceOf } from "../paging";
+import type { Locale } from "../words";
 import { cms } from "./cms";
 import { countTags, newestPosts, type CountedTag, type PostCard, type PostFilter } from "./posts";
 import { searchAt } from "./searchData";
@@ -34,20 +35,16 @@ export const resolvePage = createServerFn({ method: "GET" })
     q: typeof input.q === "string" ? input.q : undefined,
   }))
   .handler(async ({ data: { path, page, q } }) => {
-    try {
-      const loaded = await loadPage(cms, path);
-      return { kind: "page" as const, ...loaded, beside: await withRequest(cms, (client) => readBeside(client, loaded.page.entry, page)) };
-    } catch (error) {
-      if (!isNotFound(error)) throw error;
-      const search = await searchAt(cms, path, q);
-      if (search !== null) return { kind: "search" as const, ...search };
-      throw error;
-    }
+    const search = await searchAt(cms, path, q);
+    if (search !== null) return { kind: "search" as const, ...search };
+    const loaded = await loadPage(cms, path);
+    const locale = loaded.page.route.locale as Locale;
+    return { kind: "page" as const, ...loaded, beside: await withRequest(cms, (client) => readBeside(client, loaded.page.entry, page, locale)) };
   });
 
 const nothing: Beside = { posts: { items: [], page: 1, pages: 1, lead: false }, tags: [], readNext: [], bio: null, credit: null };
 
-async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>, pageValue: string | undefined): Promise<Beside> {
+async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>, pageValue: string | undefined, locale: Locale): Promise<Beside> {
   // Checked before anything is read (countTags too): an invalid value or one over the offset limit is the 404 page.
   const pageOf = (lead: boolean) => {
     const page = pageNumber(pageValue);
@@ -63,6 +60,7 @@ async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>
       offset,
       limit,
       count: true,
+      locale,
     });
     const pages = pageCount(total, options.lead);
     if (page > pages) throw notFound();
@@ -72,7 +70,7 @@ async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>
     case "frontPage": {
       // Seven on the first page: the one that leads, and two rows of three.
       const page = pageOf(true);
-      const [posts, tags] = await Promise.all([list(page, { lead: true }), countTags(client)]);
+      const [posts, tags] = await Promise.all([list(page, { lead: true }), countTags(client, locale)]);
       return { ...nothing, posts, tags };
     }
     case "category": {
@@ -87,11 +85,11 @@ async function readBeside(client: AroniaClient<Schema>, entry: PageEntry<Schema>
       const { category, author, hero } = entry.fields;
       const [newest, authors, photos] = await Promise.all([
         // A draft may not have its category yet, whatever its type says.
-        category && newestPosts(client, { where: { category: category.id }, limit: 4 }),
+        category && newestPosts(client, { where: { category: category.id }, limit: 4, locale }),
         // The post's own reference has the author's name only.
-        author && client.entries("author", { where: { id: author.id }, select: { bio: true } }),
+        author && client.entries("author", { where: { id: author.id }, select: { bio: true }, locale }),
         // As it has what an image needs of the photo: the credit is read from the photo itself.
-        hero && client.entries("photo", { where: { id: hero.id }, select: { credit: true } }),
+        hero && client.entries("photo", { where: { id: hero.id }, select: { credit: true }, locale }),
       ]);
       // The newest others in the category.
       const readNext = (newest?.items ?? []).filter((post) => post.id !== entry.id).slice(0, 3);

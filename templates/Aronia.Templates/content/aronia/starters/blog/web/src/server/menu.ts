@@ -1,6 +1,6 @@
 import { isAroniaError } from "@aronia-cms/client";
 import { createServerFn } from "@tanstack/react-start";
-import { getRequestHeader, getRequestUrl } from "@tanstack/react-start/server";
+import { getRequestHeader, getRequestUrl, setResponseHeader } from "@tanstack/react-start/server";
 import { withRequest } from "@aronia-cms/tanstack-start/server";
 import { localeOfPath, localeOfRequest, type Locale } from "../words";
 import { cms } from "./cms";
@@ -22,6 +22,7 @@ export const readMenu = createServerFn({ method: "GET" })
         let locale = localeOfPath(path);
         try {
           const site = await client.site();
+          if (site.urlStrategy === "hostPerLocale") setResponseHeader("Vary", "Host");
           locale = localeOfRequest(
             site,
             { url: url.href, headers: { get: (name) => getRequestHeader(name) ?? null } },

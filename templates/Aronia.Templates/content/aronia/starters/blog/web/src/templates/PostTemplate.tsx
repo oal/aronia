@@ -7,6 +7,7 @@ import { BoxView } from "../components/BoxView";
 import { EntryLink } from "../components/EntryLink";
 import { PostDate } from "../components/PostDate";
 import { PostList } from "../components/PostList";
+import { useLocale } from "../locale";
 import { presets } from "../presets";
 import { wordsOf } from "../words";
 
@@ -15,7 +16,8 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
   const { heading, summary, hero, body, publishedOn, category, tags, author } = entry.fields;
   const data = useLoaderData({ from: "/$" });
   const editable = useEditable();
-  const words = wordsOf(entry.locale);
+  const locale = useLocale();
+  const words = wordsOf(locale);
   if (data.kind !== "page") return null;
   const { beside } = data;
   return (
@@ -24,7 +26,7 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
       <article>
         <header className="text intro">
           <p className="meta">
-            <EntryLink to={category} /> · <PostDate value={publishedOn} locale={entry.locale} />
+            <EntryLink to={category} /> · <PostDate value={publishedOn} locale={locale} />
             {author != null && <> · {author.sys.title}</>} · {words.minutes(minutes(entry))}
           </p>
           <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>

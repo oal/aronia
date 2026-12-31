@@ -1,10 +1,10 @@
-import type { AroniaClient } from "@aronia-cms/client";
+import { isAroniaError, type AroniaClient } from "@aronia-cms/client";
 import type { PreviewSession } from "@aronia-cms/preview";
-import { getRequestHeader, getRequestUrl } from "@tanstack/react-start/server";
-import { withRequest } from "@aronia-cms/tanstack-start/server";
+import { getRequestHeader, getRequestUrl, setResponseHeader } from "@tanstack/react-start/server";
+import { cacheAtMost, withRequest } from "@aronia-cms/tanstack-start/server";
 import type { Schema } from "../aronia.gen";
 import { maxQueryLength } from "../search";
-import { endpointUrl, localeOfRequest, mayBeSearchPath, wordsOf, type Locale } from "../words";
+import { endpointUrl, localeOfPath, localeOfRequest, mayBeSearchPath, wordsOf, type Locale } from "../words";
 import { cardFields, countTags, type CountedTag, type PostCard } from "./posts";
 
 export interface SearchResult {
@@ -21,10 +21,17 @@ export async function searchAddress(
   preview: PreviewSession | null,
 ): Promise<{ locale: Locale; searchUrl: string | null }> {
   const url = getRequestUrl();
-  const site = await client.site();
-  const locale = localeOfRequest(site, { url: url.href, headers: { get: (name) => getRequestHeader(name) ?? null } }, path, preview !== null);
-  const tree = await client.run(client.q.tree({ depth: 1, limit: 100, select: { sys: true }, locale }));
-  return { locale, searchUrl: endpointUrl(tree.items[0]?.sys.url, wordsOf(locale).searchPath) };
+  let locale = localeOfPath(path);
+  try {
+    const site = await client.site();
+    if (site.urlStrategy === "hostPerLocale") setResponseHeader("Vary", "Host");
+    locale = localeOfRequest(site, { url: url.href, headers: { get: (name) => getRequestHeader(name) ?? null } }, path, preview !== null);
+    const tree = await client.run(client.q.tree({ depth: 1, limit: 100, select: { sys: true }, locale }));
+    return { locale, searchUrl: endpointUrl(tree.items[0]?.sys.url, wordsOf(locale).searchPath) };
+  } catch (error) {
+    if (!isAroniaError(error, "not_found")) throw error;
+    return { locale, searchUrl: null };
+  }
 }
 
 /** The search page's posts (null before a search), the tag cloud, and the locale. */
@@ -33,7 +40,8 @@ export async function readSearch(
   q: string,
   locale: Locale,
 ): Promise<Omit<SearchResult, "preview" | "locale">> {
-  const tags = await countTags(client, locale);
+  cacheAtMost(0, "SearchPage");
+  const tags = await countTags(client, locale, true);
   let posts: PostCard[] | null = q === "" ? null : [];
   let more = false;
   // Nothing the form sends is longer or has a NUL, but an address can: those find nothing.

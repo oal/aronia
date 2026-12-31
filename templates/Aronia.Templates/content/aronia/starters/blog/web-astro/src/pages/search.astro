@@ -6,6 +6,7 @@ import Layout from "../layouts/Layout.astro";
 import { endpointUrl, wordsOf } from "../words";
 
 const locale = await requestLocale(Astro, null);
+Astro.locals.aronia.cacheAtMost(0, "SearchPage");
 const words = wordsOf(locale);
 const searchUrl = endpointUrl(await frontPageUrl(Astro.locals.aronia.client, locale), words.searchPath) ?? "/" + words.searchPath;
 if (searchUrl !== Astro.url.pathname) {

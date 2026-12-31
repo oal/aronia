@@ -7,5 +7,5 @@ export function useLocale(): Locale {
   const page = data?.kind === "page" ? data.page : undefined;
   const root = useMatch({ from: "__root__", shouldThrow: false })?.loaderData;
   const path = useRouterState({ select: (state) => state.location.pathname });
-  return page?.entry.locale ?? (usesHostLocale ? root?.locale : undefined) ?? localeOfPath(path);
+  return (page?.route.locale as Locale | undefined) ?? (usesHostLocale ? root?.locale : undefined) ?? localeOfPath(path);
 }

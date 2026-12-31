@@ -13,11 +13,12 @@ import { wordsOf } from "../words";
 
 type Props = PageProps<"post">;
 
-const { entry } = Astro.props;
+const { entry, page } = Astro.props;
 const { heading, summary, hero, body, publishedOn, category, tags, author } = entry.fields;
 const { client, preview } = Astro.locals.aronia;
 const editable = editableFor(preview);
-const words = wordsOf(entry.locale);
+const locale = page.route.locale;
+const words = wordsOf(locale);
 
 // At 220 words a minute, rounded up.
 const wordCount = stegaClean(toPlainText(body)).split(/\s+/).filter(Boolean).length;
@@ -26,9 +27,9 @@ const minutes = 1 + Math.floor(wordCount / 220);
 // Neither read needs the other's answer, so they don't wait for each other.
 const [others, photos] = await Promise.all([
   // The newest others in the category.
-  category && client.entries("post", { where: { category: category.id }, sort: ["-publishedOn"], limit: 4, select: cardSelect }),
+  category && client.entries("post", { where: { category: category.id }, sort: ["-publishedOn"], limit: 4, select: cardSelect, locale }),
   // A post's photo has what an image needs. Its other fields are read from the photo itself.
-  hero && client.entries("photo", { where: { id: hero.id }, select: { credit: true } }),
+  hero && client.entries("photo", { where: { id: hero.id }, select: { credit: true }, locale }),
 ]);
 const next = (others?.items ?? []).filter((post) => post.id !== entry.id).slice(0, 3);
 const credit = photos?.items[0]?.fields.credit;
@@ -36,7 +37,7 @@ const credit = photos?.items[0]?.fields.credit;
 <article>
   <header class="text intro">
     <p class="meta">
-      <a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} locale={entry.locale} />{author != null && <> · {author.fields.name}</>} · {words.minutes(minutes)}
+      <a href={category?.sys.url}>{category?.sys.title}</a> · <PostDate value={publishedOn} locale={locale} />{author != null && <> · {author.fields.name}</>} · {words.minutes(minutes)}
     </p>
     <h1 {...editable(entry, "heading")}>{heading}<FieldHint of={entry} field="heading" /></h1>
     <p {...editable(entry, "summary")}>{summary}<FieldHint of={entry} field="summary" /></p>
@@ -57,6 +58,6 @@ const credit = photos?.items[0]?.fields.credit;
 {next.length > 0 && (
   <section>
     <h2 class="wrap next-title">{words.readNext}</h2>
-    <PostList posts={next} />
+    <PostList posts={next} locale={locale} />
   </section>
 )}

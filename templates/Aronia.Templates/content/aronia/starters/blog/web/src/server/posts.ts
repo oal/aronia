@@ -16,7 +16,7 @@ export type PostFilter = { category: string } | { tags: { contains: string } };
  */
 export async function newestPosts(
   client: AroniaClient<Schema>,
-  { where, limit, offset = 0, count = false }: { where?: PostFilter; limit: number; offset?: number; count?: boolean },
+  { where, limit, offset = 0, count = false, locale }: { where?: PostFilter; limit: number; offset?: number; count?: boolean; locale?: Locale },
 ) {
   const { items, total } = await client.entries("post", {
     sort: ["-publishedOn"],
@@ -25,13 +25,18 @@ export async function newestPosts(
     offset,
     ...(count ? { count: "exact" as const } : {}),
     ...(where ? { where } : {}),
+    ...(locale ? { locale } : {}),
   });
   return { items, total: total ?? 0 };
 }
 
 /** The 50 most used tags, in alphabetical order, each with how many posts have it. One query counts them all. */
-export async function countTags(client: AroniaClient<Schema>, locale?: Locale) {
-  const { items } = await client.counts("post", "tags", locale === undefined ? undefined : { locale, where: { locale } });
+export async function countTags(client: AroniaClient<Schema>, locale?: Locale, onlyLocale = false) {
+  const { items } = await client.counts(
+    "post",
+    "tags",
+    locale === undefined ? undefined : { locale, ...(onlyLocale ? { where: { locale } } : {}) },
+  );
   return items
     .map(({ value, count }) => ({ tag: value, count }))
     .sort((a, b) => (a.tag.sys.title ?? "").localeCompare(b.tag.sys.title ?? ""));

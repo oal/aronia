@@ -17,7 +17,7 @@ import TagTemplate from "./TagTemplate.astro";
 export const templates = defineTemplates<Schema, typeof pageSelect>()({
   frontPage: { component: FrontPageTemplate, head: ({ fields }) => ({ description: fields.intro }) },
   category: { component: CategoryTemplate, head: ({ fields }) => ({ description: fields.intro }) },
-  tag: { component: TagTemplate, head: (entry) => ({ description: wordsOf(entry.locale).postsTagged(entry.fields.label) }) },
+  tag: { component: TagTemplate, head: (entry) => ({ description: wordsOf(entry.sys.requestedLocale).postsTagged(entry.fields.label) }) },
   page: { component: PageTemplate, head: ({ fields }) => ({ description: fields.summary }) },
   post: {
     component: PostTemplate,

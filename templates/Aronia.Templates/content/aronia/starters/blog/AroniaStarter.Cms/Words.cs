@@ -76,9 +76,6 @@ public sealed record Words
         ["en"] = English,
     };
 
-    /// <summary>The distinct search addresses' last parts, for a router that maps them up front.</summary>
-    public static IEnumerable<string> SearchPaths => All.Values.Select(words => words.SearchPath).Distinct(StringComparer.Ordinal);
-
     public static Words Of(string locale)
     {
         if (All.TryGetValue(locale, out var words))
