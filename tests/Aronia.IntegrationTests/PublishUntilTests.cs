@@ -1420,6 +1420,78 @@ public sealed class PublishUntilTests
         Assert.False(await LiveAsync(third, scheduledEntry));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_passed_end_time_is_reported_before_a_referrer_refusal_for_a_direct_publish_and_a_changeset(bool changeset)
+    {
+        await using var host = await Hosts.StartAsync();
+        var (author, root) = await DocsAsync(host);
+        var article = await Entries.CreateAndPublishAsync(host, Entries.Article("needs-author", "Needs", author, parent: root));
+        var cs = changeset ? await Cs.CreateAsync(host, "Passed end time") : null;
+        if (changeset)
+        {
+            // The author's nb variant exists but is not live: the changeset's end time on it reaches rule 7.
+            (await host.Authoring.PostJson($"entries/{author}/locales", new JsonObject
+            {
+                ["locale"] = "nb", ["fields"] = new JsonObject { ["bio"] = "Tospråklig" },
+            })).Expect(HttpStatusCode.Created);
+            (await host.Authoring.PostJson($"entries/{author}/publish", new JsonObject { ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+            (await UnpublishLocaleAsync(host, author, "nb")).Expect(HttpStatusCode.OK);
+        }
+        // Stored directly, as a later deploy can: the author's en variant ends while the article still requires it.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = 'en'",
+            Parse(At(host, TimeSpan.FromMinutes(-1))), Guid.Parse(author));
+        if (changeset)
+        {
+            (await Cs.PatchAsync(host, author, cs!, new JsonObject { ["bio"] = "Changed" })).Expect(HttpStatusCode.OK);
+            (await SetUntilAsync(host, author, At(host, TimeSpan.FromHours(2)), ["nb"], changeset: cs)).Expect(HttpStatusCode.OK);
+        }
+
+        var versions = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author));
+        var reply = changeset
+            ? await host.Authoring.PostJson($"changesets/{cs}/publish")
+            : await PublishUntilAsync(host, author, At(host, TimeSpan.FromHours(2)));
+        AssertProblem(reply, "end time", "publishUntilPassed");
+        Assert.DoesNotContain("referenced", reply.Json.ToJsonString(), StringComparison.Ordinal);
+        Assert.Equal(versions, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author)));
+        Assert.Null(await StoredUntilAsync(host, author, ""));
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+        Assert.True(await LiveAsync(host, article, "docs", "en"));
+        if (changeset)
+        {
+            Assert.Null(await StoredUntilAsync(host, author, "nb"));
+            Assert.Equal("open", (string?)(await Cs.GetAsync(host, cs!))["state"]);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_passed_end_time_without_a_referrer_is_still_refused_as_publishUntilPassed(bool changeset)
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Free"));
+        // Stored directly, as a later deploy can: the author's en variant has an end time that has passed.
+        await Database.ExecuteAsync(host, "UPDATE aronia.parts SET publish_until = $1 WHERE entry_id = $2 AND locale = 'en'",
+            Parse(At(host, TimeSpan.FromMinutes(-1))), Guid.Parse(author));
+        var cs = changeset ? await Cs.CreateAsync(host, "Passed end time, no referrer") : null;
+        if (changeset)
+        {
+            (await Cs.PatchAsync(host, author, cs!, new JsonObject { ["bio"] = "Changed" })).Expect(HttpStatusCode.OK);
+            (await SetUntilAsync(host, author, At(host, TimeSpan.FromHours(2)), changeset: cs)).Expect(HttpStatusCode.OK);
+        }
+
+        var versions = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author));
+        var reply = changeset
+            ? await host.Authoring.PostJson($"changesets/{cs}/publish")
+            : await PublishUntilAsync(host, author, At(host, TimeSpan.FromHours(2)));
+        AssertProblem(reply, "end time", "publishUntilPassed");
+        Assert.Equal(versions, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", Guid.Parse(author)));
+        Assert.Null(await StoredUntilAsync(host, author, ""));
+        Assert.True(await LiveAsync(host, author, "docs", "en"));
+    }
+
     private static async Task<long> CountStatementsAsync(AroniaTestHost host, Func<Task> action)
     {
         if (host.Services.GetRequiredService<IStorage>() is SqliteStorage sqlite)
