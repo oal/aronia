@@ -376,6 +376,20 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
     };
   }, []);
 
+  /**
+   * Reads the changeset again. A read still in flight when the write lands would answer with the changeset as it was
+   * before it, and a plain invalidation joins that read instead of starting a new one when it has no data yet; its
+   * answer then marks the query fresh with the old count (#1118). Cancel it first so the invalidation reads anew.
+   */
+  const refreshChangeset = useCallback(
+    async (id: string | null) => {
+      if (id === null) return;
+      await queries.cancelQueries({ queryKey: ["changeset", id] });
+      await queries.invalidateQueries({ queryKey: ["changeset", id] });
+    },
+    [queries],
+  );
+
   const run = useCallback(
     async (request: Pick<TurnRequest, "message" | "context" | "confirmation">, start: LiveTurn, sentPointed: Pointed | null = null) => {
       const base = current.current;
@@ -402,7 +416,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
         const turnSoFar = soFar();
         if (turnSoFar.early) giveBack();
         setStopped({ how, ...turnSoFar, person: turnSoFar.early ? null : turnSoFar.person });
-        if (changeset !== null) void queries.invalidateQueries({ queryKey: ["changeset", changeset.id] });
+        void refreshChangeset(changeset?.id ?? null);
       };
       keepTurn(user, soFar());
       setLive(start);
@@ -433,6 +447,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
           pending: asks,
           end: ended.stop === "answered" || ended.stop === "confirm" ? null : ended,
         }));
+        void refreshChangeset(kept?.id ?? null);
         settled = true;
         return true;
       };
@@ -450,6 +465,8 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
                 liveNow = liveAfter(liveNow, event);
                 setLive(liveNow);
                 if (event.type !== "text") keepTurn(user, soFar());
+                // Asking for review changes the changeset's state without writing an entry, so it has no `wrote`.
+                if (event.type === "toolEnd" && event.tool === "request_review" && event.outcome === "ok") void refreshChangeset(changeset?.id ?? base.changeset?.id ?? null);
                 break;
               case "changeset": {
                 changeset = { id: event.id, title: event.title };
@@ -461,7 +478,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
               }
               case "wrote":
                 for (const listener of [...listeners.current]) listener({ entry: event.entry, locale: event.locale, changeset: event.changeset });
-                if (event.changeset) void queries.invalidateQueries({ queryKey: ["changeset", event.changeset] });
+                void refreshChangeset(event.changeset ?? changeset?.id ?? base.changeset?.id ?? null);
                 break;
               case "confirm":
                 pending = { toolCall: event.toolCall, tool: event.tool, input: event.input, dryRun: event.dryRun };
@@ -507,7 +524,7 @@ export function AssistantProvider({ children, initial }: { children: ReactNode; 
         void queries.invalidateQueries({ queryKey: ["assistant-state"] });
       }
     },
-    [client, queries, putBack, setPointed, change],
+    [client, queries, putBack, setPointed, change, refreshChangeset],
   );
 
   const send = useCallback(
