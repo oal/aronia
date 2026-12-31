@@ -494,6 +494,7 @@ internal sealed partial class SqliteConnections(string path, SqliteStorageOption
     /// <summary>
     /// How much of the file a connection reads straight from the system's cache, not through a copy in its own pages. The system can take
     /// these pages back too. What sorts and temporary tables spill still goes to files (<c>temp_store</c>), as it has no limit in memory.
+    /// A disk read error, or a file another process truncated, can end the process rather than return a SQLite error.
     /// </summary>
     internal const int MappedBytes = 256 << 20;
 

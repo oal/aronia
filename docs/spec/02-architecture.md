@@ -298,6 +298,7 @@ search.
 Give the database a folder of its own, on a local disk, outside the web root. Beside `aronia.db` come `aronia.db-wal` (the log: the newest commits are in it),
 `-shm`, `-lock`, `-before-upgrade-…` and `backups/`. The files are readable by the host's user only (mode 0600 outside Windows), also a database
 put there from a copy, which loses other users' access when the host starts. Network file systems (NFS, SMB) aren't supported: their locks don't hold, and `aronia doctor` warns.
+Connections read the file through a 256 MiB memory map; a disk read error, or a file another process truncated, can end the process instead of returning a SQLite error.
 
 In a container, **mount the folder, not the file** (a file mounted alone is refused), keep the uploads in it too, and run one container:
 
