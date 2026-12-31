@@ -1346,8 +1346,9 @@ internal static class SyncApplier
                             SetAsideReason(closure.Reasons.GetValueOrDefault(member, $"It depends on the entry {createdRemovals.First()}, which the source no longer has live."))));
                         continue;
                     }
-                    if (createdRemovals.Contains(member) || conflicts.Any(c => c.Entry == member))
+                    if (createdRemovals.Contains(member) || pendingLeaves.Contains(member) || conflicts.Any(c => c.Entry == member))
                     {
+                        // A pending leave is already settled as unchanged here: it leaves without being reported (#1054).
                         continue;
                     }
                     var memberState = await PendingStateOfAsync(ctx, pendingRow!, createdPendingId, member, pendingStates, ct).ConfigureAwait(false);

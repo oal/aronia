@@ -14,7 +14,8 @@
   while the source has it live (only languages the source no longer has leave). When the source no longer has it live,
   the closed set of it, its referrers and pages under it leaves after the page's own steps: reviewer work in that set
   blocks it and makes the created entry a `changedHere` conflict, while sync-written members that only go because of it
-  are set aside and reported. Remove the set as one (`RemoveChangesetEntriesHandler`), so cycles and references within
+  are set aside and reported, except an entry already settled as unchanged here (the source cleared its reference),
+  which leaves without a report (#1054). Remove the set as one (`RemoveChangesetEntriesHandler`), so cycles and references within
   it don't refuse it, and record pending bases only for what is in the changeset afterwards. The changeset's exclusive
   lock is taken before reading its state; one no longer open by then makes the call run again (`RunAgain`), so it is settled first. Before the plan, the
   applier restores deleted entries in the changeset (`EntryLoader` lets a layer that records an entry's restore draft
