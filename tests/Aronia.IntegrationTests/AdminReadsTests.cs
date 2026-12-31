@@ -13,7 +13,7 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// The admin's reads and draft operations (M11-C, docs/spec/13-admin.md#new-operations-and-model-attributes): sites.tree,
+/// The admin's reads and draft operations (M11-C, docs/spec/13-admin.md): sites.tree,
 /// entries.search, entries.duplicate, entries.diff, entries.events, drafts.list, drafts.discard, changesets.addEntry with
 /// move, and uploads.file; and the verifier's M11-B findings on the core side (names, agent changeset titles,
 /// changesets.list by publish time, editedBy as a range, the find keys' site refresh).

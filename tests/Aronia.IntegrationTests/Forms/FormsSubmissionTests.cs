@@ -108,6 +108,76 @@ public sealed class FormsSubmissionTests
     }
 
     [Fact]
+    public async Task The_summary_keeps_the_first_three_non_empty_answers_by_form_order_without_checkboxes()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var inputs = new JsonArray(
+            FormsSubmissions.ShortText("Your name", required: true, name: "fullName"),
+            FormsSubmissions.Checkbox("agree", "I agree", required: true, name: "agree"),
+            FormsSubmissions.LongText("Message", required: true, name: "message"),
+            FormsSubmissions.Choice("topic", "Topic", new JsonArray(FormsSubmissions.Option("topic-a", "General"), FormsSubmissions.Option("topic-b", "Help")),
+                required: true, name: "topic"),
+            FormsSubmissions.MultipleChoice("topics", "Topics", new JsonArray(FormsSubmissions.Option("topics-a", "News"), FormsSubmissions.Option("topics-b", "Events")),
+                name: "topics"));
+        var form = await FormsSubmissions.CreateFormAsync(host, inputs);
+        var id = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(id, form, new JsonObject
+        {
+            ["name"] = "Ada",
+            ["agree"] = "on",
+            ["message"] = "First line\nSecond line",
+            ["topic"] = "topic-b",
+            ["topics"] = new JsonArray("topics-a", "topics-b"),
+        })));
+        (string, string)[] expected = [("Your name", "Ada"), ("Message", "First line"), ("Topic", "Help")];
+        var stored = await StoredAsync(host, id);
+        Assert.Equal(expected, stored!.Summary.Select(s => (s.Label, s.Text)));
+        var listed = (await host.Authoring.GetJson($"forms/{form}/submissions")).Expect(HttpStatusCode.OK).Json;
+        var item = listed["items"]!.AsArray().Single(i => (string?)i!["id"] == id.ToString())!;
+        Assert.Equal(expected, item["summary"]!.AsArray().Select(s => ((string)s!["label"]!, (string)s!["text"]!)));
+        var read = (await host.Authoring.GetJson($"forms/{form}/submissions/{id}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(expected, read["summary"]!.AsArray().Select(s => ((string)s!["label"]!, (string)s!["text"]!)));
+        Assert.Equal(["name", "agree", "message", "topic", "topics"], read["answers"]!.AsArray().Select(a => (string?)a!["key"]));
+    }
+
+    [Fact]
+    public async Task The_summary_takes_the_first_line_and_cuts_to_120_characters_without_splitting_one()
+    {
+        await using var host = await FormsSubmissions.StartAsync();
+        using var root = FormsSubmissions.Root(host);
+        var token = await FormsSubmissions.TokenAsync(host);
+        var form = await FormsSubmissions.CreateFormAsync(host,
+            new JsonArray(FormsSubmissions.LongText("Message", required: false, name: "message")));
+
+        var empty = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(empty, form, new JsonObject { ["message"] = "" })));
+        Assert.Empty((await StoredAsync(host, empty))!.Summary);
+
+        var emojis = string.Concat(Enumerable.Repeat("😀", 121));
+        var wide = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(wide, form, new JsonObject { ["message"] = emojis })));
+        var cut = Assert.Single((await StoredAsync(host, wide))!.Summary);
+        Assert.Equal("Message", cut.Label);
+        Assert.Equal(string.Concat(Enumerable.Repeat("😀", 120)), cut.Text);
+        Assert.False(char.IsHighSurrogate(cut.Text[^1]));
+
+        var longLine = new string('a', 119) + "b\nsecond line";
+        var multiline = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(multiline, form, new JsonObject { ["message"] = longLine })));
+        Assert.Equal(new string('a', 119) + "b", Assert.Single((await StoredAsync(host, multiline))!.Summary).Text);
+
+        // The first line that isn't blank, trimmed.
+        var leadBreak = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(leadBreak, form, new JsonObject { ["message"] = " \n  \n  Started later  \nsecond line" })));
+        Assert.Equal("Started later", Assert.Single((await StoredAsync(host, leadBreak))!.Summary).Text);
+        var spaces = Guid.CreateVersion7();
+        FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token, FormsSubmissions.Submission(spaces, form, new JsonObject { ["message"] = "   Padded line   \nnext" })));
+        Assert.Equal("Padded line", Assert.Single((await StoredAsync(host, spaces))!.Summary).Text);
+    }
+
+    [Fact]
     public async Task Answers_are_stored_as_written_with_only_preview_marks_removed()
     {
         await using var host = await FormsSubmissions.StartAsync();
@@ -1301,8 +1371,15 @@ public sealed class FormsSubmissionTests
             ["form"] = form, ["submissions"] = new JsonArray(storedId.ToString()), ["spam"] = true,
         })).Expect(HttpStatusCode.OK);
 
+        // The inbox list returns the stored summary; the forms list carries no visitor text at all.
+        var listed = (await host.Authoring.GetJson($"forms/{form}/submissions")).Expect(HttpStatusCode.OK).Json;
+        var listedStored = listed["items"]!.AsArray().Single(i => (string?)i!["id"] == storedId.ToString())!;
+        Assert.Equal(Success, (string?)listedStored["summary"]![0]!["text"]);
+        Assert.DoesNotContain(Success, (await host.Authoring.GetJson("forms")).Expect(HttpStatusCode.OK).Body!.ToJsonString(), StringComparison.Ordinal);
+
         // The forms tables are the only places the stored text and the recipients are.
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE answers::text LIKE '%' || $1::text || '%'", Success));
+        Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_submissions WHERE summary::text LIKE '%' || $1::text || '%'", Success));
         Assert.Equal(1, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_recipients WHERE email = $1", Recipient));
         foreach (var secret in new[] { Problem, Unavailable, Large, Malformed, SpamThrow, Visitor, Recipient })
         {

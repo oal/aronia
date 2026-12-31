@@ -6548,6 +6548,10 @@ export interface FormsGetSubmissionResult {
   handledAt: string | null;
   successMessage: string;
   successPage: string | null;
+  summary: ({
+    label: string;
+    text: string;
+  })[];
   emailFailure: {
     reason: string;
     recipients: number | null;
@@ -6598,6 +6602,10 @@ export interface FormsListSubmissionsResult {
       name: string | null;
     } | null;
     handledAt: string | null;
+    summary: ({
+      label: string;
+      text: string;
+    })[];
     emailFailure: {
       reason: string;
       recipients: number | null;
@@ -6623,6 +6631,7 @@ export interface FormsSetHandledResult {
 export interface FormsSetRecipientsInput {
   form: string;
   recipients: string[];
+  expected?: string[] | null;
 }
 
 export interface FormsSetRecipientsResult {
@@ -9360,7 +9369,7 @@ export interface AuthoringOperations {
   "forms.listSubmissions": { input: FormsListSubmissionsInput; result: FormsListSubmissionsResult };
   /** Mark a form's submissions as handled, or take that back. The result holds only the ids changed and their count. Agents may not run it. */
   "forms.setHandled": { input: FormsSetHandledInput; result: FormsSetHandledResult };
-  /** Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. The event log records who changed them, never the addresses. Agents may not run it. */
+  /** Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. With expected, the list the caller read, it refuses with a conflict if the stored list differs (whatever the order). The event log records who changed them, never the addresses. Agents may not run it. */
   "forms.setRecipients": { input: FormsSetRecipientsInput; result: FormsSetRecipientsResult };
   /** Move a form's submissions into spam or out of it. Spam is deleted at the earlier of the normal time and 7 days after marking, and marking it again does not extend that; not spam restores the normal time. The result holds only the ids changed and their count. Agents may not run it. */
   "forms.setSpam": { input: FormsSetSpamInput; result: FormsSetSpamResult };

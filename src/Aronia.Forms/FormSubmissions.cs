@@ -104,7 +104,10 @@ public sealed partial class FormSubmissions(
         var deleteAt = now.AddDays(options.RetentionDaysFor(form.RetentionDays, spam));
         var row = new FormSubmissionRow(
             request.Id, request.Site, request.Locale, request.Form, form.Title, answers,
-            now, deleteAt, normalDeleteAt, spam, null, null, successMessage, successPage);
+            now, deleteAt, normalDeleteAt, spam, null, null, successMessage, successPage)
+        {
+            Summary = FormSummaryBuilder.Of(answers),
+        };
         FormSubmissionRow stored;
         try
         {

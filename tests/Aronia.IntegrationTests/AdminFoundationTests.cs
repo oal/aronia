@@ -13,7 +13,7 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// The operations the admin needs (M11-A, docs/spec/13-admin.md#new-operations-and-model-attributes): access.mine,
+/// The operations the admin needs (M11-A, docs/spec/13-admin.md): access.mine,
 /// sites.list, users.setPreferences and an invitation's language, changesets.list's filters, and entries.find's sorts,
 /// filters and per-locale statuses.
 /// </summary>

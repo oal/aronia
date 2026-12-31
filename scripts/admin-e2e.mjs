@@ -21,7 +21,7 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { caller, crossSiteFlow, editorFlow, endTimesFlow, firstClickFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
+import { caller, crossSiteFlow, editorFlow, endTimesFlow, firstClickFlow, formsFlow, fourEyesFlow, hintsFlow, identityShots, keptFlow, m12b2Flow, m12bFlow, m13aFlow, m13bFlow, m14aFlow, m14bFlow, m15aFlow, m15bFlow, m18cFlow, m20dFlow, m21bFlow, m22aFlow, m22bFlow, m22Flow, m23Flow, m24Flow, multisiteFlow, pageEditFlow, pageFollowsFlow, phoneFlow, redirectsFlow, reviewAgainFlow, seed, sessionToken, statisticsFlow, stageFlow, stegaFlow, tour, editorTour, sectionsTour, weekFlow, writemodeFlow, checkParts, E2E_FLOWS, E2E_PARTS, newsroom, selected } from "./admin-shots.mjs";
 
 const [pwDir, work] = process.argv.slice(2);
 const env = (name) => process.env[name] ?? fail(`${name} isn't set`);
@@ -62,6 +62,7 @@ const endTimesOut = join(repo, "artifacts/admin-shots/end-times");
 const weekOut = join(repo, "artifacts/admin-shots/week");
 const redirectsOut = join(repo, "artifacts/admin-shots/redirects");
 const statisticsOut = join(repo, "artifacts/admin-shots/statistics");
+const formsOut = join(repo, "artifacts/admin-shots/forms");
 const hintsOut = join(repo, "artifacts/admin-shots/hints");
 const firstClickOut = join(repo, "artifacts/admin-shots/first-click");
 // E2E_PHASE=assistant: M22-B's assistant, after e2e-admin.sh restarts the host with a model (the scripted one, or a real
@@ -487,6 +488,9 @@ try {
   // redirect from findings, Pages with a page's chart, Searches, Missing pages, Sources, Home, the editor's Details and
   // Unpublish, All sites; Norwegian and dark, phone and 320 px; statistics.
   if (runs("statistics")) files.push(...(await statisticsFlow({ browser, host, storageState: state, out: statisticsOut, dev: devToken })));
+  // 9w'. Forms: the list with counts, an inbox across languages, reading one safely, handling with Undo, the filters,
+  // CSV export, spam with Not spam and delete through the dry run, on a desktop and a phone; forms.
+  if (runs("forms")) files.push(...(await formsFlow({ browser, host, storageState: state, out: formsOut, dev: devToken })));
   // 9x. Redirects: the list with a renamed page's old address, an address followed step by step, a redirect made and published
   // from one that leads nowhere, filters, delete; Norwegian and dark, phone and 320 px; redirects.
   if (runs("redirects")) files.push(...(await redirectsFlow({ browser, host, storageState: state, out: redirectsOut, dev: devToken })));

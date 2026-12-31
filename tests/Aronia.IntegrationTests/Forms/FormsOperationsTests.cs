@@ -71,11 +71,11 @@ public sealed class FormsOperationsTests
         string site = "main", string title = "Contact us") =>
         FormsSubmissions.CreateFormAsync(host, inputs, retentionDays, publish, site, title: title);
 
-    private static async Task<Guid> SendAsync(HttpClient root, string token, string form, JsonObject answers, bool spam = false, string site = "main")
+    private static async Task<Guid> SendAsync(HttpClient root, string token, string form, JsonObject answers, bool spam = false, string site = "main", string locale = "en")
     {
         var id = Guid.CreateVersion7();
         FormsSubmissions.ExpectSent(await FormsSubmissions.SubmitAsync(root, token,
-            FormsSubmissions.Submission(id, form, answers, site: site, hidden: spam ? "bot" : null)));
+            FormsSubmissions.Submission(id, form, answers, site: site, locale: locale, hidden: spam ? "bot" : null)));
         return id;
     }
 
@@ -794,7 +794,7 @@ public sealed class FormsOperationsTests
         // Recipients of a form whose entry is gone for good are removed.
         await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
         {
-            await write.Forms.ReplaceRecipientsAsync("main", Guid.CreateVersion7(), [First], Ct);
+            await write.Forms.ReplaceRecipientsAsync("main", Guid.CreateVersion7(), [First], null, Ct);
             await write.CommitAsync(Ct);
         }
         await using (var write = await host.Services.GetRequiredService<IStorage>().BeginAsync(Ct))
@@ -804,6 +804,33 @@ public sealed class FormsOperationsTests
         }
         Assert.Equal(0, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.forms_recipients WHERE form_id NOT IN (SELECT id FROM aronia.entries)"));
     }
+    [Fact]
+    public async Task Set_recipients_with_expected_refuses_when_the_stored_list_changed_in_any_order()
+    {
+        await using var host = await StartAsync();
+        var form = await FormAsync(host);
+        using var client = host.CreateAuthoringClient(await UserTokenAsync(host, "reader@example.com", "content:read", "forms:read"));
+        Task<Reply> Put(JsonArray recipients, JsonArray? expected = null)
+        {
+            var body = new JsonObject { ["form"] = form, ["recipients"] = recipients };
+            if (expected is not null)
+            {
+                body["expected"] = expected;
+            }
+            return client.PutJson($"forms/{form}/recipients", body);
+        }
+
+        (await Put(new JsonArray("a@example.com", "b@example.com"), new JsonArray())).Expect(HttpStatusCode.OK);
+        // The same addresses in another order are still the list the caller read.
+        (await Put(new JsonArray("c@example.com"), new JsonArray("b@example.com", "a@example.com"))).Expect(HttpStatusCode.OK);
+        var events = await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'form.recipientsChanged'");
+        (await Put(new JsonArray("d@example.com"), new JsonArray("a@example.com", "b@example.com")))
+            .Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+        Assert.Equal(events, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.events WHERE type = 'form.recipientsChanged'"));
+        var stored = (await client.GetJson($"forms/{form}/recipients")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(["c@example.com"], stored["recipients"]!.AsArray().Select(r => (string?)r));
+    }
+
     [Fact]
     public async Task Forms_list_counts_with_the_same_number_of_queries_for_few_and_many_forms()
     {
@@ -871,6 +898,44 @@ public sealed class FormsOperationsTests
     }
 
     [Fact]
+    public async Task Set_recipients_at_once_with_the_same_expected_lets_exactly_one_win()
+    {
+        await using var host = await StartAsync();
+        var form = await FormAsync(host);
+        using var first = host.CreateAuthoringClient(await UserTokenAsync(host, "first@example.com", "content:read", "forms:read"));
+        using var second = host.CreateAuthoringClient(await UserTokenAsync(host, "second@example.com", "content:read", "forms:read"));
+        var current = new List<string> { "base@example.com" };
+        (await first.PutJson($"forms/{form}/recipients", new JsonObject
+        {
+            ["form"] = form,
+            ["recipients"] = new JsonArray([.. current.Select(a => (JsonNode)a)]),
+        })).Expect(HttpStatusCode.OK);
+
+        JsonObject Body(string address) => new()
+        {
+            ["form"] = form,
+            ["recipients"] = new JsonArray(address),
+            ["expected"] = new JsonArray([.. current.Select(a => (JsonNode)a)]),
+        };
+
+        for (var round = 0; round < 3; round++)
+        {
+            var left = $"left-{round}@example.com";
+            var right = $"right-{round}@example.com";
+            async Task<(string Address, Reply Reply)> Save(HttpClient client, string address) =>
+                (address, await client.PutJson($"forms/{form}/recipients", Body(address)));
+            var outcomes = await Task.WhenAll(Task.Run(() => Save(first, left), Ct), Task.Run(() => Save(second, right), Ct));
+            Assert.Equal(1, outcomes.Count(o => o.Reply.Status == HttpStatusCode.OK));
+            Assert.Equal(1, outcomes.Count(o => o.Reply.Status == HttpStatusCode.Conflict));
+            outcomes.Single(o => o.Reply.Status == HttpStatusCode.Conflict).Reply.Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+            var winner = outcomes.Single(o => o.Reply.Status == HttpStatusCode.OK).Address;
+            var stored = (await first.GetJson($"forms/{form}/recipients")).Expect(HttpStatusCode.OK).Json;
+            current = stored["recipients"]!.AsArray().Select(r => (string)r!).ToList();
+            Assert.Equal([winner], current);
+        }
+    }
+
+    [Fact]
     public async Task Two_recipient_saves_at_once_both_succeed_and_the_last_stands_whole()
     {
         await using var host = await StartAsync();
@@ -884,7 +949,7 @@ public sealed class FormsOperationsTests
             async Task Save(IReadOnlyList<string> list)
             {
                 await using var session = await storage.BeginAsync(Ct);
-                await session.Forms.ReplaceRecipientsAsync("main", formId, list, Ct);
+                await session.Forms.ReplaceRecipientsAsync("main", formId, list, null, Ct);
                 await session.CommitAsync(Ct);
             }
             await Task.WhenAll(Task.Run(() => Save(first), Ct), Task.Run(() => Save(second), Ct));
@@ -1018,7 +1083,15 @@ public sealed class FormsOperationsTests
         var token = await FormsSubmissions.TokenAsync(host);
         var main = await FormAsync(host, title: "Main form");
         var other = await FormAsync(host, site: "other", title: "Other form");
-        await SendAsync(root, token, main, FormsSubmissions.GoodAnswers());
+        (await host.Authoring.PostJson($"entries/{main}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["target"] = "shared", ["fields"] = FormsSubmissions.FormFields(title: "Hovedskjema"),
+        })).Expect(HttpStatusCode.Created);
+        await FormsSubmissions.PublishFormAsync(host, main, "en", "nb");
+        var english = await SendAsync(root, token, main, FormsSubmissions.GoodAnswers("Ada", "ada@example.com"));
+        const string NorwegianSecret = "HEMMELIG-NORSK-831";
+        var norwegian = await SendAsync(root, token, main,
+            FormsSubmissions.GoodAnswers(NorwegianSecret, "norsk@example.com"), locale: "nb");
         await SendAsync(root, token, other, FormsSubmissions.GoodAnswers(), site: "other");
 
         var everything = await ListFormsAsync(host.Authoring);
@@ -1039,7 +1112,13 @@ public sealed class FormsOperationsTests
         var localeList = await ListFormsAsync(locale);
         Assert.Equal("locales", (string?)ItemOf(localeList, main)["access"]);
         Assert.Null(ItemOf(localeList, main)["submissions"]);
-        await ListSubmissionsAsync(locale, main);
+        var localeSubmissions = await ListSubmissionsAsync(locale, main);
+        var kept = Assert.Single(localeSubmissions["items"]!.AsArray());
+        Assert.Equal(english.ToString(), (string?)kept!["id"]);
+        Assert.Equal("Ada", (string?)kept["summary"]![0]!["text"]);
+        Assert.DoesNotContain(NorwegianSecret, localeSubmissions.ToJsonString(), StringComparison.Ordinal);
+        Assert.DoesNotContain("norsk@example.com", localeSubmissions.ToJsonString(), StringComparison.Ordinal);
+        (await locale.GetJson($"forms/{main}/submissions/{norwegian}")).Problem(HttpStatusCode.NotFound, "not_found", "submission");
         (await locale.GetJson($"forms/{main}/submissions/export")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
         (await locale.GetJson($"forms/{main}/recipients")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
 
@@ -1261,7 +1340,8 @@ public sealed class FormsOperationsTests
         var list = await read.Forms.ListAsync("main", Guid.Parse(form), null, null, now, null, null, 10,
             FormSubmissionOrder.NewestFirst, includeAnswers: false, Ct);
         Assert.Single(list);
-        Assert.Single(await read.Forms.GetManyAsync([id], now, Ct));
+        Assert.Equal([("Name", "Ada"), ("Email", "ada@example.com")], list[0].Summary.Select(s => (s.Label, s.Text)));
+        Assert.Equal([("Name", "Ada"), ("Email", "ada@example.com")], Assert.Single(await read.Forms.GetManyAsync([id], now, Ct)).Summary.Select(s => (s.Label, s.Text)));
         await Assert.ThrowsAsync<System.Text.Json.JsonException>(async () => await read.Forms.GetAsync(id, now, Ct));
     }
 

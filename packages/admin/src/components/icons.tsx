@@ -24,6 +24,12 @@ const PATHS = {
     </>
   ),
   chart: <path d="M4.5 19.5h15M7.5 16v-4.5M12 16V6M16.5 16V9" />,
+  inbox: (
+    <>
+      <path d="M4 13.5 6.5 5h11L20 13.5v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5Z" />
+      <path d="M4 13.5h4.5l1.5 2.5h4l1.5-2.5H20" />
+    </>
+  ),
   content: (
     <>
       <path d="M6.5 3.5h7l4 4v12a1 1 0 0 1-1 1h-10a1 1 0 0 1-1-1v-15a1 1 0 0 1 1-1Z" />
@@ -70,6 +76,7 @@ const PATHS = {
   chevronUp: <path d="m6.5 14.5 5.5-5.5 5.5 5.5" />,
   chevronRight: <path d="m9.5 6 6 6-6 6" />,
   arrowLeft: <path d="M19 12H5m6 6-6-6 6-6" />,
+  arrowRight: <path d="M5 12h14m-6-6 6 6-6 6" />,
   check: <path d="m5 12.5 4.5 4.5L19 7.5" />,
   plus: <path d="M12 5v14M5 12h14" />,
   copy: <path d="M9 9h10v10H9zM5 15V5h10" />,

@@ -1600,6 +1600,7 @@ function Editor({
         changeset={target.changeset}
         page={type.hasRoute}
         shared={sys.site === null}
+        type={type.key}
         onClose={() => setEntryAction(null)}
         onDone={(action, result, into) => {
           announce(t("content.action.done", { title }));

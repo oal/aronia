@@ -42,11 +42,11 @@ internal static class FormsOperationSupport
 
     public static FormSubmissionSummary Summary(FormSubmissionRow row, ActorNames names, FormEmailFailure? emailFailure) =>
         new(row.Id, row.FormId, row.Site, row.FormTitle, row.Locale, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
-            ActorOf(row.HandledBy, names), row.HandledAt, emailFailure);
+            ActorOf(row.HandledBy, names), row.HandledAt, row.Summary, emailFailure);
 
     public static FormSubmissionView View(FormSubmissionRow row, ActorNames names, FormEmailFailure? emailFailure) =>
         new(row.Id, row.FormId, row.Site, row.Locale, row.FormTitle, row.Answers, row.ReceivedAt, row.DeleteAt, row.Spam, row.Handled,
-            ActorOf(row.HandledBy, names), row.HandledAt, row.SuccessMessage, row.SuccessPage, emailFailure);
+            ActorOf(row.HandledBy, names), row.HandledAt, row.SuccessMessage, row.SuccessPage, row.Summary, emailFailure);
 
     /// <summary>The active forms of the sites the actor reads, read in pages from the content store.</summary>
     public static async ValueTask<List<EntryFindRow>> ActiveFormsAsync(OperationContext ctx, CancellationToken ct)
@@ -483,7 +483,12 @@ internal sealed class SetFormRecipientsHandler(FormAccess access) : IOperationHa
             throw FormsOperationSupport.FormNotFound(op.Form);
         }
         var recipients = FormsRecipients.Normalize(op.Recipients);
-        await ctx.Session.Forms.ReplaceRecipientsAsync(form.Site, form.Id, recipients, ct).ConfigureAwait(false);
+        var stored = await ctx.Session.Forms.ReplaceRecipientsAsync(form.Site, form.Id, recipients, op.Expected, ct).ConfigureAwait(false);
+        if (!stored)
+        {
+            throw Fail.Conflict(ConflictReason.ConcurrentChange, "The recipients changed since they were read.",
+                "Read the recipients again and save your changes.");
+        }
         // Who changed them is the event's actor; the payload holds no address.
         ctx.Emit(FormsEvents.RecipientsChanged, form.Id, new FormRecipientsChangedPayload(form.Id, form.Site, recipients.Count),
             FormsJsonContext.Default.FormRecipientsChangedPayload);

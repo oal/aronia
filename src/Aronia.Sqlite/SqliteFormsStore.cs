@@ -19,6 +19,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             form_id TEXT NOT NULL,
             form_title TEXT NOT NULL,
             answers TEXT NOT NULL,
+            summary TEXT NOT NULL,
             received_at TEXT NOT NULL,
             delete_at TEXT NOT NULL,
             normal_delete_at TEXT NOT NULL,
@@ -63,23 +64,29 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
     ];
 
     private const string Columns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, summary, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string LightColumns =
-        "id, site_id, locale, form_id, form_title, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, summary, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private const string InsertColumns =
-        "id, site_id, locale, form_id, form_title, answers, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
+        "id, site_id, locale, form_id, form_title, answers, summary, received_at, delete_at, normal_delete_at, spam, handled_by, handled_at, success_message, success_page";
 
     private static FormSubmissionRow Map(SqliteDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetInt64(9) != 0,
-        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13));
+        FormSubmissionJson.Deserialize(r.GetString(5)), r.GetTime(7), r.GetTime(8), r.GetTime(9), r.GetInt64(10) != 0,
+        r.GetText(11), r.GetTimeOrNull(12), r.GetString(13), r.GetText(14))
+    {
+        Summary = FormSubmissionJson.DeserializeSummary(r.GetString(6)),
+    };
 
     private static FormSubmissionRow MapLight(SqliteDataReader r) => new(
         r.GetGuid(0), r.GetString(1), r.GetString(2), r.GetGuid(3), r.GetString(4),
-        [], r.GetTime(5), r.GetTime(6), r.GetTime(7), r.GetInt64(8) != 0,
-        r.GetText(9), r.GetTimeOrNull(10), r.GetString(11), r.GetText(12));
+        [], r.GetTime(6), r.GetTime(7), r.GetTime(8), r.GetInt64(9) != 0,
+        r.GetText(10), r.GetTimeOrNull(11), r.GetString(12), r.GetText(13))
+    {
+        Summary = FormSubmissionJson.DeserializeSummary(r.GetString(5)),
+    };
 
     public async ValueTask EnsureAsync(CancellationToken ct)
     {
@@ -133,7 +140,7 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             var inserted = await WriteListAsync(
                 $"""
                 INSERT INTO forms_submissions ({InsertColumns})
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 ON CONFLICT (id) DO NOTHING
                 RETURNING {Columns}
                 """,
@@ -146,9 +153,9 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
                 $"""
                 UPDATE forms_submissions SET
                     site_id = $2, locale = $3, form_id = $4, form_title = $5,
-                    answers = $6, received_at = $7, delete_at = $8, normal_delete_at = $9,
-                    spam = $10, handled_by = $11, handled_at = $12, success_message = $13, success_page = $14
-                WHERE id = $1 AND delete_at <= $15
+                    answers = $6, summary = $7, received_at = $8, delete_at = $9, normal_delete_at = $10,
+                    spam = $11, handled_by = $12, handled_at = $13, success_message = $14, success_page = $15
+                WHERE id = $1 AND delete_at <= $16
                 RETURNING {Columns}
                 """,
                 Map, ct, ParametersOf(submission).Append(Sql.Time(submission.ReceivedAt)).ToArray()).ConfigureAwait(false);
@@ -170,7 +177,8 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
     private static SqliteParameter[] ParametersOf(FormSubmissionRow submission) =>
     [
         Sql.Uuid(submission.Id), Sql.Text(submission.Site), Sql.Text(submission.Locale), Sql.Uuid(submission.FormId), Sql.Text(submission.FormTitle),
-        Sql.Text(FormSubmissionJson.Serialize(submission.Answers)), Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
+        Sql.Text(FormSubmissionJson.Serialize(submission.Answers)), Sql.Text(FormSubmissionJson.SerializeSummary(submission.Summary)),
+        Sql.Time(submission.ReceivedAt), Sql.Time(submission.DeleteAt), Sql.Time(submission.NormalDeleteAt),
         Sql.Bool(submission.Spam), Sql.Text(submission.HandledBy), Sql.Time(submission.HandledAt), Sql.Text(submission.SuccessMessage), Sql.Text(submission.SuccessPage),
     ];
 
@@ -404,15 +412,30 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
         return rows.Count == 0 ? null : new FormRecipientsRow(formId, rows[0].Site, [.. rows.Select(r => r.Email)]);
     }
 
-    public async ValueTask ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, CancellationToken ct)
+    public async ValueTask<bool> ReplaceRecipientsAsync(string site, Guid formId, IReadOnlyList<string> recipients, IReadOnlyList<string>? expected, CancellationToken ct)
     {
-        await ExecuteAsync("DELETE FROM forms_recipients WHERE form_id = $1", ct, Sql.Uuid(formId)).ConfigureAwait(false);
-        for (var i = 0; i < recipients.Count; i++)
+        await Session.BecomeWriterAsync(ct).ConfigureAwait(false);
+        return Session.Write(db =>
         {
-            await ExecuteAsync(
-                "INSERT INTO forms_recipients (form_id, site_id, position, email) VALUES ($1, $2, $3, $4)",
-                ct, Sql.Uuid(formId), Sql.Text(site), Sql.Int(i), Sql.Text(recipients[i])).ConfigureAwait(false);
-        }
+            if (expected is not null)
+            {
+                var current = db.List("SELECT email FROM forms_recipients WHERE form_id = $1 ORDER BY position",
+                    r => r.GetString(0), Sql.Uuid(formId));
+                if (!FormRecipientLists.Same(current, expected))
+                {
+                    return false;
+                }
+            }
+            db.Execute("DELETE FROM forms_recipients WHERE form_id = $1", Sql.Uuid(formId));
+            for (var i = 0; i < recipients.Count; i++)
+            {
+                db.Execute(
+                    "INSERT INTO forms_recipients (form_id, site_id, position, email) VALUES ($1, $2, $3, $4)",
+                    Sql.Uuid(formId), Sql.Text(site), Sql.Int(i), Sql.Text(recipients[i]));
+            }
+            Session.Wrote = true;
+            return true;
+        });
     }
 
     public async ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken ct) =>

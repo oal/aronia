@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:045ddf8fbf8ae81c17c5a6cfa699d9e67fa9f4defbc820b98f421ddf85ed6c88"
+    "x-aronia-catalog-hash": "sha256:521e4fd0e36a06836987907ce36b0128764c3a955a35317b3682c588966c43b8"
   },
   "servers": [
     {
@@ -7160,7 +7160,7 @@
       },
       "put": {
         "operationId": "forms.setRecipients",
-        "summary": "Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. The event log records who changed them, never the addresses. Agents may not run it.",
+        "summary": "Replace the email addresses a form passes its submissions on to: at most 50 plain email addresses, applied at once. With expected, the list the caller read, it refuses with a conflict if the stored list differs (whatever the order). The event log records who changed them, never the addresses. Agents may not run it.",
         "tags": [
           "forms"
         ],
@@ -7220,6 +7220,18 @@
                   }
                 },
                 "example2": {
+                  "summary": "Set recipients only if unchanged",
+                  "value": {
+                    "recipients": [
+                      "owner@example.com"
+                    ],
+                    "expected": [
+                      "owner@example.com",
+                      "backup@example.com"
+                    ]
+                  }
+                },
+                "example3": {
                   "summary": "Clear the recipients",
                   "value": {
                     "recipients": []
@@ -7265,6 +7277,7 @@
         "x-aronia-reasons": [
           "not_found/entry",
           "usage/badInput",
+          "conflict/concurrentChange",
           "refused/missingPermission",
           "refused/agentNotAllowed"
         ]
@@ -48246,6 +48259,24 @@
               "null"
             ]
           },
+          "summary": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "label": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "label",
+                "text"
+              ]
+            }
+          },
           "emailFailure": {
             "type": [
               "object",
@@ -48283,6 +48314,7 @@
           "handledAt",
           "successMessage",
           "successPage",
+          "summary",
           "emailFailure"
         ]
       },
@@ -48487,6 +48519,24 @@
                   ],
                   "format": "date-time"
                 },
+                "summary": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "label": {
+                        "type": "string"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "label",
+                      "text"
+                    ]
+                  }
+                },
                 "emailFailure": {
                   "type": [
                     "object",
@@ -48521,6 +48571,7 @@
                 "handled",
                 "handledBy",
                 "handledAt",
+                "summary",
                 "emailFailure"
               ]
             }
@@ -48633,6 +48684,15 @@
               "type": "string"
             },
             "maxItems": 50
+          },
+          "expected": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [
@@ -48666,6 +48726,15 @@
               "type": "string"
             },
             "maxItems": 50
+          },
+          "expected": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           }
         },
         "additionalProperties": false,
