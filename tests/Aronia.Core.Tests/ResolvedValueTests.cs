@@ -71,8 +71,9 @@ public sealed class ResolvedValueTests
         Assert.Equal((Refs<Person>)[authored], [read]);
         AssertWrites($$"""{ "id": "{{Id}}" }""", FieldJson.FromRef(read));
 
-        var image = Read("""{ "i": { "id": "$id", "url": "/b/x.jpg", "mediaType": "image/jpeg", "width": 3, "height": 2, "alt": "A", "focalPoint": { "x": 0.2, "y": 0.4 } } }""", f => FieldJson.ToAsset<Image>(f, "i"))!;
-        Assert.Equal(new AssetFile { Url = "/b/x.jpg", MediaType = "image/jpeg", Width = 3, Height = 2, Alt = "A", FocalPoint = new FocalPoint(0.2, 0.4) }, image.File);
+        var image = Read("""{ "i": { "id": "$id", "url": "/b/x.jpg", "mediaType": "image/jpeg", "width": 3, "height": 2, "alt": "A", "decorative": true, "focalPoint": { "x": 0.2, "y": 0.4 } } }""", f => FieldJson.ToAsset<Image>(f, "i"))!;
+        Assert.Equal(new AssetFile { Url = "/b/x.jpg", MediaType = "image/jpeg", Width = 3, Height = 2, Alt = "A", Decorative = true, FocalPoint = new FocalPoint(0.2, 0.4) }, image.File);
+        Assert.False(Read("""{ "i": { "id": "$id", "url": "/b/x.jpg" } }""", f => FieldJson.ToAsset<Image>(f, "i"))!.File!.Decorative);
         Assert.Equal(new Asset<Image>(Id), image);
         Assert.Equal(new Asset<Image>(Id).GetHashCode(), image.GetHashCode());
         AssertWrites($$"""{ "id": "{{Id}}" }""", FieldJson.FromAsset(image));

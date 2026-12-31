@@ -26,6 +26,8 @@ export interface ImageSource {
   mediaType?: string | null;
   width?: number | null;
   height?: number | null;
+  /** Only decoration: rendered with `alt=""`, and a share image has no `alt`. */
+  decorative?: boolean;
 }
 
 export interface ImageUrlOptions {
@@ -254,7 +256,7 @@ export function shareImageOf(asset: (ImageSource & { alt?: string | null }) | nu
   const { width, height } = imageSize(asset, box);
   return {
     url: withTransform(url, params),
-    ...(asset.alt ? { alt: asset.alt } : {}),
+    ...(asset.alt && !asset.decorative ? { alt: asset.alt } : {}),
     ...(width !== null ? { width } : {}),
     ...(height !== null ? { height } : {}),
   };
@@ -270,7 +272,7 @@ export interface PictureOptions {
   widths?: readonly number[];
   /** The formats, best first; the last is the `<img>` fallback. Default AVIF, WebP, then JPEG (those of a preset's own formats with one). */
   formats?: readonly ImageFormat[];
-  /** Alternative text. Default the asset's (localized) `alt`, or empty (decorative) when it has none. */
+  /** Alternative text. Default the asset's (localized) `alt`, or empty when it has none or is marked decorative. */
   alt?: string;
   /** Load eagerly with high priority (the largest image above the fold). */
   priority?: boolean;
@@ -311,7 +313,7 @@ export function pictureOf(asset: (ImageSource & { alt?: string | null; focalPoin
   const { width, height } = imageSize(asset, preset);
   const objectPosition = focalPosition(asset.focalPoint);
   const common = {
-    alt: options.alt ?? asset.alt ?? "",
+    alt: options.alt ?? (asset.decorative ? "" : (asset.alt ?? "")),
     ...(width !== null ? { width } : {}),
     ...(height !== null ? { height } : {}),
     loading: options.priority ? ("eager" as const) : (options.loading ?? ("lazy" as const)),

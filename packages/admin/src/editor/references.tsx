@@ -690,7 +690,8 @@ export function BlobEditor(p: FieldEditorProps) {
   const large = useThumbnail(image ? blob.sha256 : null, blob?.mediaType ?? null, 1080);
   const titleField = ctx.model.types.get(ctx.entryType)?.titleField ?? null;
   const titleValue = useFormValueAt(titleField);
-  const alt = typeof titleValue === "string" ? titleValue : "";
+  const decorative = useFormValueAt("decorative") === true;
+  const alt = decorative ? "" : typeof titleValue === "string" ? titleValue : "";
   const upload = async (picked: File) => {
     setFailure(null);
     setBusy(picked.name);

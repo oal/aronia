@@ -402,6 +402,9 @@ describe("a static Astro build over the loader", () => {
     expect(html("head")).toContain('<meta name="twitter:card" content="summary_large_image"');
     expect(html("about")).toContain("<h1>About</h1>");
     expect(html("old")).toContain("<h1>Old news</h1>");
+    // A picture marked decorative renders alt="" (printed as an empty alt attribute) even when the asset has alt text.
+    expect(html("decorative")).toMatch(/<img alt(?=[ >])/);
+    expect(html("decorative")).not.toContain('alt="A lake"');
 
     // Without a preview session the page loads a small script; the overlay is a chunk only a dynamic import reaches.
     expect(html("")).not.toContain("<aronia-preview");

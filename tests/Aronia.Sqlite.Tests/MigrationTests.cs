@@ -259,7 +259,7 @@ public sealed class MigrationTests : IDisposable
             SELECT 'main', id, 'en', 'article',
                    CASE n WHEN 3 THEN '{"id":"3","sys":{"title":"None"}}'
                    ELSE json_object('id', id, 'type', 'article', 'sys', json_object('title', 'Title ' || n, 'url', '/' || n, 'parent', iif(n > 5, 'p', NULL)), 'fields',
-                        json(CASE n WHEN 1 THEN '{"alt":"A lake","blob":{"mediaType":"image/png","width":null},"n":1}' WHEN 2 THEN '{"n":2}' WHEN 4 THEN '{"alt":null,"blob":null}'
+                        json(CASE n WHEN 1 THEN '{"alt":"A lake","decorative":true,"blob":{"mediaType":"image/png","width":null},"n":1}' WHEN 2 THEN '{"n":2}' WHEN 4 THEN '{"alt":null,"blob":null}'
                              ELSE json_object('n', n, 'body', replace(hex(zeroblob(8000)), '00', 'word ')) END)) END,
                    'x', '2027-01-01T00:00:00.000000Z', 'tag ' || n, 'k' || n
             FROM made;
@@ -271,14 +271,14 @@ public sealed class MigrationTests : IDisposable
         // As a script that makes the table anew takes them away.
         await MigrateAsync("DROP INDEX aronia_f_article_n;");
 
-        const string expected = "CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'blob', doc -> '$.fields.blob')) ELSE doc END";
+        const string expected = "CASE WHEN json_type(doc, '$.fields') = 'object' THEN json_set(doc, '$.fields', json_object('alt', doc -> '$.fields.alt', 'decorative', doc -> '$.fields.decorative', 'blob', doc -> '$.fields.blob')) ELSE doc END";
         Assert.Equal(expected, DocumentHead.Sql);
         foreach (var table in new[] { "published_documents", "draft_documents", "overlay_documents" })
         {
             Assert.Equal(0L, Tool(Database, $"SELECT count(*) FROM {table} WHERE head IS NOT ({expected})"));
             Assert.Contains($"({DocumentHead.Sql}) STORED", (string)Tool(Database, $"SELECT sql FROM sqlite_schema WHERE name = '{table}'")!, StringComparison.Ordinal);
         }
-        Assert.Equal("""{"alt":"A lake","blob":{"mediaType":"image/png","width":null}}""", Tool(Database, "SELECT head -> 'fields' FROM published_documents WHERE etag = 'tag 1'"));
+        Assert.Equal("""{"alt":"A lake","decorative":true,"blob":{"mediaType":"image/png","width":null}}""", Tool(Database, "SELECT head -> 'fields' FROM published_documents WHERE etag = 'tag 1'"));
         Assert.Equal(0L, Tool(Database, "SELECT count(*) FROM published_documents WHERE length(head) > 250"));
         Assert.Equal("ok", Tool(Database, "PRAGMA integrity_check"));
         // The content model's indexes came along, and every index has the planner's numbers.

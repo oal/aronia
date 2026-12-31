@@ -377,15 +377,15 @@ two can never collide:
 ```
 
 - A reference that isn't selected comes back as a **stub**: `id`, `type`, and `sys` with `title`, `url` and `locale`,
-  the locale the URL is in (`null` with the URL). That's enough to render a link. A selected reference comes back as the full object. The type follows from the selection,
+  the locale the URL is in (`null` with the URL). Enough to render a link. A selected reference comes back whole. The type follows from the selection,
   so there is never a `string | Asset` union (a `MediaRef`-style union).
 - `type` is always top-level, so TS discriminated unions narrow on it.
 - Every component carries `sys.ref`: `null` for an embedded one, the shared entry's id for a shared one. (So the TS
   type has no optional member.) As read (the Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
   shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
   entry ([07](07-frontend.md#visual-editing)).
-- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `focalPoint` and `placeholder` to the stub.
-  They come from the asset's published `blob` field (`null` while it has none, or isn't published);
+- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `decorative`, `focalPoint` and `placeholder` to it.
+  They come from the asset's published fields (`null` while it has none, or isn't published);
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
   `placeholder` (a ThumbHash) is v1. An asset read whole (or expanded by `select`) carries the same URL as its
   `fields.blob.url`. Authoring reads build the same stubs.
@@ -1151,8 +1151,8 @@ An optional reference to an entry that isn't live is `null` on the site; a publi
 - **It is judged as the site is after the publish.** A target going live in the same publish gives none. One whose end time has passed
   when the changeset publishes, or is scheduled to, does, with that time.
 - **Only what this publish puts live is asked**, never what was live before.
-- **`pictureWithoutText`** has the same fields: a part going live shows an image without `alt` or a text of its own.
-  Only dry runs and validations give it.
+- **`pictureWithoutText`** has the same fields: a part going live shows an image not marked decorative without `alt`
+  or a text of its own. Only dry runs and validations give it.
 - When the caller withholds personal data and the field holds it, the warning stays without its `target`.
 
 ### Publishing entries together
