@@ -246,14 +246,13 @@ Then the loop is:
   `{ "seeded": false, "reason": "hasEntries" }` in JSON and exit code 0; `aronia seed` without it applies the plan
   again and repairs what drifted. A failed first seed that wrote some entries leaves the database nonempty, so later
   starts skip it with that message, which names `aronia seed` as the way to apply the plan after fixing it.
-  `aronia reset` drops and reseeds the database, and is refused unless the environment is `development` or `test`.
   `aronia seed` applies the seed plan through `plans.apply` (a second apply reports every step `unchanged` and
-  publishes nothing); `aronia reset` runs `system.reset` (it deletes all content and keeps the schema, sites, users
-  and tokens; the domain core refuses it outside `development` and `test`, and it is confirmed like any destructive
-  operation), then applies the seed again. A `test` environment allows it so a deployed demo or QA host can start over
-  from its seed (`aronia reset` against it) without losing its users, passkeys or tokens. In both environments the dry
+  publishes nothing). `aronia reset` reads the seed and checks it with `plans.check` first, so a missing or invalid
+  seed deletes nothing (one too large to check is a warning; `--no-seed` skips the seed). It then runs `system.reset`,
+  which deletes all content and keeps the schema, sites, users and tokens, and applies the seed again. The domain core
+  refuses it outside `development` and `test`. `test` is allowed so a deployed demo or QA host can start over. The dry
   run counts with a plain read (the entry count and the event log's last position and size, which a confirm token
-  binds to) and locks nothing, and nothing is deleted before the call is real and confirmed: the real call locks the
+  binds to) and locks nothing: the real call locks the
   content and the event log before it reads that state, so nothing is written between the check and the reset. In
   `test` the domain core always asks for the confirm token (whoever calls, people included) and refuses a database
   another environment stamped (restored mode: a connection string pointing elsewhere, or a copy not yet adopted); in
