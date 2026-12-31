@@ -1034,6 +1034,65 @@ internal static class SyncApplier
         }
     }
 
+    /// <summary>
+    /// The source row keys whose bases a sync shares: every row for the same source environment (a pull's configured
+    /// source name and a push's <c>push:{id}</c>), sorted so writers take them in one order.
+    /// </summary>
+    private static async ValueTask<IReadOnlyList<string>> BaseKeysAsync(OperationContext ctx, string key, Guid? sourceId, CancellationToken ct)
+    {
+        var keys = new SortedSet<string>(StringComparer.Ordinal) { key };
+        if (sourceId is { } id)
+        {
+            foreach (var source in await ctx.Platform.ListSyncSourcesAsync(ct).ConfigureAwait(false))
+            {
+                if (source.SourceId == id)
+                {
+                    keys.Add(source.Name);
+                }
+            }
+        }
+        return [.. keys];
+    }
+
+    /// <summary>
+    /// The bases the last sync from any row of the source environment left: the newest stored base per entry (a row from
+    /// before the bases were shared may hold an older one), the current row's on a tie.
+    /// </summary>
+    private static async ValueTask<Dictionary<Guid, SyncBaseRow>> BasesAsync(OperationContext ctx, string key, Guid? sourceId, IReadOnlyCollection<Guid> ids, CancellationToken ct)
+    {
+        var bases = new Dictionary<Guid, SyncBaseRow>();
+        foreach (var source in await BaseKeysAsync(ctx, key, sourceId, ct).ConfigureAwait(false))
+        {
+            foreach (var (entry, baseRow) in await ctx.Platform.GetSyncEntriesAsync(source, ids, ct).ConfigureAwait(false))
+            {
+                if (!bases.TryGetValue(entry, out var known)
+                    || (baseRow.SyncedAt ?? DateTimeOffset.MinValue) > (known.SyncedAt ?? DateTimeOffset.MinValue)
+                    || (baseRow.SyncedAt == known.SyncedAt && source == key))
+                {
+                    bases[entry] = baseRow;
+                }
+            }
+        }
+        return bases;
+    }
+
+    /// <summary>
+    /// Records these bases on every row of the source environment, so a pull and a push from it agree on what the last
+    /// sync left. Cursors, pending changesets and pending bases stay with their own row.
+    /// </summary>
+    private static async ValueTask UpsertBasesAsync(OperationContext ctx, string key, Guid? sourceId,
+        IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> bases, CancellationToken ct)
+    {
+        if (bases.Count == 0)
+        {
+            return;
+        }
+        foreach (var source in await BaseKeysAsync(ctx, key, sourceId, ct).ConfigureAwait(false))
+        {
+            await ctx.Platform.UpsertSyncEntriesAsync(source, bases, ctx.Now, ct).ConfigureAwait(false);
+        }
+    }
+
     public static async ValueTask<SyncResult> ApplyPageAsync(OperationContext ctx, string key, string direction, string? pullSource, SyncSourceRow? row, SyncChanges page,
         SyncApplyOptions options, CancellationToken ct, IReadOnlyList<(Guid Entry, SyncBaseRow Base)>? settled = null)
     {
@@ -1082,7 +1141,7 @@ internal static class SyncApplier
         var ids = items.Select(i => i.Entry).Distinct().ToList();
         var referenced = items.Where(i => i.Live).SelectMany(i => SyncItems.References(ctx.Schema, i)).Distinct().ToList();
         var heads = await ctx.Content.GetEntryHeadsAsync([.. ids.Concat(referenced).Distinct()], ct).ConfigureAwait(false);
-        var bases = (await ctx.Platform.GetSyncEntriesAsync(key, ids, ct).ConfigureAwait(false)).ToDictionary();
+        var bases = await BasesAsync(ctx, key, page.Environment.Id ?? row?.SourceId, ids, ct).ConfigureAwait(false);
         foreach (var (entry, settledBase) in settled ?? [])
         {
             bases[entry] = settledBase;
@@ -1572,7 +1631,7 @@ internal static class SyncApplier
         }
         await ctx.Platform.UpsertSyncSourceAsync(new SyncSourceRow(key, direction, page.Environment.Id, page.Environment.Name, page.Environment.Kind, page.Next, changeset,
             CaughtUp: !page.More, ctx.Now, row?.LastPublishedAt, ctx.Now), ct).ConfigureAwait(false);
-        await ctx.Platform.UpsertSyncEntriesAsync(key, [.. settled ?? [], .. unchanged], ctx.Now, ct).ConfigureAwait(false);
+        await UpsertBasesAsync(ctx, key, page.Environment.Id ?? row?.SourceId, [.. settled ?? [], .. unchanged], ct).ConfigureAwait(false);
         // Pending bases record what sync itself writes (never a reviewer's entries or further edits). A page that
         // writes into the same open changeset updates the rows of the entries it writes and keeps the rest.
         if (changeset is { } writtenChangeset && accepted.Count > 0)
@@ -2069,7 +2128,7 @@ internal static class SyncApplier
             // An ended changeset is settled as bookkeeping with no changeset in the answer; a waiting one is refused.
             var unseen = await SettleUnseenAsync(ctx, row, ct).ConfigureAwait(false);
             var settledRow = unseen.Row! with { UpdatedAt = ctx.Now };
-            await ctx.Platform.UpsertSyncEntriesAsync(row.Name, unseen.Bases, ctx.Now, ct).ConfigureAwait(false);
+            await UpsertBasesAsync(ctx, row.Name, row.SourceId, unseen.Bases, ct).ConfigureAwait(false);
             await ctx.Platform.UpsertSyncSourceAsync(settledRow, ct).ConfigureAwait(false);
             await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
             if (unseen.Ended is { State: ChangesetStates.Published })
@@ -2130,7 +2189,7 @@ internal static class SyncApplier
             case ChangesetStates.Published:
                 // A person published it: the bases are the states it published, not the entries' state now.
                 var (bases, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
-                await ctx.Platform.UpsertSyncEntriesAsync(row.Name, bases, ctx.Now, ct).ConfigureAwait(false);
+                await UpsertBasesAsync(ctx, row.Name, row.SourceId, bases, ct).ConfigureAwait(false);
                 await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = changeset.PublishedAt ?? ctx.Now, UpdatedAt = ctx.Now }, ct)
                     .ConfigureAwait(false);
                 await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
@@ -2147,7 +2206,7 @@ internal static class SyncApplier
         // The bases are what sync wrote, not a reviewer's further edit in the changeset, and entries sync didn't
         // write keep their earlier base (or none).
         var (recorded, _) = await PublishedBasesAsync(ctx, row.Name, changeset, ct).ConfigureAwait(false);
-        await ctx.Platform.UpsertSyncEntriesAsync(row.Name, recorded, ctx.Now, ct).ConfigureAwait(false);
+        await UpsertBasesAsync(ctx, row.Name, row.SourceId, recorded, ct).ConfigureAwait(false);
         await ctx.Platform.UpsertSyncSourceAsync(row with { PendingChangeset = null, CaughtUp = false, LastPublishedAt = ctx.Now, UpdatedAt = ctx.Now }, ct).ConfigureAwait(false);
         await ctx.Platform.DeleteSyncPendingBasesAsync(row.Name, ct).ConfigureAwait(false);
         ctx.Emit(EventTypes.SyncApplied, null, id, new SyncAppliedPayload(row.Name, row.Direction, step, row.SourceId, id, entries.Count, 0, row.Cursor),

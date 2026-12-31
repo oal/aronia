@@ -725,8 +725,8 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
 
     public async ValueTask<IReadOnlyDictionary<Guid, SyncBaseRow>> GetSyncEntriesAsync(string source, IReadOnlyCollection<Guid> entries, CancellationToken ct) =>
         entries.Count == 0 ? new Dictionary<Guid, SyncBaseRow>()
-            : (await ListAsync("SELECT entry_id, hash, state FROM sync_entries WHERE source = $1 AND entry_id = ANY($2) AND hash <> ''",
-                r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2))), ct,
+            : (await ListAsync("SELECT entry_id, hash, state, synced_at FROM sync_entries WHERE source = $1 AND entry_id = ANY($2) AND hash <> ''",
+                r => (r.GetGuid(0), new SyncBaseRow(r.GetString(1), r.GetText(2)) { SyncedAt = r.GetTime(3) }), ct,
                 Sql.Text(source), Sql.UuidArray(entries)).ConfigureAwait(false)).ToDictionary(r => r.Item1, r => r.Item2);
 
     public async ValueTask UpsertSyncEntriesAsync(string source, IReadOnlyCollection<(Guid Entry, SyncBaseRow Base)> entries, DateTimeOffset at, CancellationToken ct)

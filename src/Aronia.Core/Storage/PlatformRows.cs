@@ -536,7 +536,11 @@ public sealed record SyncSourceRow(string Name, string Direction, Guid? SourceId
     bool CaughtUp, DateTimeOffset? LastSyncedAt, DateTimeOffset? LastPublishedAt, DateTimeOffset UpdatedAt);
 
 /// <summary>A sync base: the published-state hash, and the published versions and non-value state it was recorded with (both null for bases recorded before they were). A pending base also keeps the sync item sync wrote, for telling it from a reviewer's further edit after a model change.</summary>
-public sealed record SyncBaseRow(string Hash, string? State = null, string? Content = null);
+public sealed record SyncBaseRow(string Hash, string? State = null, string? Content = null)
+{
+    /// <summary>When the stored base was last written, for choosing the newest base across the rows a source environment shares (null when not read from storage).</summary>
+    public DateTimeOffset? SyncedAt { get; init; }
+}
 
 /// <summary>
 /// The environment a database belongs to (<c>environment</c>, docs/spec/11-dx-testing.md#environment-sync): an id of its

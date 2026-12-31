@@ -3,6 +3,10 @@
 - While sync applies a page's steps, `OperationContext.KeepsDeletedReferences` lets `ReferenceResolver` accept a
   reference to an entry deleted here, as the source has it; publishing judges required references. Only those steps
   set it (reset in `finally`): never widen it to ordinary writes or plans.
+- Sync bases (`sync_entries`) are shared by source environment id across every `sync_sources` row of it (a pull's
+  configured source name and a push's `push:{id}`): read the newest base by `synced_at` across them and write every
+  settled base to all of them (`BaseKeysAsync`, `BasesAsync`, `UpsertBasesAsync`). Cursors, pending changesets and
+  pending bases stay with their own row.
 - Environment sync (M10-B, `src/Aronia.Core/Sync`): `SyncApplier` applies pages as plans through `PlanExecutor`, after
   locking every entry the steps touch and before anything is written (blob rows for fall-through included; read blobs
   with `GetBlobAsync`, not the key-share-locking `GetBlobsAsync`, before those locks). Publishing a sync changeset is a
