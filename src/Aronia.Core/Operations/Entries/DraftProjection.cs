@@ -73,8 +73,94 @@ internal static class DraftProjection
     /// Projects an entry's draft documents and routes in the layer it was loaded in, then the pages that have to be projected
     /// again after it (<see cref="ReprojectAsync"/>), and those after them.
     /// </summary>
-    public static ValueTask ProjectLayerAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges, CancellationToken ct) =>
-        WithReprojectedAsync(ctx, () => ProjectOneAsync(ctx, loaded, entryChanges, ct), ct);
+    public static ValueTask ProjectLayerAsync(OperationContext ctx, LoadedEntry loaded, IReadOnlyList<ChangeRow> entryChanges, CancellationToken ct)
+    {
+        if (ctx.DeferredProjections is { } deferred && loaded.Layer == deferred.Changeset)
+        {
+            deferred.Entries.Add(loaded.Entry.Id);
+            return ValueTask.CompletedTask;
+        }
+        return WithReprojectedAsync(ctx, () => ProjectOneAsync(ctx, loaded, entryChanges, ct), ct);
+    }
+
+    /// <summary>
+    /// Projects what waited (<see cref="OperationContext.DeferredProjections"/>) as its changeset has it now, each entry once, after what its
+    /// path comes from: a page's parent, then what gives other pages a prefix, a mount's settings, and the rest. An entry whose
+    /// turn is still to come isn't projected again for one before it.
+    /// </summary>
+    public static async ValueTask ProjectDeferredAsync(OperationContext ctx, DeferredProjections deferred, CancellationToken ct)
+    {
+        if (deferred.Entries.Count == 0)
+        {
+            return;
+        }
+        var inputs = await ctx.Content.GetEntryInputsAsync(deferred.Entries, ct).ConfigureAwait(false);
+        var waiting = inputs.Values.ToDictionary(i => i.Entry.Id, i => EntryLoader.Load(ctx, i, deferred.Changeset));
+        var order = InPathOrder(ctx.Schema, waiting);
+        // What was projected before the steps ran, or by them, says nothing about this pass.
+        ctx.ReprojectedChildren.Clear();
+        await WithReprojectedAsync(ctx, async () =>
+        {
+            var asked = ctx.Reprojecting!;
+            var again = new HashSet<Guid>();
+            var elsewhere = new List<(Guid Layer, IReadOnlyCollection<Guid> Entries)>();
+            foreach (var loaded in order)
+            {
+                ct.ThrowIfCancellationRequested();
+                await ProjectOneAsync(ctx, loaded, inputs[loaded.Entry.Id].Changes, ct).ConfigureAwait(false);
+                waiting.Remove(loaded.Entry.Id);
+                while (asked.TryDequeue(out var next))
+                {
+                    if (next.Layer != deferred.Changeset)
+                    {
+                        elsewhere.Add(next);
+                        continue;
+                    }
+                    foreach (var id in next.Entries)
+                    {
+                        if (waiting.ContainsKey(id))
+                        {
+                            // Its own turn does it, and a page above it may still have to ask for it after that.
+                            ctx.ReprojectedChildren.Remove((next.Layer, id));
+                        }
+                        else
+                        {
+                            again.Add(id);
+                        }
+                    }
+                }
+            }
+            elsewhere.ForEach(asked.Enqueue);
+            if (again.Count > 0)
+            {
+                asked.Enqueue((deferred.Changeset, again));
+            }
+        }, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Entries of one layer in the order their paths are worked out in: tree pages, each after its parent, and what others' paths come from first.</summary>
+    private static List<LoadedEntry> InPathOrder(ContentSchema schema, IReadOnlyDictionary<Guid, LoadedEntry> entries)
+    {
+        var mounts = MountSettings(schema);
+        var ordered = new List<LoadedEntry>(entries.Count);
+        var placed = new HashSet<Guid>();
+        var above = new Stack<LoadedEntry>();
+        foreach (var page in entries.Values.Where(e => e.Type.IsTreePage))
+        {
+            // Up to the first that is in the order already (or has been met on the way: a cycle, which publishing refuses).
+            for (var next = page; next is not null && placed.Add(next.Entry.Id); next = next.CurrentParent is { } parent ? entries.GetValueOrDefault(parent) : null)
+            {
+                above.Push(next);
+            }
+            while (above.TryPop(out var top))
+            {
+                ordered.Add(top);
+            }
+        }
+        ordered.AddRange(entries.Values.Where(e => !e.Type.IsTreePage)
+            .OrderBy(e => IsReferencePrefixSource(schema, e.Type) ? 0 : mounts.Contains(e.Type.Key) ? 1 : 2));
+        return ordered;
+    }
 
     /// <summary>
     /// Does some work and then projects again what it asked for with <see cref="ReprojectAsync"/>, in the order asked: a page
@@ -1214,4 +1300,10 @@ internal static class DraftProjection
         }
         return derived;
     }
+}
+
+/// <summary>The entries a plan's steps have written in its changeset, whose draft documents and routes wait for the last step.</summary>
+internal sealed record DeferredProjections(Guid Changeset)
+{
+    public HashSet<Guid> Entries { get; } = [];
 }
