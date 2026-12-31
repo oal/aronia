@@ -4531,10 +4531,13 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await shoot(phone.page, "list-hint-en-light-phone");
   await phone.context.close();
 
-  // 5. Two tabs: one adds an item while the other is typing its own language. The typing tab hears the
-  // announcement, reads the other language in the background, and waits for its own save before reading its entry.
-  const tabA = await open();
-  const tabB = await open();
+  // 5. Two tabs of one browser: one adds an item while the other is typing its own language. The typing tab
+  // hears the announcement, reads the other language in the background, and waits for its own save before reading
+  // its entry (the same browser context, as real tabs share their BroadcastChannel).
+  const multi = await browser.newContext({ ...VIEWPORTS.desktop, colorScheme: "light", locale: "en-US", storageState });
+  await watch(multi);
+  const tabA = { context: multi, page: await multi.newPage() };
+  const tabB = { page: await multi.newPage() };
   await tabA.page.goto(`${host}/admin/entries/${id}?locale=en&mode=edit`);
   await tabB.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
   await tabA.page.locator('[data-path="items"]').waitFor({ timeout: 15_000 });
@@ -4542,38 +4545,44 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await waitSaved(tabA.page);
   await waitSaved(tabB.page);
   const heard = { en: 0, nb: 0 };
-  const heardNb = [];
   tabB.page.on("request", (request) => {
     const url = new URL(request.url());
     if (request.method() !== "GET" || !url.pathname.endsWith(`/entries/${id}`)) return;
     const locale = url.searchParams.get("locale");
     if (locale === "en" || locale === "nb") heard[locale]++;
-    if (locale === "nb") heardNb.push(url.pathname + url.search);
   });
   heard.en = heard.nb = 0;
-  const typed = tabB.page.locator('[data-path$=".text"] input').first();
-  await typed.fill("Typed while the announcement arrives");
+  // Let tab A's write reach the server, hold its answer so tab B is typing when its announcement arrives.
+  let releaseAnswer = () => {};
+  const answerHeld = new Promise((resolve) => {
+    releaseAnswer = resolve;
+  });
+  await tabA.page.route("**/api/authoring/v1/entries/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    const response = await route.fetch();
+    await answerHeld;
+    await route.fulfill({ response }).catch(() => {});
+  });
   await tabA.page.locator('[data-path="items"]').getByRole("button", { name: "Add Item" }).click();
   const addedCard = tabA.page.locator('[data-path="items"] .item-card').last();
   const addedText = addedCard.locator('[data-path$=".text"] input');
   await addedText.fill("Groceries");
   await addedText.press("Tab");
   await until("the extra item wasn't saved in English", async () => (await itemsOf("en")).length === 3);
-  // Keep the typing tab's own save from going while the announcement arrives.
-  let typedText = "Typed while the announcement arrives";
-  for (let n = 1; heard.en === 0 && n < 20; n++) {
-    typedText = `Typed while the announcement arrives ${n}`;
-    await typed.fill(typedText);
-    await tabB.page.waitForTimeout(150);
-  }
-  await until("the typing tab didn't hear the announcement for the other language", async () => heard.en > 0);
-  if (heard.nb !== 0) fail(`the typing tab read its entry again before saving: ${heard.nb} reads (${heardNb.join(", ")})`);
-  if ((await typed.inputValue()) !== typedText) fail("the typing tab lost what was typed when the announcement arrived");
+  const typed = tabB.page.locator('[data-path$=".text"] input').first();
+  await typed.fill("Typed while the announcement arrives");
+  const enRead = tabB.page.waitForRequest((request) => {
+    const url = new URL(request.url());
+    return request.method() === "GET" && url.pathname.endsWith(`/entries/${id}`) && url.searchParams.get("locale") === "en";
+  });
+  releaseAnswer();
+  await enRead;
+  if (heard.nb !== 0) fail(`the typing tab read its entry again before saving: ${heard.nb} reads`);
+  if ((await typed.inputValue()) !== "Typed while the announcement arrives") fail("the typing tab lost what was typed when the announcement arrived");
   await typed.press("Tab");
   await waitSaved(tabB.page);
-  await until("the typed text wasn't saved after the announcement", async () => ((await itemsOf("nb"))[0]?.fields.text) === typedText);
-  await tabA.context.close();
-  await tabB.context.close();
+  await until("the typed text wasn't saved after the announcement", async () => ((await itemsOf("nb"))[0]?.fields.text) === "Typed while the announcement arrives");
+  await multi.close();
   ok("another tab's carried write waited for the open edit to save, and the typed text stayed");
 
   ok(`matched lists: add, move, remove with a question, publish one language, hint and marks; ${written.length} screenshots in ${out}`);
