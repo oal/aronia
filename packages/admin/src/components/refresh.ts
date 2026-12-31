@@ -4,7 +4,7 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
-const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor"], ["editor-statuses"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
+const SHOWN_EVERYWHERE: readonly (readonly string[])[] = [["changesets"], ["entries"], ["assets"], ["content"], ["picker"], ["editor"], ["editor-locale"], ["where-used"], ["palette"], ["entry-title"], ["statistics"]];
 
 export async function refreshAfterChange(client: QueryClient, changeset: string | null): Promise<void> {
   await Promise.all([

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:02489f88ef45f9db3f0d6149c570637b3c5b384f74c92f56dc0d06417f18c272"
+    "x-aronia-catalog-hash": "sha256:151919fa1d3b7e905ff5d1f9e42cd6388912f8a4871d940c253d751b5b670704"
   },
   "servers": [
     {
@@ -26198,13 +26198,17 @@
                               "type": "string"
                             }
                           },
+                          "matchedItems": {
+                            "type": "boolean"
+                          },
                           "duplicate": {
                             "type": "boolean"
                           }
                         },
                         "required": [
                           "variant",
-                          "invariant"
+                          "invariant",
+                          "matchedItems"
                         ]
                       }
                     },
@@ -27188,13 +27192,17 @@
                               "type": "string"
                             }
                           },
+                          "matchedItems": {
+                            "type": "boolean"
+                          },
                           "duplicate": {
                             "type": "boolean"
                           }
                         },
                         "required": [
                           "variant",
-                          "invariant"
+                          "invariant",
+                          "matchedItems"
                         ]
                       }
                     },
@@ -29685,13 +29693,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -30690,13 +30702,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -31793,13 +31809,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -32731,13 +32751,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -33821,13 +33845,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -35414,13 +35442,17 @@
                       "type": "string"
                     }
                   },
+                  "matchedItems": {
+                    "type": "boolean"
+                  },
                   "duplicate": {
                     "type": "boolean"
                   }
                 },
                 "required": [
                   "variant",
-                  "invariant"
+                  "invariant",
+                  "matchedItems"
                 ]
               }
             },
@@ -36023,13 +36055,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -37055,13 +37091,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -38052,13 +38092,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -39020,13 +39064,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -40005,13 +40053,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -41510,13 +41562,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -42491,13 +42547,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -43459,13 +43519,17 @@
                       "type": "string"
                     }
                   },
+                  "matchedItems": {
+                    "type": "boolean"
+                  },
                   "duplicate": {
                     "type": "boolean"
                   }
                 },
                 "required": [
                   "variant",
-                  "invariant"
+                  "invariant",
+                  "matchedItems"
                 ]
               }
             },
@@ -43812,13 +43876,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -44868,13 +44936,17 @@
                           "type": "string"
                         }
                       },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
                       "duplicate": {
                         "type": "boolean"
                       }
                     },
                     "required": [
                       "variant",
-                      "invariant"
+                      "invariant",
+                      "matchedItems"
                     ]
                   }
                 },
@@ -50775,13 +50847,17 @@
                             "type": "string"
                           }
                         },
+                        "matchedItems": {
+                          "type": "boolean"
+                        },
                         "duplicate": {
                           "type": "boolean"
                         }
                       },
                       "required": [
                         "variant",
-                        "invariant"
+                        "invariant",
+                        "matchedItems"
                       ]
                     },
                     "movedAt": {
@@ -51380,13 +51456,17 @@
                         "type": "string"
                       }
                     },
+                    "matchedItems": {
+                      "type": "boolean"
+                    },
                     "duplicate": {
                       "type": "boolean"
                     }
                   },
                   "required": [
                     "variant",
-                    "invariant"
+                    "invariant",
+                    "matchedItems"
                   ]
                 },
                 "movedAt": {
@@ -53040,13 +53120,17 @@
                         "type": "string"
                       }
                     },
+                    "matchedItems": {
+                      "type": "boolean"
+                    },
                     "duplicate": {
                       "type": "boolean"
                     }
                   },
                   "required": [
                     "variant",
-                    "invariant"
+                    "invariant",
+                    "matchedItems"
                   ]
                 }
               },

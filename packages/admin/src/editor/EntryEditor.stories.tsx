@@ -2,6 +2,7 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
 import { Frame } from "../components/Shell.js";
 import { assetHost, assetIds, changesets, editorHost, ids, sharedAuthorHost, sharedAuthorId } from "../../testing/fixtures.js";
+import { matchedHost, matchedIds, matchedWorld } from "../../testing/matchedFixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import { EntryEditorPage } from "./EntryEditor.js";
 import type { EditorMode } from "./search.js";
@@ -9,7 +10,8 @@ import type { EditorMode } from "./search.js";
 // Covers: EditorStage.tsx
 
 function EditorPage({ entry = ids.gardenTalk, locale = "en", changeset = null, mode, field }: { entry?: string; locale?: "en" | "nb"; changeset?: string | null; mode?: EditorMode; field?: string }) {
-  const search = { ...(entry === ids.gardenTalk ? { locale } : {}), ...(changeset ? { changeset } : {}), ...(mode ? { mode } : {}), ...(field ? { field } : {}) };
+  const localized = entry === ids.gardenTalk || entry === matchedIds.checklist;
+  const search = { ...(localized ? { locale } : {}), ...(changeset ? { changeset } : {}), ...(mode ? { mode } : {}), ...(field ? { field } : {}) };
   return (
     <StoryRouter path={`/entries/${entry}`}>
       <Frame>
@@ -107,3 +109,31 @@ export const AnImage: Story = { args: { entry: assetIds.blossom }, parameters: {
 
 /** The page that uses an image, cropped as the site crops it. */
 export const AnImageOnItsPage: Story = { args: { entry: assetIds.blossom, mode: "browse" }, parameters: { fakeHost: assetHost() } };
+
+/** A matched list in English: one list, its items, and what adding, moving and removing them does. */
+export const MatchedList: Story = {
+  args: { entry: matchedIds.checklist, mode: "edit" },
+  parameters: { fakeHost: matchedHost(matchedWorld()) },
+};
+
+/** A matched list in Norwegian, with a new item not translated yet: English stands beside its empty field as a hint. */
+export const MatchedListNeedsText: Story = {
+  args: { entry: matchedIds.checklist, locale: "nb", mode: "edit" },
+  parameters: { fakeHost: matchedHost(matchedWorld({ missing: ["nb"] })) },
+};
+
+/** The language menu marks the language that lacks a matched-list text, in words a screen reader hears too. */
+export const MatchedListLanguageMenu: Story = {
+  args: { entry: matchedIds.checklist, mode: "edit" },
+  parameters: { fakeHost: matchedHost(matchedWorld({ missing: ["nb"] })) },
+  play: async () => {
+    await userEvent.click(await within(document.body).findByTestId("locale-switcher"));
+    await expect(await within(document.body).findByTestId("locale-missing-nb")).toBeTruthy();
+  },
+};
+
+/** A grant limited to this language: the texts stay editable, the item controls are off and say why. */
+export const MatchedListLimited: Story = {
+  args: { entry: matchedIds.checklist, mode: "edit" },
+  parameters: { fakeHost: matchedHost(matchedWorld({ rights: { variant: ["content.write", "content.publish"], invariant: [] } })) },
+};

@@ -344,4 +344,28 @@
   <data name="redirect.fromLocale:description" xml:space="preserve">
     <value>Språket adressen hører til, på et nettsted med eget vertsnavn per språk.</value>
   </data>
+  <data name="checklist" xml:space="preserve">
+    <value>Sjekkliste</value>
+  </data>
+  <data name="checklist.title" xml:space="preserve">
+    <value>Tittel</value>
+  </data>
+  <data name="checklist.items" xml:space="preserve">
+    <value>Punkter</value>
+  </data>
+  <data name="checklist.items:description" xml:space="preserve">
+    <value>Punktene er de samme på alle språk. Hvert språk har sin egen tekst.</value>
+  </data>
+  <data name="checklistItem" xml:space="preserve">
+    <value>Punkt</value>
+  </data>
+  <data name="checklistItem.text" xml:space="preserve">
+    <value>Tekst</value>
+  </data>
+  <data name="checklistItem.shortName" xml:space="preserve">
+    <value>Kortnavn</value>
+  </data>
+  <data name="checklistItem.shortName:description" xml:space="preserve">
+    <value>Det samme på alle språk, for systemet ditt.</value>
+  </data>
 </root>

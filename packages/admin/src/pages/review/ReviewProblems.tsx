@@ -12,7 +12,7 @@ import { useI18n } from "../../i18n/i18n.js";
 import { isObject } from "../../model/diff.js";
 import { notLiveIn, withoutTextIn } from "../../model/notLive.js";
 import type { FormModel } from "../../model/form.js";
-import { fieldOf, useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
+import { fieldOf, ProblemFixButton, useEntryTitles, useFormModel } from "../changeset/PublishProblems.js";
 import type { HeldEntry, ReviewRow } from "./entries.js";
 
 type Validation = AuthoringResult<"changesets.validate">;
@@ -148,7 +148,7 @@ function ProblemText({ problem, changeset, model, type }: { problem: Problem; ch
             return (
               <li key={i} className="problem-entry">
                 <span className="problem-summary">
-                  {field ? null : <code>{e.pointer}</code>} {errorText(e, i18n, field?.own ?? null)}
+                  {e.locale ? <span className="chip">{i18n.languageName(e.locale)}</span> : null} {field ? null : <code>{e.pointer}</code>} {errorText(e, i18n, field?.own ?? null)}
                 </span>
                 {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
               </li>
@@ -157,6 +157,7 @@ function ProblemText({ problem, changeset, model, type }: { problem: Problem; ch
         </ul>
       ) : null}
       {said.hint && message === said.message ? <p className="notice-hint">{said.hint}</p> : null}
+      <ProblemFixButton fix={problem.fix} changeset={changeset} />
     </>
   );
 }

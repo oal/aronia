@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:029d881ca0bf81ea97defec122d3c6f0c4276f013ab52d1df070eee9966ea64f",
+  "hash": "sha256:85a51fbd5dd32ebb658c6e4c7222e3fc5e7992b9f76dc9e96a4b4aa9845c8eb5",
   "sites": [
     {
       "id": "docs",
@@ -292,6 +292,90 @@
           "personalData": true,
           "label": "Email",
           "description": "Not shown on the site."
+        }
+      ]
+    },
+    {
+      "key": "checklist",
+      "name": "Checklist",
+      "kind": "entry",
+      "localized": true,
+      "titleField": "title",
+      "route": null,
+      "allowedSites": ["main"],
+      "label": "Checklist",
+      "fields": [
+        {
+          "key": "title",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 120
+          },
+          "builtIn": false,
+          "label": "Title"
+        },
+        {
+          "key": "items",
+          "kind": "components",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": true,
+          "matched": true,
+          "default": [],
+          "constraints": {},
+          "builtIn": false,
+          "components": ["checklistItem"],
+          "interface": "IChecklistItem",
+          "label": "Items",
+          "description": "The items are the same in every language. Each language has its own text."
+        }
+      ]
+    },
+    {
+      "key": "checklistItem",
+      "name": "ChecklistItem",
+      "kind": "component",
+      "localized": false,
+      "titleField": null,
+      "route": null,
+      "standalone": false,
+      "label": "Item",
+      "fields": [
+        {
+          "key": "text",
+          "kind": "text",
+          "format": null,
+          "required": true,
+          "nullable": false,
+          "localized": false,
+          "default": null,
+          "constraints": {
+            "maxLength": 200
+          },
+          "builtIn": false,
+          "label": "Text"
+        },
+        {
+          "key": "shortName",
+          "kind": "text",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "matchedInvariant": true,
+          "default": null,
+          "constraints": {
+            "maxLength": 60
+          },
+          "builtIn": false,
+          "label": "Short name",
+          "description": "The same in every language, for your system."
         }
       ]
     },
@@ -1130,6 +1214,12 @@
   ],
   "interfaces": [
     {
+      "name": "IChecklistItem",
+      "kind": "component",
+      "types": ["checklistItem"],
+      "fields": ["text", "shortName"]
+    },
+    {
       "name": "ISection",
       "kind": "component",
       "types": ["hero", "quote"],
@@ -1184,6 +1274,14 @@
       "author.email": "E-post",
       "author.email:description": "Vises ikke p\u00e5 nettstedet.",
       "author.name": "Navn",
+      "checklist": "Sjekkliste",
+      "checklist.items": "Punkter",
+      "checklist.items:description": "Punktene er de samme p\u00e5 alle spr\u00e5k. Hvert spr\u00e5k har sin egen tekst.",
+      "checklist.title": "Tittel",
+      "checklistItem": "Punkt",
+      "checklistItem.shortName": "Kortnavn",
+      "checklistItem.shortName:description": "Det samme p\u00e5 alle spr\u00e5k, for systemet ditt.",
+      "checklistItem.text": "Tekst",
       "docPage": "Veiledning",
       "docPage.author": "Forfatter",
       "docPage.body": "Tekst",

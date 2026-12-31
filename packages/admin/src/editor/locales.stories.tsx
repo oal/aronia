@@ -1,4 +1,5 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, userEvent, within } from "storybook/test";
 import { useState } from "react";
 import { ScratchForm, formHost, type Scratch } from "../../testing/editorStory.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
@@ -6,7 +7,7 @@ import { AddLocaleDialog, LocaleSwitcher } from "./locales.js";
 
 const scratch: Scratch = { fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }], values: { title: "Garden talk in April" }, localized: true };
 
-function Locales({ adding }: { adding: boolean }) {
+function Locales({ adding, missing = false }: { adding: boolean; missing?: boolean }) {
   const [locale, setLocale] = useState<string | null>(adding ? "sv" : null);
   return (
     <StoryRouter path="/entries/sample">
@@ -20,6 +21,7 @@ function Locales({ adding }: { adding: boolean }) {
                 { locale: "nb", status: "published" },
                 { locale: "sv", status: null },
               ]}
+              {...(missing ? { missing: new Map([["nb", 1]]) } : {})}
               canAdd
               onAdd={setLocale}
             />
@@ -51,3 +53,13 @@ export const Switcher: Story = {};
 
 /** Add locale: Swedish, empty or copied from English or Norwegian. */
 export const AddLocale: Story = { args: { adding: true } };
+
+/** A language whose matched-list text is missing is marked in the menu, and heard by a screen reader. */
+export const MissingTexts: Story = {
+  args: { missing: true },
+  play: async () => {
+    const body = within(document.body);
+    await userEvent.click(await body.findByTestId("locale-switcher"));
+    await expect(await body.findByTestId("locale-missing-nb")).toBeTruthy();
+  },
+};

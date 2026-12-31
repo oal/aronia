@@ -29,6 +29,8 @@ export function ListLine({
   path,
   label,
   allowed,
+  disabled = false,
+  describedBy,
   onInsert,
 }: {
   /** The list's path. */
@@ -36,6 +38,10 @@ export function ListLine({
   /** The list's label. */
   label: string;
   allowed: readonly string[];
+  /** The actor may not add items here (a matched list under a grant limited to some languages). */
+  disabled?: boolean;
+  /** What says why it is disabled. */
+  describedBy?: string | undefined;
   /**
    * Adds an item of a type at the end, with its first field's value given (the text typed), and puts the caret in it.
    * With text, returns a setter of that field, for what is typed before the caret gets there.
@@ -57,7 +63,7 @@ export function ListLine({
   // Under a finger there is no `/` at hand: a tap opens the menu, until something is chosen, typed or left.
   const finger = useMediaQuery("(pointer: coarse)");
   const [tapped, setTapped] = useState(false);
-  const open = slash || (text.length > 0 && textType === null) || (tapped && text.length === 0);
+  const open = !disabled && (slash || (text.length > 0 && textType === null) || (tapped && text.length === 0));
   const own: LineItem[] = allowed.map((type) => ({
     id: `type:${type}`,
     group: t("write.inList", { label }),
@@ -136,7 +142,7 @@ export function ListLine({
     item.run();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || disabled) return;
     if (open) {
       const moved = slashMove(event.key, shown, items.length);
       if (moved !== null && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
@@ -186,11 +192,14 @@ export function ListLine({
         aria-expanded={open}
         aria-controls={menuId}
         aria-autocomplete="list"
+        aria-describedby={describedBy}
+        disabled={disabled}
         {...(open && items.length > 0 ? { "aria-activedescendant": slashOptionId(menuId, shown) } : {})}
         placeholder={hint}
         value={text}
         data-testid="write-line"
         onChange={(event) => {
+          if (disabled) return;
           const next = event.target.value;
           // While a key is being composed (IME, a dead key), the line shows it; what it makes comes at the end.
           if ((event.nativeEvent as InputEvent).isComposing) {
@@ -199,9 +208,9 @@ export function ListLine({
           }
           take(next);
         }}
-        onCompositionEnd={(event) => take(event.currentTarget.value)}
+        onCompositionEnd={(event) => !disabled && take(event.currentTarget.value)}
         onKeyDown={onKeyDown}
-        onClick={() => (finger ? setTapped(true) : undefined)}
+        onClick={() => (finger && !disabled ? setTapped(true) : undefined)}
         onBlur={() => {
           setTapped(false);
           typing.current = null;

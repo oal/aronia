@@ -443,10 +443,10 @@ Every write refuses a version ref (`badRef`).
 It is null when the page has none there, and an entry summary's `address` is the same; `sys.url` stays the published path.
 While it is null, `sys.addressNeeds` names the empty fields it is built from.
 
-For an actor with a limited grant ([09](09-security.md#grant-limits-m21)), `entries.get` adds `sys.rights`
-(`{ variant, invariant }`: which of `content.write`, `content.publish`, `content.delete` and `changesets.approve` the
-actor holds where the entry is in the layer read, for the locale read and for the shared part), and each `sites.tree`
-item carries the same `rights`. It is advice for a UI; every call is still checked.
+For a limited grant ([09](09-security.md#grant-limits-m21)), `entries.get` adds `sys.rights`
+(`{ variant, invariant, matchedItems }`: `content.write`, `content.publish`, `content.delete` and
+`changesets.approve` at the entry in the layer read, for locale and shared, and if matched-list items may
+change); `sites.tree` items share `rights`. Core checks.
 
 Paths and URLs are built too. The executor's JSON binding (`BindInputAsync`, used by the HTTP endpoints and the remote
 MCP server; the CLI and the stdio MCP go through HTTP) replaces each one at an entry-reference position of the

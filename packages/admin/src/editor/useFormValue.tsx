@@ -11,8 +11,10 @@ import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { useI18n } from "../i18n/i18n.js";
 import { pointerLabel, pointerToPath } from "../model/problems.js";
-import { readOnlyFieldsOf } from "../model/rights.js";
+import { readOnlyFieldsOf, rightsFor, writesMatchedItems } from "../model/rights.js";
 import { slugify } from "../model/slug.js";
+import type { JsonObject } from "../model/diff.js";
+import { EMPTY_OTHER_VALUES } from "../model/matched.js";
 import { builtInEditors } from "./builtins.js";
 import type { ChangedFields, EntryTitle, FormContextValue, TranslationView, UploadedBlob } from "./context.js";
 import { FieldRow } from "./Form.js";
@@ -25,6 +27,8 @@ function problemsKey(byPath: ReadonlyMap<string, readonly Warning[]>): string {
   if (byPath.size === 0) return "";
   return [...byPath].map(([path, list]) => `${path}\u001d${list.map((w) => `${w.code}\u001f${w.message}`).join("\u001e")}`).join("\u001c");
 }
+
+const EMPTY_LANGUAGES: readonly string[] = [];
 
 let registry: EditorRegistry | null = null;
 
@@ -45,6 +49,9 @@ export function useFormValue({
   announce,
   translation = null,
   sharedHint = false,
+  otherLanguages = EMPTY_LANGUAGES,
+  otherValues = EMPTY_OTHER_VALUES,
+  readOtherValues,
   checked = [],
   changed = null,
   patchPage,
@@ -63,6 +70,10 @@ export function useFormValue({
   translation?: TranslationView | null;
   /** The entry is shown in a language other than its site's first (see FormContextValue.sharedHint). */
   sharedHint?: boolean;
+  /** The entry's other languages, in the site's order, and what they hold. */
+  otherLanguages?: readonly string[];
+  otherValues?: ReadonlyMap<string, JsonObject>;
+  readOtherValues?: () => Promise<ReadonlyMap<string, JsonObject>>;
   /** Problems a check (the problems panel) found here, shown on their fields beside the last write's warnings. */
   checked?: readonly PlacedProblem[];
   /** Top fields changed in the working changeset, marked on their rows. */
@@ -125,6 +136,7 @@ export function useFormValue({
     };
     // One answer may have several for a place (two references of a list, a list's own and how many more items).
     for (const p of session.placedWarnings) {
+      if (p.warning.code === "languagesEntered" || p.warning.code === "textsLost") continue;
       const label = pointerLabel(model, type, session.buffer.server, p.warning.path, builtInLabel(t));
       add({ ...p, warning: { ...p.warning, message: errorText(p.warning, i18n, label) } }, () => false);
     }
@@ -152,6 +164,13 @@ export function useFormValue({
   );
 
   const localizedTop = useMemo(() => new Set(type.fields.filter((f) => f.localized).map((f) => f.key)), [type]);
+  const matchedTop = useMemo(() => new Set(type.fields.filter((f) => f.matched).map((f) => f.key)), [type]);
+  const isMatchedList = useCallback((path: string) => matchedTop.has(topOf(path)), [matchedTop]);
+  const mayChangeItems = useMemo(
+    () => writesMatchedItems(rightsFor(access.data, sys.site, type.key, sys.rights)),
+    [access.data, sys.site, type.key, sys.rights],
+  );
+  const readOthers = useCallback(() => (readOtherValues ? readOtherValues() : Promise.resolve(otherValues)), [readOtherValues, otherValues]);
 
   // Fields whose permission the actor lacks: kept while the access and the entry are the same, so a row's memo compare
   // sees the same set.
@@ -171,7 +190,7 @@ export function useFormValue({
   const resolveMarker = useCallback(
     async (field: string, take: "mine" | "theirs") => {
       await session.serverWrite(async (baseRevision) => {
-        await api.call("drafts.resolveConflicts", {
+        const result = await api.call("drafts.resolveConflicts", {
           entry: target.entry,
           locale: target.locale,
           ...(target.changeset ? { changeset: target.changeset } : {}),
@@ -179,6 +198,7 @@ export function useFormValue({
           baseRevision,
         });
         session.decided.add(field);
+        return result;
       });
     },
     [api, session, target.entry, target.locale, target.changeset],
@@ -212,6 +232,11 @@ export function useFormValue({
     localized: type.localized,
     sharedHint: type.localized && sharedHint,
     readOnly,
+    mayChangeItems,
+    isMatchedList,
+    otherLanguages,
+    otherValues,
+    readOtherValues: readOthers,
     takenBy,
     goesOn: session.goesOn,
     readOnlyFields,
@@ -237,7 +262,7 @@ export function useFormValue({
     ...(hasGoTo ? { goTo: goToStable } : {}),
     ...(hasSyncPage ? { syncPage: syncPageStable } : {}),
     onPage,
-    reactive: { problems, conflicts, held: session.buffer.held, markers: session.markers, sys },
+    reactive: { problems, conflicts, held: session.buffer.held, markers: session.markers, sys, otherValues },
   }), [
     model,
     session,
@@ -248,6 +273,11 @@ export function useFormValue({
     target.changeset,
     sharedHint,
     readOnly,
+    mayChangeItems,
+    isMatchedList,
+    otherLanguages,
+    otherValues,
+    readOthers,
     takenBy,
     session.goesOn,
     readOnlyFields,

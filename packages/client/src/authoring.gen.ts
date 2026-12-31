@@ -2370,6 +2370,7 @@ export interface ComponentsExtractResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          matchedItems: boolean;
           duplicate?: boolean;
         } | null;
       };
@@ -2570,6 +2571,7 @@ export interface ComponentsInlineResult {
         rights?: {
           variant: string[];
           invariant: string[];
+          matchedItems: boolean;
           duplicate?: boolean;
         } | null;
       };
@@ -3047,6 +3049,7 @@ export interface DraftsResolveConflictsResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3244,6 +3247,7 @@ export interface EntriesAddLocaleResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3464,6 +3468,7 @@ export interface EntriesCreateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3658,6 +3663,7 @@ export interface EntriesDeleteResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -3881,6 +3887,7 @@ export interface EntriesDuplicateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4186,6 +4193,7 @@ export interface EntriesGetResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
   };
@@ -4295,6 +4303,7 @@ export interface EntriesMoveResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4491,6 +4500,7 @@ export interface EntriesPublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4689,6 +4699,7 @@ export interface EntriesReplacePartResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -4883,6 +4894,7 @@ export interface EntriesRestoreResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5082,6 +5094,7 @@ export interface EntriesRestoreVersionResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5370,6 +5383,7 @@ export interface EntriesSetPublishUntilResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5566,6 +5580,7 @@ export interface EntriesSetVisibilityResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -5760,6 +5775,7 @@ export interface EntriesSingletonResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
   };
@@ -5821,6 +5837,7 @@ export interface EntriesUnpublishResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -6036,6 +6053,7 @@ export interface EntriesUpdateResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
     };
@@ -7268,6 +7286,7 @@ export interface RedirectsCheckResult {
       rights?: {
         variant: string[];
         invariant: string[];
+        matchedItems: boolean;
         duplicate?: boolean;
       } | null;
       movedAt?: string | null;
@@ -7370,6 +7389,7 @@ export interface RedirectsListResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
     movedAt?: string | null;
@@ -7710,6 +7730,7 @@ export interface SitesTreeResult {
     rights?: {
       variant: string[];
       invariant: string[];
+      matchedItems: boolean;
       duplicate?: boolean;
     } | null;
   })[];
