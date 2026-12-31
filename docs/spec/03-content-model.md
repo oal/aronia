@@ -960,7 +960,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   `components.inline`, plans and copies. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from`
   change no other language. A new language without `from`, or a never-published one with no draft changes, starts lists from the default or first, keeping keys,
   types, shared references and invariant values, defaulting other fields and skipping languages the changeset takes
-  down. One language asks for no other. A write compares the list its patch applied to, not defaults shown, but a list given whole in a language that starts again keeps items it wasn't shown. A repeated key refuses `validation`/`fieldInvalid`, naming language and key.
+  down. One language asks for no other. A write compares what it patched, not defaults shown, but a list given
+  whole in a language that starts again or has none yet keeps items it wasn't shown. A repeated key refuses
+  `validation`/`fieldInvalid`, naming language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when
     lengths and types match and named keys match those positions, none elsewhere, warning `matchedListKeys`. Otherwise named keys stay, other items get new keys, and it warns when an item leaves. Nested matched
     lists compare with that key's item, or by position when the outer list paired, wherever it stood. A keyless

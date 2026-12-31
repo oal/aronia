@@ -573,6 +573,84 @@ public sealed class MatchedListPartTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_list_given_whole_in_a_language_without_a_variant_keeps_the_items_it_was_not_shown(bool inChangeset)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "German first write") : null;
+
+        var written = (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["title"] = "Formular",
+            ["inputs"] = new JsonArray(Input("b", "B de", "inv-b")),
+        }, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        Assert.Equal(["a", "b"], Keys(written["entry"]!));
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+        Assert.Equal("A en", (string?)ItemFields(await EntryAsync(host, id, "en", changeset), "a")["label"]);
+        Assert.Equal("A nb", (string?)ItemFields(await EntryAsync(host, id, "nb", changeset), "a")["label"]);
+        Assert.Null((string?)ItemFields(await EntryAsync(host, id, "de", changeset), "a")["label"]);
+        Assert.Equal("B de", (string?)ItemFields(await EntryAsync(host, id, "de", changeset), "b")["label"]);
+
+        // Now that German has seen a, a whole list without it removes it everywhere.
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs"] = new JsonArray(Input("b", "B de", "inv-b")) }, changeset)).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["b"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_list_operation_in_a_language_without_a_variant_removes_the_item_it_names(bool inChangeset)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "German removes a") : null;
+
+        var written = (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Formular" }, changeset, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK).Json;
+        Assert.Empty(Keys(written["entry"]!));
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Empty(Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
+    [Fact]
+    public async Task Adding_a_language_with_a_list_given_whole_keeps_the_items_it_was_not_shown()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a"));
+        (await AddLocaleAsync(host, id, "nb", FieldsJson("Skjema", Input("a", "A nb", "inv-a")), "en")).Expect(HttpStatusCode.Created);
+        await PublishAsync(host, id);
+
+        var added = (await AddLocaleAsync(host, id, "de", FieldsJson("Formular", Input("b", "B de", "inv-b")))).Expect(HttpStatusCode.Created).Json;
+        Assert.Equal(["a", "b"], Keys(added["entry"]!));
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, locale)));
+        }
+        Assert.Equal("A en", (string?)ItemFields(await EntryAsync(host, id, "en"), "a")["label"]);
+        Assert.Equal("A nb", (string?)ItemFields(await EntryAsync(host, id, "nb"), "a")["label"]);
+        Assert.Null((string?)ItemFields(await EntryAsync(host, id, "de"), "a")["label"]);
+        Assert.Equal("B de", (string?)ItemFields(await EntryAsync(host, id, "de"), "b")["label"]);
+    }
+
     [Fact]
     public async Task A_list_based_on_a_read_from_before_a_language_started_again_conflicts()
     {

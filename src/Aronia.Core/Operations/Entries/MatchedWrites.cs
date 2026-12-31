@@ -330,31 +330,45 @@ internal static class MatchedWrites
     /// </summary>
     public static UpdateEntry KeepUnseenItems(ContentTypeSchema type, UpdateEntry op, JsonObject start)
     {
-        FieldSchema? Matched(string path) => UpdateEntryHandler.FindField(type, path) is { } field && field.IsMatchedList(MatchedContext.Entry) ? field : null;
-
-        if (op.Set?.Any(p => Matched(p.Key) is not null) == true)
+        if (op.Set is not null)
         {
-            var set = (JsonObject)op.Set.DeepClone();
-            foreach (var path in op.Set.Select(p => p.Key))
-            {
-                if (Matched(path) is not { } field || (set[path] is not null && set[path] is not JsonArray))
-                {
-                    continue;
-                }
-                var given = set[path] as JsonArray ?? [];
-                var keys = given.OfType<JsonObject>().Select(i => i["key"]?.ToString()).OfType<string>().ToHashSet(StringComparer.Ordinal);
-                set[path] = new JsonArray([
-                    .. (start[field.Key] as JsonArray ?? []).Where(i => i?["key"]?.ToString() is not { } key || !keys.Contains(key)).Select(i => i?.DeepClone()),
-                    .. given.Select(i => i?.DeepClone())]);
-            }
-            op = op with { Set = set };
+            op = op with { Set = KeepUnseenItems(type, op.Set, start) };
         }
-        if (op.Unset?.Any(path => Matched(path) is not null) == true)
+        if (op.Unset?.Any(path => MatchedList(type, path) is not null) == true)
         {
-            op = op with { Unset = [.. op.Unset.Where(path => Matched(path) is null)] };
+            op = op with { Unset = [.. op.Unset.Where(path => MatchedList(type, path) is null)] };
         }
         return op;
     }
+
+    /// <summary>
+    /// The same for a set of fields, as <c>entries.addLocale</c> gives them: a matched list given whole keeps the
+    /// items of <paramref name="start"/> it doesn't name, before its own.
+    /// </summary>
+    public static JsonObject KeepUnseenItems(ContentTypeSchema type, JsonObject set, JsonObject start)
+    {
+        if (!set.Any(p => MatchedList(type, p.Key) is not null))
+        {
+            return set;
+        }
+        var kept = (JsonObject)set.DeepClone();
+        foreach (var path in set.Select(p => p.Key))
+        {
+            if (MatchedList(type, path) is not { } field || (kept[path] is not null && kept[path] is not JsonArray))
+            {
+                continue;
+            }
+            var given = kept[path] as JsonArray ?? [];
+            var keys = given.OfType<JsonObject>().Select(i => i["key"]?.ToString()).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            kept[path] = new JsonArray([
+                .. (start[field.Key] as JsonArray ?? []).Where(i => i?["key"]?.ToString() is not { } key || !keys.Contains(key)).Select(i => i?.DeepClone()),
+                .. given.Select(i => i?.DeepClone())]);
+        }
+        return kept;
+    }
+
+    private static FieldSchema? MatchedList(ContentTypeSchema type, string path) =>
+        UpdateEntryHandler.FindField(type, path) is { } field && field.IsMatchedList(MatchedContext.Entry) ? field : null;
 
     /// <summary>Whether the changeset takes the language down (unpublishes it, or deletes the entry).</summary>
     private static bool TakenDown(IReadOnlyList<ChangeRow> changes, Guid entryId, string locale) =>
