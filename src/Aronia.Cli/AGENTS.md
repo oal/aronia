@@ -10,6 +10,9 @@
   working directory or a parent; the sample's is `samples/aronia.json`.
 - Every command prints through `CliOutput` (the envelope and exit codes in
   [08 Agents](../../docs/spec/08-agents.md#output-contract)) and fails by throwing `CliProblemException`.
+- `ConsoleStreams` opens the standard streams: a redirected stdout, stderr or stdin is UTF-8 without a byte order
+  mark, and a terminal keeps the console's own. Don't use `Console.Out`, `Console.Error` or `Console.In` directly
+  outside it.
 - Commands live in `src/Aronia.Cli/Commands` (one file per area), each a thin layer over an operation run through
   `Exec.RunAsync` (sign-in, the catalog from `GET /operations`, confirmations, the envelope's meta). Never hand-write an
   operation's input shape: bind it from the catalog. `Host/` is the HTTP side (`Connection`, `OperationCaller`,

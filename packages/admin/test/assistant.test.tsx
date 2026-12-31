@@ -6,7 +6,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
-import { conversations, assistantChangeset, assistantConfig, assistantHost, deleteTurn, shortenTurn, type AssistantHostOptions } from "../testing/assistantFixtures.js";
+import { conversations, assistantChangeset, assistantChangesetView, assistantConfig, assistantHost, assistantTitle, deleteTurn, shortenTurn, type AssistantHostOptions } from "../testing/assistantFixtures.js";
 import { gate, scriptTurn, turnAnswer } from "../testing/assistantScript.js";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { forgetConversations, liveAfter, readConversation, startLive, storageKey, transcript, writeConversation } from "../src/assistant/conversation.js";
@@ -265,6 +265,134 @@ describe("a turn", () => {
     const kept = readConversation(USER);
     expect(kept.changeset?.id).toBe(assistantChangeset);
     expect(kept.model).toBe("default");
+  });
+
+  it("shows the written entry even when a changeset read begun before the write answers last", async () => {
+    const stale = gate();
+    const afterWrite = gate();
+    let reads = 0;
+    const script = scriptTurn([], {
+      person: "Translate this post to Norwegian.",
+      changeset: { id: assistantChangeset, title: assistantTitle, made: true },
+      parts: [
+        {
+          call: {
+            id: "t1",
+            tool: "add_locale",
+            input: { entry: ids.springHours, locale: "nb" },
+            result: { entry: { id: ids.springHours, locale: "nb", sys: { title: "Spring opening hours" } }, changes: [{ path: "heading" }] },
+            wrote: { entry: ids.springHours, locale: "nb" },
+          },
+        },
+        { say: "Translated it." },
+      ],
+    });
+    const wroteAt = script.events.findIndex((step) => "event" in step && step.event === "wrote");
+    const events = [...script.events.slice(0, wroteAt + 1), { wait: afterWrite.until }, ...script.events.slice(wroteAt + 1)];
+    const base = assistantHost({ turn: () => ({ status: 200, events }) });
+    const host = fakeHost(async (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (call.method === "GET" && path === `${BASE}/changesets/${assistantChangeset}`) {
+        reads++;
+        if (reads === 1) {
+          await stale.until;
+          return { status: 200, body: assistantChangesetView(0) };
+        }
+        return { status: 200, body: assistantChangesetView(1) };
+      }
+      const answer = await base(call);
+      if (path !== `${BASE}/access` || !answer || !("body" in answer) || typeof answer.body !== "object" || answer.body === null || Array.isArray(answer.body)) return answer;
+      const body = answer.body;
+      const operations = Array.isArray(body["operations"]) ? body["operations"] : [];
+      return { ...answer, body: { ...body, operations: [...operations, "preview.createToken"] } };
+    });
+    renderAt("/settings", host, { assistant: assistantConfig, previewUrl: "https://preview.example.com/__aronia/preview?path=/#token={token}" });
+    await openPanel();
+    fireEvent.keyDown(await type("Translate this post to Norwegian."), { key: "Enter" });
+    // The card reads the changeset while the turn is still writing: this read sees no entries and answers after the write.
+    await waitFor(() => expect(reads).toBe(1));
+    const card = await screen.findByTestId("assistant-changeset");
+    // The `wrote` event alone refreshes the card, while the stream is held before the turn settles and the old read is held.
+    await waitFor(() => expect(card.textContent).toContain("Changes 1 entry"));
+    expect(within(card).getByTestId("assistant-changeset-preview")).toBeTruthy();
+    // The old read now answers with no entries: it must not overwrite the fresh one.
+    stale.release();
+    afterWrite.release();
+    await waitFor(() => expect(screen.getByRole("log").getAttribute("aria-busy")).toBe("false"));
+    await waitFor(() => expect(screen.getByTestId("assistant-changeset").textContent).toContain("Changes 1 entry"));
+    expect(within(screen.getByTestId("assistant-changeset")).getByTestId("assistant-changeset-preview")).toBeTruthy();
+  });
+
+  it("reads the changeset again when a turn settles, with no write event", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    let reviewed = false;
+    const base = assistantHost({
+      turn: () => {
+        reviewed = true;
+        return turnAnswer(
+          scriptTurn(conversations["edited"]!.messages, {
+            person: "Thanks",
+            changeset: { id: assistantChangeset, title: assistantTitle },
+            parts: [{ say: "You're welcome." }],
+          }),
+        );
+      },
+    });
+    const host = fakeHost(async (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (call.method === "GET" && path === `${BASE}/changesets/${assistantChangeset}`) return { status: 200, body: assistantChangesetView(1, reviewed ? "in_review" : "open") };
+      return base(call);
+    });
+    renderAt("/settings", host, { assistant: assistantConfig });
+    await openPanel();
+    const card = await screen.findByTestId("assistant-changeset");
+    await waitFor(() => expect(card.textContent).toContain("Changes 1 entry"));
+    expect(card.textContent).not.toContain("In review");
+    fireEvent.keyDown(await type("Thanks"), { key: "Enter" });
+    await screen.findByText("You're welcome.");
+    await waitFor(() => expect(screen.getByRole("log").getAttribute("aria-busy")).toBe("false"));
+    await waitFor(() => expect(screen.getByTestId("assistant-changeset").textContent).toContain("In review"));
+  });
+
+  it("reads the changeset again when request_review succeeds, before the turn ends", async () => {
+    sessionStorage.setItem(storageKey(USER), JSON.stringify(conversations["edited"]));
+    let reviewed = false;
+    const afterReview = gate();
+    const script = scriptTurn(conversations["edited"]!.messages, {
+      person: "Ask for review.",
+      changeset: { id: assistantChangeset, title: assistantTitle },
+      parts: [
+        {
+          call: {
+            id: "r1",
+            tool: "request_review",
+            input: { changeset: assistantChangeset, comment: "Ready" },
+            result: { id: assistantChangeset, state: "in_review" },
+          },
+        },
+        { say: "Asked for review." },
+      ],
+    });
+    const callAt = script.events.findIndex(
+      (step) => "event" in step && step.event === "tool" && typeof step.data === "object" && step.data !== null && !Array.isArray(step.data) && step.data["outcome"] === "ok",
+    );
+    const events = [...script.events.slice(0, callAt + 1), { wait: afterReview.until }, ...script.events.slice(callAt + 1)];
+    const base = assistantHost({ turn: () => ({ status: 200, events }) });
+    const host = fakeHost(async (call) => {
+      const path = new URL(call.path, "https://cms.example.com").pathname;
+      if (path === `${BASE}/assistant/turns`) reviewed = true;
+      if (call.method === "GET" && path === `${BASE}/changesets/${assistantChangeset}`) return { status: 200, body: assistantChangesetView(1, reviewed ? "in_review" : "open") };
+      return base(call);
+    });
+    renderAt("/settings", host, { assistant: assistantConfig });
+    await openPanel();
+    const card = await screen.findByTestId("assistant-changeset");
+    await waitFor(() => expect(card.textContent).toContain("Changes 1 entry"));
+    fireEvent.keyDown(await type("Ask for review."), { key: "Enter" });
+    // The stream is held right after request_review's success, before the turn's `messages` and `done`.
+    await waitFor(() => expect(screen.getByTestId("assistant-changeset").textContent).toContain("In review"));
+    afterReview.release();
+    await screen.findByText("Asked for review.");
   });
 
   it("sends the conversation back as it was kept, with its changeset", async () => {

@@ -122,6 +122,9 @@ internal sealed class MatchedListPublishingModel
     private readonly List<PubItem>?[] _published = [[new("a", "A en", "inv-a")], [new("a", "A nb", "inv-a")], null];
     private readonly bool[] _live = [true, true, false];
     private readonly bool[] _everPublished = [true, true, false];
+    // When each language last published: a later publish carried its difference to the shared drafts of the others.
+    private readonly int[] _publishedAt = [0, 0, -1];
+    private int _publishes;
     private readonly List<PubItem>[] _shared =
     [
         [new("a", "A en", "inv-a")],
@@ -698,6 +701,7 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         _published[locale] = Copy(after);
+        _publishedAt[locale] = ++_publishes;
         _live[locale] = true;
         _everPublished[locale] = true;
         _sharedDraft[locale] = false;
@@ -947,8 +951,10 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         var oldPublished = new Dictionary<int, List<PubItem>?>();
+        _publishes++;
         foreach (var l in toPublish)
         {
+            _publishedAt[l] = _publishes;
             oldPublished[l] = _published[l] is { } old ? Copy(old) : _lastPublished[l] is { } last ? Copy(last) : null;
             _published[l] = Copy(_shared[l]);
             _live[l] = true;
@@ -1014,8 +1020,10 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         var oldPublished = new Dictionary<int, List<PubItem>?>();
+        _publishes++;
         foreach (var l in toPublish)
         {
+            _publishedAt[l] = _publishes;
             var old = _published[l] is { } previous ? Copy(previous) : _lastPublished[l] is { } last ? Copy(last) : null;
             oldPublished[l] = old;
             var next = Copy(_changeset[l]!);
@@ -1105,6 +1113,18 @@ internal sealed class MatchedListPublishingModel
 
     private List<PubItem> MergeBase(int locale) =>
         _published[locale] ?? _lastPublished[locale] ?? _published.FirstOrDefault(p => p is not null) ?? [];
+
+    /// <summary>A shared draft nobody edited: the language's base with what each later publish carried to it.</summary>
+    private List<PubItem> UneditedShared(int locale)
+    {
+        var own = _publishedAt[locale] >= 0 ? locale : Array.FindIndex(_published, p => p is not null);
+        var list = Copy(MergeBase(locale));
+        foreach (var l in Enumerable.Range(0, 3).Where(l => own >= 0 && l != locale && _publishedAt[l] > _publishedAt[own]).OrderBy(l => _publishedAt[l]))
+        {
+            list = Carry(MergeBase(locale), (_published[l] ?? _lastPublished[l])!, list, out _);
+        }
+        return list;
+    }
 
     /// <summary>
     /// Takes each shared item the changeset removed back into <paramref name="list"/>, at its place, from this
@@ -1356,6 +1376,7 @@ internal sealed class MatchedListPublishingModel
         foreach (var l in InSiteOrder(taken))
         {
             var baseList = MergeBase(l);
+            var unedited = UneditedShared(l);
             var neverPublished = _published[l] is null && _lastPublished[l] is null;
             foreach (var sharedItem in _shared[l])
             {
@@ -1363,11 +1384,9 @@ internal sealed class MatchedListPublishingModel
                 {
                     continue;
                 }
-                var baseItem = baseList.FirstOrDefault(i => i.Key == sharedItem.Key);
-                var changed = neverPublished
-                    ? baseItem is null || sharedItem.Name != baseItem.Name
-                    : baseItem is null || !SameItems([sharedItem], [baseItem]);
-                if (changed)
+                bool Differs(List<PubItem> from) => from.FirstOrDefault(i => i.Key == sharedItem.Key) is not { } item ||
+                    item.Name != sharedItem.Name || (!neverPublished && (item.Label ?? "") != (sharedItem.Label ?? ""));
+                if (Differs(baseList) && Differs(unedited))
                 {
                     brought.TryAdd(sharedItem.Key, (sharedItem.Copy(), Copy(_shared[l])));
                 }
@@ -1622,6 +1641,19 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Move, "b", null),
             new PubUpdateScheduled(),
         ],
+        // en's shared text brings the item back in every language: nb gets its own live text, not an empty one.
+        [
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "a", null),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "A en edited"),
+            new PubUpdateScheduled(),
+        ],
+        // Publishing en only carried its invariant value to nb's shared draft: the item the changeset removes stays away.
+        [
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Name, "a", "inv-new"),
+            new PubPublish(MatchedListPublishingModel.En),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "a", null),
+            new PubUpdateScheduled(),
+        ],
         // A never-published language: the shared item text wins, is reported replaced and gets a checkpoint.
         [
             new PubUnpublishInChangeset(MatchedListPublishingModel.De),
@@ -1663,6 +1695,8 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
     private string _changeset = "";
     private readonly Dictionary<int, JsonObject?> _publishedViews = [];
     private readonly HashSet<string> _removedKeys = new(StringComparer.Ordinal);
+    // The items a command wrote in a language's shared draft since that language last published.
+    private readonly HashSet<(int Locale, string Key)> _sharedEdits = [];
 
     public IReadOnlyDictionary<string, int> Reasons => _reasons;
 
@@ -1688,6 +1722,7 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         var model = new MatchedListPublishingModel();
         _publishedViews.Clear();
         _removedKeys.Clear();
+        _sharedEdits.Clear();
         await SetupAsync();
         await RefreshPublishedAsync();
         await CheckViewsAsync(model, "setup");
@@ -1716,6 +1751,16 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                 {
                     _removedKeys.Add(remove.Key);
                 }
+                if (command is PubWrite { Changeset: false } edit && outcome.Reason is null)
+                {
+                    _sharedEdits.Add((edit.Locale, edit.Key));
+                }
+                if (command is PubPublish publish && outcome is { Reason: null, SkipCall: false })
+                {
+                    _sharedEdits.RemoveWhere(e => e.Locale == publish.Locale);
+                }
+                // Each publish gets a time of its own.
+                host.Clock.Advance(TimeSpan.FromSeconds(1));
                 if (mayPublish)
                 {
                     await RefreshPublishedAsync();
@@ -1954,6 +1999,10 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             {
                 throw new PropertyFailure($"updateScheduled answered {(int)updated.Status} {(string?)updated.Json?["reason"]}; the model says {outcome.UpdateReason}: {updated.Text}");
             }
+            if (outcome.UpdateReason == "requiredMissing" && HasEveryText(beforeShared, beforeChangeset.Where(v => draftedBefore.Contains(Locale(v.Key)))))
+            {
+                throw new PropertyFailure($"updateScheduled says a required text is missing, though every language has a text for every item: {updated.Text}");
+            }
             var unscheduled = await SendAsync(host.Authoring, HttpMethod.Post, $"changesets/{_changeset}/unschedule", new JsonObject());
             if (unscheduled.Status != HttpStatusCode.OK)
             {
@@ -1991,6 +2040,15 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             list.Add(new PubItem((string?)item["key"] ?? "", (string?)fields?["label"], (string?)fields?["name"]));
         }
         return list;
+    }
+
+    /// <summary>Whether no draft has an empty text, and each language has a title and a text for every item any of them has.</summary>
+    private static bool HasEveryText(Dictionary<int, JsonObject> shared, IEnumerable<KeyValuePair<int, JsonObject>> changeset)
+    {
+        var views = shared.Concat(changeset).Select(v => (Locale: v.Key, View: v.Value, Items: ReadItems(v.Value))).ToList();
+        var keys = views.SelectMany(v => v.Items).Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
+        return views.All(v => !string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label))) &&
+            Enumerable.Range(0, 3).All(l => keys.IsSubsetOf(views.Where(v => v.Locale == l).SelectMany(v => v.Items).Select(i => i.Key)));
     }
 
     private static Dictionary<string, PubItem> Index(List<PubItem> items)
@@ -2099,17 +2157,9 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             }
             foreach (var key in baseIndex.Keys.Where(k => !beforeIndex.ContainsKey(k)))
             {
-                var sharedTouched = Enumerable.Range(0, 3).Any(l =>
-                {
-                    var sharedIndex = Index(sharedItems[l]);
-                    var baseL = Index(baseItems[l]);
-                    if (baseL.TryGetValue(key, out var b))
-                    {
-                        return !sharedIndex.TryGetValue(key, out var s) || s.Name != b.Name;
-                    }
-                    return sharedIndex.ContainsKey(key);
-                });
-                if (!sharedTouched && !_removedKeys.Contains(key) && afterIndex.ContainsKey(key))
+                // Read from the commands: what a publish only carried into a shared draft is nobody's edit.
+                var sharedTouched = _sharedEdits.Any(e => e.Key == key);
+                if (!sharedTouched && afterIndex.ContainsKey(key))
                 {
                     throw new PropertyFailure($"Step (updateScheduled): the item '{key}' the changeset removed in '{Locale(locale)}' came back, though no shared draft changed it: {updateJson?.ToJsonString()}");
                 }

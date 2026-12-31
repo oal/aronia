@@ -1884,6 +1884,20 @@ describe("saving under concurrent edits (property)", () => {
     ]);
   });
 
+  it("takes back a write on its way when the person typed the colleague's value (#1120)", async () => {
+    await run([
+      { c: "fieldClose" },
+      { c: "fieldOpen", pick: 0, widen: false },
+      { c: "kari", what: 0, pick: 0, value: "A", here: true },
+      { c: "saved" },
+      { c: "type", pick: 0, value: "A" },
+      { c: "send" },
+      { c: "fieldUndo" },
+      { c: "kari", what: 0, pick: 0, value: "K1", here: true },
+      { c: "saved" },
+    ]);
+  });
+
   it("keeps a text typed after Undo when Undo is pressed again in a field with nothing of the person's to take back (#1089)", async () => {
     await run([
       { c: "fieldClose" },

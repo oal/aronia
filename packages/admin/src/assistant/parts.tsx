@@ -385,7 +385,7 @@ export function ChangesetCard({ id, title }: { id: string; title: string }) {
   const { sites } = useSite();
   const access = useAccess();
   const navigate = useNavigate();
-  const read = useQuery({ queryKey: ["changeset", id, "get"], queryFn: () => api.call("changesets.get", { changeset: id }), staleTime: 10_000 });
+  const read = useQuery({ queryKey: ["changeset", id, "get"], queryFn: ({ signal }) => api.call("changesets.get", { changeset: id }, { signal }), staleTime: 10_000 });
   const count = read.data?.entries.length ?? 0;
   const preview = useMutation({
     mutationFn: async () => {

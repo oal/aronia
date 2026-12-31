@@ -541,7 +541,9 @@ changeset.
 - **Later publishes.** A publish is refused (`publishUntilConflict`) if it would make an end time impossible: a new
   required reference to an entry that ends sooner, a required reference, parent, child or mount relation whose times
   leave something needing an entry after it ends (a mounted page can't outlive its mount page or the settings singleton
-  that makes its mount).
+  that makes its mount). An unpublish of one language, direct or recorded in a changeset, that leaves the entry live in
+  another language is refused too when something that requires the entry would then outlive the language that stays
+  live, through its fallback chain.
 - **At its time.** One due-work loop processes scheduled changesets and end times together, in time order. After
   downtime it goes through the moments one by one, each as it would have been then. At a moment T everything whose end
   time is at or before T comes down together, judged on the state after all of it is down. Each changeset due at T
@@ -720,19 +722,17 @@ relations.
   (`changesets.publish`); `open` or `failed` → `abandoned` (drafts discarded, created entries removed; nothing is kept to restore, so it is
   confirmed with a dry run's token, [06](06-api.md)). Unscheduling a
   `scheduled` or `failed` changeset reopens it. A scheduled changeset takes no writes and can't be published directly.
-  Its title and description are held to the same (`changesets.update`): they say what was scheduled, published or
-  abandoned.
+  Nor do its title and description change (`changesets.update`).
   Scheduling or publishing a changeset with no changes is allowed, with a `nothingToPublish` warning in the result
   (`{ changeset, warnings }` for a schedule; the publish result's `warnings`).
 - **Updating what is scheduled.** `changesets.updateScheduled` takes shared drafts' changes into a scheduled
-  changeset, keeping its time, in one transaction. Where both changed a field, the shared draft's value wins, and the
-  changeset's old draft is checkpointed. A matched list merges by item key: shared changes apply and win a
+  changeset, keeping its time, in one transaction. Where both changed a field, the shared value wins, with the
+  changeset's old draft checkpointed. A matched list merges by item key: shared changes apply and win a
   conflict, and changeset-only items keep their texts. When a taken shared draft changed an item the changeset
-  removed, the item comes back in every language at its place, each from its own shared draft if that has it, else
-  its published version, else empty; nested matched lists and single components follow the same rule. A field put
-  back to its published value stays changed in the changeset. An unresolved conflict in either draft refuses. It takes
-  the parts the changeset drafts, or `locales` names. A differing part left out warns, since the changeset publishes without
-  it; an unpublished part is skipped with a warning, refused when asked for. The actor becomes the scheduler, needing
+  removed, the item comes back in every language at its place, from the language's shared draft, else its
+  published version, else empty. Carried changes and a never-published language's texts don't count, and an
+  item the changeset replaced stays replaced (`textsLost`). A field put back to its published value stays changed. An unresolved conflict in either draft refuses. It takes
+  the parts the changeset drafts, or `locales` names. A differing part left out warns; an unpublished part is skipped with a warning, refused when asked for. The actor becomes the scheduler, needing
   scheduling's rights and confirmation for all of it. A later scheduled changeset blocks it only if the new content
   breaks it. With approval required, it validates at its time, leaves the schedule (refused if a later one breaks)
   and goes to `in_review` with `wantedPublishAt`. The worker never publishes at a wanted time; edits and approvals

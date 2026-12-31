@@ -128,7 +128,19 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             await ChangesetReviews.FlushWritesAsync(ctx, ct).ConfigureAwait(false);
             changeset = await ctx.Content.GetChangesetAsync(changeset.Id, ct).ConfigureAwait(false) ?? throw ChangesetAccess.Unknown(changeset.Id);
             // Validate the new content at the time it was scheduled for (even though it leaves the schedule now).
-            await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardLater: false).ConfigureAwait(false);
+            try
+            {
+                await ChangesetScheduling.ValidateScheduleAsync(ctx, changeset, publishAt, null, ct, checkApproval: false, guardLater: false).ConfigureAwait(false);
+            }
+            catch (ProblemException ex) when (ex.Problem.Fix?.Operation == "changesets.removeEntry")
+            {
+                // The refusal rolls the update back, so the changeset is still scheduled and takes no writes.
+                throw new ProblemException(ex.Problem with
+                {
+                    Hint = ex.Problem.Hint?.Replace(Publisher.TakeOut, Publisher.TakeOutScheduled, StringComparison.Ordinal),
+                    Fix = new ProblemFix("changesets.unschedule", new JsonObject { ["changeset"] = changeset.Id.ToString() }),
+                }) { Entry = ex.Entry };
+            }
             ctx.ChangedPublishedState = true;
             var reviewing = await ChangesetScheduling.RequestReviewAsync(ctx, changeset, null, ct, validate: false).ConfigureAwait(false);
             var wanted = publishAt.UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
@@ -320,8 +332,23 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                             {
                                 bringBack[field.Key] = items = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
                             }
+                            var ownBase = baseFields[field.Key] as JsonArray;
+                            var changed = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
                             MatchedLists.CollectBringBack(ctx.Schema, field, MatchedContext.Entry,
-                                baseFields[field.Key] as JsonArray, sharedList, removed[field.Key], items, ignoreTexts: neverPublished);
+                                ownBase, sharedList, removed[field.Key], changed, ignoreTexts: neverPublished);
+                            if (changed.Count == 0)
+                            {
+                                continue;
+                            }
+                            // What a publish of another language carried into this draft is nobody's edit here.
+                            var edited = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+                            MatchedLists.CollectBringBack(ctx.Schema, field, MatchedContext.Entry,
+                                MatchedWrites.WithPublishedCarries(ctx, entry, part, field, ownBase), sharedList, removed[field.Key], edited,
+                                ignoreTexts: neverPublished);
+                            foreach (var (key, item) in changed.Where(c => edited.ContainsKey(c.Key)))
+                            {
+                                items.TryAdd(key, item);
+                            }
                         }
                     }
                     foreach (var empty in bringBack.Where(p => p.Value.Count == 0).Select(p => p.Key).ToList())

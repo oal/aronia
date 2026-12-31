@@ -92,15 +92,16 @@ public sealed class Invariants(string connectionString, IReadOnlyList<Guid> entr
         await CheckSortKeysAsync(connection);
         // The tree index: a published document's parent and sort key are its placement's (none without one).
         await ZeroAsync(connection, ids, "a published document's parent or sort key isn't its placement's", TreeColumnsSql + " AND pd.entry_id = ANY($1)");
-        // Preview: only a layer with a draft of an entry has its draft documents (or, for a changeset that takes the entry
-        // down, its tombstones); and every such layer has them while the entry is active and its invariant part is
-        // published (deleted entries have none; a layer can't show a variant without the invariant part).
+        // Preview: only a layer with a draft of an entry, or a changeset with a structural change of it (a whole or
+        // partial unpublish, or a delete), has its draft documents; and every such layer has them while the entry is
+        // active and its invariant part is published (deleted entries have none; a layer can't show a variant without
+        // the invariant part).
         await ZeroAsync(connection, ids, "a layer has draft documents of an entry it has no draft of", """
             SELECT count(*) FROM (SELECT DISTINCT entry_id, layer_id, tombstone FROM aronia.draft_documents WHERE entry_id = ANY($1)) dd
             WHERE NOT EXISTS (SELECT 1 FROM aronia.drafts d WHERE d.entry_id = dd.entry_id
               AND coalesce(d.changeset_id, '00000000-0000-0000-0000-000000000000'::uuid) = dd.layer_id)
-              AND NOT (dd.tombstone AND EXISTS (SELECT 1 FROM aronia.changes c WHERE c.entry_id = dd.entry_id AND c.changeset_id = dd.layer_id
-                AND c.kind IN ('delete', 'unpublish')))
+              AND NOT EXISTS (SELECT 1 FROM aronia.changes c WHERE c.entry_id = dd.entry_id AND c.changeset_id = dd.layer_id
+                AND c.kind IN ('delete', 'unpublish'))
             """);
         await ZeroAsync(connection, ids, "a layer with a draft of a live entry has no draft documents", """
             SELECT count(*) FROM (
