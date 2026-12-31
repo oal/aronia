@@ -107,7 +107,8 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     /// <summary>What of <see cref="RawCurrent"/> a write carries beside the part's fields (<see cref="PartSchema.Carries"/>): nearly always nothing.</summary>
     public JsonObject RawCarried => Raw(Schema.Carries);
 
-    private JsonObject Raw(Func<string, bool>? only)
+    /// <summary><see cref="RawCurrent"/>, or what of it is stored under the keys <paramref name="only"/> takes.</summary>
+    internal JsonObject Raw(Func<string, bool>? only)
     {
         var published = BaseData(only);
         if (Draft is not null)
@@ -122,6 +123,20 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
             }
         }
         return published;
+    }
+
+    /// <summary>
+    /// The fields whose value in the authoring view differs from what the drafts are based on, in schema order, with both values of each. The
+    /// view is the base with some fields laid over it, so only those are read and copied.
+    /// </summary>
+    public (List<string> Fields, JsonObject Before, JsonObject After) DraftedChanges()
+    {
+        var laid = (Draft?.ChangedFields ?? []).Concat((DraftFallback ?? []).Select(p => p.Key)).ToHashSet(StringComparer.Ordinal);
+        var fields = Schema.Fields.Where(f => f.ReadKeys.Any(laid.Contains)).ToList();
+        var keys = fields.Select(f => f.Key).ToList();
+        var before = Schema.UpgradeOnly(BaseStored, keys);
+        var after = Schema.UpgradeOnly(Raw(fields.SelectMany(f => f.ReadKeys).ToHashSet(StringComparer.Ordinal).Contains), keys);
+        return ([.. keys.Where(k => !Drafts.SameValue(after[k], before[k]))], before, after);
     }
 
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
@@ -234,14 +249,16 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
     }
 
     /// <summary>The authoring view of the entry in a locale, from stored values (unknown keys included).</summary>
-    public JsonObject RawCurrent(string? locale)
+    public JsonObject RawCurrent(string? locale) => Raw(locale, null);
+
+    private JsonObject Raw(string? locale, Func<string, bool>? only)
     {
-        var combined = Invariant.RawCurrent;
+        var combined = Invariant.Raw(only);
         if (Type.HasVariants)
         {
             // The variant's values are freshly built by RawCurrent (or CreateDefaults): removing each from it detaches
             // the node, so the values move over without being copied.
-            var variant = Variant(locale)?.RawCurrent ?? Type.Variant.CreateDefaults();
+            var variant = Variant(locale)?.Raw(only) ?? Type.Variant.CreateDefaults();
             if (variant.Count > 0)
             {
                 var keys = new string[variant.Count];
@@ -259,6 +276,14 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
             }
         }
         return combined;
+    }
+
+    /// <summary>The entry's title in the authoring view of a locale (<see cref="EntryLoader.Title"/>), of which only the fields it is read from are copied.</summary>
+    public string? TitleIn(string? locale)
+    {
+        var fields = Type.Fields.Where(f => f.Kind == FieldKind.Blob || f.Key == Type.TitleField || Type.TitleFields.Contains(f.Key)).ToList();
+        var stored = Raw(locale, fields.SelectMany(f => f.ReadKeys).ToHashSet(StringComparer.Ordinal).Contains);
+        return EntryLoader.Title(Type, Type.UpgradeOnly(stored, [.. fields.Select(f => f.Key)]));
     }
 
     /// <summary>The authoring view in a locale, in the type's shape.</summary>

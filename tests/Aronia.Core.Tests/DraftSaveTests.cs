@@ -160,4 +160,39 @@ public sealed class DraftSaveTests
             Assert.Equal(expected, EntryWrites.DraftReferences(Schema, part.Schema, Guid.Empty, "en", null, part.Schema.Upgrade(data), changed, upgraded: true).Select(r => (r.FieldPath, r.ToEntryId)));
         }
     }
+
+    [Fact]
+    public void A_parts_drafted_changes_are_those_between_its_whole_views()
+    {
+        var changed = 0;
+        foreach (var part in Parts())
+        {
+            var (fields, before, after) = part.DraftedChanges();
+            Assert.Equal(part.Schema.ChangedFields(part.CurrentFields, part.BaseFields), fields);
+            Assert.Equal(System.Text.Json.JsonSerializer.Serialize(FieldChanges.Between(part.Schema, part.BaseFields, part.CurrentFields, fields)),
+                System.Text.Json.JsonSerializer.Serialize(FieldChanges.Between(part.Schema, before, after, fields)));
+            changed += fields.Count;
+        }
+        Assert.InRange(changed, 100, 2000);
+    }
+
+    [Fact]
+    public void A_title_read_alone_is_the_whole_views()
+    {
+        var parts = Parts().ToList();
+        var titles = new HashSet<string?>();
+        foreach (var (invariant, variant) in parts.Where(p => p.IsInvariant).Zip(parts.Where(p => !p.IsInvariant)))
+        {
+            var entry = new LoadedEntry(new EntryRow(Guid.Empty, "page", null, "active", Now, Actor.System.ToRef()), Page, invariant,
+                new Dictionary<string, PartState> { ["en"] = variant }, null);
+            foreach (var locale in new[] { "en", "nb" })
+            {
+                Assert.Equal(EntryLoader.Title(Page, entry.CurrentFields(locale)), entry.TitleIn(locale));
+            }
+            titles.Add(entry.TitleIn("en"));
+        }
+        Assert.Contains("H1", titles);
+        Assert.Contains("T1", titles);
+        Assert.Contains(null, titles);
+    }
 }

@@ -685,6 +685,17 @@ internal static class FieldSets
     public static FieldSchema? EarlierField(this IFieldSet set, FieldSchema field, IFieldSet previous) =>
         previous.FindField(field.Key) ?? field.RenamedFrom.Where(k => set.FindField(k) is null).Select(previous.FindField).FirstOrDefault(f => f is not null);
 
+    /// <summary>Stored values in the set's shape, in schema order, of the fields <paramref name="keys"/> names alone: the others aren't copied.</summary>
+    internal static JsonObject UpgradeOnly(this IFieldSet set, JsonObject? stored, IReadOnlyCollection<string> keys)
+    {
+        var result = new JsonObject();
+        foreach (var field in set.Fields.Where(f => keys.Contains(f.Key)))
+        {
+            result[field.Key] = field.TryRead(stored, out var value) ? field.UpgradeValue(value?.DeepClone()) : field.CreateDefault();
+        }
+        return result;
+    }
+
     /// <summary>The keys of the fields of another set that this one has no field for, nor one renamed from it.</summary>
     public static IEnumerable<string> Lacks(this IFieldSet set, IFieldSet other) =>
         other.Fields.Select(f => f.Key).Where(k => set.FindField(k) is null && !set.Fields.Any(f => f.RenamedFrom.Contains(k)));
@@ -839,17 +850,6 @@ public sealed class PartSchema : IFieldSet
     /// </summary>
     internal bool Carries(string key) =>
         !Type.IsEarlierKey(key) && !Type.IsPrunedKey(key) && (Type.FindField(key) is not { } field || (IsInvariant && field.Localized));
-
-    /// <summary><see cref="Upgrade"/> of the fields <paramref name="keys"/> names alone, in schema order.</summary>
-    internal JsonObject UpgradeOnly(JsonObject? stored, IReadOnlyCollection<string> keys)
-    {
-        var result = new JsonObject();
-        foreach (var field in Fields.Where(f => keys.Contains(f.Key)))
-        {
-            result[field.Key] = field.TryRead(stored, out var value) ? field.UpgradeValue(value?.DeepClone()) : field.CreateDefault();
-        }
-        return result;
-    }
 
     /// <summary>Whether stored values hold keys the type doesn't know.</summary>
     public bool HasUnknown(JsonObject stored) => stored.Any(p => Type.IsUnknownKey(p.Key));
