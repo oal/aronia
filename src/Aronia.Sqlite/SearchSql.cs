@@ -190,22 +190,47 @@ internal static class SearchSql
     {
         var p = new Parameters();
         var where = query.Where is null ? "" : " AND " + QuerySql.CompileWhere(db, query.Where, query.Source, query.SiteId, p.All);
-        return [.. db.List(
+        var read = db.List(
             $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.doc FROM stack_own_documents d
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.head -> 'sys' ->> 'title', d.doc FROM stack_own_documents d
             WHERE d.locale = {p.Add(Sql.Text(query.Locale))} AND (d.site_id = {p.Add(Sql.Text(query.SiteId))} OR d.site_id IS NULL) AND {Readable(query, p)}{where}
-            """,
-            r =>
+            """, r => (Entry: r.GetGuid(0), Site: r.GetText(1), Locale: r.GetString(2), Type: r.GetString(3), Visibility: r.GetString(4), Title: r.GetText(5), Document: r.GetBytes(6)), p.ToArray());
+        var parsed = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, SearchWeightedText Weighted, IReadOnlyList<SearchReference> References)>();
+        var targets = new HashSet<Guid>();
+        foreach (var row in read)
+        {
+            var weighted = SearchTexts.Title(row.Title);
+            IReadOnlyList<SearchReference> references = [];
+            try
             {
-                var type = r.GetString(3);
-                using var parsed = JsonDocument.Parse(r.GetBytes(4), SearchSections.Stored);
-                if (parsed.RootElement.ValueKind != JsonValueKind.Object)
+                using var document = JsonDocument.Parse(row.Document, SearchSections.Stored);
+                if (document.RootElement.ValueKind == JsonValueKind.Object)
                 {
-                    return null;
+                    (weighted, references) = SearchTexts.CollectWeightedWithReferences(document.RootElement, query.Fields, row.Type);
                 }
-                var (vector, words) = Vectors(SearchTexts.CollectWeighted(parsed.RootElement, query.Fields, type), config);
-                return terms.Rank(vector, words) is { } rank ? new Hit(r.GetGuid(0), r.GetText(1), r.GetString(2), true, rank) : null;
-            }, p.ToArray()).OfType<Hit>()];
+            }
+            catch (JsonException)
+            {
+                // Too deep for the reader: still found by its title (from the head), as the indexer does.
+            }
+            foreach (var reference in references)
+            {
+                targets.Add(reference.Target);
+            }
+            parsed.Add((row.Entry, row.Site, row.Locale, row.Type, row.Visibility, weighted, references));
+        }
+        var titles = PublishedTitles(db, targets);
+        var hits = new List<Hit>();
+        foreach (var row in parsed)
+        {
+            var resolved = ReferencedTitles.Resolve(row.Entry, row.References, row.Site, row.Locale, row.Visibility, query.Fields, titles);
+            var (vector, words) = Vectors(SearchTexts.WithReferencedTitles(row.Weighted, resolved), config);
+            if (terms.Rank(vector, words) is { } rank)
+            {
+                hits.Add(new Hit(row.Entry, row.Site, row.Locale, true, rank));
+            }
+        }
+        return hits;
     }
 
     /// <summary>That a document (<c>d</c>) is of a type asked for, and one the reader is admitted to.</summary>
@@ -369,6 +394,22 @@ internal static class SearchSql
     /// <summary>The words of a document's title alone (<c>search_documents.title</c>).</summary>
     private static string TitleVector(string? title, string config) => SearchText.Vector(SearchTexts.Title(title), config);
 
+    /// <summary>The published side, titles and visibility of a set of entries, as referenced titles read them (one statement).</summary>
+    public static Dictionary<Guid, IReadOnlyList<PublishedTitleRow>> PublishedTitles(SqliteDb db, IReadOnlyCollection<Guid> ids)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<Guid, IReadOnlyList<PublishedTitleRow>>();
+        }
+        var rows = db.List(
+            """
+            SELECT entry_id, site_id, locale, type, visibility, head -> 'sys' ->> 'title'
+            FROM published_documents WHERE entry_id IN (SELECT value FROM json_each($1))
+            """,
+            r => new PublishedTitleRow(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetText(5)), Sql.UuidArray(ids));
+        return ReferencedTitles.ByEntry(rows);
+    }
+
     /// <summary>
     /// Brings the search documents of entries, published and drafted in every layer, in line with their documents. This
     /// runs inside the caller's single-writer transaction, so no other writer can change a document between its read and
@@ -377,51 +418,89 @@ internal static class SearchSql
     public static void Index(SqliteDb db, IReadOnlyCollection<Guid> ids, SearchRules fields, DateTimeOffset now)
     {
         var configs = new Dictionary<string, string>(StringComparer.Ordinal);
+        string ConfigFor(string locale) => configs.TryGetValue(locale, out var config) ? config : configs[locale] = Config(db, locale);
         var stamp = SearchSections.Stamp(fields);
-        (string Vector, string? Words, string Title, SnippetSource Source) Read(string locale, string type, byte[] document, string? title)
-        {
-            if (!configs.TryGetValue(locale, out var config))
-            {
-                configs[locale] = config = Config(db, locale);
-            }
-            using var parsed = JsonDocument.Parse(document, SearchSections.Stored);
-            var text = SearchTexts.Collect(parsed.RootElement, fields, type);
-            var (vector, words) = Vectors(text, config);
-            return (vector, words, TitleVector(title, config), text.Source);
-        }
+        var published = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, string Etag, SearchDocumentText? Text, string? Title)>();
+        var drafts = new List<(string Layer, string? Site, Guid Entry, string Locale, string Type, string Visibility, SearchWeightedText? Text, IReadOnlyList<SearchReference> References, string? Title)>();
+        var targets = new HashSet<Guid>();
         foreach (var id in ids)
         {
-            foreach (var (site, locale, type, visibility, document, etag, title) in db.List("SELECT site_id, locale, type, visibility, doc, etag, head -> 'sys' ->> 'title' FROM published_documents WHERE entry_id = $1",
-                r => (r.GetText(0), r.GetString(1), r.GetString(2), r.GetString(3), r.GetBytes(4), r.GetString(5), r.GetText(6)), Sql.Uuid(id)))
+            foreach (var row in db.List("SELECT site_id, locale, type, visibility, doc, etag, head -> 'sys' ->> 'title' FROM published_documents WHERE entry_id = $1",
+                r => (Site: r.GetText(0), Locale: r.GetString(1), Type: r.GetString(2), Visibility: r.GetString(3), Document: r.GetBytes(4), Etag: r.GetString(5), Title: r.GetText(6)), Sql.Uuid(id)))
             {
-                var read = Read(locale, type, document, title);
-                db.Execute(
-                    """
-                    INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words, title, snippet_text, snippet_outline, snippet_etag, snippet_fields)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
-                    ON CONFLICT (coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, visibility = excluded.visibility, indexed_at = excluded.indexed_at,
-                        tsv = excluded.tsv, words = excluded.words, title = excluded.title, snippet_text = excluded.snippet_text, snippet_outline = excluded.snippet_outline, snippet_etag = excluded.snippet_etag,
-                        snippet_fields = excluded.snippet_fields
-                    """, Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Text(visibility), Sql.Time(now), Sql.Text(read.Vector), Sql.Text(read.Words),
-                    Sql.Text(read.Title), Sql.Text(read.Source.Text), Sql.Text(read.Source.OutlineJson()), Sql.Text(etag), Sql.Text(stamp));
-            }
-            foreach (var (layer, site, locale, type, document, title) in db.List("SELECT layer_id, site_id, locale, type, doc, head -> 'sys' ->> 'title' FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
-                r => (r.GetString(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetBytes(4), r.GetText(5)), Sql.Uuid(id)))
-            {
-                if (!configs.TryGetValue(locale, out var config))
+                SearchDocumentText? text = null;
+                try
                 {
-                    configs[locale] = config = Config(db, locale);
+                    using var parsed = JsonDocument.Parse(row.Document, SearchSections.Stored);
+                    if (parsed.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        text = SearchTexts.Collect(parsed.RootElement, fields, row.Type);
+                        foreach (var reference in text.References)
+                        {
+                            targets.Add(reference.Target);
+                        }
+                    }
                 }
-                using var parsed = JsonDocument.Parse(document, SearchSections.Stored);
-                var weighted = SearchTexts.CollectWeighted(parsed.RootElement, fields, type);
-                db.Execute(
-                    """
-                    INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at, tsv, title) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                    ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at, tsv = excluded.tsv,
-                        title = excluded.title
-                    """, Sql.Text(layer), Sql.Text(site), Sql.Uuid(id), Sql.Text(locale), Sql.Text(type), Sql.Time(now), Sql.Text(SearchText.Vector(weighted, config)),
-                    Sql.Text(TitleVector(title, config)));
+                catch (JsonException)
+                {
+                    // Too deep for the reader: index its title alone with the empty hash.
+                }
+                published.Add((id, row.Site, row.Locale, row.Type, row.Visibility, row.Etag, text, row.Title));
             }
+            foreach (var row in db.List("SELECT layer_id, site_id, locale, type, visibility, doc, head -> 'sys' ->> 'title' FROM draft_documents WHERE entry_id = $1 AND NOT tombstone",
+                r => (Layer: r.GetString(0), Site: r.GetText(1), Locale: r.GetString(2), Type: r.GetString(3), Visibility: r.GetString(4), Document: r.GetBytes(5), Title: r.GetText(6)), Sql.Uuid(id)))
+            {
+                SearchWeightedText? text = null;
+                IReadOnlyList<SearchReference> references = [];
+                try
+                {
+                    using var parsed = JsonDocument.Parse(row.Document, SearchSections.Stored);
+                    if (parsed.RootElement.ValueKind == JsonValueKind.Object)
+                    {
+                        (text, references) = SearchTexts.CollectWeightedWithReferences(parsed.RootElement, fields, row.Type);
+                        foreach (var reference in references)
+                        {
+                            targets.Add(reference.Target);
+                        }
+                    }
+                }
+                catch (JsonException)
+                {
+                    // Too deep for the reader: index its title alone with the empty hash.
+                }
+                drafts.Add((row.Layer, row.Site, id, row.Locale, row.Type, row.Visibility, text, references, row.Title));
+            }
+        }
+        var titles = PublishedTitles(db, targets);
+        foreach (var row in published)
+        {
+            var resolved = row.Text is null ? [] : ReferencedTitles.Resolve(row.Entry, row.Text.References, row.Site, row.Locale, row.Visibility, fields, titles);
+            var text = row.Text?.WithReferencedTitles(resolved);
+            var config = ConfigFor(row.Locale);
+            var (vector, words) = text is null ? Vectors(SearchTexts.Title(row.Title), config) : Vectors(text, config);
+            db.Execute(
+                """
+                INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, indexed_at, tsv, words, title, snippet_text, snippet_outline, snippet_etag, snippet_fields, referenced_titles)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+                ON CONFLICT (coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, visibility = excluded.visibility, indexed_at = excluded.indexed_at,
+                    tsv = excluded.tsv, words = excluded.words, title = excluded.title, snippet_text = excluded.snippet_text, snippet_outline = excluded.snippet_outline, snippet_etag = excluded.snippet_etag,
+                    snippet_fields = excluded.snippet_fields, referenced_titles = excluded.referenced_titles
+                """, Sql.Text(row.Site), Sql.Uuid(row.Entry), Sql.Text(row.Locale), Sql.Text(row.Type), Sql.Text(row.Visibility), Sql.Time(now), Sql.Text(vector), Sql.Text(words),
+                Sql.Text(TitleVector(row.Title, config)), Sql.Text(text?.Source.Text ?? ""), Sql.Text(text?.Source.OutlineJson() ?? SnippetSource.NoOutline), Sql.Text(row.Etag), Sql.Text(stamp),
+                Sql.Text(ReferencedTitles.Hash(resolved)));
+        }
+        foreach (var row in drafts)
+        {
+            var resolved = row.Text is null ? [] : ReferencedTitles.Resolve(row.Entry, row.References, row.Site, row.Locale, row.Visibility, fields, titles);
+            var text = row.Text is null ? SearchTexts.Title(row.Title) : SearchTexts.WithReferencedTitles(row.Text, resolved);
+            var config = ConfigFor(row.Locale);
+            db.Execute(
+                """
+                INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, indexed_at, tsv, title, referenced_titles) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                ON CONFLICT (layer_id, coalesce(site_id, ''), entry_id, locale) DO UPDATE SET type = excluded.type, indexed_at = excluded.indexed_at, tsv = excluded.tsv,
+                    title = excluded.title, referenced_titles = excluded.referenced_titles
+                """, Sql.Text(row.Layer), Sql.Text(row.Site), Sql.Uuid(row.Entry), Sql.Text(row.Locale), Sql.Text(row.Type), Sql.Time(now), Sql.Text(SearchText.Vector(text, config)),
+                Sql.Text(TitleVector(row.Title, config)), Sql.Text(ReferencedTitles.Hash(resolved)));
         }
         var these = Sql.UuidArray(ids);
         db.Execute(
@@ -430,6 +509,90 @@ internal static class SearchSql
                 SELECT 1 FROM published_documents d WHERE d.site_id IS s.site_id AND d.entry_id = s.entry_id AND d.locale = s.locale)
             """, these);
         db.Execute(StaleDrafts("entry_id"), Sql.UuidArray(ids));
+    }
+
+    /// <summary>
+    /// The entries among <paramref name="ids"/> whose published or draft search documents' <c>referenced_titles</c>
+    /// hash differs from what their documents' searchable references resolve to now.
+    /// </summary>
+    public static List<Guid> OutdatedReferencedTitles(SqliteDb db, IReadOnlyCollection<Guid> ids, SearchRules fields)
+    {
+        if (ids.Count == 0 || !fields.HasAnyReferences)
+        {
+            return [];
+        }
+        var cut = new DocumentFieldCut(fields.EntryTypes.ToDictionary(f => f.Key, f => (IReadOnlyList<string>?)fields.ReferenceRootKeys(f.Key), StringComparer.Ordinal));
+        var outdated = new HashSet<Guid>();
+        foreach (var chunk in ids.Distinct().Chunk(OutdatedBatch))
+        {
+            outdated.UnionWith(OutdatedReferencedTitles(db, chunk, fields, cut));
+        }
+        return [.. outdated.Order()];
+    }
+
+    private const int OutdatedBatch = 100;
+
+    private static List<Guid> OutdatedReferencedTitles(SqliteDb db, IReadOnlyList<Guid> ids, SearchRules fields, DocumentFieldCut cut)
+    {
+        var read = new List<(Guid Entry, string? Site, string Locale, string Type, string Visibility, string? Stored, byte[] Document)>();
+        var parameters = new List<SqliteParameter> { Sql.UuidArray(ids) };
+        string Next(SqliteParameter parameter)
+        {
+            parameters.Add(parameter);
+            return Sql.ParameterName(parameters.Count);
+        }
+        var publishedDocument = DocumentCutSql.Expression("d", "d.type", cut, Next);
+        read.AddRange(db.List(
+            $"""
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, s.referenced_titles, {publishedDocument}
+            FROM published_documents d
+            LEFT JOIN search_documents s ON s.entry_id = d.entry_id AND s.locale = d.locale AND coalesce(s.site_id, '') = coalesce(d.site_id, '')
+            WHERE d.entry_id IN (SELECT value FROM json_each($1))
+            """, r => (r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetText(5), r.GetBytes(6)), parameters.ToArray()));
+        parameters = [Sql.UuidArray(ids)];
+        var draftDocument = DocumentCutSql.Expression("d", "d.type", cut, Next);
+        read.AddRange(db.List(
+            $"""
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, s.referenced_titles, {draftDocument}
+            FROM draft_documents d
+            LEFT JOIN draft_search_documents s ON s.layer_id = d.layer_id AND s.site_id IS d.site_id AND s.entry_id = d.entry_id AND s.locale = d.locale
+            WHERE NOT d.tombstone AND d.entry_id IN (SELECT value FROM json_each($1))
+            """, r => (r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetText(5), r.GetBytes(6)), parameters.ToArray()));
+        var parsed = new List<(Guid Entry, string? Site, string Locale, string Visibility, string? Stored, IReadOnlyList<SearchReference> References)>();
+        var targets = new HashSet<Guid>();
+        foreach (var row in read)
+        {
+            IReadOnlyList<SearchReference> references = [];
+            try
+            {
+                using var document = JsonDocument.Parse(row.Document, SearchSections.Stored);
+                if (document.RootElement.ValueKind == JsonValueKind.Object)
+                {
+                    references = SearchTexts.CollectReferences(document.RootElement, fields, row.Type);
+                    foreach (var reference in references)
+                    {
+                        targets.Add(reference.Target);
+                    }
+                }
+            }
+            catch (JsonException)
+            {
+                // Too deep to parse: the index writes the empty hash.
+            }
+            parsed.Add((row.Entry, row.Site, row.Locale, row.Visibility, row.Stored, references));
+        }
+        var titles = PublishedTitles(db, targets);
+        var outdated = new HashSet<Guid>();
+        foreach (var row in parsed)
+        {
+            var resolved = ReferencedTitles.Resolve(row.Entry, row.References, row.Site, row.Locale, row.Visibility, fields, titles);
+            var hash = ReferencedTitles.Hash(resolved);
+            if (row.Stored is null || row.Stored != hash)
+            {
+                outdated.Add(row.Entry);
+            }
+        }
+        return [.. outdated.Order()];
     }
 
     /// <summary>Removes the draft search documents of layers or entries (<c>$1</c>) whose draft document is gone.</summary>

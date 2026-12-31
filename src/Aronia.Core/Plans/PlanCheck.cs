@@ -265,6 +265,7 @@ internal sealed class PlanChecker
         // only in another changeset, also read in bulk.
         var infos = new StepInfo[_plan.Steps.Count];
         var ids = new HashSet<Guid>();
+        var createIds = new HashSet<Guid>();
         for (var i = 0; i < _plan.Steps.Count; i++)
         {
             ct.ThrowIfCancellationRequested();
@@ -275,12 +276,15 @@ internal sealed class PlanChecker
                 if (step.Id is { } given)
                 {
                     ids.Add(given);
+                    createIds.Add(given);
                 }
                 else if (step.Key is { } key)
                 {
                     try
                     {
-                        ids.Add(_names.IdOf(key));
+                        var id = _names.IdOf(key);
+                        ids.Add(id);
+                        createIds.Add(id);
                     }
                     catch (ProblemException)
                     {
@@ -322,10 +326,14 @@ internal sealed class PlanChecker
             }
         }
         // Entries in a changeset a corrected plan may replace are as good as left behind: applying abandons it first.
-        // The candidates are the entries the plan creates or upserts by id, as PlanExecutor.ApplyAsync finds them.
-        var candidates = PlanExecutor.CreateIds(_plan, key => _names.IdOf(key), skipUnresolved: true);
-        var replaceable = candidates.Count > 0
-            ? await FailedRunChangesets.FindAsync(_ctx, candidates, _layer, _ct).ConfigureAwait(false)
+        // Only an entry the plan names can be left behind, and its head was read above: among those, a create step's
+        // entry is what applying looks up to find a replaceable changeset, so nothing walks the plan's fields again.
+        var createHeads = _storedHeads
+            .Where(p => createIds.Contains(p.Key))
+            .Select(p => p.Value)
+            .ToList();
+        var replaceable = createHeads.Count > 0
+            ? await FailedRunChangesets.FindInHeadsAsync(_ctx, createHeads, _layer, _ct).ConfigureAwait(false)
             : [];
         foreach (var (id, head) in _storedHeads)
         {
