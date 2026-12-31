@@ -56,6 +56,11 @@ internal static partial class AuthoringEndpoints
         group.MapGet("operations/{name}", (HttpContext context) => Run(context, () => DescribeAsync(context, catalog, limits, (string)context.Request.RouteValues["name"]!)));
         group.MapGet("openapi.json", (HttpContext context) => Run(context, () => WriteDocumentAsync(context, openApi.Value)));
         group.MapPost("auth/local", (HttpContext context) => Run(context, () => LocalLoginAsync(context)));
+        // The signed file address a media element loads (uploads.link): no bearer token, so it takes the Query API's
+        // network limit (an office shares one address, and seeking makes many requests). Not an operation: not in OpenAPI.
+        group.MapMethods("uploads/{sha256}/content", ["GET", "HEAD"], (HttpContext context) => Run(context, () => UploadContentAsync(context)))
+            .RequireRateLimit(Aronia.RateLimits.RateLimitPolicies.Query)
+            .ExcludeFromDescription();
 
         foreach (var operation in catalog.Operations)
         {
@@ -212,12 +217,35 @@ internal static partial class AuthoringEndpoints
     private static async Task FileAsync(HttpContext context, Aronia.Media.IFileResult file)
     {
         var asset = await file.Open(context.RequestAborted).ConfigureAwait(false);
+        await StreamAssetAsync(context, asset).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// A media element's file (uploads/{sha256}/content, with the signed <c>access</c> of uploads.link): the same file
+    /// answer as uploads.file, without a bearer token, for the one blob the signature names.
+    /// </summary>
+    private static async Task UploadContentAsync(HttpContext context)
+    {
+        var sha = context.Request.RouteValues["sha256"] as string ?? "";
+        var access = context.Request.Query.TryGetValue(Aronia.Media.UploadLinks.Parameter, out var values) ? values.ToString() : null;
+        var asset = await context.RequestServices.GetRequiredService<Aronia.Media.AssetServer>()
+            .ServeLinkedUploadAsync(sha, access, context.RequestAborted).ConfigureAwait(false);
+        await StreamAssetAsync(context, asset).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The shared answer of a file route (uploads.file, a linked upload's content): <c>nosniff</c>, a sandboxing CSP on
+    /// top of the API's, the blob's disposition, caching, an ETag, range requests and a same-origin resource policy.
+    /// </summary>
+    private static async Task StreamAssetAsync(HttpContext context, Aronia.Media.AssetResponse asset)
+    {
         await using var content = asset.Content;
         var headers = context.Response.Headers;
         headers.XContentTypeOptions = "nosniff";
         headers.ContentSecurityPolicy = "sandbox; default-src 'none'; frame-ancestors 'none'";
         headers.ContentDisposition = asset.Disposition;
         headers.CacheControl = asset.CacheControl;
+        headers["Cross-Origin-Resource-Policy"] = "same-origin";
         if (asset.FormatFallback is { } fallback)
         {
             headers["Aronia-Transform-Fallback"] = fallback;

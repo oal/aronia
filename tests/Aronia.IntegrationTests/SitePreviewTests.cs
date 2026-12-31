@@ -28,6 +28,8 @@ public sealed class SitePreviewTests
         ["Aronia:Sites:hosts:Locales:en:Origin"] = "https://en.example.net",
         ["Aronia:Sites:hosts:Locales:nb:Origin"] = "https://nb.example.net",
         ["Aronia:Sites:hosts:Locales:nb:PreviewUrl"] = "https://Preview.Example.net:8443",
+        // A media host elsewhere still doesn't widen the admin's media-src.
+        ["Aronia:Media:BaseUrl"] = "https://media.example.com",
     };
 
     private static Task<AroniaTestHost> StartAsync(Dictionary<string, string?> configuration, ILoggerProvider? logs = null) =>
@@ -73,6 +75,10 @@ public sealed class SitePreviewTests
         var images = csp.Split(';', StringSplitOptions.TrimEntries).Single(d => d.StartsWith("img-src ", StringComparison.Ordinal));
         Assert.Equal("img-src 'self' data: https://www.example.com https://en.example.net https://nb.example.net", images);
         Assert.All(images.Split(' ').Skip(3), source => Assert.Matches("^https://[a-z0-9.-]+(:[0-9]+)?$", source));
+        // Media comes from the admin's own origin only: never a site's, and never Aronia:Media:BaseUrl.
+        var media = csp.Split(';', StringSplitOptions.TrimEntries).Single(d => d.StartsWith("media-src ", StringComparison.Ordinal));
+        Assert.Equal("media-src 'self'", media);
+        Assert.DoesNotContain("media.example.com", csp, StringComparison.Ordinal);
     }
 
     [Fact]
