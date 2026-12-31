@@ -195,6 +195,40 @@ public sealed class AssistantWriterProperties
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
     }
+
+    /// <summary>
+    /// The program CsCheck found for seed 2FDNCPcvDrHb: an end time recorded for a language that isn't live, while the
+    /// entry's live language has no end time and refers to an entry that ends.
+    /// </summary>
+    [Fact]
+    public async Task The_assistant_handles_seed_2FDNCPcvDrHb()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true, assistant: true);
+        var runner = new ProgramRunner(host, blockingLeases: true, assistantWriter: true);
+        Command[] program =
+        [
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new PublishEntry(1),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(1, 2, 600),
+            new Tick(),
+            new Checkpoint(null, 0, 1),
+            new PublishEntryUntil(0, 1800),
+            new UnpublishIn(0, 0),
+            new MoveOut(1, 0),
+            new CreateIn(1),
+            new RestoreIn(0, 1),
+            new SharedOnly(1, 0, 0),
+            new CreateIn(0),
+            new SectionOp(null, 0, "remove", "f3", null, true),
+            new MoveOut(1, 1),
+            new MoveOut(0, 0),
+            new Set(null, 1, 1, "heading", "Ålesund"),
+            new SetPublishUntil(1, 1, 2, 600),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
+    }
 }
 
 /// <summary>
