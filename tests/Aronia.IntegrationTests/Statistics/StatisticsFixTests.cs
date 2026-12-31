@@ -15,7 +15,7 @@ using static Aronia.IntegrationTests.Statistics.Stats;
 
 namespace Aronia.IntegrationTests.Statistics;
 
-/// <summary>What the module's reviews found (docs/plans/statistics.md).</summary>
+/// <summary>What the module's reviews found (docs/spec/10-platform.md#statistics).</summary>
 public sealed class StatisticsFixTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

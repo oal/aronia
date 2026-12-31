@@ -5,7 +5,7 @@
 
 const COLLECT_PATH = "/__aronia/collect";
 
-/** The longest strings the server takes (docs/plans/statistics.md, item 1). */
+/** The longest strings the server takes (docs/spec/07-frontend.md#statistics). */
 const MAX_PATH = 1024;
 const MAX_TERM = 200;
 const MAX_REFERRER = 253;

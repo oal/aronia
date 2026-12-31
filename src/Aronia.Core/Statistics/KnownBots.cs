@@ -33,8 +33,8 @@ public static class BotKinds
 }
 
 /// <summary>
-/// The bots counted by name, as their operators' own pages name them (docs/plans/statistics.md, item 5, says which page
-/// each was checked at). A user agent is only what a client says it is: nothing about access is decided by it, and every
+/// The bots counted by name, as their operators' own pages name them (the comment beside each row says which page it was
+/// checked at). A user agent is only what a client says it is: nothing about access is decided by it, and every
 /// surface says "identifies as". The kind isn't stored with a count, so moving a bot to another corrects old numbers too.
 /// </summary>
 public static partial class KnownBots
@@ -44,12 +44,45 @@ public static partial class KnownBots
 
     public static IReadOnlyList<KnownBot> All { get; } =
     [
-        .. Of(BotKinds.Person, "ChatGPT-User", "Claude-User", "Claude-Agent", "Perplexity-User", "MistralAI-User", "Google-Agent", "Google-GeminiNotebook",
-            "Google-NotebookLM", "Amzn-User", "meta-externalfetcher", "DuckAssistBot"),
-        .. Of(BotKinds.AiSearch, "OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "MistralAI-Index", "Amzn-SearchBot", "meta-webindexer"),
-        .. Of(BotKinds.Training, "GPTBot", "ClaudeBot", "MistralAI-Training", "Amazonbot", "meta-externalagent", "CCBot"),
-        .. Of(BotKinds.Search, "Googlebot", "Googlebot-Image", "Googlebot-Video", "bingbot", "Applebot", "DuckDuckBot", "YandexBot"),
-        .. Of(BotKinds.Other, "OAI-AdsBot", "GoogleOther", "Google-CloudVertexBot", "Google-InspectionTool", "facebookexternalhit", "meta-externalads"),
+        .. Of(BotKinds.Person,
+            // Checked 2026-12-21 at https://developers.openai.com/api/docs/bots
+            "ChatGPT-User",
+            // Checked 2026-12-21 at https://support.claude.com/en/articles/8896518 and https://support.claude.com/en/articles/18234133
+            "Claude-User", "Claude-Agent",
+            // Checked 2026-12-21 at https://docs.perplexity.ai/guides/bots
+            "Perplexity-User",
+            // Checked 2026-12-21 at https://docs.mistral.ai/robots
+            "MistralAI-User",
+            // Checked 2026-12-21 at https://developers.google.com/crawling/docs/crawlers-fetchers/google-user-triggered-fetchers
+            "Google-Agent", "Google-GeminiNotebook", "Google-NotebookLM",
+            // Checked 2026-12-21 at https://developer.amazon.com/amazonbot
+            "Amzn-User",
+            // Checked 2026-12-21 at https://developers.facebook.com/docs/sharing/webmasters/web-crawlers
+            "meta-externalfetcher",
+            // Checked 2026-12-21 at https://duckduckgo.com/duckduckgo-help-pages/results/duckassistbot
+            "DuckAssistBot"),
+        .. Of(BotKinds.AiSearch,
+            // Checked 2026-12-21 at the OpenAI, Anthropic, Perplexity, Mistral, Amazon and Meta pages above.
+            "OAI-SearchBot", "Claude-SearchBot", "PerplexityBot", "MistralAI-Index", "Amzn-SearchBot", "meta-webindexer"),
+        .. Of(BotKinds.Training,
+            // Checked 2026-12-21 at the OpenAI, Anthropic, Mistral, Amazon and Meta pages above.
+            "GPTBot", "ClaudeBot", "MistralAI-Training", "Amazonbot", "meta-externalagent",
+            // Checked 2026-12-21 at https://commoncrawl.org/ccbot
+            "CCBot"),
+        .. Of(BotKinds.Search,
+            // Checked 2026-12-21 at https://developers.google.com/crawling/docs/crawlers-fetchers/google-common-crawlers
+            "Googlebot", "Googlebot-Image", "Googlebot-Video",
+            // Checked 2026-12-21 at https://blogs.bing.com/webmaster/april-2022/Announcing-user-agent-change-for-Bing-crawler-bingbot
+            "bingbot",
+            // Checked 2026-12-21 at https://support.apple.com/en-us/119829
+            "Applebot",
+            // Checked 2026-12-21 at https://duckduckgo.com/duckduckgo-help-pages/results/duckduckbot
+            "DuckDuckBot",
+            // Checked 2026-12-21 at https://yandex.com/support/webmaster/en/robot-workings/check-yandex-robots
+            "YandexBot"),
+        .. Of(BotKinds.Other,
+            // Checked 2026-12-21 at the operators' pages above.
+            "OAI-AdsBot", "GoogleOther", "Google-CloudVertexBot", "Google-InspectionTool", "facebookexternalhit", "meta-externalads"),
     ];
 
     private static IEnumerable<KnownBot> Of(string kind, params string[] names) => names.Select(n => new KnownBot(n, n, kind));

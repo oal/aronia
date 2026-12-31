@@ -1589,9 +1589,9 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   requests with a rate policy of its own (`statistics`). A flood can raise a number; it can't fill the database.
 - **Terms and addresses are text typed by strangers.** Control and bidirectional characters are removed, they are shown as text only, never logged, and agents are
   told they are data.
-- **Nothing about a person is stored**: referrers are hosts without paths, addresses have no query string, and terms and addresses with an `@`, a long number or
-  something like a token are dropped, by rules that are a guess at the edges ([plan](../plans/statistics.md#6-privacy-rules-and-caps)). A dismissed finding
-  holds its term or address, and goes with the last of its counts.
+- **Nothing about a person is stored**: referrers are hosts without paths, addresses have no query string, and terms and addresses with an `@` or a long number (8 digits
+  in terms, 9 in addresses) are dropped, and addresses with a UUID or token-like text. The rules are a guess: two years side by side pass, and a date in an address but not
+  a term. Written in `StatisticsText` (`tests/fixtures/statistics/text.json`). A dismissed finding holds its term or address until its last count is gone.
 - **Reading** needs `statistics.read` and `content.read`. A [limited grant](#grant-limits-m21) reads the numbers of the entries it reaches, in the shared layer; lists for the
   whole site (searches, missing pages, referrers, bots) need it for the whole site, and `statistics.findings` gives only what the actor may see.
   Dismissing a finding needs the `content:write` scope too. Cursors are encrypted: a position in a list can be a page outside the reader's reach.

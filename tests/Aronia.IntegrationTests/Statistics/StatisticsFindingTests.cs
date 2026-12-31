@@ -9,7 +9,7 @@ using static Aronia.IntegrationTests.Statistics.Stats;
 
 namespace Aronia.IntegrationTests.Statistics;
 
-/// <summary>What the counts say is worth doing (docs/plans/statistics.md, item 11).</summary>
+/// <summary>What the counts say is worth doing (docs/spec/10-platform.md#statistics).</summary>
 public sealed class StatisticsFindingTests
 {
     private static CancellationToken Ct => TestContext.Current.CancellationToken;

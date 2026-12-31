@@ -945,7 +945,7 @@ first of them. A page opened by hand without its permission says so. The forms s
 ## Statistics
 
 Only on a host with the optional [statistics module](10-platform.md#statistics), which the admin sees by `statistics.findings` being among `access.mine`'s
-operations. Each word and state is in the [plan](../plans/statistics.md#12-the-admin).
+operations.
 
 - **The section** (`/admin/statistics`) follows the site switcher (under All sites the person picks one first) and opens on **To do**: findings, each with a count, why it matters and an action, in three
   groups (people can't find it; AI may be out of date; popular, but not updated in a year). A finding can be dismissed, for everyone on the site; it comes back when its count has

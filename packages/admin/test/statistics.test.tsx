@@ -1,4 +1,4 @@
-// The Statistics section (docs/spec/13-admin.md#statistics, docs/plans/statistics.md item 12) against the fake host: when
+// The Statistics section (docs/spec/13-admin.md#statistics) against the fake host: when
 // it is there at all, its tabs and states, what a limited grant sees, dismissing with Undo, what a finding is answered
 // with, the charts by keyboard and as a table, and what the numbers say elsewhere without ever holding anything up.
 import { readFileSync } from "node:fs";

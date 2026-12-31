@@ -502,7 +502,7 @@ An asset that isn't published has no public URL, and an `<img>` carries no token
 
 ## Statistics
 
-The front ends' part of the [statistics module](10-platform.md#statistics). Its [plan](../plans/statistics.md) has the contract.
+The front ends' part of the [statistics module](10-platform.md#statistics), which says what counts as what.
 
 - **People are counted in the browser**, by a component that posts to `/__aronia/collect` on the site's own origin, which refuses posts from other sites. A search counts once, when it settles or a result is opened.
 - **Bots are counted on the server**, outside the page cache, so a cached page counts too. The internal header `Aronia-Entry` tells which entry a page shows and is removed on the way out.
