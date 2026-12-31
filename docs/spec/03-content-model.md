@@ -978,16 +978,16 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     until it publishes. A language that enters a changeset, by `changesets.addEntry` (`move`, `discardShared`),
     `changesets.updateScheduled` or a write, is reconciled with the languages already there. One entering from the
     shared draft brings every language with a shared draft, whatever parts or locales named; one from the published
-    version brings nobody, has an empty difference and only receives. Rights and leases are checked first; a
+    version brings nobody and only receives. If a write neither changes nor gives it anything, it stays out. Rights and leases are checked first; a
     refusal and the warning name them. A language's difference is from its draft's base to its list; a never-published
     one uses a live language's published list as its base, or empty when none is live. An untouched list (never
-    published, field not in its changed fields) carries nothing, only receives, since nobody emptied it. Every language
-    with a difference is carried, in the site's language order: first each existing draft into the entering ones, then
-    each entering one into the rest. Afterwards every language in the changeset has the same items, order and
+    published, field not in its changed fields) carries nothing, only receives, since nobody emptied it. Every
+    difference is carried, in the site's language order: first each existing draft's into the entering ones, then
+    each entering one's into the rest. Afterwards every language in the changeset has the same items, order and
     invariant values, except differences only between published versions (one published alone), which stay until
     shared drafts publish; those already hold the pending item. An item that is live only goes away when someone
     removed it. The changeset's value wins a conflict, with the shared value checkpointed and a `textsLost` warning
-    naming the item. A write then applies and carries as any other write there, from the saved drafts. Live languages
+    naming the item. A write then applies and carries as any other there. Live languages
     outside get a difference as from any write there. A carry is one edit: one revision, one approval
     drop; shared carries drop none.
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named

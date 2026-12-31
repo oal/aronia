@@ -471,8 +471,10 @@ internal sealed class MatchedListPublishingModel
             outcome.Reason = layerReason;
             return;
         }
-        // A published language only receives when it enters. When nobody received and the write changes nothing, it stays out.
-        var staysOut = entering.Count == 0 || (_live[locale] && Enumerable.Range(0, 3).All(l => l == locale
+        // A published language only receives when it enters, and so does one taken down without changes since, when it brings
+        // nobody. When nobody received and the write changes nothing, it stays out.
+        var onlyReceives = _live[locale] || (_sharedShell[locale] && _lastPublished[locale] is not null && entering.Count == 1);
+        var staysOut = entering.Count == 0 || (onlyReceives && Enumerable.Range(0, 3).All(l => l == locale
             ? SameItems(viewBefore, layerBefore)
             : _changeset[l] is null == saved[l] is null && (saved[l] is null || SameItems(saved[l]!, _changeset[l]!))));
         if (layerAfter is null || (staysOut && SameItems(layerBefore, layerAfter)))

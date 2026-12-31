@@ -508,6 +508,21 @@ public sealed class MatchedListEnteringTests
     }
 
     [Fact]
+    public async Task A_write_that_changes_nothing_leaves_a_language_taken_down_out_of_the_changeset()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await BothLiveAsync(host, ["a", "b"]);
+        var same = new JsonObject { ["inputs"] = Inputs(await EntryAsync(host, id, "nb")).DeepClone() };
+        (await host.Authoring.PostJson($"entries/{id}/unpublish", new JsonObject { ["target"] = "shared", ["locales"] = new JsonArray("nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "The same again");
+
+        var written = (await PatchAsync(host, id, "nb", same, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)written["unchanged"]!);
+        (await PublishChangesetAsync(host, changeset)).Expect(HttpStatusCode.OK);
+        Assert.Equal("unpublished", (string?)(await EntryAsync(host, id, "nb"))["sys"]!["status"]);
+    }
+
+    [Fact]
     public async Task Untouched_never_published_language_does_not_carry_its_empty_list_to_a_live_language()
     {
         // Discard the shared drafts, then edit only nb's title in a changeset.

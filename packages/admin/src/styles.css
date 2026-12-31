@@ -3543,7 +3543,7 @@ table.list tbody tr:hover td {
     padding-block: 4px 6px;
   }
 }
-/* Three places and the person on one line on the narrowest phones: the icons over their names. */
+/* The places and the person on one line on the narrowest phones: the icons over their names. */
 @media (max-width: 367px) {
   .panel-nav-foot .nav-list {
     flex-wrap: nowrap;

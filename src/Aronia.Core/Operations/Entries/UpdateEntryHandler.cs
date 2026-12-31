@@ -157,9 +157,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var enteredFromPublished = new HashSet<string>(StringComparer.Ordinal);
         List<string> companions = [];
         long? enteringRevision = null;
-        // A published language only receives when it enters, so a write that changes nothing leaves it out of the changeset.
-        // Its fork is made with the revision that would come next. That revision is taken, and the language's edit lease
-        // checked, once the write is known to change something.
+        // A published language only receives when it enters, and so does one taken down without changes since. A write that
+        // changes nothing in it leaves it out of the changeset. The revision is taken, and the language's edit lease
+        // checked, once the write is known to change something: a fork that only receives isn't marked with it.
         var mayStayOut = false;
         MatchedWrites.EnteringPlan? enteringPlan = null;
         if (target.Changeset is { } enteringChangeset && type.HasMatchedList && type.HasVariants && locale is not null
@@ -175,7 +175,8 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             var existing = loaded.Variants.Values
                 .Where(p => p.Draft is not null && !entering.Contains(p.Locale, StringComparer.Ordinal))
                 .Select(p => p.Locale).Order(StringComparer.Ordinal).ToList();
-            mayStayOut = writerPart.Published is not null;
+            mayStayOut = writerPart.Published is not null
+                || (companions.Count == 0 && writerPart is { LastPublished: not null, SharedDraft.ChangedFields.Count: 0 });
             await MatchedWrites.RequireEnteringAsync(ctx, loaded, enteringChangeset.Id, entering, sharedLayer: false, ct, leases: !mayStayOut).ConfigureAwait(false);
             if (companions.Count > 0)
             {
@@ -274,13 +275,23 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         await CheckBaseRevisionAsync(ctx, op, loaded, locale, target, current, outcome, ct).ConfigureAwait(false);
         await CheckValuesAsync(ctx, working, locale, outcome, ct).ConfigureAwait(false);
 
-        if (outcome.Changes.Count == 0 && companions.Count == 0 && (enteringRevision is null || (mayStayOut && enteringPlan is not { Writes.Count: > 0 })))
+        if (mayStayOut && enteringPlan is not { Writes.Count: > 0 } && outcome.ChangedFields.All(f => type.Invariant.FindField(f) is not null))
         {
-            var drafts = originalLoaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
+            loaded = working = originalLoaded;
+            touched = TouchedParts(loaded, locale, op);
+            enteredFromPublished.Clear();
+            enteringPlan = null;
+            enteringRevision = null;
+            mayStayOut = false;
+        }
+
+        if (outcome.Changes.Count == 0 && companions.Count == 0 && enteringRevision is null)
+        {
+            var drafts = loaded.PartsFor(locale).Where(p => p.Draft is not null).ToList();
             var unchangedDraft = drafts.Count == 0 ? null : DraftCompletion.DraftInfo(drafts, drafts.Max(d => d.Draft!.Revision));
             return new EntryWriteResult
             {
-                Entry = await EntryLoader.BuildViewAsync(ctx, originalLoaded, locale, ct, unchangedDraft?.Conflicts).ConfigureAwait(false),
+                Entry = await EntryLoader.BuildViewAsync(ctx, loaded, locale, ct, unchangedDraft?.Conflicts).ConfigureAwait(false),
                 Target = target.ToResult(),
                 Draft = unchangedDraft,
                 Changes = [],
@@ -296,8 +307,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             await EditLeases.CheckWriteAsync(ctx, loaded.Entry.Id, locale!, target.Changeset!.Id, ct).ConfigureAwait(false);
             enteringRevision = await ctx.Content.NextRevisionAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
-            loaded = Marked(loaded, locale!, enteringRevision.Value);
-            working = Marked(working, locale!, enteringRevision.Value);
         }
 
         // A write that changes a matched list can bring live languages outside the changeset into it as carried
@@ -650,10 +659,6 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             DryRun = ctx.DryRun,
         };
     }
-
-    /// <summary>The entry with a language's draft marked with a revision.</summary>
-    private static LoadedEntry Marked(LoadedEntry loaded, string locale, long revision) =>
-        loaded.Variant(locale) is { Draft: { } draft } part ? loaded.WithPart(part with { Draft = draft with { Revision = revision } }) : loaded;
 
     /// <summary>
     /// A patch of a part the changeset forks from the shared draft with this write. <paramref name="working"/> is the entry
