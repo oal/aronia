@@ -15,7 +15,7 @@ import { Button, CheckboxField, Notice, SelectField, TextInputField } from "../c
 import { useNewLayer, type NewLayer } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
 import { creationTarget, type CreationPlace, type CreationSite, type ReferenceScope } from "../model/create.js";
-import { allowedIn, fieldLabel, parentTypesFor, typeLabel, type FormModel, type TypeDef } from "../model/form.js";
+import { allowedIn, fieldLabel, parentTypesFor, typeLabel, type FieldDef, type FormModel, type TypeDef } from "../model/form.js";
 import { changesetTitle } from "../model/review.js";
 import { createPlace, mayCreate as mayCreateIn } from "../model/rights.js";
 import { siteLabelOf } from "../model/site.js";
@@ -234,6 +234,7 @@ export function CreateStep({
   from = "typeList",
   reference,
   languages,
+  onBusy,
 }: {
   types: readonly TypeDef[];
   /** `changeset`: where it was made, and the languages that couldn't be added after it. */
@@ -253,6 +254,8 @@ export function CreateStep({
   reference?: ReferenceScope | undefined;
   /** For a [RequiresTargetLanguage] reference: the languages the new entry gets, the edited one first. */
   languages?: readonly string[] | undefined;
+  /** Told when creating starts and when it has an answer, so a dialog can stay open meanwhile. */
+  onBusy?: ((busy: boolean) => void) | undefined;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -309,19 +312,30 @@ export function CreateStep({
   const where = type ? createPlace(access.data, entrySite, type) : null;
   const only = where === null || where.anywhere ? null : where.under;
   const rootAllowed = type ? type.tree && type.parentTypes === null && only === null : false;
-  // A field marked [RequiresTargetLanguage] gives the new entry every language of the entry it sits on; one made on its
-  // own lets the person choose among its site's languages, starting with the site's default.
+  // A field marked [RequiresTargetLanguage] gives the new entry every language of the entry it sits on. One made on its
+  // own lets the person choose among its site's languages only when the site has several and a marked field can refer
+  // to its type; every other type is created as it was before.
+  const markedTargets = useMemo(() => {
+    const keys = new Set<string>();
+    const collect = (fields: readonly FieldDef[]) => {
+      for (const field of fields) if (field.requiresTargetLanguage) for (const key of field.targets) keys.add(key);
+    };
+    for (const entryType of model.types.values()) collect(entryType.fields);
+    for (const object of model.objects.values()) collect(object.fields);
+    return keys;
+  }, [model]);
   const fixedLanguages = type?.localized ? languages : undefined;
-  const ownLanguages = scope !== undefined && type?.localized === true;
   const siteLocales = useMemo(() => {
     const here = sites.find((s) => s.id === entrySite) ?? sites.find((s) => s.id === form.site);
     const initial = locale ?? form.locale;
     return here && here.locales.length > 0 ? here.locales : initial ? [initial] : [];
   }, [sites, entrySite, form.site, locale, form.locale]);
-  const defaultLanguage = locale ?? siteLocales.find((l) => l === sites.find((s) => s.id === entrySite)?.defaultLocale) ?? siteLocales[0] ?? null;
-  const pickedLanguages = ownLanguages ? (chosenLanguages ?? (defaultLanguage ? [defaultLanguage] : [])) : (fixedLanguages ?? []);
+  const ownLanguages = scope !== undefined && type?.localized === true && siteLocales.length > 1 && markedTargets.has(type.key);
+  const siteNow = sites.find((s) => s.id === entrySite) ?? sites.find((s) => s.id === form.site);
+  const defaultLanguage = locale ?? (siteNow ? siteLocales.find((l) => l === siteNow.defaultLocale) : undefined) ?? siteLocales[0] ?? null;
+  const pickedLanguages = ownLanguages ? (chosenLanguages ?? (defaultLanguage ? [defaultLanguage] : [])).filter((l) => siteLocales.includes(l)) : (fixedLanguages ?? []);
   const choosesLanguages = ownLanguages || fixedLanguages !== undefined;
-  const primaryLocale = type?.localized ? (pickedLanguages.includes(locale ?? "") ? locale : (pickedLanguages[0] ?? locale)) : locale;
+  const primaryLocale = type?.localized ? (locale !== null && pickedLanguages.includes(locale) ? locale : (pickedLanguages[0] ?? locale)) : locale;
   const needsLanguage = choosesLanguages && type?.localized === true && pickedLanguages.length === 0;
   useEffect(() => {
     setPickedSite(null);
@@ -343,6 +357,7 @@ export function CreateStep({
 
   const create = async () => {
     setBusy(true);
+    onBusy?.(true);
     setError(null);
     try {
       let created = made;
@@ -351,6 +366,7 @@ export function CreateStep({
         setInto({ ...layer, under });
         if (layer.joins !== null && joins === null) {
           setBusy(false);
+          onBusy?.(false);
           return;
         }
         const { changeset } = layer;
@@ -383,10 +399,12 @@ export function CreateStep({
       }
       // The form reads the entry as the editor would (its draft in the layer, with leases and conflicts).
       const entry = await api.call("entries.get", { entry: created.id, locale: created.locale, changeset: created.changeset });
+      onBusy?.(false);
       onCreated(entry, created.type, created.changeset, created.missingLanguages);
     } catch (err) {
       setError(err);
       setBusy(false);
+      onBusy?.(false);
     }
   };
 
@@ -411,6 +429,7 @@ export function CreateStep({
             value={entrySite}
             onChange={(value) => {
               setPickedSite(value);
+              setChosenLanguages(null);
               setError(null);
             }}
             options={target.possibleSites.map((id) => ({ id, label: siteLabelOf(sites, id, i18n.lang) }))}
@@ -418,7 +437,7 @@ export function CreateStep({
         ) : null}
         {fixedLanguages !== undefined && fixedLanguages.length > 0 ? (
           <p className="field-hint" data-testid="create-languages">
-            {t("picker.create.getsLanguages", { languages: i18n.list(fixedLanguages.map((l) => i18n.languageName(l))) })}
+            {t("picker.create.getsLanguages", { languages: i18n.list(fixedLanguages.map((l) => i18n.languageName(l, true))) })}
           </p>
         ) : null}
         {ownLanguages && siteLocales.length > 0 ? (

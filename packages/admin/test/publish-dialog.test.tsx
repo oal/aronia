@@ -1122,6 +1122,69 @@ describe("an entry that needs another", () => {
   });
 });
 
+describe("a missing language on a target", () => {
+  const missing = (target: string) =>
+    problem(422, "validation", "targetLanguageMissing", "The entry can't be published", "Add the language to the referenced entry with entries.addLocale.", {
+      fix: { operation: "entries.addLocale", input: { entry: target, locale: "nb" } },
+      errors: [{ pointer: "/fields/form", code: "targetLanguageMissing", message: `'/fields/form' points to '${target}', which has no 'nb' variant`, entry: HERE, locale: "nb", target }],
+    });
+  const withLocale = { operations: [...operations, "entries.addLocale"] };
+
+  it("repeats the dry run after the language is added, keeps the notice, and focuses its open button", async () => {
+    let added = false;
+    const fake = host({
+      access: withLocale,
+      first: (call) => {
+        const path = pathOf(call);
+        if (path === `/entries/${AUTHOR}/locales` && call.method === "POST") {
+          added = true;
+          return { status: 201, body: { entry: { id: AUTHOR, type: "author", locale: null, sys: { title: "Ingrid Berg", locales: [] }, fields: {} } } };
+        }
+        if (path === `/entries/${HERE}/publish` && isDry(call) && !added) return missing(AUTHOR);
+        return undefined;
+      },
+    });
+    const dialog = await open(fake);
+    const add = await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" });
+    expect(within(dialog).getByText("Ingrid Berg has no text in Norwegian Bokmål yet.")).toBeTruthy();
+    expect(within(dialog).getByText("Add the language, then publish.")).toBeTruthy();
+    fireEvent.click(add);
+    const notice = await within(dialog).findByTestId(`language-added-${AUTHOR}-nb`);
+    await waitFor(() => expect(row(dialog, HERE).dataset["state"]).toBe("ready"));
+    await waitFor(() => expect(within(dialog).queryByText("Ingrid Berg has no text in Norwegian Bokmål yet.")).toBeNull());
+    expect(within(dialog).getByTestId(`language-added-${AUTHOR}-nb`)).toBe(notice);
+    const openButton = within(notice).getByRole("button", { name: "Open Ingrid Berg in Norwegian Bokmål" });
+    await waitFor(() => expect(document.activeElement).toBe(openButton));
+    expect(within(dialog).getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(false);
+    expect(fake.calls.filter((c) => pathOf(c) === `/entries/${HERE}/publish` && isDry(c)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("shows the next refusal after the language is added, such as an empty required text in the new language", async () => {
+    let added = false;
+    const emptyNb = problem(422, "validation", "requiredMissing", "'heading' is required to publish in 'nb'.", "Set the fields listed in 'errors' on the draft, then publish again.", {
+      errors: [{ pointer: "/fields/heading", code: "requiredMissing", message: "'heading' is required to publish in 'nb'", entry: HERE, locale: "nb" }],
+    });
+    const fake = host({
+      access: withLocale,
+      first: (call) => {
+        const path = pathOf(call);
+        if (path === `/entries/${AUTHOR}/locales` && call.method === "POST") {
+          added = true;
+          return { status: 201, body: { entry: { id: AUTHOR, type: "author", locale: null, sys: { title: "Ingrid Berg", locales: [] }, fields: {} } } };
+        }
+        if (path === `/entries/${HERE}/publish` && isDry(call)) return added ? emptyNb : missing(AUTHOR);
+        return undefined;
+      },
+    });
+    const dialog = await open(fake);
+    fireEvent.click(await within(dialog).findByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" }));
+    await within(dialog).findByTestId(`language-added-${AUTHOR}-nb`);
+    expect(await within(dialog).findByText("“Heading” must be filled in before this can be published.")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Add Norwegian Bokmål to Ingrid Berg" })).toBeNull();
+    expect(within(dialog).getByTestId(`language-added-${AUTHOR}-nb`)).toBeTruthy();
+  });
+});
+
 describe("links and answers", () => {
   it("a problem's link closes the dialog and focuses the field, a second time too", async () => {
     const fake = host({ refused: { [HERE]: refusal(HERE) } });

@@ -28,7 +28,7 @@ import { writes, type Rights } from "../model/rights.js";
 import { siteAddress } from "../model/site.js";
 import { endRefusal, refusesEnd } from "../model/endTime.js";
 import { asNoun } from "../pages/content/parts.js";
-import { ProblemList, PublishProblems, useEntryTitles } from "../pages/changeset/PublishProblems.js";
+import { LanguageAddedNotice, ProblemList, PublishProblems, useEntryTitles, useTargetLanguageProblem, type AddedLanguage } from "../pages/changeset/PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "../pages/changeset/ScheduleFields.js";
 import { formatInZone } from "../pages/changeset/zones.js";
 import { EndRefusal, type EndAct } from "./endTime/EndRefusal.js";
@@ -149,6 +149,7 @@ export function PublishEntryDialog({
   const [name, setName] = useState<string | null>(null);
   const [comment, setComment] = useState("");
   const [error, setError] = useState<unknown>(null);
+  const [addedLanguages, setAddedLanguages] = useState<readonly AddedLanguage[]>([]);
   const [failed, setFailed] = useState<{ goal: Goal["kind"] | "publish"; entry: string | null } | null>(null);
   const [busy, setBusy] = useState<Goal["kind"] | "publish" | null>(null);
   /** Something changed since it was checked, so nothing went out: these entries did, where the answers tell. */
@@ -199,6 +200,7 @@ export function PublishEntryDialog({
     setBusy(null);
     setChanged(null);
     setBrought([]);
+    setAddedLanguages([]);
     when.start();
     end.start();
     asked.current = null;
@@ -316,6 +318,15 @@ export function PublishEntryDialog({
   const withLanguages = (asked: ReturnType<typeof about>, entries: ReadonlySet<string>, picks: ReadonlySet<string> | null = localePicks) =>
     asksLanguages(entries) ? { ...asked, languages: locales, ...(picks !== null ? { locales: [...picks] } : {}) } : asked;
   const question = withLanguages(about(picked, leftOut), picked);
+  const rememberAdded = (info: AddedLanguage) => setAddedLanguages((now) => (now.some((a) => a.target === info.target && a.locale === info.locale) ? now : [...now, info]));
+  /** A missing language was added from this dialog: keep its notice, clear an error, and ask the dry run again. */
+  const onLanguageAdded = (info: AddedLanguage) => {
+    rememberAdded(info);
+    setError(null);
+    setFailed(null);
+    setChanged(null);
+    checks.ask(question);
+  };
   // Another end time is another question.
   const asked = useRef<string | null>(null);
   useEffect(() => {
@@ -581,7 +592,12 @@ export function PublishEntryDialog({
         ) : refusesEnd(error, ending !== null) ? (
           <EndRefusal error={error} title={titleOf(opened)} act={endAct(error)} />
         ) : isAroniaError(error) ? (
-          <PublishProblems error={error} changeset={made !== null && failed?.entry === null ? made.id : null} entry={failed?.entry ?? undefined} />
+          <PublishProblems
+            error={error}
+            changeset={made !== null && failed?.entry === null ? made.id : null}
+            entry={failed?.entry ?? undefined}
+            onLanguageAdded={onLanguageAdded}
+          />
         ) : (
           <ProblemNotice error={error} />
         )}
@@ -649,6 +665,7 @@ export function PublishEntryDialog({
       lacks={(partOf(entry)?.lacks ?? []).filter((lack) => !lack.follows && !ticked.has(lack.target)).map((lack) => ({ ...lack, title: (lack.way.kind === "changeset" ? lack.way.entryTitle : null) ?? titleOf(lack.target) }))}
       place={under.has(entry) ? placeOf(entry, under.get(entry)!) : null}
       onBring={bring}
+      onLanguageAdded={onLanguageAdded}
       extra={
         entry === opened && choosesLanguages && !needsApproval && answered?.languages !== undefined ? (
           <PublishLanguages
@@ -699,6 +716,9 @@ export function PublishEntryDialog({
             </Heading>
             <div className="dialog-body" ref={body} tabIndex={-1}>
               {problem}
+              {addedLanguages.map((added) => (
+                <LanguageAddedNotice key={`${added.target}-${added.locale}`} added={added} />
+              ))}
               {view === "pick" ? (
                 <>
                   {needsApproval ? (
@@ -877,6 +897,7 @@ function PublishRow({
   place,
   showsLanguage,
   onBring,
+  onLanguageAdded,
   extra = null,
   children,
 }: {
@@ -903,6 +924,8 @@ function PublishRow({
   /** Whether a language says something: the site has several. */
   showsLanguage: boolean;
   onBring: (entries: readonly string[]) => void;
+  /** A missing language was added to a target from this row. */
+  onLanguageAdded: (info: AddedLanguage) => void;
   /** A matched list's language choice, under this entry's facts. */
   extra?: ReactNode;
   /** The media that goes with it. */
@@ -912,6 +935,7 @@ function PublishRow({
   const { t } = i18n;
   const about = useId();
   const why = useId();
+  const targetLanguageProblem = useTargetLanguageProblem(part?.refusal ?? null, null);
   const isStopped = stopped(part);
   const bring = needs.filter((need) => need.way.kind === "tick").map((need) => need.target);
   const ready = lacks.filter((lack) => lack.way.kind === "tick").map((lack) => lack.target);
@@ -943,13 +967,13 @@ function PublishRow({
       {isStopped ? (
         <div id={why} className="publish-row-why">
           {part!.refusal !== null ? (
-            <ProblemNotice error={part!.refusal}>
-              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow />
+            <ProblemNotice {...(targetLanguageProblem ? { problem: targetLanguageProblem } : { error: part!.refusal })}>
+              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow onLanguageAdded={onLanguageAdded} />
               {untick}
             </ProblemNotice>
           ) : part!.problems.length > 0 ? (
             <Notice tone="danger" role="alert" title={t("publish.stopped")} testId="publish-stopped">
-              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow />
+              <ProblemList errors={part!.problems} changeset={null} entry={entry} inRow onLanguageAdded={onLanguageAdded} />
               {needs.length === 0 ? untick : null}
             </Notice>
           ) : null}

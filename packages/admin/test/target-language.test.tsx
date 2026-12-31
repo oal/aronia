@@ -14,6 +14,7 @@ import { StoryRouter } from "../testing/StoryRouter.js";
 import { formHost, ScratchForm, type Scratch } from "../testing/editorStory.js";
 import { CreateStep } from "../src/editor/CreateEntry.js";
 import { readForm } from "../src/model/form.js";
+import { NewEntryDialog } from "../src/pages/content/NewEntry.js";
 import { PublishProblems } from "../src/pages/changeset/PublishProblems.js";
 
 beforeEach(() => {
@@ -71,7 +72,30 @@ const inputType: Json = {
   label: "Short text",
   fields: [{ key: "label", kind: "text", label: "Label", required: true }],
 };
-const targetManifest: Json = { types: [formType, inputType], objects: [], enums: [], labels: {} };
+const pageType: Json = {
+  key: "formPage",
+  kind: "page",
+  name: "Form page",
+  label: "Form page",
+  localized: true,
+  titleField: "heading",
+  route: { pattern: "{parent}/{slug}", tree: true },
+  fields: [
+    { key: "slug", kind: "slug", builtIn: true, required: true, nullable: false, localized: true },
+    { key: "heading", kind: "text", label: "Heading", required: true, localized: true },
+    { key: "form", kind: "ref", targets: ["form"], label: "Form", nullable: true, localized: true, requiresTargetLanguage: true },
+  ],
+};
+const noteType: Json = {
+  key: "note",
+  kind: "entry",
+  name: "Note",
+  label: "Note",
+  localized: true,
+  titleField: "title",
+  fields: [{ key: "title", kind: "text", label: "Title", required: true, localized: true }],
+};
+const targetManifest: Json = { types: [formType, inputType, pageType, noteType], objects: [], enums: [], labels: {} };
 
 function formEntry(locales: readonly string[], locale = "en", rights?: { variant: string[]; invariant: string[]; matchedItems?: boolean }): Json {
   return {
@@ -110,10 +134,16 @@ function pageScratch(locales: readonly string[], changeset: string | null = null
   };
 }
 
-function createHost(scratch: Scratch, options: { failLocales?: readonly string[] } = {}) {
+function createHost(scratch: Scratch, options: { failLocales?: readonly string[]; holdCreate?: boolean } = {}) {
   let primary = "en";
   let locales: string[] = [];
   let made = false;
+  let held: (() => void) | null = null;
+  const waiting = options.holdCreate
+    ? new Promise<Answer>((resolve) => {
+        held = () => resolve({ status: 201, body: { entry: formEntry(locales, primary) } });
+      })
+    : null;
   const handler = formHost(scratch, (call) => {
     const path = pathOf(call);
     if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
@@ -122,6 +152,7 @@ function createHost(scratch: Scratch, options: { failLocales?: readonly string[]
       primary = body.locale ?? "en";
       locales = [primary];
       made = true;
+      if (waiting !== null) return waiting;
       return { status: 201, body: { entry: formEntry(locales, primary) } };
     }
     if (path === `${BASE}/entries/${FORM_ID}/locales` && call.method === "POST") {
@@ -141,10 +172,11 @@ function createHost(scratch: Scratch, options: { failLocales?: readonly string[]
     if (made && path === `${BASE}/entries/${FORM_ID}/events`) return { status: 200, body: { items: [], next: null } };
     return undefined;
   });
-  return { fake: fakeHost(handler) };
+  const releaseCreate = held === null ? undefined : () => held!();
+  return { fake: fakeHost(handler), releaseCreate };
 }
 
-async function openCreate(scratch: Scratch, options: { failLocales?: readonly string[] } = {}) {
+async function openCreate(scratch: Scratch, options: { failLocales?: readonly string[]; holdCreate?: boolean } = {}) {
   const host = createHost(scratch, options);
   render(
     <FakeAdmin services={servicesFor(host.fake)} queries={testQueryClient()}>
@@ -157,7 +189,7 @@ async function openCreate(scratch: Scratch, options: { failLocales?: readonly st
   fireEvent.click(within(row).getByRole("button", { name: /Choose/ }));
   const picker = await screen.findByTestId("entry-picker");
   fireEvent.click(await within(picker).findByRole("button", { name: "Create new…" }));
-  return { fake: host.fake, picker, step: await within(picker).findByTestId("create-step") };
+  return { fake: host.fake, releaseCreate: host.releaseCreate, picker, step: await within(picker).findByTestId("create-step") };
 }
 
 const creates = (fake: ReturnType<typeof fakeHost>) => fake.calls.filter((c) => c.method === "POST" && pathOf(c) === `${BASE}/entries`);
@@ -219,45 +251,157 @@ describe("creating a [RequiresTargetLanguage] target from a reference", () => {
     expect(notice.textContent).toContain("Norwegian Bokmål");
     await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH" && pathOf(c) === `${BASE}/entries/0195f3b0-0000-7000-8000-0000000005a1` && JSON.stringify(c.body).includes(FORM_ID))).toBe(true));
   });
+
+  it("doesn't close the picker while the entry and its languages are being made, until there is an answer", async () => {
+    const { fake, step, releaseCreate } = await openCreate(pageScratch(["en", "nb"]), { holdCreate: true });
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "POST" && pathOf(c) === `${BASE}/entries`)).toBe(true));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByTestId("entry-picker")).toBeTruthy();
+    releaseCreate!();
+    await screen.findByTestId("create-form");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByTestId("entry-picker")).toBeTruthy();
+  });
 });
+
+function ownCreateHost(options: { sites?: Json } = {}) {
+  const fake = fakeHost((call): Answer | undefined => {
+    const path = pathOf(call);
+    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+    if (path === `${BASE}/sites` && options.sites !== undefined) return { status: 200, body: { items: options.sites } };
+    if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry: formEntry(["en"], "en") } };
+    if (path === `${BASE}/entries/${FORM_ID}` && call.method === "GET") return { status: 200, body: formEntry(["en"], "en") };
+    if (path === `${BASE}/entries/${FORM_ID}/locales` && call.method === "POST") return { status: 201, body: { entry: formEntry(["en", "nb"], "en") } };
+    if (path === `${BASE}/entries/${FORM_ID}/leases`) return { status: 200, body: { entry: FORM_ID, locale: "en", changeset: null, held: true, lease: { locale: "en", layer: null, actor: ola, name: ola.name, since: "2026-11-29T09:00:00Z", expiresAt: "2026-11-29T09:02:00Z" }, takenOver: false, renewAfter: 30 } };
+    if (path === `${BASE}/entries/${FORM_ID}/leases/release`) return { status: 200, body: { released: true } };
+    if (path === `${BASE}/entries/${FORM_ID}/events`) return { status: 200, body: { items: [], next: null } };
+    return undefined;
+  });
+  return fake;
+}
+
+function showOwnCreate(typeKey: string, manifest: Json = targetManifest, options: { sites?: Json; scopeSite?: string | null } = {}) {
+  const model = readForm(manifest, "en");
+  const fake = ownCreateHost(options);
+  let created: { entry: string; missing: readonly string[] } | null = null;
+  render(
+    <FakeAdmin services={servicesFor(fake)} queries={testQueryClient()}>
+      <StoryRouter path="/content">
+        <CreateStep
+          types={[model.types.get(typeKey)!]}
+          scope={{ model, site: options.scopeSite === undefined ? "main" : options.scopeSite, changeset: null, locale: "en" }}
+          onBack={() => undefined}
+          onCreated={(entry, _type, _changeset, missing) => (created = { entry: entry.id, missing })}
+        />
+      </StoryRouter>
+    </FakeAdmin>,
+  );
+  return { fake, created: () => created };
+}
 
 describe("creating a target on its own", () => {
   it("offers the site's languages with the default chosen from the start, and adds the ones ticked", async () => {
-    const model = readForm(targetManifest, "en");
-    const fake = fakeHost((call): Answer | undefined => {
-      const path = pathOf(call);
-      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
-      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry: formEntry(["en"], "en") } };
-      if (path === `${BASE}/entries/${FORM_ID}` && call.method === "GET") return { status: 200, body: formEntry(["en"], "en") };
-      if (path === `${BASE}/entries/${FORM_ID}/locales` && call.method === "POST") return { status: 201, body: { entry: formEntry(["en", "nb"], "en") } };
-      if (path === `${BASE}/entries/${FORM_ID}/leases`) return { status: 200, body: { entry: FORM_ID, locale: "en", changeset: null, held: true, lease: { locale: "en", layer: null, actor: ola, name: ola.name, since: "2026-11-29T09:00:00Z", expiresAt: "2026-11-29T09:02:00Z" }, takenOver: false, renewAfter: 30 } };
-      if (path === `${BASE}/entries/${FORM_ID}/leases/release`) return { status: 200, body: { released: true } };
-      if (path === `${BASE}/entries/${FORM_ID}/events`) return { status: 200, body: { items: [], next: null } };
-      return undefined;
-    });
-    let created: { entry: string; missing: readonly string[] } | null = null;
-    render(
-      <FakeAdmin services={servicesFor(fake)} queries={testQueryClient()}>
-        <StoryRouter path="/content">
-          <CreateStep
-            types={[model.types.get("form")!]}
-            scope={{ model, site: "main", changeset: null, locale: "en" }}
-            onBack={() => undefined}
-            onCreated={(entry, _type, _changeset, missing) => (created = { entry: entry.id, missing })}
-          />
-        </StoryRouter>
-      </FakeAdmin>,
-    );
+    const { fake, created } = showOwnCreate("form");
     const step = await screen.findByTestId("create-step");
     expect(within(step).getByRole("checkbox", { name: "English" })).toHaveProperty("checked", true);
     expect(within(step).getByRole("checkbox", { name: "Norwegian Bokmål" })).toHaveProperty("checked", false);
     fireEvent.click(within(step).getByRole("checkbox", { name: "Norwegian Bokmål" }));
     fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
     fireEvent.click(within(step).getByRole("button", { name: "Create" }));
-    await waitFor(() => expect(created).not.toBeNull());
+    await waitFor(() => expect(created()).not.toBeNull());
     expect(creates(fake)[0]!.body).toMatchObject({ type: "form", site: "main", locale: "en", target: "shared", fields: { title: "Contact form" } });
     expect(localeAdds(fake).map((c) => c.body)).toEqual([{ locale: "nb", target: "shared" }]);
-    expect(created!.missing).toEqual([]);
+    expect(created()!.missing).toEqual([]);
+  });
+
+  it.each([
+    { name: "a site with one language", typeKey: "form", sites: [{ id: "main", locales: ["en"], defaultLocale: "en", urlStrategy: "singleLocale", origin: null, aliases: [], indexable: false }] },
+    { name: "a type no marked field can refer to", typeKey: "note", sites: undefined },
+  ])("shows no language choice for $name, and creates as before", async ({ typeKey, sites }) => {
+    const { fake, created } = showOwnCreate(typeKey, targetManifest, sites === undefined ? {} : { sites });
+    const step = await screen.findByTestId("create-step");
+    expect(within(step).queryByRole("checkbox")).toBeNull();
+    expect(within(step).queryByTestId("create-languages")).toBeNull();
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Note" } });
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(created()).not.toBeNull());
+    expect(creates(fake)[0]!.body).toEqual({ type: typeKey, ...(typeKey === "form" ? { site: "main" } : {}), locale: "en", target: "shared", fields: { title: "Note" } });
+    expect(localeAdds(fake)).toHaveLength(0);
+  });
+
+  it("limits the languages to the site chosen in the dialog", async () => {
+    const multiSite = JSON.parse(JSON.stringify(targetManifest)) as { types: { key: string; allowedSites?: string[] }[] };
+    multiSite.types.find((ty) => ty.key === "form")!.allowedSites = ["main", "docs"];
+    const sites: Json = [
+      { id: "main", locales: ["en", "nb"], defaultLocale: "en", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Main" },
+      { id: "docs", locales: ["en", "sv"], defaultLocale: "sv", urlStrategy: "localePrefixExceptDefault", origin: null, aliases: [], indexable: false, label: "Docs" },
+    ];
+    const { fake, created } = showOwnCreate("form", multiSite as unknown as Json, { sites, scopeSite: null });
+    const step = await screen.findByTestId("create-step");
+    fireEvent.click(within(step).getByRole("checkbox", { name: "Norwegian Bokmål" }));
+    fireEvent.change(within(step).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
+    fireEvent.click(within(step).getByRole("button", { name: /Site/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Docs" }));
+    await waitFor(() => expect(within(step).queryByRole("checkbox", { name: "Norwegian Bokmål" })).toBeNull());
+    expect(within(step).getByRole("checkbox", { name: "Swedish" })).toHaveProperty("checked", true);
+    fireEvent.click(within(step).getByRole("button", { name: "Create" }));
+    await waitFor(() => expect(created()).not.toBeNull());
+    expect(creates(fake)[0]!.body).toMatchObject({ type: "form", site: "docs", locale: "sv", target: "shared", fields: { title: "Contact form" } });
+    expect(localeAdds(fake)).toHaveLength(0);
+  });
+});
+
+describe("the New entry dialog", () => {
+  it("shows a language that couldn't be added and still opens the entry", async () => {
+    const model = readForm(targetManifest, "en");
+    const fake = fakeHost((call): Answer | undefined => {
+      const path = pathOf(call);
+      if (path === `${BASE}/access`) return { status: 200, body: accessOf({ operations }) };
+      if (path === `${BASE}/entries` && call.method === "POST") return { status: 201, body: { entry: formEntry(["en"], "en") } };
+      if (path === `${BASE}/entries/${FORM_ID}/locales` && call.method === "POST") return problem(403, "refused", "missingPermission", "You can't add this language.", "Ask for access.");
+      if (path === `${BASE}/entries/${FORM_ID}` && call.method === "GET") return { status: 200, body: formEntry(["en"], "en") };
+      return undefined;
+    });
+    let pathname = () => "";
+    function Page() {
+      const [built] = useMemo(() => {
+        const root = createRootRoute({ component: () => <Outlet /> });
+        const any = createRoute({
+          getParentRoute: () => root,
+          path: "$",
+          component: () => (
+            <NewEntryDialog
+              isOpen
+              onClose={() => undefined}
+              types={[model.types.get("form")!]}
+              scope={{ model, site: "main", changeset: null, locale: "en" }}
+              heading="New form"
+            />
+          ),
+        });
+        return [createRouter({ routeTree: root.addChildren([any]), basepath: "/admin", history: createMemoryHistory({ initialEntries: ["/admin/content/types/form"] }) })] as const;
+      }, []);
+      pathname = () => built.state.location.pathname;
+      return <RouterProvider router={built} />;
+    }
+    render(
+      <FakeAdmin services={servicesFor(fake)} queries={testQueryClient()}>
+        <Page />
+      </FakeAdmin>,
+    );
+    const dialog = await screen.findByTestId("new-entry-dialog");
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: "Norwegian Bokmål" }));
+    fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Contact form" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create" }));
+    const warning = await within(dialog).findByTestId("create-missing-languages");
+    expect(warning.textContent).toContain("Norwegian Bokmål");
+    expect(pathname()).toBe("/content/types/form");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Open it" }));
+    await waitFor(() => expect(pathname()).toBe(`/entries/${FORM_ID}`));
   });
 });
 
@@ -304,10 +448,10 @@ function problemsRouter(error: AroniaError, changeset: string | null) {
   return createRouter({ routeTree: root.addChildren([any]), basepath: "/admin", history: createMemoryHistory({ initialEntries: [`/admin/entries/${PAGE_ID}`] }) });
 }
 
-function renderProblems(handler: ReturnType<typeof fakeHost>, changeset: string | null = null) {
+function renderProblems(handler: ReturnType<typeof fakeHost>, changeset: string | null = null, browserLanguages: readonly string[] = ["en-US"]) {
   const created = { current: problemsRouter(refusal(), changeset) };
   render(
-    <FakeAdmin services={servicesFor(handler)} queries={testQueryClient()}>
+    <FakeAdmin services={servicesFor(handler, { browserLanguages })} queries={testQueryClient()}>
       <RouterProvider router={created.current} />
     </FakeAdmin>,
   );
@@ -320,15 +464,19 @@ describe("adding a missing language from the publish refusal", () => {
     const { router } = renderProblems(fake);
     const button = await screen.findByRole("button", { name: "Add Norwegian Bokmål to Contact form" });
     expect(screen.getByText("A language is missing")).toBeTruthy();
-    expect(screen.getByText("It uses an entry that has no text in this language yet.")).toBeTruthy();
-    expect(screen.getByText("Needs Contact form in Norwegian Bokmål.")).toBeTruthy();
+    expect(screen.getByText("Contact form has no text in Norwegian Bokmål yet.")).toBeTruthy();
+    expect(screen.getByText("Add the language, then publish.")).toBeTruthy();
+    expect(screen.queryByText("Needs Contact form in Norwegian Bokmål.")).toBeNull();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(button);
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/entries/${FORM_ID}/locales`)).toHaveLength(1));
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/entries/${FORM_ID}/locales`)!.body).toEqual({ locale: "nb", target: "shared" });
-    const notice = await screen.findByTestId("language-added-nb");
+    const notice = await screen.findByTestId(`language-added-${FORM_ID}-nb`);
+    expect(notice.getAttribute("role")).toBe("status");
     expect(notice.textContent).toContain("Norwegian Bokmål was added to Contact form.");
-    fireEvent.click(within(notice).getByRole("button", { name: "Open Contact form in Norwegian Bokmål" }));
+    const open = within(notice).getByRole("button", { name: "Open Contact form in Norwegian Bokmål" });
+    await waitFor(() => expect(document.activeElement).toBe(open));
+    fireEvent.click(open);
     await waitFor(() => expect(router()!.state.location.pathname).toBe(`/entries/${FORM_ID}`));
     expect(queryOf({ path: `${router()!.state.location.pathname}${router()!.state.location.searchStr}`, body: null, method: "GET", authorization: null, idempotencyKey: null, file: null, confirmToken: null }).get("locale")).toBe("nb");
   });
@@ -354,7 +502,7 @@ describe("adding a missing language from the publish refusal", () => {
       fix: null,
       errors: [
         { pointer: "/fields/form", code: "targetLanguageMissing", message: "No nb.", entry: PAGE_ID, locale: "nb", target: FORM_ID },
-        { pointer: "/fields/form", code: "targetLanguageMissing", message: "No sv.", entry: PAGE_ID, locale: "sv", target: second },
+        { pointer: "/fields/form", code: "targetLanguageMissing", message: "No nb.", entry: PAGE_ID, locale: "nb", target: second },
       ],
     });
     const fake = fakeHost((call): Answer | undefined => {
@@ -380,15 +528,25 @@ describe("adding a missing language from the publish refusal", () => {
       </FakeAdmin>,
     );
     const first = await screen.findByRole("button", { name: "Add Norwegian Bokmål to Contact form" });
-    const secondButton = await screen.findByRole("button", { name: "Add Swedish to Sign up" });
+    const secondButton = await screen.findByRole("button", { name: "Add Norwegian Bokmål to Sign up" });
     expect(first).toBeTruthy();
     expect(secondButton).toBeTruthy();
+    expect(first.getAttribute("data-testid")).toBe(`add-language-${FORM_ID}-nb`);
+    expect(secondButton.getAttribute("data-testid")).toBe(`add-language-${second}-nb`);
+  });
+
+  it("names the target and the language in Norwegian too", async () => {
+    renderProblems(refusalHost(), null, ["nb-NO"]);
+    expect(await screen.findByRole("button", { name: "Legg til norsk bokmål i Contact form" })).toBeTruthy();
+    expect(screen.getByText("Det mangler et språk")).toBeTruthy();
+    expect(screen.getByText("Contact form har ikke tekst på norsk bokmål ennå.")).toBeTruthy();
+    expect(screen.getByText("Legg til språket, og publiser.")).toBeTruthy();
   });
 
   it("shows why and no button when the entry's rights don't cover changing it in that language", async () => {
     const fake = refusalHost({ rights: { variant: [], invariant: [], matchedItems: false } });
     renderProblems(fake);
-    const why = await screen.findByTestId("add-language-no-permission-nb");
+    const why = await screen.findByTestId(`add-language-no-permission-${FORM_ID}-nb`);
     expect(why.textContent).toBe("You can't add Norwegian Bokmål to Contact form: your access doesn't cover it.");
     expect(screen.queryByRole("button", { name: /Add Norwegian/ })).toBeNull();
     // The rule comes from the target entry's rights, read in the missing language.

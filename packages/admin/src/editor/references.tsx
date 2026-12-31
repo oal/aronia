@@ -142,7 +142,7 @@ export function RefEditor(p: FieldEditorProps) {
       )}
       {missingLanguages.length > 0 ? (
         <Notice tone="warning" role="alert" testId="ref-missing-languages">
-          <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l))) })}</p>
+          <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
         </Notice>
       ) : null}
       <EntryPicker
@@ -251,7 +251,7 @@ export function RefsEditor(p: FieldEditorProps) {
       )}
       {missingLanguages.length > 0 ? (
         <Notice tone="warning" role="alert" testId="ref-missing-languages">
-          <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l))) })}</p>
+          <p>{t("editor.ref.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
         </Notice>
       ) : null}
       <EntryPicker

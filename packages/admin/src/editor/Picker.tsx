@@ -67,13 +67,18 @@ export function EntryPicker({
   /** For a [RequiresTargetLanguage] reference: every language the opened entry has, the edited one first. */
   languages?: readonly string[] | undefined;
 }) {
-  // Once Create new has made the entry, the dialog closes only through Done, which picks it.
+  // Once Create new has made the entry, the dialog closes only through Done, which picks it. While creating is under
+  // way it can't be closed either, or an entry would be left behind unpicked.
   const [created, setCreated] = useState(false);
+  const [working, setWorking] = useState(false);
   useEffect(() => {
-    if (!isOpen) setCreated(false);
+    if (!isOpen) {
+      setCreated(false);
+      setWorking(false);
+    }
   }, [isOpen]);
   return (
-    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={!created} isKeyboardDismissDisabled={created}>
+    <ModalOverlay className="modal-overlay" isOpen={isOpen} onOpenChange={onOpenChange} isDismissable={!created && !working} isKeyboardDismissDisabled={created || working}>
       <Modal className="modal modal-wide">
         <Dialog className="dialog picker" data-testid="entry-picker">
           {({ close }) => (
@@ -88,8 +93,12 @@ export function EntryPicker({
               mayCreate={mayCreate}
               start={start}
               languages={languages}
+              onBusy={setWorking}
               onClose={close}
-              onCreated={() => setCreated(true)}
+              onCreated={() => {
+                setWorking(false);
+                setCreated(true);
+              }}
               onPick={(entry) => {
                 close();
                 onPick(entry);
@@ -122,6 +131,7 @@ function PickerBody({
   mayCreate,
   start,
   languages,
+  onBusy,
   onClose,
   onCreated,
   onPick,
@@ -136,6 +146,7 @@ function PickerBody({
   mayCreate: boolean;
   start: "search" | "create";
   languages: readonly string[] | undefined;
+  onBusy: (busy: boolean) => void;
   onClose: () => void;
   onCreated: () => void;
   onPick: (entry: Picked) => void;
@@ -160,6 +171,7 @@ function PickerBody({
           types={creatable}
           reference={reference}
           languages={languages}
+          onBusy={onBusy}
           onBack={() => (start === "create" ? onClose() : setStep({ kind: "search" }))}
           onCreated={(entry, type, changeset, missingLanguages) => {
             onCreated();

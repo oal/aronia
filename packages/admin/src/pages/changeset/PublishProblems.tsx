@@ -4,10 +4,10 @@
 // The errors are the core's; nothing here decides what is allowed.
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isAroniaError, type ProblemError, type ProblemFix } from "@aronia-cms/client";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { aboutFields, brokenRequest, cyclePages, describeAdding, describeProblem, errorHint, errorsToShow, errorText } from "../../api.js";
+import { aboutFields, brokenRequest, cyclePages, describeAdding, describeProblem, errorHint, errorsToShow, errorText, type ProblemView } from "../../api.js";
 import { mayRun, useAccess, useApp } from "../../app.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { ProblemNotice } from "../../components/Problem.js";
@@ -62,6 +62,29 @@ export function useEntryReads(ids: readonly string[], changeset: string | null):
   );
 }
 
+/**
+ * The refusal of a missing target language in the editor's words, naming each target and its language. Returns null
+ * for any other error.
+ */
+export function useTargetLanguageProblem(error: unknown, changeset: string | null): ProblemView | null {
+  const i18n = useI18n();
+  const missing = useMemo(() => {
+    if (!isAroniaError(error) || error.reason !== "targetLanguageMissing") return [];
+    return error.fieldErrors.filter((e) => e.code === "targetLanguageMissing" && e.target !== undefined && e.locale !== undefined).map((e) => ({ target: e.target!, locale: e.locale! }));
+  }, [error]);
+  const titles = useEntryTitles(
+    missing.map((m) => m.target),
+    changeset,
+  );
+  if (missing.length === 0) return null;
+  const base = describeProblem(error, i18n);
+  const untitled = i18n.t("entry.untitled");
+  const sentences = [...new Map(missing.map((m) => [`${m.target}|${m.locale}`, m])).values()].map((m) =>
+    i18n.t("reason.targetLanguageMissing.each", { target: titles.get(m.target)?.title ?? untitled, language: i18n.languageName(m.locale, true) }),
+  );
+  return { ...base, message: sentences.join(" "), hint: i18n.t("reason.targetLanguageMissing.hint") };
+}
+
 /** The model's form, for field labels (the schema is read once and cached). */
 export function useFormModel(): FormModel {
   const i18n = useI18n();
@@ -82,17 +105,36 @@ export function fieldOf(model: FormModel, type: string | undefined, pointer: str
   return { key, label, own: pointer.split("/").length === 3 || /^\d+$/.test(inner) ? { key, label } : { key: inner, label: humanizeKey(inner) } };
 }
 
-export function PublishProblems({ error, changeset, entry, onFixDone }: { error: unknown; changeset: string | null; entry?: string | undefined; onFixDone?: () => void }) {
+export function PublishProblems({
+  error,
+  changeset,
+  entry,
+  onFixDone,
+  onLanguageAdded,
+}: {
+  error: unknown;
+  changeset: string | null;
+  entry?: string | undefined;
+  onFixDone?: () => void;
+  onLanguageAdded?: (added: AddedLanguage) => void;
+}) {
   // The notice lists a loop's pages itself; its one error says no more.
   const errors: readonly ProblemError[] = isAroniaError(error) && cyclePages(error.reason, error.extensions).length === 0 ? errorsToShow(error.reason, error.fieldErrors) : [];
   // What is wrong is in the scheduled request, which has titles and fields the open layer may not.
   const broken = isAroniaError(error) ? brokenRequest(error.reason, error.extensions) : null;
   const i18n = useI18n();
+  const targetLanguage = useTargetLanguageProblem(error, changeset);
   // The fields listed say what the core's own sentence says with their keys.
-  const problem = isAroniaError(error) && errors.length > 0 && aboutFields(error.reason) ? { ...describeProblem(error, i18n), message: i18n.t("problem.fields.text"), hint: null } : undefined;
+  const problem =
+    targetLanguage ??
+    (isAroniaError(error) && errors.length > 0 && aboutFields(error.reason) ? { ...describeProblem(error, i18n), message: i18n.t("problem.fields.text"), hint: null } : undefined);
+  const added = onLanguageAdded === undefined && onFixDone === undefined ? undefined : (info: AddedLanguage) => {
+    onLanguageAdded?.(info);
+    onFixDone?.();
+  };
   return (
     <ProblemNotice {...(problem ? { problem } : { error })} changeset={changeset}>
-      <ProblemList errors={errors} changeset={broken?.id ?? changeset} entry={broken ? undefined : entry} />
+      <ProblemList errors={errors} changeset={broken?.id ?? changeset} entry={broken ? undefined : entry} onLanguageAdded={added} />
       {isAroniaError(error) && broken === null ? <ProblemFixButton fix={error.fix} changeset={changeset} onDone={onFixDone} /> : null}
     </ProblemNotice>
   );
@@ -159,8 +201,53 @@ export function ProblemFixButton({ fix, changeset, onDone }: { fix: ProblemFix |
   );
 }
 
+/** A language added to a referenced entry from the publish refusal, for the notice that offers to open it. */
+export interface AddedLanguage {
+  target: string;
+  locale: string;
+  title: string;
+  changeset: string | null;
+}
+
+/** The notice after a language was added: it stays after the refusal goes, with a button to open the entry there. */
+export function LanguageAddedNotice({ added }: { added: AddedLanguage }) {
+  const i18n = useI18n();
+  const { t } = i18n;
+  const navigate = useNavigate();
+  const open = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    open.current?.focus();
+  }, []);
+  const language = i18n.languageName(added.locale);
+  return (
+    <Notice tone="success" role="status" testId={`language-added-${added.target}-${added.locale}`}>
+      <p>{t("publish.targetLanguage.added", { language, target: added.title })}</p>
+      <Button
+        ref={open}
+        size="sm"
+        data-testid={`open-language-${added.target}-${added.locale}`}
+        onPress={() => void navigate({ to: "/entries/$id", params: { id: added.target }, search: { locale: added.locale, ...(added.changeset ? { changeset: added.changeset } : {}) } })}
+      >
+        {t("publish.targetLanguage.open", { language, target: added.title })}
+      </Button>
+    </Notice>
+  );
+}
+
 /** A problem's errors, each with the entry and field it is about; `inRow` where the entry is named beside them already. */
-export function ProblemList({ errors, changeset, entry, inRow = false }: { errors: readonly ProblemError[]; changeset: string | null; entry?: string | undefined; inRow?: boolean }) {
+export function ProblemList({
+  errors,
+  changeset,
+  entry,
+  inRow = false,
+  onLanguageAdded,
+}: {
+  errors: readonly ProblemError[];
+  changeset: string | null;
+  entry?: string | undefined;
+  inRow?: boolean;
+  onLanguageAdded?: ((added: AddedLanguage) => void) | undefined;
+}) {
   const i18n = useI18n();
   const { t } = i18n;
   const model = useFormModel();
@@ -176,6 +263,7 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
         const field = fieldOf(model, known?.type, e.pointer, t);
         const target = e.target ? titles.get(e.target) : undefined;
         const targetTitle = target?.title ?? untitled;
+        const missingLanguage = e.code === "targetLanguageMissing" && e.target !== undefined && e.locale !== undefined;
         return (
           <li key={i} className="problem-entry" data-code={e.code}>
             <div className="problem-summary">
@@ -189,7 +277,7 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
                   {inRow && field ? field.label : `${known?.title ?? untitled}${field ? ` · ${field.label}` : ""}`}
                 </Link>
               ) : null}
-              {e.locale && e.code !== "targetLanguageMissing" ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}
+              {e.locale && !missingLanguage ? <span className="chip">{i18n.languageName(e.locale)}</span> : null}
               {e.code === "requiredRefNotLive" && e.target ? (
                 <span>
                   {i18n.rich("publish.mustPublishFirst", {
@@ -200,14 +288,12 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
                     ),
                   })}
                 </span>
-              ) : e.code === "targetLanguageMissing" && e.target && e.locale ? (
-                <span>{t("publish.targetLanguage.row", { target: targetTitle, language: i18n.languageName(e.locale) })}</span>
-              ) : (
+              ) : missingLanguage ? null : (
                 <span>{errorText(e, i18n, field?.own ?? null)}</span>
               )}
             </div>
-            {e.code === "targetLanguageMissing" && e.target && e.locale ? (
-              <TargetLanguageFix target={e.target} locale={e.locale} changeset={changeset} targetTitle={targetTitle} />
+            {missingLanguage ? (
+              <TargetLanguageFix target={e.target!} locale={e.locale!} changeset={changeset} targetTitle={targetTitle} onAdded={onLanguageAdded} />
             ) : null}
             {errorHint(e) ? <p className="notice-hint">{errorHint(e)}</p> : null}
           </li>
@@ -223,14 +309,25 @@ export function ProblemList({ errors, changeset, entry, inRow = false }: { error
  * so a matched list keeps its items with empty texts) and then offers to open the entry there. Someone whose rights
  * don't cover that language gets the reason and no button.
  */
-function TargetLanguageFix({ target, locale, changeset, targetTitle }: { target: string; locale: string; changeset: string | null; targetTitle: string }) {
+function TargetLanguageFix({
+  target,
+  locale,
+  changeset,
+  targetTitle,
+  onAdded,
+}: {
+  target: string;
+  locale: string;
+  changeset: string | null;
+  targetTitle: string;
+  onAdded?: ((added: AddedLanguage) => void) | undefined;
+}) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
   const access = useAccess().data;
-  const navigate = useNavigate();
   const [busy, setBusy] = useState(false);
-  const [added, setAdded] = useState(false);
+  const [added, setAdded] = useState<AddedLanguage | null>(null);
   const [error, setError] = useState<unknown>(null);
   const read = useQuery({
     queryKey: ["target-language", target, locale, changeset],
@@ -238,25 +335,14 @@ function TargetLanguageFix({ target, locale, changeset, targetTitle }: { target:
     retry: false,
     staleTime: 60_000,
   });
-  const language = i18n.languageName(locale);
-  const open = () =>
-    void navigate({ to: "/entries/$id", params: { id: target }, search: { locale, ...(changeset ? { changeset } : {}) } });
-  if (added) {
-    return (
-      <Notice tone="success" testId={`language-added-${locale}`}>
-        <p>{t("publish.targetLanguage.added", { language, target: targetTitle })}</p>
-        <Button size="sm" onPress={open} data-testid={`open-language-${locale}`}>
-          {t("publish.targetLanguage.open", { language, target: targetTitle })}
-        </Button>
-      </Notice>
-    );
-  }
+  const language = i18n.languageName(locale, true);
+  if (added !== null) return onAdded === undefined ? <LanguageAddedNotice added={added} /> : null;
   if (read.isError) return <ProblemNotice error={read.error} />;
   if (!read.data) return null;
   const mayAdd = mayRun(access, "entries.addLocale") && writes(rightsFor(access, read.data.sys.site, read.data.type, read.data.sys.rights));
   if (!mayAdd) {
     return (
-      <p className="field-hint" data-testid={`add-language-no-permission-${locale}`}>
+      <p className="field-hint" data-testid={`add-language-no-permission-${target}-${locale}`}>
         {t("publish.targetLanguage.noPermission", { language, target: targetTitle })}
       </p>
     );
@@ -266,7 +352,9 @@ function TargetLanguageFix({ target, locale, changeset, targetTitle }: { target:
     setError(null);
     try {
       await api.call("entries.addLocale", { entry: target, locale, ...(changeset ? { changeset } : { target: "shared" }) });
-      setAdded(true);
+      const info = { target, locale, title: targetTitle, changeset };
+      setAdded(info);
+      onAdded?.(info);
     } catch (err) {
       setError(err);
     } finally {
@@ -274,8 +362,8 @@ function TargetLanguageFix({ target, locale, changeset, targetTitle }: { target:
     }
   };
   return (
-    <div className="target-language-fix" data-testid={`target-language-fix-${locale}`}>
-      <Button size="sm" onPress={() => void add()} isDisabled={busy} data-testid={`add-language-${locale}`}>
+    <div className="target-language-fix" data-testid={`target-language-fix-${target}-${locale}`}>
+      <Button size="sm" onPress={() => void add()} isDisabled={busy} data-testid={`add-language-${target}-${locale}`}>
         {busy ? t("publish.targetLanguage.adding") : t("publish.targetLanguage.add", { language, target: targetTitle })}
       </Button>
       {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}

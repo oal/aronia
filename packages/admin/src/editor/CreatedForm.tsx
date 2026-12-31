@@ -76,7 +76,7 @@ export function CreatedForm({
         <p className="muted">{t("picker.create.created", { type: typeLabel(model, type.key) })}</p>
         {missingLanguages.length > 0 ? (
           <Notice tone="warning" role="alert" testId="create-missing-languages">
-            <p>{t("picker.create.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l))) })}</p>
+            <p>{t("picker.create.missingLanguages", { languages: i18n.list(missingLanguages.map((l) => i18n.languageName(l, true))) })}</p>
           </Notice>
         ) : null}
         <LeaseNotice lease={lease} form={{ session, model, type }} onTakeOver={() => void takeOver().then(() => session.reread())} testId="create-lease" />

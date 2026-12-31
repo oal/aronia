@@ -299,7 +299,7 @@ assets never use the document, and a region of the page can't be edited in place
   fields whose `requiresPermission` the person lacks. Nothing read-only is marked as required.
 - **An invariant field** says that all languages share it. A change in any language's form changes it for every one.
 - **In a changeset**, the fields it changes are marked.
-- **A list item's own problem** shows on the item.
+- **A problem with a list item itself** shows on the item, folded or open.
 - **Focus moves nothing.** A message or hint that shows when a field is entered or left has its room beforehand. Otherwise what a
   person presses below moves before the press ends.
 - **A key press draws only the row it changes.** An editor that reads another field's value must subscribe to it.
@@ -326,7 +326,8 @@ assets never use the document, and a region of the page can't be edited in place
 | `json` | A code textarea that checks the JSON parses |
 | `blob` | An upload (asset types; [Assets](#assets)) |
 
-- **Every editor is registered by key in one registry**, looked up by format then kind; a kind without one shows as read-only JSON ([04](04-schema.md#field-types)). **Placeholders** show in empty inputs and rich text.
+- **Every editor is registered by key in one registry**, looked up per field by format then kind; without one, a kind shows as read-only JSON. A module's own field type will get its editor the same way ([04](04-schema.md#field-types)).
+- **Placeholders** ([04](04-schema.md#editor-and-query-metadata)) show in empty inputs and in rich text's empty first paragraph.
 - **Insert anywhere.** A new item in a list can go above or below any other, from the item's menu. The insert point between two items is for the
   pointer only, so a list gains no tab stop per gap.
 - **A value that can't be sent yet** (a half number, invalid JSON, an unsafe link) stays marked in the field and is sent once valid.
@@ -334,10 +335,10 @@ assets never use the document, and a region of the page can't be edited in place
 - **A text that is emptied** is stored as `null` when the field is nullable, else as an empty text.
 - **References** show the title in the form's layer, so an entry that isn't published has its draft's title.
 
-**The entry picker** searches entries of the allowed types in the current layer, showing title, type, status and locale. **Create new…** makes
-an entry of a type the field takes: title and slug first (and a page's parent), then its own form in the same dialog. Once it exists, only **Done** closes the dialog and picks it; it is written where
-the form's edits go. A create tried again after a lost answer makes no second entry.
-A `[RequiresTargetLanguage]` reference gives the new entry all the open entry's languages, the edited one first, the others empty (`entries.addLocale`), named in the dialog. If one fails, the entry is still picked and the missing ones named. On its own, an entry picks its languages, from the site's default.
+**The entry picker** searches entries of the allowed types in the current layer, with title, type, status and locale. **Create new…** makes
+an entry of a type the field takes: title and slug first (and a page's parent), then its own form in the same dialog. Once it exists, only **Done** closes and picks it; it is written where
+the form's edits go. A create retried after a lost answer makes no second entry.
+A `[RequiresTargetLanguage]` reference gives the new entry the open entry's languages, the edited one first, the others empty (`entries.addLocale`), named in the dialog; if one fails, the entry is still picked and it is named. A marked reference's target type offers languages on its own only if the site has several, from its default; other types are created as before.
 
 ### Rich text
 
@@ -400,27 +401,27 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
 - **A type has languages when any of its fields is localized**, as the core decides which types have variants. The manifest's
   `types[].localized` is only the default for the type's fields, so the admin doesn't go by it.
 - **Translate** shows another locale's value, read-only, beside each localized field, matched by item key inside lists. **Copy** takes one over.
-  Invariant fields aren't repeated. It starts at the site's default, until the person picks.
-- The stage follows the form's locale.
+  Invariant fields aren't repeated. The other locale is the site's default when the form is in another one, until the person picks.
+- The page on the stage follows the form's locale.
 
 ### Saving
 
-- **Autosave.** A change is written a second after typing stops, at once on leaving the field, going elsewhere or hiding
-  the tab. While typing goes on, the first words go after half a second, then a write every five. Each write has the paths that
-  changed, the revision the form last saw and an idempotency key. One that didn't arrive is tried again every 30 seconds in a
-  visible tab, and when the connection is back. Leaving with something unsaved asks.
-- **Concurrent changes.** Every unsent change remembers the value it was based on. When the form takes a newer draft, the change is kept
-  if its place still holds that value, dropped if it already holds the new one, and is otherwise a conflict. In rich text, changes to different blocks join.
+- **Autosave.** A change is written a second after typing stops, at once on leaving the field, navigating or hiding
+  the tab. While typing goes on, the first words go after half a second, then every five. Each write has its changed paths, the last revision seen
+  and an idempotency key. One that didn't arrive is tried again every 30 seconds in a visible tab, and on reconnect.
+  Leaving with something unsaved asks.
+- **Concurrent changes.** Each unsent change remembers its base value. When the form takes a newer draft, the change is kept
+  if its place still holds that value, dropped if it already holds the new one, else it is a conflict. In rich text, changes to different blocks join.
   Nobody's save is overwritten unseen.
 - **A value is compared by what it refers to**, so publishing a referenced entry is no conflict.
-- **A refused change is held.** The draft is read again first, and if it has moved the change is rebased as after a conflict. Otherwise the changes the refusal names
-  are held in their fields with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all; each can be
+- **A refused change is held.** The draft is read again first; if it moved, the change is rebased as after a conflict. Otherwise the changes the refusal names
+  are held with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all; each can be
   tried again, changed or discarded.
-- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form,
-  and a notice says so. Once published, the form goes there by itself and says the entry is live, with a link.
+- **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form;
+  a notice says so. Once published, it goes there by itself and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
-- **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run. The history keeps it.
+- **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run; history keeps it.
 - **A write of another kind** (a restore, say) waits for what was typed, and takes what is typed meanwhile
   with it. When the draft moves (scheduled, say), the form takes no text until the next one is there.
 
@@ -464,13 +465,13 @@ problems show on their fields as they come back.
 
 ### Publishing
 
-- **From the shared draft**, Publish… opens a dialog about the entry it was opened from, ticked. The person's other unpublished edits and then
+- **From the shared draft**, Publish… opens a dialog about the entry it came from, ticked. The person's other unpublished edits and then
   others', with their names, are listed under it, unticked: the site's own edits and those of entries that belong to no site, not an entry
   whose shared draft moved into a changeset. One dry run of `entries.publish` for everything ticked says what each
   would publish or its problems, each linked to its field.
-- **A ticked entry with a problem stops the publish** until the person unticks it. The
+- **A ticked entry with a problem stops the publish** until it is unticked. The
   other rows say nothing meanwhile, since a refused dry run doesn't tell.
-- **A matched list publishes ready languages**: ready ones are ticked, the others named with the core's reason. Another tab showing a changed language reads it again and reloads its page once no edit is open or unsaved.
+- **A matched list publishes ready languages**: ready ones are ticked, the others named with the core's reason. Another tab showing a changed language reads it again and reloads once no edit is open or unsaved.
 - **What is ticked goes live together or not at all** ([06](06-api.md#publishing-entries-together)).
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it; it follows when unticked,
@@ -494,7 +495,7 @@ problems show on their fields as they come back.
   - One that failed at its time is first in Today for those who may end it, and over the bar: why, and that it is tried again.
 - **Unpublish, Delete, Restore and Duplicate** run their operation's dry run first. Any operation that asks for confirmation
   (`confirmationRequired`) shows what its dry run showed and confirms with its token.
-- **A missing target language** (`targetLanguageMissing`) has a button per target and language, such as **Add Norwegian to Contact form**, adding it in that layer (`entries.addLocale`) and offering to open it there. The entry's rights (`sys.rights`) decide; without them it says why, with no button.
+- **A missing target language** (`targetLanguageMissing`) has a button per target and language, such as **Add Norwegian to Contact form**: it adds it in that layer (`entries.addLocale`) and offers to open it there. The entry's rights (`sys.rights`) decide; without them it says why, with no button.
 
 ### Visibility (M20)
 
@@ -742,7 +743,7 @@ a schema plan, a [document](#documents) under System with *Approve* in the bar.
   to the shared draft, and throwing them away is a choice of its own. The dialog says what isn't kept as it is, and names the entries that must go first.
 - **A matched list's languages with shared drafts enter a request together.** In a conflict the request's value wins, and the other is in History. Taking out an incomplete language moves its texts to the shared draft.
 - **Abandon** shows its dry run first.
-- **The page reads the changeset again** every 30 seconds, and when the tab comes back into view. When its content hash changes, the changes and the problems are read again too.
+- **The page reads the changeset again** every 30 seconds and when the tab comes back into view; when its content hash changes, the changes and problems are read again too.
 
 **Taking one entry out of a scheduled changeset.** A scheduled changeset takes no writes, so this is three steps: `changesets.unschedule`, `changesets.removeEntry` and `changesets.schedule` with the same time.
 
@@ -946,7 +947,7 @@ first of them. A page opened by hand without its permission says so. The forms s
 Only with the [forms package](10-platform.md#forms).
 
 - **The list** (`/admin/forms`) has one row per form: title, site when several, state, the unhandled count standing out, the total muted and spam only when nonzero. Deleted says Deleted only. A row opens the inbox; Edit form is its second action. Forms with unhandled items come first.
-- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line, cut with an ellipsis. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only when three days away or less, and no answers says "No text". The whole row opens it; its only action is the handle icon, which holds Delete. It opens on `handled: false`; a filter shows handled ones or all.
+- **The inbox** (`/admin/forms/{form}`) lists a form's submissions across languages, newest first: the first summary answer in bold with the short time at right; the rest muted on one line, cut with an ellipsis. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, which holds Delete. It opens on `handled: false`; a filter shows handled or all.
 - **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one and offers **Undo**. Deleting runs its dry run, says how many and sends its confirm token. A colleague's change says so.
 - **A failed email** has a quiet mark on its row with screen-reader text, and a notice in the opened one with a sentence for each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`), what to do, and that the submission is safe.
 - **Spam** has **Not spam**, which sends its email and event then.
@@ -962,9 +963,8 @@ operations.
 
 - **The section** (`/admin/statistics`) follows the site switcher (under All sites the person picks one first) and opens
   on **To do**: findings, each with a count, why it matters and an action, in three groups (people can't find it; AI may
-  be out of date; popular, not updated in a year). A finding can be dismissed for everyone on the site; it returns
-  when its count doubles or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and
-  **Sources**, for the last 7, 28 or 90 days.
+  be out of date; popular but old). A finding can be dismissed for everyone on the site; it returns when its count doubles
+  or after 90 days. The other tabs are **Pages**, **Searches**, **Missing pages** and **Sources**, for 7, 28 or 90 days.
 - **People and AI never share a chart or a total.** People are violet, AI grey, and both are named in words. The numbers are called searches, views and
   fetches, and nothing claims more than they show: "hasn't fetched it since it changed", not "has an old copy".
 - **Elsewhere**: Today shows the first four findings, under All sites from each site in turn; the editor's Details tab
@@ -973,7 +973,7 @@ operations.
 - **Actions** use what is there: Create a page is the Content section's create step with the title filled in, Create redirect an ordinary `redirect` entry in the
   layer the person works in, whose `from` is the address as a URL has it (addresses are counted decoded, so a `%`, `?` or `#` in one is encoded).
 - **A redirect's form** is the model's own: status takes 410 (gone) with no target, and labels and help come from the
-  model (the built-in `Redirect` type's are English, translated in a site's `Labels.nb.resx` when it has one).
+  model (the built-in `Redirect` type's are English, translated in a site's `Labels.nb.resx`).
 - **With a limited grant** a person sees the numbers of the entries they reach, and neither the tabs nor the findings about the whole site.
 - **A change** is a percentage, "No change", "New" where there was nothing or almost nothing before, or "Too early to compare" where the days before weren't all
   counted.
@@ -981,7 +981,7 @@ operations.
   match another analytics tool's, with a link to how they are counted ([getaronia.com](https://getaronia.com/docs/topics/statistics)).
 - **It holds no rule.** Which findings there are, their minimums and order, what a bot is and who sees what come from the core. Strangers type the terms and addresses: they show as text.
 
-The filters, period and sorting are in the panel, and with the opened page in the address. To do is always about the last 28 days, so it has none.
+The panel holds filters, period and sorting; To do is the last 28 days.
 
 ## Permissions in the admin
 
