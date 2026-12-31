@@ -118,6 +118,34 @@ public sealed class SearchSnippetTests
         Assert.Equal(0, await UnusedAsync(host));
     }
 
+    /// <summary>An offset page's snippets are excerpted like the first page's: from the kept text, from the document, and from drafts.</summary>
+    [Fact]
+    public async Task Snippets_on_an_offset_page_come_from_the_kept_text_and_from_drafts()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (root, guide) = await SeedAsync(host);
+        var kept = await SearchAsync(host, "q=giraffe&limit=2&offset=1&select=sys");
+        Assert.Equal(2, kept["items"]!.AsArray().Count);
+        Assert.All(kept["items"]!.AsArray(), item =>
+        {
+            var snippet = item!["meta"]!["snippet"]!;
+            Assert.NotEmpty((string)snippet["text"]!);
+            Assert.NotEmpty(snippet["matches"]!.AsArray());
+        });
+        await ForgetTextsAsync(host);
+        Assert.Equal(kept.ToJsonString(), (await SearchAsync(host, "q=giraffe&limit=2&offset=1&select=sys")).ToJsonString());
+
+        // Two drafted documents match; a page that skips the first still excerpts the second from its draft.
+        (await Cs.PatchAsync(host, root, null, new JsonObject { ["summary"] = "A drafted giraffe." })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, guide, null, new JsonObject { ["summary"] = "A drafted giraffe." })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "docs", shared: true);
+        var drafted = await SearchAsync(host, "q=drafted&limit=1&offset=1&select=sys", token);
+        var hit = Assert.Single(drafted["items"]!.AsArray());
+        var draftedSnippet = hit!["meta"]!["snippet"]!;
+        Assert.Contains("drafted giraffe", (string)draftedSnippet["text"]!, StringComparison.Ordinal);
+        Assert.NotEmpty(draftedSnippet["matches"]!.AsArray());
+    }
+
     /// <summary>The kept text is the one the C# definition makes of the document, on both storages.</summary>
     [Fact]
     public async Task The_kept_text_is_the_one_the_document_makes()

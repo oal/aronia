@@ -3,7 +3,7 @@ using Aronia.Query;
 
 namespace Aronia.Core.Tests;
 
-/// <summary>Search as you type and the sections of snippets (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search).</summary>
+/// <summary>Search as you type and the sections of snippets (docs/spec/06-api.md#preview-stacks-batch-and-search).</summary>
 public sealed class SearchAsYouTypeTests
 {
     [Theory]

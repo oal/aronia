@@ -1813,8 +1813,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
 
     /// <summary>
     /// <c>GET /search</c>: full-text search in a locale of the site, best match first (<c>ts_rank_cd</c> over the title at
-    /// weight A and the <c>[Searchable]</c> fields at theirs), with the same <c>where</c>, <c>select</c>, visibility and
-    /// paging as a listing. <c>where</c> filters the documents before candidates are chosen. <c>q</c> takes web-search syntax: words, <c>"phrases"</c>, <c>or</c>, <c>-word</c>. Published documents are
+    /// weight A and the <c>[Searchable]</c> fields at theirs), with the same <c>where</c>, <c>select</c>, visibility,
+    /// <c>offset</c> and <c>count</c> as a listing. <c>where</c> filters the documents before candidates are chosen. <c>q</c> takes web-search syntax: words, <c>"phrases"</c>, <c>or</c>, <c>-word</c>. Published documents are
     /// matched through <c>search_documents</c>, which an event consumer keeps current (so a publish shows up after the
     /// indexer's next pass); a preview stack also matches its drafted documents, read as they are now. <c>mode=semantic</c>
     /// ranks by the nearest embeddings of the published documents' chunks, <c>mode=hybrid</c> fuses both lists by
@@ -1864,7 +1864,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         var restricted = UsesRestrictedField(where, [], types);
         var selection = CheckSelection(request.Selection ?? SelectParser.Parse(request.Select), schema, types);
         var limit = Limit(request.Limit);
-        CheckCost(scope, selection, types, limit, QueryCost.Search);
+        var offset = Offset(request.Offset, request.Cursor);
+        CheckCost(scope, selection, types, limit, QueryCost.Search + (request.Count ? QueryCost.SearchCount : 0));
         var typeKeys = request.Type is null ? null : types.Select(t => t.Key).ToList();
         var fields = StoredFields(selection, types.Count > 0 ? types : AllEntryTypes(schema), schema, scope.Reader);
         // The query text's embedding (vector modes): from this replica's cache, else from the provider within the budgets
@@ -1935,6 +1936,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             Mode = mode,
             Vector = vector,
             After = after,
+            Offset = offset,
+            Count = request.Count,
             Snippet = request.Snippet == true,
             Prefix = prefix,
             Cut = fields,
@@ -1959,7 +1962,21 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         {
             tags.Add($"l:{site.Id}:{type}:{locale}");
         }
-        return new QueryResult(new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next }, tags, shaper.Restricted || restricted)
+        var body = new JsonObject { ["items"] = new JsonArray([.. items]), ["next"] = next };
+        if (request.Count && page.Total is { } total)
+        {
+            var totalKind = mode != SearchMode.Fts ? SearchTotalKind.Ranked
+                : page.MoreThanTotal ? SearchTotalKind.MoreThan
+                : SearchTotalKind.Exact;
+            body["total"] = total;
+            body["totalKind"] = totalKind switch
+            {
+                SearchTotalKind.Exact => "exact",
+                SearchTotalKind.MoreThan => "moreThan",
+                _ => "ranked",
+            };
+        }
+        return new QueryResult(body, tags, shaper.Restricted || restricted)
         {
             Cacheable = !fallback && !page.Approximate,
             SearchFallback = fallback,
@@ -2081,7 +2098,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
             {
                 "entries" => Cost(page, (Counted(args) ? QueryCost.Count : 0) + OffsetCost(Int(args, "offset"), Text(args, "cursor"))),
                 "counts" => QueryCost.Count + page,
-                "search" => Cost(page, QueryCost.Search),
+                "search" => Cost(page, QueryCost.Search + (Counted(args) ? QueryCost.SearchCount : 0)),
                 "tree" => Cost(page, QueryCost.Tree),
                 "routes" => page,
                 _ => Cost(1),
@@ -2111,7 +2128,7 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
         ["tree"] = ["site", "root", "depth", "locale", "select", "limit", "cursor"],
         ["singleton"] = ["site", "type", "key", "locale", "select"],
         ["routes"] = ["site", "locale", "limit", "cursor"],
-        ["search"] = ["site", "q", "type", "locale", "where", "mode", "select", "limit", "cursor", "snippet", "prefix"],
+        ["search"] = ["site", "q", "type", "locale", "where", "mode", "select", "limit", "offset", "cursor", "count", "snippet", "prefix"],
     };
 
     private static (string Kind, JsonObject Args) BatchArguments(string name, JsonNode? value)
@@ -2177,7 +2194,8 @@ public sealed class QueryEngine(IStorage storage, SchemaRegistry registry, Query
                 return await SearchAsync(scope, new SearchRequest
                 {
                     Q = Text(args, "q"), Type = Text(args, "type"), Locale = Text(args, "locale"), Where = Where(args), Mode = Text(args, "mode"), Select = Text(args, "select"),
-                    Limit = Int(args, "limit"), Cursor = Text(args, "cursor"), Snippet = Bool(args, "snippet"), Prefix = Bool(args, "prefix"),
+                    Limit = Int(args, "limit"), Offset = Int(args, "offset"), Cursor = Text(args, "cursor"), Count = Counted(args),
+                    Snippet = Bool(args, "snippet"), Prefix = Bool(args, "prefix"),
                 }, ct).ConfigureAwait(false);
         }
     }
@@ -2569,7 +2587,13 @@ public sealed record SearchRequest
 
     public int? Limit { get; init; }
 
+    /// <summary>How many ranked hits to skip before the page (default 0); not with <see cref="Cursor"/>.</summary>
+    public int? Offset { get; init; }
+
     public string? Cursor { get; init; }
+
+    /// <summary><c>count=exact</c>: add <c>total</c> and <c>totalKind</c>.</summary>
+    public bool Count { get; init; }
 
     /// <summary>Whether each item carries <c>meta.snippet</c>: an excerpt of its searchable text with the matches marked.</summary>
     public bool? Snippet { get; init; }

@@ -20,7 +20,7 @@ public sealed class QueryOptions
     public const int DefaultMaxOffset = 10_000;
 
     /// <summary>
-    /// The most entries a listing may skip (<c>Aronia:Query:MaxOffset</c>, default 10 000; zero allows only 0, turning offset off).
+    /// The most entries a listing or a search may skip (<c>Aronia:Query:MaxOffset</c>, default 10 000; zero allows only 0, turning offset off).
     /// More is <c>usage</c>/<c>badInput</c>, from REST, a batch, GraphQL and typed reads alike.
     /// </summary>
     public int MaxOffset { get; set; } = DefaultMaxOffset;
@@ -88,7 +88,7 @@ public sealed class QueryOptions
     /// most this, or what is left of <see cref="StatementTimeout"/> if that is less. It covers every search whose
     /// approximate scan comes back short or groups its chunks into fewer documents than wanted while more matching
     /// chunks exist. When it runs out, the search returns what the approximate HNSW scan found (for hybrid, fused with
-    /// full text), uncached, with a warning (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search). Zero never ranks exactly: those searches are
+    /// full text), uncached, with a warning (docs/spec/06-api.md#preview-stacks-batch-and-search). Zero never ranks exactly: those searches are
     /// answered that way too.
     /// </summary>
     public TimeSpan ExactSearchTimeout { get; set; } = DefaultExactSearchTimeout;

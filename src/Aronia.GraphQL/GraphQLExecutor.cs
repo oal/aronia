@@ -898,6 +898,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 var hits = Subfields(operation, nodes, "SearchConnection", "hits");
                 var select = EntrySelection(operation, [.. Subfields(operation, nodes, "SearchConnection", "nodes"), .. Subfields(operation, hits, "SearchHit", "node")], candidates,
                     forceFragments: true);
+                var count = Selects(operation, nodes, "SearchConnection", "totalCount") || Selects(operation, nodes, "SearchConnection", "totalKind");
                 var request = new SearchRequest
                 {
                     Snippet = Selects(operation, hits, "SearchHit", "snippet"),
@@ -908,10 +909,12 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                     Locale = operation.String(field, "locale"),
                     Where = WhereOf(operation, field),
                     Limit = operation.Int(field, "first"),
+                    Offset = operation.Int(field, "offset"),
                     Cursor = operation.String(field, "after"),
+                    Count = count,
                     Selection = select,
                 };
-                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), QueryCost.Search), select,
+                return new Call(key, root, nodes, site, Cost(schema, select, candidates, PageSize(request.Limit), QueryCost.Search + (count ? QueryCost.SearchCount : 0)), select,
                     (scope, ct) => _engine.SearchAsync(scope, request, ct), body => ProjectConnection(operation, nodes, "SearchConnection", body));
             }
             case "tree":
@@ -1227,6 +1230,12 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "nodes" => new JsonArray([.. (body["items"] as JsonArray ?? []).OfType<JsonObject>().Select(item => ProjectEntry(operation, fields, item))]),
                 "hits" => new JsonArray([.. (body["items"] as JsonArray ?? []).OfType<JsonObject>().Select(item => (JsonNode)ProjectHit(operation, fields, item))]),
                 "totalCount" => body["total"]?.DeepClone(),
+                "totalKind" => body["totalKind"] is JsonValue kind && kind.TryGetValue<string>(out var totalKind) ? totalKind switch
+                {
+                    "moreThan" => "MORE_THAN",
+                    "ranked" => "RANKED",
+                    _ => "EXACT",
+                } : null,
                 "pageInfo" => ProjectPlain(operation, fields, new JsonObject { ["endCursor"] = body["next"]?.DeepClone(), ["hasNextPage"] = body["next"] is not null }, "PageInfo"),
                 _ => null,
             };

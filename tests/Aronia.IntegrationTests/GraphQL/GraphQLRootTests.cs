@@ -132,9 +132,8 @@ public sealed class GraphQLRootTests
         var together = await gql.RunAsync($$"""{ articles(site: "main", offset: 0, after: "{{cursor}}") { nodes { id } } }""");
         Assert.Null(together["data"]?["articles"]);
         Assert.Equal(("usage", "badInput"), ((string?)together["errors"]![0]!["extensions"]!["code"], (string?)together["errors"]![0]!["extensions"]!["reason"]));
-        // A wrong type is refused by GraphQL's own validation, and search and tree have no offset argument.
+        // A wrong type is refused by GraphQL's own validation, and tree has no offset argument.
         Assert.NotNull((await gql.RunAsync("""{ articles(site: "main", offset: "many") { nodes { id } } }"""))["errors"]);
-        Assert.NotNull((await gql.RunAsync("""{ search(site: "main", q: "layering", offset: 1) { nodes { id } } }"""))["errors"]);
         Assert.NotNull((await gql.RunAsync("""{ tree(site: "main", offset: 1) { nodes { depth } } }"""))["errors"]);
     }
 
@@ -270,6 +269,58 @@ public sealed class GraphQLRootTests
         Assert.All(nodes.Where(n => (string?)n!["__typename"] == "Article"), n => Assert.NotNull((string?)n!["heading"]));
         Assert.Equal((string?)rest["next"], (string?)body["data"]!["search"]!["pageInfo"]!["endCursor"]);
         Assert.Equal(Tags(rest["meta"]!["cacheTags"]), Tags(body["extensions"]!["cacheTags"]));
+    }
+
+    [Fact]
+    public async Task Search_takes_an_offset_and_counts_through_either_field()
+    {
+        await using var host = await SampleContent.StartAsync();
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
+        var gql = new GraphQLHarness(host);
+        var rest = (await host.Query.GetJson("search?site=main&q=day&limit=2&offset=1&count=exact")).Expect(HttpStatusCode.OK).Json;
+        var body = await gql.RunAsync("""
+            {
+              search(site: "main", q: "day", first: 2, offset: 1) { nodes { id } pageInfo { hasNextPage endCursor } totalCount totalKind }
+              counted: search(site: "main", q: "day", first: 2, offset: 1) { totalCount }
+              kinded: search(site: "main", q: "day", first: 2, offset: 1) { totalKind }
+            }
+            """);
+        Assert.True(body["errors"] is null, body.ToJsonString());
+        var connection = body["data"]!["search"]!;
+        Assert.Equal(rest["items"]!.AsArray().Select(i => (string?)i!["id"]), connection["nodes"]!.AsArray().Select(n => (string?)n!["id"]));
+        Assert.Equal((string?)rest["next"], (string?)connection["pageInfo"]!["endCursor"]);
+        Assert.Equal((long)rest["total"]!, (long?)connection["totalCount"]);
+        Assert.Equal("EXACT", (string?)connection["totalKind"]);
+        // Either field alone asks for the count.
+        Assert.Equal((long)rest["total"]!, (long?)body["data"]!["counted"]!["totalCount"]);
+        Assert.Equal("EXACT", (string?)body["data"]!["kinded"]!["totalKind"]);
+
+        // Past the end: no nodes, no next, and the real total.
+        var past = await gql.RunAsync("""{ search(site: "main", q: "day", first: 2, offset: 1000) { nodes { id } pageInfo { hasNextPage endCursor } totalCount totalKind } }""");
+        Assert.True(past["errors"] is null, past.ToJsonString());
+        var empty = past["data"]!["search"]!;
+        Assert.Empty(empty["nodes"]!.AsArray());
+        Assert.False((bool)empty["pageInfo"]!["hasNextPage"]!);
+        Assert.Null(empty["pageInfo"]!["endCursor"]);
+        Assert.Equal((long)rest["total"]!, (long?)empty["totalCount"]);
+        Assert.Equal("EXACT", (string?)empty["totalKind"]);
+
+        foreach (var arguments in new[] { "offset: -1", "offset: 10001", "offset: 300000" })
+        {
+            var refused = await gql.RunAsync($$"""{ search(site: "main", q: "day", {{arguments}}) { nodes { id } } }""");
+            Assert.Null(refused["data"]?["search"]);
+            var error = refused["errors"]![0]!;
+            Assert.Equal(("usage", "badInput"), ((string?)error["extensions"]!["code"], (string?)error["extensions"]!["reason"]));
+            Assert.Contains("offset", (string?)error["message"], StringComparison.OrdinalIgnoreCase);
+            if (arguments != "offset: -1")
+            {
+                Assert.Contains("cursor", (string?)error["extensions"]!["hint"], StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        var cursor = (string)(await gql.RunAsync("""{ search(site: "main", q: "day", first: 1) { pageInfo { endCursor } } }"""))["data"]!["search"]!["pageInfo"]!["endCursor"]!;
+        var together = await gql.RunAsync($$"""{ search(site: "main", q: "day", offset: 0, after: "{{cursor}}") { nodes { id } } }""");
+        Assert.Null(together["data"]?["search"]);
+        Assert.Equal(("usage", "badInput"), ((string?)together["errors"]![0]!["extensions"]!["code"], (string?)together["errors"]![0]!["extensions"]!["reason"]));
     }
 
     [Fact]

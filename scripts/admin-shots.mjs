@@ -10241,7 +10241,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
 }
 
 /**
- * Writing with real mouse and keys (`stage`, docs/plans/admin-redesign.md, "How we know it works", checks 1 to 7 and 9; `m15aFlow` has 8):
+ * Writing with real mouse and keys (`stage`):
  * words chosen with the mouse are what the link picker links, and what is typed in the picker stays out of the text;
  * Bold on chosen words and with nothing chosen; a link that stays on its words through edits and undo; a paragraph split
  * in a draft and undone; four paragraphs pasted as plain text and as HTML; where a link leads, changed and removed, and

@@ -49,6 +49,7 @@ public sealed class CatalogLoadingTests : IDisposable
             ["items"] = new JsonArray(new JsonObject
             {
                 ["name"] = "things.get", ["effect"] = "read", ["scope"] = "content:read", ["summary"] = "Gets a thing.",
+                ["file"] = true,
                 ["http"] = new JsonObject { ["method"] = "GET", ["path"] = "/api/authoring/v1/things/{id}", ["successStatus"] = 200 },
                 ["input"] = new JsonObject { ["type"] = "object", ["properties"] = new JsonObject { ["id"] = new JsonObject { ["type"] = "string" } } },
                 ["result"] = new JsonObject { ["type"] = "object" },
@@ -112,6 +113,7 @@ public sealed class CatalogLoadingTests : IDisposable
             Assert.Equal("/api/authoring/v1/things/{id}", operation.Http?.Path);
             Assert.Equal("Gets a thing.", operation.Summary);
             Assert.True(operation.IsRead);
+            Assert.True(operation.File);
             Assert.Null(operation.Input);
             Assert.Null(operation.Result);
             Assert.Empty(operation.Reasons);

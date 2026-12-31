@@ -82,7 +82,7 @@ internal static class SdlWriter
         "Query", "Entry", "Sys", "Alternate", "RichText", "Link", "Breadcrumb", "Route", "EntryRoute", "Redirect", "Gone", "ResolveResult", "PageInfo",
         "ImagePresets", "JSON", "Date", "DateTime", "String", "Int", "Float", "Boolean", "ID", "StringFilter", "IntFilter", "FloatFilter",
         "BooleanFilter", "DateFilter", "DateTimeFilter", "IdFilter", "EntryIdFilter", "IdsFilter", "StringsFilter", "TreeConnection", "TreeItem", "EntryConnection", "SearchConnection",
-        "EntryWhere", "EntrySort", "EntryType", "SearchHit", "SearchSnippet", "SnippetMatch", "SnippetSection",
+        "EntryWhere", "EntrySort", "EntryType", "SearchHit", "SearchSnippet", "SnippetMatch", "SnippetSection", "SearchTotalKind",
     ];
 
     /// <summary>The root fields that aren't per type.</summary>
@@ -590,7 +590,8 @@ internal static class SdlWriter
                 }
                 sdl.Append("}\n\n");
                 sdl.Append("\"A page of entries of several types.\"\ntype EntryConnection {\n  nodes: [Entry!]!\n  pageInfo: PageInfo!\n  \"With it selected, the listing counts every match.\"\n  totalCount: Int\n}\n\n");
-                sdl.Append("\"A page of search results, best first.\"\ntype SearchConnection {\n  nodes: [Entry!]!\n  \"The same results with what matched in each.\"\n  hits: [SearchHit!]!\n  pageInfo: PageInfo!\n}\n\n");
+                sdl.Append("\"A page of search results, best first.\"\ntype SearchConnection {\n  nodes: [Entry!]!\n  \"The same results with what matched in each.\"\n  hits: [SearchHit!]!\n  pageInfo: PageInfo!\n  \"With it selected, the search counts its hits.\"\n  totalCount: Int\n  \"With it selected, the search counts its hits too; what the count means.\"\n  totalKind: SearchTotalKind\n}\n\n");
+                sdl.Append("\"How a search's total counts: every match, the full-text ranked cap with more matches beyond it, or the documents semantic and hybrid search ranked.\"\nenum SearchTotalKind {\n  EXACT\n  MORE_THAN\n  RANKED\n}\n\n");
                 sdl.Append("\"A search result and what matched in it.\"\ntype SearchHit {\n  node: Entry!\n  \"An excerpt of the entry's searchable text with the matches marked (null when it has none). Selecting it makes the search excerpt each result.\"\n  snippet: SearchSnippet\n}\n\n");
                 sdl.Append("\"An excerpt of an entry's searchable text.\"\ntype SearchSnippet {\n  text: String!\n  \"Where the matches are in text, as UTF-16 offsets.\"\n  matches: [SnippetMatch!]!\n  \"The heading above the first match, when it is in a rich text field below a heading.\"\n  section: SnippetSection\n}\n\n");
                 sdl.Append("\"A match in a snippet: text from start up to end.\"\ntype SnippetMatch {\n  start: Int!\n  end: Int!\n}\n\n");
@@ -610,7 +611,7 @@ internal static class SdlWriter
                 sdl.Append("  \"Entries of several types (or of any type), filtered and sorted on the fields every entry has, paged.\"\n");
                 sdl.Append("  entries(site: String, locale: String, types: [EntryType!], where: EntryWhere, sort: [EntrySort!], first: Int, after: String, offset: Int): EntryConnection\n");
                 sdl.Append("  \"Search over the [Searchable] fields, best first: full text, or with vector search by meaning or both (mode), filtered on the fields every entry has (across types: the system fields).\"\n");
-                sdl.Append("  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String): SearchConnection\n");
+                sdl.Append("  search(site: String, locale: String, q: String!, types: [EntryType!], where: EntryWhere, mode: SearchMode, prefix: Boolean, first: Int, after: String, offset: Int): SearchConnection\n");
             }
             sdl.Append("  \"A page of a navigation tree: a page and its descendants (depth levels below it, every level by default, at most 64) in depth-first pre-order, paged.\"\n  tree(site: String, root: ID, depth: Int, locale: String, first: Int, after: String): TreeConnection\n");
             foreach (var type in _types.Where(IsEntryType))

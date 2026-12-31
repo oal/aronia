@@ -56,6 +56,9 @@ public sealed record OperationDescription(
 
     /// <summary>The MCP tool both MCP servers expose it as (<c>[McpTool]</c>), or null.</summary>
     public OperationMcpTool? McpTool { get; init; }
+
+    /// <summary>Answers with a file instead of JSON (<c>IFileResult</c>, as <c>uploads.file</c> does).</summary>
+    public bool File { get; init; }
 }
 
 /// <summary>

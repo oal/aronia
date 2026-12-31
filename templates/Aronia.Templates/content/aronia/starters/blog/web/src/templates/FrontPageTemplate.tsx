@@ -15,7 +15,7 @@ export function FrontPageTemplate({ entry }: TemplateProps<Schema, "frontPage">)
         <h1 {...editable(entry, "heading")}>{heading ?? name}</h1>
         {intro !== null && <p {...editable(entry, "intro")}>{intro}</p>}
       </header>
-      <PostPages lead />
+      <PostPages />
       <TagCloud tags={tags} />
     </>
   );

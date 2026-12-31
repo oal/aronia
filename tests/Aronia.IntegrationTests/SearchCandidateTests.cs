@@ -13,7 +13,7 @@ using Aronia.TestStorage;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// Which matches a published search ranks (docs/spec/06-api.md#as-built-m4-b-preview-stacks-batch-and-search): the newest 1,000 that have a published document, are of a
+/// Which matches a published search ranks (docs/spec/06-api.md#preview-stacks-batch-and-search): the newest 1,000 that have a published document, are of a
 /// type asked for and admit the reader. On Postgres a search without <c>where</c> cuts its matches before it looks them all up, so
 /// each way of choosing them is checked against the documents seeded here.
 /// </summary>
@@ -72,6 +72,49 @@ public sealed class SearchCandidateTests
         await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(Ct);
         // Unpublished after they were indexed.
         await Database.ExecuteAsync(host, "DELETE FROM aronia.published_documents WHERE entry_id IN (" + string.Join(", ", entries.Where(e => !e.Published).Select(e => $"'{e.Id}'")) + ")");
+        await Database.ExecuteAsync(host, "ANALYZE");
+    }
+
+    private static async Task SeedBoundedAsync(AroniaTestHost host)
+    {
+        var rows = new List<(string Id, string Type, string Visibility, string Word, int N)>();
+        var next = 1;
+        void Add(string prefix, string type, string visibility, string word, int count)
+        {
+            for (var i = 1; i <= count; i++)
+            {
+                rows.Add(($"019f0000-0000-7000-8000-{next:D12}", type, visibility, word, i));
+                next++;
+            }
+        }
+        Add("nine", "article", "public", "Nineword", 999);
+        Add("exact", "article", "public", "Exactword", 1_000);
+        // 1,001 Moreword entries: 600 public articles, 101 public landing pages and 300 members-only articles.
+        Add("more", "article", "public", "Moreword", 600);
+        Add("more", "landingPage", "public", "Moreword", 101);
+        Add("more", "article", "members", "Moreword", 300);
+        foreach (var batch in rows.Chunk(500))
+        {
+            var sql = new StringBuilder();
+            sql.Append("INSERT INTO aronia.entries (id, type, site_id, lifecycle, created_at, created_by, visibility, effective_visibility) VALUES ");
+            sql.AppendJoin(", ", batch.Select(e => $"('{e.Id}', '{e.Type}', 'docs', 'active', '2026-01-01T00:00:00.000000Z', '{{\"kind\":\"system\",\"id\":\"seed\"}}', '{e.Visibility}', '{e.Visibility}')"));
+            sql.Append("; INSERT INTO aronia.published_documents (site_id, entry_id, locale, type, visibility, doc, schema_hash, published_at, etag) VALUES ");
+            sql.AppendJoin(", ", batch.Select(e =>
+            {
+                var title = $"{e.Word} {e.N}";
+                var doc = new JsonObject
+                {
+                    ["id"] = e.Id,
+                    ["type"] = e.Type,
+                    ["locale"] = "en",
+                    ["sys"] = new JsonObject { ["title"] = title, ["url"] = $"/en/p{e.N}" },
+                    ["fields"] = new JsonObject { ["heading"] = title },
+                };
+                return $"('docs', '{e.Id}', 'en', '{e.Type}', '{e.Visibility}', '{doc.ToJsonString()}', 'seed', '2026-01-01T00:00:00.000000Z', 'etag-{e.Id}')";
+            }));
+            await Database.ExecuteAsync(host, sql.ToString());
+        }
+        await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(Ct);
         await Database.ExecuteAsync(host, "ANALYZE");
     }
 
@@ -142,6 +185,97 @@ public sealed class SearchCandidateTests
         Assert.Contains(retyped, await FindAsync(host, "matchword", "article"));
         await Database.ExecuteAsync(host, $"UPDATE aronia.published_documents SET type = 'landingPage' WHERE entry_id = '{retyped}'");
         Assert.DoesNotContain(retyped, await FindAsync(host, "matchword", "article"));
+    }
+
+    /// <summary>
+    /// Search's offset and total (docs/spec/06-api.md#preview-stacks-batch-and-search): exact up to the newest 1,000 matches and moreThan past it,
+    /// with types, visibility and prefix, on both storages. Offset pages walk the same hits as cursors, and asking for the
+    /// count never changes the hits.
+    /// </summary>
+    [Fact]
+    public async Task Count_and_offset_cover_the_bounds_and_match_the_cursor_walk()
+    {
+        await using var host = await Hosts.StartAsync();
+        await SeedBoundedAsync(host);
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        async Task<(List<string> Ids, string? Next, long? Total, string? Kind)> SearchAsync(SearchRequest request, bool members = false)
+        {
+            var reader = members ? new Reader(new HashSet<string>(StringComparer.Ordinal) { Reader.PublicVisibility, "members" }) : Reader.Anonymous;
+            var scope = new ReadScope(new PublishedSource(), engine.Schema.FindSite("docs")!, reader);
+            var result = await engine.SearchAsync(scope, request, Ct);
+            Assert.Null(result.Problem);
+            return ([.. result.Body!["items"]!.AsArray().Select(i => (string)i!["id"]!)], (string?)result.Body["next"],
+                (long?)result.Body["total"], (string?)result.Body["totalKind"]);
+        }
+        async Task<List<string>> WalkAsync(string q, int limit, bool members = false)
+        {
+            var ids = new List<string>();
+            string? cursor = null;
+            do
+            {
+                var page = await SearchAsync(new SearchRequest { Q = q, Limit = limit, Cursor = cursor }, members);
+                ids.AddRange(page.Ids);
+                cursor = page.Next;
+            }
+            while (cursor is not null);
+            return ids;
+        }
+
+        // 999 and exactly 1,000 matches are exact.
+        var nine = await SearchAsync(new SearchRequest { Q = "nineword", Count = true });
+        Assert.Equal(("exact", 999L), (nine.Kind, nine.Total!.Value));
+        var exact = await SearchAsync(new SearchRequest { Q = "exactword", Count = true });
+        Assert.Equal(("exact", 1000L), (exact.Kind, exact.Total!.Value));
+        // The word in 1,001 documents: 1,000 are ranked and moreThan says there are more.
+        var more = await SearchAsync(new SearchRequest { Q = "moreword", Count = true }, members: true);
+        Assert.Equal(("moreThan", 1000L), (more.Kind, more.Total!.Value));
+
+        // Types and visibility narrow what is counted, as they narrow the hits.
+        var landing = await SearchAsync(new SearchRequest { Q = "moreword", Type = "landingPage", Count = true }, members: true);
+        Assert.Equal(("exact", 101L), (landing.Kind, landing.Total!.Value));
+        var publicMore = await SearchAsync(new SearchRequest { Q = "moreword", Count = true });
+        Assert.Equal(("exact", 701L), (publicMore.Kind, publicMore.Total!.Value));
+        var publicArticles = await SearchAsync(new SearchRequest { Q = "moreword", Type = "article", Count = true });
+        Assert.Equal(("exact", 600L), (publicArticles.Kind, publicArticles.Total!.Value));
+        var memberArticles = await SearchAsync(new SearchRequest { Q = "moreword", Type = "article", Count = true }, members: true);
+        Assert.Equal(("exact", 900L), (memberArticles.Kind, memberArticles.Total!.Value));
+
+        // Prefix search counts the same matches as whole-word search.
+        var prefixExact = await SearchAsync(new SearchRequest { Q = "exactwor", Prefix = true, Count = true });
+        Assert.Equal(("exact", 1000L), (prefixExact.Kind, prefixExact.Total!.Value));
+        var prefixMore = await SearchAsync(new SearchRequest { Q = "morewor", Prefix = true, Count = true }, members: true);
+        Assert.Equal(("moreThan", 1000L), (prefixMore.Kind, prefixMore.Total!.Value));
+
+        // Offset pages walk exactly the cursor walk's hits, and count them on every page.
+        foreach (var (q, members, total, kind) in new[] { ("exactword", false, 1000L, "exact"), ("moreword", true, 1000L, "moreThan"), ("nineword", false, 999L, "exact") })
+        {
+            var walked = await WalkAsync(q, 137, members);
+            Assert.Equal(total, walked.Count);
+            var offsetPages = new List<string>();
+            for (var offset = 0; ; offset += 137)
+            {
+                var page = await SearchAsync(new SearchRequest { Q = q, Limit = 137, Offset = offset, Count = true }, members);
+                Assert.Equal((total, kind), (page.Total, page.Kind));
+                offsetPages.AddRange(page.Ids);
+                if (page.Next is null)
+                {
+                    break;
+                }
+            }
+            Assert.Equal(walked, offsetPages);
+
+            // Past the end: no items, no next, and the total still says how many.
+            var past = await SearchAsync(new SearchRequest { Q = q, Limit = 10, Offset = 1_000, Count = true }, members);
+            Assert.Empty(past.Ids);
+            Assert.Null(past.Next);
+            Assert.Equal((total, kind), (past.Total, past.Kind));
+
+            // Counting never changes the hits or the next cursor.
+            var without = await SearchAsync(new SearchRequest { Q = q, Limit = 137, Offset = 137 }, members);
+            var with = await SearchAsync(new SearchRequest { Q = q, Limit = 137, Offset = 137, Count = true }, members);
+            Assert.Equal(without.Ids, with.Ids);
+            Assert.Equal(without.Next, with.Next);
+        }
     }
 
     /// <summary>The type <c>tag</c> as an older model stored it, under the key <c>label</c>, in the tables of <paramref name="derived"/> too.</summary>

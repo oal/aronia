@@ -2,6 +2,7 @@ using System.CommandLine;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Aronia.Cli.Host;
 using Aronia.Cli.Output;
 
 namespace Aronia.Cli.Commands;
@@ -23,9 +24,14 @@ internal static class OpCommands
         var name = new Argument<string>("name") { Description = "The operation (aronia ops lists them), such as entries.get." };
         var values = new Argument<string[]>("property=value") { Description = "Input properties, parsed by the operation's input schema (JSON for objects and lists).", Arity = ArgumentArity.ZeroOrMore };
         var input = new Option<string?>("--input", "-i") { Description = "The whole input as JSON: inline, @file, or - for stdin. property=value arguments go on top.", HelpName = "json" };
+        var outputPath = new Option<string?>("--output", "-o")
+        {
+            Description = "Save the file to this path, for an operation that answers with a file (uploads.file). It replaces a file that is there. Without it, the file goes to standard output, which must be redirected.",
+            HelpName = "path",
+        };
         var noWait = Common.NoWait();
         var full = Common.Full();
-        var command = new Command("op", "Run any operation in the host's catalog by name, with its input as JSON or property=value arguments.") { name, values, input, noWait, full };
+        var command = new Command("op", "Run any operation in the host's catalog by name, with its input as JSON or property=value arguments.") { name, values, input, outputPath, noWait, full };
         var write = Common.WriteOptions.Add(command);
         Verb.Connected(command, context, output, async (parse, connection, ct) =>
         {
@@ -52,10 +58,126 @@ internal static class OpCommands
                 }
                 body[property] = Coerce(schema, Exec.ReadValue(context, assignment[(eq + 1)..]));
             }
-            var result = await Exec.RunAsync(connection, operation.Name, body, write.From(parse) with { Wait = !parse.GetValue(noWait) }, ct).ConfigureAwait(false);
-            return Exec.Print(output(), result.Data, parse.GetValue(full));
+            var exec = write.From(parse) with { Wait = !parse.GetValue(noWait) };
+            var outWriter = output();
+            var requestedPath = parse.GetValue(outputPath);
+            if (requestedPath == "-")
+            {
+                requestedPath = null;
+            }
+            // A read ignores --dry-run (Exec calls it as a read), so its file answer still streams.
+            var dryRun = exec.DryRun && !operation.IsRead;
+            var fileAnswer = operation.File && !dryRun;
+            if (!fileAnswer)
+            {
+                if (requestedPath is not null)
+                {
+                    var why = operation.File
+                        ? $"'{operation.Name}' is a dry run, which answers with JSON"
+                        : $"'{operation.Name}' doesn't answer with a file";
+                    throw new CliProblemException(new CliProblem("usage", "badInput", $"{why}, so --output doesn't apply.", Hint: "Leave out --output."));
+                }
+            }
+            else if (requestedPath is null)
+            {
+                if (outWriter.ExplicitFormat)
+                {
+                    throw new CliProblemException(new CliProblem("usage", "outputRequired",
+                        $"'{operation.Name}' answers with a file, so --json, --jsonl and --text need --output <path>."));
+                }
+                if (context.IsTerminal)
+                {
+                    throw new CliProblemException(new CliProblem("usage", "outputRequired",
+                        $"'{operation.Name}' answers with a file, which isn't written to a terminal. Save it with --output <path>.",
+                        Hint: "Or redirect standard output to a file or another program."));
+                }
+            }
+            string? savePath = null;
+            if (requestedPath is not null)
+            {
+                savePath = context.ResolvePath(requestedPath);
+                if (Directory.Exists(savePath))
+                {
+                    throw new CliProblemException(new CliProblem("usage", "badInput", $"'{requestedPath}' is a folder, not a file to save to.",
+                        Hint: "Pass the path of the file, such as hero.jpg."));
+                }
+                if (IsSystemPath(savePath))
+                {
+                    throw new CliProblemException(new CliProblem("usage", "badInput", $"'{requestedPath}' is under /dev or /proc, which isn't a place to save a file.",
+                        Hint: "Pass a path in a folder of your own, such as hero.jpg."));
+                }
+            }
+            Func<HttpResponseMessage, CancellationToken, Task<JsonNode?>>? onFile = null;
+            if (fileAnswer)
+            {
+                onFile = async (response, token) =>
+                {
+                    var mediaType = response.Content.Headers.ContentType?.ToString() ?? "application/octet-stream";
+                    var fallback = response.Headers.TryGetValues("Aronia-Transform-Fallback", out var values) ? values.FirstOrDefault() : null;
+                    if (savePath is not null)
+                    {
+                        var size = await FileTransfer.SaveAsync(context, connection.BaseUrl, response, savePath, $"the file of '{operation.Name}'", token).ConfigureAwait(false);
+                        if (fallback is not null)
+                        {
+                            outWriter.Warnings.Add($"The image was served as {fallback} instead of the format asked for.");
+                        }
+                        return new JsonObject
+                        {
+                            ["path"] = context.Display(savePath),
+                            ["size"] = size,
+                            ["mediaType"] = mediaType,
+                        };
+                    }
+                    // Standard output is the file from its first byte: warnings and problems go to stderr after that.
+                    await using var standardOutput = context.OpenOutput();
+                    await FileTransfer.CopyAsync(context, connection.BaseUrl, response, standardOutput, $"the file of '{operation.Name}'", token,
+                        onFirstWrite: () => outWriter.RawOutput = true).ConfigureAwait(false);
+                    await standardOutput.FlushAsync(token).ConfigureAwait(false);
+                    if (fallback is not null)
+                    {
+                        outWriter.Warnings.Add($"The image was served as {fallback} instead of the format asked for.");
+                    }
+                    return null;
+                };
+            }
+            var result = await Exec.RunAsync(connection, operation.Name, body, exec with { File = onFile }, ct).ConfigureAwait(false);
+            if (fileAnswer && savePath is null)
+            {
+                outWriter.PrintNewWarnings();
+                return ExitCodes.Ok;
+            }
+            if (fileAnswer && savePath is not null && result.Data is JsonObject saved)
+            {
+                var text = $"Saved {(string?)saved["path"]} ({(long?)saved["size"] ?? 0} bytes, {(string?)saved["mediaType"]}).";
+                return Exec.Print(outWriter, saved, parse.GetValue(full), text);
+            }
+            return Exec.Print(outWriter, result.Data, parse.GetValue(full));
         });
         return command;
+    }
+
+    /// <summary>Whether a path is under /dev or /proc, directly or through a symbolic link, on Unix.</summary>
+    private static bool IsSystemPath(string path)
+    {
+        if (OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+        static bool Under(string candidate) =>
+            candidate.StartsWith("/dev/", StringComparison.Ordinal) || candidate.StartsWith("/proc/", StringComparison.Ordinal);
+        if (Under(path))
+        {
+            return true;
+        }
+        try
+        {
+            return Under(RealPath.Of(path));
+        }
+        catch (IOException)
+        {
+            // A link loop can't be written safely either.
+            return true;
+        }
     }
 
     /// <summary>A property's value by its JSON Schema type: numbers, booleans, JSON for objects and arrays, text otherwise.</summary>
@@ -117,6 +239,10 @@ internal static class OpCommands
                 description.Remove("needsConfirmation");
                 description.Remove("isRead");
                 var text = new StringBuilder($"{operation.Name} ({operation.Effect}, {operation.Scope}){(operation.Http is { } h ? $"  {h.Method} {h.Path}" : "")}\n{operation.Summary}\n");
+                if (operation.File)
+                {
+                    text.Append("answers with a file: pass --output <path>\n");
+                }
                 foreach (var (property, schema) in operation.Input?["properties"] as JsonObject ?? [])
                 {
                     var required = operation.Input?["required"] is JsonArray req && req.Any(r => (string?)r == property);
@@ -124,7 +250,7 @@ internal static class OpCommands
                 }
                 foreach (var example in operation.Examples)
                 {
-                    text.Append($"example: {example.Summary}\n  {Invocation.Prefix} op {operation.Name} --input '{example.Input.ToJsonString()}'\n");
+                    text.Append($"example: {example.Summary}\n  {Invocation.Prefix} op {operation.Name} --input '{example.Input.ToJsonString()}'{(operation.File ? " --output <path>" : "")}\n");
                 }
                 return Exec.Print(output(), description, full: true, text: text.ToString().TrimEnd());
             }

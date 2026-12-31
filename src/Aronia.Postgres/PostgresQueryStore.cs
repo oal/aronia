@@ -1067,7 +1067,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         // walk of its document for a thousand rows, and overestimates what a filter, a stack's walk or a vector search's
         // exact branch reads, so the statement was compiled, for 20 ms to a second more, and nothing in it runs long
         // enough to gain.
-        string? prelude = query.Snippet || query.Where is not null || query.Source is StackSource || query.Mode != SearchMode.Fts ? "SET LOCAL jit = off" : null;
+        string? prelude = query.Snippet || query.Where is not null || query.Source is StackSource || query.Mode != SearchMode.Fts || query.Count ? "SET LOCAL jit = off" : null;
         if (query.Mode != SearchMode.Fts)
         {
             prelude = prelude is null ? SearchSql.VectorPrelude : prelude + "; " + SearchSql.VectorPrelude;
@@ -1075,7 +1075,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         await using var connection = await dataSource.OpenConnectionAsync(ct).ConfigureAwait(false);
         // The whole search has one deadline: SET LOCAL statement_timeout is only valid in a transaction, and with it the
         // setting ends with the transaction, never on the pooled connection.
-        await using var transaction = query.Source is StackSource || prelude is not null || _statementTimeout > TimeSpan.Zero
+        await using var transaction = query.Source is StackSource || prelude is not null || query.Count || _statementTimeout > TimeSpan.Zero
             ? await connection.BeginTransactionAsync(System.Data.IsolationLevel.RepeatableRead, ct).ConfigureAwait(false)
             : null;
         var run = new SearchRun(connection, transaction, new SearchBudget(_statementTimeout, System.Diagnostics.Stopwatch.GetTimestamp(), SearchElapsed), prelude);
@@ -1083,21 +1083,23 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await StackMatchDraftsAsync(run, query, stack, ct).ConfigureAwait(false);
         }
-        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short, bool? Crowded)> ReadHitsAsync(NpgsqlBatch batch, bool withMetadata)
+        async Task<(List<DocumentHit> Items, List<bool> Fallback, bool? Short, bool? Crowded, long? Total)> ReadHitsAsync(NpgsqlBatch batch, bool withMetadata)
         {
             var items = new List<DocumentHit>();
             var fallback = new List<bool>();
             bool? scanShort = null;
             bool? crowded = null;
+            long? total = null;
             await using var reader = await batch.ExecuteReaderAsync(ct).ConfigureAwait(false);
             await NextResultSetAsync(reader, ct).ConfigureAwait(false);
             while (await reader.ReadAsync(ct).ConfigureAwait(false))
             {
                 if (withMetadata && reader.IsDBNull(0))
                 {
-                    // The approximate statement's final metadata row: null entry id, crowded then short last.
-                    scanShort = reader.GetBoolean(reader.FieldCount - 1);
-                    crowded = reader.GetBoolean(reader.FieldCount - 2);
+                    // A vector statement's final metadata row: null entry id, crowded, short and total last.
+                    total = reader.IsDBNull(reader.FieldCount - 1) ? null : reader.GetInt64(reader.FieldCount - 1);
+                    scanShort = reader.GetBoolean(reader.FieldCount - 2);
+                    crowded = reader.GetBoolean(reader.FieldCount - 3);
                     continue;
                 }
                 var hit = MapHit(reader) with { SortValues = [reader.GetText(6)] };
@@ -1118,7 +1120,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 }
                 items.Add(hit);
             }
-            return (items, fallback, scanShort, crowded);
+            return (items, fallback, scanShort, crowded, total);
         }
 
         var vector = query.Mode != SearchMode.Fts;
@@ -1127,17 +1129,30 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         List<bool> fallback;
         bool scanShort;
         bool crowded;
+        long? total = null;
+        bool moreThan = false;
         await using (var batch = run.Begin(sql, parameters))
         {
             bool? shortFlag;
             bool? crowdedFlag;
-            (items, fallback, shortFlag, crowdedFlag) = await ReadHitsAsync(batch, withMetadata: vector).ConfigureAwait(false);
+            (items, fallback, shortFlag, crowdedFlag, total) = await ReadHitsAsync(batch, withMetadata: vector).ConfigureAwait(false);
             scanShort = vector
                 ? shortFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its scan came back short.")
                 : false;
             crowded = vector
                 ? crowdedFlag ?? throw new InvalidOperationException("The approximate vector search did not report whether its chunks grouped into too few documents.")
                 : false;
+        }
+        if (!vector && query.Count && !PageAnswersCount(query, items))
+        {
+            var (countSql, countParameters) = SearchSql.CompileCount(query);
+            var counted = await run.ScalarLongAsync(countSql, countParameters, ct).ConfigureAwait(false);
+            moreThan = counted > SearchQuery.MaxRanked;
+            total = Math.Min(counted, SearchQuery.MaxRanked);
+        }
+        else if (!vector && query.Count)
+        {
+            total = query.Offset + items.Count;
         }
         // When the HNSW scan came back short, or its chunks grouped into fewer documents than wanted while more matching
         // chunks exist, rank every matching document by its nearest matching chunk in a second statement of its own,
@@ -1156,7 +1171,13 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 {
                     await using (var batch = run.BeginExact(exactSql, exactParameters, exactTimeout))
                     {
-                        (items, fallback, _, _) = await ReadHitsAsync(batch, withMetadata: false).ConfigureAwait(false);
+                        var (exactItems, exactFallback, _, _, exactTotal) = await ReadHitsAsync(batch, withMetadata: true).ConfigureAwait(false);
+                        items = exactItems;
+                        fallback = exactFallback;
+                        if (exactTotal is { } counted)
+                        {
+                            total = counted;
+                        }
                     }
                     await run.RollbackToSavepointAsync(ct).ConfigureAwait(false);
                 }
@@ -1209,8 +1230,18 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         {
             await transaction.CommitAsync(ct).ConfigureAwait(false);
         }
-        return new DocumentPage(items, null) { Approximate = approximate };
+        return new DocumentPage(items, total) { Approximate = approximate, MoreThanTotal = moreThan };
     }
+
+    /// <summary>
+    /// Whether a full-text page alone gives the exact total, so a counted search skips its count statement: no cursor, no
+    /// hit past the page, a match or no offset, and fewer than the ranked cap before the page's end.
+    /// </summary>
+    private static bool PageAnswersCount(SearchQuery query, List<DocumentHit> items) =>
+        query.After is null
+        && items.Count <= query.Limit
+        && (items.Count > 0 || query.Offset == 0)
+        && query.Offset + items.Count < SearchQuery.MaxRanked;
 
     /// <summary>The whole search's one deadline, checked before every statement; null when the timeout is off.</summary>
     private readonly record struct SearchBudget(TimeSpan Timeout, long Started, Func<TimeSpan>? Elapsed)
@@ -1361,7 +1392,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
             null, ct).ConfigureAwait(false);
         var keys = await StackAdmittedDraftKeysAsync(run, query, stack, ct).ConfigureAwait(false);
         var matches = 0;
-        for (var at = 0; at < keys.Count && matches < SearchSql.MaxCandidates; at += StackBatch)
+        // A counted full-text search needs one match past the cap to tell exactly 1 000 from more than 1 000.
+        var cap = query.Count && query.Mode == SearchMode.Fts ? SearchQuery.MaxRanked + 1 : SearchQuery.MaxRanked;
+        for (var at = 0; at < keys.Count && matches < cap; at += StackBatch)
         {
             var batch = keys.GetRange(at, Math.Min(StackBatch, keys.Count - at));
             var textsJson = await StackDraftTextsBatchAsync(run, query, stack, batch, ct).ConfigureAwait(false);
@@ -1375,16 +1408,16 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                     matches++;
                 }
             }
-            if (matches >= SearchSql.MaxCandidates || at + batch.Count >= keys.Count)
+            if (matches >= cap || at + batch.Count >= keys.Count)
             {
                 break;
             }
             // Unread drafts have entry ids below the batch's last (smallest). Once as many matches (draft plus published)
-            // as the cap are at or above it, no unread draft can enter the newest MaxCandidates matches.
+            // as the cap are at or above it, no unread draft can enter the newest matches.
             var boundary = batch[^1].EntryId;
-            var (countSql, countParameters) = SearchSql.StackPublishedMatchCount(query, stack, boundary, SearchSql.MaxCandidates - matches);
+            var (countSql, countParameters) = SearchSql.StackPublishedMatchCount(query, stack, boundary, cap - matches);
             var countPublished = await run.ScalarLongAsync(countSql, countParameters, ct).ConfigureAwait(false);
-            if (matches + countPublished >= SearchSql.MaxCandidates)
+            if (matches + countPublished >= cap)
             {
                 break;
             }

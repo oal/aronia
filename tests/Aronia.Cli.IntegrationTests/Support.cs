@@ -68,8 +68,11 @@ internal static class SampleHost
 }
 
 /// <summary>A CLI run's outcome: its exit code, stdout's last JSON envelope (when there is one), and both streams.</summary>
-internal sealed record CliRun(int Exit, string Out, string Error)
+internal sealed record CliRun(int Exit, string Out, string Error, byte[]? RawOutput = null)
 {
+    /// <summary>The bytes written to standard output as raw output (a file streamed to it).</summary>
+    public byte[] Raw => RawOutput ?? [];
+
     public JsonObject Envelope => JsonNode.Parse(Out.Trim().Split('\n')[^1])!.AsObject();
 
     public JsonNode? Data => Envelope["data"];
@@ -164,15 +167,17 @@ internal sealed class CliSession : IDisposable
         var stderr = new StringWriter();
         var error = TextWriter.Synchronized(stderr);
         (_stderr, _error) = (stderr, error);
-        var context = CreateContext(stdout, error);
+        using var raw = new MemoryStream();
+        var context = CreateContext(stdout, error, openOutput: () => raw);
         var exit = await AroniaCli.RunAsync(args, context, TestContext.Current.CancellationToken);
-        return new CliRun(exit, stdout.ToString(), stderr.ToString());
+        return new CliRun(exit, stdout.ToString(), stderr.ToString(), raw.ToArray());
     }
 
     /// <summary>A context like a run's, for tests that call a command's parts directly.</summary>
-    public CliContext CreateContext(TextWriter stdout, TextWriter stderr, TextReader? input = null, TimeSpan? confirmationTimeout = null) => new()
+    public CliContext CreateContext(TextWriter stdout, TextWriter stderr, TextReader? input = null, TimeSpan? confirmationTimeout = null, Func<Stream>? openOutput = null) => new()
     {
         Out = stdout,
+        OpenOutput = openOutput ?? (() => new MemoryStream()),
         Error = stderr,
         IsTerminal = Interactive,
         IsInteractive = Interactive,
