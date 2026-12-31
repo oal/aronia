@@ -145,6 +145,12 @@ public sealed class OperationContext
     internal bool DepthCheckedByPublish { get; set; }
 
     /// <summary>
+    /// Environment sync keeps a reference to an entry deleted here as the source has it. Only sync sets it, no input can, and
+    /// publishing judges required references; it ends with the page's steps.
+    /// </summary>
+    internal bool KeepsDeletedReferences { get; set; }
+
+    /// <summary>
     /// Entries sync creates with no published language: the create keeps the invariant part alone and drafts no variant.
     /// Only sync sets it, no input can, and it ends with the page's steps: anyone else's create drafts the default language.
     /// </summary>

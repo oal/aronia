@@ -861,7 +861,7 @@ Playwright fixtures:
 - **`aronia sync push --to staging`** creates a changeset on the target. On production-like environments it waits
   for approval there ([09 Security](09-security.md#environments-and-policies)). Outside development the target takes it only from the environments it lists,
   `Aronia:Sync:PushFrom`.
-- The rules are in the core's `Aronia.Sync`, and the CLI is a loop over them:
+- The rules are in the core's `Aronia.Sync`:
   - **The feed.** `sync.changes` (Authoring API, `content:read`) is an environment's change feed in sync's form: the
     entries whose published state changed after a cursor (`{transaction}.{position}` in the event log, read in
     transaction order as every consumer reads it, so a late commit is never skipped: an item's state is read as it is
@@ -949,15 +949,15 @@ Playwright fixtures:
     A conflict keeps exactly what the changeset had. Pending bases keep only the state the comparison needs, not blob
     metadata or a signed access, and go when the changeset settles (published, abandoned or failed). Agents confirm the
     publish step with a dry run's token.
-  - **One bad entry doesn't stop a sync.** An incoming entry whose values wouldn't write here (they don't
-    normalise for the model) or break a field rule publishing checks (a required value missing, a pattern, a length) is
-    left out of the page and reported (`invalid`, with the reason); entries that refer to one left out (or to an
-    entry the target lacks) are reported `missingReference`. Before the changeset publishes or goes to review, it is
-    validated as publishing would; an entry the validation names (its route taken here, a unique value another entry
-    here has, a computed value the code here can't compute, a publish check that throws, a page deeper in its tree than
-    one may be) is removed from the changeset and reported (`invalid`), with the drafts in it that refer to an entry it
-    created, and the next step publishes the rest. The cursor has moved on: an entry set aside comes again when it
-    changes there, or with `--reset` (it isn't marked a conflict, so `--theirs` doesn't read it again).
+  - **One bad entry doesn't stop a sync.** An incoming entry whose values wouldn't write here (they don't normalise)
+    or break a publishing field rule (a required value, pattern or length) is left out and reported
+    (`invalid`, with reason); entries that refer to one left out or one the target lacks are reported
+    `missingReference`. A reference to an entry deleted here is kept as the source has it: an optional one reads as
+    `null` (left out of lists), a required one sets the entry aside (`invalid`). Before the changeset publishes or is reviewed, it is validated as publishing would; an entry validation names (its route taken, a duplicate value, a
+    computed value this code can't compute, a publish check that throws, a page deeper in its tree than one may be) is removed from the
+    changeset and reported (`invalid`), with drafts referring to an entry it created, and the next step publishes the
+    rest. The cursor moves on: an entry set aside returns on its change or on `--reset` (not a
+    conflict, so `--theirs` skips it).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded
     base, it was moved or given another visibility or end time while unpublished, or it has drafts written here; for

@@ -1521,6 +1521,7 @@ internal static class SyncApplier
             {
                 PlanApplyResult applied;
                 ctx.DepthCheckedByPublish = true;
+                ctx.KeepsDeletedReferences = true;
                 // An entry live at the source with no published language is created without a language: its invariant part
                 // alone, with no variant drafted (its create handler skips the default language's empty draft).
                 ctx.CreatedWithoutLanguage = accepted
@@ -1534,6 +1535,7 @@ internal static class SyncApplier
                 finally
                 {
                     ctx.DepthCheckedByPublish = false;
+                    ctx.KeepsDeletedReferences = false;
                     ctx.CreatedWithoutLanguage = null;
                 }
                 appliedSteps = applied.Steps;
