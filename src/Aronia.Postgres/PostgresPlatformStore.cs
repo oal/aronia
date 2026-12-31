@@ -738,6 +738,7 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("""
             INSERT INTO sync_entries (source, entry_id, hash, state, synced_at) SELECT $1, e, h, s, $5 FROM unnest($2::uuid[], $3::text[], $4::text[]) AS t(e, h, s)
             ON CONFLICT (source, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state, conflict = false, synced_at = excluded.synced_at
+            WHERE sync_entries.synced_at <= excluded.synced_at
             """, ct, Sql.Text(source), Sql.UuidArray(entries.Select(e => e.Entry)), Sql.TextArray(entries.Select(e => e.Base.Hash)),
             Sql.NullableTextArray(entries.Select(e => e.Base.State)), Sql.Time(at)).ConfigureAwait(false);
     }

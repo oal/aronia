@@ -2149,6 +2149,74 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(1, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_pending_bases WHERE source = 'prod'"));
     }
 
+    [Fact]
+    public async Task An_older_settlement_does_not_overwrite_a_newer_base_from_the_other_direction()
+    {
+        await using var source = await SourceAsync();
+        var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari", "Bio one."));
+        await WaitForFeedAsync(source, items => Shows(items, author));
+        await using var target = await TargetAsync(source, new() { ["Aronia:Approvals:Required"] = "true" });
+
+        // An initial pull, approved and published by a person, then settled.
+        var initial = await PullAsync(target);
+        Assert.Equal("awaitingApproval", (string?)initial[^1]["step"]);
+        await ApproveAndPublishAsync(target, Guid.Parse((string)initial[^1]["changeset"]!));
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        Assert.Equal("Bio one.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+
+        // The source changes the author; the pull opens a changeset waiting for approval.
+        await SetBioAsync(source, author, "Bio two.");
+        await WaitForFeedAsync(source, items => Shows(items, author, i => (string?)i.Variants?["en"]["bio"] == "Bio two."));
+        var waiting = await PullAsync(target);
+        Assert.Equal("awaitingApproval", (string?)waiting[^1]["step"]);
+        var pullChangeset = Guid.Parse((string)waiting[^1]["changeset"]!);
+
+        // A person publishes the pull changeset, but sync hasn't settled it yet.
+        await ApproveAndPublishAsync(target, pullChangeset);
+        Assert.Equal("Bio two.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+
+        // Later, a push from the same source takes a newer state with --theirs and records a newer base.
+        target.Clock.Advance(TimeSpan.FromHours(1));
+        await SetBioAsync(source, author, "Bio three.");
+        await WaitForFeedAsync(source, items => Shows(items, author, i => (string?)i.Variants?["en"]["bio"] == "Bio three."));
+        var pushPage = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+        Assert.False(pushPage.More);
+        var pushed = await target.ExecuteAsync(new SyncPush { Changes = pushPage, Theirs = true });
+        Assert.Empty(pushed.Conflicts);
+        Assert.True(pushed.More);
+        var finished = await target.ExecuteAsync(new SyncPush { Changes = pushPage with { Items = [], Since = pushPage.Next }, Finish = true });
+        Assert.Equal("awaitingApproval", finished.Step);
+        await ApproveAndPublishAsync(target, finished.Changeset!.Value);
+        Assert.Equal("published", (await target.ExecuteAsync(new SyncPush { Changes = pushPage with { Items = [], Since = pushPage.Next }, Finish = true })).Step);
+        Assert.Equal("Bio three.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+
+        var pushBase = await Database.ScalarTextAsync(target, "SELECT hash FROM aronia.sync_entries WHERE source = 'prod' AND entry_id = $1", Guid.Parse(author));
+        var pushSyncedAt = await Database.ScalarTextAsync(target, "SELECT CAST(synced_at AS text) FROM aronia.sync_entries WHERE source = 'prod' AND entry_id = $1", Guid.Parse(author));
+        Assert.NotNull(pushBase);
+        Assert.NotNull(pushSyncedAt);
+        Assert.Equal(2, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries WHERE entry_id = $1 AND hash = $2 AND CAST(synced_at AS text) = $3",
+            Guid.Parse(author), pushBase, pushSyncedAt));
+        var pendingBase = await Database.ScalarTextAsync(target,
+            "SELECT hash FROM aronia.sync_pending_bases WHERE source = 'prod' AND changeset_id = $1 AND entry_id = $2", pullChangeset, Guid.Parse(author));
+        Assert.NotNull(pendingBase);
+        Assert.NotEqual(pushBase, pendingBase);
+
+        // Settling the earlier pull changeset must not overwrite the newer push base.
+        var settled = await PullAsync(target);
+        Assert.Equal("published", (string?)settled[^1]["step"]);
+        Assert.Equal(2, await Database.ScalarAsync(target, "SELECT count(*) FROM aronia.sync_entries WHERE entry_id = $1 AND hash = $2 AND CAST(synced_at AS text) = $3",
+            Guid.Parse(author), pushBase, pushSyncedAt));
+
+        // A later source change applies against that newer base with no false changedHere conflict.
+        await SetBioAsync(source, author, "Bio four.");
+        await WaitForFeedAsync(source, items => Shows(items, author, i => (string?)i.Variants?["en"]["bio"] == "Bio four."));
+        var next = await PullAsync(target);
+        Assert.Empty(Conflicts(next));
+        Assert.Equal("awaitingApproval", (string?)next[^1]["step"]);
+        await ApproveAndPublishAsync(target, Guid.Parse((string)next[^1]["changeset"]!));
+        Assert.Equal("Bio four.", Field((await target.Query.GetJson($"entries/{author}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "bio"));
+    }
+
     /// <summary>The local developer approves the changeset in a session that stepped up just now (what the approval page does), and publishes it.</summary>
     private static async Task ApproveAndPublishAsync(AroniaTestHost host, Guid changeset)
     {

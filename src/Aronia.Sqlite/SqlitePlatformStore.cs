@@ -689,6 +689,7 @@ internal sealed partial class SqlitePlatformStore(SqliteSession session) : Sqlit
             await WriteAsync("""
                 INSERT INTO sync_entries (source, entry_id, hash, state, synced_at) VALUES ($1, $2, $3, $4, $5)
                 ON CONFLICT (source, entry_id) DO UPDATE SET hash = excluded.hash, state = excluded.state, conflict = false, synced_at = excluded.synced_at
+                WHERE excluded.synced_at >= sync_entries.synced_at
                 """, ct, Sql.Text(source), Sql.Uuid(entry), Sql.Text(entryBase.Hash), Sql.Text(entryBase.State), Sql.Time(at)).ConfigureAwait(false);
         }
     }
