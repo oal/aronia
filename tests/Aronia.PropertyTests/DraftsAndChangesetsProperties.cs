@@ -102,6 +102,30 @@ public sealed class DraftsAndChangesetsProperties(ITestOutputHelper output)
         await runner.RunAsync(program);
     }
 
+    /// <summary>
+    /// Unpublishing a required entry's fallback language while it stays live is refused when the referrer outlives
+    /// it, directly or through a changeset (#1114).
+    /// </summary>
+    [Fact]
+    public async Task Drafts_changesets_and_publishes_refuse_unpublishing_a_fallback_language_that_leaves_a_referrer_without_an_end()
+    {
+        await using var host = await ProgramRunner.StartHostAsync();
+        var runner = new ProgramRunner(host);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new Set(null, 1, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new PublishEntry(1),
+            new SetPublishUntil(null, 1, 1, 600),
+            new SetPublishUntil(null, 0, 1, 600),
+            new UnpublishPart(0, 2),
+            new UnpublishPartIn(1, 0, 2),
+            new PublishChangeset(1),
+        ];
+        await runner.RunAsync(program);
+    }
+
     /// <summary>An entry ending while a changeset that only holds it unchanged comes due: it still comes down (#996).</summary>
     [Fact]
     public async Task Drafts_changesets_and_publishes_take_down_an_entry_ending_beside_an_unchanged_changeset()
