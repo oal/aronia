@@ -77,6 +77,7 @@
   range; don't sort routes by path there.
 - A search's candidates on Postgres are chosen by one of two statements that must agree (`SearchSql.CutFirst` and `Joined`): a change to what counts goes into both, and `SearchCandidateTests` holds them.
   `CutFirst` leaves other types out by the search document's own `type`, so what renames a type key renames it there in the same transaction (`RenameTypeKeyAsync`, both providers).
+- A search's count uses the ranking's candidate SQL (`CompileCount` over `CutFirstCandidates`/`JoinedCandidates`; SQLite `Published` with 1 001), with the cap.
 - Search documents trail publishing: the `SearchIndexer` (worker role) reads the event log. Tests call
   `SearchIndexer.RunAsync` (or `RebuildAsync`) before searching. It also keeps `draft_search_documents` (each
   layer's draft documents) from the same events for `entries.search`, so the same goes for authoring search after a

@@ -207,6 +207,53 @@ public sealed class BatchAndSearchTests
     }
 
     [Fact]
+    public async Task A_batch_search_takes_an_offset_and_count_like_rest_and_refuses_bad_ones_as_alone()
+    {
+        await using var host = await Hosts.StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari"));
+        var root = await Entries.CreateAndPublishAsync(host, Entries.Article("home", "Home", author));
+        for (var i = 0; i < 3; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Entries.Article($"page-{i}", $"Bike page {i}", author, parent: root,
+                extra: new JsonObject { ["summary"] = $"Bike note {i}" }));
+        }
+        await host.Services.GetRequiredService<SearchIndexer>().RebuildAsync(TestContext.Current.CancellationToken);
+        var batch = new JsonObject
+        {
+            ["list"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["type"] = "article", ["q"] = "bike", ["limit"] = 1, ["offset"] = 1, ["count"] = "exact" } },
+            ["past"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["type"] = "article", ["q"] = "bike", ["limit"] = 2, ["offset"] = 100, ["count"] = "exact" } },
+            ["negative"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["q"] = "bike", ["offset"] = -1 } },
+            ["over"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["q"] = "bike", ["offset"] = 10001 } },
+            ["huge"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["q"] = "bike", ["offset"] = 300000 } },
+            ["together"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["q"] = "bike", ["offset"] = 0, ["cursor"] = "x" } },
+            ["count"] = new JsonObject { ["search"] = new JsonObject { ["site"] = "docs", ["q"] = "bike", ["count"] = "yes" } },
+        };
+        var page = (await host.Query.PostJson("batch", batch)).Expect(HttpStatusCode.OK).Json;
+        var rest = (await host.Query.GetJson("search?site=docs&type=article&q=bike&limit=1&offset=1&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Canonical(rest), Canonical(page["list"]!.AsObject()));
+        var restPast = (await host.Query.GetJson("search?site=docs&type=article&q=bike&limit=2&offset=100&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(Canonical(restPast), Canonical(page["past"]!.AsObject()));
+        foreach (var key in new[] { "negative", "over", "huge", "together", "count" })
+        {
+            Assert.Equal(("usage", "badInput"), ((string?)page[key]!["code"], (string?)page[key]!["reason"]));
+        }
+        foreach (var key in new[] { "negative", "over", "huge", "together" })
+        {
+            Assert.Equal("/offset", (string?)page[key]!["errors"]![0]!["pointer"]);
+        }
+        Assert.Equal("/count", (string?)page["count"]!["errors"]![0]!["pointer"]);
+        (await host.Query.GetJson("search?site=docs&q=bike&count=yes")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Query.GetJson("search?site=docs&q=bike&offset=-1")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Query.GetJson("search?site=docs&q=bike&offset=10001")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        (await host.Query.GetJson("search?site=docs&q=bike&offset=0&cursor=x")).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        // A count with a cursor is allowed: every page carries the same total.
+        var first = (await host.Query.GetJson("search?site=docs&type=article&q=bike&limit=1&count=exact")).Expect(HttpStatusCode.OK).Json;
+        var next = Uri.EscapeDataString((string)first["next"]!);
+        var second = (await host.Query.GetJson($"search?site=docs&type=article&q=bike&limit=1&cursor={next}&count=exact")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal((first["total"]!.ToJsonString(), (string?)first["totalKind"]), (second["total"]!.ToJsonString(), (string?)second["totalKind"]));
+    }
+
+    [Fact]
     public async Task Batch_limits_and_bad_sub_queries_are_typed_problems()
     {
         await using var host = await Hosts.StartAsync();

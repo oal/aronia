@@ -87,7 +87,21 @@ export interface QueryArgs {
   tree: { site: string; root?: string; depth?: number; locale?: string; select?: string; limit?: number; cursor?: string };
   singleton: { site: string; type: string; key?: string; locale?: string; select?: string };
   routes: { site: string; locale?: string; limit?: number; cursor?: string };
-  search: { site: string; q: string; type?: string; locale?: string; where?: WhereInput; mode?: "fts"; select?: string; limit?: number; cursor?: string; snippet?: boolean; prefix?: boolean };
+  search: {
+    site: string;
+    q: string;
+    type?: string;
+    locale?: string;
+    where?: WhereInput;
+    mode?: "fts";
+    select?: string;
+    limit?: number;
+    offset?: number;
+    cursor?: string;
+    count?: "exact";
+    snippet?: boolean;
+    prefix?: boolean;
+  };
   feed: { site: string; since?: string; limit?: number };
   /** One served site: its locales, URL strategy, origin and whether it may be indexed. */
   site: { site: string };
@@ -213,7 +227,7 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       return { path: `/sites/${enc(site)}/routes`, params };
     }
     case "search": {
-      const { site, q, type, locale, where, mode, select, limit, cursor, snippet, prefix } = query.args;
+      const { site, q, type, locale, where, mode, select, limit, offset, cursor, count, snippet, prefix } = query.args;
       set(params, "site", site);
       set(params, "q", q);
       set(params, "type", type);
@@ -221,7 +235,9 @@ export function buildRequest(query: Query<unknown>): { path: string; params: Rec
       set(params, "mode", mode);
       set(params, "select", select);
       set(params, "limit", limit);
+      set(params, "offset", offset);
       set(params, "cursor", cursor);
+      set(params, "count", count);
       if (where !== undefined) flattenWhere(where, "where", params);
       set(params, "snippet", snippet === true ? "true" : undefined);
       set(params, "prefix", prefix === true ? "true" : undefined);
@@ -526,7 +542,11 @@ export interface SearchOptions<S extends SchemaShape, K, X, TLocale extends stri
   where?: Where<S, K>;
   select?: X;
   limit?: number;
+  /** Ranked hits to skip before the page, 0 to 10 000 (default 0); not with `cursor`. */
+  offset?: number;
   cursor?: string;
+  /** Adds `total` and `totalKind` (one more query for full text). */
+  count?: "exact";
   /**
    * Each item carries `meta.snippet`: an excerpt of its searchable text with the matches marked (see `snippetParts`), and
    * the heading above the first match (`section`).
