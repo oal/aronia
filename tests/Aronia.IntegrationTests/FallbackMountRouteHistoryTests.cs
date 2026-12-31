@@ -10,7 +10,7 @@ namespace Aronia.IntegrationTests;
 /// <summary>
 /// Earlier-prefix redirects cover a page's fallback route as well as its canonical one: a mount moving news -> blog,
 /// a story getting its own nb variant with another slug, then the mount moving to tid keeps the old fallback address
-/// leading to the page (docs/spec/03-content-model.md#route-history).
+/// leading to the page (docs/spec/03-content-model.md#as-built-m2-d).
 /// </summary>
 public sealed class FallbackMountRouteHistoryTests
 {

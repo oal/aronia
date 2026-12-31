@@ -9,7 +9,7 @@ using Aronia.Storage;
 namespace Aronia.Operations.Entries;
 
 /// <summary>
-/// Sets an entry's own visibility (docs/spec/09-security.md#visibility, ADR 0032), drafted like a move: recorded as a
+/// Sets an entry's own visibility (docs/spec/09-security.md#visibility-m20, ADR 0032), drafted like a move: recorded as a
 /// <c>visibility</c> change in a changeset (applied when it publishes), or in the shared draft applied now, through the
 /// publishing pipeline for a live entry (which recomputes its subtree's effective visibility) and on the entry for one
 /// that isn't live (it takes it when it publishes). The result lists the pages whose effective visibility changes;

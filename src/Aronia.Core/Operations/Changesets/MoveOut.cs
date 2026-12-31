@@ -11,7 +11,7 @@ using Aronia.Storage;
 namespace Aronia.Operations.Changesets;
 
 /// <summary>
-/// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets): an entry's drafts go from the changeset into the
+/// <c>changesets.removeEntry</c> with <c>move</c> (docs/spec/03-content-model.md#changesets-planned-and-reviewable-changes): an entry's drafts go from the changeset into the
 /// shared draft, merged field by field with what is there (<see cref="DraftMerge"/>), and so do the structural changes that are drafts in the
 /// shared draft too, when the whole entry moves. What would be on the site at once is left out, with a warning, but never a restriction on who
 /// may read the entry: then the move is refused.

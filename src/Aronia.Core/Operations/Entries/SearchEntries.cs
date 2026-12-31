@@ -20,7 +20,7 @@ public sealed record SearchEntries : IOperation<EntrySearchResult>, IValidatable
 {
     public const int MaxQuery = 200;
 
-    /// <summary>The words to find, as a web search reads them: quoted phrases, <c>or</c>, <c>-word</c>.</summary>
+    /// <summary>The words to find, as a web search reads them: quoted phrases, <c>or</c>, <c>-word</c>. Words that are all stop words in a language are looked for in titles there.</summary>
     public required string Q { get; init; }
 
     /// <summary>Only this locale's documents; every locale's when left out.</summary>

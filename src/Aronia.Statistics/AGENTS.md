@@ -1,12 +1,13 @@
 # Statistics
 
-- **Statistics (issue 254, [plan](../../docs/plans/statistics.md), ADR 0039).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
+- **Statistics (issue 254, [10](../../docs/spec/10-platform.md#statistics), ADR 0039).** `Aronia.Statistics` (`AddStatistics()`): counts arrive at
   `POST statistics/collect` or through the core's `IStatisticsCollector`, wait in `StatisticsBuffer` and are added to the module's own tables, which
   `IStatisticsStore.EnsureAsync` makes at startup (no system migration; both stores, both alike). A site-only host sends them on (`StatisticsForwarder`).
   Tests drive both with `FlushAsync`; `StatisticsSupport.cs`' `Stats` makes hosts and events, and a test host counts only with
   `Aronia:Statistics:Enabled=true` (development doesn't). Terms and paths are typed by strangers: never in a log, an exception, a problem or a metric's tag.
   Bots and referrer groups are looked up when reading (`KnownBots`, `KnownReferrers`), so only names are stored; `tests/fixtures/statistics` holds both and
-  the text rules. A kind of finding is a row in `FindingRules` and in the plan's table. Test databases are copies of a shared template, which may already
+  the text rules. A kind of finding is a row in `FindingRules`, a case in the admin's `Finding.tsx` with its words in every UI language, and a phrase in `list_findings`' description.
+  A limit, a field or a name of the wire is a change in the core, `packages/client` and the admin together. A bot's row says in a comment where its operator documents it. Test databases are copies of a shared template, which may already
   have the module's tables. Its operations are catalogued with `Module = "statistics"` (`x-aronia-module` in the committed OpenAPI document), and tests over
   all operations add `AddStatistics()` to their hosts. The site's side is `packages/client`'s `statistics.ts` and `collector.ts`, and `Aronia.Razor`'s
   `StatisticsRoutes` and `Components/Statistics.cs` (its script is `packages/razor`'s `statistics.js`). What looks automated is written twice, on purpose

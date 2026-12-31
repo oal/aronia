@@ -11,7 +11,7 @@ using static Aronia.IntegrationTests.Statistics.Stats;
 
 namespace Aronia.IntegrationTests.Statistics;
 
-/// <summary>What comes in (docs/plans/statistics.md, items 2, 3, 6 and 7): the endpoint, its token, what is counted, dropped and capped, and the flush.</summary>
+/// <summary>What comes in (docs/spec/10-platform.md#statistics, docs/spec/09-security.md#statistics): the endpoint, its token, what is counted, dropped and capped, and the flush.</summary>
 public sealed class StatisticsCollectTests
 {
     private const string Url = "statistics/collect";

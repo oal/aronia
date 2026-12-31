@@ -5,7 +5,7 @@ using Aronia.Storage;
 
 namespace Aronia.Sqlite;
 
-// Sort keys of documents (docs/plans/sorting.md, ADR 0040): the marker, the startup rebuild and schema plan refreshes,
+// Sort keys of documents (docs/spec/05-storage.md#sort-keys-497, ADR 0040): the marker, the startup rebuild and schema plan refreshes,
 // both storages run alike.
 internal sealed partial class SqliteContentStore
 {

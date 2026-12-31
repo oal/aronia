@@ -52,7 +52,7 @@ export function useAddToChangeset(changeset: string | null) {
 }
 
 /** "Add to changeset" for one entry, with the refusal under it when there is one. */
-export function AddToChangesetButton({ entry, changeset, onAdded, title }: { entry: string; changeset: string; onAdded?: () => void; title: string }) {
+export function AddToChangesetButton({ entry, changeset, title }: { entry: string; changeset: string; title: string }) {
   const { t } = useI18n();
   const { add, pending, error } = useAddToChangeset(changeset);
   return (
@@ -64,11 +64,7 @@ export function AddToChangesetButton({ entry, changeset, onAdded, title }: { ent
         {...(pending ? {} : { "aria-label": t("shared.addNamed", { title }) })}
         isDisabled={pending !== null}
         data-testid="add-to-changeset"
-        onPress={() => {
-          void add(entry).then((ok) => {
-            if (ok) onAdded?.();
-          });
-        }}
+        onPress={() => void add(entry)}
       >
         {pending ? t("shared.adding") : t("shared.add")}
       </Button>

@@ -360,7 +360,7 @@ internal static class DraftProjection
     }
 
     /// <summary>
-    /// A draft document's effective visibility (docs/spec/09-security.md#visibility): the entry's own as the layer has it,
+    /// A draft document's effective visibility (docs/spec/09-security.md#visibility-m20): the entry's own as the layer has it,
     /// its type's minimum and, for a tree page, its drafted parent's published effective visibility (for a parent that isn't live, the
     /// one it was last live with, with its own and its type's minimum now); what the layer's documents would be published with, so a
     /// preview stack shows a visibility change.

@@ -175,7 +175,7 @@ export function PeopleList({ search }: { search: PeopleSearch }) {
               <PeopleTable users={items} filters={filters} />
               {list.hasNextPage ? (
                 <div className="load-more">
-                  <Button onPress={() => void list.fetchNextPage()} isDisabled={list.isFetchingNextPage}>
+                  <Button onPress={() => void list.fetchNextPage()} isPending={list.isFetchingNextPage}>
                     {list.isFetchingNextPage ? t("common.loading") : t("people.more")}
                   </Button>
                 </div>

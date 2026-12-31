@@ -1,4 +1,4 @@
-// The statistics' part of the handler (docs/plans/statistics.md): the collect endpoint, bots' fetches of cached pages too,
+// The statistics' part of the handler (docs/spec/10-platform.md#statistics): the collect endpoint, bots' fetches of cached pages too,
 // and a page's entry header that never leaves.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createClient, createTagCache, ENTRY_HEADER, type Entry, type TagCache } from "@aronia-cms/client";

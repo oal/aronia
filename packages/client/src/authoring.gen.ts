@@ -6180,6 +6180,7 @@ export interface EntriesUpdateResult {
 export interface EntriesValidateInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
+  with?: string[] | null;
 }
 
 export interface EntriesValidateResult {

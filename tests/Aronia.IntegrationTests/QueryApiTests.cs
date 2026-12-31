@@ -206,8 +206,8 @@ public sealed class QueryApiTests
         var emptyCursor = (await host.Query.GetJson("entries?site=docs&type=article&offset=2&limit=2&cursor=")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(2, Ids(emptyCursor).Count);
 
-        // Trees, routes, search and counts keep cursors only.
-        foreach (var path in new[] { "sites/docs/tree?offset=0", "sites/docs/routes?offset=0", "search?site=docs&q=child&offset=0", "entries/counts?site=docs&type=article&by=title&offset=0" })
+        // Trees, routes and counts keep cursors only; search takes an offset (BatchAndSearchTests).
+        foreach (var path in new[] { "sites/docs/tree?offset=0", "sites/docs/routes?offset=0", "entries/counts?site=docs&type=article&by=title&offset=0" })
         {
             var refused = (await host.Query.GetJson(path)).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
             Assert.Equal("/offset", (string?)refused["errors"]![0]!["pointer"]);

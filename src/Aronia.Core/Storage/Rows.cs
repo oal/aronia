@@ -24,7 +24,7 @@ public sealed record EntryRow(Guid Id, string Type, string? SiteId, string Lifec
 
     /// <summary>
     /// The visibility its published documents carry: its own, its type's minimum and, for a placed tree page, its parent's
-    /// effective visibility (docs/spec/09-security.md#visibility). Written by publishing. An entry that was taken down keeps the one it
+    /// effective visibility (docs/spec/09-security.md#visibility-m20). Written by publishing. An entry that was taken down keeps the one it
     /// was last live with, so who could read it is known after it went.
     /// </summary>
     public string EffectiveVisibility { get; init; } = Content.VisibilityRule.PublicName;

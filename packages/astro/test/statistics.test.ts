@@ -1,4 +1,4 @@
-// The statistics' part of the middleware (docs/plans/statistics.md): the collect endpoint, bots' fetches of cached pages
+// The statistics' part of the middleware (docs/spec/10-platform.md#statistics): the collect endpoint, bots' fetches of cached pages
 // too, a missing page once though Astro renders it in two passes, and a page's entry header that never leaves.
 import type { APIContext } from "astro";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";

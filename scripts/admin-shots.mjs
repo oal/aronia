@@ -4716,7 +4716,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
 
   // One entry taken out while it is scheduled: what will happen first, then off the schedule, out, and scheduled for the same time.
   await a.page.getByTestId("compare-entry-pick").filter({ hasText: "Spring opening hours, extended" }).click();
-  await a.page.getByRole("button", { name: "Take Spring opening hours, extended out of the schedule" }).click();
+  await a.page.getByRole("button", { name: "Take out of the schedule: Spring opening hours, extended" }).click();
   const takeOut = a.page.getByTestId("take-out-dialog");
   await takeOut.getByTestId("take-out-confirm").waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out: ${await takeOut.innerText()}`));
   await check(a.page, a.errors, "take out of the schedule");
@@ -4972,7 +4972,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await moving.getByTestId("schedule-date").fill("2030-12-02");
   await moving.getByTestId("schedule-time").fill("09:00");
   await moving.getByTestId("publish-schedule-confirm").click();
-  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade has moved since you ticked it. Its address will be ${address}.` });
+  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade gets another address than when you ticked it: ${address}. It was moved` });
   await movedNotice("/pond/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved before it was scheduled didn't stop that: ${await moving.innerText().catch(() => "")}`));
   await asDev("POST", `entries/${bench}/move`, { parent: homeId, target: "shared" });
   await moving.getByTestId("publish-confirm").click();
@@ -5836,9 +5836,9 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     const tick = (name) => form.locator(".checkbox", { hasText: name }).first().click();
     await form.getByRole("textbox", { name: "Name" }).fill("search-index");
     await form.getByRole("textbox", { name: "Address" }).fill(hookUrl);
-    await tick(/Changeset created/);
+    await tick(/Request created/);
     if ((await form.getByTestId("webhook-documents").count()) !== 0) fail("the form offers documents for a changeset event");
-    await tick(/Changeset created/);
+    await tick(/Request created/);
     await tick(/Entry published/);
     await form.getByText("Filters").click();
     await form.getByRole("textbox", { name: "Content types" }).fill("article");
@@ -9640,6 +9640,21 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await until("the way to the picture field doesn't lead there", async () => i.evaluate(() => document.activeElement?.closest('[data-path="hero"]') !== null));
   ok("a picture pasted into a text is answered, with the way to the picture field");
 
+  // A new picture without a description goes along with the article: she is told, though she may not publish either.
+  await i.locator('[data-path="hero"] input[type=file]').first().setInputFiles({ name: "knot.png", mimeType: "image/png", buffer: orchard(640, 420, 1.6) });
+  await seen(i.getByTestId("picture-text"), "the picture she uploaded has no field for its description");
+  await saved(i);
+  await i.getByTestId("editor-publish").click();
+  const reminder = i.getByTestId("publish-entry").getByTestId("without-text");
+  await seen(reminder.filter({ hasText: heading }), "asking for approval says nothing of a new picture without a description");
+  await check(i, ingrid.errors, "asking for approval with a new picture without a description", { strict: true });
+  await shoot(i, "ask-picture-without-text-en-light-desktop");
+  await i.getByTestId("publish-entry").getByRole("button", { name: /^(Cancel|Close)$/ }).first().click();
+  ok("somebody who may not publish is told of a new picture without a description");
+  await asDev("PATCH", `entries/${article}`, { target: "shared", locale: "en", set: { hero: null } });
+  await i.reload();
+  await seen(i.getByTestId("editor-publish"), "the article didn't come back");
+
   // 4. She asks for approval with a message; Anna sends it back with one.
   const say = "Is the last knot too hard for beginners?";
   await i.getByTestId("editor-publish").click();
@@ -10226,7 +10241,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
 }
 
 /**
- * Writing with real mouse and keys (`stage`, docs/plans/admin-redesign.md, "How we know it works", checks 1 to 7 and 9; `m15aFlow` has 8):
+ * Writing with real mouse and keys (`stage`):
  * words chosen with the mouse are what the link picker links, and what is typed in the picker stays out of the text;
  * Bold on chosen words and with nothing chosen; a link that stays on its words through edits and undo; a paragraph split
  * in a draft and undone; four paragraphs pasted as plain text and as HTML; where a link leads, changed and removed, and
@@ -11204,7 +11219,7 @@ export async function keptFlow({ browser, host, storageState, out, dev }) {
       if (device === "phone") await press(page.getByTestId("review-open-panel"));
       await press(page.getByTestId("compare-entry-pick").filter({ hasText: title }).first());
       if (device === "phone" && !(await page.getByTestId("review-take-out").first().isVisible())) await press(page.getByTestId("review-open-panel"));
-      await press(page.getByRole("button", { name: `Take ${title} out of the schedule` }));
+      await press(page.getByRole("button", { name: `Take out of the schedule: ${title}` }));
       await takeOut.getByTestId("take-out-confirm").and(page.locator(":enabled")).waitFor({ timeout: 15_000 }).catch(async () => fail(`the entry can't be taken out (${device}): ${await takeOut.innerText()}`));
       if (!(await takeOut.getByTestId("edits-keep").locator("input").isChecked())) fail(`keeping the edits isn't what is chosen (${device})`);
       if (entry === kept.id) {

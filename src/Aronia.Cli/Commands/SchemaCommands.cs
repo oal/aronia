@@ -5,7 +5,7 @@ using Aronia.Cli.Output;
 
 namespace Aronia.Cli.Commands;
 
-/// <summary><c>aronia schema status|plan|apply</c> (docs/spec/04-schema.md#schema-plans), over <c>schema.get</c>, <c>schema.plan</c> and <c>schema.apply</c>.</summary>
+/// <summary><c>aronia schema status|plan|apply</c> (docs/spec/04-schema.md#applying-plans), over <c>schema.get</c>, <c>schema.plan</c> and <c>schema.apply</c>.</summary>
 internal static class SchemaCommands
 {
     public static Command Create(CliContext context, Func<CliOutput> output)

@@ -325,7 +325,7 @@ describe("a request under review", () => {
     fireEvent.change(zoneSelect, { target: { value: "America/New_York" } });
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-08" } });
     fireEvent.change(within(dialog).getByTestId("schedule-time"), { target: { value: "09:00" } });
-    expect(await within(dialog).findByText(/Another scheduled changeset publishes first/)).toBeTruthy();
+    expect(await within(dialog).findByText(/couldn't be published after this change/)).toBeTruthy();
     expect(within(dialog).getByTestId("schedule-when").textContent).toContain("09:00");
     if (browserZone() !== "America/New_York") expect(within(dialog).getByTestId("schedule-when-own")).toBeTruthy();
     expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(true);
@@ -819,7 +819,9 @@ describe("publishing from the editor", () => {
     const dialog = await screen.findByTestId("publish-entry");
     fireEvent.click(await within(dialog).findByTestId("publish-request-confirm"));
     const leased = await within(dialog).findByTestId("publish-request-leased");
-    expect(leased.textContent).toContain("Kari Nordmann is editing the shared draft");
+    // Nobody holds a lease by the time it is read.
+    await waitFor(() => expect(leased.textContent).toContain("Someone is editing"));
+    expect(leased.textContent).not.toContain("the shared draft (English)");
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries` && !isDry(c))).toBe(false);
     fireEvent.click(within(dialog).getByTestId("publish-request-anyway"));
     const made = await within(dialog).findByTestId("publish-request-made");

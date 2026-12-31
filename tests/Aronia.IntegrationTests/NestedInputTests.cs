@@ -10,7 +10,7 @@ using Aronia.Testing;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// An input refuses a property it doesn't take at every depth (docs/spec/06-api.md#operation-catalog), not only at its
+/// An input refuses a property it doesn't take at every depth (docs/spec/06-api.md#the-operation-catalog), not only at its
 /// top: a misspelt one left out would do something else than what was asked.
 /// </summary>
 public sealed class NestedInputTests

@@ -87,7 +87,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
     }
 
     /// <summary>
-    /// Visitor groups given in process must be groups the model declares (docs/spec/04-schema.md#visibility-groups), once
+    /// Visitor groups given in process must be groups the model declares (docs/spec/04-schema.md#visibility-groups-m20), once
     /// it declares any: a group nothing can name is a typo that would quietly read as a visitor in no group.
     /// </summary>
     private void CheckDeclared(IEnumerable<string> groups)
@@ -179,7 +179,7 @@ public sealed class ReadScopes(SchemaRegistry registry, QueryOptions options, To
         return new QueryAccess(Reader.WithGroups(groups), ReadSource.Published, Personal: true);
     }
 
-    /// <summary>The request header that narrows a read token's groups to a visitor's (docs/spec/06-api.md#tokens).</summary>
+    /// <summary>The request header that narrows a read token's groups to a visitor's (docs/spec/06-api.md#query-api).</summary>
     public const string VisitorGroupsHeader = "Aronia-Visitor-Groups";
 
     /// <summary>

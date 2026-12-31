@@ -128,7 +128,7 @@ internal sealed class PostgresSchemaStore(NpgsqlConnection connection, NpgsqlTra
     {
         // Type and field keys are identifiers (ARN0008) and the name is derived from them; DDL takes no parameters, so they are quoted into it.
         // Scalars index JSON null as SQL NULL (DocumentSql.Scalar), the expressions queries read them with, so null and missing values sort alike.
-        // A sortable text field's key index is on its bounded sort key (COLLATE "C", docs/plans/sorting.md), then the entry id.
+        // A sortable text field's key index is on its bounded sort key (COLLATE "C", docs/spec/05-storage.md#sort-keys-497), then the entry id.
         var sql = method == "gin"
             ? $"CREATE INDEX IF NOT EXISTS {DocumentSql.Identifier(name)} ON published_documents USING gin ({DocumentSql.Field(field, "doc")} jsonb_path_ops) WHERE type = {DocumentSql.Literal(type)}"
             : sortKey

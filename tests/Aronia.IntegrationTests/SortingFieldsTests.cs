@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// <c>[Sortable]</c> text fields sort by the language's alphabet through the stored sort keys (#497, docs/plans/sorting.md):
+/// <c>[Sortable]</c> text fields sort by the language's alphabet through the stored sort keys (#497, docs/spec/05-storage.md#sort-keys-497):
 /// the word fixtures through a published listing, a preview stack and paging; every writer keying in the document's own
 /// locale; schema plans adding, removing and renaming sortable fields; indexes and the startup rebuild; and a value too
 /// long for a value index (issue #594) publishing because its key index holds the bounded key.

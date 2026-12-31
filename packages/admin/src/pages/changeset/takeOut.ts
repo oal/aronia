@@ -64,7 +64,7 @@ export type Why =
   /** The changeset isn't what was checked, or what the last step made it. */
   | { why: "changed" }
   /** Someone is editing the entry's draft in the changeset. */
-  | { why: "leased"; messages: string[] }
+  | { why: "leased" }
   /** With its edits kept, more people may read the entry than before. `despiteLease`: the person went on past someone's editing before this. */
   | { why: "widens"; readers: WiderReaders; despiteLease: boolean }
   | { why: "lapse"; lapse: Lapse };
@@ -292,7 +292,7 @@ export class TakeOut {
       const send = (options: AuthoringCallOptions) => this.#api.call("changesets.removeEntry", input, options);
       const { result, token } = await captureDryRun(send);
       const leased = (result.warnings ?? []).filter((w) => w.code === "leasedBy");
-      if (leased.length > 0 && !despiteLease) return { why: "leased", messages: leased.map((w) => w.message) };
+      if (leased.length > 0 && !despiteLease) return { why: "leased" };
       const readers = widerReaders(result.warnings);
       if (readers !== null && !sameReaders(readers, shownReaders)) return { why: "widens", readers, despiteLease };
       this.#notAsItIs = notAsItIs(result.warnings);

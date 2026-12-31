@@ -1,14 +1,19 @@
 // The System section (M18-C, docs/spec/13-admin.md#system): tabs by permission, the webhook form checked by dry runs
 // with refusals under their fields, the secret shown once, redeliver, jobs with input and the step-up round trip for a
 // destructive run, and the handlers' replay and confirmed skip.
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AroniaError } from "@aronia-cms/client";
 import { changesets, ids, systemHost, webhooks } from "../testing/fixtures.js";
 import { saveRunIntent, takeRunIntent } from "../src/pages/system/Jobs.js";
+import { createI18n } from "../src/i18n/i18n.js";
 import { shortId } from "../src/pages/system/Events.js";
-import { readEventFilters } from "../src/pages/system/eventFilters.js";
-import { errorsByField, groupEvents, onlyEntryEvents, type EventType } from "../src/pages/system/Webhooks.js";
+import { eventTypeLabel, type EventType } from "../src/model/eventLabels.js";
+import { dayOf, readEventFilters, startOfDay, withinDay } from "../src/pages/system/eventFilters.js";
+import { errorsByField, groupEvents, onlyEntryEvents } from "../src/pages/system/Webhooks.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow } from "./harness.js";
 
 // The panel stands open beside the page.
@@ -96,9 +101,9 @@ describe("the System section", () => {
     renderAt("/system/webhooks", host);
     fireEvent.click(await screen.findByTestId("webhook-new"));
     const dialog = await screen.findByTestId("webhook-dialog");
-    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Changeset created/ }));
+    fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Request created/ }));
     expect(within(dialog).queryByTestId("webhook-documents")).toBeNull();
-    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Changeset created/ }));
+    fireEvent.click(within(dialog).getByRole("checkbox", { name: /Request created/ }));
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /Entry published/ }));
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Send each entry/ }));
     fireEvent.change(within(dialog).getByRole("textbox", { name: /where/ }), { target: { value: '{"nosuchfield": 1}' } });
@@ -345,15 +350,19 @@ describe("the event log", () => {
     expect(within(list).getAllByText(/Ola Nordmann/).length).toBeGreaterThan(0);
     expect(within(list).getAllByText(/Kari Nilsen \(Claude\)/).length).toBeGreaterThan(0);
     expect(within(list).getAllByText(/Search index/).length).toBeGreaterThan(0);
-    expect(within(list).getAllByText("operation.refused").length).toBeGreaterThan(0);
+    expect(within(list).getAllByRole("button", { name: "operation.refused" }).length).toBeGreaterThan(0);
     expect(within(list).getAllByText("gone.submitted").length).toBeGreaterThan(0);
 
-    const summary = within(list).getAllByText("Payload")[0]!;
-    const details = summary.closest("details")!;
-    expect(details.open).toBe(false);
-    fireEvent.click(summary);
-    expect(details.open).toBe(true);
-    expect(details.textContent).toContain("landingPage");
+    // Closed, a row is what, who, when and the ids; a press opens its type's own name, its retention and the payload.
+    const row = within(list).getAllByTestId("event-item")[0]!;
+    const what = within(row).getByRole("button", { name: "Entry published", expanded: false });
+    expect(within(row).queryByTestId("event-payload")).toBeNull();
+    expect(row.textContent).not.toContain("entry.published");
+    fireEvent.click(what);
+    expect(what.getAttribute("aria-expanded")).toBe("true");
+    expect(within(row).getByTestId("event-more").textContent).toContain("entry.published");
+    expect(within(row).getByText("Audit")).toBeTruthy();
+    expect(within(row).getByRole("group", { name: "Payload" }).textContent).toContain("landingPage");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -381,7 +390,7 @@ describe("the event log", () => {
     expect(within(list).getByText("Entry published")).toBeTruthy();
     expect(host.calls.some((c) => c.method === "GET" && c.path.startsWith(`${BASE}/events?`) && c.path.includes("type=entry.published"))).toBe(true);
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "ola@example.com" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Who" }), { target: { value: "ola@example.com" } });
     fireEvent.click(screen.getByTestId("events-apply"));
     await waitFor(() => expect(router.state.location.search).toMatchObject({ type: "entry.published", actor: "ola@example.com" }));
     await waitFor(() => expect(host.calls.some((c) => c.method === "GET" && c.path.includes("actor=ola%40example.com"))).toBe(true));
@@ -391,7 +400,7 @@ describe("the event log", () => {
     const host = fakeHost(systemHost());
     const { router } = renderAt("/system/events", host);
     await screen.findByTestId("event-list");
-    fireEvent.change(screen.getByRole("textbox", { name: "Actor" }), { target: { value: "ola@example.com" } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Who" }), { target: { value: "ola@example.com" } });
     fireEvent.click(screen.getByRole("button", { name: /Type/ }));
     const listbox = await screen.findByRole("listbox");
     expect(within(listbox).getByRole("option", { name: "Entries: entry.*" })).toBeTruthy();
@@ -400,6 +409,33 @@ describe("the event log", () => {
     await waitFor(() => expect(router.state.location.search).toMatchObject({ actor: "ola@example.com", type: "entry.published" }));
     await waitFor(() => expect(host.calls.some((c) => c.method === "GET" && c.path.includes("actor=ola%40example.com") && c.path.includes("type=entry.published"))).toBe(true));
     expect(await axeViolations()).toEqual([]);
+  });
+
+  it("takes a day to start from, and keeps the instant it begins in the address", async () => {
+    const host = fakeHost(systemHost());
+    const { router } = renderAt("/system/events", host);
+    await screen.findByTestId("event-list");
+    const from = startOfDay("2026-12-05")!;
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-12-05" } });
+    fireEvent.click(screen.getByTestId("events-apply"));
+    await waitFor(() => expect(router.state.location.search).toMatchObject({ since: from }));
+    await waitFor(() => expect(host.calls.some((c) => c.path.includes(`since=${encodeURIComponent(from)}`))).toBe(true));
+    expect(screen.getByLabelText<HTMLInputElement>("From").value).toBe("2026-12-05");
+
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "" } });
+    fireEvent.click(screen.getByTestId("events-apply"));
+    await waitFor(() => expect(router.state.location.search).toEqual({}));
+  });
+
+  it("says a time within the day from a link, and keeps it when another filter is set", async () => {
+    const since = new Date(2026, 11, 5, 14, 30).toISOString();
+    const { router } = renderAt(`/system/events?since=${encodeURIComponent(since)}`, fakeHost(systemHost({ empty: true })));
+    const field = await screen.findByLabelText<HTMLInputElement>("From");
+    expect(field.value).toBe("2026-12-05");
+    expect(document.getElementById(field.getAttribute("aria-describedby")!)!.textContent).toMatch(/^From .*30.*not the start of the day/);
+    fireEvent.change(screen.getByRole("textbox", { name: "Who" }), { target: { value: "me" } });
+    fireEvent.click(screen.getByTestId("events-apply"));
+    await waitFor(() => expect(router.state.location.search).toEqual({ since, actor: "me" }));
   });
 
   it("names an unknown type from the address in the type picker", async () => {
@@ -421,11 +457,21 @@ describe("the event log", () => {
     expect(screen.getByText("Nothing matches these filters.")).toBeTruthy();
   });
 
-  it("loads the next page of events", async () => {
-    renderAt("/system/events", fakeHost(systemHost()));
+  it("loads the next page of events, the button keeping the focus while it loads", async () => {
+    let go = () => {};
+    const waits = new Promise<void>((resolve) => (go = resolve));
+    const inner = systemHost();
+    renderAt("/system/events", fakeHost(async (call) => {
+      if (call.path.startsWith(`${BASE}/events?`) && call.path.includes("cursor=")) await waits;
+      return inner(call);
+    }));
     const list = await screen.findByTestId("event-list");
     expect(within(list).getAllByTestId("event-item")).toHaveLength(20);
     fireEvent.click(await screen.findByTestId("events-more"));
+    await waitFor(() => expect(screen.getByTestId("events-more").textContent).toBe("Loading…"));
+    // A disabled button would drop it.
+    expect(screen.getByTestId<HTMLButtonElement>("events-more").disabled).toBe(false);
+    go();
     await waitFor(() => expect(within(screen.getByTestId("event-list")).getAllByTestId("event-item")).toHaveLength(22));
     expect(screen.queryByTestId("events-more")).toBeNull();
   });
@@ -434,7 +480,8 @@ describe("the event log", () => {
     renderAt("/system/events?type=entry.published", fakeHost(systemHost()), { browserLanguages: ["nb-NO"] });
     const list = await screen.findByTestId("event-list");
     expect(within(list).getAllByText("Oppføring publisert").length).toBeGreaterThan(0);
-    expect(screen.getByTestId("event-list").textContent).toContain("Revisjon");
+    fireEvent.click(within(list).getAllByRole("button", { name: "Oppføring publisert" })[0]!);
+    expect(within(list).getByText("Revisjon")).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Hendelser" })).toBeTruthy();
   });
 
@@ -486,5 +533,31 @@ describe("the webhook form's field errors", () => {
     expect(errorsByField(problem("An events webhook needs the event types it gets.", [{ pointer: "/events", code: "required", message: "missing" }])))
       .toEqual({ events: "An events webhook needs the event types it gets." });
     expect(errorsByField(new Error("no"))).toEqual({});
+  });
+});
+
+describe("the day an event filter starts from", () => {
+  it("goes to an instant and back, also for the years typed on the way to one", () => {
+    for (const day of ["2026-12-05", "2026-07-01", "0002-01-01", "0202-12-31"]) {
+      expect(dayOf(startOfDay(day))).toBe(day);
+      expect(withinDay(startOfDay(day))).toBe(false);
+    }
+    expect(startOfDay("2026-12-05")).toMatch(/^2026-12-0[45]T\d\d:\d\d:00Z$/);
+    expect(startOfDay("")).toBeUndefined();
+    expect([dayOf(undefined), dayOf("yesterday")]).toEqual(["", ""]);
+    expect([withinDay(undefined), withinDay("yesterday")]).toEqual([false, false]);
+  });
+});
+
+describe("an event type's label", () => {
+  it("calls a changeset a request, for every type whose label in the core names one", () => {
+    const catalog = readFileSync(resolve(dirname(fileURLToPath(import.meta.url)), "../../../src/Aronia.Core/Events/EventCatalog.cs"), "utf8");
+    const rows = [...catalog.matchAll(/\["([\w.]+)"\] = \([^"]*"([^"]+)", "([^"]+)"\)/g)].map(([, name, en, nb]): EventType => ({ name: name!, retention: "audit", document: "none", entry: false, label: { en: en!, nb: nb! } }));
+    expect(rows.length).toBeGreaterThan(50);
+    for (const lang of ["en", "nb"] as const) {
+      const labels = rows.map((row) => eventTypeLabel(row.name, row, createI18n(lang)));
+      expect(labels.filter((label) => /changeset|endringssett/i.test(label))).toEqual([]);
+    }
+    expect(eventTypeLabel("gone.submitted", undefined, createI18n("en"))).toBe("gone.submitted");
   });
 });

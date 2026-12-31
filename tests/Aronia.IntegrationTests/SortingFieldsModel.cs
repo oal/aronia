@@ -7,7 +7,7 @@ namespace Aronia.IntegrationTests.Reading;
 public sealed partial class SortingSite : ISite;
 
 /// <summary>
-/// A type for sorting on <c>[Sortable]</c> text fields (#497, docs/plans/sorting.md): every kind of field, for the
+/// A type for sorting on <c>[Sortable]</c> text fields (#497, docs/spec/05-storage.md#sort-keys-497): every kind of field, for the
 /// tests and schema plans. It lives in the reading model so the assembly still declares one content model.
 /// </summary>
 [Entry("sorted"), Localized]

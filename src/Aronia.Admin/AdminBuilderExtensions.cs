@@ -193,7 +193,7 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
 
     private const string PolicyAfterImages = "; connect-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'";
 
-    /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening), without sites' origins.</summary>
+    /// <summary>The page's Content-Security-Policy (docs/spec/09-security.md#web-hardening-on-by-default), without sites' origins.</summary>
     public const string ContentSecurityPolicy = PolicyToImages + PolicyAfterImages;
 
     /// <summary>
