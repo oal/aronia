@@ -140,7 +140,7 @@ Aronia enforces every rule in the domain core.
 ### Output contract
 
 - **On a terminal:** tables and readable summaries, with a production banner.
-- **When piped:** one line of compact JSON. `--json`, `--jsonl` and `--text` force a format.
+- **When piped:** one line of compact JSON. `--json`, `--jsonl` and `--text` force a format. Redirected standard output, standard error and standard input are UTF-8 without a byte order mark; a terminal keeps its own encoding.
 - **Text never acts on the terminal:** content, the host's messages and names from `aronia.json` are written with control characters
   (all but tabs and line breaks) and characters that change the text's direction spelled out, as `\u001b`. JSON has the control
   characters escaped already, and keeps the direction characters as they are, so nothing is lost there. The output of the processes `aronia dev` starts is passed on as they write it.
