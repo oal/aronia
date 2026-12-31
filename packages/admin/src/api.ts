@@ -252,6 +252,18 @@ export function describeProblem(error: unknown, i18n: Pick<I18n, "t">): ProblemV
   return { title: i18n.t("problem.generic"), message: error instanceof Error ? error.message : String(error), hint: null, reason: null, code: "internal", stepUp: null, pages: [] };
 }
 
+/**
+ * A failure to make a new entry or a copy: where the person's role doesn't reach that place, or a field it needs, in the page's words
+ * alone (the core's name the permission, and speak to an agent).
+ */
+export function describeAdding(error: unknown, i18n: Pick<I18n, "t">): ProblemView {
+  const view = describeProblem(error, i18n);
+  if (view.reason !== "missingPermission") return view;
+  // Only a refusal of the place names what is refused there: one of a field says so in its sentence alone.
+  const place = isAroniaError(error) && error.fieldErrors.some((e) => e.code === "missingPermission");
+  return { ...view, title: i18n.t("refused.add.title"), message: i18n.t(place ? "refused.add.text" : "refused.add.field"), hint: i18n.t(place ? "refused.add.hint" : "refused.add.field.hint") };
+}
+
 /** An address of the CMS's, or the site's own (the core's `addressReserved`), in the page's words: what is there, and what to do. */
 export function explainReserved(reason: string | null | undefined, facts: { readonly [key: string]: unknown } | null | undefined, i18n: Pick<I18n, "t">): { title: string; message: string; hint: string } | null {
   const path = facts?.["path"];

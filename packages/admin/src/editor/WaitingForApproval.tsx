@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { mayRun, useAccess, useAdminClient, useApp, useIsMe, useWorkingIn, type ChangesetRecord } from "../app.js";
 import { approversText, type Approvers } from "../components/Approvers.js";
 import { Icon } from "../components/icons.js";
+import { useMovedOn } from "../components/refresh.js";
 import { Button, RelativeTime } from "../components/ui.js";
 import { useWorkingChangeset } from "../components/WorkingIn.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -86,7 +87,7 @@ export function ApprovalNote({ changeset, canWrite, onTakeBack = null }: { chang
         </Button>
       ) : null}
       <Link to="/changesets/$id" params={{ id: changeset }} className="button button-secondary button-sm" data-testid="approval-review">
-        {t(state === "returned" ? "approval.open" : mine ? "approval.seeSent" : reviews && state === "waiting" ? "approval.review" : "approval.open")}
+        {t(state === "returned" ? "approval.open" : mine ? "approval.seeSent" : reviews && state === "waiting" && approval.approvers?.you !== false ? "approval.review" : "approval.open")}
       </Link>
     </div>
   );
@@ -170,6 +171,7 @@ export function useSentWork(target: EditorTarget): readonly SentWork[] {
       retry: false,
     })),
   });
+  useMovedOn(!enabled || drafts.isPending || records.some((r) => r.isPending) ? null : [...layers].map(([id, { state }], i) => ({ id, state: records[i]?.data?.state ?? state })), target.entry);
   // When an end time is, only the entry as the changeset has it says: one read for each language it is set for.
   const ending = [...layers].flatMap(([id, { changes }]) => {
     const locales = [...new Set(changes.filter((c) => c.kind === "publishUntil").map((c) => c.locale))];
@@ -279,7 +281,7 @@ export function SentNotes({ work, target, title: name, canWrite, hasChanges = fa
               </Link>
             ) : (
               <Link to="/changesets/$id" params={{ id }} search={{}} className="button button-secondary button-sm" data-testid="sent-see">
-                {t(state === "in_review" && reviews ? "approval.review" : "sent.see")}
+                {t(state === "in_review" && reviews && changeset?.review.approvers?.you !== false ? "approval.review" : "sent.see")}
               </Link>
             )}
           </div>

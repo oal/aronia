@@ -7,7 +7,7 @@ import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-qu
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useSite, useWorkingIn } from "../../app.js";
+import { mayRun, useAccessIn, useApp, useSite, useWorkingIn } from "../../app.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
 import { ListFiltersButton, ListPanel, NothingMatches, PanelChoice, PanelSearch } from "../../components/ListPanel.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
@@ -21,7 +21,7 @@ import type { PlainKey } from "../../i18n/types.js";
 import { type FormModel, type TypeDef } from "../../model/form.js";
 import { checkAddress, readsAsAddress, type RedirectItem } from "../../model/redirects.js";
 import { actorName } from "../../model/review.js";
-import { mayChangeSomewhere, rightsFor } from "../../model/rights.js";
+import { mayCreate as mayCreateType, rightsFor } from "../../model/rights.js";
 import { writtenPath } from "../statistics/RedirectDialog.js";
 import { AddressTrace, useVerdict } from "./AddressTrace.js";
 import { EntryActionDialog, type EntryAction } from "./EntryActions.js";
@@ -65,10 +65,10 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const i18n = useI18n();
   const { t } = i18n;
   const { api } = useApp();
-  const access = useAccess();
   const navigate = useNavigate();
   const { sites } = useSite();
   const { changeset, checking } = useWorkingIn();
+  const access = useAccessIn(changeset);
   const count = useListCount();
   const cameFrom = useCameFrom();
   const label = t("redirects.title");
@@ -108,7 +108,7 @@ export function Redirects({ model, type, site, search }: { model: FormModel; typ
   const [publishing, setPublishing] = useState<{ id: string; from: string } | null>(null);
   const toast = useReleasedToast();
   const newButton = useRef<HTMLButtonElement>(null);
-  const mayCreate = mayRun(access.data, "entries.create") && mayChangeSomewhere(access.data, site, type.key);
+  const mayCreate = mayRun(access.data, "entries.create") && mayCreateType(access.data, site, type);
   const publishes = (rights: RedirectItem["rights"]) => {
     const action = publishActionFor(access.data, { changeset, site, type: type.key, rights: rightsFor(access.data, site, type.key, rights) });
     // A changeset is published whole, from its own page.

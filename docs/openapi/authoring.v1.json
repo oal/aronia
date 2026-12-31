@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:3b225a0295a1d415f9a8e641c72ff425655a588ffd74fa696f41dbffede14842"
+    "x-aronia-catalog-hash": "sha256:067c6eb26411fff43d15c8488fe505e68b2b7f1ca844997a64f95cd6dc0551c5"
   },
   "servers": [
     {
@@ -20,11 +20,25 @@
     "/access": {
       "get": {
         "operationId": "access.mine",
-        "summary": "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.",
+        "summary": "What you may do here, as the executor's policy resolves it (grants ∩ scopes): your scopes and permissions, per site and content type (what you may do with every entry of the type there, and what grant limits let you do only under a subtree, in some locales or with your own entries, and where you may make a new one, as the shared drafts or a changeset have the pages), whether the environment's policy lets you publish directly or needs a person's approval of a changeset, whether you may approve, the operations you may run at all (an input can need more, such as a field's permission), and your preferences. A convenience for hiding what would be refused: every call is still checked.",
         "tags": [
           "access"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "changeset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
+            },
+            "explode": false
+          }
+        ],
         "responses": {
           "200": {
             "description": "The result",
@@ -57,7 +71,9 @@
         "x-aronia-destructive": false,
         "x-aronia-long-running": false,
         "x-aronia-no-agents": false,
-        "x-aronia-reasons": [],
+        "x-aronia-reasons": [
+          "not_found/changeset"
+        ],
         "x-aronia-examples": [
           {
             "summary": "What I may do",
@@ -2849,7 +2865,7 @@
       },
       "get": {
         "operationId": "entries.find",
-        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
+        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, the pages they are anywhere under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
         "tags": [
           "entries"
         ],
@@ -2891,6 +2907,23 @@
                 "null"
               ],
               "format": "uuid"
+            },
+            "explode": false
+          },
+          {
+            "name": "within",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "array",
+                "null"
+              ],
+              "items": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "maxItems": 50
             },
             "explode": false
           },
@@ -3127,6 +3160,14 @@
             "value": {
               "parent": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01",
               "sort": "title"
+            }
+          },
+          {
+            "summary": "A page and everything under it",
+            "value": {
+              "within": [
+                "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+              ]
             }
           },
           {
@@ -13983,6 +14024,15 @@
     "schemas": {
       "AccessMineInput": {
         "type": "object",
+        "properties": {
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          }
+        },
         "additionalProperties": false
       },
       "AccessMineResult": {
@@ -14124,6 +14174,28 @@
                             "ownOnly"
                           ]
                         }
+                      },
+                      "create": {
+                        "type": [
+                          "object",
+                          "null"
+                        ],
+                        "properties": {
+                          "anywhere": {
+                            "type": "boolean"
+                          },
+                          "under": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "format": "uuid"
+                            }
+                          }
+                        },
+                        "required": [
+                          "anywhere",
+                          "under"
+                        ]
                       }
                     },
                     "required": [
@@ -14440,6 +14512,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -15161,6 +15236,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -15889,6 +15967,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -16528,6 +16609,9 @@
                     ]
                   }
                 },
+                "unreadable": {
+                  "type": "boolean"
+                },
                 "changedAgain": {
                   "type": [
                     "object",
@@ -16896,6 +16980,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -17502,6 +17589,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 },
                 "visibility": {
                   "type": [
@@ -18284,6 +18374,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -19201,6 +19294,9 @@
                           "locale"
                         ]
                       }
+                    },
+                    "unreadable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -19991,6 +20087,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -20707,6 +20806,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -21411,6 +21513,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -22114,6 +22219,9 @@
                           "locale"
                         ]
                       }
+                    },
+                    "unreadable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -22821,6 +22929,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -23517,6 +23628,9 @@
                       "locale"
                     ]
                   }
+                },
+                "unreadable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -24229,6 +24343,9 @@
                           "locale"
                         ]
                       }
+                    },
+                    "unreadable": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -25905,6 +26022,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "duplicate": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -26892,6 +27012,9 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "duplicate": {
+                            "type": "boolean"
                           }
                         },
                         "required": [
@@ -29386,6 +29509,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -30388,6 +30514,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -31488,6 +31617,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -32423,6 +32555,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -33510,6 +33645,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -34317,6 +34455,17 @@
             ],
             "format": "uuid"
           },
+          "within": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "maxItems": 50
+          },
           "q": {
             "type": [
               "string",
@@ -35089,6 +35238,9 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "duplicate": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -35695,6 +35847,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -36724,6 +36879,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -37718,6 +37876,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -38683,6 +38844,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -39665,6 +39829,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -41167,6 +41334,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -42145,6 +42315,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -43110,6 +43283,9 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "duplicate": {
+                    "type": "boolean"
                   }
                 },
                 "required": [
@@ -43460,6 +43636,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -44513,6 +44692,9 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "duplicate": {
+                        "type": "boolean"
                       }
                     },
                     "required": [
@@ -50182,6 +50364,9 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "duplicate": {
+                          "type": "boolean"
                         }
                       },
                       "required": [
@@ -50784,6 +50969,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "duplicate": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
@@ -52441,6 +52629,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "duplicate": {
+                      "type": "boolean"
                     }
                   },
                   "required": [

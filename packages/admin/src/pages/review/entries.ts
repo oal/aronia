@@ -28,7 +28,9 @@ export interface ReviewRow {
   held: HeldEntry | null;
   /** As changesets.compare has it: a published changeset's. */
   compared: ComparedEntry | null;
-  /** Its title, or that it has none. */
+  /** This person doesn't read its site: the core says it is changed, not what or its title. Never ticked. */
+  unreadable: boolean;
+  /** Its title, or that it has none, or that they can't see it. */
   name: string;
   /** Its type's label. */
   typeName: string;
@@ -55,17 +57,28 @@ function rankOf(type: TypeDef | undefined): number {
   return type.kind === "page" || type.hasRoute ? 0 : type.assetKind !== null ? 2 : 1;
 }
 
-/** The entries, pages first, and otherwise in the changeset's order (a published one's in entry id order). */
+/** An entry of a changeset as its lists name it: by its title, or as one the person can't see. */
+export function entryName(entry: { title: string | null; type: string; unreadable?: boolean }, model: FormModel, t: I18n["t"]): string {
+  return entry.unreadable ? unreadableName(model.types.get(entry.type), t) : (entry.title ?? t("entry.untitled"));
+}
+
+/** What an entry this person can't read is called. */
+export function unreadableName(type: TypeDef | undefined, t: I18n["t"]): string {
+  return t(rankOf(type) === 0 ? "review.unreadable.page" : "review.unreadable.other");
+}
+
+/** The entries, pages first and what the person can't read last, and otherwise in the changeset's order (a published one's in entry id order). */
 export function useReviewRows(changeset: ChangesetRecord, published: readonly ComparedEntry[] | null, diff: LoadedDiff | undefined, model: FormModel): ReviewRow[] {
   const { t } = useI18n();
   return useMemo((): ReviewRow[] => {
-    const inOrder = (rows: ReviewRow[]) => rows.sort((a, b) => rankOf(model.types.get(a.type)) - rankOf(model.types.get(b.type)));
-    const named = (title: string | null, type: string) => ({ title, name: title ?? t("entry.untitled"), type, typeName: typeLabel(model, type) });
+    const placeOf = (row: ReviewRow) => (row.unreadable ? 3 : rankOf(model.types.get(row.type)));
+    const inOrder = (rows: ReviewRow[]) => rows.sort((a, b) => placeOf(a) - placeOf(b));
+    const named = ({ title, type, unreadable = false }: { title: string | null; type: string; unreadable?: boolean }) => ({ title, unreadable, name: entryName({ title, type, unreadable }, model, t), type, typeName: typeLabel(model, type) });
     if (published !== null) {
       return inOrder(published.map((e) => {
         const created = e.kind === "created";
         const down = isTakenDown(e);
-        return { id: e.entry, ...named(e.title, e.type), created, down, diff: null, held: null, compared: e, badges: badgesOf({ created, down, moved: e.kind === "moved", visibility: false, until: false, again: !!e.changedAgain }, t), fingerprint: publishedFingerprint(e) };
+        return { id: e.entry, ...named(e), created, down, diff: null, held: null, compared: e, badges: badgesOf({ created, down, moved: e.kind === "moved", visibility: false, until: false, again: !!e.changedAgain }, t), fingerprint: e.unreadable ? null : publishedFingerprint(e) };
       }));
     }
     const has = (changes: readonly { kind: string }[], ...kinds: string[]) => changes.some((c) => kinds.includes(c.kind));
@@ -73,7 +86,7 @@ export function useReviewRows(changeset: ChangesetRecord, published: readonly Co
       badgesOf({ created, down: has(changes, "delete", "unpublish"), moved: has(changes, "move"), visibility: has(changes, "visibility"), until: has(changes, "publishUntil"), again: false }, t);
     const held = new Map(changeset.entries.map((e) => [e.id, e]));
     const read = (diff?.entries ?? []).map(
-      (e): ReviewRow => ({ id: e.entry, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: e, held: held.get(e.entry) ?? null, compared: null, badges: badges(e.created, e.changes), fingerprint: entryFingerprint(e) }),
+      (e): ReviewRow => ({ id: e.entry, ...named(e), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: e, held: held.get(e.entry) ?? null, compared: null, badges: badges(e.created, e.changes), fingerprint: e.unreadable ? null : entryFingerprint(e) }),
     );
     if (diff?.complete) return inOrder(read);
     // Until every page of the diff is read, the entries still to come are named from changesets.get. They can't be ticked yet.
@@ -82,7 +95,7 @@ export function useReviewRows(changeset: ChangesetRecord, published: readonly Co
       ...read,
       ...changeset.entries
         .filter((e) => !listed.has(e.id))
-        .map((e): ReviewRow => ({ id: e.id, ...named(e.title, e.type), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: null, held: e, compared: null, badges: badges(e.created, e.changes), fingerprint: null })),
+        .map((e): ReviewRow => ({ id: e.id, ...named(e), created: e.created, down: has(e.changes, "delete", "unpublish"), diff: null, held: e, compared: null, badges: badges(e.created, e.changes), fingerprint: null })),
     ]);
   }, [changeset.entries, published, diff, model, t]);
 }

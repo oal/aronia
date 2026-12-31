@@ -3,13 +3,13 @@
 // the button asks which site first.
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Label, Modal, ModalOverlay, Radio, RadioGroup } from "react-aria-components";
-import { mayRun, useAccess, useApp, useSite } from "../../app.js";
+import { mayRun, useAccessIn, useApp, useSite, useWorkingIn } from "../../app.js";
 import { Button } from "../../components/ui.js";
 import type { SuggestedParent } from "../../editor/CreateEntry.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { siteLabelOf } from "../../model/site.js";
 import { needsSite, type FormModel, type TypeDef } from "../../model/form.js";
-import { mayChangeSomewhere } from "../../model/rights.js";
+import { createPlace, mayCreate, mayCreateUnder } from "../../model/rights.js";
 import { NewEntryDialog } from "./NewEntry.js";
 import { useMounts } from "./mounts.js";
 import { canPlace, childTypesFor, newTypesFor } from "./rules.js";
@@ -23,10 +23,10 @@ import { TOP, treeStoreFor } from "./treeStore.js";
 export function useNewPage(model: FormModel | null, site: string | null, onCreated: () => void, pagesOnly = false): { open: ((title?: string) => void) | null; dialog: ReactNode } {
   const { t, lang } = useI18n();
   const { api } = useApp();
-  const access = useAccess();
   const openId = useOpenEntry();
   const chosen = useSite();
   const tree = useTreeScope(site ?? "");
+  const access = useAccessIn(tree.changeset);
   // In another site than the chosen one, that site's own default locale.
   const locale = site === null || site === chosen.site ? tree.locale : (chosen.sites.find((s) => s.id === site)?.defaultLocale ?? null);
   const scope = useMemo(() => ({ ...tree, locale }), [tree, locale]);
@@ -35,17 +35,22 @@ export function useNewPage(model: FormModel | null, site: string | null, onCreat
   const [title, setTitle] = useState<string | undefined>(undefined);
   const [creating, setCreating] = useState(false);
   if (model === null || site === null) return { open: null, dialog: null };
-  const { pages, entries } = newTypesFor(model, scope.site, (type) => mayChangeSomewhere(access.data, needsSite(type) ? scope.site : null, type.key));
+  const { pages, entries } = newTypesFor(model, scope.site, (type) => mayCreate(access.data, scope.site, type));
   const types = pagesOnly ? pages : [...pages, ...entries];
   if (!mayRun(access.data, "entries.create") || types.length === 0) return { open: null, dialog: null };
-  /** The page on the stage where it takes pages, else the page it is under, else the site's one top page. */
+  /**
+   * The page on the stage where the person may make something under it, else the page it is under, else a section of their own the tree has read,
+   * else the site's one top page. None: the dialog's list begins with their own section.
+   */
   const suggest = (): SuggestedParent | null => {
     const store = treeStoreFor(api, scope);
     const open = openId === null ? undefined : store.node(openId);
     const above = open === undefined ? undefined : store.node(store.find(open.id)?.parent ?? "");
     const top = store.level(TOP)?.items ?? [];
-    const node = [open, above, top.length === 1 ? top[0] : undefined].find((n) => n !== undefined && (childTypesFor(model, n.type, scope.site).length > 0 || mounted(n.id).length > 0));
-    return node ? { id: node.id, type: node.type, label: node.title ?? t("entry.untitled") } : null;
+    const own = pages.flatMap((type) => createPlace(access.data, scope.site, type).under).map((id) => store.node(id));
+    const takes = (id: string, of: string) => [...mounted(id), ...childTypesFor(model, of, scope.site)].some((type) => mayCreateUnder(access.data, scope.site, type, [id, ...store.above(id)]));
+    const node = [open, above, ...own, top.length === 1 ? top[0] : undefined].find((n) => n !== undefined && takes(n.id, n.type));
+    return node ? { id: node.id, type: node.type, label: node.title ?? t("entry.untitled"), above: store.above(node.id) } : null;
   };
   // What is listed under the page first, then what goes under it, the other pages, and the rest.
   const order = (type: TypeDef) => (suggested !== null && mounted(suggested.id).includes(type) ? 0 : suggested !== null && canPlace(model, type.key, suggested.type) ? 1 : pages.includes(type) ? 2 : 3);
@@ -75,13 +80,13 @@ export function useNewPage(model: FormModel | null, site: string | null, onCreat
 
 /** The sites the person may make something in: first those with something of their own, else any they read, for what all sites share. */
 function useSitesForNew(model: FormModel): readonly string[] {
-  const access = useAccess().data;
+  const access = useAccessIn(useWorkingIn().changeset).data;
   const { sites } = useSite();
   return useMemo(() => {
     if (access === undefined || !mayRun(access, "entries.create")) return [];
     const readable = sites.filter((s) => access.sites.some((own) => own.site === s.id)).map((s) => s.id);
     const makes = (site: string) => {
-      const { pages, entries } = newTypesFor(model, site, (type) => mayChangeSomewhere(access, needsSite(type) ? site : null, type.key));
+      const { pages, entries } = newTypesFor(model, site, (type) => mayCreate(access, site, type));
       return [...pages, ...entries];
     };
     const own = readable.filter((site) => makes(site).some(needsSite));

@@ -4,13 +4,13 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
-import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
+import { mayRun, useAccessIn, useApp, useWorkingIn } from "../../app.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
 import { ListFiltersButton } from "../../components/ListPanel.js";
 import { PageHeader } from "../../components/ui.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import type { FormModel } from "../../model/form.js";
-import { rightsFor, writesShared } from "../../model/rights.js";
+import { mayCreateUnder } from "../../model/rights.js";
 import { activeFilters, EntryList, listFilters, type ListSearch } from "./EntryList.js";
 import { useMounts } from "./mounts.js";
 import { NewEntryDialog } from "./NewEntry.js";
@@ -26,9 +26,9 @@ export function sectionInput(under: string, changeset: string | null, search: Li
 export function Section({ model, site, locale, under, search }: { model: FormModel; site: string; locale: string | null; under: string; search: ListSearch }) {
   const { t } = useI18n();
   const { api } = useApp();
-  const access = useAccess();
   const navigate = useNavigate();
   const { changeset, checking } = useWorkingIn();
+  const access = useAccessIn(changeset);
   const scope = useMemo<TreeScope>(() => ({ site, changeset, locale }), [site, changeset, locale]);
   const page = useSectionPage(scope, checking ? null : under);
   const mounted = useMounts(model, scope);
@@ -40,7 +40,7 @@ export function Section({ model, site, locale, under, search }: { model: FormMod
   const [creating, setCreating] = useState(false);
   const children = page ? childTypesFor(model, page.type, site) : [];
   const makes = page
-    ? [...mounted(page.id), ...children].filter((type) => writesShared(rightsFor(access.data, site, page.type, page.rights)) || writesShared(rightsFor(access.data, site, type.key, null)))
+    ? [...mounted(page.id), ...children].filter((type) => mayCreateUnder(access.data, site, type, [page.id, ...treeStoreFor(api, scope).above(page.id)]))
     : [];
   return (
     <div className="type-list">

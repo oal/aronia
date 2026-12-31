@@ -3,6 +3,7 @@
 // do (its changes, side effects and warnings, as the core reports them); the real call carries the confirm token when
 // the dry run gave one. Before an unpublish or a delete it says where the entry is used (UsedBy.tsx). Nothing here decides whether the action is allowed: the core's refusal shows as it comes.
 import { useQueryClient } from "@tanstack/react-query";
+import { describeAdding } from "../../api.js";
 import { useEffect, useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
@@ -64,6 +65,7 @@ export function EntryActionDialog({
   title,
   changeset,
   page = false,
+  shared = false,
   onClose,
   onDone,
 }: {
@@ -75,6 +77,8 @@ export function EntryActionDialog({
   changeset: string | null;
   /** Whether the entry is a page (the title says "this page" rather than "this entry"). */
   page?: boolean;
+  /** It belongs to no site. */
+  shared?: boolean;
   onClose: () => void;
   /** After the real call: the result (a duplicate's new entry is `result.entry`), and the changeset it went into. */
   onDone: (action: EntryAction, result: Result, changeset: string | null) => void;
@@ -187,7 +191,7 @@ export function EntryActionDialog({
                   <p className="muted">{(dry ? dry.into.changeset : changeset) ? t("content.action.inChangeset") : t("content.action.inShared")}</p>
                 )}
                 {takes ? <UsedBy uses={uses} act={takes} request={(into ? into.changeset : changeset) !== null} changeset={into ? into.changeset : changeset} refused={referenced} failed={error !== null} onLeave={onClose} /> : null}
-                {takes ? <RecentUse entry={entry} /> : null}
+                {takes ? <RecentUse entry={entry} shared={shared} /> : null}
                 {dry === null && !error ? <Loading label={t("content.action.checking")} /> : null}
                 {effects.length > 0 ? (
                   <p data-testid="entry-action-effects">{t("content.action.effects", { count: effects.length })}</p>
@@ -204,7 +208,7 @@ export function EntryActionDialog({
                     ))}
                   </ul>
                 ) : null}
-                {error && !explained ? <ProblemNotice error={error} /> : null}
+                {error && !explained ? <ProblemNotice {...(action === "duplicate" ? { problem: describeAdding(error, i18n) } : { error })} /> : null}
               </div>
               <div className="dialog-actions">
                 <Button onPress={onClose}>{t("common.cancel")}</Button>

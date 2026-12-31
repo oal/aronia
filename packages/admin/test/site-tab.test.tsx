@@ -438,15 +438,20 @@ describe("Also on the site", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
-  it("leaves out the types a person may not see", async () => {
-    const library = libraryHost();
-    const none = { permissions: [], publishDirectly: false, publishApproval: null, readOnlyFields: [] };
-    show((call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "sites.tree", "entries.find", "entries.create"], sites: [{ site: "main", types: ["author", "image", "menu", "siteSettings"].map((type) => ({ type, ...none })) }] }) } : library(call)), "/");
+  it("lists every type of a site the person reads, whatever they may change", async () => {
+    show(libraryHost({ limitedTo: { type: "article" } }), "/content/types/article");
     await tree();
+    expect(screen.queryByTestId("tree-no-rights")).toBeNull();
     const also = screen.getByRole("navigation", { name: "Also on the site" });
-    expect(within(also).queryByRole("link", { name: "Author" })).toBeNull();
-    expect(within(also).queryByRole("link", { name: "Media" })).toBeNull();
-    expect(within(also).queryByRole("button", { name: "Site settings" })).toBeNull();
-    expect(within(also).getByRole("link", { name: "Article" })).toBeTruthy();
+    expect(within(also).getByRole("link", { name: "Author" })).toBeTruthy();
+    expect(within(also).getByRole("link", { name: "Media" })).toBeTruthy();
+  });
+
+  it("leaves out what a person who reads nothing here can't see", async () => {
+    const library = libraryHost();
+    show((call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "sites.tree", "entries.find"], permissions: ["people.manage"], sites: [] }) } : library(call)), "/settings");
+    expect((await screen.findByTestId("tree-no-rights")).textContent).toContain("You can't see this site's pages.");
+    expect(screen.queryByRole("link", { name: "Author" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Media" })).toBeNull();
   });
 });

@@ -13,7 +13,8 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState, type FocusEve
 import { flushSync } from "react-dom";
 import { Button as AriaButton } from "react-aria-components";
 import { describeProblem } from "../api.js";
-import { managesPeople, mayRun, useAccess, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn } from "../app.js";
+import { managesPeople, mayRun, useAccessIn, useApp, useSessionInfo, useSite, useUiLanguage, useWorkingIn, type Access } from "../app.js";
+import { mayCreate } from "../model/rights.js";
 import { placeOf, siteLabelOf } from "../model/site.js";
 import { tokenInput } from "../editor/preview/frame.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -82,7 +83,7 @@ const SHOWN_BESIDE = 4;
  * The types New … offers: entries and top-level pages that creationTarget says may be created for `place` (in the
  * switcher's site when possible, in the only possible site, or asking in the create step).
  */
-function quickTypes(model: FormModel | null, place: CreationPlace, sites: readonly CreationSite[]): TypeDef[] {
+function quickTypes(model: FormModel | null, access: Access | undefined, place: CreationPlace, sites: readonly CreationSite[]): TypeDef[] {
   if (!model) return [];
   return [...model.types.values()].filter(
     (type) =>
@@ -90,7 +91,7 @@ function quickTypes(model: FormModel | null, place: CreationPlace, sites: readon
       !type.singleton &&
       type.assetKind === null &&
       (!type.tree || type.parentTypes === null) &&
-      creationTarget({ type, place, sites }).offered,
+      creationTarget({ type, place, sites, may: (of, at) => mayCreate(access, at, of) }).offered,
   );
 }
 
@@ -370,7 +371,7 @@ function Results({
   const i18n = useI18n();
   const { t } = i18n;
   const { api, resolvePreview } = useApp();
-  const access = useAccess();
+  const access = useAccessIn(useWorkingIn().changeset);
   const navigate = useNavigate();
   const { model } = useContentModel();
   const assistant = useAssistantIfAny();
@@ -571,7 +572,7 @@ function Results({
   }
   if (!address && mayRun(access.data, "entries.create")) {
     const place: CreationPlace = { from: "palette", site: allSites ? null : site, locale: sites.find((s) => s.id === site)?.defaultLocale ?? null };
-    for (const type of quickTypes(model, place, sites)) {
+    for (const type of quickTypes(model, access.data, place, sites)) {
       const label = t("palette.new", { type: asNoun(typeLabel(model!, type.key)) });
       if (matches(label)) options.push({ id: `n:${type.key}`, group: "actions", label, icon: "plus", run: () => onCreate(type) });
     }
@@ -604,7 +605,7 @@ function Results({
   if (nothing && !changesets.isLoading && !people.isLoading) {
     const label = t("palette.newPage", { title: trimmed });
     // Under All sites the create step asks which site the page goes in.
-    const pages = allSites && mayRun(access.data, "entries.create") ? quickTypes(model, { from: "palette", site: null, locale: null }, sites).filter((type) => type.tree) : [];
+    const pages = allSites && mayRun(access.data, "entries.create") ? quickTypes(model, access.data, { from: "palette", site: null, locale: null }, sites).filter((type) => type.tree) : [];
     if (newPage.open !== null) options.push({ id: "new-page", group: "newPage", label, icon: "plus", run: () => newPage.open?.(trimmed) });
     else for (const type of pages) options.push({ id: `p:${type.key}`, group: "newPage", label: t("palette.newOf", { type: asNoun(typeLabel(model!, type.key)), title: trimmed }), icon: "plus", run: () => onCreate(type, trimmed) });
   }

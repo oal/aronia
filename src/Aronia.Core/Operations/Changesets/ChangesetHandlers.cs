@@ -31,7 +31,7 @@ internal static class ChangesetViews
             if (!ctx.Actor.ReadsSite(entry.SiteId))
             {
                 // Named, as in a diff: what it changes isn't shown (docs/spec/09-security.md#grant-limits-m21).
-                entries.Add(new ChangesetEntry(id, entry.Type, null, created, [], []));
+                entries.Add(new ChangesetEntry(id, entry.Type, null, created, [], []) { Unreadable = true });
                 continue;
             }
             var title = Title(ctx, input, row);
@@ -189,9 +189,10 @@ internal sealed class ListChangesetsHandler(IOperationPolicy policy, OperationCa
         {
             var page = await ctx.Content.ListChangesetsAsync(states, op.Kind, review ? Math.Max(limit, 50) : limit, ct, after, filter).ConfigureAwait(false);
             var shown = await ChangesetReviews.ShownStatesAsync(ctx, page, ct).ConfigureAwait(false);
+            var others = awaiting ? await ChangesetReviews.NotCoveredAsync(ctx, [.. page.Where(r => shown[r.Id] == op.State)], ct).ConfigureAwait(false) : null;
             foreach (var row in page)
             {
-                if (rows.Count < limit && (!review || shown[row.Id] == op.State))
+                if (rows.Count < limit && (!review || shown[row.Id] == op.State) && others?.Contains(row.Id) != true)
                 {
                     rows.Add(row with { State = shown[row.Id] });
                 }
@@ -442,7 +443,7 @@ internal sealed class DiffChangesetHandler : IOperationHandler<DiffChangeset, Ch
                 {
                     // An entry of a site a grant's site limit leaves out: named, its type and changes not shown
                     // (docs/spec/09-security.md#grant-limits-m21; M21-B's verification).
-                    entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, null, plan.Create, [], []));
+                    entries.Add(new ChangesetEntryDiff(loaded.Entry.Id, loaded.Type.Key, null, plan.Create, [], []) { Unreadable = true });
                     continue;
                 }
                 var parts = loaded.AllParts.Where(p => p.Draft is not null).Select(p =>

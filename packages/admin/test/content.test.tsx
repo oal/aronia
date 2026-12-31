@@ -268,7 +268,7 @@ describe("the page tree on the stage", () => {
   it("shows pages outside the actor's grant limits read-only, with the reason, from the core's per-page rights (M21-B)", async () => {
     // An author limited to News: the core says, per page, what the actor may change there (sites.tree's rights).
     const all = ["content.write", "content.publish", "content.delete"];
-    const rights = (id: string) => ({ rights: id === ids.news || id === ids.story ? { variant: all, invariant: all } : { variant: [], invariant: [] } });
+    const rights = (id: string) => ({ rights: id === ids.news || id === ids.story ? { variant: all, invariant: all, duplicate: id === ids.story } : { variant: [], invariant: [], duplicate: false } });
     const limited = accessOf({
       operations,
       permissions: ["content.read", "content.write", "content.publish", "content.delete"],
@@ -282,6 +282,7 @@ describe("the page tree on the stage", () => {
             publishApproval: null,
             readOnlyFields: [],
             limited: [{ permissions: all, subtree: ids.news, locales: null, ownOnly: false }],
+            create: { anywhere: false, under: [ids.news] },
           })),
         },
       ],
@@ -298,13 +299,16 @@ describe("the page tree on the stage", () => {
     expect(within(row("Home")).getByTestId("tree-readonly").textContent).toBe("Read-only");
     expect(within(row("Home")).queryByRole("button", { name: /Drag/ })).toBeNull();
     expect(within(row("News")).queryByTestId("tree-readonly")).toBeNull();
-    // A read-only page's menu opens it, and offers no move, new child, unpublish or delete.
+    // A read-only page's menu opens it, and offers no move, new child, copy, unpublish or delete.
     const home = await menuOf("Home");
-    expect(within(home).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Open", "Duplicate"]);
+    expect(within(home).getAllByRole("menuitem").map((m) => m.textContent)).toEqual(["Open"]);
     fireEvent.keyDown(home, { key: "Escape" });
     const news = await menuOf("News");
     expect(within(news).getByRole("menuitem", { name: "Move to…" })).toBeTruthy();
     expect(within(news).getByRole("menuitem", { name: "Delete" })).toBeTruthy();
+    expect(within(news).getByRole("menuitem", { name: "New child page…" })).toBeTruthy();
+    // Its copy would hang beside it, outside their section.
+    expect(within(news).queryByRole("menuitem", { name: "Duplicate" })).toBeNull();
     fireEvent.keyDown(news, { key: "Escape" });
     // Moving a read-only page from the keyboard does nothing.
     const homeRow = row("Home");

@@ -70,7 +70,7 @@ export function ContentTree({
   useDocumentTitle(title);
   useBreadcrumbs([{ label: t("nav.content"), to: "/content" }, { label: title }]);
   const [keys, setKeys] = useState<ReadonlySet<Key> | null>(() => (initialExpanded ? new Set(initialExpanded) : null));
-  const types = [...model.types.values()].filter((type) => type.tree && allowedIn(type, site) && mayRead(access.data, site, type.key));
+  const types = [...model.types.values()].filter((type) => type.tree && allowedIn(type, site) && mayRead(access.data, site));
   return (
     <div className="content-tree-page" ref={page}>
       <PageHeader title={title} lede={changeset ? t("content.tree.ledeChangeset") : t("content.tree.lede")} />

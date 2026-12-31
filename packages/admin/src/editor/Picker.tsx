@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useAccess, useApp, useSite } from "../app.js";
+import { useAccessIn, useApp, useSite } from "../app.js";
 import { SharedOnlyChip, sharedOnly, useAddToChangeset } from "../components/sharedDraft.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
 import { Button, EntryStatusBadge } from "../components/ui.js";
@@ -133,7 +133,7 @@ function PickerBody({
   onPick: (entry: Picked) => void;
 }) {
   const { t } = useI18n();
-  const access = useAccess();
+  const access = useAccessIn(changeset);
   const { sites, ready } = useSite();
   const [step, setStep] = useState<{ kind: "search" } | { kind: "create" } | { kind: "form"; entry: Entry; type: TypeDef; changeset: string | null }>({ kind: start });
   const creatable = mayCreate ? creatableTypes(model, targets, access.data, reference, sites, ready) : [];

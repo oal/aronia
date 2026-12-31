@@ -607,10 +607,10 @@ public sealed record EntryFindQuery(Guid? Changeset, int Limit)
     public bool? PublishUntilFailed { get; init; }
 
     /// <summary>
-    /// Only the pages right under this page of this site, where the layer has them, as <c>sites.tree</c> does: placed or drafted there,
-    /// and with <see cref="Changeset"/> where its creates and moves put them.
+    /// Only the pages right under these pages of this site, where the layer has them, as <c>sites.tree</c> does: placed or drafted there,
+    /// and with <see cref="Changeset"/> where its creates and moves put them. With <c>Deep</c>, those pages themselves and every page under them.
     /// </summary>
-    public (string Site, Guid Parent)? Under { get; init; }
+    public (string Site, IReadOnlyList<Guid> Pages, bool Deep)? Under { get; init; }
 
     /// <summary><c>createdAt</c>, <c>updatedAt</c> (the last edit) or <c>title</c>.</summary>
     public string Sort { get; init; } = EntrySorts.CreatedAt;

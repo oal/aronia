@@ -166,6 +166,32 @@ describe("Today", () => {
     }
   });
 
+  it("lets go of the person's own request, which they could have approved themselves, once somebody published it", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"], shouldAdvanceTime: true });
+    try {
+      const base = libraryHost();
+      let published = false;
+      const mine = item("own", { title: "Easter hours", state: "in_review", reviewRequestedAt: ago(20), sites: ["main"] } as Partial<Changeset>);
+      const fake = fakeHost((call) => {
+        const { pathname, searchParams: q } = url(call);
+        const now = published ? "published" : "in_review";
+        if (pathname === `${BASE}/changesets/own`) return { status: 200, body: { ...mine, state: now, entries: [], conflicts: 0, review: { requested: { by: people.ola, at: ago(20), contentHash: "c0ffee", comment: null }, history: [], approvals: [], approved: false } } as unknown as Json };
+        if (pathname !== `${BASE}/changesets`) return base(call);
+        const asks = q.has("awaitingMyReview") || q.get("owner") === "me" || q.get("author") === "me";
+        return { status: 200, body: { items: asks && !published ? [mine as unknown as Json] : [], next: null } };
+      });
+      renderAt("/admin/settings", fake);
+      fireEvent.click(await screen.findByRole("tab", { name: /^Today/ }));
+      const withEditor = await section("With an editor");
+      await waitFor(() => expect(titles(withEditor)).toEqual(["Easter hours"]));
+      published = true;
+      await act(() => vi.advanceTimersByTimeAsync(31_000));
+      await waitFor(() => expect(titles(screen.getByRole("tabpanel", { name: /^Today/ }))).not.toContain("Easter hours"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("reads nothing for someone who can't approve, nor while it can't be seen", async () => {
     const fake = fakeHost(libraryHost({ approve: false }));
     renderAt("/admin/settings", fake);
@@ -404,6 +430,17 @@ describe("/admin", () => {
     cleanup();
     renderAt("/admin/", fakeHost(libraryHost()));
     expect((await screen.findByRole("tab", { name: "Site" })).getAttribute("aria-selected")).toBe("true");
+  });
+
+  it("begins where the work of a person with a limited role is", async () => {
+    const article = renderAt("/admin/", fakeHost(libraryHost({ limitedTo: { type: "article" }, twoSites: true })));
+    await waitFor(() => expect(article.router.state.location.pathname).toBe("/content/types/article"));
+    cleanup();
+    const news = renderAt("/admin/", fakeHost(libraryHost({ limitedTo: ids.news })));
+    await waitFor(() => expect(news.router.state.location.pathname).toBe(`/entries/${ids.news}`));
+    cleanup();
+    const site = renderAt("/admin/", fakeHost(libraryHost({ limitedTo: { site: "main" }, twoSites: true })));
+    await waitFor(() => expect(site.router.state.location.pathname).toBe(`/entries/${ids.home}`));
   });
 
   it("welcomes the person to a site without pages, with New page", async () => {

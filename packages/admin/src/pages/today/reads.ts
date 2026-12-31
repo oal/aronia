@@ -2,17 +2,18 @@
 // Only what waits for the person is read while the tab isn't shown. A list is read again when the window gets the focus, when
 // something changes it here (components/refresh.ts) and when the tab is shown again. Only the person's own changesets are read by
 // themselves, while an editor has one: what the editor does with it shows here.
-import { useInfiniteQuery, useQueries, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueries } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { AuthoringInput, AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useIsMe, useSite } from "../../app.js";
+import { useMovedOn } from "../../components/refresh.js";
 import { returnedOf } from "../../model/review.js";
 import { mayChangeSomewhere } from "../../model/rights.js";
 import { needsDetail, sortChangesets, type Changeset, type Detail, type Entry, type Sorted } from "../../model/today.js";
 
 /** The entry somebody goes on writing in: not one the changeset deletes, which its review shows. */
 function goesOnIn(entries: AuthoringResult<"changesets.get">["entries"]): Detail["first"] {
-  const first = entries?.find((e) => !e.changes.some((c) => c.kind === "delete"));
+  const first = entries?.find((e) => !e.unreadable && !e.changes.some((c) => c.kind === "delete"));
   return first ? { id: first.id, locale: first.parts?.find((p) => p.locale !== null)?.locale ?? null } : null;
 }
 
@@ -196,30 +197,13 @@ export function useWaiting(enabled: boolean): Waiting {
   return { list, items: waiting, detailOf, deciding, count };
 }
 
-/** Once an editor approved, published or sent back what they had, the lists and the page that show it are read again. */
-function useMovedOn(mine: readonly Changeset[], known: boolean): void {
-  const client = useQueryClient();
-  const before = useRef<ReadonlyMap<string, string>>(new Map());
-  const states = known ? mine.map((c) => `${c.id} ${c.state}`).join() : null;
-  useEffect(() => {
-    if (states === null) return;
-    const now = new Map(mine.map((c) => [c.id, c.state]));
-    const moved = [...before.current].filter(([id, state]) => (state === "in_review" || state === "approved") && now.get(id) !== state).map(([id]) => id);
-    before.current = now;
-    if (moved.length === 0) return;
-    for (const id of moved) void client.invalidateQueries({ queryKey: ["changeset", id, "get"] });
-    for (const list of ["progress", "scheduled", "published"]) void client.invalidateQueries({ queryKey: ["changesets", "today", list] });
-    void client.invalidateQueries({ queryKey: ["changesets", "of-entry"] });
-  }, [client, states]);
-}
-
 /** The person's own changesets that aren't finished, whether they made them or wrote to them, sorted with the reviews. */
 export function useMine(waiting: Waiting, enabled: boolean): { owned: Listed<Changeset>; authored: Listed<Changeset>; sorted: Sorted; detailOf: Waiting["detailOf"] } {
   const isMe = useIsMe();
   const owned = useChangesets("owned", { owner: "me", finished: false }, enabled, MINE_PAGE, true);
   const authored = useChangesets("authored", { author: "me", finished: false }, enabled, MINE_PAGE, true);
   const mine = [...owned.items, ...authored.items].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  useMovedOn(mine, !owned.pending && !authored.pending);
+  useMovedOn(owned.pending || authored.pending ? null : mine);
   const more = useDetails(mine, enabled);
   const detailOf = (id: string) => (waiting.items.some((c) => c.id === id) || waiting.list.items.some((c) => c.id === id) ? waiting.detailOf(id) : more(id));
   return { owned, authored, sorted: sortChangesets(waiting.list.items, mine, detailOf, isMe), detailOf };

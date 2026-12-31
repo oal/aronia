@@ -31,7 +31,8 @@ export function AlsoOnSite({ model, site, shown, onPick }: { model: FormModel; s
   const label = (key: string) => typeLabel(model, key);
   const shared = useSharedTypes();
   const groups = site === null ? sharedGroups(model, label, shared) : contentGroups(model, label, site);
-  const visible = (type: TypeDef) => mayRead(access, site, type.key);
+  const reads = mayRead(access, site);
+  const visible = () => reads;
   const others = [...groups.pages.filter((type) => !type.tree), ...groups.entries].filter(visible);
   const lists = others.filter((type) => !type.redirects);
   const redirects = others.filter((type) => type.redirects);

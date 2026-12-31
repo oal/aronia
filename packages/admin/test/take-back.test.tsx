@@ -30,6 +30,8 @@ interface World {
   /** The fields the shared draft has a text of its own for. */
   shared: string[];
   warned: boolean;
+  /** On a site the person doesn't read: the core says no more than that. */
+  hidden: string[];
   /** A real move or the abandoning of the request that fails once: with a refusal, or its answer lost after it went through. */
   breaks: { at: string; how: "refused" | "lost" } | null;
   /** Runs before a call is answered. */
@@ -37,7 +39,7 @@ interface World {
 }
 
 function start(extra: Partial<World> = {}) {
-  const w: World = { state: "in_review", entries: [ARTICLE], created: [], uses: {}, revision: 2, shared: [], warned: false, breaks: null, before: null, ...extra };
+  const w: World = { state: "in_review", entries: [ARTICLE], created: [], uses: {}, revision: 2, shared: [], hidden: [], warned: false, breaks: null, before: null, ...extra };
   const me: Json = { kind: "user", id: "ola@example.com", client: ADMIN_CLIENT, name: "Ola Nordmann" };
   const kari: Json = { kind: "user", id: "kari@example.com", client: ADMIN_CLIENT, name: "Kari Nordmann" };
   const at = "2026-12-01T09:00:00Z";
@@ -46,7 +48,7 @@ function start(extra: Partial<World> = {}) {
     return {
       id: CS, title: "Five knots", description: null, kind: "standard", state: w.state, owner: me, publishAt: null, version: 1, contentHash: `h:${w.revision}:${entries.join()}`,
       createdAt: at, updatedAt: at, publishedAt: null, reviewRequestedAt: at, failure: null, conflicts: 0,
-      entries: entries.map((id) => ({ id, type: id === PICTURE ? "image" : "note", title: TITLES[id]!, created: w.created.includes(id), parts: [{ locale: null, revision: id === ARTICLE ? w.revision : 2, changedFields: ["heading"], conflicts: [] }], changes: w.created.includes(id) ? [{ kind: "create", locale: null }] : [] })),
+      entries: entries.map((id) => w.hidden.includes(id) ? { id, type: "note", title: null, created: false, parts: [], changes: [], unreadable: true } : ({ id, type: id === PICTURE ? "image" : "note", title: TITLES[id]!, created: w.created.includes(id), parts: [{ locale: null, revision: id === ARTICLE ? w.revision : 2, changedFields: ["heading"], conflicts: [] }], changes: w.created.includes(id) ? [{ kind: "create", locale: null }] : [] })),
       review: { requested: { by: me, at, contentHash: "h", comment: null }, approvals: w.state === "approved" ? [{ by: kari, at, current: true, contentHash: "h" }] : [], rejected: null, approved: w.state === "approved", approvalStale: false, approvalPath: "", history: [], authors: [] },
       warnings: [],
     };
@@ -85,6 +87,7 @@ function start(extra: Partial<World> = {}) {
     }
     const [, id = "", rest = ""] = /^\/entries\/([^/]+)(?:\/(.*))?$/.exec(path) ?? [];
     if (TITLES[id] === undefined) return undefined;
+    if (w.hidden.includes(id)) return { status: 404, body: { type: "about:blank", status: 404, code: "not_found", reason: "entry", title: "Not found", detail: "Not found", hint: null } };
     if (rest === "references") {
       const out = url.searchParams.get("direction") === "out";
       const ids = out ? (w.uses[id] ?? []) : Object.keys(w.uses).filter((from) => w.uses[from]!.includes(id));
@@ -125,6 +128,17 @@ describe("what goes along", () => {
     await waitFor(() => expect(done).toEqual([PICTURE, ARTICLE, "abandon"]));
     await waitFor(() => expect(layer()).toBeUndefined());
     expect(await toast()).toContain("Five knots is back in the draft.");
+  });
+
+  it("offers no tick for what the person can't see, and names it so where it uses what goes", async () => {
+    const { fake } = start({ entries: [ARTICLE, OTHER, LATE], created: [ARTICLE], uses: { [LATE]: [ARTICLE] }, hidden: [LATE] });
+    const dialog = await open();
+    await box("Bread at sea");
+    await ready();
+    expect(within(dialog).getAllByRole("checkbox")).toHaveLength(1);
+    expect((await within(dialog).findByTestId("take-back-still-use")).textContent).toContain("Something you can't see");
+    expect(dialog.textContent).not.toContain("Untitled");
+    expect(fake.calls.some((c) => c.path.includes(`/entries/${LATE}`))).toBe(false);
   });
 
   it("says what it needs when that isn't ticked", async () => {
