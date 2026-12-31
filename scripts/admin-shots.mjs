@@ -5367,6 +5367,8 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await asDev("POST", `entries/${child}/publish`, {});
   await asOla("POST", `entries/${child}/locales`, { locale: "nb", from: "en", target: "shared", fields: { heading: "Grusstier" } });
   const english = await openDialog(h.page, child);
+  // Only the open language is ticked at first.
+  await english.getByTestId("publish-language-nb").locator("input").check({ timeout: 15_000 });
   const lacks = rowOf(english, child).getByTestId("publish-needs");
   await lacks.filter({ hasText: "Garden paths, which isn't on the site in Norwegian Bokmål yet. It has no unpublished edits that would put it there." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
   if ((await lacks.getByRole("button").count()) > 0) fail("the dialog offers to tick a parent that has nothing in the language");
