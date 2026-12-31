@@ -19,6 +19,7 @@ import { Button, Notice, SelectField } from "../components/ui.js";
 import { useReadChangeset, useWorkingChangeset, useWorkingState } from "../components/WorkingIn.js";
 import { EntryActionDialog, type EntryAction } from "../pages/content/EntryActions.js";
 import { useHints } from "../live/LiveProvider.js";
+import { touchesForm } from "../live/invalidate.js";
 import { useLivePoll } from "../live/poll.js";
 import { usePresence, usePresent, useReportPresence } from "../live/presence.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
@@ -362,6 +363,14 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     carried.key === last.current?.key &&
     (changeset === carried.to || (working.changeset === carried.to && changeset === carried.from));
   const loaded = goesOn || (settled && belongs && !schema.isPending && !entry.isPending && !entry.isFetching);
+  // No form is open that could read the entry again: the page does, once something happened to it.
+  const nothingOpen = settled && !goesOn && !entry.isFetching && (entry.isError || found?.open === false);
+  useHints(
+    (hint) => hint.kind === "change" && (sameId(hint.entry, id) || (hint.entry === null && changeset !== null && sameId(hint.changeset, changeset))),
+    () => {
+      if (nothingOpen) void entry.refetch();
+    },
+  );
   if (schema.isError) return <ProblemNotice error={schema.error} />;
   if (settled && !goesOn && found !== undefined && !found.open) {
     return (
@@ -623,7 +632,7 @@ function Editor({
   // show (an answer older than what the form has is ignored).
   const reread = useCallback(() => session.reread(), [session]);
   useHints(
-    (hint) => hint.kind === "change" && sameId(hint.entry, target.entry) && sameId(hint.changeset, target.changeset) && (hint.locale === null || target.locale === null || hint.locale === target.locale),
+    (hint) => touchesForm(hint, target),
     () => void saving.refresh(),
   );
   const pollMs = useLivePoll(REFRESH_MS);

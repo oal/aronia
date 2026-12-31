@@ -17,6 +17,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { quiet, trackContext } from "./quiet.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Read when first used: the table of parts below is imported (and printed) without the workspace being installed.
@@ -345,6 +346,7 @@ async function shownAt(page) {
  * works in `site` (the flows written for one site; null is a tab with All sites chosen, as the multi-site flow wants).
  */
 async function watch(context, { site = "main" } = {}) {
+  trackContext(context);
   // Articles and guides open as a document in Edit ([WriteMode]). Most flows are about the page and the form beside it,
   // with the article that has every field: for them the model says the type has no write mode. `writeMode` undoes it.
   await context.route(SCHEMA_READ, async (route) => {
@@ -525,7 +527,7 @@ export async function tour({ browser, host, storageState, out, review, open }) {
         if (Math.abs(covered.width - VIEWPORTS.phone.viewport.width) > 1 || Math.abs(covered.y + covered.height - bar.y) > 1) fail(`the panel doesn't cover the page down to the bar: ${JSON.stringify({ covered, bar })}`);
       }
       // Let fonts, queries and transitions settle before checking and shooting.
-      await page.waitForLoadState("networkidle").catch(() => {});
+      await quiet(page);
       await page.waitForTimeout(250);
       await axeCheck(page, label);
       await cspCheck(page, label, errors);
@@ -584,7 +586,7 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.locator('[data-testid="preview-frame"][data-ready="true"]').waitFor({ timeout: 30_000 }).catch(() => fail(`${label}: the preview didn't load`));
       if (v.device === "desktop" && v.view === "fields") {
         const said = await shownAt(page);
-        if (!/^1[,\s\u00a0]280 px · (shown at|vist i) \d+[\s\u00a0]?%$/.test(said)) fail(`${label}: the scale reads "${said}"`);
+        if (!/^1[,\s\u00a0]280 px · \d+[\s\u00a0]?%$/.test(said)) fail(`${label}: the scale reads "${said}"`);
       }
     }
     if (v.view === "menu") {
@@ -592,7 +594,7 @@ export async function editorTour({ browser, host, storageState, out, article }) 
       await page.getByRole("menu").getByRole("menuitem", { name: "Discard edits…" }).waitFor({ timeout: 5_000 }).catch(() => fail(`${label}: the "…" menu doesn't hold Discard`));
     }
     if (v.view === "translation") await page.getByTestId("translation-bar").waitFor({ timeout: 10_000 }).catch(() => fail(`${label}: translation mode isn't on`));
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
     await page.mouse.move(2, 2);
     await page.waitForTimeout(400);
     await axeCheck(page, label);
@@ -672,7 +674,7 @@ export async function sectionsTour({ browser, host, storageState, out, dev, open
         await page.locator('[data-path="hero"]').getByRole("button", { name: shot.picker[v.lang] }).click();
         await page.getByTestId("entry-picker").getByTestId("asset-grid").waitFor({ timeout: 15_000 }).catch(() => fail(`${label}: the asset picker's grid didn't show`));
       }
-      await page.waitForLoadState("networkidle").catch(() => {});
+      await quiet(page);
       await page.waitForTimeout(300);
       if (v.device === "phone" && (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1))) fail(`${label} scrolls sideways`);
       await axeCheck(page, label);
@@ -715,7 +717,7 @@ export async function identityShots({ browser, host, storageState, out, dev, mai
     }));
     if (!look.sheet?.includes("/auth/assets/pages.css") || look.inline > 0 || !look.mark || look.radius !== "10px") fail(`${label} doesn't have the admin's look: ${JSON.stringify(look)}`);
     await check?.(page);
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
     await axeCheck(page, label);
     await cspCheck(page, label, errors);
     if (device === "phone" && (await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth))) fail(`${label} scrolls sideways`);
@@ -1017,7 +1019,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   const ready = async (page) => {
     await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
     await formReady(page);
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
   };
   const saved = async (page, what) => {
     await page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail(`${what} wasn't saved`));
@@ -1140,7 +1142,7 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await saved(a.page, "the emptied heading");
   await a.page.locator('[data-path="heading"] .field-problem').waitFor({ timeout: 15_000 });
   // Check for problems is in the bar's "…" menu; it opens the drawer's Problems tab.
-  await a.page.getByRole("button", { name: "More actions" }).click();
+  await a.page.getByTestId("editor-more").click();
   await a.page.getByRole("menuitem", { name: "Check for problems" }).click();
   const panel = a.page.getByTestId("problems-panel");
   await panel.locator(".problem-item").first().waitFor({ timeout: 15_000 });
@@ -1362,7 +1364,7 @@ export async function firstClickFlow({ browser, host, storageState, out, dev }) 
     page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.goto(`${host}/admin/settings`);
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
     if (write) await writeMode(context);
     await page.goto(`${host}/admin/entries/${id}?locale=${locale}&mode=edit${changeset ? `&changeset=${changeset}` : ""}`);
     await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
@@ -1675,7 +1677,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   const ready = async (page) => {
     await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
     await formReady(page);
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
   };
   const saved = async (page, what) => {
     await page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail(`${what} wasn't saved`));
@@ -1746,7 +1748,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   if ((await asideSummary.getAttribute("lang")) !== "nb") fail("the English form's translation mode doesn't show Norwegian beside it");
   if ((await tr.page.locator('[data-testid="translation-aside"][data-path="publishedOn"]').count()) !== 0) fail("a field shared by every language is repeated in translation mode");
   if ((await tr.page.locator('[data-testid="translation-aside"][data-path*="headline"]').count()) === 0) fail("translation mode doesn't show nested component fields");
-  await tr.page.waitForLoadState("networkidle").catch(() => {});
+  await quiet(tr.page);
   await check(tr.page, tr.errors, "translation mode (nb, light, desktop)");
   await shoot(tr.page, "translation-nb-light-desktop", { fullPage: true });
   await tr.refreshes.settled("the article's preview before leaving it");
@@ -1831,7 +1833,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   await aboutSummary.fill("A summary nobody wants.");
   await a.page.locator('[data-path="heading"] input').focus();
   await saved(a.page, "the about page's summary");
-  await a.page.getByRole("button", { name: "More actions" }).click();
+  await a.page.getByTestId("editor-more").click();
   await a.page.getByRole("menuitem", { name: "Discard edits…" }).click();
   const discard = a.page.getByTestId("discard-dialog");
   await discard.getByTestId("discard-parts").waitFor({ timeout: 15_000 });
@@ -1876,7 +1878,7 @@ export async function m12bFlow({ browser, host, storageState, out, ola, kari, de
   // 7. Working in a changeset from the bar: the switch open, a new changeset, the frame; the editor follows it.
   const w = await open();
   await w.page.goto(`${host}/admin/assets`);
-  await w.page.waitForLoadState("networkidle").catch(() => {});
+  await quiet(w.page);
   await w.page.getByTestId("working-in").click();
   const workMenu = w.page.getByRole("menu");
   await workMenu.getByRole("menuitemradio").filter({ hasText: "Team page update" }).waitFor({ timeout: 10_000 }).catch(async () => fail(`the working-in switch doesn't list Kari's open changeset: ${await workMenu.innerText().catch((e) => e.message)}`));
@@ -1964,7 +1966,7 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   const ready = async (page) => {
     await page.locator('[data-testid="entry-editor"]').waitFor({ timeout: 15_000 });
     await formReady(page);
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
   };
   const check = async (page, errors, label) => {
     await page.waitForTimeout(250);
@@ -2056,7 +2058,7 @@ export async function m12b2Flow({ browser, host, storageState, out, ola, kari, d
   await item.getByText("Pruning course: book now").first().waitFor({ timeout: 5_000 });
   const entryCard = r.page.locator('[data-testid="review-wording"], [data-testid="compare-diff"]').first();
   await noKeys(entryCard, "the review page's diff");
-  await r.page.waitForLoadState("networkidle").catch(() => {});
+  await quiet(r.page);
   await check(r.page, r.errors, "review component diff (en, light, desktop)");
   await shoot(entryCard, "review-component-en-light-desktop");
   await r.context.close();
@@ -2194,7 +2196,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
     await formReady(page);
     // The editor is its own chunk, loaded when a rich-text field shows.
     await page.locator('.rt[data-path="body"] .ProseMirror').waitFor({ timeout: 15_000 });
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
   };
   const saved = async (page, what) => {
     await page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 }).catch(() => fail(`${what} wasn't saved`));
@@ -2495,12 +2497,14 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   // Keep mine, long after she wrote: her words are in the history in her name.
   await c.page.reload();
   await ready(c.page);
-  const { summary } = await read(article);
-  await kariWrites((content, at) => content.map((n, i) => (i === at ? para("Kari's words, long ago.") : n)));
-  for (let i = 1; i <= 30; i++) await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: `Kari's summary ${i}` } });
+  const { summary, body: beforeOla } = await read(article);
+  // Ola types first, so her words are unsaved when Kari writes the same paragraph (the live stream shows Kari's save).
   await cBody.locator(":scope > p").last().click();
   await c.page.keyboard.press("End");
   await c.page.keyboard.type(" Ola's.");
+  const at = beforeOla.content.map((n) => n.type).lastIndexOf("paragraph");
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { body: { ...beforeOla, content: beforeOla.content.map((n, i) => (i === at ? para("Kari's words, long ago.") : n)) } } });
+  for (let i = 1; i <= 30; i++) await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: `Kari's summary ${i}` } });
   await box.waitFor({ timeout: 15_000 }).catch(() => fail("both wrote in the last paragraph, and nobody was asked"));
   await box.getByRole("button", { name: "Keep mine" }).click();
   await until("Keep mine didn't write Ola's words", async () => paragraphs((await read(article)).body).at(-1) === "Kari's end. Ola's.");
@@ -2630,7 +2634,7 @@ export async function m13bFlow({ browser, host, storageState, out, dev, article,
     const frame = document.querySelector('[data-testid="preview-frame"]');
     return { layout: frame?.offsetWidth ?? 0, drawn: frame?.getBoundingClientRect().width ?? 0, said };
   }, said);
-  if (desktop.layout !== 1280 || !(desktop.drawn < 1280) || !/^1,280 px · shown at \d+%$/.test(desktop.said)) fail(`the desktop preview isn't 1280 px scaled to fit: ${JSON.stringify(desktop)}`);
+  if (desktop.layout !== 1280 || !(desktop.drawn < 1280) || !/^1,280 px · \d+%$/.test(desktop.said)) fail(`the desktop preview isn't 1280 px scaled to fit: ${JSON.stringify(desktop)}`);
   const percent = Number(/(\d+)%/.exec(desktop.said)?.[1]);
   if (Math.abs(desktop.drawn / 1280 - percent / 100) > 0.011) fail(`the preview says ${desktop.said} but is drawn ${desktop.drawn}px wide`);
   await viewMenu(a.page, "preview-device-phone");
@@ -3643,7 +3647,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
     return { context, page, errors };
   };
   const check = async (page, errors, label) => {
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
     await page.waitForTimeout(250);
     await axeCheck(page, label);
     await cspCheck(page, label, errors);
@@ -4150,7 +4154,7 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
     return { context, page, errors };
   };
   const check = async (page, errors, label) => {
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
     await page.waitForTimeout(250);
     await axeCheck(page, label);
     await cspCheck(page, label, errors);
@@ -4581,14 +4585,14 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   const crates = (await asDev("GET", "entries?type=image&limit=50")).items.find((i) => i.title === "Crates from the harvest")?.id ?? fail("no picture of the crates");
   const harvest = (await asDev("POST", "entries", { type: "article", site: "main", locale: "en", target: "shared", fields: { slug: "harvest-in-numbers", heading: "The harvest in numbers", publishedOn: "2026-11-02", hero: { id: crates } } })).entry.id;
   await asDev("POST", `entries/${harvest}/publish`, { locales: ["en"] });
-  const askToDelete = async (page, more, item) => {
+  const askToDelete = async (page, item) => {
     await page.goto(`${host}/admin/entries/${crates}`);
-    await page.getByRole("button", { name: more }).first().click({ timeout: 15_000 });
+    await page.getByTestId("editor-more").click({ timeout: 15_000 });
     await page.getByRole("menuitem", { name: item }).click();
     await page.getByTestId("uses").getByRole("link", { name: "The harvest in numbers" }).waitFor({ timeout: 15_000 }).catch(() => fail("the delete dialog doesn't link the article that uses the picture"));
   };
   const narrow = await open({ lang: "nb", theme: "dark", device: "phone", viewport: { width: 320, height: 700 } });
-  await askToDelete(narrow.page, "Flere handlinger", "Slett");
+  await askToDelete(narrow.page, "Slett");
   if (!(await narrow.page.getByTestId("uses").textContent()).includes("Brukt på 1 side")) fail(`the dialog doesn't say it is used on one page: ${await narrow.page.getByTestId("uses").textContent()}`);
   if (await narrow.page.getByTestId("entry-action-dialog").evaluate((el) => el.scrollWidth > el.clientWidth)) fail("the delete dialog scrolls sideways at 320 px");
   await check(narrow.page, narrow.errors, "delete a picture in use (nb, dark, 320 px)");
@@ -4601,14 +4605,14 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
   await asOla("PATCH", `entries/${harvest}`, { locale: "en", changeset: swapped, set: { hero: { id: blossom } } });
   const inRequest = await open({ working: swapped });
   await inRequest.page.goto(`${host}/admin/entries/${crates}?changeset=${swapped}`);
-  await inRequest.page.getByRole("button", { name: "More actions" }).first().click({ timeout: 15_000 });
+  await inRequest.page.getByTestId("editor-more").click({ timeout: 15_000 });
   await inRequest.page.getByRole("menuitem", { name: "Delete" }).click();
   await inRequest.page.getByTestId("uses-none").filter({ hasText: "request content" }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't know that the request took the picture away: ${await inRequest.page.getByTestId("entry-action-dialog").textContent().catch(() => "")}`));
   await inRequest.page.goto(`${host}/admin/settings`);
   await inRequest.context.close();
   await asOla("POST", `changesets/${swapped}/abandon`, {});
   const gone = await open();
-  await askToDelete(gone.page, "More actions", "Delete");
+  await askToDelete(gone.page, "Delete");
   await check(gone.page, gone.errors, "delete a picture in use (en, light, desktop)");
   await shoot(gone.page, "delete-in-use-en-light-desktop");
   await gone.page.getByTestId("entry-action-confirm").and(gone.page.locator(":not([disabled])")).click({ timeout: 10_000 });
@@ -4855,13 +4859,19 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
     if (locale === "en" || locale === "nb") heard[locale]++;
   });
   heard.en = heard.nb = 0;
-  // Let tab A's write reach the server, hold its answer so tab B is typing when its announcement arrives.
+  // Hold tab A's write until tab B is typing, then hold its answer so tab B is still typing when its announcement
+  // arrives. The live stream's hint for tab A's write therefore finds tab B with unsaved words too.
+  let sendWrite = () => {};
+  const writeMayGo = new Promise((resolve) => {
+    sendWrite = resolve;
+  });
   let releaseAnswer = () => {};
   const answerHeld = new Promise((resolve) => {
     releaseAnswer = resolve;
   });
   await tabA.page.route("**/api/authoring/v1/entries/*", async (route) => {
     if (route.request().method() !== "PATCH") return route.continue();
+    await writeMayGo;
     const response = await route.fetch();
     await answerHeld;
     await route.fulfill({ response }).catch(() => {});
@@ -4871,9 +4881,19 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   const addedText = addedCard.locator('[data-path$=".text"] input');
   await addedText.fill("Groceries");
   await addedText.press("Tab");
-  await until("the extra item wasn't saved in English", async () => (await itemsOf("en")).length === 3);
+  let releaseTyped = () => {};
+  const typedMaySave = new Promise((resolve) => {
+    releaseTyped = resolve;
+  });
+  await tabB.page.route("**/api/authoring/v1/entries/*", async (route) => {
+    if (route.request().method() !== "PATCH") return route.continue();
+    await typedMaySave;
+    return route.continue();
+  });
   const typed = tabB.page.locator('[data-path$=".text"] input').first();
   await typed.fill("Typed while the announcement arrives");
+  sendWrite();
+  await until("the extra item wasn't saved in English", async () => (await itemsOf("en")).length === 3);
   const enRead = tabB.page.waitForRequest((request) => {
     const url = new URL(request.url());
     return request.method() === "GET" && url.pathname.endsWith(`/entries/${id}`) && url.searchParams.get("locale") === "en";
@@ -4882,6 +4902,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await enRead;
   if (heard.nb !== 0) fail(`the typing tab read its entry again before saving: ${heard.nb} reads`);
   if ((await typed.inputValue()) !== "Typed while the announcement arrives") fail("the typing tab lost what was typed when the announcement arrived");
+  releaseTyped();
   await typed.press("Tab");
   await waitSaved(tabB.page);
   await until("the typed text wasn't saved after the announcement", async () => ((await itemsOf("nb"))[0]?.fields.text) === "Typed while the announcement arrives");
@@ -5029,7 +5050,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
     return { context, page, errors };
   };
   const check = async (page, errors, label) => {
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
     await page.waitForTimeout(250);
     await axeCheck(page, label);
     await cspCheck(page, label, errors);
@@ -5381,7 +5402,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   // Only the open language is ticked at first.
   await english.getByTestId("publish-language-nb").locator("label.checkbox").click({ timeout: 15_000 });
   const lacks = rowOf(english, child).getByTestId("publish-needs");
-  await lacks.filter({ hasText: "Requires Garden paths, which isn't published in Norwegian Bokmål yet. No unpublished edits would make it live." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
+  await lacks.filter({ hasText: "Requires landing page Garden paths, which isn't published in Norwegian Bokmål yet. No unpublished edits would make it live." }).waitFor({ timeout: 15_000 }).catch(async () => fail(`the dialog doesn't say which language the parent lacks: ${await english.innerText()}`));
   if ((await lacks.getByRole("button").count()) > 0) fail("the dialog offers to tick a parent that has nothing in the language");
   await check(h.page, h.errors, "publish dialog, a parent in English only");
   await shoot(h.page, "publish-needs-language-en-light-desktop");
@@ -5528,7 +5549,7 @@ async function reviewAct(page, testId) {
   const item = page.locator(`[role="menuitem"][data-testid="${testId}"]:not([aria-disabled="true"])`);
   const clicked = (target) => target.click({ timeout: 2_000 }).then(() => true, () => false);
   await page.getByTestId("compare").waitFor({ timeout: 20_000 });
-  await page.waitForLoadState("networkidle").catch(() => {});
+  await quiet(page);
   for (const deadline = Date.now() + 15_000; Date.now() < deadline; await page.waitForTimeout(250)) {
     // An answer that arrives now can move the action from the menu to the bar or back, so a click that finds nothing looks again.
     if (await button.count()) {
@@ -5599,7 +5620,7 @@ function flowKit({ browser, host, out, asDev, written }) {
     return { context, page, errors, keys };
   };
   const check = async (page, errors, label, { strict = false } = {}) => {
-    await page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(page);
     await page.waitForTimeout(250);
     await axeCheck(page, label, { strict });
     await cspCheck(page, label, errors);
@@ -6108,7 +6129,7 @@ export async function m15bFlow({ browser, host, storageState, out, dev, mailDir,
     const visit = async (path, ready, name) => {
       await r.page.goto(`${host}${path}`);
       await ready(r.page);
-      await r.page.waitForLoadState("networkidle").catch(() => {});
+      await quiet(r.page);
       await noSidewaysScroll(r.page, `${name} at ${width} px`);
       if (width === 320) {
         await check(r.page, r.errors, `${name} at 320 px`, { strict: true });
@@ -7633,7 +7654,7 @@ export async function m23Flow({ browser, host, storageState, out, dev }) {
     for (const v of items) if (plain((await asDev("GET", `entries/${article}/versions/${v.id}`)).fields.body).includes(all)) return true;
     return false;
   });
-  await lease.getByText("backed up in History", { exact: false }).waitFor({ timeout: 5_000 }).catch(() => fail("the field doesn't say its words are in the history"));
+  await lease.getByText("saved in History", { exact: false }).waitFor({ timeout: 5_000 }).catch(() => fail("the field doesn't say its words are in the history"));
   await lease.getByRole("button", { name: /^Copy/ }).waitFor({ timeout: 5_000 });
   await h.page.waitForTimeout(400);
   await shoot(h.page, "taken-over-en-dark-desktop");
@@ -8914,7 +8935,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   for (const site of ["main", "docs"]) marks.push(`${site}: ${await markIn(a.page.getByTestId(`site-card-${site}`), `${site}'s card`)}`);
   if ((await markIn(switcher.locator(".site-switcher-mark"), "the switcher under All sites")) !== "all") fail("under All sites the switcher shows a site's mark");
   // Each site's favicon is looked for at its origin (sites.list's): let that settle, so a refused load would be a violation now.
-  await a.page.waitForLoadState("networkidle").catch(() => {});
+  await quiet(a.page);
   await check(a.page, a.errors, "Content under All sites (en, light, desktop)");
   await shoot(a.page, "overview-en-light-desktop");
   // New content under All sites asks which site, and offers what goes there.
@@ -9022,7 +9043,7 @@ export async function multisiteFlow({ browser, host, storageState, out, dev, art
   const listed = async (site) => {
     await choose(a.page, site);
     await a.page.locator("table, .empty-state").first().waitFor({ timeout: 15_000 });
-    await a.page.waitForLoadState("networkidle").catch(() => {});
+    await quiet(a.page);
     return (await a.page.getByRole("link").allInnerTexts()).map((l) => l.trim()).filter((l) => l === journalTitle || l === guidesTitle);
   };
   let titles = await listed("Docs");
@@ -9632,7 +9653,7 @@ export async function statisticsFlow({ browser, host, storageState, out, dev }) 
     for (const [name, path, ready] of tabs) {
       await b.page.goto(`${host}/admin/statistics${path}`);
       await b.page.locator(ready).first().waitFor({ timeout: 15_000 });
-      await b.page.waitForLoadState("networkidle").catch(() => {});
+      await quiet(b.page);
       const cut = await b.page.locator('.tabs [aria-current="page"]').evaluate((el) => el.getBoundingClientRect().right - el.parentElement.getBoundingClientRect().right);
       if (cut > 1) fail(`Statistics, ${name} (${label}): its own tab is cut by ${Math.round(cut)}px`);
       await noSidewaysScroll(b.page, `Statistics, ${name} (${label})`);
@@ -10962,7 +10983,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await asDev("POST", `changesets/${mending}/entries`, { entry: repairs, move: true });
   await asDev("POST", `changesets/${mending}/request-review`, {});
   await typing.fill("Bring them on a Wednesday.");
-  await seen(carried.filter({ hasText: "This page was moved to “Mending week”" }), "nothing says that the page moved into the request");
+  await seen(carried.filter({ hasText: "Moved to “Mending week” while you had it open" }), "nothing says that the page moved into the request");
   if ((await typing.inputValue()) !== "Bring them on a Wednesday.") fail("the text is gone from the field after the page moved");
   if ((await i.locator('[data-path="heading"] :is(input, textarea)').first().inputValue()) !== "We mend boots") fail("the page that moved is empty");
   if ((await summaryOf(repairs, `&changeset=${mending}`)) !== "Bring them on a Wednesday.") fail("what she typed isn't in the request the page moved into");
@@ -10983,7 +11004,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
       await openDrawer(tab);
       const field = tab.locator('[data-path="summary"] :is(input, textarea)').first();
       await field.waitFor({ timeout: 15_000 });
-      await tab.waitForLoadState("networkidle").catch(() => {});
+      await quiet(tab);
       tab.on("dialog", (d) => void d.accept());
       await field.fill(words);
       await Promise.all([tab.waitForEvent("close", { timeout: 10_000 }), tab.close({ runBeforeUnload: true })]);
@@ -11056,7 +11077,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     await shoot(i, "take-back-approved-en-light-phone");
     await i.setViewportSize({ width: 1440, height: 900 });
     await go.and(i.locator(":enabled")).click({ timeout: 15_000 });
-    await seen(i.getByTestId("toast").filter({ hasText: "Splicing rope is back in the draft." }), "nothing says that it was taken back");
+    await seen(i.getByTestId("toast").filter({ hasText: "Splicing rope moved back to the draft." }), "nothing says that it was taken back");
     if ((await asDev("GET", `changesets/${sentIn}`)).state !== "abandoned") fail("the empty request is still there");
     if ((await asDev("GET", `entries/${rope}?locale=en`)).fields.hero == null) fail("the article lost its picture on the way");
     await asDev("GET", `entries/${picture}`);
@@ -11081,7 +11102,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
     await go.click();
     await seen(back.getByTestId("take-back-changed").filter({ hasText: "Edited in request: Splicing rope." }), "the dialog doesn't say that the article was edited meanwhile");
     await go.and(i.locator(":enabled")).click({ timeout: 15_000 });
-    await seen(i.getByTestId("toast").filter({ hasText: "Splicing rope is back in the draft." }), "nothing says that one of two was taken back");
+    await seen(i.getByTestId("toast").filter({ hasText: "Splicing rope moved back to the draft." }), "nothing says that one of two was taken back");
     const rest = await asDev("GET", `changesets/${two}`);
     if (rest.entries.some((e) => e.id === rope) || !rest.entries.some((e) => e.id === other) || rest.state !== "in_review") fail(`the rest doesn't go on waiting: ${JSON.stringify([rest.state, rest.entries.map((e) => e.title)])}`);
     if ((await asDev("GET", `entries/${rope}?locale=en`)).fields.summary !== "Two ropes made one, for good.") fail("the last edit didn't go along");
@@ -11093,7 +11114,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await a.goto(`${host}/admin/changesets/${changeset}`);
   // Edited while she has it open: Approve is off, and its dialog says why and how to go on.
   await a.getByTestId("compare").waitFor({ timeout: 20_000 });
-  await a.waitForLoadState("networkidle").catch(() => {});
+  await quiet(a);
   await asDev("PATCH", `entries/${article}`, { changeset, locale: "en", set: { summary: "The first is for the tent, the second for the boat, the third for show." } });
   await until("the review never says that it was edited meanwhile", async () => {
     await a.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
@@ -11627,7 +11648,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await page.goto(`${host}/admin`);
     await page.getByTestId("panel-tab-today").click();
     const row = page.getByTestId("today-section-writing").locator(`.today-link[href*="${long}"]`);
-    want(/Not on the site.*(yesterday|1 day ago)/.test((await row.textContent()) ?? ""), `Today says of yesterday's page: ${await row.textContent()}`);
+    want(/Not published.*(yesterday|1 day ago)/.test((await row.textContent()) ?? ""), `Today says of yesterday's page: ${await row.textContent()}`);
     await row.click();
     await until("Carry on writing didn't put the caret in the text", () => inText(page));
     await page.keyboard.type(" Again.");
@@ -11770,7 +11791,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
         await page.getByTestId("panel-tab-today").click();
         const row = page.locator(`.today-link[href*="${asked}"]`);
         await page.getByTestId("today-section-editor").locator(row).filter({ hasText: /Waiting for \S/ }).waitFor({ timeout: 15_000 }).catch(async () => fail(`${when}, Today doesn't say under With an editor who it waits for: ${await page.getByTestId("panel").innerText()}`));
-        await page.waitForLoadState("networkidle").catch(() => {});
+        await quiet(page);
         want((await row.count()) === 1, `${when}, Today lists it more than once`);
         want((await count()) === before, `${when}, ${await count()} wait for the person, not ${before}`);
         if (when === "once asked") {

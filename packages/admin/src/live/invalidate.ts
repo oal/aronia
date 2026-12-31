@@ -1,4 +1,5 @@
 // Which queries to read again for what the live stream said. Pure: LiveProvider does the reading.
+import { sameId } from "../model/review.js";
 import type { LiveHint } from "./events.js";
 
 export type Key = readonly string[];
@@ -16,6 +17,19 @@ export interface Stale {
 
 /** A draft that was saved changes what its entry's own screens show; the lists show little of it. */
 const DRAFT_SAVES: ReadonlySet<string> = new Set(["entry.draftSaved", "entry.checkpointSaved"]);
+
+/** What changes one layer's draft in one language, and nothing else of the entry. */
+const DRAFT_ONLY: ReadonlySet<string> = new Set([...DRAFT_SAVES, "entry.draftDiscarded", "entry.draftRebased"]);
+
+/**
+ * Whether an open form shows something this changed. A change to a draft is its own layer's and language's. Anything else (published,
+ * taken off the site, moved, a language added) shows in every layer and language: without a draft of its own a form shows what is
+ * published, and its header has the entry's state and languages.
+ */
+export function touchesForm(hint: LiveHint, form: { entry: string; locale: string | null; changeset: string | null }): boolean {
+  if (hint.kind !== "change" || !sameId(hint.entry, form.entry)) return false;
+  return !DRAFT_ONLY.has(hint.type) || (sameId(hint.changeset, form.changeset) && (hint.locale === null || form.locale === null || hint.locale === form.locale));
+}
 
 /** What is out of date after these hints. */
 export function staleAfter(hints: readonly LiveHint[]): Stale {

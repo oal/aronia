@@ -3,7 +3,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, SILENT_MS, WAITS_MS, type LiveState } from "../src/live/connection.js";
 import { parseHint, type LiveHint } from "../src/live/events.js";
-import { staleAfter } from "../src/live/invalidate.js";
+import { staleAfter, touchesForm } from "../src/live/invalidate.js";
 import { follow } from "../src/live/leader.js";
 import { eventSplitter } from "../src/live/sse.js";
 import { SignInRequired } from "../src/session.js";
@@ -59,6 +59,31 @@ describe("what a hint makes out of date", () => {
     // Presence and claims have no events to replay: every ready reads presence again, and open forms read the entry again.
     expect(staleAfter([{ kind: "ready", changed: false }]).now).toEqual([["presence"]]);
     expect(staleAfter([{ kind: "ready", changed: true }]).all).toBe(true);
+  });
+});
+
+describe("what an open form reads again for", () => {
+  const form = { entry: ENTRY, locale: "en", changeset: null };
+  const says = (type: string, at: Partial<LiveHint> = {}) => touchesForm(change(type, at), form);
+
+  it("is a draft in its own layer and language, or one every language shares", () => {
+    for (const type of ["entry.draftSaved", "entry.draftDiscarded", "entry.draftRebased"]) {
+      expect([says(type), says(type, { locale: "en" }), says(type, { locale: "nb" }), says(type, { changeset: CS })]).toEqual([true, true, false, false]);
+      expect(touchesForm(change(type, { changeset: CS, locale: "en" }), { ...form, changeset: CS })).toBe(true);
+    }
+  });
+
+  it("is anything else that happened to the entry, whichever changeset or language it came from", () => {
+    for (const type of ["entry.published", "entry.unpublished", "entry.deleted", "entry.moved", "entry.variantCreated", "changeset.entryRemoved"]) {
+      expect([says(type), says(type, { locale: "nb" }), says(type, { changeset: CS })]).toEqual([true, true, true]);
+      expect(touchesForm(change(type), { ...form, changeset: CS })).toBe(true);
+      expect(says(type, { entry: CS })).toBe(false);
+    }
+  });
+
+  it("is no claim, presence or missed event: those are asked about on their own", () => {
+    expect(touchesForm({ kind: "claim", ...form, field: null }, form)).toBe(false);
+    expect(touchesForm({ kind: "reset" }, form)).toBe(false);
   });
 });
 

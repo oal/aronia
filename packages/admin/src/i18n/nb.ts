@@ -504,6 +504,7 @@ export const nb: Catalog = {
   "editor.entry": "Denne oppføringen",
   "editor.details": "Detaljer",
   "editor.inspector": "Felter, problemer og detaljer",
+  "editor.strip": "Meldinger",
   "editor.tab.fields": "Felter",
 
   // Forhåndsvisningen
@@ -1797,7 +1798,7 @@ export const nb: Catalog = {
   "shared.only": "Bare utkast",
   "shared.onlyText": "Aldri publisert og ikke i denne forespørselen (vises fra utkast).",
   "shared.add": "Legg til i forespørsel",
-  "shared.addNamed": "Legg til {title} i forespørsel",
+  "shared.addNamed": "Legg til i forespørsel: {title}",
   "shared.adding": "Legger til …",
   "shared.added": "La til {title} i forespørselen.",
   "shared.addThenChoose": "Å velge denne legger den til i forespørselen",

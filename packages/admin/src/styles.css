@@ -6138,6 +6138,10 @@ img.ProseMirror-separator {
   overflow-y: auto;
   background: var(--surface);
 }
+.editor-strip:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .editor-strip > .editor-slot > *,
 .editor-strip > .notice {
   margin: 0;
