@@ -266,15 +266,15 @@ describe("the preview pane", () => {
     const created = fake.calls.find((c) => pathOf(c) === `${BASE}/preview-tokens`);
     expect(created?.body).toEqual({ site: "main", shared: true, language: "en" });
     // The drawer's tabs beside it; the view menu has what can be done with the page.
-    const drawer = screen.getByRole("tablist", { name: "Fields, problems and details" });
+    const drawer = screen.getByRole("tablist", { name: "Fields, problems, and details" });
     expect(within(drawer).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Fields", "Problems", "Details"]);
     expect(screen.getByTestId("editor-canvas").hidden).toBe(false);
     fromSite(iframe, { type: "aronia:ready", version: PREVIEW_PROTOCOL_VERSION, path: "/news/hello" });
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(screen.getByRole("button", { name: "How the page is shown: Desktop" }));
+    fireEvent.click(screen.getByRole("button", { name: "Preview width: Desktop" }));
     const menu = await screen.findByRole("menu");
     expect(within(menu).getAllByRole("menuitemradio").map((r) => r.textContent)).toEqual(["Desktop", "Tablet", "Phone"]);
-    expect(within(menu).getAllByRole("menuitem").map((r) => r.textContent)).toEqual(["Reload the preview", "Open the preview in a new tab"]);
+    expect(within(menu).getAllByRole("menuitem").map((r) => r.textContent)).toEqual(["Reload preview", "Open preview in new tab"]);
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -564,7 +564,7 @@ describe("the preview pane", () => {
     expect(sizer.style.getPropertyValue("--preview-height")).toBe("630px");
     await act(async () => fireEvent.click(screen.getByTestId("preview-device-desktop")));
     fireEvent.click(screen.getByTestId("preview-view"));
-    expect((await screen.findByTestId("preview-scale")).textContent).toBe("1,280 px · shown at 70%");
+    expect((await screen.findByTestId("preview-scale")).textContent).toBe("1,280 px · 70%");
     expect(sizer.style.getPropertyValue("--preview-width")).toBe("1280px");
     expect(Number(sizer.style.getPropertyValue("--preview-scale"))).toBeCloseTo(900 / 1280);
     // The frame is the canvas's height divided by the scale, so the site scrolls inside it; the box around it (which
@@ -700,7 +700,7 @@ describe("the preview pane", () => {
     const shown = async () => new URL((await frame()).src).searchParams.get("path");
     expect(await shown()).toBe("/news/2026/hello");
     expect(fake.calls.some((c) => pathOf(c).endsWith("/tree"))).toBe(false);
-    fireEvent.change(screen.getByRole("textbox", { name: /^Address name/ }), { target: { value: "hello-again" } });
+    fireEvent.change(screen.getByRole("textbox", { name: /^Slug/ }), { target: { value: "hello-again" } });
     await waitFor(async () => expect(await shown()).toBe("/news/2026/hello-again"), { timeout: 5_000 });
     cleanup();
     await open(host({ draft: { address: null } }));
@@ -711,11 +711,11 @@ describe("the preview pane", () => {
     const fake = host({ draft: { address: null, needs: ["slug"] } });
     await open(fake);
     const needs = await screen.findByTestId("preview-needs");
-    expect(screen.getByTestId("preview-no-address").textContent).toContain("Its address is made with “Address name”.");
+    expect(screen.getByTestId("preview-no-address").textContent).toContain("This page's address uses “Slug”.");
     expect(await axeViolations()).toEqual([]);
     const written = fake.calls.filter((c) => c.method === "PATCH").length;
     expect(written).toBe(0);
-    const field = within(needs).getByRole("textbox", { name: /^Address name/ });
+    const field = within(needs).getByRole("textbox", { name: /^Slug/ });
     fireEvent.focus(field);
     fireEvent.change(field, { target: { value: "hello-there" } });
     fireEvent.blur(field);
@@ -871,7 +871,7 @@ describe("the preview pane", () => {
     expect(iframe.title).toBe("Forhåndsvisning av Hello");
     expect(screen.getAllByRole("radio").map((r) => r.textContent)).toEqual(["Bla", "Rediger", "Oversett"]);
     fireEvent.click(screen.getByTestId("preview-view"));
-    expect(await screen.findByRole("menuitem", { name: "Last forhåndsvisningen på nytt" })).toBeTruthy();
+    expect(await screen.findByRole("menuitem", { name: "Last forhåndsvisning på nytt" })).toBeTruthy();
   });
 
   it("names the form's locale beside the path for a site with a host per locale, whose paths name none", () => {
@@ -1046,13 +1046,13 @@ describe("a request that no longer takes edits", () => {
     await open(fake, `/admin/entries/${ID}?locale=en&changeset=${CS}`);
     const pane = await screen.findByTestId("preview-closed");
     expect(pane.textContent).toContain("Spring campaign is closed");
-    expect(pane.textContent).toContain("A published or abandoned request has no preview.");
+    expect(pane.textContent).toContain("Published and abandoned requests can't be previewed.");
     expect(screen.queryByText("The request isn't open for this")).toBeNull();
     // The frame is told too: the switch's alert, with its own way back, naming the state read again.
     await waitFor(() => expect(screen.getByTestId("working-in").dataset["closed"]).toBe("true"));
     await waitFor(() => expect(screen.getByTestId("working-closed").textContent).toContain("is abandoned"));
     expect(await axeViolations()).toEqual([]);
-    fireEvent.click(within(pane).getByRole("button", { name: "Back to the draft" }));
+    fireEvent.click(within(pane).getByRole("button", { name: "Back to draft" }));
     await waitFor(() => expect(document.querySelector(".app")?.getAttribute("data-layer")).toBe("shared"));
     expect(sessionStorage.getItem("aronia:working-in")).toBeNull();
     // The focus goes to the page's main area, not back to the document.
@@ -1153,7 +1153,7 @@ describe("editing on the page (M17-C)", () => {
     fromSite(iframe, edit("start", "Hello"));
     const row = heading.closest(".form-field")!;
     expect(row.hasAttribute("data-on-page")).toBe(true);
-    expect(within(row as HTMLElement).getByTestId("field-on-page").textContent).toBe("Being edited on the page");
+    expect(within(row as HTMLElement).getByTestId("field-on-page").textContent).toBe("Editing on page");
     // The focus stays in the frame.
     expect(document.activeElement).toBe(iframe);
     fromSite(iframe, edit("input", "Hello t"));

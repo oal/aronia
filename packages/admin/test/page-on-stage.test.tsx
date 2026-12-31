@@ -439,13 +439,13 @@ describe("an edit on the page that isn't saved, or not yet", () => {
     const { iframe } = await start(cms);
     await offered(iframe);
     type(iframe, "Hello", "First");
-    await waitFor(() => expect(saving()).toContain("Not saved"));
+    await waitFor(() => expect(saving()).toContain("Unsaved"));
     cms.onWrite = null;
     act(() => void window.dispatchEvent(new Event("online")));
     await waitFor(() => expect(cms.heading(ID)).toBe("First"));
     cms.onWrite = offline;
     type(iframe, "First", "Second");
-    await waitFor(() => expect(saving()).toContain("Not saved"));
+    await waitFor(() => expect(saving()).toContain("Unsaved"));
     cms.onWrite = null;
     await later();
     await waitFor(() => expect(cms.heading(ID)).toBe("Second"));

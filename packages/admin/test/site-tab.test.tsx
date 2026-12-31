@@ -72,7 +72,7 @@ describe("the panel's page tree", () => {
     await findRow("Volunteer with us");
     expect(row("Home").getAttribute("aria-expanded")).toBe("true");
     expect(row("Volunteer with us").getAttribute("aria-label")).toBe("Volunteer with us, Has unpublished changes");
-    expect(row("Board members").getAttribute("aria-label")).toBe("Board members, Not on the site");
+    expect(row("Board members").getAttribute("aria-label")).toBe("Board members, Not published");
     expect(within(row("Board members")).getByTestId("tree-restricted")).toBeTruthy();
     expect(within(row("Opening hours")).getByTestId("lease-avatars").textContent).toContain("Nora Berg");
     // No line of help until there is something to help with.
@@ -121,7 +121,7 @@ describe("the panel's page tree", () => {
   it("follows a page opened some other way, and leaves what the person folded folded", async () => {
     const { stage } = show(bigSiteHost(), `/entries/${big("Harbour branch")}`, { ...onStage("Harbour branch"), other: big("Photographs") });
     await findRow("Harbour branch");
-    fireEvent.click(within(row("Branches")).getByRole("button", { name: /^Show the pages under/ }));
+    fireEvent.click(within(row("Branches")).getByRole("button", { name: /^Expand child pages/ }));
     await waitFor(() => expect(row("Branches").getAttribute("aria-expanded")).toBe("false"));
     // Another tab of the panel and back: still folded.
     fireEvent.click(screen.getByRole("tab", { name: /^Today/ }));
@@ -146,8 +146,8 @@ describe("the panel's page tree", () => {
     expect(shown.slice(40)).toEqual(["Reading list 45", "Reading list 1200"]);
     await settle();
     expect(treeCalls(h).filter((c) => url(c).searchParams.get("root") === big("Reading lists") && url(c).searchParams.get("depth") === "1")).toHaveLength(1);
-    expect(row("All 2,140").textContent).toContain("Pages further down may have edits that don't show here.");
-    fireEvent.click(row("All 2,140"));
+    expect(row("All \\(2,140\\)").textContent).toContain("Nested pages may have unpublished edits not shown here.");
+    fireEvent.click(row("All \\(2,140\\)"));
     await waitFor(() => expect(screen.getByTestId("at").textContent).toBe(`/content?under=${big("Reading lists")}`));
   });
 
@@ -160,10 +160,10 @@ describe("the panel's page tree", () => {
       const story = ((answer as { body: { items: { [key: string]: unknown }[] } }).body.items.at(-1))!;
       return { status: 200, body: { site: "main", changeset: null, items: items.map((i) => ({ ...story, id: `0195f3b0-0000-7000-8000-00000000f${String(i).padStart(3, "0")}`, title: `Story ${i}` })), next: null } } as never;
     }, "/");
-    fireEvent.click(within(await findRow("News")).getByRole("button", { name: /^Show the pages under/ }));
+    fireEvent.click(within(await findRow("News")).getByRole("button", { name: /^Expand child pages/ }));
     await findRow("Story 39");
     expect(within(screen.getByTestId("panel-tree")).queryByRole("row", { name: "Story 40" })).toBeNull();
-    expect(row("All 48")).toBeTruthy();
+    expect(row("All \\(48\\)")).toBeTruthy();
   });
 
   it("says what to do with a cut page while it is cut, and lets go of it", async () => {
@@ -172,7 +172,7 @@ describe("the panel's page tree", () => {
     act(() => about.focus());
     fireEvent.keyDown(about, { key: "x", ctrlKey: true });
     const help = await screen.findByTestId("tree-help");
-    expect(help.textContent).toContain("About us is cut.");
+    expect(help.textContent).toContain("Cut About us.");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(help).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByTestId("tree-help")).toBeNull();
@@ -216,7 +216,7 @@ describe("the panel's page tree", () => {
     await findRow("Home");
     cleanup();
     show((call) => (url(call).pathname.endsWith("/sites/main/tree") ? { status: 200, body: { site: "main", changeset: null, items: [], next: null } } : library(call)), "/");
-    expect(await screen.findByText("There are no pages yet.")).toBeTruthy();
+    expect(await screen.findByText("No pages yet.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "New content" })).toBeTruthy();
     cleanup();
     show((call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "entries.find"] }) } : library(call)), "/");
@@ -269,7 +269,7 @@ function changingSite() {
   return { rows, add, at, home: pageId(0), handler };
 }
 
-const fold = (name: string) => fireEvent.click(within(row(name)).getByRole("button", { name: /^Show the pages under/ }));
+const fold = (name: string) => fireEvent.click(within(row(name)).getByRole("button", { name: /^Expand child pages/ }));
 const said = () => screen.getByTestId("panel-tree-announcer").textContent;
 const refused = { status: 422, body: { type: "about:blank", title: "The address is taken", status: 422, code: "validation", reason: "routeTaken", detail: "Another page has /about/story-30.", hint: "Give one of them another slug." } };
 
@@ -283,7 +283,7 @@ describe("what the panel's tree says after a change", () => {
     expect(notice.closest(".tree-foot")).toBeTruthy();
     expect(screen.getByTestId("panel-tree").compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(notice.textContent).toContain("Another page has /about/story-30.");
-    expect(said()).toContain("About us wasn't moved");
+    expect(said()).toContain("Couldn't move About us");
     expect(said()).toContain("Another page has /about/story-30.");
     expect(said()).toContain("Give one of them another slug.");
     expect(within(notice).queryByRole("alert")).toBeNull();
@@ -304,7 +304,7 @@ describe("what the panel's tree says after a change", () => {
       return answer as never;
     }, "/");
     fireEvent.click(within(await findRow("Fresh")).getByRole("button", { name: "Actions for Fresh" }));
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Add to the request" }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: "Add to request" }));
     expect((await screen.findByTestId("tree-notice")).textContent).toContain("The request is published.");
     expect(said()).toContain("The request is published.");
   });
@@ -401,7 +401,7 @@ describe("what the panel's tree says after a change", () => {
     await act(() => queries.invalidateQueries({ queryKey: ["content"] }));
     await settle();
     expect(row("About").getAttribute("aria-expanded")).toBe("false");
-    expect(row("About").getAttribute("aria-label")).toBe("About, The open page is under this one");
+    expect(row("About").getAttribute("aria-label")).toBe("About, Contains the currently open page");
     expect(row("About").classList.contains("tree-item-inside")).toBe(true);
     expect(await axeViolations()).toEqual([]);
   });
@@ -411,7 +411,7 @@ describe("Also on the site", () => {
   it("lists what the tree doesn't hold, and marks an entry of it by its type", async () => {
     show(libraryHost(), "/entries/a2", { staged: { id: "a2", type: "author", site: null, locale: null, status: "published", title: "Ingrid Berg" }, title: "Ingrid Berg" });
     await tree();
-    const also = screen.getByRole("navigation", { name: "Also on the site" });
+    const also = screen.getByRole("navigation", { name: "Also on this site" });
     await waitFor(() => expect(within(also).getByRole("link", { name: "Author" }).getAttribute("aria-current")).toBe("true"));
     expect(within(also).queryByRole("link", { name: "Landing page" })).toBeNull();
     expect(within(also).getByRole("link", { name: "Media" }).getAttribute("href")).toBe("/admin/assets");
@@ -442,7 +442,7 @@ describe("Also on the site", () => {
     show(libraryHost({ limitedTo: { type: "article" } }), "/content/types/article");
     await tree();
     expect(screen.queryByTestId("tree-no-rights")).toBeNull();
-    const also = screen.getByRole("navigation", { name: "Also on the site" });
+    const also = screen.getByRole("navigation", { name: "Also on this site" });
     expect(within(also).getByRole("link", { name: "Author" })).toBeTruthy();
     expect(within(also).getByRole("link", { name: "Media" })).toBeTruthy();
   });
@@ -450,7 +450,7 @@ describe("Also on the site", () => {
   it("leaves out what a person who reads nothing here can't see", async () => {
     const library = libraryHost();
     show((call) => (url(call).pathname === "/api/authoring/v1/access" ? { status: 200, body: accessOf({ operations: ["access.mine", "schema.get", "sites.list", "sites.tree", "entries.find"], permissions: ["people.manage"], sites: [] }) } : library(call)), "/settings");
-    expect((await screen.findByTestId("tree-no-rights")).textContent).toContain("You can't see this site's pages.");
+    expect((await screen.findByTestId("tree-no-rights")).textContent).toContain("You don't have access to this site's pages.");
     expect(screen.queryByRole("link", { name: "Author" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Media" })).toBeNull();
   });

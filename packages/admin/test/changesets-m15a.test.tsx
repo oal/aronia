@@ -336,8 +336,8 @@ describe("a request under review", () => {
     fireEvent.click(within(publish).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     fireEvent.click(screen.getByTestId("manage-request-review"));
-    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Ask for approval" }));
-    expect((await screen.findByTestId("compare-done")).textContent).toBe("Approval asked for.");
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Request approval" }));
+    expect((await screen.findByTestId("compare-done")).textContent).toBe("Approval requested.");
     expect(fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/request-review`)!.body).toEqual({ version: 4 });
   });
 
@@ -384,7 +384,7 @@ describe("a request under review", () => {
     fireEvent.keyUp(date);
     expect(within(dialog).queryByTestId("schedule-date-unreadable")).toBeNull();
     fireEvent.blur(date);
-    expect(within(dialog).getByTestId("schedule-date-unreadable").textContent).toBe("Enter a date that exists, with day, month and year.");
+    expect(within(dialog).getByTestId("schedule-date-unreadable").textContent).toBe("Enter a valid date (day, month, and year).");
     expect(date.getAttribute("aria-invalid")).toBe("true");
     expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(true);
     expect(await axeViolations()).toEqual([]);
@@ -401,7 +401,7 @@ describe("a request under review", () => {
     fireEvent.input(date);
     fireEvent.keyUp(date);
     fireEvent.blur(date);
-    expect(within(dialog).getByTestId("schedule-date-unreadable").textContent).toBe("Skriv en dato som finnes, med dag, måned og år.");
+    expect(within(dialog).getByTestId("schedule-date-unreadable").textContent).toBe("Skriv en gyldig dato (dag, måned og år).");
     expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(true);
     expect(await axeViolations()).toEqual([]);
   });
@@ -418,7 +418,7 @@ describe("a request under review", () => {
     await act("manage-schedule");
     const dialog = await screen.findByTestId("schedule-dialog");
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-08" } });
-    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("won't be published");
+    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("won't publish");
     // It may still be scheduled.
     expect((within(dialog).getByTestId("schedule-confirm") as HTMLButtonElement).disabled).toBe(false);
     lapses = false;
@@ -426,12 +426,12 @@ describe("a request under review", () => {
     await waitFor(() => expect(within(dialog).queryByTestId("schedule-roles-lapse")).toBeNull());
     lapses = removed = true;
     fireEvent.change(within(dialog).getByTestId("schedule-date"), { target: { value: "2026-12-09" } });
-    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("doesn't give that role here any more");
+    expect((await within(dialog).findByTestId("schedule-roles-lapse")).textContent).toContain("no longer grants this role");
     unmount();
 
     const failure = { code: "refused", reason: "providerSignInRequired", title: "The operation was refused", status: 403 };
     renderAt(`/admin/changesets/${CS}`, host("failed", (call) => (pathOf(call) === `${BASE}/changesets/${CS}` && call.method === "GET" ? { status: 200, body: view("failed", { failure }) } : undefined)));
-    expect(await screen.findByText(/hadn't signed in through their identity provider lately/)).toBeTruthy();
+    expect(await screen.findByText(/hadn't signed in through their identity provider recently/)).toBeTruthy();
   });
 
   it("says that an edit dropped the approval, and why publishing is refused when the person goes for it", async () => {
@@ -444,7 +444,7 @@ describe("a request under review", () => {
     await waitFor(() => expect(document.querySelector(".badge-stale")).toBeTruthy());
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`)).toBe(false);
     await act("manage-publish");
-    expect((await screen.findByTestId("publish-approval")).textContent).toBe("Approval is outdatedIt was approved, but that approval no longer counts.It is waiting for approval.");
+    expect((await screen.findByTestId("publish-approval")).textContent).toBe("Approval is outdatedPrevious approval is no longer valid.Waiting for approval.");
     // Only a dry run asked.
     expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/publish`).every(isDry)).toBe(true);
     expect(await axeViolations()).toEqual([]);
@@ -523,7 +523,7 @@ describe("a request under review", () => {
     // Already in it: not offered again.
     expect((within(dialog).getByText("Planning a spring garden").closest("button") as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(fresh);
-    fireEvent.click(await within(dialog).findByText("Move the draft here"));
+    fireEvent.click(await within(dialog).findByText("Move draft here"));
     fireEvent.click(within(dialog).getByTestId("add-entry-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries`)?.body).toEqual({ entry: E3, move: true }));
     // The find read the shared view (no changeset).
@@ -553,11 +553,11 @@ describe("a request under review", () => {
     await act("add-entry");
     const dialog = await screen.findByTestId("add-entry-dialog");
     fireEvent.click(await within(dialog).findByText("A fresh page"));
-    fireEvent.click(await within(dialog).findByText("Move the draft here"));
+    fireEvent.click(await within(dialog).findByText("Move draft here"));
     fireEvent.click(within(dialog).getByTestId("add-entry-confirm"));
     const warnings = await within(dialog).findByTestId("add-entry-warnings");
-    expect(warnings.textContent).toContain("The request also gets the drafts in Norwegian Bokmål.");
-    expect(warnings.textContent).toContain("Some of the content in Swedish is replaced or removed");
+    expect(warnings.textContent).toContain("Drafts in Norwegian Bokmål will also move into this request.");
+    expect(warnings.textContent).toContain("Some content in Swedish is replaced or removed");
     fireEvent.click(within(dialog).getByTestId("add-entry-warnings-close"));
     await waitFor(() => expect(screen.queryByTestId("add-entry-dialog")).toBeNull());
   });
@@ -567,7 +567,7 @@ describe("a request under review", () => {
     renderAt(`/admin/changesets/${CS}`, fake);
     fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
     const dialog = await screen.findByTestId("remove-entry");
-    expect(within(dialog).getByTestId("edits-discard").textContent).toContain("created in this request");
+    expect(within(dialog).getByTestId("edits-discard").textContent).toContain("Created in this request");
     expect(within(dialog).getByTestId("edits-keep").querySelector("input")!.checked).toBe(true);
     await waitFor(() => expect((within(dialog).getByTestId("remove-entry-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByTestId("remove-entry-confirm"));
@@ -581,7 +581,7 @@ describe("a request under review", () => {
     renderAt(`/admin/changesets/${CS}`, fake);
     fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
     const dialog = await screen.findByTestId("remove-entry");
-    expect((await within(dialog).findByTestId("remove-entry-widens")).textContent).toBe("In the request only signed-in visitors can read this. In the draft anyone can, once it is published.");
+    expect((await within(dialog).findByTestId("remove-entry-widens")).textContent).toBe("In this request, only signed-in visitors can read this. In the draft, anyone can read this once published.");
     fireEvent.click(within(dialog).getByTestId("remove-entry-confirm"));
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === at).map((c) => c.confirmToken)).toEqual([null, "wider"]));
   });
@@ -594,13 +594,13 @@ describe("a request under review", () => {
     fireEvent.click(within(await select("Bulbs for autumn")).getByTestId("review-remove"));
     const dialog = await screen.findByTestId("remove-entry");
     const notice = await within(dialog).findByTestId("edits-not-as-is");
-    expect(notice.textContent).toContain("Its new visibility isn't kept");
-    expect(notice.textContent).toContain("changes of its own to Heading");
+    expect(notice.textContent).toContain("Visibility change isn't kept");
+    expect(notice.textContent).toContain("also has changes to Heading");
     expect(within(dialog).getByTestId("remove-entry-leased")).toBeTruthy();
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("edits-discard").querySelector("input")!);
     const confirm = () => within(dialog).getByTestId("remove-entry-confirm") as HTMLButtonElement;
-    expect(confirm().textContent).toBe("Remove and throw away");
+    expect(confirm().textContent).toBe("Remove and discard");
     await waitFor(() => expect(confirm().disabled).toBe(false));
     expect(within(dialog).queryByTestId("edits-not-as-is")).toBeNull();
     fireEvent.click(confirm());
@@ -664,7 +664,7 @@ describe("a request under review", () => {
 
     await act("manage-abandon");
     const dialog = await screen.findByTestId("abandon-dialog");
-    expect(within(dialog).getByText(/Discards the edits to 2 entries/)).toBeTruthy();
+    expect(within(dialog).getByText(/Discards edits to 2 entries/)).toBeTruthy();
     await waitFor(() => expect((within(dialog).getByTestId("abandon-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByTestId("abandon-confirm"));
     await waitFor(() => expect(fake.calls.filter((c) => pathOf(c) === `${BASE}/changesets/${CS}/abandon`).map(isDry)).toEqual([true, false]));
@@ -719,7 +719,7 @@ describe("Preview on a request's page", () => {
   it("says there is nothing to preview when all it does is delete", async () => {
     renderAt(`/admin/changesets/${CS}`, previewHost([E1]), { previewUrl: PREVIEW });
     await act("changeset-preview");
-    expect(await screen.findByText("There is nothing to preview.")).toBeTruthy();
+    expect(await screen.findByText("Nothing to preview.")).toBeTruthy();
     expect(screen.queryByTestId("address-stage")).toBeNull();
   });
 });
@@ -737,7 +737,7 @@ describe("creating a request from the list", () => {
     fireEvent.click(await screen.findByTestId("new-changeset-button"));
     const dialog = await screen.findByTestId("new-changeset");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Title" }), { target: { value: "Winter" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Create and work in it" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Create and switch" }));
     expect(await screen.findByRole("heading", { level: 1, name: "Winter" })).toBeTruthy();
     expect(sessionStorage.getItem("aronia:working-in")).toBe(NEW);
     expect((await screen.findAllByText("No entries yet")).length).toBeGreaterThan(0);
@@ -834,7 +834,7 @@ describe("publishing from the editor", () => {
     const needs = await screen.findByTestId("publish-needs");
     const link = await within(needs).findByRole("link", { name: "Ada Lovelace" });
     expect(link.getAttribute("href")).toBe(`/admin/entries/${E3}`);
-    expect(needs.textContent).toContain("which isn't on the site yet");
+    expect(needs.textContent).toContain("which isn't published yet");
   });
 
   it("says in the page's words that an address belongs to the CMS", async () => {
@@ -851,9 +851,9 @@ describe("publishing from the editor", () => {
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
     fireEvent.click(await screen.findByTestId("editor-publish"));
     const dialog = await screen.findByTestId("publish-entry");
-    expect((await within(dialog).findByTestId("publish-problems")).textContent).toContain("This address belongs to the CMS or to the site itself.");
-    expect(within(dialog).getByText("This address can't be used")).toBeTruthy();
-    expect(within(dialog).getByText(/one of the CMS's own addresses on www\.example\.com/)).toBeTruthy();
+    expect((await within(dialog).findByTestId("publish-problems")).textContent).toContain("This address is reserved by the CMS or the site. Choose another.");
+    expect(within(dialog).getByText("This address is reserved")).toBeTruthy();
+    expect(within(dialog).getByText(/is reserved by the CMS on www\.example\.com/)).toBeTruthy();
   });
 
   it("where publishing needs approval, moves the shared draft into a new changeset that waits for approval, and leaves the person there", async () => {
@@ -871,7 +871,7 @@ describe("publishing from the editor", () => {
     );
     renderAt(`/admin/entries/${E1}?locale=en`, fake);
     const button = await screen.findByTestId("editor-publish");
-    expect(button.textContent).toContain("Ask for approval");
+    expect(button.textContent).toContain("Request approval");
     fireEvent.click(button);
     const dialog = await screen.findByTestId("publish-entry");
     expect(((await within(dialog).findByRole("textbox", { name: "Title" })) as HTMLInputElement).value).toBe("Planning a spring garden");
@@ -923,7 +923,7 @@ describe("publishing from the editor", () => {
     expect(fake.calls.some((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries` && !isDry(c))).toBe(false);
     fireEvent.click(within(dialog).getByTestId("publish-request-anyway"));
     const made = await within(dialog).findByTestId("publish-request-made");
-    expect(made.textContent).toContain("nobody is asked to approve it yet");
+    expect(made.textContent).toContain("approval hasn't been requested yet");
     expect(within(made).getByRole("link", { name: "Planning a spring garden" }).getAttribute("href")).toBe(`/admin/changesets/${CS}`);
     expect(within(dialog).getByTestId("publish-request-confirm").textContent).toBe("Try again");
     fireEvent.click(within(dialog).getByTestId("publish-request-confirm"));
@@ -954,7 +954,7 @@ describe("publishing from the editor", () => {
     await within(dialog).findByTestId("publish-request-made");
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     const toast = await screen.findByTestId("toast");
-    expect(toast.textContent).toContain("Your work is in the request “Planning a spring garden” now. It isn't published or waiting for approval yet.");
+    expect(toast.textContent).toContain("Moved to request “Planning a spring garden” (not yet published or submitted for approval).");
     expect(sessionStorage.getItem("aronia:working-in")).toBe(CS);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(toast).getByRole("button", { name: "Close" }));
@@ -996,7 +996,7 @@ describe("publishing from the editor", () => {
     fireEvent.click(button);
     expect(await screen.findByTestId("publish-approval")).toBeTruthy();
     // In review already: it says it waits, and offers no second request.
-    expect(screen.getByText("It is waiting for approval.")).toBeTruthy();
+    expect(screen.getByText("Waiting for approval.")).toBeTruthy();
     expect(screen.queryByTestId("publish-request-review")).toBeNull();
   });
 });
@@ -1013,8 +1013,8 @@ describe("entries that exist only as a shared draft, in a request's view", () =>
     });
     renderAt("/admin/content/types/article", fake);
     const table = await screen.findByTestId("type-list");
-    expect(await within(table).findByText("Only in the draft")).toBeTruthy();
-    fireEvent.click(within(table).getByRole("button", { name: "Add to the request: A fresh page" }));
+    expect(await within(table).findByText("Draft only")).toBeTruthy();
+    fireEvent.click(within(table).getByRole("button", { name: "Add A fresh page to request" }));
     await waitFor(() => expect(fake.calls.find((c) => pathOf(c) === `${BASE}/changesets/${CS}/entries`)?.body).toEqual({ entry: E3, from: "shared" }));
     expect(await axeViolations()).toEqual([]);
   });

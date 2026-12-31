@@ -43,9 +43,9 @@ describe("before an entry is deleted or unpublished", () => {
       ["About us", `/admin/entries/${about}`],
       ["Home", `/admin/entries/${home}`],
     ]);
-    expect(uses.textContent).toContain("It disappears from there on the site at once.");
-    expect(uses.textContent).toContain("Links to it in text become plain text");
-    expect(uses.textContent).toContain("the draft will say that it was deleted");
+    expect(uses.textContent).toContain("Removed from those pages immediately.");
+    expect(uses.textContent).toContain("Text links to this entry become plain text");
+    expect(uses.textContent).toContain("will show it as deleted");
     expect(await axeViolations()).toEqual([]);
     await waitFor(() => expect(confirm().disabled).toBe(false));
     expect(dialog.contains(document.activeElement)).toBe(true);
@@ -73,22 +73,22 @@ describe("before an entry is deleted or unpublished", () => {
 
   it("names what must have it when the core refuses, instead of the core's words", async () => {
     const { dialog, confirm } = await open({ refused: true, uses: [useOf(garden, "Garden talk", { required: true }), useOf(news, "News")] });
-    await within(dialog).findByText("Content on the site needs it: “Garden talk”. It can't be deleted before something else is chosen there.");
+    await within(dialog).findByText("Required by live content: “Garden talk”. Update those references before deleting.");
     expect(dialog.textContent).not.toContain("Published content requires");
-    expect(dialog.textContent).not.toContain("disappears");
+    expect(dialog.textContent).not.toContain("Removed from those pages");
     expect(confirm().disabled).toBe(true);
   });
 
   it("says that something out of sight must have it, without naming it", async () => {
     const { dialog } = await open({ refused: true }, "unpublish");
-    await within(dialog).findByText(/Content you don't have access to needs it, so it can't be unpublished now/);
+    await within(dialog).findByText(/Required by content you don't have access to, so it can't be unpublished/);
     expect(dialog.textContent).not.toContain(garden);
     expect(within(dialog).queryByTestId("uses-none")).toBeNull();
   });
 
   it("claims nothing while it reads, and can't be confirmed yet", async () => {
     const { dialog, confirm } = await open({ reading: "waits" });
-    await within(dialog).findByText("Checking where it is used…");
+    await within(dialog).findByText("Checking references…");
     expect(within(dialog).queryByTestId("uses-none")).toBeNull();
     expect(confirm().disabled).toBe(true);
   });
@@ -97,7 +97,7 @@ describe("before an entry is deleted or unpublished", () => {
     let fails = true;
     const { dialog, confirm } = await open((call) => usedHost(fails ? { reading: "fails" } : { uses: [useOf(garden, "Garden talk")] })(call));
     const failed = await within(dialog).findByTestId("uses-failed");
-    expect(failed.textContent).toContain("It may be in use on the site.");
+    expect(failed.textContent).toContain("This entry may be used on the site.");
     expect(within(dialog).queryByTestId("uses-none")).toBeNull();
     await waitFor(() => expect(confirm().disabled).toBe(false));
     fails = false;
@@ -107,14 +107,14 @@ describe("before an entry is deleted or unpublished", () => {
 
   it("says no more than that nothing the person can see uses it", async () => {
     const { dialog } = await open({});
-    expect((await within(dialog).findByTestId("uses-none")).textContent).toBe("Nothing you can see uses it, on the site or in the draft. Other requests aren't checked.");
+    expect((await within(dialog).findByTestId("uses-none")).textContent).toBe("Not referenced by any visible published or draft content. Other requests aren't checked.");
   });
 
   it("says in a request that it happens when that is published", async () => {
     const { dialog, host } = await open({ uses: [useOf(garden, "Garden talk", { required: true }), useOf(about, "About us")] }, "delete", { changeset: changesets.april, languages: ["nb-NO"] });
     const uses = await within(dialog).findByTestId("uses");
     await waitFor(() => expect(uses.textContent).toContain("Brukt på 2 sider"));
-    expect(uses.textContent).toContain("Innhold på nettstedet trenger den: «Garden talk». Forespørselen kan ikke publiseres før noe annet er valgt der.");
+    expect(uses.textContent).toContain("Påkrevd av publisert innhold: «Garden talk». Oppdater referansene før forespørselen publiseres.");
     expect(uses.textContent).toContain("når forespørselen publiseres");
     expect(host.calls.find((c) => c.path.includes("/references"))!.path).toContain(`changeset=${changesets.april}`);
   });
@@ -129,8 +129,8 @@ describe("what the dialog knows", () => {
     ["a page it unpublishes", requestEntry(garden, { kind: "unpublish" })],
   ])("leaves out what the request itself takes away: %s", async (_, entry) => {
     const { dialog } = await inRequest({ request: [entry], uses: [useOf(garden, "Garden talk", { required: true })] });
-    expect((await within(dialog).findByTestId("uses-none")).textContent).toContain("in this request");
-    expect(dialog.textContent).not.toContain("can't be published");
+    expect((await within(dialog).findByTestId("uses-none")).textContent).toContain("or request content");
+    expect(dialog.textContent).not.toContain("before publishing this request");
   });
 
   it.each([
@@ -147,7 +147,7 @@ describe("what the dialog knows", () => {
     await within(dialog).findByTestId("uses-none");
     await waitFor(() => expect(confirm().disabled).toBe(false));
     fireEvent.click(confirm());
-    await within(dialog).findByText("Content on the site needs it: “News”. It can't be deleted before something else is chosen there.");
+    await within(dialog).findByText("Required by live content: “News”. Update those references before deleting.");
     expect(dialog.textContent).not.toContain("don't have access");
     expect(onDone).not.toHaveBeenCalled();
   });
@@ -157,7 +157,7 @@ describe("what the dialog knows", () => {
     await within(en.dialog).findByText("Other requests aren't checked.");
     cleanup();
     const nb = await open({}, "delete", { languages: ["nb-NO"] });
-    expect((await within(nb.dialog).findByTestId("uses-none")).textContent).toContain("Andre forespørsler er ikke sjekket.");
+    expect((await within(nb.dialog).findByTestId("uses-none")).textContent).toContain("Andre forespørsler sjekkes ikke.");
   });
 
   it("links what must have it before the rest, by its type where it has no title", async () => {
@@ -167,7 +167,7 @@ describe("what the dialog knows", () => {
     const items = within(uses).getAllByRole("listitem");
     expect(within(items[0]!).getByRole("link").textContent).toBe("Landing page");
     expect(items[1]!.textContent).toBe("Page 1Landing page");
-    expect(uses.textContent).toContain("needs it: “Landing page”.");
+    expect(uses.textContent).toContain("Required by live content: “Landing page”.");
     expect(uses.textContent).not.toContain("Untitled");
     expect(await axeViolations()).toEqual([]);
   });
@@ -177,20 +177,20 @@ describe("what the dialog knows", () => {
     const uses = await within(dialog).findByTestId("uses");
     await waitFor(() => expect(within(dialog).getByRole("alert")).toBeTruthy());
     expect(uses.textContent).toContain("Used on 3 pages");
-    for (const said of ["disappears", "plain text", "the draft will"]) expect(uses.textContent).not.toContain(said);
+    for (const said of ["Removed from those pages", "plain text", "Drafts referencing"]) expect(uses.textContent).not.toContain(said);
   });
 
   it("says what happens to a link in a draft's text", async () => {
     const { dialog } = await open({ uses: [useOf(garden, "Garden talk", { kind: "richTextLink", published: false })] });
-    expect((await within(dialog).findByTestId("uses")).textContent).toContain("Links to it in a draft's text become plain text when the draft is published.");
+    expect((await within(dialog).findByTestId("uses")).textContent).toContain("Text links to this entry in drafts will become plain text when published.");
     cleanup();
     const taken = await open({ uses: [useOf(garden, "Garden talk", { kind: "richTextLink", published: false })] }, "unpublish");
-    expect((await within(taken.dialog).findByTestId("uses")).textContent).toContain("Drafts that use it keep it");
+    expect((await within(taken.dialog).findByTestId("uses")).textContent).toContain("Drafts keep their reference");
   });
 
   it("says so when it stopped reading before it found a use", async () => {
     const { dialog, host } = await open({ more: true });
-    expect((await within(dialog).findByTestId("uses-unfinished")).textContent).toContain("It may be in use on the site.");
+    expect((await within(dialog).findByTestId("uses-unfinished")).textContent).toContain("This entry may be used on the site.");
     expect(within(dialog).queryByTestId("uses-none")).toBeNull();
     expect(host.calls.filter((c) => c.path.includes("/references"))).toHaveLength(5);
   });
@@ -219,7 +219,7 @@ describe("a content model that waits to be changed", () => {
 
   it("links nothing for someone who may not read the plan", async () => {
     const host = show(usedHost());
-    await screen.findByText("Nothing can be saved or published before the changes to it are applied.");
+    await screen.findByText("Saving and publishing are paused until the model changes are applied.");
     await waitFor(() => expect(host.calls.some((c) => c.path.endsWith("/access"))).toBe(true));
     expect(screen.queryByTestId("waiting-plan")).toBeNull();
     expect(host.calls.some((c) => c.path.includes("schema/plan"))).toBe(false);
