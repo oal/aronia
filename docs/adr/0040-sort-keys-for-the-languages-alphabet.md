@@ -40,8 +40,9 @@ The owner's four answers:
    - nb, nn, da: æ, ø, å after z; ä is a variant of æ, ö of ø, ü of y; þ after t; `aa` is å. Danish puts upper case before lower.
    - sv: å, ä, ö after z; æ is a variant of ä, ø of ö, ü of y; þ after t. fi has the same letters, with þ after z.
    - de, en, general: umlauts are variants of a, o, u; æ is ae, ø is o with stroke, å is a with ring, ß is ss.
-   - Known differences from ICU, including þ (ICU treats it as `th` in nb, da and sv), numbers, mixed-case `aA` and the rarer
-     letters `ő`, `œ`, `ű`, `ę` and `ô`, are listed in the plan.
+   - Known differences from ICU: numbers (it compares digits as characters); mixed-case `aA`; þ, which it treats as `th` in nb, da
+     and sv; the presentation ligatures, which it ranks after their plain letters; and rarer letters: `ő` is with ø/ö in its nb, da
+     and sv, `ű` with y in the same three, and `œ`, `ę` (nb, sv) and `ô` (sv) differ too.
 
 The key covers the first 120 characters (a base scalar with up to 64 combining marks; at most 300 mark weights overall) and is
 at most 2 222 ASCII bytes, so with a 36-byte id it stays well under Postgres' 2 704-byte index row limit. A version constant
@@ -52,8 +53,8 @@ and `src/Aronia.Core/Sorting/UNICODE-LICENSE.txt`, which is packed into the Aron
 ## Consequences
 
 - **Both storages have one order** and a sort key is a plain stored text; `jsonb` needs no collation, and keyset cursors compare
-  keys directly. The first part of #497 adds only the function, table, fixtures, tests and this ADR; titles, fields, indexes,
-  writers and cursors follow in the next parts ([plan](../plans/sorting.md)).
+  keys directly. Where the keys are stored and rebuilt is in
+  [05](../spec/05-storage.md#sort-keys-497).
 - **We own the rules.** The table covers Latin, Greek, Cyrillic and common punctuation; other scripts sort by code point after
   them, which is poor for Chinese and Japanese. A new language is a few lines and a rebuild.
 - **Keys are derived and rebuilt.** Publishing, drafts, schema actions and preview overlays write keys from the documents they

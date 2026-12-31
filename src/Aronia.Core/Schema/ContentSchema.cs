@@ -545,7 +545,7 @@ public sealed class FieldSchema
 
     /// <summary>
     /// Whether queries sort this field by its stored sort key (<c>sort_keys</c>) instead of its value: a <c>[Sortable]</c>
-    /// text field. One rule, asked wherever keys are written, queried, planned and checked (docs/plans/sorting.md).
+    /// text field. One rule, asked wherever keys are written, queried, planned and checked (docs/spec/05-storage.md#sort-keys-497).
     /// </summary>
     public bool SortsByKey => Kind == FieldKind.Text && Manifest.Sortable;
 

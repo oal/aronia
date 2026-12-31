@@ -512,7 +512,7 @@ escaped (`%2F`). Plan steps keep their own forms (`{ "$key" }`, `{ "id" }`, `{ "
 - **Sorting** (`sort=-publishedOn,title`): a name sorts by the content field when that field is `[Sortable]` in every
   queried type, otherwise by the system field of that name (so `title` sorts by the entry's title when a type's own
   `title` field isn't `[Sortable]`). The id is always the final tie-breaker. The system `title` sort and every
-  `[Sortable]` text field compare the stored language key (`SortKeys.Of`, docs/plans/sorting.md) as bytes
+  `[Sortable]` text field compare the stored language key (`SortKeys.Of`, ADR 0040) as bytes
   (`COLLATE "C"`/`BINARY`), so both storages give the same order: the site's language alphabet for nb, nn, da, sv, fi,
   de and en, the general order for other locales, numbers by value, and each document's key made in its own locale's
   rules. Missing, null and empty titles and text fields sort last ascending and first descending. Other `[Sortable]`
@@ -1192,7 +1192,7 @@ changeset's with `changeset`), drafts included, a page at a time:
   document or the published one; a draft document that exists is the source even when its title is null, empty or only
   ignorable characters (it then has no title key). With a locale chosen a type with variants sorts by that language's
   rules; a type without variants keeps its entry's default-locale rules; without one, by the
-  language its title is shown in. Keys compare as bytes on both storages (docs/plans/sorting.md), so nb, nn, da, sv,
+  language its title is shown in. Keys compare as bytes on both storages (ADR 0040), so nb, nn, da, sv,
   fi, de and en have their letters' order and numbers sort by value. Entries without a title there (missing, null or
   empty) come last in either direction, by id in the same direction: a draft without its title field (an
   asset without one goes by its file's name; a cleared title is untitled). The entry id, in the same direction, breaks ties. The cursor

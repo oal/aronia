@@ -273,7 +273,7 @@ builder.AddAronia(cms => cms.UseSqlite("/data/aronia.db") /* … */);
 | Writes at the same time | They queue. A publish of hundreds of pages makes other writers wait for it. Reads of published content never wait. What needs a session (looking up a token, a preview, an image, a read in the admin) waits for one when `MaxConnections` writers are queued. When a token or a cached image was last used is noted only when nobody writes just then |
 | A handler's own commits | Once an [event handler](10-platform.md#event-handlers) has written itself (queued a job, say), its operations commit with it and not one by one. The next ones see what they wrote; the site's reads (`SiteReader`, the Query API) see it when the handler is done |
 | [Vector search](10-platform.md#search) | It needs pgvector. Full-text search works, with word forms in 28 languages, but only English has stop words. A hyphenated word, an address or a file name is found by its parts, not whole |
-| Text fields in a language's order | Titles and `[Sortable]` text fields sort by the language's alphabet through stored sort keys (docs/plans/sorting.md); other fields keep their own order |
+| Text fields in a language's order | Titles and `[Sortable]` text fields sort by the language's alphabet through stored sort keys ([05](05-storage.md#sort-keys-497)); other fields keep their own order |
 | Fast filters on list fields | Filtering on a list of references or values reads every document of the type |
 
 The host refuses to start with something that can't work, and says why: a second process, another role than `web,worker`, both storages, vector

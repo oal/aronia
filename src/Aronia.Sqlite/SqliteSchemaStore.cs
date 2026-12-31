@@ -107,7 +107,7 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         // SQLite has no index over the values inside a JSON list (Postgres's GIN): a filter on a reference or a list reads the
         // type's documents of the site and locale, which is what the index narrows it to.
         // A scalar's index goes on with what a listing sorted by it needs: the order among equal values, and who may see each.
-        // A sortable text field's key index is on its bounded sort key (COLLATE BINARY, docs/plans/sorting.md), then the entry id.
+        // A sortable text field's key index is on its bounded sort key (COLLATE BINARY, docs/spec/05-storage.md#sort-keys-497), then the entry id.
         var scalar = method != "gin";
         var expression = sortKey ? DocumentSql.SortKey(field, null) : DocumentSql.Scalar(field, "doc");
         var columns = scalar ? $"site_id, locale, {expression}, entry_id, visibility" : "site_id, locale";
