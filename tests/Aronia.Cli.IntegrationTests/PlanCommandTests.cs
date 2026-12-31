@@ -331,6 +331,44 @@ public sealed class PlanCommandTests
     }
 
     [Fact]
+    public async Task Apply_dry_run_text_names_the_entries_its_steps_change()
+    {
+        await using var host = await SampleHost.StartAsync();
+        using var cli = new CliSession(host, Repo.PathOf("samples"));
+        await cli.LoginAsync();
+        var deleted = (await host.ExecuteAsync(new Operations.Entries.CreateEntry
+        {
+            Type = "author", Target = "shared", Fields = new JsonObject { ["name"] = "Old\nnews" },
+        })).Entry.Id;
+
+        var plan = Path.Combine(cli.Home, "named.yaml");
+        const string Namespace = "0b2c7a5e-4b59-4c37-9e7e-1d2f3a4b5c9a";
+        File.WriteAllText(plan, $$"""
+            version: 1
+            namespace: {{Namespace}}
+            changeset: { title: Named steps }
+            publish: false
+            steps:
+              - create: author
+                key: new-author
+                fields:
+                  name: New author
+              - delete: {{deleted}}
+            """);
+
+        var text = (await cli.RunAsync("apply", plan, "--dry-run", "--text")).Ok();
+        var newId = Aronia.Plans.DeterministicId.Create(Guid.Parse(Namespace), "new-author");
+        Assert.Contains($"create author 'New author' (new-author) {newId} created", text.Out, StringComparison.Ordinal);
+        Assert.Contains($"delete author 'Old news' {deleted} deleted", text.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("Old\nnews", text.Out, StringComparison.Ordinal);
+
+        var json = (await cli.RunAsync("apply", plan, "--dry-run", "--json")).Ok();
+        var steps = json.Data!["steps"]!.AsArray();
+        Assert.Equal(("author", "new-author", "New author"), ((string?)steps[0]!["type"], (string?)steps[0]!["key"], (string?)steps[0]!["title"]));
+        Assert.Equal(("author", (string?)null, "Old\nnews"), ((string?)steps[1]!["type"], (string?)steps[1]!["key"], (string?)steps[1]!["title"]));
+    }
+
+    [Fact]
     public async Task Export_writes_a_plan_that_recreates_the_content_in_another_environment()
     {
         await using var source = await SampleHost.StartAsync();

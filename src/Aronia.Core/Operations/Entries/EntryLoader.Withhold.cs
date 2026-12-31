@@ -120,13 +120,14 @@ internal static partial class EntryLoader
             ChangesetUpdateScheduledResult updated => updated with { Changeset = Changeset(updated.Changeset), Warnings = WithholdWarnings(actor, schema, null, updated.Warnings) },
             PlanApplyResult plan => plan with
             {
+                Steps = [.. plan.Steps.Select(StepResult)],
                 Run = plan.Run is { } run ? Run(run) : null,
                 Warnings = WithholdWarnings(actor, schema, null, plan.Warnings),
                 Skipped = [.. plan.Skipped.Select(s => s with { Reason = personal || !actor.ReadsContent ? ForeignText(actor) : s.Reason })],
             },
             RunView run => Run(run),
             RunList runs => runs with { Items = [.. runs.Items.Select(Run)] },
-            SyncResult sync => sync with { Conflicts = [.. sync.Conflicts.Select(Conflict)] },
+            SyncResult sync => sync with { Applied = [.. sync.Applied.Select(StepResult)], Conflicts = [.. sync.Conflicts.Select(Conflict)] },
             DeliveryView delivery when personal => Delivery(delivery),
             HandlerList handlers when personal => handlers with { Items = [.. handlers.Items.Select(h => h with { WaitingOn = h.WaitingOn is { } waiting ? Failure(waiting) : null })] },
             HandlerFailureList failures when personal => failures with { Items = [.. failures.Items.Select(Failure)] },
@@ -161,6 +162,11 @@ internal static partial class EntryLoader
             }
             return result with { Fields = shown };
         }
+
+        PlanStepResult StepResult(PlanStepResult step) => step.Title is not null
+            && (!actor.ReadsContent || (personal && (step.Type is not { } type || schema.FindType(type) is not { } titled || titled.TitleFields.Any(titled.IsPersonal))))
+            ? step with { Title = null }
+            : step;
 
         RedirectItem Redirect(RedirectItem redirect) => redirect with { Entry = redirect.Entry is { } entry ? Summary(entry) : null };
 

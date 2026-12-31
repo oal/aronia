@@ -145,6 +145,36 @@ public sealed class PlanKeylessCreateTests
     }
 
     [Fact]
+    public async Task An_agent_confirms_a_publishing_plan_with_a_keyless_create_and_a_set_with_its_dry_runs_token()
+    {
+        await using var host = await StartAsync();
+        var home = await Routes.PageAsync(host, "home");
+        using var agent = Agent(host);
+        var plan = JsonNode.Parse($$"""
+            {
+              "version": 1,
+              "namespace": "{{Namespace}}",
+              "changeset": { "title": "Keyless and set" },
+              "publish": true,
+              "steps": [
+                { "create": "author", "fields": { "name": "Nobody's key" } },
+                { "set": "{{home}}", "fields": { "heading": "Home changed" } }
+              ]
+            }
+            """)!;
+        var body = new JsonObject { ["plan"] = plan };
+        (await agent.PostJson("plans/apply", body.DeepClone())).Problem((HttpStatusCode)428, "needs_confirmation", "confirmTokenRequired");
+        var dry = (await agent.PostJson("plans/apply?dryRun=true", body.DeepClone())).Expect(HttpStatusCode.OK);
+        var token = dry.Header("Aronia-Confirm-Token");
+        Assert.NotNull(token);
+        var real = (await agent.PostJson("plans/apply", body.DeepClone(), r => r.Headers.Add("Aronia-Confirm-Token", token))).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)real["published"]!);
+        var steps = real["steps"]!.AsArray();
+        Assert.Equal(("author", "Nobody's key"), ((string?)steps[0]!["type"], (string?)steps[0]!["title"]));
+        Assert.Equal(("landingPage", "Home changed"), ((string?)steps[1]!["type"], (string?)steps[1]!["title"]));
+    }
+
+    [Fact]
     public async Task Keyless_pages_are_placed_with_after_and_before()
     {
         await using var host = await StartAsync();

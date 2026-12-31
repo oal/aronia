@@ -283,12 +283,119 @@ public sealed class PlanTests
             { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Many" }, "steps": [ {{steps}} ], "publish": false }
             """)!;
         var started = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.Accepted).Json;
+        Assert.Empty(started["steps"]!.AsArray());
         await host.Services.GetRequiredService<RunProcessor>().RunPendingAsync(TestContext.Current.CancellationToken);
         var run = (await host.Authoring.GetJson($"runs/{started["run"]!["id"]}")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal("succeeded", (string?)run["state"]);
+        Assert.Empty(run["result"]!["steps"]!.AsArray());
         var warnings = run["result"]!["warnings"]!.AsArray();
         Assert.Equal(3, warnings.Count);
         Assert.Equal(new string?[] { "/steps/0/fields/name", "/steps/1/fields/name", "/steps/2/fields/name" }, warnings.Select(w => (string?)w!["path"]));
+    }
+
+    [Fact]
+    public async Task Step_results_name_their_entry_with_type_key_and_title_in_dry_runs_and_real_calls()
+    {
+        await using var host = await StartAsync();
+        var home = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home page", site: "main"));
+        var moving = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("moving", "Moving page", site: "main", parent: home));
+        var unpublish = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("unpublished", "Unpublished page", site: "main", parent: home));
+        var delete = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("old-news", "Old news", site: "main", parent: home));
+        var existing = await Entries.CreateAndPublishAsync(host, Entries.Author("Existing author"));
+        var plan = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Named steps" }, "publish": false,
+              "steps": [
+                { "create": "author", "key": "ola", "fields": { "name": "Ola" } },
+                { "set": { "$key": "ola" }, "fields": { "name": "Ola via key" } },
+                { "set": "{{DeterministicId.Create(Seed, "ola")}}", "fields": { "name": "Ola final" } },
+                { "set": "{{existing}}", "fields": { "name": "Existing renamed" } },
+                { "move": "{{moving}}" },
+                { "unpublish": "{{unpublish}}" },
+                { "delete": "{{delete}}" }
+              ] }
+            """)!;
+        var dry = (await host.Authoring.PostJson("plans/apply?dryRun=true", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        var real = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+
+        static List<(string? Type, string? Key, string? Title)> Names(JsonNode result) =>
+            [.. result["steps"]!.AsArray().Select(s => ((string?)s!["type"], (string?)s!["key"], (string?)s!["title"]))];
+
+        List<(string? Type, string? Key, string? Title)> expected =
+        [
+            ("author", "ola", "Ola final"),
+            ("author", "ola", "Ola final"),
+            ("author", "ola", "Ola final"),
+            ("author", null, "Existing renamed"),
+            ("landingPage", null, "Moving page"),
+            ("landingPage", null, "Unpublished page"),
+            ("landingPage", null, "Old news"),
+        ];
+        Assert.Equal(expected, Names(dry));
+        Assert.Equal(expected, Names(real));
+        Assert.Equal(["created", "updated", "updated", "updated", "moved", "unpublished", "deleted"], real["steps"]!.AsArray().Select(s => (string?)s!["outcome"]));
+    }
+
+    [Fact]
+    public async Task A_renamed_entry_shows_its_final_title_on_every_step()
+    {
+        await using var host = await StartAsync();
+        var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Old title"));
+        var plan = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Rename" },
+              "steps": [
+                { "set": "{{author}}", "fields": { "name": "Middle title" } },
+                { "set": "{{author}}", "fields": { "name": "New title" } }
+              ] }
+            """)!;
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+        Assert.All(applied["steps"]!.AsArray(), step =>
+        {
+            Assert.Equal(("author", (string?)null, "New title"), ((string?)step!["type"], (string?)step["key"], (string?)step["title"]));
+        });
+    }
+
+    [Fact]
+    public async Task An_unchanged_plan_has_titles_and_an_entry_with_only_an_nb_variant_has_one()
+    {
+        await using var host = await StartAsync();
+        await host.ApplyAsync(SeedPlan(host));
+        var again = await host.ApplyAsync(SeedPlan(host));
+        Assert.All(again.Steps, s => Assert.Equal("unchanged", s.Outcome));
+        Assert.Equal(
+            [("author", "kari", "Kari Nordmann"), ("landingPage", "home", "Home"), ("landingPage", "about", "About")],
+            again.Steps.Select(s => (s.Type, s.Key, s.Title)));
+
+        var tag = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "tag", ["locale"] = "nb", ["fields"] = new JsonObject { ["label"] = "Norsk etikett" },
+        });
+        var plan = JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Norwegian" },
+              "steps": [ { "set": "{{tag}}", "locale": "nb", "fields": { "label": "Ny etikett" } } ] }
+            """)!;
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK).Json;
+        var step = Assert.Single(applied["steps"]!.AsArray())!;
+        Assert.Equal(("tag", (string?)null, "Ny etikett"), ((string?)step["type"], (string?)step["key"], (string?)step["title"]));
+    }
+
+    [Fact]
+    public async Task Deleting_a_published_or_never_published_entry_keeps_its_title_when_applied_again_to_the_same_changeset()
+    {
+        await using var host = await StartAsync();
+        var published = await Entries.CreateAndPublishAsync(host, Entries.Author("Published author"));
+        var draft = await Entries.CreateAsync(host, Entries.Author("Draft author"));
+        var plan = (JsonObject)JsonNode.Parse($$"""
+            { "version": 1, "namespace": "{{Seed}}", "changeset": { "title": "Deletes" },
+              "steps": [ { "delete": "{{published}}" }, { "delete": "{{draft}}" } ] }
+            """)!;
+        var first = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        static List<(string? Type, string? Title)> Names(JsonNode result) =>
+            [.. result["steps"]!.AsArray().Select(s => ((string?)s!["type"], (string?)s!["title"]))];
+        Assert.Equal([("author", "Published author"), ("author", "Draft author")], Names(first));
+
+        plan["changeset"]!["id"] = (string)first["changeset"]!;
+        var again = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan.DeepClone() })).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal([("author", "Published author"), ("author", "Draft author")], Names(again));
     }
 
     [Fact]
@@ -415,10 +522,13 @@ public sealed class PlanTests
         var dry = (await host.Authoring.PostJson("migrations/2027-03-trim-author-names/run?dryRun=true", new JsonObject { ["publish"] = true })).Expect(HttpStatusCode.OK).Json;
         var step = Assert.Single(dry["steps"]!.AsArray())!;
         Assert.Equal(spaced, (string?)step["entry"]);
+        Assert.Equal(("author", (string?)null, "Kari"), ((string?)step["type"], (string?)step["key"], (string?)step["title"]));
         Assert.Equal("  Kari  ", (string?)(await host.Authoring.GetJson($"entries/{spaced}")).Json["fields"]!["name"]);
 
         var run = (await host.Authoring.PostJson("migrations/2027-03-trim-author-names/run", new JsonObject { ["publish"] = true })).Expect(HttpStatusCode.OK).Json;
         Assert.True((bool)run["published"]!);
+        var runStep = Assert.Single(run["steps"]!.AsArray())!;
+        Assert.Equal(("author", (string?)null, "Kari"), ((string?)runStep["type"], (string?)runStep["key"], (string?)runStep["title"]));
         Assert.Equal("migration", await KindAsync(host, Guid.Parse((string)run["changeset"]!)));
         Assert.Equal("Kari", (string?)(await host.Authoring.GetJson($"entries/{spaced}")).Json["fields"]!["name"]);
         Assert.Equal(tidyVersions, await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.versions WHERE entry_id = $1::uuid", tidy));

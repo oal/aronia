@@ -345,6 +345,12 @@ internal static class PlanExecutor
             {
                 warnings.AddRange(await tracking.FinishAsync(ctx, changesetId, names, ct).ConfigureAwait(false));
             }
+            results = await NameAsync(ctx, results, changesetId, ct).ConfigureAwait(false);
+            for (var i = 0; i < results.Count; i++)
+            {
+                var result = results[i];
+                results[i] = result with { Key = names.KeyOf(plan.Steps[result.Index], result.Entry) };
+            }
         }
         finally
         {
@@ -421,6 +427,70 @@ internal static class PlanExecutor
         return inputs.Values.All(input => EntryLoader.Load(ctx, input, changesetId).AllParts.Where(p => p.Draft is not null).All(part =>
             part is { Published: null, SharedDraft: { } shared } &&
             JsonNode.DeepEquals(part.CurrentFields, (part with { Layer = null, Draft = shared, SharedInChangeset = null }).CurrentFields)));
+    }
+
+    /// <summary>
+    /// Adds the entry's type and its title as a listing shows it to each step result, read once for all the entries after
+    /// the steps ran (a step's own write doesn't hide its title). Reads aren't part of what a confirm token binds to, since
+    /// the entries the plan wrote differ between its dry run and its real call.
+    /// </summary>
+    internal static ValueTask<List<PlanStepResult>> NameAsync(OperationContext ctx, IReadOnlyList<PlanStepResult> steps, Guid changeset, CancellationToken ct)
+    {
+        if (steps.Count == 0)
+        {
+            return ValueTask.FromResult<List<PlanStepResult>>([]);
+        }
+        return ctx.UnobservedAsync(async () =>
+        {
+            var inputs = new Dictionary<Guid, EntryInputs>();
+            var missing = new List<Guid>();
+            var asked = new HashSet<Guid>();
+            foreach (var step in steps)
+            {
+                if (!asked.Add(step.Entry))
+                {
+                    continue;
+                }
+                if (ctx.PlanEntries?.TryGetInputs(step.Entry, out var held) == true)
+                {
+                    inputs[step.Entry] = held;
+                }
+                else
+                {
+                    missing.Add(step.Entry);
+                }
+            }
+            if (missing.Count > 0)
+            {
+                foreach (var (id, input) in await EntryLoader.SummaryInputsAsync(ctx, missing, ct).ConfigureAwait(false))
+                {
+                    inputs[id] = input;
+                }
+            }
+            var named = new List<PlanStepResult>(steps.Count);
+            foreach (var step in steps)
+            {
+                if (!inputs.TryGetValue(step.Entry, out var input))
+                {
+                    named.Add(step);
+                    continue;
+                }
+                var type = EntryLoader.CurrentType(ctx.Schema, input.Entry.Type);
+                string? title = null;
+                if (ctx.Actor.ReadsContent && ctx.Actor.ReadsSite(input.Entry.SiteId) && ctx.Schema.FindType(type) is not null)
+                {
+                    // A deleted or unpublished entry keeps the title it had before this changeset's change.
+                    var shown = input with
+                    {
+                        Changes = [.. input.Changes.Where(c => !(c.ChangesetId == changeset && c.Kind is ChangeKinds.Delete or ChangeKinds.Unpublish))],
+                    };
+                    var (loaded, _) = FindEntriesHandler.LoadForSummary(ctx, shown, changeset);
+                    title = EntryLoader.Title(loaded.Type, loaded.CurrentFields(FindEntriesHandler.SummaryLocale(ctx, loaded)));
+                }
+                named.Add(step with { Type = type, Title = title });
+            }
+            return named;
+        });
     }
 
     /// <summary>At most 100 warnings fit in a result; a closing warning counts the rest.</summary>
@@ -2103,6 +2173,24 @@ internal sealed partial class PlanNames
 
     /// <summary><see cref="IdOf"/>, or null for a key the plan gives no way to an id for.</summary>
     public Guid? TryIdOf(string key) => _explicit.ContainsKey(key) || _plan.Namespace is not null ? IdOf(key) : null;
+
+    /// <summary>
+    /// The key the plan gives the entry a step changed: the step's own key, else its target's <c>$key</c>, else the key by
+    /// which the plan names that id elsewhere. Null when the plan gives none.
+    /// </summary>
+    public string? KeyOf(PlanStep step, Guid entry)
+    {
+        if (step.Key is { } key)
+        {
+            return key;
+        }
+        if ((step.Set ?? step.Move ?? step.Delete ?? step.Unpublish) is JsonObject target
+            && target["$key"] is { } keyNode && PlanExecutor.TryString(keyNode, out var named))
+        {
+            return named;
+        }
+        return _keys.TryGetValue(entry, out var known) ? known : null;
+    }
 
     /// <summary>Replaces each id of the plan's keys in a message with <c>key (id)</c>, by looking up the ids in the text (never every key).</summary>
     public string DescribeIds(string text)

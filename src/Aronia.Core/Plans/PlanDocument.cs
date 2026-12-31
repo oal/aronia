@@ -146,7 +146,21 @@ public sealed record PlanApplyResult(Guid? Changeset, IReadOnlyList<PlanStepResu
 public sealed record PlanSkipped(Guid Entry, string? Locale, string Reason);
 
 /// <summary>One step's outcome: <c>created</c>, <c>updated</c>, <c>unchanged</c>, <c>moved</c>, <c>deleted</c> or <c>unpublished</c>.</summary>
-public sealed record PlanStepResult(int Index, string Action, Guid Entry, string Outcome);
+public sealed record PlanStepResult(int Index, string Action, Guid Entry, string Outcome)
+{
+    /// <summary>The entry's type under the model's current key, or null when it is unknown (or the result was stored before this field existed).</summary>
+    public string? Type { get; init; }
+
+    /// <summary>The key the plan gives the entry, or null when the plan gives none.</summary>
+    public string? Key { get; init; }
+
+    /// <summary>
+    /// The entry's title as a listing shows it, read after the steps (and before publishing), so every step on an entry
+    /// shows its final title. Null when the type is unknown, the actor doesn't read the entry's site or content, or the
+    /// title is personal data withheld from the actor.
+    /// </summary>
+    public string? Title { get; init; }
+}
 
 /// <summary>Name-based UUIDs (RFC 9562 version 5, SHA-1): the same namespace and name always give the same id.</summary>
 public static class DeterministicId

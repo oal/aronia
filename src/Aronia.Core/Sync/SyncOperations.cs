@@ -1548,7 +1548,13 @@ internal static class SyncApplier
                 await ctx.StepAsync(new RemoveChangesetEntriesHandler(), OperationContext.DescriptorOf(typeof(RemoveChangesetEntry)),
                     new RemoveChangesetEntries { Changeset = closedPendingId, Entries = [.. closedRemovals.Order()] }, ct).ConfigureAwait(false);
             }
-            written = [.. restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")), .. appliedSteps];
+            IReadOnlyList<PlanStepResult> restored = [];
+            if (restores.Count > 0)
+            {
+                var restoredSteps = restores.Select(e => new PlanStepResult(-1, "restore", e, "restored")).ToList();
+                restored = changeset is { } restoring ? await PlanExecutor.NameAsync(ctx, restoredSteps, restoring, ct).ConfigureAwait(false) : restoredSteps;
+            }
+            written = [.. restored, .. appliedSteps];
         }
         await ctx.Platform.UpsertSyncSourceAsync(new SyncSourceRow(key, direction, page.Environment.Id, page.Environment.Name, page.Environment.Kind, page.Next, changeset,
             CaughtUp: !page.More, ctx.Now, row?.LastPublishedAt, ctx.Now), ct).ConfigureAwait(false);

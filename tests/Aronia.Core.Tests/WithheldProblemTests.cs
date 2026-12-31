@@ -8,6 +8,7 @@ using Aronia.Operations.Runs;
 using Aronia.Plans;
 using Aronia.Problems;
 using Aronia.Schema;
+using Aronia.Sync;
 
 namespace Aronia.Core.Tests;
 
@@ -267,6 +268,28 @@ public sealed class WithheldProblemTests
         Assert.Null(shown.Errors[0].Detail);
         Assert.Null(shown.Errors[0].Hint);
         Assert.DoesNotContain("may name personal data", Json(shown), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_personal_title_is_withheld_in_plan_and_sync_results()
+    {
+        var schema = TestSchemas.With("sha256:personal-title", ("\"key\": \"heading\",", "\"key\": \"heading\", \"personalData\": true,"));
+        var step = new PlanStepResult(0, "set", Guid.NewGuid(), "updated") { Type = "article", Key = "news", Title = "Kari Nordmann" };
+        var plan = new PlanApplyResult(Guid.NewGuid(), [step], false, false);
+
+        var shown = Assert.IsType<PlanApplyResult>(EntryLoader.Withhold(Withholding, schema, (object)plan));
+        var withheld = Assert.Single(shown.Steps);
+        Assert.Equal((step.Entry, "article", "news", (string?)null), (withheld.Entry, withheld.Type, withheld.Key, withheld.Title));
+        var writing = Reader with { Permissions = ["content.write"] };
+        var unread = Assert.Single(Assert.IsType<PlanApplyResult>(EntryLoader.Withhold(writing, schema, (object)plan)).Steps);
+        Assert.Equal(("article", "news", (string?)null), (unread.Type, unread.Key, unread.Title));
+
+        var sync = new SyncResult("prod", "pulled", Guid.NewGuid(), [step], [], false);
+        var withheldSync = Assert.Single(Assert.IsType<SyncResult>(EntryLoader.Withhold(Withholding, schema, (object)sync)).Applied);
+        Assert.Equal((step.Entry, "article", "news", (string?)null), (withheldSync.Entry, withheldSync.Type, withheldSync.Key, withheldSync.Title));
+
+        // A reader who gets the title keeps it.
+        Assert.Equal("Kari Nordmann", Assert.Single(Assert.IsType<PlanApplyResult>(EntryLoader.Withhold(Reader, schema, (object)plan)).Steps).Title);
     }
 
     [Fact]

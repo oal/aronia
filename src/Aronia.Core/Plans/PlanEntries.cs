@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using Aronia.Content;
 using Aronia.Operations;
 using Aronia.Operations.Entries;
@@ -52,6 +53,9 @@ internal sealed class PlanEntries
 
     /// <summary>The entry's row as <see cref="IContentStore.GetEntryAsync"/> reads it, when it is known (null: there is none).</summary>
     public bool TryGetRow(Guid id, out EntryRow? row) => _rows.TryGetValue(id, out row);
+
+    /// <summary>The inputs read for the entry in bulk, when they are still held (the entry wasn't written since).</summary>
+    public bool TryGetInputs(Guid id, [NotNullWhen(true)] out EntryInputs? inputs) => _inputs.TryGetValue(id, out inputs);
 
     /// <summary>The site of an entry that was read (null: it has none). An entry never changes site, so writes keep this.</summary>
     public bool TryGetSite(Guid id, out string? site) => Sites.TryGetValue(id, out site);
