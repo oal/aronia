@@ -2951,7 +2951,7 @@ export const sv: Catalog = {
   "forms.live": "Publicerat",
   "forms.notLive": "Inte publicerat",
   "forms.deleted": "Borttaget",
-  "forms.deletedNote": "Det här formuläret har tagits bort. Inskick kan fortfarande läsas tills lagringstiden löper ut.",
+  "forms.deletedNote": "Det här formuläret har tagits bort. Inskick kan fortfarande läsas tills lagringstiden löper ut. Mottagarna tas bort efter det sista, så ett formulär som återställs därefter måste få sina mottagare igen.",
   "forms.editFor": "Redigera formulär: {title}",
   "forms.edit": "Redigera formulär",
   "forms.unhandledLabel": { one: "ohanterat", other: "ohanterade" },

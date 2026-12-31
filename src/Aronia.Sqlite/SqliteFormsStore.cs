@@ -443,6 +443,47 @@ internal sealed class SqliteFormsStore(SqliteSession session) : SqliteStoreBase(
             "DELETE FROM forms_recipients WHERE form_id NOT IN (SELECT id FROM entries)",
             ct).ConfigureAwait(false);
 
+    // Times are UTC text of one width, so they compare as text. The newest deletion comes from events_entry
+    // (entry_id, position); no such event left counts as deleted long ago.
+    public async ValueTask<IReadOnlyList<Guid>> ListPrunableRecipientFormsAsync(DateTimeOffset deletedBefore, int limit, CancellationToken ct)
+    {
+        if (limit <= 0)
+        {
+            return [];
+        }
+        return await ListAsync(
+            """
+            SELECT e.id FROM entries e
+            WHERE e.lifecycle = 'deleted'
+              AND EXISTS (SELECT 1 FROM forms_recipients r WHERE r.form_id = e.id)
+              AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = e.id)
+              AND COALESCE((SELECT ev.at FROM events ev INDEXED BY events_entry
+                             WHERE ev.entry_id = e.id AND ev.type = 'entry.deleted'
+                             ORDER BY ev.position DESC LIMIT 1), '') < $1
+            ORDER BY e.id
+            LIMIT $2
+            """,
+            r => r.GetGuid(0), ct, Sql.Time(deletedBefore), Sql.Int(limit)).ConfigureAwait(false);
+    }
+
+    public async ValueTask<int> DeletePrunableRecipientsAsync(IReadOnlyList<Guid> formIds, DateTimeOffset deletedBefore, CancellationToken ct) =>
+        formIds.Count == 0
+            ? 0
+            : await ExecuteAsync(
+                """
+                DELETE FROM forms_recipients
+                WHERE form_id IN (SELECT value FROM json_each($1))
+                  AND EXISTS (
+                      SELECT 1 FROM entries e
+                      WHERE e.id = forms_recipients.form_id
+                        AND e.lifecycle = 'deleted'
+                        AND NOT EXISTS (SELECT 1 FROM forms_submissions s WHERE s.form_id = e.id)
+                        AND COALESCE((SELECT ev.at FROM events ev INDEXED BY events_entry
+                                       WHERE ev.entry_id = e.id AND ev.type = 'entry.deleted'
+                                       ORDER BY ev.position DESC LIMIT 1), '') < $2)
+                """,
+                ct, Sql.UuidArray(formIds), Sql.Time(deletedBefore)).ConfigureAwait(false);
+
     public async ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken ct)
     {
         if (batch <= 0)

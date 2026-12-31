@@ -2951,7 +2951,7 @@ export const en = {
   "forms.live": "Live",
   "forms.notLive": "Not published",
   "forms.deleted": "Deleted",
-  "forms.deletedNote": "This form was deleted. Submissions remain readable until their retention period expires.",
+  "forms.deletedNote": "This form was deleted. Submissions remain readable until their retention period expires. Its recipients are removed after the last one, so a form restored after that has to be given them again.",
   "forms.editFor": "Edit form: {title}",
   "forms.edit": "Edit form",
   "forms.unhandledLabel": { one: "unhandled", other: "unhandled" },
