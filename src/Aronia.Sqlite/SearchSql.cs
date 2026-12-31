@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Aronia.Query;
@@ -312,8 +313,8 @@ internal static class SearchSql
                     r =>
                     {
                         var (entry, site, locale) = (r.GetGuid(0), r.GetText(1), r.GetString(2));
-                        var rank = asked.Rank(r.GetUtf8(3), default) ?? 0;
-                        var inTitle = !r.IsDBNull(4) && asked.Rank(r.GetUtf8(4), default) is not null;
+                        var rank = asked.Rank(r.GetUtf8(3)) ?? 0;
+                        var inTitle = !r.IsDBNull(4) && asked.Rank(r.GetUtf8(4)) is not null;
                         return new Hit(entry, site, locale, drafted, rank) { InTitle = inTitle };
                     }, p.ToArray());
             }
@@ -635,12 +636,16 @@ internal static class SearchSql
         {
             return false;
         }
+        var vector = SearchText.Vector(SearchTexts.Title(text), config);
+        var rented = System.Buffers.ArrayPool<byte>.Shared.Rent(Encoding.UTF8.GetByteCount(vector));
         try
         {
-            return terms.Rank(SearchText.Vector(SearchTexts.Title(text), config), null) is not null;
+            var length = Encoding.UTF8.GetBytes(vector.AsSpan(), rented);
+            return terms.Rank(rented.AsSpan(0, length)) is not null;
         }
         finally
         {
+            System.Buffers.ArrayPool<byte>.Shared.Return(rented);
             terms.ReleaseLargeScratch();
         }
     }

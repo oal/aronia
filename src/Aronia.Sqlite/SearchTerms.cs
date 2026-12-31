@@ -207,10 +207,16 @@ internal sealed class SearchTerms
     public float? Rank(string vector, string? written)
     {
         var bytes = Encoding.UTF8.GetBytes(vector);
-        return Rank(bytes, written is null ? bytes : Encoding.UTF8.GetBytes(written));
+        return written is null ? Rank(bytes) : Rank(bytes, Encoding.UTF8.GetBytes(written));
     }
 
-    /// <summary>As <see cref="Rank(string, string?)"/>, from UTF-8 as stored.</summary>
+    /// <summary>As <see cref="Rank(string, string?)"/>, from UTF-8 as stored, with no separate words as written.</summary>
+    public float? Rank(ReadOnlySpan<byte> vector) => Rank(vector, vector);
+
+    /// <summary>
+    /// As <see cref="Rank(string, string?)"/>, from UTF-8 as stored. <paramref name="written"/> is the words as written where
+    /// they differ; a caller with no separate form passes <paramref name="vector"/> or uses the one-argument overload.
+    /// </summary>
     public float? Rank(ReadOnlySpan<byte> vector, ReadOnlySpan<byte> written)
     {
         var rank = 0f;
