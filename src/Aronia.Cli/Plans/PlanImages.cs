@@ -325,11 +325,11 @@ internal sealed class PlanImages
         JsonObject? fields = null;
         if (locale == readLocale)
         {
-            fields = PlanExport.Fields(read["fields"] as JsonObject, context.Rules, type, computed, null, [], context.Export.ReferenceNodes);
+            fields = PlanExport.Fields(read["fields"] as JsonObject, context.Rules, type, computed, null, [], context.Export.ReferenceNodes, context.Export.ReferenceTypes);
         }
         else if (await LocaleReadAsync(asset, read, locale, readLocale).ConfigureAwait(false) is { } localeRead)
         {
-            fields = PlanExport.Fields(localeRead["fields"] as JsonObject, context.Rules, type, computed, null, [], context.Export.ReferenceNodes);
+            fields = PlanExport.Fields(localeRead["fields"] as JsonObject, context.Rules, type, computed, null, [], context.Export.ReferenceNodes, context.Export.ReferenceTypes);
         }
         return _fields[(asset, locale)] = fields;
     }
@@ -738,7 +738,7 @@ internal sealed class PlanImages
         var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var keep = await WithheldPlanFieldsAsync(asset, writers, type, readLocale, defaultLocale, computed, context).ConfigureAwait(false);
         var rawFields = read["fields"] as JsonObject;
-        var fields = PlanExport.Fields(rawFields, rules, type, computed, null, references, export.ReferenceNodes);
+        var fields = PlanExport.Fields(rawFields, rules, type, computed, null, references, export.ReferenceNodes, export.ReferenceTypes);
         var hasBlob = rawFields?.ContainsKey("blob") == true;
         var rawBlob = rawFields?["blob"] as JsonObject;
         if (!hasBlob)
@@ -801,7 +801,7 @@ internal sealed class PlanImages
             {
                 ["set"] = (string?)read["id"],
                 ["locale"] = other,
-                ["fields"] = PlanExport.Fields(localeRead["fields"] as JsonObject, rules, type, computed, rules.LocalizedKeys(type), references, export.ReferenceNodes),
+                ["fields"] = PlanExport.Fields(localeRead["fields"] as JsonObject, rules, type, computed, rules.LocalizedKeys(type), references, export.ReferenceNodes, export.ReferenceTypes),
             });
         }
         if (publishedAt && firstPublished.Count > 0)
