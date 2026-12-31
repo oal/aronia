@@ -279,8 +279,23 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 var allowed = IsAllowed(part, requested);
                 var draft = part.Draft;
                 var mergedRaw = (JsonObject)part.RawCurrent.DeepClone();
+                var mergedLists = new Dictionary<string, MatchedLists.MatchedListMerge>(StringComparer.Ordinal);
                 foreach (var field in shared.ChangedFields)
-                    mergedRaw[field] = shared.Data[field]?.DeepClone();
+                {
+                    var schemaField = part.Schema.FindField(field);
+                    if (draft is not null && schemaField is not null && schemaField.IsMatchedList(MatchedContext.Entry) &&
+                        part.RawCurrent[field] is JsonArray changesetList && shared.Data[field] is JsonArray sharedList)
+                    {
+                        var merge = MatchedLists.Merge(ctx.Schema, schemaField, MatchedContext.Entry,
+                            part.BaseFields[field] as JsonArray, sharedList, changesetList);
+                        mergedLists[field] = merge;
+                        mergedRaw[field] = merge.List;
+                    }
+                    else
+                    {
+                        mergedRaw[field] = shared.Data[field]?.DeepClone();
+                    }
+                }
                 var mergedKnown = part.Schema.Upgrade(mergedRaw);
                 var viewChanged = part.Schema.ChangedFields(mergedKnown, part.CurrentFields)
                     .Concat(ChangedUnknownKeys(part.Schema, mergedRaw, part.RawCurrent)).Distinct(StringComparer.Ordinal).ToList();
@@ -353,13 +368,18 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 var bases = new JsonObject();
                 foreach (var field in knownChanged.Concat(unknownChanged))
                 {
-                    JsonNode? b = shared.ChangedFields.Contains(field, StringComparer.Ordinal)
-                        ? shared.Bases[field]
-                        : draft?.Bases[field];
+                    JsonNode? b = mergedLists.TryGetValue(field, out var merge)
+                        ? (merge.Replaced ? shared.Bases[field] : draft?.Bases[field] ?? (JsonNode?)part.Base?.Id.ToString())
+                        : shared.ChangedFields.Contains(field, StringComparer.Ordinal)
+                            ? shared.Bases[field]
+                            : draft?.Bases[field];
                     bases[field] = b?.DeepClone() ?? (JsonNode?)part.Base?.Id.ToString();
                 }
                 var taken = viewChanged.Where(f => shared.ChangedFields.Contains(f, StringComparer.Ordinal)).ToList();
-                var replaced = draft is null ? [] : taken.Where(f => draft.ChangedFields.Contains(f, StringComparer.Ordinal)).ToList();
+                var replaced = draft is null ? [] : taken.Where(f =>
+                    mergedLists.TryGetValue(f, out var merge)
+                        ? merge.Replaced
+                        : draft.ChangedFields.Contains(f, StringComparer.Ordinal)).ToList();
                 takes.Add(new PartTake(part, mergedRaw, bases, viewChanged, taken, replaced, [.. unknownChanged]));
                 invariantTaken |= part.IsInvariant;
             }

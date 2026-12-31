@@ -979,6 +979,43 @@ public sealed class MatchedListsTests
     }
 
     [Fact]
+    public void Merge_keeps_each_sides_items_and_takes_shared_changes()
+    {
+        var before = List(FieldSet("a", "input", "A en", "inv-a"));
+        var shared = List(FieldSet("a", "input", "A en", "inv-a"), FieldSet("c", "input", "C en", "inv-c"));
+        var changeset = List(FieldSet("a", "input", "A en", "inv-a"), FieldSet("b", "input", "B en", "inv-b"));
+
+        var result = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, shared, changeset);
+
+        Assert.True(result.Changed);
+        Assert.False(result.Replaced);
+        Assert.Equal(["a", "b", "c"], result.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("B en", (string?)Nested(Item(result.List, "b")!, "label"));
+        Assert.Equal("C en", (string?)Nested(Item(result.List, "c")!, "label"));
+
+        // Shared removes an item the changeset never changed.
+        var removed = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, List(FieldSet("a", "input", "A en", "inv-a")), changeset);
+        Assert.Equal(["a", "b"], removed.List.Select(i => (string?)i!["key"]));
+        Assert.False(removed.Replaced);
+    }
+
+    [Fact]
+    public void Merge_keeps_changeset_only_items_texts_and_lets_shared_win_a_changed_text()
+    {
+        var before = List(FieldSet("a", "input", "A en", "inv-a"));
+        var shared = List(FieldSet("a", "input", "A shared", "inv-a"));
+        var changeset = List(FieldSet("a", "input", "A changeset", "inv-a"), FieldSet("b", "input", "B changeset", "inv-b"));
+
+        var result = MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, shared, changeset);
+
+        Assert.True(result.Changed);
+        Assert.True(result.Replaced);
+        Assert.Equal(["a", "b"], result.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("A shared", (string?)Nested(Item(result.List, "a")!, "label"));
+        Assert.Equal("B changeset", (string?)Nested(Item(result.List, "b")!, "label"));
+    }
+
+    [Fact]
     public void Moving_an_object_into_an_invariant_list_loses_an_unknown_field()
     {
         var beforeChoice = Choice("c1", "cv1", "C en");
