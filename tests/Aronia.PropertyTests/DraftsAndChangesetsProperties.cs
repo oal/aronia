@@ -236,6 +236,33 @@ public sealed class BlockingLeaseProperties
     }
 
     /// <summary>
+    /// The program CsCheck found for seed 8mhiTtPnC9Bk, shortened: a changeset unpublishes a language that was never published, of an entry
+    /// whose required target has ended. There is nothing to take down, so publishUntilPassed of the target is the answer
+    /// whichever entry comes first.
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_handles_seed_8mhiTtPnC9Bk()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+        Command[] program =
+        [
+            new Set(null, 0, 2, "heading", "Norsk"),
+            new PublishEntry(0),
+            new DirectUntil(0, 1, 600),
+            new DirectUntil(0, 2, 600),
+            new Tick(),
+            new PublishEntryUntil(1, 600),
+            new PublishEntryUntil(1, 3000),
+            new Tick(),
+            new SetMany(0, 0, 2, "Ålesund", "Beta", "Aasen"),
+            new UnpublishPartIn(0, 1, 2),
+            new PublishChangeset(0),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>
     /// The reduced program for seed dinHbVgMotc8: updateScheduled takes a shared invariant draft into a scheduled
     /// changeset's invariant part and discards the shared one, which is a write to the invariant part and meets every
     /// whole-part lease on that entry in the layer (docs/spec/13-admin.md#edit-leases); a lease on the shared nb variant

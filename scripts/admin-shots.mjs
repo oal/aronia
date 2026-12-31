@@ -2490,7 +2490,8 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await ready(c.page);
   await whileOlaTypes(
     async () => {
-      await cBody.locator(":scope > p").last().click();
+      // (By its words: a text that ends in a heading has an empty paragraph under it.)
+      await cBody.locator(":scope > p", { hasText: "Kari's ending." }).last().click();
       await c.page.keyboard.press("End");
       await c.page.keyboard.type(" Ola ends it too.");
     },
@@ -2508,7 +2509,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   const para = (text) => ({ type: "paragraph", content: [{ type: "text", text }] });
   await c.page.reload();
   await ready(c.page);
-  await cBody.locator(":scope > p").nth(-2).click();
+  await cBody.locator(":scope > p", { hasText: "Kari's ending, with her last words." }).click();
   await c.page.keyboard.press("End");
   await kariWrites((content, at) => content.map((n, i) => (i === at ? para("Kari's end.") : i === content.findIndex((b) => b.type === "paragraph") ? para("Kari's opening, once more.") : n)));
   await c.page.keyboard.type(" Ola");
@@ -2525,7 +2526,7 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   await ready(c.page);
   const { summary, body: beforeOla } = await read(article);
   // Ola types first, so her words are unsaved when Kari writes the same paragraph (the live stream shows Kari's save).
-  await cBody.locator(":scope > p").last().click();
+  await cBody.locator(":scope > p", { hasText: "Kari's end." }).last().click();
   await c.page.keyboard.press("End");
   await c.page.keyboard.type(" Ola's.");
   const at = beforeOla.content.map((n) => n.type).lastIndexOf("paragraph");
@@ -11730,7 +11731,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await row.click();
     await until("Carry on writing didn't put the caret in the text", () => inText(page));
     await page.keyboard.type(" Again.");
-    await until(async () => `Carry on writing put the caret elsewhere: ${JSON.stringify((await blocks(page)).slice(-1))}`, async () => (await blocks(page)).at(-1).endsWith("And more. Again."));
+    await until(async () => `Carry on writing put the caret elsewhere: ${JSON.stringify((await blocks(page)).slice(-2))}`, async () => (await blocks(page)).slice(-2).join("|").endsWith("And more.| Again."));
     const at = await measured(page);
     want(at.line > 0 && at.line <= at.tools.top, `the caret isn't in sight after Carry on writing: ${JSON.stringify(at)}`);
     await check(page, errors, "carry on writing", { strict: true });

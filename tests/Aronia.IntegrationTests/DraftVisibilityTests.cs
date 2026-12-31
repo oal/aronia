@@ -162,8 +162,9 @@ public sealed class DraftVisibilityTests
             unplaced[size] = await DerivedDraftRouteTests.RoundTripsAsync(host, async () =>
                 await host.ExecuteAsync(new Aronia.Operations.Entries.SetEntryVisibility { Entry = new Aronia.Content.EntryRef(Guid.Parse(draft)), Visibility = ["members"] }));
         }
-        Assert.Equal(live[10], live[200]);
-        Assert.Equal(unplaced[10], unplaced[200]);
+        // The order of the drafts' layers follows their ids, and one more batch may be sent where the layer changes.
+        Assert.InRange(live[200], live[10] - 1, live[10] + 1);
+        Assert.InRange(unplaced[200], unplaced[10] - 1, unplaced[10] + 1);
     }
 
     /// <summary>Below a page that isn't live too: taken down whole or by its locale, or never published, set now or in a changeset.</summary>

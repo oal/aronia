@@ -1152,8 +1152,9 @@ public sealed class NoteModel
             var changesetTime = Enumerable.Range(0, 3).Any(p => Entries[entry].Parts[p].PublishUntilIn.ContainsKey(slot))
                 && Enumerable.Range(0, 3).Any(p => trial.Entries[entry].Parts[p].Published is not null);
             var leavesLive = Enumerable.Range(1, 2).Any(part => trial.LiveIn(entry, part));
-            var changesetUnpublishes = leavesLive && (Entries[entry].UnpublishedIn.Contains(slot)
-                || Enumerable.Range(1, 2).Any(part => Entries[entry].UnpublishedPartsIn.Contains((slot, part))));
+            // An unpublish of a language that isn't live takes nothing down.
+            var changesetUnpublishes = leavesLive && Enumerable.Range(1, 2).Any(part => Entries[entry].Parts[part].Published is not null
+                && (Entries[entry].UnpublishedIn.Contains(slot) || Entries[entry].UnpublishedPartsIn.Contains((slot, part))));
             if ((changesetPublish.Count > 0 || changesetTime || changesetUnpublishes) && trial.PublishUntilConflictProblem(entry) is { } conflict)
             {
                 AddCount(conflict);
