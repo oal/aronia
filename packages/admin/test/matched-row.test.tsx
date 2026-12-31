@@ -151,14 +151,14 @@ describe("matched fields", () => {
     show(empty);
     const add = await screen.findByRole("button", { name: "Add Extra" });
     expect(add).toHaveProperty("disabled", true);
-    expect(document.getElementById(add.getAttribute("aria-describedby")!)?.textContent).toContain("Your permissions don't cover that");
+    expect(document.getElementById(add.getAttribute("aria-describedby")!)?.textContent).toContain("requires broader permissions");
     cleanup();
     sessionStorage.clear();
     const filled = scratch({ text: "Min tekst", body: doc("Min brødtekst"), extra: null, pick: { key: "p1", type: "extra", sys: { ref: null }, fields: { note: "Min notat" } }, fixed: [], notes: [] }, rights);
     show(filled);
     const remove = await screen.findByRole("button", { name: "Remove" });
     expect(remove).toHaveProperty("disabled", true);
-    expect(document.getElementById(remove.getAttribute("aria-describedby")!)?.textContent).toContain("Your permissions don't cover that");
+    expect(document.getElementById(remove.getAttribute("aria-describedby")!)?.textContent).toContain("requires broader permissions");
   });
 
   it("makes [Invariant] fields read-only with the reason for a language-limited grant, also inside invariant containers", async () => {
@@ -178,7 +178,7 @@ describe("matched fields", () => {
     for (const value of ["Notat", "Fast tekst", "Merknad"]) {
       const field = screen.getByDisplayValue(value);
       expect(field, value).toHaveProperty("readOnly", true);
-      expect(field.closest("[data-path]")?.textContent, value).toContain("your permissions cover only some of them");
+      expect(field.closest("[data-path]")?.textContent, value).toContain("your permissions only cover some of them");
     }
   });
 });

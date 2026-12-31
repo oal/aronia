@@ -66,7 +66,7 @@ describe("an end time beside Publish", () => {
     day("schedule", "2031-04-01");
     tickEnd();
     day("end", "2031-03-01");
-    expect((await screen.findByTestId("end-problem")).textContent).toContain("before it goes live");
+    expect((await screen.findByTestId("end-problem")).textContent).toContain("after the publish time");
     expect(screen.getByTestId<HTMLButtonElement>("publish-schedule-confirm").disabled).toBe(true);
     // One time zone for both.
     expect(screen.queryByTestId("end-zone")).toBeNull();
@@ -92,7 +92,7 @@ describe("an end time beside Publish", () => {
     // Asked before anything moved, and only what is ticked moves.
     expect(sent(fake, `/entries/${HERE}/publish`, true)).toContainEqual({ with: [], locales: ["en"], publishUntil: iso("2031-05-01"), publishUntilLocales: ["nb"] });
     expect(sent(fake, `/changesets/${CS}/entries`)).toEqual([{ entry: HERE, parts: ["en"], move: true, baseRevision: 3 }]);
-    expect((await screen.findByTestId("toast")).textContent).toContain("published");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Published");
   });
 
   it("for some languages of a matched list, names the unticked one that goes along before anything moves", async () => {
@@ -130,7 +130,7 @@ describe("an end time beside Publish", () => {
     await open(host({ locales: ["en", "nb"] }));
     tickEnd();
     for (const name of ["English", "Norwegian Bokmål"]) fireEvent.click(within(screen.getByTestId("end-languages")).getByRole("checkbox", { name }));
-    expect((await screen.findByTestId("end-problem")).textContent).toContain("Tick at least one language");
+    expect((await screen.findByTestId("end-problem")).textContent).toContain("Select at least one language");
     expect(screen.getByTestId<HTMLButtonElement>("publish-confirm").disabled).toBe(true);
   });
 
@@ -139,9 +139,9 @@ describe("an end time beside Publish", () => {
     await open(fake);
     tickEnd();
     const refused = await screen.findByTestId("end-refused");
-    await waitFor(() => expect(refused.textContent).toContain("Pages under Spring sale stay on the site: Seeds for spring."));
+    await waitFor(() => expect(refused.textContent).toContain("Child pages of Spring sale stay live longer: Seeds for spring."));
     expect(within(refused).getByRole("link", { name: "Seeds for spring" }).getAttribute("href")).toContain(CHILD);
-    expect(refused.textContent).toContain("Move them, or give them an end time");
+    expect(refused.textContent).toContain("Move them, or give them an equal or earlier end time");
     for (const id of ["publish-confirm", "publish-schedule"]) expect(screen.getByTestId<HTMLButtonElement>(id).disabled).toBe(true);
     tickEnd();
     await enabled("publish-confirm");
@@ -174,7 +174,7 @@ describe("an end time once it is live", () => {
     await waitFor(() => expect(screen.getByTestId("publish-until").textContent).toContain(formatHere(iso("2031-06-01", "10:30"), "en")));
 
     await press("end-cancel");
-    expect((await screen.findByTestId("end-dialog")).textContent).toContain("Without an end time it stays");
+    expect((await screen.findByTestId("end-dialog")).textContent).toContain("Without an end time, it stays");
     await press("end-confirm");
     await screen.findByTestId("end-set");
     expect(sent(fake, `/entries/${HERE}/publish-until`)).toEqual([iso("2031-05-01"), iso("2031-06-01", "10:30"), null].map((publishUntil) => ({ publishUntil, target: "shared" })));
@@ -208,7 +208,7 @@ describe("an end time once it is live", () => {
     renderAt(`/admin/entries/${HERE}?locale=en&mode=edit`, fake);
     const note = await screen.findByTestId("end-failed");
     await waitFor(() => expect(within(note).getByRole("link", { name: "Seeds for spring" })).toBeTruthy());
-    expect(note.textContent).toContain("Aronia tries again by itself");
+    expect(note.textContent).toContain("Aronia will retry automatically");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(note).getByTestId("end-failed-change"));
     // The time that has passed isn't offered again.
@@ -222,10 +222,10 @@ describe("what a date field can't read", () => {
     await press("publish-schedule");
     tickEnd();
     const cases: readonly (readonly [string, string, string])[] = [
-      ["schedule-date", "schedule-date-unreadable", "Enter a date that exists, with day, month and year."],
-      ["schedule-time", "schedule-time-unreadable", "Enter a time with hours and minutes."],
-      ["end-date", "end-date-unreadable", "Enter a date that exists, with day, month and year."],
-      ["end-time", "end-time-unreadable", "Enter a time with hours and minutes."],
+      ["schedule-date", "schedule-date-unreadable", "Enter a valid date (day, month, and year)."],
+      ["schedule-time", "schedule-time-unreadable", "Enter a valid time (hours and minutes)."],
+      ["end-date", "end-date-unreadable", "Enter a valid date (day, month, and year)."],
+      ["end-time", "end-time-unreadable", "Enter a valid time (hours and minutes)."],
     ];
     for (const [testId, messageId, message] of cases) {
       const input = screen.getByTestId<HTMLInputElement>(testId);
@@ -263,9 +263,9 @@ describe("an end time in an approved request", () => {
     await waitFor(() => expect(screen.getByTestId("working-in").textContent).toContain("Spring campaign"));
     await press(button);
     const notice = await screen.findByTestId("end-drops-approval");
-    expect(notice.textContent).toBe("The request is approved. With this change it has to be approved again.");
+    expect(notice.textContent).toBe("This request is approved. Making this change will require a new approval.");
     expect(notice.getAttribute("role")).toBe("status");
-    expect(screen.getByTestId("end-dialog").textContent).toContain("The change goes into the request you work in, and counts when that is published.");
+    expect(screen.getByTestId("end-dialog").textContent).toContain("Saved to the active request and takes effect when published.");
     expect(await axeViolations()).toEqual([]);
   });
 
@@ -275,7 +275,7 @@ describe("an end time in an approved request", () => {
     await openDetails();
     await waitFor(() => expect(screen.getByTestId("working-in").textContent).toContain("Spring campaign"));
     await press("end-set");
-    await screen.findByText("The change goes into the request you work in, and counts when that is published.");
+    await screen.findByText("Saved to the active request and takes effect when published.");
     expect(screen.queryByTestId("end-drops-approval")).toBeNull();
     expect(await axeViolations()).toEqual([]);
   });
@@ -330,8 +330,8 @@ describe("the draft's newer changes", () => {
     const fake = behind(true);
     renderAt(`/admin/entries/${HERE}?locale=en&mode=edit`, fake);
     await press("sent-update");
-    expect((await screen.findByTestId("update-approval")).textContent).toContain("isn't scheduled until");
-    fireEvent.click(screen.getByRole("button", { name: "Update and ask for approval" }));
+    expect((await screen.findByTestId("update-approval")).textContent).toContain("Requires re-approval and rescheduling");
+    fireEvent.click(screen.getByRole("button", { name: "Update and request approval" }));
     await waitFor(() => expect(screen.getByTestId("approval-note").textContent).toContain("Sent for approval"));
   });
 });

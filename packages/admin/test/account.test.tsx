@@ -25,13 +25,13 @@ describe("the passkeys page", () => {
     const fake = host({ passkeys: 1, password: false, providers: [] });
     renderAt("/admin/settings/passkeys", fake);
     fireEvent.click(await screen.findByRole("button", { name: "Remove Laptop" }));
-    expect(screen.getByText("This is your last way to sign in")).toBeTruthy();
-    expect(screen.getByText(/recovery link: by email where this host sends it, or from an administrator/)).toBeTruthy();
-    expect(screen.getByText(/Add another passkey first if you can/)).toBeTruthy();
+    expect(screen.getByText("This is your only sign-in method")).toBeTruthy();
+    expect(screen.getByText(/recovery link \(by email or from an administrator\)/)).toBeTruthy();
+    expect(screen.getByText(/Add another passkey first if possible/)).toBeTruthy();
     expect(screen.queryByText(/users\.recover/)).toBeNull();
     expect(screen.queryByText(/invitation/)).toBeNull();
     expect(fake.calls.some((c) => c.path.endsWith("/delete"))).toBe(false);
-    fireEvent.click(screen.getByRole("button", { name: "Remove it anyway" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove anyway" }));
     await waitFor(() => expect(fake.calls.find((c) => c.path.endsWith("/delete"))?.body).toEqual({ allowLastSignInMethod: true }));
   });
 
@@ -39,8 +39,8 @@ describe("the passkeys page", () => {
     const fake = host({ passkeys: 1, password: false, providers: [] });
     renderAt("/admin/settings/passkeys", fake, { browserLanguages: ["nb-NO"] });
     fireEvent.click(await screen.findByRole("button", { name: "Fjern Laptop" }));
-    expect(screen.getByText("Dette er din siste måte å logge inn på")).toBeTruthy();
-    expect(screen.getByText(/gjenopprettingslenke: på e-post der denne tjenesten sender det, eller fra en administrator/)).toBeTruthy();
+    expect(screen.getByText("Dette er din eneste innloggingsmetode")).toBeTruthy();
+    expect(screen.getByText(/gjenopprettingslenke \(på e-post eller fra en administrator\)/)).toBeTruthy();
     expect(screen.queryByText(/users\.recover/)).toBeNull();
     expect(screen.queryByText(/invitasjon/)).toBeNull();
   });
@@ -57,13 +57,13 @@ describe("the passkeys page", () => {
     renderAt("/admin/settings/passkeys", fake);
     fireEvent.click(await screen.findByRole("button", { name: "Remove Phone" }));
     let dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/You stay signed in here/)).toBeTruthy();
+    expect(within(dialog).getByText(/You'll stay signed in here/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await screen.findByText("Removed.");
     expect(fake.navigated).toEqual([]);
     fireEvent.click(await screen.findByRole("button", { name: "Remove Laptop" }));
     dialog = await screen.findByRole("alertdialog");
-    expect(within(dialog).getByText(/you are signed out here too/)).toBeTruthy();
+    expect(within(dialog).getByText(/You'll be signed out here/)).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
     await waitFor(() => expect(fake.navigated).toEqual(["/auth/signin?return=%2Fadmin%2Fsettings%2Fpasskeys"]));
   });
@@ -113,7 +113,7 @@ describe("the connections page", () => {
     expect(within(dialog).getByText("Revoke Claude?")).toBeTruthy();
     expect(revoked).toBe(false);
     fireEvent.click(within(dialog).getByRole("button", { name: "Revoke" }));
-    expect(await screen.findByText("No live connections.")).toBeTruthy();
+    expect(await screen.findByText("No active connections.")).toBeTruthy();
   });
 });
 
@@ -136,14 +136,14 @@ describe("the sites page", () => {
     const main = (await screen.findByRole("heading", { name: "www.example.com" })).closest("section")!;
     expect(within(main).getByText("https://www.example.com")).toBeTruthy();
     expect(within(main).getByText("example.com, www.example.org:8443")).toBeTruthy();
-    expect(within(main).getByText("May index")).toBeTruthy();
-    expect(within(main).getByText(/Every address but the default locale's/)).toBeTruthy();
+    expect(within(main).getByText("Allowed to index")).toBeTruthy();
+    expect(within(main).getByText(/Prefix non-default locales/)).toBeTruthy();
     expect(within(main).getByText("Configured under Aronia:Sites:main.")).toBeTruthy();
     const docs = screen.getByRole("heading", { name: "docs" }).closest("section")!;
     expect(within(docs).getByText("Not configured")).toBeTruthy();
-    expect(within(docs).getByText("Asked not to index")).toBeTruthy();
+    expect(within(docs).getByText("Blocked from indexing")).toBeTruthy();
     expect(within(docs).getByText(/Set Aronia:Sites:docs:Origin\./)).toBeTruthy();
-    expect(screen.getByText(/come from this environment's host configuration/)).toBeTruthy();
+    expect(screen.getByText(/come from host configuration/)).toBeTruthy();
     // Nothing on the page writes.
     expect(screen.queryAllByRole("textbox")).toHaveLength(0);
     expect(fake.calls.filter((c) => c.method !== "GET" && c.path.startsWith("/api/")).map((c) => c.path)).toEqual([]);
@@ -167,12 +167,12 @@ describe("the sites page", () => {
     );
     renderAt("/admin/system/sites", fake);
     const site = (await screen.findByRole("heading", { name: "www.example.com" })).closest("section")!;
-    expect(within(site).getByText(/Each locale on its own host/)).toBeTruthy();
+    expect(within(site).getByText(/Separate host per locale/)).toBeTruthy();
     expect(within(site).getByText("Origin (en)")).toBeTruthy();
     expect(within(site).getByText("https://www.example.com")).toBeTruthy();
     expect(within(site).getByText("Aliases (nb)")).toBeTruthy();
     expect(within(site).getByText("example.no")).toBeTruthy();
-    expect(within(site).getByText(/nb has no origin here.*Aronia:Sites:hosts:Locales:nb:Origin\./)).toBeTruthy();
+    expect(within(site).getByText(/nb has no origin configured.*Aronia:Sites:hosts:Locales:nb:Origin\./)).toBeTruthy();
     expect(within(site).queryByText("Origin")).toBeNull();
   });
 });
@@ -186,7 +186,7 @@ describe("the connections page", () => {
 
   it("says until when roles from an identity provider count for them", async () => {
     open([{ ...from, lapsed: false }]);
-    expect((await screen.findByTestId("provider-roles")).textContent).toMatch(/Your roles from Example SSO count .* until .*2026/);
+    expect((await screen.findByTestId("provider-roles")).textContent).toMatch(/Your roles from Example SSO apply .* until .*2026/);
     expect(screen.queryByTestId("provider-roles-lapsed")).toBeNull();
   });
 
@@ -194,13 +194,13 @@ describe("the connections page", () => {
     open([{ ...from, lapsed: true }]);
     const notice = await screen.findByTestId("provider-roles-lapsed");
     expect(notice.textContent).toContain("Sign in through Example SSO again");
-    expect(notice.textContent).toContain("they work again at once");
+    expect(notice.textContent).toContain("restore them immediately");
   });
 
   it("says that a provider is gone instead of naming its sign-in", async () => {
     open([{ ...from, lapsed: true, removed: true }]);
     const notice = await screen.findByTestId("provider-roles-removed");
-    expect(notice.textContent).toContain("doesn't give those roles here any more");
+    expect(notice.textContent).toContain("no longer grants these roles");
     expect(notice.textContent).not.toContain("Sign out");
   });
 });
@@ -223,7 +223,7 @@ describe("roles that don't count in this session", () => {
     expect([...stage.children].map((c) => c.className)).toEqual(["roles-notice", "app-main", "stage-notes"]);
     expect(stage.children[0]!.contains(notice)).toBe(true);
     expect(screen.queryByTestId("provider-roles-lapsed")).toBeNull();
-    fireEvent.click(within(notice).getByRole("button", { name: "Sign out to sign in again" }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Sign out and sign in again" }));
     await waitFor(() => expect(fake.calls.some((c) => c.path === "/auth/signout")).toBe(true));
   });
 
@@ -243,7 +243,7 @@ describe("roles that don't count in this session", () => {
   it("offer no sign-in at a provider that is gone", async () => {
     openWith({ status: 200, body: accessOf({ signInAgain: [{ provider: "old", removed: true }] }) });
     const notice = await screen.findByTestId("roles-not-counting");
-    expect(notice.textContent).toContain("old doesn't give those roles here any more");
+    expect(notice.textContent).toContain("old no longer grants these roles");
     expect(within(notice).queryByRole("button")).toBeNull();
   });
 });
@@ -285,7 +285,7 @@ describe("back from confirming it's you", () => {
     const { router } = renderAt(back, stepped);
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("Phone");
-    expect(within(dialog).getByTestId("passkeys-resumed").textContent).toContain("Nothing has been done yet");
+    expect(within(dialog).getByTestId("passkeys-resumed").textContent).toContain("Not completed yet");
     expect(dialog.contains(document.activeElement)).toBe(true);
     expect(router.state.location.search).toEqual({});
     expect(sessionStorage.getItem("aronia:passkeys-intent")).toBeNull();
@@ -299,21 +299,21 @@ describe("back from confirming it's you", () => {
     const plain = passkeys(1, true);
     renderAt(PASSKEYS, plain);
     fireEvent.click(await screen.findByRole("button", { name: "Remove Laptop" }));
-    fireEvent.click(screen.getByRole("button", { name: "Remove it anyway" }));
+    fireEvent.click(screen.getByRole("button", { name: "Remove anyway" }));
     const back = await sentToStepUp(plain, PASSKEYS);
 
     const stepped = passkeys(1, false);
     renderAt(back, stepped);
-    expect(await screen.findByText("This is your last way to sign in")).toBeTruthy();
+    expect(await screen.findByText("This is your only sign-in method")).toBeTruthy();
     expect(screen.getByTestId("passkeys-resumed")).toBeTruthy();
-    await waitFor(() => expect(document.activeElement?.textContent).toBe("Keep it"));
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Keep passkey"));
     expect(removals(stepped)).toEqual([]);
   });
 
   it("opens nothing for an address with a nonce this tab didn't keep", async () => {
     renderAt(`${PASSKEYS}?resume=${"0".repeat(32)}`, passkeys(2, false));
     await screen.findByRole("button", { name: "Remove Phone" });
-    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Action canceled. Start again.");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(await axeViolations()).toEqual([]);
   });
@@ -335,13 +335,13 @@ describe("back from confirming it's you", () => {
   it("approves the plan that was being approved, once, and then has no more to approve", async () => {
     const plain = planned(true);
     renderAt(PLAN, plain);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve this plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve plan" }));
     const back = await sentToStepUp(plain, PLAN);
 
     const stepped = planned(false);
     renderAt(back, stepped);
-    await screen.findByText("This plan is approved. The changes happen when it is applied.");
-    await waitFor(() => expect(screen.queryByRole("button", { name: "Approve this plan" })).toBeNull());
+    await screen.findByText("This plan is approved and ready to apply.");
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Approve plan" })).toBeNull());
     expect(approvals(stepped).map((c) => c.body)).toEqual([{ planHash }]);
     expect(await axeViolations()).toEqual([]);
   });
@@ -351,7 +351,7 @@ describe("back from confirming it's you", () => {
       const { nonce } = keepIntent("plan", owner, { hash: planHash }, at);
       const host = planned(false);
       renderAt(`${PLAN}?resume=${nonce}`, host, { browserLanguages: ["nb-NO"] });
-      expect((await screen.findByTestId("toast")).textContent).toContain("Ingenting ble gjort. Start på nytt.");
+      expect((await screen.findByTestId("toast")).textContent).toContain("Handlingen ble avbrutt. Start på nytt.");
       expect(approvals(host)).toEqual([]);
       cleanup();
     }
@@ -360,12 +360,12 @@ describe("back from confirming it's you", () => {
   it("doesn't approve another plan than the one that was asked about", async () => {
     const plain = planned(true);
     renderAt(PLAN, plain);
-    fireEvent.click(await screen.findByRole("button", { name: "Approve this plan" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Approve plan" }));
     const back = await sentToStepUp(plain, PLAN);
     const stepped = planned(false);
     renderAt(back.replace(planHash, "another"), stepped);
     await waitFor(() => expect(stepped.calls.some((c) => c.path.endsWith("/schema/plan"))).toBe(true));
-    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Action canceled. Start again.");
     expect(approvals(stepped)).toEqual([]);
   });
 });

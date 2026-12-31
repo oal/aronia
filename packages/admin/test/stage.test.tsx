@@ -500,7 +500,7 @@ describe("the page's frame", () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     await open();
     await frame();
-    expect(screen.getByTestId("preview-opening").textContent).toContain("Opening the preview");
+    expect(screen.getByTestId("preview-opening").textContent).toContain("Loading preview");
     act(() => void vi.advanceTimersByTime(SLOW_PAGE_MS));
     expect(screen.getByTestId("preview-opening").dataset["slow"]).toBe("true");
     fireEvent.click(screen.getByTestId("preview-to-fields"));

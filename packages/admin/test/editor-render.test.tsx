@@ -548,7 +548,7 @@ describe("folding keeps what is in an item", () => {
     await waitFor(() => expect(patched()).toEqual(["Refused"]));
     await screen.findByTestId("field-refused");
     fold(/^Collapse Link section: Refused/);
-    fireEvent.click(screen.getByRole("button", { name: "Discard these changes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Discard changes" }));
     await waitFor(() => expect(patched()).toEqual(["Refused", "Section 0"]));
   });
 });
@@ -595,7 +595,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     expect(within(box).getByText("Kari's heading")).toBeTruthy();
     expect(within(box).getByText("My heading")).toBeTruthy();
     expect(renders.get("heading")).toBeGreaterThanOrEqual(1);
-    fireEvent.click(within(box).getByRole("button", { name: "Take theirs" }));
+    fireEvent.click(within(box).getByRole("button", { name: "Use theirs" }));
     await waitFor(() => expect(screen.queryByTestId("field-conflict")).toBeNull());
     expect(heading).toHaveProperty("value", "Kari's heading");
   });
@@ -713,7 +713,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     h.state.sys = { firstPublishedAt: null };
     await open(h);
     const heading = screen.getByRole("textbox", { name: "Heading" });
-    const slug = screen.getByRole("textbox", { name: "Address name" }) as HTMLInputElement;
+    const slug = screen.getByRole("textbox", { name: "Slug" }) as HTMLInputElement;
     // The slug follows the title while it is generated, without rendering the slug's own row for nothing.
     fireEvent.change(heading, { target: { value: "New Directory" } });
     expect(slug).toHaveProperty("value", "new-directory");
@@ -721,8 +721,8 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     fireEvent.change(slug, { target: { value: "hand-picked" } });
     fireEvent.change(heading, { target: { value: "Another Name" } });
     expect(slug).toHaveProperty("value", "hand-picked");
-    await waitFor(() => expect(screen.getByRole("button", { name: "Make from the title" })).toBeTruthy());
-    fireEvent.click(screen.getByRole("button", { name: "Make from the title" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate from title" })).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Generate from title" }));
     expect(slug).toHaveProperty("value", "another-name");
   });
 
@@ -740,7 +740,7 @@ describe("a row that wasn't rendered again still shows what comes from elsewhere
     await waitFor(() => expect(labels()).toHaveLength(3));
     expect(labels().map((i) => i.value)).toEqual(["First!", "Link 0", "Link 1"]);
     // Add an item to the first section: it goes at the end of that list.
-    fireEvent.click(within(firstSection).getByRole("button", { name: "Add an item" }));
+    fireEvent.click(within(firstSection).getByRole("button", { name: "Add item" }));
     await waitFor(() => expect(labels()).toHaveLength(4));
     // Move the first item down: the order and the items' controls follow it.
     fireEvent.click(screen.getByRole("button", { name: "Move Item 1: First! down" }));

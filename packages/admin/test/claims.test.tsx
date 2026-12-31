@@ -136,7 +136,7 @@ describe("a field of the open form", () => {
     write(summary, "Two.");
     await waitFor(() => expect(site.entries[PAGE]!.fields["summary"]).toBe("Two."), { timeout: 4000 });
     expect([heading.value, site.entries[PAGE]!.fields["heading"]]).toEqual(["Hello there, and more", "Hello there"]);
-    expect(within(note).getByRole("button", { name: "Copy what isn't saved" })).toBeTruthy();
+    expect(within(note).getByRole("button", { name: "Copy unsaved changes" })).toBeTruthy();
     fireEvent.click(within(note).getByRole("button", { name: "Take back" }));
     await waitFor(() => expect(site.entries[PAGE]!.fields["heading"]).toBe("Hello there, and more"), { timeout: 10_000 });
     await waitFor(() => expect(screen.queryByTestId("claim-note")).toBeNull());

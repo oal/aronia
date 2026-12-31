@@ -90,8 +90,8 @@ describe("what disabling ends", () => {
     const en = createI18n("en");
     expect(revokesText({ sessions: 2, tokens: 0, connections: 0 }, en)).toBe("This ends 2 sessions.");
     expect(revokesText({ sessions: 1, tokens: 3, connections: 0 }, en)).toBe("This ends 1 session and revokes 3 tokens.");
-    expect(revokesText({ sessions: 0, tokens: 0, connections: 0 }, en)).toBe("They have no open sessions, tokens or app connections to end.");
-    expect(revokesText({ sessions: 0, tokens: 1, connections: 2 }, createI18n("nb"))).toBe("Dette trekker tilbake 1 token og avslutter 2 app-tilkoblinger.");
+    expect(revokesText({ sessions: 0, tokens: 0, connections: 0 }, en)).toBe("No active sessions, tokens, or app connections to revoke.");
+    expect(revokesText({ sessions: 0, tokens: 1, connections: 2 }, createI18n("nb"))).toBe("Dette trekker tilbake 1 token og trekker tilbake 2 app-tilkoblinger.");
   });
 });
 
@@ -134,13 +134,13 @@ describe("People", () => {
     expect(kari.textContent).toContain("Editorfrom configuration");
     expect(kari.textContent).toContain("Author");
     expect(kari.textContent).toContain("None");
-    expect(kari.textContent).toMatch(/Invitation open until/);
+    expect(kari.textContent).toMatch(/Invitation valid until/);
     const per = within(table).getByText("Per Hansen").closest("tr")!;
     expect(per.textContent).toContain("Administrator");
     // Providers by the names the core gives them (a configured display name).
     expect(per.textContent).toContain("Viewerfrom Corp SSO");
-    expect(per.textContent).toContain("2 passkeys, a password, and Corp SSO");
-    expect(screen.getByTestId("list-count").textContent).toBe("The first 2 people");
+    expect(per.textContent).toContain("2 passkeys, password, and Corp SSO");
+    expect(screen.getByTestId("list-count").textContent).toBe("First 2 people");
     expect(await axeViolations()).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "Show more" }));
@@ -168,8 +168,8 @@ describe("People", () => {
     renderAt("/admin/people/per%40example.com", peopleHost(undefined, accessOf({ operations: [...(accessOf()["operations"] as string[]), ...PEOPLE_OPS], permissions: ["users.manage", "tokens.manage"] })));
     expect(await screen.findByRole("heading", { level: 1, name: "Per Hansen Active" })).toBeTruthy();
     expect(document.title).toContain("Per Hansen");
-    expect(screen.getByTestId("person-facts").textContent).toContain("2 passkeys, a password, and Corp SSO");
-    expect(within(screen.getByTestId("bar")).getByRole("button", { name: "Set roles…" })).toBeTruthy();
+    expect(screen.getByTestId("person-facts").textContent).toContain("2 passkeys, password, and Corp SSO");
+    expect(within(screen.getByTestId("bar")).getByRole("button", { name: "Edit roles…" })).toBeTruthy();
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
     expect(within(screen.getByRole("navigation", { name: "People sections" })).getByRole("link", { name: "People" }).getAttribute("aria-current")).toBe("page");
     const steps = screen.getByTestId("breadcrumbs");
@@ -210,7 +210,7 @@ describe("People", () => {
 
   it("says that somebody isn't here, with nothing to try again", async () => {
     renderAt("/admin/people/nobody%40example.com", fakeHost(libraryPeople()));
-    expect((await screen.findByTestId("document-empty")).textContent).toContain("There is no such person here");
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("User not found");
     expect(document.body.textContent).not.toContain("users.list");
     expect(screen.getByRole("heading", { level: 1, name: "Person" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
@@ -244,7 +244,7 @@ describe("People", () => {
     expect(alone.calls.some((c) => c.path.startsWith(`${BASE}/users`))).toBe(false);
     cleanup();
     renderAt("/admin/people/connections", peopleHost(undefined, accessOf({ permissions: ["users.manage"] })));
-    expect((await screen.findByTestId("document-empty")).textContent).toContain("You can't see everyone's connected apps here");
+    expect((await screen.findByTestId("document-empty")).textContent).toContain("You don't have permission to view other users' connected apps");
   });
 
   it("is in the navigation only for people who manage users (users.list needs it)", async () => {
@@ -272,15 +272,15 @@ describe("People", () => {
     fireEvent.click(await screen.findByTestId("people-invite"));
     const dialog = await screen.findByTestId("invite-dialog");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Email" }), { target: { value: "anne@example.com" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: /Language of the email/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Email language/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Norwegian Bokmål" }));
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Editor/ }));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("invite-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)?.body).toEqual({ email: "anne@example.com", roles: ["editor"], language: "nb" }));
     expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)?.idempotencyKey).toBeTruthy();
-    expect((await screen.findByTestId("document-said")).textContent).toBe("Invitation sent to anne@example.com in Norwegian Bokmål.");
-    expect(screen.getByTestId("document-status").textContent).toContain("Invitation sent");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Sent invitation to anne@example.com (Norwegian Bokmål).");
+    expect(screen.getByTestId("document-status").textContent).toContain("Sent invitation");
   });
 
   it("sets roles with configuration and provider roles read-only, and shows the core's refusal", async () => {
@@ -308,11 +308,11 @@ describe("People", () => {
     fireEvent.click(within(dialog).getByTestId("roles-save"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "PUT")?.body).toEqual({ roles: ["editor"], grants: [] }));
     // The admin's own words for the refusal, not the core's (which name the permission).
-    expect(await within(dialog).findByText(/This would remove your own access or ability to manage roles/)).toBeTruthy();
+    expect(await within(dialog).findByText(/This would remove your own access or role-management permission/)).toBeTruthy();
     expect(within(dialog).queryByText(/roles\.manage/)).toBeNull();
     refuse = false;
     fireEvent.click(within(dialog).getByTestId("roles-save"));
-    expect((await screen.findByTestId("document-said")).textContent).toBe("Roles saved for Per Hansen.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Saved roles for Per Hansen.");
   });
 
   it("shows each grant's limits and gives a grant limited to a page's subtree, showing the core's refusal (M21-B)", async () => {
@@ -342,7 +342,7 @@ describe("People", () => {
     // An author under the blog page.
     fireEvent.click(within(dialog).getByRole("button", { name: /\bRole\b/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Author" }));
-    fireEvent.click(within(dialog).getByRole("button", { name: /Under the page/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Under page/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Blog" }));
     fireEvent.click(within(dialog).getByTestId("grant-add"));
     await waitFor(() => expect(within(dialog).getAllByTestId("grant-item")).toHaveLength(2));
@@ -362,7 +362,7 @@ describe("People", () => {
     fireEvent.click(within(dialog).getAllByTestId("grant-remove")[0]!);
     fireEvent.click(within(dialog).getByTestId("roles-save"));
     await waitFor(() => expect(fake.calls.filter((c) => c.method === "PUT").at(-1)?.body).toEqual({ roles: ["viewer"], grants: [{ role: "author", site: "main", subtree: BLOG }] }));
-    expect((await screen.findByTestId("document-said")).textContent).toBe("Roles saved for Siri Dahl.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Saved roles for Siri Dahl.");
   });
 
   it("disables after a dry run that says what it revokes, with the dry run's token", async () => {
@@ -377,11 +377,11 @@ describe("People", () => {
     await openPerson("Per Hansen");
     await act("disable");
     const dialog = await screen.findByTestId("disable-dialog");
-    expect((await within(dialog).findByTestId("disable-revokes")).textContent).toBe("This ends 2 sessions, revokes 3 tokens, and ends 1 app connection.");
+    expect((await within(dialog).findByTestId("disable-revokes")).textContent).toBe("This ends 2 sessions, revokes 3 tokens, and revokes 1 app connection.");
     expect(dialog.getAttribute("role")).toBe("alertdialog");
     fireEvent.click(within(dialog).getByTestId("disable-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path.endsWith("/disable"))?.confirmToken).toBe("ct_disable"));
-    expect((await screen.findByTestId("document-said")).textContent).toBe("Per Hansen is disabled.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Disabled Per Hansen.");
     // The button that was pressed is gone.
     await waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
   });
@@ -399,12 +399,12 @@ describe("People", () => {
     await act("resend");
     fireEvent.click(within(await screen.findByTestId("resend-dialog")).getByTestId("resend-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)?.body).toEqual({ email: "kari@example.com" }));
-    expect((await screen.findByTestId("document-said")).textContent).toBe("Sent a new invitation to kari@example.com.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Resent invitation to kari@example.com.");
 
     await openPerson("Kari Nordmann");
     await act("revoke");
     fireEvent.click(within(await screen.findByTestId("revoke-dialog")).getByTestId("revoke-confirm"));
-    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("The invitation to Kari Nordmann is revoked."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Revoked invitation for Kari Nordmann."));
 
     await openPerson("Kari Nordmann");
     await act("delete");
@@ -412,7 +412,7 @@ describe("People", () => {
     await waitFor(() => expect((within(dialog).getByTestId("delete-confirm") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(within(dialog).getByTestId("delete-confirm"));
     await waitFor(() => expect(fake.calls.find((c) => c.method === "POST" && c.path.endsWith("/delete"))?.confirmToken).toBe("ct_delete"));
-    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Kari Nordmann is deleted."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Deleted Kari Nordmann."));
     expect(screen.getByTestId("people-list")).toBeTruthy();
   });
 
@@ -431,7 +431,7 @@ describe("People", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Email" }), { target: { value: "anne@example.com" } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name (optional)" }), { target: { value: "Anne Larsen" } });
     fireEvent.click(within(dialog).getByRole("radio", { name: /Get a link to share/ }));
-    expect(within(dialog).getByTestId("invite-confirm").textContent).toBe("Get link");
+    expect(within(dialog).getByTestId("invite-confirm").textContent).toBe("Generate link");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("invite-confirm"));
     const url = (await within(dialog).findByTestId("handed-link-url")) as HTMLInputElement;
@@ -443,14 +443,14 @@ describe("People", () => {
     expect(posts[1]!.confirmToken).toBe("ct_invite");
     expect(posts[1]!.idempotencyKey).toBeTruthy();
     expect(within(dialog).getByTestId("handed-link").textContent).toMatch(/Single-use link, valid until .*2099/);
-    expect(within(dialog).getByTestId("handed-link-trust").textContent).toBe("Anyone who opens it signs in as Anne Larsen. Share it only over a channel you trust.");
+    expect(within(dialog).getByTestId("handed-link-trust").textContent).toBe("Anyone with this link can sign in as Anne Larsen. Share it only over a trusted channel.");
     expect(within(dialog).getByRole("textbox", { name: "Invitation link for Anne Larsen" })).toBe(url);
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("handed-link-copy"));
     await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toBe("Copied"));
     expect(writeText).toHaveBeenCalledWith(link);
     fireEvent.click(within(dialog).getByTestId("invite-done"));
-    expect((await screen.findByTestId("document-said")).textContent).toBe("Invitation link created for Anne Larsen.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Created invitation link for Anne Larsen.");
     await waitFor(() => expect(screen.queryByTestId("invite-dialog")).toBeNull());
   });
 
@@ -467,10 +467,10 @@ describe("People", () => {
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Email" }), { target: { value: "anne@example.com" } });
     fireEvent.click(within(dialog).getByTestId("invite-confirm"));
     const alert = await within(dialog).findByRole("alert");
-    expect(alert.textContent).toContain("This host can't send email");
+    expect(alert.textContent).toContain("Email isn't configured on this host");
     expect(alert.textContent).toContain("Choose “Get a link to share” instead");
     expect((within(dialog).getByRole("radio", { name: /Get a link to share/ }) as HTMLInputElement).checked).toBe(true);
-    expect(within(dialog).getByTestId("invite-confirm").textContent).toBe("Get link");
+    expect(within(dialog).getByTestId("invite-confirm").textContent).toBe("Generate link");
     expect(await axeViolations()).toEqual([]);
     const first = fake.calls.find((c) => c.method === "POST" && c.path === `${BASE}/users`)!.idempotencyKey;
     fake.calls.length = 0;
@@ -500,12 +500,12 @@ describe("People", () => {
     await openPerson("Per Hansen");
     await act("recover");
     let dialog = await screen.findByTestId("recover-dialog");
-    expect(within(dialog).getByRole("heading").textContent).toBe("A recovery link for Per Hansen");
+    expect(within(dialog).getByRole("heading").textContent).toBe("Recovery link for Per Hansen");
     expect(dialog.textContent).toContain("registers a new passkey");
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("recover-confirm"));
     await waitFor(() => expect(fake.calls.find(recover)?.body).toEqual({}));
-    expect((await screen.findByTestId("document-said")).textContent).toBe("A recovery link went to per@example.com.");
+    expect((await screen.findByTestId("document-said")).textContent).toBe("Sent recovery link to per@example.com.");
 
     fake.calls.length = 0;
     await openPerson("Per Hansen");
@@ -518,14 +518,14 @@ describe("People", () => {
     expect(calls.map((c) => c.path.endsWith("?dryRun=true"))).toEqual([true, false]);
     expect(calls[1]!.confirmToken).toBe("ct_recover");
     expect(calls[1]!.body).toEqual({ delivery: "link" });
-    expect(within(dialog).getByTestId("handed-link-trust").textContent).toContain("signs in as Per Hansen");
+    expect(within(dialog).getByTestId("handed-link-trust").textContent).toContain("can sign in as Per Hansen");
     // Without the clipboard: the link is selected to copy by hand.
     Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.reject(new Error("denied")) }, configurable: true });
     fireEvent.click(within(dialog).getByTestId("handed-link-copy"));
-    await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toContain("the link is selected"));
+    await waitFor(() => expect(within(dialog).getByTestId("handed-link-status").textContent).toContain("The link is selected"));
     expect(await axeViolations()).toEqual([]);
     fireEvent.click(within(dialog).getByTestId("recover-done"));
-    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Recovery link created for Per Hansen."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Created recovery link for Per Hansen."));
   });
 
   it("sends an invitation again as a link to share instead", async () => {
@@ -546,15 +546,15 @@ describe("People", () => {
       [`${BASE}/users`, { email: "kari@example.com", delivery: "link" }, "ct_resend"],
     ]);
     fireEvent.click(within(dialog).getByTestId("resend-done"));
-    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Invitation link created for Kari Nordmann."));
+    await waitFor(() => expect(screen.getByTestId("document-said").textContent).toBe("Created invitation link for Kari Nordmann."));
   });
 
   it("speaks Norwegian", async () => {
     renderAt("/admin/people", peopleHost(undefined, accessOf({ operations: [...(accessOf()["operations"] as string[]), ...PEOPLE_OPS], permissions: ["users.manage"], preferences: { language: "nb" } })));
     expect(await screen.findByRole("heading", { level: 1, name: "Personer" })).toBeTruthy();
     const table = await screen.findByTestId("people-list");
-    expect(within(table).getByText("Per Hansen").closest("tr")!.textContent).toContain("2 passnøkler, et passord og Corp SSO");
-    expect(within(table).getByText("Kari Nordmann").closest("tr")!.textContent).toContain("Redaktørfra konfigurasjonen");
+    expect(within(table).getByText("Per Hansen").closest("tr")!.textContent).toContain("2 passnøkler, passord og Corp SSO");
+    expect(within(table).getByText("Kari Nordmann").closest("tr")!.textContent).toContain("Redaktørfra konfigurasjon");
     expect(await axeViolations()).toEqual([]);
   });
 });
@@ -581,7 +581,7 @@ describe("confirming it's you", () => {
     expect(within(dialog).getByTestId("people-step-up").textContent).toContain("verify your identity first");
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Email" }), { target: { value: "anne@example.com" } });
     fireEvent.change(within(dialog).getByRole("textbox", { name: "Name (optional)" }), { target: { value: "Anne Larsen" } });
-    fireEvent.click(within(dialog).getByRole("button", { name: /Language of the email/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: /Email language/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Norwegian Bokmål" }));
     fireEvent.click(await within(dialog).findByRole("checkbox", { name: /Editor/ }));
     fireEvent.click(within(dialog).getByRole("radio", { name: /Get a link to share/ }));
@@ -593,10 +593,10 @@ describe("confirming it's you", () => {
     const stepped = fakeHost(libraryPeople());
     const { router } = renderAt(back, stepped);
     dialog = await screen.findByTestId("invite-dialog");
-    expect(within(dialog).getByTestId("people-resumed").textContent).toContain("Nothing has been done yet");
+    expect(within(dialog).getByTestId("people-resumed").textContent).toContain("Not completed yet");
     expect((within(dialog).getByRole("textbox", { name: "Email" }) as HTMLInputElement).value).toBe("anne@example.com");
     expect((within(dialog).getByRole("textbox", { name: "Name (optional)" }) as HTMLInputElement).value).toBe("Anne Larsen");
-    expect(within(dialog).getByRole("button", { name: /Their language/ }).textContent).toContain("Norwegian Bokmål");
+    expect(within(dialog).getByRole("button", { name: /Language/ }).textContent).toContain("Norwegian Bokmål");
     expect(((await within(dialog).findByRole("checkbox", { name: /Editor/ })) as HTMLInputElement).checked).toBe(true);
     expect((within(dialog).getByRole("radio", { name: /Get a link to share/ }) as HTMLInputElement).checked).toBe(true);
     expect(sessionStorage.getItem("aronia:people-intent")).toBeNull();
@@ -703,7 +703,7 @@ describe("confirming it's you", () => {
     const intent = { kind: "delete", user: "nora@example.com" } as const;
     renderAt("/admin/people?resume=0123456789abcdef0123456789abcdef", fakeHost(libraryPeople()));
     await screen.findByTestId("people-list");
-    expect((await screen.findByTestId("toast")).textContent).toContain("Nothing was done. Start again.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("Action canceled. Start again.");
     expect(screen.queryByRole("alertdialog")).toBeNull();
     const nonce = keepPeopleIntent(OLA, intent, 1_000);
     expect(takePeopleIntent(OLA, nonce, 1_000 + 16 * 60_000)).toBeNull();
