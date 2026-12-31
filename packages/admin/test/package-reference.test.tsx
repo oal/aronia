@@ -251,7 +251,7 @@ const rowOf = (path: string) => document.querySelector<HTMLElement>(`form.editor
 
 describe("a reference whose target type isn't in the site's model", () => {
   it("is hidden in the form while empty, and shown with its stored value, warning and Remove (no Choose) when it has one", async () => {
-    const warning = { code: "fieldInvalid", path: "/fields/successPage", message: "'successPage' can't have a value, since the model has no type it can point to: remove it" };
+    const warning = { code: "fieldInvalid", path: "/fields/successPage", message: "'successPage' can't have a value, since there is no type of content it can point to: remove the value" };
     const fake = host({ fields: fullValues(), warnings: [warning] });
     await open(fake.fake);
     const page = rowOf("successPage");
@@ -274,7 +274,7 @@ describe("a reference whose target type isn't in the site's model", () => {
     title.focus();
     fireEvent.change(title, { target: { value: "Survey 2" } });
     fireEvent.blur(title);
-    await waitFor(() => expect(screen.getByText(/has no type it can point to/)).toBeTruthy());
+    await waitFor(() => expect(screen.getByText(/no type of content it can point to/)).toBeTruthy());
     expect(rowOf("successPage")).not.toBeNull();
   });
 
@@ -423,7 +423,7 @@ describe("a reference whose target type isn't in the site's model", () => {
         status: 422,
         code: "validation",
         reason: "invalidContent",
-        errors: [{ pointer: "/fields/successPage", code: "fieldInvalid", message: "'successPage' can't have a value, since the model has no type it can point to: remove it", entry: ID, locale: "en" }],
+        errors: [{ pointer: "/fields/successPage", code: "fieldInvalid", message: "'successPage' can't have a value, since there is no type of content it can point to: remove the value", entry: ID, locale: "en" }],
       };
       return { ...invalidEntry(ID, problem), body: { ...(invalidEntry(ID, problem).body as JsonObject), warnings: [] } };
     };
@@ -432,7 +432,7 @@ describe("a reference whose target type isn't in the site's model", () => {
     fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     await act(async () => fireEvent.click(await screen.findByRole("menuitem", { name: "Check for problems" })));
     const panel = await screen.findByTestId("problems-panel");
-    await within(panel).findByText(/has no type it can point to/);
+    await within(panel).findByText(/no type of content it can point to/);
     fireEvent.click(within(panel).getByRole("button", { name: "Go to field" }));
     await waitFor(() => expect(document.querySelector('[data-path="successPage"]')?.hasAttribute("data-target")).toBe(true));
   });

@@ -474,7 +474,7 @@ public static class FieldValues
     /// <summary>What is wrong with a reference to an entry of <paramref name="type"/>, which isn't one of the <paramref name="allowed"/> types.</summary>
     internal static string WrongTarget(IReadOnlyList<string> allowed, object? id, string type) =>
         allowed.Count == 0
-            ? $"can't have a value, since the model has no type it can point to: remove '{id}', a '{type}'"
+            ? "can't have a value, since there is no type of content it can point to: remove the value"
             : $"must point to {(allowed.Count == 1 ? "a" : "one of")} {string.Join(", ", allowed.Select(a => $"'{a}'"))}; '{id}' is a '{type}'";
 
     /// <summary>Checks an embedded component's fields: a component in a list (<c>type</c>) or in rich text (<c>componentType</c>).</summary>

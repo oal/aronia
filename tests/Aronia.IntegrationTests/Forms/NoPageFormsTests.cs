@@ -160,7 +160,7 @@ public sealed class NoPageFormsTests
         });
 
         var problem = refused.Problem(HttpStatusCode.UnprocessableEntity, "validation", "fieldInvalid");
-        Assert.Contains("can't have a value, since the model has no type it can point to", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains("can't have a value, since there is no type of content it can point to", (string?)problem["detail"], StringComparison.Ordinal);
     }
 
     [Fact]
