@@ -131,6 +131,8 @@ namespace Aronia.Json;
 [JsonSerializable(typeof(HandlerForgetResult))]
 [JsonSerializable(typeof(ListEventTypes))]
 [JsonSerializable(typeof(EventTypeList))]
+[JsonSerializable(typeof(ListEvents))]
+[JsonSerializable(typeof(EventList))]
 [JsonSerializable(typeof(Aronia.Media.CreateUpload))]
 [JsonSerializable(typeof(Aronia.Media.GetUpload))]
 [JsonSerializable(typeof(Aronia.Media.UploadResult))]

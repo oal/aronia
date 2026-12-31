@@ -5,6 +5,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
 using Aronia.Postgres;
 using Aronia.Content;
+using Aronia.Events;
 using Aronia.Identity;
 using Aronia.Operations;
 using Aronia.Operations.Access;
@@ -710,5 +711,53 @@ public sealed class ChangesetSiteTests
         var refused = await Assert.ThrowsAsync<ProblemException>(() => AsAsync(host, main, new ApplyPlan { Plan = Plan() }));
         Assert.Equal("not_found", refused.Problem.Code.WireName());
         Assert.Equal("changeset", refused.Problem.Reason);
+    }
+
+    [Fact]
+    public async Task An_audit_reader_limited_to_a_site_sees_no_event_of_an_entry_or_changeset_of_another_site()
+    {
+        const string SiteAuditor = "site-auditor@example.com";
+        await using var host = await StartAsync(new Dictionary<string, string?>
+        {
+            // A platform permission (audit.read) needs a grant without limits; the content grant is limited to main.
+            ["Aronia:Access:Roles:auditReader:0"] = "audit.read",
+            ["Aronia:Access:Grants:siteAuditorAudit:User"] = SiteAuditor,
+            ["Aronia:Access:Grants:siteAuditorAudit:Roles:0"] = "auditReader",
+            ["Aronia:Access:Grants:siteAuditorContent:User"] = SiteAuditor,
+            ["Aronia:Access:Grants:siteAuditorContent:Roles:0"] = "viewer",
+            ["Aronia:Access:Grants:siteAuditorContent:Site"] = "main",
+        });
+        var (content, sets) = await SeedAsync(host);
+        var auditor = await ActorAsync(host, SiteAuditor);
+
+        // Pages are full until the last, and no event names an entry or changeset the reader can't see.
+        var all = new List<EventView>();
+        string? cursor = null;
+        do
+        {
+            var page = await AsAsync(host, auditor, new ListEvents { Limit = 2, Cursor = cursor });
+            Assert.True(page.Next is null || page.Items.Count == 2);
+            all.AddRange(page.Items);
+            cursor = page.Next;
+        }
+        while (cursor is not null);
+        Assert.NotEmpty(all);
+        Assert.DoesNotContain(all, e => e.Entry == content.DocsPage);
+        Assert.DoesNotContain(all, e => e.Changeset == sets.InDocs || e.Changeset == sets.AbandonedDocs || e.Changeset == sets.PublishedDocs);
+        Assert.Contains(all, e => e.Entry == content.MainPage);
+        Assert.Contains(all, e => e.Entry == content.Author);
+        Assert.Contains(all, e => e.Changeset == sets.InMain);
+        Assert.Contains(all, e => e.Changeset == sets.InBoth);
+        Assert.Contains(all, e => e.Changeset == sets.OfShared);
+        Assert.Contains(all, e => e.Changeset == sets.Empty);
+
+        // A hidden id gives an empty page, never a 404; a visible one has events.
+        var hidden = await AsAsync(host, auditor, new ListEvents { Entry = content.DocsPage });
+        Assert.Empty(hidden.Items);
+        Assert.Null(hidden.Next);
+        var hiddenChangeset = await AsAsync(host, auditor, new ListEvents { Changeset = sets.InDocs });
+        Assert.Empty(hiddenChangeset.Items);
+        Assert.Null(hiddenChangeset.Next);
+        Assert.NotEmpty((await AsAsync(host, auditor, new ListEvents { Entry = content.MainPage, Limit = 100 })).Items);
     }
 }

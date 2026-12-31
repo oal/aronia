@@ -1025,7 +1025,7 @@ export function libraryWorld(): Handler {
     if (path.startsWith("/users") || path.startsWith("/roles")) return peopleState(call);
     if (path.startsWith("/passkeys") || path.startsWith("/connections")) return settingsStateHost(call);
     if (path.startsWith("/statistics/")) return statistics(call);
-    if (/^\/(webhooks|jobs|handlers|events\/types)/.test(path)) return system(call);
+    if (/^\/(webhooks|jobs|handlers|events)(\/|$)/.test(path)) return system(call);
     if (path.startsWith("/redirects")) return redirectStore.handler(call);
     if (path === "/entries" && call.method === "POST") {
       const made = createEntry(call);

@@ -1,6 +1,6 @@
-// The System section (docs/spec/13-admin.md#system): webhooks, jobs and event handlers, for whoever holds their
-// permissions, a tab for each one held. Every rule is the core's: forms are checked by dry runs, refusals show as they
-// come, and a destructive job's step-up is asked for by the core.
+// The System section (docs/spec/13-admin.md#system): webhooks, jobs, event handlers and the event log, for whoever
+// holds their permissions, a tab for each one held. Every rule is the core's: forms are checked by dry runs, refusals
+// show as they come, and a destructive job's step-up is asked for by the core.
 import { Link, Navigate, Outlet } from "@tanstack/react-router";
 import { systemTabs, useAccess, type SystemTab } from "../../app.js";
 import { Icon, type IconName } from "../../components/icons.js";
@@ -9,10 +9,11 @@ import { EmptyState, PageHeader } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import type { PlainKey } from "../../i18n/types.js";
 
-const TABS: { readonly [tab in SystemTab]: { to: "/system/webhooks" | "/system/jobs" | "/system/handlers"; label: PlainKey; icon: IconName } } = {
+const TABS: { readonly [tab in SystemTab]: { to: "/system/webhooks" | "/system/jobs" | "/system/handlers" | "/system/events"; label: PlainKey; icon: IconName } } = {
   webhooks: { to: "/system/webhooks", label: "system.tab.webhooks", icon: "link" },
   jobs: { to: "/system/jobs", label: "system.tab.jobs", icon: "clock" },
   handlers: { to: "/system/handlers", label: "system.tab.handlers", icon: "bolt" },
+  events: { to: "/system/events", label: "system.tab.events", icon: "history" },
 };
 
 /** The section's frame: its heading and a tab for each permission the actor holds; the tab's page below. */

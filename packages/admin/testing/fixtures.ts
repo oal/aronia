@@ -1663,9 +1663,9 @@ export function schemaHost(options: { approved?: boolean; upToDate?: boolean } =
 export interface SystemOptions {
   /** audit.ledger waits for another operation instead of failing, and a parked replay waited too. */
   waiting?: boolean;
-  /** Which System permissions the actor holds (all three by default). */
-  permissions?: readonly ("webhooks.manage" | "jobs.run" | "handlers.manage")[];
-  /** No webhooks, no handlers. */
+  /** Which System permissions the actor holds (all four by default). */
+  permissions?: readonly ("webhooks.manage" | "jobs.run" | "handlers.manage" | "audit.read")[];
+  /** No webhooks, no handlers, no events. */
   empty?: boolean;
   /** A restored database: jobs and handlers held back. */
   restored?: boolean;
@@ -1675,22 +1675,128 @@ export interface SystemOptions {
   testFails?: boolean;
 }
 
-const systemOperations = [...operations, "webhooks.list", "webhooks.get", "webhooks.create", "webhooks.update", "webhooks.delete", "webhooks.test", "webhooks.deliveries", "webhooks.redeliver", "events.types", "jobs.list", "jobs.get", "jobs.run", "jobs.getRun", "handlers.list", "handlers.failures", "handlers.replay", "handlers.skip", "handlers.forget"];
+const systemOperations = [...operations, "webhooks.list", "webhooks.get", "webhooks.create", "webhooks.update", "webhooks.delete", "webhooks.test", "webhooks.deliveries", "webhooks.redeliver", "events.types", "events.list", "jobs.list", "jobs.get", "jobs.run", "jobs.getRun", "handlers.list", "handlers.failures", "handlers.replay", "handlers.skip", "handlers.forget"];
 
 export const eventTypes: Json = {
   items: [
-    ["entry.created", "draft", true, "Entry created", "Oppføring opprettet"],
-    ["entry.draftSaved", "draft", true, "Draft saved", "Utkast lagret"],
-    ["entry.published", "published", true, "Entry published", "Oppføring publisert"],
-    ["entry.unpublished", "none", true, "Entry unpublished", "Oppføring avpublisert"],
-    ["entry.deleted", "none", true, "Entry deleted", "Oppføring slettet"],
-    ["changeset.created", "none", false, "Changeset created", "Endringssett opprettet"],
-    ["changeset.published", "none", false, "Changeset published", "Endringssett publisert"],
-    ["schema.planApproved", "none", false, "Schema plan approved", "Skjemaplan godkjent"],
-    ["user.invited", "none", false, "Person invited", "Person invitert"],
-    ["form.submitted", "none", false, "Form submitted", "Skjema sendt"],
-  ].map(([name, document, entry, en, nb]) => ({ name: name as string, retention: "30 days", document: document as string, entry: entry as boolean, label: { en: en as string, nb: nb as string } })),
+    ["entry.created", "audit", "draft", true, "Entry created", "Oppføring opprettet"],
+    ["entry.draftSaved", "draft", "draft", true, "Draft saved", "Utkast lagret"],
+    ["entry.published", "audit", "published", true, "Entry published", "Oppføring publisert"],
+    ["entry.unpublished", "audit", "none", true, "Entry unpublished", "Oppføring avpublisert"],
+    ["entry.deleted", "audit", "none", true, "Entry deleted", "Oppføring slettet"],
+    ["changeset.created", "audit", "none", false, "Changeset created", "Endringssett opprettet"],
+    ["changeset.published", "audit", "none", false, "Changeset published", "Endringssett publisert"],
+    ["schema.planApproved", "audit", "none", false, "Schema plan approved", "Skjemaplan godkjent"],
+    ["user.invited", "audit", "none", false, "Person invited", "Person invitert"],
+    ["form.submitted", "audit", "none", false, "Form submitted", "Skjema sendt"],
+  ].map(([name, retention, document, entry, en, nb]) => ({ name: name as string, retention: retention as string, document: document as string, entry: entry as boolean, label: { en: en as string, nb: nb as string } })),
 };
+
+const serviceActor = { kind: "service", id: "service:0195f3a2-6666-7000-8000-000000000001", client: "Search index", name: "Search index" };
+
+/**
+ * The System section's event log: a person's act, an agent's, a service's, one refusal and one draft event, then
+ * enough draft saves to have a second page.
+ */
+export const eventLog: Json[] = [
+  {
+    id: "0195f3a2-4444-7000-8000-000000000001",
+    type: "entry.published",
+    retention: "audit",
+    entry: ids.hours,
+    changeset: null,
+    actor: people.ola,
+    at: ago(5),
+    payload: { type: "landingPage", site: "main", parts: [{ locale: "en", version: "0195f3a2-5555-7000-8000-000000000001", number: 2, changedFields: ["title"] }], locales: ["en"], routes: [{ site: "main", locale: "en", path: "/opening-hours" }], moved: [] },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000002",
+    type: "changeset.updated",
+    retention: "audit",
+    entry: null,
+    changeset: changesets.april,
+    actor: people.claude,
+    at: ago(12),
+    payload: { title: "April programme", kind: "named", state: "open", version: 4 },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000003",
+    type: "token.created",
+    retention: "audit",
+    entry: null,
+    changeset: null,
+    actor: serviceActor,
+    at: ago(30),
+    payload: { token: "0195f3a2-6666-7000-8000-000000000002", kind: "service", name: "Search index", user: null, client: null, scopes: ["content:read"], site: "main" },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000004",
+    type: "operation.refused",
+    retention: "audit",
+    entry: ids.hours,
+    changeset: null,
+    actor: people.nora,
+    at: ago(45),
+    payload: { operation: "entries.update", reason: "missingPermission" },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000005",
+    type: "entry.draftSaved",
+    retention: "draft",
+    entry: ids.about,
+    changeset: changesets.claude,
+    actor: people.claude,
+    at: ago(60),
+    payload: { locale: "en", revision: 3, changedFields: ["title"], fields: ["title"] },
+  },
+  {
+    id: "0195f3a2-4444-7000-8000-000000000006",
+    type: "gone.submitted",
+    retention: "audit",
+    entry: null,
+    changeset: null,
+    actor: people.ola,
+    at: ago(90),
+    payload: { note: "A type this host no longer knows" },
+  },
+  ...Array.from({ length: 16 }, (_, i) => ({
+    id: `0195f3a2-4444-7000-8000-${String(100 + i).padStart(12, "0")}`,
+    type: "entry.draftSaved",
+    retention: "draft",
+    entry: ids.about,
+    changeset: null,
+    actor: i % 2 === 0 ? people.ola : people.nora,
+    at: ago(120 + i * 30),
+    payload: { locale: "en", revision: i + 1, changedFields: ["title"], fields: ["title"] },
+  })),
+];
+
+/** events.list's answer for a query string, over {@link eventLog}: the filters the admin uses, newest first, paged by offset. */
+export function eventsAnswer(query: URLSearchParams): Json {
+  const type = query.get("type");
+  const actor = query.get("actor");
+  const client = query.get("client");
+  const entry = query.get("entry");
+  const changeset = query.get("changeset");
+  const since = query.get("since");
+  const limit = Math.min(100, Math.max(1, Number(query.get("limit") ?? 20) || 20));
+  const offset = Math.max(0, Number(query.get("cursor") ?? 0) || 0);
+  const rows = eventLog.filter((raw) => {
+    const e = raw as { [key: string]: Json };
+    const kind = String(e["type"]);
+    const who = e["actor"] as { [key: string]: Json };
+    if (type && type !== "*" && !(kind === type || (type.endsWith(".*") && kind.startsWith(type.slice(0, -1))))) return false;
+    if (actor && String(who["id"]) !== (actor === "me" ? people.ola.id : actor)) return false;
+    if (client && who["client"] !== client) return false;
+    if (entry && e["entry"] !== entry) return false;
+    if (changeset && e["changeset"] !== changeset) return false;
+    if (since && String(e["at"]) < since) return false;
+    return true;
+  });
+  const items = rows.slice(offset, offset + limit);
+  const next = offset + limit < rows.length ? String(offset + limit) : null;
+  return { items, next };
+}
 
 const webhookBase = {
   sites: [] as string[],
@@ -1886,7 +1992,7 @@ const busyWait = {
 /** The System section's host: webhooks, jobs and handlers as an administrator sees them. */
 export function systemHost(options: SystemOptions = {}): Handler {
   const library = libraryHost();
-  const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage"];
+  const permissions = options.permissions ?? ["webhooks.manage", "jobs.run", "handlers.manage", "audit.read"];
   const steppedUp = !options.needsStepUp;
   const tests: { [key: string]: Json }[] = [];
   const ledger = options.waiting ? { ...handlers.ledger, waitingOn: { ...handlers.ledger.waitingOn, ...busyWait } } : handlers.ledger;
@@ -1901,6 +2007,7 @@ export function systemHost(options: SystemOptions = {}): Handler {
     const body = (call.body ?? {}) as { [key: string]: Json };
     if (path === `${BASE}/access`) return ok(accessOf({ operations: systemOperations, permissions: ["content.read", "content.write", ...permissions] }));
     if (path === `${BASE}/events/types`) return ok(eventTypes);
+    if (path === `${BASE}/events` && call.method === "GET") return ok(options.empty ? { items: [], next: null } : eventsAnswer(url.searchParams));
     // Webhooks
     if (path === `${BASE}/webhooks` && call.method === "GET") return ok({ items: options.empty ? [] : Object.values(webhooks) });
     if (path === `${BASE}/webhooks` && call.method === "POST") {

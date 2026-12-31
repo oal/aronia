@@ -565,6 +565,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     "webhooks.deliveries",
     "webhooks.redeliver",
     "events.types",
+    "events.list",
     "jobs.list",
     "jobs.get",
     "jobs.getRun",

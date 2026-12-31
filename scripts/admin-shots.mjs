@@ -5701,7 +5701,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     await a.page.waitForURL(/\/admin\/system\/webhooks$/, { timeout: 15_000 });
     await a.page.getByRole("heading", { level: 1, name: "System" }).waitFor({ timeout: 15_000 });
     const tabs = a.page.getByRole("navigation", { name: "System sections" });
-    if ((await tabs.getByRole("link").allInnerTexts()).map((t) => t.trim()).join("|") !== "Webhooks|Jobs|Event handlers") fail(`the System tabs: ${await tabs.innerText()}`);
+    if ((await tabs.getByRole("link").allInnerTexts()).map((t) => t.trim()).join("|") !== "Webhooks|Jobs|Event handlers|Events") fail(`the System tabs: ${await tabs.innerText()}`);
     ok("System opens from the panel on its first tab, with a tab for each permission");
 
     // 2. A webhook made in the form: entry events only offer the document; the dry run refuses an unknown field.
@@ -5836,7 +5836,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
 
     // 8. Norwegian and dark; phone width and reflow at 320 px on every tab.
     const nb = await open({ storageState, lang: "nb", theme: "dark" });
-    for (const [tab, name] of [["webhooks", "webhooks"], [`webhooks/${hook.id}`, "webhook"], ["jobs", "jobs"], ["jobs/demo.report", "job"], ["handlers", "handlers"]]) {
+    for (const [tab, name] of [["webhooks", "webhooks"], [`webhooks/${hook.id}`, "webhook"], ["jobs", "jobs"], ["jobs/demo.report", "job"], ["handlers", "handlers"], ["events", "events"]]) {
       await nb.page.goto(`${host}/admin/system/${tab}`);
       await nb.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
       await check(nb.page, nb.errors, `System ${tab} (nb, dark)`, { strict: true });
@@ -5844,7 +5844,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     }
     await nb.context.close();
     const phone = await open({ storageState, device: "phone" });
-    for (const tab of ["webhooks", "jobs", "handlers"]) {
+    for (const tab of ["webhooks", "jobs", "handlers", "events"]) {
       await phone.page.goto(`${host}/admin/system/${tab}`);
       await phone.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
       await check(phone.page, phone.errors, `System ${tab} (phone)`, { strict: true });
@@ -5853,7 +5853,7 @@ export async function m18cFlow({ browser, host, storageState, out, dev, passkeys
     }
     await phone.context.close();
     const narrow = await open({ storageState, viewport: { width: 320, height: 640 } });
-    for (const tab of ["webhooks", `webhooks/${hook.id}`, "jobs", "handlers"]) {
+    for (const tab of ["webhooks", `webhooks/${hook.id}`, "jobs", "handlers", "events"]) {
       await narrow.page.goto(`${host}/admin/system/${tab}`);
       await narrow.page.locator(".system-page :is(table, ul, .card)").first().waitFor({ timeout: 15_000 });
       await noSidewaysScroll(narrow.page, `System ${tab} at 320 px`);

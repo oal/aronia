@@ -224,6 +224,7 @@ describe("the demonstration's scenes", () => {
     expect(((await ask(host, "GET", "/webhooks"))["items"] as Body[]).length).toBe(5);
     expect(((await ask(host, "GET", "/jobs"))["items"] as Body[]).length).toBe(3);
     expect(((await ask(host, "GET", "/handlers"))["items"] as Body[]).length).toBe(3);
+    expect(((await ask(host, "GET", "/events"))["items"] as Body[]).length).toBeGreaterThan(0);
   });
 
   it("keeps the journal world's people, settings and assets in memory", async () => {
