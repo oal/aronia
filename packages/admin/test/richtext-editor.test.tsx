@@ -1929,6 +1929,9 @@ describe("the @ menu", () => {
       const tr = editor.state.tr.replaceWith(0, editor.state.doc.content.size, replacement.content).setMeta(EXTERNAL_CHANGE, true);
       editor.view.dispatch(tr);
     });
+    // Let an autosave answer come back with the old value in a new object: it must not replace the outside change.
+    await new Promise((r) => setTimeout(r, 1500));
+    expect(editor.state.doc.textContent).toBe("Changed elsewhere.");
     read.resolve({ status: 200, body: { id: OTHER, type: "article", locale: "en", sys: { title: TITLE, url: "/another-article" }, fields: {} } });
     await waitFor(() => expect(announcer()).toBe("Couldn't insert link because the text changed."));
     expect(editor.state.doc.textContent).toBe("Changed elsewhere.");
