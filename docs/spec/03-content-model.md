@@ -531,7 +531,8 @@ changeset.
   `approvalStale` as the cause. Change the time or unschedule it.
 - **A passed end time.** Content whose effective end time would already have passed at the moment it is published is
   refused (`publishUntilPassed`): a direct publish fails at now, an open changeset's publish and `changesets.validate`
-  report it, and a failed changeset is validated at now rather than its old `publishAt`. A scheduled changeset is judged
+  report it, and a failed changeset is validated at now rather than its old `publishAt`. It is reported before the
+  refusals of the unpublish it would cause (`referenced`, `liveChildren`, `mountInUse`). A scheduled changeset is judged
   at its own `publishAt`, so one that runs late after downtime still publishes and its end time then falls due in the
   same run. Sync carries a time through its own path and is not refused.
 - **Refused when set.** A time is refused if the unpublish would be refused then: live content requires the entry (a

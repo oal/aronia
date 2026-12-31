@@ -157,19 +157,17 @@ internal static class PublishUntilRules
         }
     }
 
-    public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, EntryOutcome outcome,
-        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> required, DateTimeOffset? publishMoment, CancellationToken ct)
+    /// <summary>
+    /// Refuses content whose effective end time has already passed at <paramref name="publishMoment"/>: it can't go
+    /// live again, because the worker would take it down at its next run. Checked before the refusals of the unpublish
+    /// it would cause (referrers, children, a mount), since the time in the publish can't succeed whatever they do. A
+    /// scheduled changeset is judged at its own publishAt, so one that runs late after downtime still publishes; sync
+    /// carries its own times.
+    /// </summary>
+    public static void ValidatePassed(OperationContext ctx, FutureState state, EntryOutcome outcome, DateTimeOffset? publishMoment)
     {
         var after = outcome.After;
-        var before = outcome.Before;
         var entry = after.Entry;
-        var timeChanges = outcome.Plan.PublishUntilChanges;
-        if (timeChanges.Count > 0)
-        {
-            await CheckSetAsync(ctx, state, outcome, required, timeChanges, ct).ConfigureAwait(false);
-        }
-        // A passed time can't go live again: the worker would take it down at its next run. A scheduled changeset is
-        // judged at its own publishAt, so one that runs late after downtime still publishes; sync carries its own times.
         if (entry.Lifecycle != "active" || entry.CreatedIn is not null || after.AllParts.All(p => p.Published is null))
         {
             return;
@@ -183,11 +181,27 @@ internal static class PublishUntilRules
                 {
                     continue;
                 }
-                if (PublishUntilRules.Effective(after, key.Locale) is { } end && end <= dueAt)
+                if (Effective(after, key.Locale) is { } end && end <= dueAt)
                 {
                     throw Passed(entry, key.Locale, end, dueAt);
                 }
             }
+        }
+    }
+
+    public static async ValueTask ValidateAsync(OperationContext ctx, FutureState state, EntryOutcome outcome,
+        IReadOnlyList<(DocumentKey Key, ReferenceOccurrence Ref)> required, CancellationToken ct)
+    {
+        var after = outcome.After;
+        var entry = after.Entry;
+        var timeChanges = outcome.Plan.PublishUntilChanges;
+        if (timeChanges.Count > 0)
+        {
+            await CheckSetAsync(ctx, state, outcome, required, timeChanges, ct).ConfigureAwait(false);
+        }
+        if (entry.Lifecycle != "active" || entry.CreatedIn is not null || after.AllParts.All(p => p.Published is null))
+        {
+            return;
         }
         // Rule 8 guards publishing and setting an end time, and an unpublish that leaves the entry live in another
         // language: the language that stays can be reached through fallback by a referrer that outlives its end. A due
