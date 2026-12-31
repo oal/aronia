@@ -483,9 +483,14 @@ const ADDED = [
   { url: /^\/entries\//, path: /^\/body\/sys\/visibilityChanged$/, is: same(false), why: 'whether a draft changes the visibility' },
   { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/visibility$/, is: same(null), why: "the change to an entry's visibility" },
   { url: /^\/entries\//, path: /^\/body\/sys\/publishUntil(Changed|Entry|Failed|Locale)?$/, is: same(null), why: "an entry's end time: none set" },
+  { url: /^\/entries\//, path: /^\/body\/sys\/address$/, is: (v) => v === null || (typeof v === 'string' && v.startsWith('/')), why: "an entry's address in the layer read, or none" },
   { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/publishUntil$/, is: same(null), why: "the change to an entry's end time" },
+  { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/since$/, is: same(null), why: 'what the diff is compared with: none' },
+  { url: /^\/changesets\/[^/]+\/diff$/, path: /^\/body\/entries\/\d+\/since$/, is: same(null), why: "what an entry's diff is compared with: none" },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/sites$/, is: same(['main']), why: 'the sites a changeset changes' },
   { url: /^\/changesets\/[^/]+$/, path: /^\/body\/mayRename$/, is: same(null), why: 'whether someone limited to some sites may rename the changeset: not asked for anyone else' },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/wantedPublishAt$/, is: same(null), why: "a changeset's wanted publish time: none" },
+  { url: /^\/changesets\/[^/]+$/, path: /^\/body\/review\/approvers$/, is: (v) => Array.isArray(v?.names) && v.names.length === 0 && v.count === 0 && v.you === true, why: 'who must approve: no one, and you are its author' },
 ];
 let models = null; // { from, before, after }: the version compared with, and both versions' manifests (check-dev reads them)
 
@@ -499,6 +504,13 @@ const at = (root, path) => path.split('/').slice(1).reduce((o, k) => o?.[k], roo
 function upgradeAllowance(url, d) {
   const changed = CHANGED.find((c) => c.url.test(url) && c.path.test(d.path));
   if (changed) return !hasCommit(models.from, changed.commit) && changed.is(d) ? `${changed.why} (${changed.commit})` : null;
+  // A type the model gained since the old version: the old database has none of it, and HEAD lists it empty.
+  const addedType = /^\/api\/query\/v1\/entries\?site=main&type=([^&]+)&/.exec(url)?.[1];
+  if (d.path === '' && d.before === undefined && d.after?.status === 200 && addedType
+      && !models.before.types.some((t) => t.key === addedType) && models.after.types.some((t) => t.key === addedType)
+      && (d.after.body?.items ?? []).length === 0) {
+    return `the type ${addedType} added by the sample's model has no entries in the old database`;
+  }
   if (!d.added) return null;
   const parent = at(d.old, d.path.replace(/\/[^/]+$/, ''));
   const named = ADDED.find((a) => (!a.url || a.url.test(url)) && a.path.test(d.path) && (!a.link || parent?.kind === 'internal'));
