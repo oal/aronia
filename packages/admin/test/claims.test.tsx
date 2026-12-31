@@ -8,6 +8,7 @@ import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { anna, BASE, ingrid, PAGE, pathOf, Shared } from "./sharedHost.js";
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { ClaimKeeper } from "../src/editor/claims.js";
+import { EditorSession } from "../src/editor/session.js";
 import { pathOf as modelPathOf } from "../src/model/patch.js";
 import { memoryRouter } from "../src/router.js";
 
@@ -176,6 +177,61 @@ describe("a field of the open form", () => {
     expect(calls).toHaveLength(1);
     keeper.resume((field) => field === "summary");
     await waitFor(() => expect(calls.slice(1).sort()).toEqual(["drafts.lease heading", "drafts.lease summary"]));
+  });
+
+  it("keeps the claim holder's value and saves the other field of a retried mixed batch", async () => {
+    const site = new Shared();
+    const real = site.api(ingrid);
+    let lose = true;
+    const api: AuthoringClient = {
+      call: (async (...args: unknown[]) => {
+        const result = await (real.call as (...a: unknown[]) => Promise<unknown>)(...args);
+        if (args[0] === "entries.update" && lose) {
+          lose = false;
+          throw new TypeError("Failed to fetch");
+        }
+        return result;
+      }) as AuthoringClient["call"],
+      stream: real.stream,
+    };
+    const entry = await real.call("entries.get", { entry: PAGE });
+    const session = new EditorSession(api, { entry: PAGE, locale: null, changeset: null }, entry, { delay: 1e9, me: ingrid.id, takenNote: "Typed after" });
+    session.set("heading", "MINE");
+    session.set("summary", "MINE SUMMARY");
+    await session.flush();
+    expect([site.entries[PAGE]!.fields["heading"], site.entries[PAGE]!.fields["summary"]]).toEqual(["MINE", "MINE SUMMARY"]);
+
+    // Anna claims heading and saves her own words there.
+    const annaApi = site.api(anna);
+    await annaApi.call("drafts.lease", { entry: PAGE, locale: null, target: "shared", field: "heading" });
+    const annaEntry = await annaApi.call("entries.get", { entry: PAGE });
+    await annaApi.call("entries.update", { entry: PAGE, locale: null, target: "shared", set: { heading: "ANNA" }, baseRevision: annaEntry.sys.revision });
+    expect(site.entries[PAGE]!.fields["heading"]).toBe("ANNA");
+
+    session.setClaimed(new Map([["heading", {
+      actor: { kind: "user", id: anna.id, client: ADMIN_CLIENT },
+      name: anna.name,
+      locale: null,
+      layer: null,
+      field: "heading",
+      since: "2026-11-29T09:00:00Z",
+      expiresAt: "2099-12-01T10:00:00Z",
+    }]]), null);
+    await session.flush();
+    await session.flush();
+    // The summary saved, Anna's heading was not overwritten, and Ingrid's words there are held.
+    expect(site.entries[PAGE]!.fields["summary"]).toBe("MINE SUMMARY");
+    expect(site.entries[PAGE]!.fields["heading"]).toBe("ANNA");
+    expect(session.valueAt("heading")).toBe("MINE");
+    expect(session.conflictList().map((c) => c.path)).not.toContain("heading");
+
+    // When the claim is gone the form sees Anna's value as theirs instead of writing over it.
+    session.setClaimed(new Map());
+    await session.reread();
+    await session.flush();
+    expect(site.entries[PAGE]!.fields["heading"]).toBe("ANNA");
+    expect(session.conflictList().map((c) => c.path)).toContain("heading");
+    session.dispose();
   });
 
   it("stays editable while its claim isn't answered, or can't be", async () => {

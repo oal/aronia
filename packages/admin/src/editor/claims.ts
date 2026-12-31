@@ -140,6 +140,8 @@ export class ClaimKeeper {
 
   /** Asks for a field, or renews it. Whether it was given. */
   async ask(field: string, takeOver = false): Promise<boolean> {
+    // While the form holds the whole part, asking for a field would replace that lease.
+    if (this.missed !== null) return false;
     let mine = this.mine.get(field);
     if (mine === undefined) {
       mine = { held: false, since: null, asking: null, over: false };

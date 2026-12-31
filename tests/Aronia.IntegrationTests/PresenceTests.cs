@@ -18,6 +18,7 @@ public sealed class PresenceTests
     private const string Kari = "kari@example.com";
     private const string Ola = "ola@example.com";
     private const string Limited = "limited@example.com";
+    private const string LimitedEditor = "editor@example.com";
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -28,6 +29,8 @@ public sealed class PresenceTests
             [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
             [$"Aronia:Access:Grants:{Limited}:Roles:0"] = "viewer",
             [$"Aronia:Access:Grants:{Limited}:Site"] = "main",
+            [$"Aronia:Access:Grants:{LimitedEditor}:Roles:0"] = "editor",
+            [$"Aronia:Access:Grants:{LimitedEditor}:Site"] = "main",
             ["Aronia:Live:Enabled"] = live ? "true" : "false",
         });
 
@@ -135,6 +138,16 @@ public sealed class PresenceTests
         (await kari.PostJson($"entries/{page}/presence", new JsonObject { ["locale"] = "en", ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
         Assert.Empty((await limited.GetJson($"presence?entry={page}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
         Assert.Single((await ola.GetJson($"presence?entry={page}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray());
+    }
+
+    [Fact]
+    public async Task Presence_report_on_an_entry_outside_a_limited_grant_is_not_found()
+    {
+        await using var host = await StartAsync();
+        var article = await ArticleAsync(host);
+        using var limited = await ClientAsync(host, LimitedEditor);
+        (await limited.PostJson($"entries/{article}/presence", new JsonObject { ["locale"] = "en" }))
+            .Problem(HttpStatusCode.NotFound, "not_found", "entry");
     }
 
     [Fact]

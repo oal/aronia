@@ -3,8 +3,10 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Aronia.AspNetCore;
+using Aronia.Identity;
 using Aronia.Testing;
 using Aronia.TestModel;
+using Aronia.IntegrationTests.Forms;
 
 namespace Aronia.IntegrationTests;
 
@@ -21,6 +23,7 @@ public sealed class LiveStreamTests
     {
         var configuration = new Dictionary<string, string?>
         {
+            ["Aronia:Identity:Issuer"] = "https://cms.example.com",
             [$"Aronia:Access:Grants:{Kari}:Roles:0"] = "editor",
             [$"Aronia:Access:Grants:{Ola}:Roles:0"] = "editor",
             [$"Aronia:Access:Grants:{Limited}:Roles:0"] = "viewer",
@@ -30,7 +33,11 @@ public sealed class LiveStreamTests
         {
             configuration[key] = value;
         }
-        return AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<MainSite>().AddSite<DocsSite>(), configuration: configuration);
+        return AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<DocsSite>().AddIdentity();
+            cms.Services.AddSingleton<Aronia.Email.IEmailSender, ScriptedEmailSender>();
+        }, configuration: configuration);
     }
 
     private static async Task<HttpClient> ClientAsync(AroniaTestHost host, string user) =>
@@ -231,6 +238,32 @@ public sealed class LiveStreamTests
             var next = await sse.NextAsync();
             Assert.Equal("expired", next.Event);
             Assert.Contains("tokenRevoked", next.Data, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task A_live_stream_ends_with_expired_when_the_actor_loses_content_read()
+    {
+        const string Watcher = "watcher@example.com";
+        await using var host = await StartAsync();
+        await host.ExecuteAsync(new Aronia.Operations.Users.InviteUser { Email = Watcher, Roles = ["editor"] });
+        var access = host.Services.GetRequiredService<Aronia.Operations.Access.AccessOptions>();
+        var created = await host.Services.GetRequiredService<Aronia.Operations.OperationExecutor>().ExecuteAsync(
+            new Aronia.Operations.Tokens.CreateToken { Name = "Watcher", Scopes = ["content:read"] },
+            new Aronia.Operations.ExecutionOptions(Aronia.Operations.Actor.ForUser(Watcher, access, ["content:read"]) with { Permissions = Aronia.Operations.Actor.LocalDeveloperPermissions }), Ct);
+        using var client = host.CreateAuthoringClient(created.Secret);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var (response, sse) = await OpenAsync(client, timeout.Token);
+        using (response)
+        {
+            Assert.Equal("ready", (await sse.NextAsync()).Event);
+            // The token stays valid, but the role goes: the stream may no longer carry content hints.
+            await host.ExecuteAsync(new Aronia.Operations.Users.SetUserRoles { User = Watcher, Roles = [] });
+            host.Clock.Advance(TimeSpan.FromSeconds(31));
+            var next = await sse.NextAsync();
+            Assert.Equal("expired", next.Event);
+            Assert.Contains("missingPermission", next.Data, StringComparison.Ordinal);
         }
     }
 

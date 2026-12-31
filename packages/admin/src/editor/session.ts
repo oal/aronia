@@ -1009,11 +1009,11 @@ export class EditorSession {
    * The draft as read, but for the fields whose words wait: those stay as they were typed, on what they were typed over, and meet
    * what is saved once the field is the person's again. `sent`: the batch it answers, whose own fields it has as they were written.
    */
-  private besideClaims(fields: JsonObject, sent: readonly Change[] = []): JsonObject {
-    if (this.claimed.size === 0 && this.returning.size === 0) return fields;
+  private besideClaims(fields: JsonObject, sent: readonly Change[] = [], also: ReadonlySet<string> = NO_FIELDS): JsonObject {
+    if (this.claimed.size === 0 && this.returning.size === 0 && also.size === 0) return fields;
     const own = new Set(sent.map((c) => topOf(pathOf(c))));
     let out = fields;
-    for (const top of new Set([...this.claimed.keys(), ...this.returning])) {
+    for (const top of new Set([...this.claimed.keys(), ...this.returning, ...also])) {
       if (own.has(top) || !this.unsavedAt(top)) {
         this.behind.delete(top);
         continue;
@@ -1203,8 +1203,10 @@ export class EditorSession {
           this.markers = readMarkers(read.sys.conflicts);
         } else if (waiting.size > 0 && read !== null && !this.takenOver && !theirs) {
           // What of the batch still applies is rebased on the draft as read, and the changes in someone else's fields are held instead of sent.
+          // Claimed fields keep what this form showed there, not the other holder's saved value.
           const claimedFields = new Set(batch.changes.filter((_, index) => waiting.has(index)).map((c) => topOf(pathOf(c))));
-          const conflicts = this.buffer.conflicted(fieldsOf(read.fields), read.sys.revision, (change) => claimedFields.has(topOf(pathOf(change))));
+          const readFields = this.besideClaims(fieldsOf(read.fields), [], claimedFields);
+          const conflicts = this.buffer.conflicted(readFields, read.sys.revision, (change) => claimedFields.has(topOf(pathOf(change))));
           this.noteConflicts(conflicts);
         } else this.hold(this.takenOver || theirs ? undefined : waiting);
         if (read !== null) this.sys = read.sys;
@@ -1614,6 +1616,12 @@ export class EditorSession {
       return;
     }
     if (entry.sys.conflicts !== undefined) this.markers = readMarkers(entry.sys.conflicts);
+    // While a batch is on its way and a field is claimed or coming back, this read may be older than the form's words
+    // there: the batch's answer, or the next read after it, brings them in. Don't keep it as the newer state meanwhile.
+    if (this.buffer.inflight !== null && (this.claimed.size > 0 || this.returning.size > 0)) {
+      this.changed(null);
+      return;
+    }
     const before = this.buffer.server;
     // With nothing on its way the fields the person has again take what is saved, and what waited there goes.
     const back = this.buffer.inflight === null ? [...this.returning] : [];

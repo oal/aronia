@@ -12,8 +12,8 @@ type Message =
 
 /** How often the leading tab tells the others that it is there. */
 export const LEADER_BEAT_MS = 10_000;
-/** How long a following tab hears nothing before it treats the stream as down and polls again. */
-export const LEADER_SILENT_MS = 30_000;
+/** How long a following tab hears nothing before it treats the stream as down and polls again (a hidden tab's timers may be slowed to about a minute). */
+export const LEADER_SILENT_MS = 90_000;
 
 export interface LeaderOptions {
   user: string;

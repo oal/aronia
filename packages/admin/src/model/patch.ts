@@ -398,6 +398,8 @@ function rebaseOne(change: Change, now: JsonObject, shape: Shape | undefined, ad
     if (list !== undefined && list !== null && !Array.isArray(list)) return { conflict: { path: op.path, mine: null, theirs: list, gone: true } };
     const items = Array.isArray(list) ? list : [];
     const keys = new Set(items.map(keyOf));
+    // An insert the list already holds has landed: sending it again would duplicate its item's key.
+    if (op.op === "insert" && keys.has(opKey(op))) return {};
     if (op.op === "remove") {
       if (!keys.has(op.key)) return {};
       const current = items.find((i) => keyOf(i) === op.key);
@@ -983,7 +985,9 @@ export class EditBuffer {
     // Theirs is what the draft holds, without what of the batch is sent again.
     const rest = this.rebaseRest(() => false, first.resend, claimed).map((c) => (c.gone ? c : { ...c, theirs: getAt(now, c.path, this.shape) }));
     const leased = { code: "refused", reason: "draftLeased", message: "" };
-    this.held = [...this.held, ...heldSent.map((change) => ({ change, refusal: leased })), ...heldPending.map((change) => ({ change, refusal: leased }))];
+    // What was typed in one field while the batch was out folds into one held change per path.
+    const heldTogether = normalise([...heldSent, ...heldPending], this.server, this.shape);
+    this.held = [...this.held, ...heldTogether.map((change) => ({ change, refusal: leased }))];
     return this.note([...collisions, ...rest]);
   }
 
