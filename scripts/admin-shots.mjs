@@ -4972,7 +4972,7 @@ export async function m15aFlow({ browser, host, storageState, out, dev, passkeys
   await moving.getByTestId("schedule-date").fill("2030-12-02");
   await moving.getByTestId("schedule-time").fill("09:00");
   await moving.getByTestId("publish-schedule-confirm").click();
-  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade has moved since you ticked it. Its address will be ${address}.` });
+  const movedNotice = (address) => moving.getByTestId("publish-changed").filter({ hasText: `A bench in the shade gets another address than when you ticked it: ${address}. It was moved` });
   await movedNotice("/pond/bench").waitFor({ timeout: 15_000 }).catch(async () => fail(`a page moved before it was scheduled didn't stop that: ${await moving.innerText().catch(() => "")}`));
   await asDev("POST", `entries/${bench}/move`, { parent: homeId, target: "shared" });
   await moving.getByTestId("publish-confirm").click();
@@ -9639,6 +9639,21 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   await none.getByTestId("rt-picture-field").click();
   await until("the way to the picture field doesn't lead there", async () => i.evaluate(() => document.activeElement?.closest('[data-path="hero"]') !== null));
   ok("a picture pasted into a text is answered, with the way to the picture field");
+
+  // A new picture without a description goes along with the article: she is told, though she may not publish either.
+  await i.locator('[data-path="hero"] input[type=file]').first().setInputFiles({ name: "knot.png", mimeType: "image/png", buffer: orchard(640, 420, 1.6) });
+  await seen(i.getByTestId("picture-text"), "the picture she uploaded has no field for its description");
+  await saved(i);
+  await i.getByTestId("editor-publish").click();
+  const reminder = i.getByTestId("publish-entry").getByTestId("without-text");
+  await seen(reminder.filter({ hasText: heading }), "asking for approval says nothing of a new picture without a description");
+  await check(i, ingrid.errors, "asking for approval with a new picture without a description", { strict: true });
+  await shoot(i, "ask-picture-without-text-en-light-desktop");
+  await i.getByTestId("publish-entry").getByRole("button", { name: /^(Cancel|Close)$/ }).first().click();
+  ok("somebody who may not publish is told of a new picture without a description");
+  await asDev("PATCH", `entries/${article}`, { target: "shared", locale: "en", set: { hero: null } });
+  await i.reload();
+  await seen(i.getByTestId("editor-publish"), "the article didn't come back");
 
   // 4. She asks for approval with a message; Anna sends it back with one.
   const say = "Is the last knot too hard for beginners?";

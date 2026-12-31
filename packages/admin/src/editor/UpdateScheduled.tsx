@@ -23,6 +23,7 @@ import { formatHere } from "../pages/changeset/zones.js";
 import type { Released } from "./PublishEntry.js";
 import { lapseOf } from "./publish/sharedMove.js";
 import type { SentWork } from "./WaitingForApproval.js";
+import { WhoEdits } from "./WhoEdits.js";
 
 type Update = AuthoringResult<"changesets.updateScheduled">;
 
@@ -231,9 +232,7 @@ export function UpdateScheduledDialog({
               {stage.kind === "refused" ? (clash(stage.error) ?? (isAroniaError(stage.error) ? <PublishProblems error={stage.error} changeset={null} entry={entry} /> : <ProblemNotice error={stage.error} />)) : null}
               {ready === null ? null : asksLeased ? (
                 <Notice tone="warning" role="alert" testId="update-leased" title={t("publish.request.leasedTitle")}>
-                  {leased.map((w, i) => (
-                    <p key={i}>{w.message}</p>
-                  ))}
+                  <WhoEdits entries={[{ id: entry, title }]} layers={[null, request.id]} />
                   <p>{t("update.leased.text")}</p>
                 </Notice>
               ) : (

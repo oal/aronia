@@ -47,6 +47,8 @@ export function leftOutWords(kinds: readonly string[], { t }: Pick<I18n, "t">): 
 
 export interface EditsGoChoiceProps {
   entry: Held;
+  /** What the edits are; without it only that they are its edits. */
+  label?: string;
   /** Null: neither can be chosen yet. */
   value: EditsGo | null;
   onChange: (value: EditsGo) => void;
@@ -56,7 +58,7 @@ export interface EditsGoChoiceProps {
   isDisabled?: boolean;
 }
 
-export function EditsGoChoice({ entry, value, onChange, keepStopped = null, discardStopped = null, isDisabled = false }: EditsGoChoiceProps) {
+export function EditsGoChoice({ entry, label, value, onChange, keepStopped = null, discardStopped = null, isDisabled = false }: EditsGoChoiceProps) {
   const { t } = useI18n();
   const choice = (key: EditsGo, label: string, text: string, stopped: string | null) => (
     <Radio value={key} className="radio-card" isDisabled={stopped !== null} data-testid={`edits-${key}`}>
@@ -71,7 +73,7 @@ export function EditsGoChoice({ entry, value, onChange, keepStopped = null, disc
   );
   return (
     <RadioGroup className="radio-group" value={value} onChange={(v) => onChange(v === "discard" ? "discard" : "keep")} isDisabled={isDisabled}>
-      <Label className="field-label">{t("editsGo.label")}</Label>
+      <Label className="field-label">{label ?? t("editsGo.label")}</Label>
       {choice("keep", t("editsGo.keep"), t("editsGo.keepText", { list: t("today.writing") }), keepStopped)}
       {choice("discard", t("editsGo.discard"), t(entry.created ? "editsGo.discardCreated" : "editsGo.discardText"), discardStopped)}
     </RadioGroup>

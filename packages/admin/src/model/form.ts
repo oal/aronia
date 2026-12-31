@@ -3,6 +3,7 @@
 // language, and the sections a type's form is grouped into. The manifest is open JSON in the API, so it is read
 // defensively; nothing here decides a rule, it only shows what the model says (the core decides on every write).
 import type { JsonValue } from "@aronia-cms/client";
+import { createI18n, isUiLanguage } from "../i18n/i18n.js";
 import { humanizeKey, isObject, type JsonObject } from "./diff.js";
 import type { Shape } from "./patch.js";
 
@@ -199,6 +200,13 @@ function readFields(value: JsonValue | undefined, computed = false): FieldDef[] 
   return out;
 }
 
+const readable = (name: string | null) => (name === null ? null : humanizeKey(name));
+
+/** The UI's own word for a built-in type that has no label in the model: a menu's item. */
+function builtInType(key: string, name: string | null, language: string): string | null {
+  return key === "menuItem" && name === "MenuItem" ? createI18n(isUiLanguage(language) ? language : "en").t("type.menuItem") : null;
+}
+
 /** Reads the manifest for the entry editor, with the translations of `language`. */
 export function readForm(manifest: JsonValue | undefined, language: string): FormModel {
   const types = new Map<string, TypeDef>();
@@ -214,7 +222,7 @@ export function readForm(manifest: JsonValue | undefined, language: string): For
     types.set(key, {
       key,
       kind: str(t["kind"]) ?? "entry",
-      label: str(t["label"]) ?? str(t["name"]),
+      label: str(t["label"]) ?? builtInType(key, str(t["name"]), language) ?? readable(str(t["name"])),
       description: str(t["description"]),
       // The type's own flag is only its fields' default: it has languages when any field is localized, as the core
       // says (ContentTypeSchema.HasVariants, retired fields included, computed values not).

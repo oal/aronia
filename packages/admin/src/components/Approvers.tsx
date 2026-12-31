@@ -37,7 +37,10 @@ export function ApproversLine({ approvers }: { approvers: Approvers | null | und
           <p>{approversText(approvers, i18n)}</p>
         </Notice>
       ) : (
-        <p>{approversText(approvers, i18n)}</p>
+        <>
+          <p>{approversText(approvers, i18n)}</p>
+          {approvers.names.length === 0 && approvers.count > 0 ? <p className="muted">{i18n.t("approvers.nameless", { count: approvers.count })}</p> : null}
+        </>
       )}
     </div>
   );

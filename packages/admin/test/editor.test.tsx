@@ -537,7 +537,7 @@ describe("the problems panel", () => {
     // The bar's action counts them, and goes back to the Problems tab.
     fireEvent.click(screen.getByTestId("editor-drawer-close"));
     expect(screen.getByTestId("editor-drawer").hidden).toBe(true);
-    fireEvent.click(screen.getByRole("button", { name: "2 things to fix" }));
+    fireEvent.click(screen.getByRole("button", { name: "2 to fix" }));
     expect(screen.getByRole("tab", { name: /Problems/ }).getAttribute("aria-selected")).toBe("true");
     fireEvent.click(within(panel).getAllByRole("button", { name: "Go to field" })[0]!);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Headline" })));

@@ -255,7 +255,7 @@ Unpublish, Discard, Delete, each only for those who may) and the main action.
 The main action is the next thing to do, one at a time:
 
 1. **2 to decide**, when two texts wait for a choice. It goes to the first ([Saving](#saving)).
-2. **3 things to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
+2. **3 to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
 3. **Publish…**, or **Ask for approval…** where the core says that it is needed.
 4. **Nothing to publish**, or that it waits for approval, has it or is scheduled, as text.
 
@@ -476,14 +476,14 @@ problems show on their fields as they come back.
 - **An entry that needs another one live** names it. **Tick both** is offered only when a second dry run says it solves this, else the row says why not.
 - **A picture or file that a ticked entry needs, and that isn't live, is ticked with it** and stands under it. It follows when the entry is unticked.
   So does a published picture described anew in the open form, also when the entry has no edits of its own.
-  Any other entry it refers to is named, for the person to tick, or with what to do.
-- **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review, its
-  publish dialog and Check for problems say the same.
-- **Right before anything goes out**, what is typed is saved, or it stops. If an entry was edited, moved or
-  deleted since the dry run, nothing goes out, and the dialog shows it as it is now.
+  Any other entry it refers to is named, to tick, or with what to do.
+- **What will be missing on the site is said above the buttons**: each reference that won't be live. A changeset's review and
+  publish dialog and Check for problems say the same, and name pictures without a description.
+- **Right before anything goes out**, what is typed is saved, or it stops. If an entry changed since the
+  dry run, nothing goes out, and the dialog shows it as it is now.
 - **Schedule…** and **Ask for approval…** are in the same dialog. They move what is ticked into a changeset of its own, named after the entry, then
   schedule it or ask for its review, with the names of who can approve it. Others' edit leases are shown first, and so is what would stop it (`entries.validate`), also to those who may not publish.
-- **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. A changeset that nothing moved into is abandoned.
+- **A step that fails keeps what was made.** The dialog says where it stopped and what is in the changeset, and **Try again** goes on. An empty one is abandoned.
 - **Where the policy needs approval** for direct publishes, asking for it is the dialog's main action and the bar's button says so.
 - **Afterwards** a message says what went live, or which changeset it waits in. What went live has a link to its page on the site, as the entry's "…" menu has
   while it is live.

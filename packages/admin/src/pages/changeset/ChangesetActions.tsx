@@ -10,14 +10,16 @@ import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { mayRun, useAccess, useApp, useWorkingIn } from "../../app.js";
 import { confirmed, dryRun, dryRunOutdated } from "../../confirmation.js";
 import { ApproversLine } from "../../components/Approvers.js";
+import { WithoutTextNotice } from "../../components/NotLiveList.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { refreshAfterChange } from "../../components/refresh.js";
 import { Button, Notice, TextAreaField, TextInputField } from "../../components/ui.js";
 import { problemsFound } from "../../editor/publish/checks.js";
 import { lapseOf, type Lapse } from "../../editor/publish/sharedMove.js";
 import { useI18n } from "../../i18n/i18n.js";
+import { withoutTextIn } from "../../model/notLive.js";
 import { changesetTitle } from "../../model/review.js";
-import { ProblemList, PublishProblems } from "./PublishProblems.js";
+import { ProblemList, PublishProblems, useEntryTitles, useFormModel } from "./PublishProblems.js";
 import { LapseNotice, ScheduleFields, useScheduleTime } from "./ScheduleFields.js";
 import { formatInZone } from "./zones.js";
 
@@ -43,6 +45,7 @@ export function EditDetailsDialog({ view, isOpen, onClose }: { view: View; isOpe
       <Modal className="modal">
         <Dialog className="dialog" data-testid="edit-changeset">
           <form
+            className="dialog-form"
             onSubmit={(e) => {
               e.preventDefault();
               if (title.trim().length === 0) return;
@@ -99,6 +102,9 @@ export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone, on
     retry: false,
   });
   const stops = check.data && !check.isFetching ? problemsFound(check.data, null) : [];
+  const withoutText = withoutTextIn(check.data?.warnings);
+  const model = useFormModel();
+  const named = useEntryTitles(withoutText.items.flatMap((item) => [item.entry, item.target]), view.id);
   const checking = mayCheck && check.isFetching;
   const onLink = (event: MouseEvent) => {
     const link = event.target instanceof Element ? event.target.closest("a") : null;
@@ -117,6 +123,7 @@ export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone, on
       <Modal className="modal">
         <Dialog className="dialog" data-testid="request-review">
           <form
+            className="dialog-form"
             onClick={onLink}
             onSubmit={(e) => {
               e.preventDefault();
@@ -144,6 +151,7 @@ export function RequestReviewDialog({ view, isOpen, onClose, onAsked, onDone, on
                   <ProblemList errors={stops} changeset={view.id} />
                 </Notice>
               ) : null}
+              <WithoutTextNotice items={withoutText.items} more={withoutText.more} named={(entry) => ({ title: named.get(entry)?.title ?? t("entry.untitled"), type: named.get(entry)?.type ?? null })} model={model} changeset={view.id} />
               <p>{t("manage.reviewText")}</p>
               <ApproversLine approvers={view.review?.approvers} />
               <TextAreaField label={t("review.comment")} autoFocus value={comment} onChange={setComment} maxLength={2000} rows={3} />
@@ -237,6 +245,7 @@ export function ScheduleDialog({ view, isOpen, onClose, onDone }: { view: View; 
       <Modal className="modal">
         <Dialog className="dialog" data-testid="schedule-dialog">
           <form
+            className="dialog-form"
             onSubmit={(e) => {
               e.preventDefault();
               schedule();

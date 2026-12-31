@@ -26,10 +26,9 @@ export interface EntryToMove {
 
 export type StepName = "create" | "move" | "end" | Goal["kind"];
 
-/** Someone else holds an edit lease on what is about to move: the core's words, for one entry. */
+/** Someone else holds an edit lease on what is about to move. */
 export interface LeaseWarning {
   entry: string;
-  message: string;
 }
 
 export type MoveOutcome =
@@ -215,7 +214,7 @@ export class SharedMove {
 
   async #leases(changeset: string, { entry, revision }: EntryToMove): Promise<LeaseWarning[]> {
     const { result } = await captureDryRun((options) => this.#api.call("changesets.addEntry", moveInput(changeset, entry, revision), options));
-    return (result.warnings ?? []).filter((w) => w.code === "leasedBy").map((w) => ({ entry, message: w.message }));
+    return (result.warnings ?? []).filter((w) => w.code === "leasedBy").map(() => ({ entry }));
   }
 
   // Its own dry run, right before: the entry moved before this one changed the changeset that a token names.
