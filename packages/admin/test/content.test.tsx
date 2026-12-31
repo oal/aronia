@@ -836,14 +836,14 @@ describe("a type's list", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Deleted" }));
     await waitFor(() => expect(lastFind().get("deleted")).toBe("true"));
     expect(lastFind().has("status")).toBe(false);
-    fireEvent.change(screen.getByRole("searchbox", { name: "Search titles in this list" }), { target: { value: "kari" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search this list" }), { target: { value: "kari" } });
     await waitFor(() => expect(lastFind().get("q")).toBe("kari"));
     expect(lastFind().get("sort")).toBe("title");
     expect(router.state.location.search).toEqual({ sort: "title", mine: true, deleted: true, q: "kari" });
     // Cleared, the sort stays and the box is empty.
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     await waitFor(() => expect(router.state.location.search).toEqual({ sort: "title" }));
-    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search titles in this list" }).value).toBe(""));
+    await waitFor(() => expect(screen.getByRole<HTMLInputElement>("searchbox", { name: "Search this list" }).value).toBe(""));
   });
 
   it("has its filters in the panel, with the site's pages one press away and back", async () => {
@@ -861,7 +861,7 @@ describe("a type's list", () => {
     const button = screen.getByTestId("list-filters");
     expect(button.textContent).toContain("2 active");
     fireEvent.click(button);
-    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search titles in this list" })));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Search this list" })));
     expect(screen.queryByTestId("list-filters")).toBeNull();
   });
 

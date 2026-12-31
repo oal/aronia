@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:8bc630b25e5967bfcfee1397ebfe66848ed0a2f1ebf45c6baaecf1e8926087b4"
+    "x-aronia-catalog-hash": "sha256:3b225a0295a1d415f9a8e641c72ff425655a588ffd74fa696f41dbffede14842"
   },
   "servers": [
     {
@@ -2849,7 +2849,7 @@
       },
       "get": {
         "operationId": "entries.find",
-        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, a text in their title, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
+        "summary": "Find entries as the Authoring API sees them (drafts included): by type and site, the page they are right under, words in their title or searchable text, status, locale, who last edited them and an asset's media type; newest first, or by title or last edit; a page at a time. Each item is a summary (title, status and status per locale, URL, locales, last edit, scheduled publish); with select (top-level field keys or *), also its fields as entries.get returns them. Read one with entries.get.",
         "tags": [
           "entries"
         ],
@@ -2902,7 +2902,8 @@
               "type": [
                 "string",
                 "null"
-              ]
+              ],
+              "maxLength": 500
             },
             "explode": false
           },
@@ -3082,7 +3083,7 @@
         ],
         "x-aronia-examples": [
           {
-            "summary": "Articles whose title mentions spring",
+            "summary": "Articles with spring in their title or searchable text",
             "value": {
               "type": [
                 "article"
@@ -34320,7 +34321,8 @@
             "type": [
               "string",
               "null"
-            ]
+            ],
+            "maxLength": 500
           },
           "locale": {
             "type": [

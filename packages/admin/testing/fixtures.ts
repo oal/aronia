@@ -2,7 +2,7 @@
 // Norwegian, its page tree with drafts, a lease and a deleted page, changesets in every state (an agent's among them),
 // and the people who work on it. Everything answers through the shared fake host (fakeHost.tsx): `libraryHost` is a
 // Handler, with options for where the tab's edits go. Never imported by the app.
-import { ADMIN_CLIENT, accessOf, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
+import { ADMIN_CLIENT, accessOf, hasWords, type Answer, type Call, type Handler, type Json } from "./fakeHost.js";
 
 const BASE = "/api/authoring/v1";
 
@@ -560,11 +560,10 @@ export function libraryHost(options: LibraryOptions = {}): Handler {
           items: [{ id: ids.oldExhibition, type: "landingPage", locale: "en", title: "Winter exhibition", status: "published", site: "main", url: null, locales: ["en"], parent: ids.home, updatedAt: ago(60 * 30), deleted: true, unplacedChildren: 2, lastEdit: { at: ago(60 * 30), by: people.nora } }],
           next: null,
         });
-      const text = (q.get("q") ?? "").toLowerCase();
       const status = q.get("status") === "draft" ? "unpublished" : q.get("status");
       const matches = (e: Json) => {
         const row = e as { title: string | null; status: string; statuses?: { status: string }[] };
-        return (row.title ?? "").toLowerCase().includes(text) && (status === null || row.status === status || (row.statuses ?? []).some((s) => s.status === status));
+        return hasWords(row.title, q.get("q") ?? "") && (status === null || row.status === status || (row.statuses ?? []).some((s) => s.status === status));
       };
       return ok({ items: typeList(types[0] ?? "article").filter(matches), next: null });
     }
@@ -1435,7 +1434,7 @@ export function assetHost(options: AssetOptions = {}): Handler {
       if (url.searchParams.get("deleted") === "true" || options.deleted)
         return ok({ items: [assetRow(assetIds.oldBanner, "Winter exhibition banner", "image", assetFile("a1".repeat(32), "winter-banner.jpg", "image/jpeg"), 60 * 24 * 9, { deleted: true, status: "unpublished" })], next: null });
       const q = (url.searchParams.get("q") ?? "").toLowerCase();
-      return ok({ items: assetRows().filter((r) => q === "" || ((r as { title: string | null }).title ?? "").toLowerCase().includes(q)), next: "cursor-2" });
+      return ok({ items: assetRows().filter((r) => hasWords((r as { title: string | null }).title, q)), next: "cursor-2" });
     }
     if (path.startsWith(`${BASE}/uploads/`) && path.endsWith("/file")) {
       const picture = pictures[path.split("/")[5] ?? ""];

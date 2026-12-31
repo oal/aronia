@@ -1388,7 +1388,7 @@ export const nb: Catalog = {
   "list.filtersSet": { one: "{count} filter er på", other: "{count} filtre er på" },
   "list.findEverywhere": "Finn «{text}» overalt",
   "list.filtersFor": "Filtre for {name}",
-  "list.search": "Søk i titlene i listen",
+  "list.search": "Søk i denne listen",
   "list.show": "Vis",
   "list.show.all": "Alt",
   "list.anyType": "Alle typer",

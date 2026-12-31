@@ -8,7 +8,7 @@
 import type { JsonValue } from "@aronia-cms/client";
 import { canonical, type JsonObject } from "../src/model/diff.js";
 import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
-import { accessOf, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
+import { accessOf, hasWords, type Answer, type Call, type Handler, type Json } from "../testing/fakeHost.js";
 import { claude, claudeNb, ids, ingrid, manifest, nora, publishedEn, SITE, springIssueEn, urlOf, type Actor, type Fields } from "./content.js";
 import { createExtraEntries } from "./extra-entries.js";
 import { createPeopleHost, demoRoles } from "./people.js";
@@ -719,7 +719,6 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     // Entries (entries.find and entries.search: the types asked for, the site's entries and the shared ones, in the layer)
     const inType = (row: { [key: string]: Json }, types: readonly string[]) => types.length === 0 || types.includes(String(row["type"] ?? ""));
     const inSite = (row: { [key: string]: Json }, site: string | null) => site === null || row["site"] === null || row["site"] === site;
-    const hasWords = (hay: string, text: string) => text.toLowerCase().split(/\s+/).every((w) => hay.toLowerCase().includes(w));
     const matchesText = (row: { [key: string]: Json }, text: string) => hasWords(`${String(row["title"] ?? "")} ${String(row["url"] ?? "")}`, text);
     if (path === "/entries" && get) {
       const layer = layerOf(q.get("changeset"));
