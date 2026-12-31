@@ -692,7 +692,7 @@ describe("the bar", () => {
     const problem = { type: "about:blank", title: "The entry can't be published", status: 422, code: "validation", reason: "fieldInvalid", errors: [{ pointer: "/fields/summary", code: "fieldInvalid", message: "'summary' is required to publish", entry: ID }] };
     await open(host({ problem }));
     await fromMenu("editor-more", "editor-menu-check");
-    const fix = await screen.findByRole("button", { name: "1 thing to fix" });
+    const fix = await screen.findByRole("button", { name: "1 to fix" });
     const problems = await screen.findByTestId("problems-panel");
     fireEvent.click(await within(problems).findByRole("button", { name: "Go to field" }));
     expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Summary/ }));

@@ -258,8 +258,8 @@ export function TimeEditor(p: FieldEditorProps) {
   );
 }
 
-function pad(n: number): string {
-  return String(n).padStart(2, "0");
+function pad(n: number, digits = 2): string {
+  return String(n).padStart(digits, "0");
 }
 
 /** An instant (UTC) as the browser's local date and time, for a datetime-local input. */
@@ -267,7 +267,8 @@ export function toLocalInput(value: JsonValue | undefined): string {
   if (typeof value !== "string") return "";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "";
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  // Four digits, also for the year 2 on the way to 2027: the browser empties the field for any other text.
+  return `${pad(d.getFullYear(), 4)}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
 /** A datetime-local value (the browser's time zone) as an instant in UTC (`2027-03-01T08:30:00Z`). */

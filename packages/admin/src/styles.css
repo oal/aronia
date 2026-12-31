@@ -4557,8 +4557,17 @@ select.input {
   width: 14px;
   height: 14px;
 }
+/* Several groups make a long badge: it takes more lines rather than more width than there is. */
 .badge-restricted {
   gap: 4px;
+  max-width: 100%;
+  padding-block: 2px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.badge-restricted .icon {
+  flex: none;
 }
 .field-visibility {
   display: inline-flex;
@@ -5482,6 +5491,15 @@ img.ProseMirror-separator {
 .rt-no-pictures > p {
   flex: 1 1 20ch;
   margin: 0;
+}
+.rt-no-pictures .buttons {
+  min-width: 0;
+}
+/* A component's name may be longer than a phone is wide. */
+.rt-no-pictures .button {
+  max-width: 100%;
+  padding-block: 6px;
+  white-space: normal;
 }
 .rt-place .rt-no-pictures {
   margin-inline: 0;

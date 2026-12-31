@@ -107,4 +107,10 @@ describe("editor values", () => {
     expect(fromLocalInput(local)).toBe("2027-03-01T08:30:00Z");
     expect(fromLocalInput("")).toBeNull();
   });
+
+  it("keeps a year that is being typed", () => {
+    for (const typed of ["0002-04-14T18:00", "0020-04-14T18:00", "0203-04-14T18:00", "2031-04-14T18:00"]) {
+      expect(toLocalInput(fromLocalInput(typed)!)).toBe(typed);
+    }
+  });
 });

@@ -255,7 +255,7 @@ Unpublish, Discard, Delete, each only for those who may) and the main action.
 The main action is the next thing to do, one at a time:
 
 1. **2 to decide**, when two texts wait for a choice. It goes to the first ([Saving](#saving)).
-2. **3 things to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
+2. **3 to fix**, for an edit that was refused or a problem the last check found. It goes to the first.
 3. **Publish…**, or **Ask for approval…** where the core says that it is needed.
 4. **Nothing to publish**, or that it waits for approval, has it or is scheduled, as text.
 
