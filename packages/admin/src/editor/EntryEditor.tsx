@@ -1722,6 +1722,7 @@ function Editor({
           title={title}
           site={sys.site}
           locales={existing}
+          language={target.locale}
           end={mayEnd ? endScope : null}
           ends={ends}
           onReleased={(released) => {

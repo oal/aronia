@@ -33,7 +33,7 @@ forms don't wait for. Changes in the core go to `main` one by one. The forms pac
 - A removal wins over another language's edit of the item's texts. The core first saves a checkpoint of that language, so the texts can be brought back.
 - The admin asks nothing when an item is added or moved. It asks before a removal only when another language has texts of its own in the item. The language switcher
   marks a language with missing texts.
-- The publish dialog selects the languages that are ready and names those it leaves out. The core's rule stays the same.
+- The publish dialog ticks only the open language. Others that are ready can be ticked too, and those that aren't say why. The core's rule stays the same.
 - Someone who may change only some of the languages edits texts but can't add, move or remove items.
 - The core does it, so agents, the CLI and the API get the same, and the result says which other languages changed.
 

@@ -4451,6 +4451,7 @@ export interface EntriesPublishInput {
   locales?: string[] | null;
   invariant?: boolean | null;
   publishUntil?: string | null;
+  publishUntilLocales?: string[] | null;
   with?: string[] | null;
 }
 
@@ -6198,6 +6199,8 @@ export interface EntriesUpdateResult {
 export interface EntriesValidateInput {
   /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
   entry: string;
+  locales?: string[] | null;
+  invariant?: boolean | null;
   with?: string[] | null;
 }
 

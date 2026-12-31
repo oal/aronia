@@ -134,8 +134,8 @@ The catalog today:
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
-| `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, `with` others too; not what only publishing has (approval, locks) |
-| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`; `publishUntil` sets the entry's end time with the publish, [03](03-content-model.md#publish-until): later publishes keep it, and one already past is refused with `publishUntilPassed`; `with`, up to 100 more entries to publish in the same transaction, [below](#publishing-entries-together)) |
+| `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, `with` others too, and `locales`/`invariant` for the first entry (others keep all pending parts); not what only publishing has (approval, locks) |
+| `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`, `invariant`; `publishUntil` sets the end time with the publish, [03](03-content-model.md#publish-until), on `locales` or `publishUntilLocales`: later publishes keep it, and one already past is refused with `publishUntilPassed`; `with`, up to 100 more entries in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
 | `entries.unpublish` | Publish | `POST /entries/{entry}/unpublish` |
 | `entries.delete` | Publish | `POST /entries/{entry}/delete` |
@@ -1143,36 +1143,31 @@ back.
 
 ### References that won't be live
 
-An optional reference to an entry that isn't live is `null` on the site, so a publish that leaves one empty is allowed and says so.
+An optional reference to an entry that isn't live is `null` on the site; a publish that leaves one empty is allowed and warns.
 
 - **`refNotLive`** is a warning on `entries.publish`, `entries.validate`, `changesets.publish`, `changesets.schedule`, `changesets.validate`, `plans.apply` and a
-  schema run, in dry runs and in real ones, and on a refusal too. Each has the published `entry`, the `path` of the reference in it (in rich
-  text and components too), the `locales` it is in, and the `target`.
-- **It is judged as the site is after the publish.** A target that goes live in the same publish gives no warning. One whose end time
-  has passed when the changeset publishes, or is scheduled to, does, with that time in the message.
+  schema run, in dry runs and in real ones, and on a refusal too. Each has the published `entry`, the reference's `path` (rich text and
+  components too), its `locales`, and the `target`.
+- **It is judged as the site is after the publish.** A target going live in the same publish gives none. One whose end time has passed
+  when the changeset publishes, or is scheduled to, does, with that time.
 - **Only what this publish puts live is asked**, never what was live before.
 - **`pictureWithoutText`** has the same fields: a part going live shows an image without `alt` or a text of its own.
   Only dry runs and validations give it.
-- When the caller withholds personal data and the field of the entry the warning is about holds it, the warning stays without its `target`.
+- When the caller withholds personal data and the field holds it, the warning stays without its `target`.
 
 ### Publishing entries together
 
-`entries.publish` takes `with`, a list of other entries to publish from the shared draft together with the one in the path.
+`with` names other entries to publish from the shared draft too.
 
-- **One transaction, judged together.** Each entry goes through the checks it would alone (rights, approvals, grant limits,
-  fields, routes, scheduled changesets), against a site where all of them are published. A parent or a required reference in
-  the list counts as live if publishing it puts it there. Either all of it goes live or none of it.
-- **One dry run, one confirm token.** An edit to any of the entries after the dry run makes the token stale.
-- **The result** describes the first entry as before. Its `with` has one item for each other entry, in the order given: `entry`,
-  `type`, `changes`, `published` and `unchanged`. An entry that is the same as on the site has `published: null` and
-  `unchanged: true`, and doesn't stop the others. An entry named twice counts once.
-- **Problems are collected** over all the entries, and each error names its `entry`. Checks of rights and fields come first, then
-  routes, so an address problem may show only once the fields are right. A scheduled changeset that the publish would break is
-  refused as a whole, since it may be no single entry's doing.
-- **`locales`** is about the first entry. The others publish everything they have in the shared draft.
+- **One transaction.** Each entry gets its checks (rights, approvals, grant limits, fields, routes, scheduled changesets) against all of them published. A parent or required reference in the list is live if published with it. All go live or none.
+- **One dry run, one token.** An edit after it stales the token.
+- **The result** describes the first entry; `with` lists the others: `entry`, `type`, `changes`, `published`, `unchanged`. One already as on the site has `published: null` and `unchanged: true`, and doesn't stop others; one named twice counts once.
+- **Problems are collected** over all entries, each error naming its `entry`. Rights and fields come first, then routes, so an address problem may show only once fields are right. A scheduled changeset it would break refuses all.
+- **`locales` and `invariant`** choose the first entry's parts, as `entries.validate`; the others publish all their shared drafts.
+- **`publishUntilLocales`** chooses the parts `publishUntil` sets: null the chosen `locales` (else the entry), `[]` the entry (its invariant part), a non-empty list those variants (site locales; `""` or unknown is `badInput`). First entry alone; grant limits cover them too: a limited grant can't end another language or the entry.
 - **An empty list** publishes the entry alone, with `with: []` in the result and `entry` on each error.
 
-Each entry gets its own version and `entry.published` event. The command line has it as `aronia publish <entry> --with <entry>`.
+Each entry gets its own version and `entry.published` event (`aronia publish <entry> --with <entry>`).
 
 ### Finding entries
 

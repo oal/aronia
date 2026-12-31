@@ -239,7 +239,7 @@ describe("publishing some languages", () => {
     expect(nb.disabled).toBe(true);
     const why = within(dialog).getByTestId("publish-language-left-out-nb");
     expect(why.textContent).toBe("1 text is missing");
-    expect(nb.getAttribute("aria-describedby")).toBe(why.id);
+    expect(nb.getAttribute("aria-describedby")!.split(" ")).toContain(why.id);
     expect(within(why).getByRole("link").getAttribute("href")).toBe(`/admin/entries/${ID}?locale=nb&field=items`);
     // The languages are shown once: the list's heading, not the facts box above it.
     expect(within(dialog).getAllByText("Languages")).toHaveLength(1);
@@ -250,10 +250,10 @@ describe("publishing some languages", () => {
     fireEvent.click(within(dialog).getByTestId("publish-confirm"));
     await waitFor(() => expect(realPublish(fake)).toHaveLength(1));
     expect(realPublish(fake)[0]!.body).toEqual({ with: [], locales: ["en"] });
-    expect((await screen.findByTestId("toast")).textContent).toContain("The entry is published.");
+    expect((await screen.findByTestId("toast")).textContent).toContain("English is published. Norwegian Bokmål is still a draft.");
   });
 
-  it("with three languages, leaves out the incomplete one and sends the ones chosen", async () => {
+  it("with three languages, ticks only the open one, leaves out the incomplete one and sends the ones chosen", async () => {
     const world = matchedWorld({ locales: ["en", "nb", "sv"], missing: ["nb"] });
     const fake = await open(world, "en");
     fireEvent.click(await screen.findByTestId("editor-publish"));
@@ -261,14 +261,15 @@ describe("publishing some languages", () => {
     await within(dialog).findByTestId("publish-languages");
     await waitFor(() => expect(languageBox(dialog, "en").checked).toBe(true));
     expect(languageBox(dialog, "nb").checked).toBe(false);
-    expect(languageBox(dialog, "sv").checked).toBe(true);
+    expect(languageBox(dialog, "sv").checked).toBe(false);
     expect(within(dialog).getByTestId("publish-language-left-out-nb").textContent).toBe("1 text is missing");
     expect(within(dialog).queryByTestId("publish-language-left-out-sv")).toBeNull();
     fireEvent.click(languageBox(dialog, "sv"));
-    await waitFor(() => expect(publishCalls(fake).filter((c) => (c.body as { with?: string[] }).with !== undefined).at(-1)!.body).toEqual({ with: [], locales: ["en"] }));
+    await waitFor(() => expect(publishCalls(fake).filter((c) => (c.body as { with?: string[] }).with !== undefined).at(-1)!.body).toEqual({ with: [], locales: ["en", "sv"] }));
+    await waitFor(() => expect(within(dialog).getByTestId("publish-confirm").textContent).toBe("Publish 2 languages"));
     fireEvent.click(within(dialog).getByTestId("publish-confirm"));
     await waitFor(() => expect(realPublish(fake)).toHaveLength(1));
-    expect(realPublish(fake)[0]!.body).toEqual({ with: [], locales: ["en"] });
+    expect(realPublish(fake)[0]!.body).toEqual({ with: [], locales: ["en", "sv"] });
   });
 
   it("with one language, keeps the publish as it is, without a language choice", async () => {
@@ -428,12 +429,14 @@ describe("publishing some languages", () => {
     fireEvent.click(await screen.findByTestId("editor-publish"));
     const dialog = await screen.findByTestId("publish-entry");
     expect(await within(dialog).findByTestId("publish-tick-with")).toBeTruthy();
+    fireEvent.click(within(dialog).getByTestId("publish-languages-ready"));
+    await waitFor(() => expect(publishCalls(fake).some((c) => ((c.body as { locales?: string[] }).locales ?? []).length === 2)).toBe(true));
     const mainDry = publishCalls(fake).filter((c) => ((c.body as { locales?: string[] }).locales ?? []).length === 2);
     expect(mainDry.length).toBeGreaterThan(0);
     expect((mainDry[0]!.body as { locales: string[] }).locales).toEqual(["en", "nb"]);
     const withOther = publishCalls(fake).filter((c) => ((c.body as { with?: string[] }).with ?? []).includes(OTHER));
     expect(withOther.length).toBeGreaterThan(0);
-    expect((withOther[0]!.body as { locales?: string[] }).locales).toEqual(["en", "nb"]);
+    await waitFor(() => expect((publishCalls(fake).filter((c) => ((c.body as { with?: string[] }).with ?? []).includes(OTHER)).at(-1)!.body as { locales?: string[] }).locales).toEqual(["en", "nb"]));
   });
 
   it("doesn't make this entry's languages unready for another entry's error", async () => {
@@ -454,7 +457,6 @@ describe("publishing some languages", () => {
       expect(languageBox(dialog, "en").disabled).toBe(false);
       expect(languageBox(dialog, "en").checked).toBe(true);
       expect(languageBox(dialog, "nb").disabled).toBe(false);
-      expect(languageBox(dialog, "nb").checked).toBe(true);
     });
     void fake;
   });

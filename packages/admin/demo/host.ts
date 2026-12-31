@@ -477,9 +477,10 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
   };
 
   /** Moves an entry's shared draft into a changeset (changesets.addEntry with move). */
-  const moveInto = (entry: string, changeset: string) => {
-    if (entry !== ids.article) return extra.moveInto(entry, changeset);
+  const moveInto = (entry: string, changeset: string, parts?: readonly string[]) => {
+    if (entry !== ids.article) return extra.moveInto(entry, changeset, parts);
     for (const l of LOCALES) {
+      if (parts !== undefined && !parts.includes(l)) continue;
       const draft = drafts.get(`${SHARED}|${l}`);
       if (!draft) continue;
       drafts.set(`${changeset}|${l}`, draft);
@@ -844,11 +845,17 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
       return ok({ entry: ids.article, target: { kind: layer === SHARED ? "shared" : "changeset" }, discarded: [{ locale }], changes });
     }
     if (rest === "publish") {
-      const changes = changesBetween(published[locale] ?? null, fieldsIn(SHARED, locale));
-      if (!dryRun) publishLayer(SHARED, [locale]);
-      const view = entryView(SHARED, locale)!;
+      // The languages named, else every one with changes.
+      const named = Array.isArray(body["locales"]) ? LOCALES.filter((l) => (body["locales"] as string[]).includes(l)) : LOCALES;
+      const going = named.filter((l) => drafts.has(`${SHARED}|${l}`) && changesBetween(published[l] ?? null, fieldsIn(SHARED, l)).length > 0);
+      const changes = going.flatMap((l) => changesBetween(published[l] ?? null, fieldsIn(SHARED, l)));
+      if (!dryRun) publishLayer(SHARED, going);
+      const at = going[0] ?? named[0] ?? locale;
+      const view = entryView(SHARED, at)!;
+      const parts = going.map((l) => ({ locale: l, version: `v-${l}`, number: versions.filter((v) => v.locale === l).length + (dryRun ? 1 : 0) }));
+      const out = going.length === 0 ? null : { version: parts[0]!.version, number: parts[0]!.number, routes: going.map((l) => ({ site: SITE, locale: l, path: entryView(SHARED, l)!.sys.url })), parts, locales: [...going] };
       const warnings = changes.length === 0 ? [{ code: "nothingToPublish", path: null, message: "The entry is published as it is.", count: null, entries: null }] : [];
-      return ok({ entry: view, draft: null, changes, sideEffects: [], warnings, links: { preview: null, admin: null, live: null }, undo: null }, dryRun ? { "aronia-confirm-token": "ct_publish" } : undefined);
+      return ok({ entry: view, draft: null, changes, sideEffects: [], warnings, published: out, unchanged: out === null, links: { preview: null, admin: null, live: null }, undo: null } as unknown as Json, dryRun ? { "aronia-confirm-token": "ct_publish" } : undefined);
     }
     return undefined;
   };
@@ -928,7 +935,7 @@ export function demoHost(): { handler: Handler; store: DemoStore } {
     if (action === "entries" && call.method === "POST") {
       const entry = String(body["entry"] ?? "");
       if (!dryRun) {
-        if (body["move"] === true) moveInto(entry, cs.id);
+        if (body["move"] === true) moveInto(entry, cs.id, Array.isArray(body["parts"]) ? (body["parts"] as string[]) : undefined);
         cs.version++;
         cs.updatedAt = now();
       }

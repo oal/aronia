@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:9d24b94632189ed43fef330f5d80b1b3c0915e85845297ff7c3027e1cf1510c7"
+    "x-aronia-catalog-hash": "sha256:83e905049808f1cdd447f8663df2e5d2a0e0036beffd683a56ba3b306dd489f5"
   },
   "servers": [
     {
@@ -37756,6 +37756,15 @@
             ],
             "format": "date-time"
           },
+          "publishUntilLocales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
           "with": {
             "type": [
               "array",
@@ -38713,6 +38722,15 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "publishUntilLocales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
           },
           "with": {
             "type": [
@@ -46657,6 +46675,21 @@
             ],
             "x-aronia-reason": "badRef"
           },
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "invariant": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "with": {
             "type": [
               "array",
@@ -47009,6 +47042,21 @@
       "EntriesValidateBody": {
         "type": "object",
         "properties": {
+          "locales": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            }
+          },
+          "invariant": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "with": {
             "type": [
               "array",

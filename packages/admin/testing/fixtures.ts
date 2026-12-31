@@ -829,6 +829,8 @@ export function editorHost(options: EditorOptions = {}): Handler {
     }
     if (path === `${BASE}/preview-tokens`) return { status: 201, body: previewToken() };
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/references")) return ok({ items: [], next: null });
+    if (path === `${BASE}/entries/${ids.gardenTalk}/drafts`)
+      return ok({ entry: ids.gardenTalk, items: [["en", people.ola, 12], ["nb", people.nora, 90]].map(([locale, by, minutes]) => ({ changeset: null, locale: locale as string, revision: 7, changedFields: ["summary"], conflicts: 0, updatedBy: by as Json, updatedAt: ago(minutes as number) })), changes: [] });
     if (path.startsWith(`${BASE}/entries/`) && path.endsWith("/drafts")) return ok({ entry: path.split("/").at(-2)!, items: [], changes: [] });
     if (path.startsWith(`${BASE}/entries/`) && call.method === "GET" && path.split("/").length === 6) {
       const id = path.split("/")[5]!;
