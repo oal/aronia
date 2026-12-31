@@ -557,6 +557,70 @@ describe("sending in place", () => {
   });
 });
 
+describe("React and the script on one form", () => {
+  const second: FormEntry = { ...formEntry, id: "0195f0e0-0000-7000-8000-000000000002", fields: { ...formEntry.fields!, submitText: "Send the second" } };
+  const posted = { instance: "0", answers: { name: "Ada", email: "bad" }, problems: { email: "Enter a valid email address." } };
+  const answer = (value: unknown, status = 200) => vi.stubGlobal("fetch", async () => Response.json(value, { status }));
+
+  it("draws the next page's form after one was sent in place", async () => {
+    answer({ status: "sent", successMessage: "Thanks.", successPage: null });
+    const { container, rerender } = render(<Form value={formEntry} locale="en" page="/contact" />);
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(container.querySelector(".aronia-form-sent")).not.toBeNull());
+    // The same page drawn again keeps the message.
+    rerender(<Form value={{ ...formEntry }} locale="en" page="/contact" />);
+    expect(container.querySelector(".aronia-form-sent")!.textContent).toBe("Thanks.");
+    rerender(<Form value={second} locale="en" page="/other" />);
+    expect(container.querySelector(".aronia-form-sent")).toBeNull();
+    expect(container.querySelector("button")!.textContent).toBe("Send the second");
+  });
+
+  it("draws a preview or a new state after the script replaced the form or removed the server's errors", async () => {
+    answer({ status: "sent", successMessage: "Thanks.", successPage: null });
+    const first = render(<Form value={formEntry} locale="en" page="/contact" />);
+    fireEvent.submit(first.container.querySelector("form")!);
+    await waitFor(() => expect(first.container.querySelector(".aronia-form-sent")).not.toBeNull());
+    first.rerender(<Form value={formEntry} locale="en" page="/contact" preview />);
+    expect(first.container.querySelector(".aronia-form-preview")).not.toBeNull();
+    first.unmount();
+
+    answer({ status: "retry", message: "Try again." }, 503);
+    const { container, rerender } = render(<Form value={formEntry} locale="en" page="/contact" state={posted} />);
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(container.querySelector(".aronia-form-notice")).not.toBeNull());
+    rerender(<Form value={formEntry} locale="en" page="/contact" state={{ instance: "0", sent: true }} />);
+    expect(container.querySelector(".aronia-form-sent")).not.toBeNull();
+  });
+
+  it("keeps the posted page's errors and what is written when the loaders run again without a state", () => {
+    const { container, rerender } = render(<Form value={formEntry} locale="en" page="/contact" state={posted} />);
+    const message = container.querySelector<HTMLTextAreaElement>('textarea[name="answers[message]"]')!;
+    message.value = "Being written";
+    rerender(<Form value={{ ...formEntry, fields: { ...formEntry.fields!, submitText: "Send it" } }} locale="en" page="/contact" state={null} />);
+    expect(container.querySelector("button")!.textContent).toBe("Send it");
+    expect(container.querySelector<HTMLInputElement>('input[name="answers[name]"]')!.value).toBe("Ada");
+    expect(container.querySelector<HTMLTextAreaElement>('textarea[name="answers[message]"]')!.value).toBe("Being written");
+    expect(container.querySelector(".aronia-form-errors")).not.toBeNull();
+  });
+
+  it("shows the notice in a site's own markup that nests its inputs", async () => {
+    answer({ status: "retry", message: "Try again." }, 503);
+    const { container } = render(
+      <Form value={formEntry} locale="en" page="/contact">
+        {(context) => (
+          <form {...context.formAttributes}>
+            <div className="grid"><div {...context.fieldAttributes("name")}><input name={context.nameOf("name")} /></div></div>
+            <button type="submit">Send</button>
+          </form>
+        )}
+      </Form>,
+    );
+    fireEvent.submit(container.querySelector("form")!);
+    await waitFor(() => expect(container.querySelector(".aronia-form-notice")?.textContent).toBe("Try again."));
+    expect(container.querySelector(".aronia-form-notice")!.nextElementSibling!.className).toBe("grid");
+  });
+});
+
 describe("accessibility", () => {
   it("has no axe violations on a fresh form, in preview, with errors and after sending", async () => {
     const fresh = render(<main><Form value={formEntry} locale="en" page="/contact" /></main>);

@@ -1,6 +1,8 @@
+import { createHash } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createTagCache } from "@aronia-cms/client";
 import { FORM_ENDPOINT, SENT_COOKIE, VISITOR_ADDRESS_HEADER, VISITOR_GROUPS_HEADER } from "@aronia-cms/forms";
+import { previewTokenOfRequest } from "@aronia-cms/preview";
 
 const headers = new Map<string, string>();
 const responseHeaders = new Map<string, string>();
@@ -306,6 +308,59 @@ describe("aroniaHandler with forms", () => {
     const html = await answer.text();
     expect(html).toContain("aronia-form-preview");
     expect(html).toContain("Enter a valid email address.");
+  });
+});
+
+describe("the posted page in a browser with JavaScript", () => {
+  const plain = "application/x-www-form-urlencoded";
+  const page = () => new Response("<html><head><title>Contact</title></head><body>ok</body></html>", { headers: { "Content-Type": "text/html; charset=utf-8" } });
+
+  it("gives the browser the page's own address before the router starts, with the script's hash in the policy", async () => {
+    vi.stubEnv("DEV", false);
+    try {
+      const { fetchImpl } = cmsAnswer(problems);
+      const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, cache: null, contentSecurity: {}, forms: { visitorAddress: () => null, token: "ars_token" } });
+      const answer = await handler(post(FORM_ENDPOINT, plainBody({ page: "/contact</script>" }), plain), async () => page());
+      expect(answer.status).toBe(422);
+      const html = await answer.text();
+      const script = /<head><script>(.*?)<\/script>/.exec(html)?.[1] ?? "";
+      expect(script).toBe('history.replaceState(null,"","/contact\\u003c/script>");document.currentScript.remove()');
+      const hash = createHash("sha256").update(script).digest("base64");
+      expect(answer.headers.get("Content-Security-Policy")).toContain(`'sha256-${hash}'`);
+      const ordinary = await handler(new Request(`${SITE}/contact`), async () => page());
+      expect(await ordinary.text()).not.toContain("replaceState");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps the page drawn again out of the page cache, and draws it in the preview the post was sent in", async () => {
+    const { fetchImpl } = cmsAnswer(problems);
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, cache: createTagCache(), forms: { visitorAddress: () => null, token: "ars_token" } });
+    const app = async () => new Response(`page ${currentFormPost()?.answers["name"]?.[0] ?? "without answers"}`, { headers: { "Content-Type": "text/html", "Cache-Tag": "e:1" } });
+    expect(await (await handler(post(FORM_ENDPOINT, plainBody(), plain), app)).text()).toBe("page Plain Ada");
+    expect(await (await handler(new Request(`${SITE}/contact`), app)).text()).toBe("page without answers");
+
+    let token: string | null = null;
+    const inSlot = post(FORM_ENDPOINT, plainBody(), plain, { Referer: `${SITE}/contact?aronia_slot=slot12345`, "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "document", Cookie: `aronia_preview_s_slot12345=${PREVIEW_TOKEN}` });
+    await handler(inSlot, async (request) => {
+      token = previewTokenOfRequest(request);
+      return page();
+    });
+    expect(token).toBe(PREVIEW_TOKEN);
+  });
+
+  it("sends nothing when the preview's check fails", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let submits = 0;
+    const fetchImpl: typeof fetch = async (input) => {
+      if (String(input instanceof Request ? input.url : input).endsWith("/preview")) return Response.json({}, { status: 503 });
+      submits++;
+      return sent();
+    };
+    const handler = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, forms: { visitorAddress: () => null, token: "ars_token" } });
+    const answer = await handler(post(FORM_ENDPOINT, jsonBody(), "application/json", { Cookie: `aronia_preview=${PREVIEW_TOKEN}` }), async () => page());
+    expect([answer.status, submits]).toEqual([503, 0]);
   });
 });
 

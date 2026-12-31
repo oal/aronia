@@ -2,7 +2,7 @@
 // markup for every built-in input, posting to /__aronia/form. The framework-free half of @aronia-cms/forms builds
 // the form's context; this entry only draws it and starts the send-in-place script.
 
-import { createElement, useEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { createElement, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
 import { toHtml, type RichText as RichTextValue } from "@aronia-cms/richtext";
 import {
   createFormContext,
@@ -15,6 +15,7 @@ import {
   type FormOptions,
   type FormState,
 } from "./context.js";
+import { normalizeInstance } from "./cookie.js";
 import type { FormMessages, FormMessagesInput } from "./messages.js";
 import { INPUT_TYPES, isRichText, type FormEntry, type FormInput } from "./types.js";
 import { enhanceForms } from "./send.js";
@@ -50,7 +51,10 @@ export interface FormProps {
   instance?: string | number;
   /** Whether the form is drawn in a preview: it says so and sending checks everything, storing nothing. */
   preview?: boolean;
-  /** Kept answers, problems, notice or sent message (a plain post's page, or the page after a 303). */
+  /**
+   * Kept answers, problems, notice or sent message (a plain post's page, or the page after a 303). Only that page's
+   * first render has it, so a later `null` for the same form and page keeps the one before.
+   */
   state?: FormState | null;
   /** Extra messages by locale, or a function giving the messages for a locale. */
   messages?: FormMessagesInput | ((locale: string) => FormMessages);
@@ -350,13 +354,19 @@ function ErrorSummary({ context }: { context: FormDataContext }): ReactNode {
  * unstyled and accessible; `components` replaces the markup of one input's type and `children` the whole form. On the
  * browser the shared script sends the form in place; without JavaScript the plain post still works.
  */
-export function Form({
+export function Form(props: FormProps): ReactNode {
+  // Another form, copy, page or language starts anew: the script may have changed or replaced the form's elements.
+  const { value, instance, page, locale } = props;
+  return <DrawnForm key={JSON.stringify([value?.id, normalizeInstance(instance), page, locale ?? value?.locale])} {...props} />;
+}
+
+function DrawnForm({
   value,
   locale,
   page,
   instance,
   preview,
-  state,
+  state: givenState,
   messages,
   endpoint,
   className,
@@ -365,6 +375,11 @@ export function Form({
   renderRichText = defaultRichText,
 }: FormProps): ReactNode {
   const rootRef = useRef<HTMLDivElement>(null);
+  // The post's state is only in the page the server drew: loaders that run again in the browser (a preview's edit,
+  // `router.invalidate()`) have none, and the answers, the errors and the message stay.
+  const [keptState, setKeptState] = useState(givenState ?? null);
+  if (givenState && givenState !== keptState) setKeptState(givenState);
+  const state = givenState ?? keptState;
   useEffect(() => {
     enhanceForms();
   }, []);
@@ -373,15 +388,16 @@ export function Form({
     ...(page !== undefined ? { page } : {}),
     ...(instance !== undefined ? { instance } : {}),
     ...(preview !== undefined ? { preview } : {}),
-    ...(state !== undefined ? { state } : {}),
+    state,
     ...(messages !== undefined ? { messages } : {}),
     ...(endpoint !== undefined ? { endpoint } : {}),
   };
   const context = createFormContext(value ?? null, formOptions);
   const contextKey = context === null ? null : `${context.formId}:${context.instance}`;
+  // What the script removes or replaces: a change here draws the root anew, since React can't change elements that are gone.
   const stateKey = context === null
     ? ""
-    : `${context.formId}:${context.instance}:${context.sent}:${context.notice}:${context.problems.map((problem) => problem.key).join(",")}`;
+    : JSON.stringify([context.preview, context.sent, context.sentMessage, context.notice, context.problems.map(({ key, message }) => [key, message])]);
   // In development, two mounted copies of the same form with the same instance warn once: their ids and answers
   // would collide. A counter while rendering isn't safe in React, so the site gives each copy its instance.
   useEffect(() => {
@@ -411,7 +427,7 @@ export function Form({
   if (context === null) return null;
   const wrapper = ["aronia-form", className].filter((part): part is string => typeof part === "string" && part.length > 0).join(" ");
   return (
-    <div className={wrapper} ref={rootRef}>
+    <div key={stateKey} className={wrapper} ref={rootRef}>
       {context.preview ? (
         <p className="aronia-form-preview" role="note">
           {context.previewText}

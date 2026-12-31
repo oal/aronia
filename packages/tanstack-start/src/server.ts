@@ -47,6 +47,7 @@ import {
   handlePreviewRequest,
   previewSessionOf,
   previewSessionOfRequest,
+  PREVIEW_SLOT_HEADER,
   previewTokenOfRequest,
   previewWantsStega,
   readsPreviewSelector,
@@ -60,6 +61,7 @@ import {
   createFormEndpoint,
   type FormMessages,
   type FormMessagesInput,
+  type FormPost,
 } from "@aronia-cms/forms";
 import { bypassesPageCacheForForm, currentFormPost, withFormPost } from "./forms.js";
 import { hashScripts, provideNonce } from "./nonce.js";
@@ -610,7 +612,9 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
   let warnedNoNonce = false;
   let warnedEncoded = false;
   /** Renders a page with its own inline scripts named by hash, for its policy. Development allows any, so nothing is read there. */
-  const renderSecured = async (request: Request, next: (request: Request) => Response | Promise<Response>): Promise<Response> => {
+  const renderSecured = async (request: Request, app: (request: Request) => Response | Promise<Response>): Promise<Response> => {
+    const post = currentFormPost();
+    const next = post === null ? app : async (r: Request): Promise<Response> => atPostedPage(await app(r), post, allow ? nonces.getStore() : undefined);
     if (!allow || development) return next(request);
     const nonce = crypto.randomUUID().replaceAll("-", "");
     const response = await nonces.run(nonce, async () => next(request));
@@ -827,16 +831,12 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
           }
         : {}),
       previewToken: async (request: Request) => {
-        try {
-          const checked = await previewSessionOfRequest(request, {
-            baseUrl: cmsAddress,
-            ...(options.fetch ? { fetch: options.fetch } : {}),
-          });
-          return checked === null ? null : { token: checked.token, site: checked.session.site };
-        } catch {
-          // A preview that can't be checked here is not passed on; the post itself then fails to reach the CMS.
-          return null;
-        }
+        // Null for a token that stopped working. A check that fails throws, and the endpoint then sends nothing.
+        const checked = await previewSessionOfRequest(request, {
+          baseUrl: cmsAddress,
+          ...(options.fetch ? { fetch: options.fetch } : {}),
+        });
+        return checked === null ? null : { token: checked.token, site: checked.session.site };
       },
       renderPage: (request, post) => {
         const app = nextFor.get(request);
@@ -852,6 +852,21 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
 }
 
 /**
+ * The posted page drawn again, with a script that gives the browser the page's own address before the router starts. The
+ * answer's address is the form's (`/__aronia/form`), where the router would draw its not-found page over the answers and errors.
+ * With `contentSecurity` the script has the render's nonce, so its hash is in the policy as the router's own scripts' are.
+ */
+async function atPostedPage(response: Response, post: FormPost, nonce: string | undefined): Promise<Response> {
+  if (!isHtml(response) || response.body === null || isEncoded(response)) return response;
+  const page = JSON.stringify(post.page).replace(/[<\u2028\u2029]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  const script = `<script${nonce === undefined ? "" : ` nonce="${nonce}"`}>history.replaceState(null,"",${page});document.currentScript.remove()</script>`;
+  const html = (await response.text()).replace(/<head(?:\s[^>]*)?>/i, (head) => head + script);
+  const headers = new Headers(response.headers);
+  headers.delete("Content-Length");
+  return new Response(html, { status: response.status, statusText: response.statusText, headers });
+}
+
+/**
  * The inner GET for the posted page drawn again: the visitor's cookies (preview included) and headers, no body, and
  * the original request's address, context and signal where the server gives them.
  */
@@ -861,10 +876,13 @@ function formRequest(request: Request, page: string): Request {
   for (const [name, value] of request.headers) {
     const lower = name.toLowerCase();
     if (lower === "content-type" || lower === "content-length" || lower === "origin" || lower === "host"
-      || lower === "referer" || lower === "accept-encoding" || lower.startsWith("sec-fetch-")) continue;
+      || lower === "referer" || lower === "accept-encoding" || (lower.startsWith("sec-fetch-") && lower !== "sec-fetch-dest")) continue;
     headers.set(name, value);
   }
   headers.set("accept", "text/html,application/xhtml+xml");
+  // The preview the post was sent in, which its Referer or its frame named.
+  const slot = requestedPreviewSlot(request);
+  if (slot !== null) headers.set(PREVIEW_SLOT_HEADER, slot);
   const inner = new Request(url, { method: "GET", headers, signal: request.signal });
   const source = request as Request & { ip?: unknown; context?: unknown };
   for (const name of ["ip", "context"] as const) {

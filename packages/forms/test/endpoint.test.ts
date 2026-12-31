@@ -440,6 +440,24 @@ describe("plain form posts", () => {
     expect(Object.entries(calls[1]!.body["answers"] as object).sort()).toEqual([["__proto__", "proto"], ["constructor", "ctor"], ["toString", "string"]]);
   });
 
+  it("passes a problem on for an input key that is an Object.prototype member", async () => {
+    const { endpoint } = setup(() => new Response('{"status":"problems","problems":{"__proto__":"Required."}}', { status: 422 }));
+    const response = await endpoint(post(FORM_ENDPOINT, jsonBody()));
+    expect(await response?.text()).toBe('{"status":"problems","problems":{"__proto__":"Required."}}');
+  });
+
+  it("keeps Retry-After when the posted page is gone", async () => {
+    const { endpoint } = setup(() => Response.json({}, { status: 429, headers: { "Retry-After": "9" } }), { renderPage: () => new Response("gone", { status: 404 }) });
+    const response = await endpoint(post(FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded"));
+    expect([response?.status, response?.headers.get("Retry-After"), await response?.text()]).toEqual([429, "9", ""]);
+  });
+
+  it("marks the sent cookie Secure behind a proxy that ends TLS", async () => {
+    const { endpoint } = setup(sentAnswer);
+    const response = await endpoint(post("http://www.example.com" + FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded", { "X-Forwarded-Proto": "https" }));
+    expect(response?.headers.get("Set-Cookie")).toMatch(/; Secure$/);
+  });
+
   it("answers 404 for an unavailable form", async () => {
     const { endpoint } = setup(() => Response.json({ status: "unavailable" }, { status: 404 }));
     const response = await endpoint(post(FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded"));
@@ -554,6 +572,21 @@ describe("preview and secrets", () => {
     const { endpoint: plain, calls: plainCalls } = setup(sentAnswer, { previewToken: () => null });
     await plain(post(FORM_ENDPOINT, jsonBody()));
     expect(plainCalls[0]!.body).not.toHaveProperty("previewToken");
+  });
+
+  it("sends nothing when the site's preview can't be checked", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { endpoint, calls } = setup(sentAnswer, { previewToken: () => { throw new Error("timeout"); } });
+    const response = await endpoint(post(FORM_ENDPOINT, jsonBody()));
+    expect(response?.status).toBe(503);
+    expect(calls).toHaveLength(0);
+  });
+
+  it("says in the log that the service token is missing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { endpoint } = setup(sentAnswer, { token: () => undefined });
+    await endpoint(post(FORM_ENDPOINT, jsonBody()));
+    expect(String(warn.mock.calls[0]?.[0])).toContain("forms:submit");
   });
 
   it("never puts an answer in a log", async () => {

@@ -190,6 +190,24 @@ async function forms() {
   expect(fresh.headers.get("x-aronia-cache") === "hit" && !fresh.body.includes('class="aronia-form-sent"'), "a fresh visitor got the sent page or missed the cache");
   ok("without JavaScript the posted page comes back with 422, its errors and answers, and then the 303 page shows the message");
   await plain.context.close();
+
+  // Sent before the page's scripts ran: the answer's scripts then start on the page's own address and keep what it shows.
+  const early = await open();
+  let blocked = true;
+  await early.page.route(/\.js(\?|$)/, (route) => (blocked ? route.abort() : route.continue()));
+  await early.page.goto(WEB + CONTACT);
+  await fill(early.page, { name: "Early Ada", email: "not an email", groups: false });
+  blocked = false;
+  early.errors.length = 0;
+  const [earlyReply] = await Promise.all([early.page.waitForNavigation({ waitUntil: "networkidle" }), early.page.getByRole("button", { name: "Send" }).click()]);
+  expect(earlyReply?.status() === 422, `the early post answered ${earlyReply?.status()}`);
+  await early.page.waitForFunction(() => document.documentElement.dataset.aroniaFormsListening === "true", null, { timeout: 15_000 });
+  expect(pathOf(early.page.url()) === CONTACT, `the early post's page is at ${early.page.url()}`);
+  expect((await early.page.locator(".aronia-form-errors").count()) === 1, "the error summary went away when the page's scripts started");
+  expect((await early.page.locator('input[name="answers[name]"]').inputValue()) === "Early Ada", "the answers went away when the page's scripts started");
+  expect(early.errors.length === 0, `the early post's page logged ${early.errors.join(" | ")}`);
+  ok("a form sent before the page's scripts ran keeps its errors and answers when they start");
+  await early.context.close();
 }
 
 async function preview() {

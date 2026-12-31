@@ -158,7 +158,10 @@ async function submit(
   previewToken: string | null,
 ): Promise<FormOutcome> {
   const token = (typeof options.token === "function" ? options.token() : options.token)?.trim();
-  if (token === undefined || token.length === 0) return { kind: "cms-unavailable" };
+  if (token === undefined || token.length === 0) {
+    warn("Aronia: a form submission wasn't sent, since the site has no service token with the scope forms:submit; the visitor was asked to try again.");
+    return { kind: "cms-unavailable" };
+  }
   const asked = options.timeoutMs ?? MAX_CMS_TIMEOUT_MS;
   const timeout = Number.isFinite(asked) && asked > 0 ? Math.min(asked, MAX_CMS_TIMEOUT_MS) : MAX_CMS_TIMEOUT_MS;
   const payload: Record<string, unknown> = {
@@ -183,7 +186,9 @@ async function submit(
     // In preview the visitor's groups are not looked up: the preview's own token checks what is read.
     const groups = previewToken === null && options.visitorGroups ? await options.visitorGroups(request) : null;
     if (groups !== null && groups !== undefined) headers[VISITOR_GROUPS_HEADER] = groups.length === 0 ? "signedIn" : groups.join(",");
-  } catch {
+  } catch (error) {
+    const name = error instanceof Error ? error.name : typeof error;
+    warn(`Aronia: the site's visitor address or groups failed for a form submission (${name}); the visitor was asked to try again.`);
     return { kind: "cms-unavailable" };
   }
 
@@ -218,7 +223,8 @@ async function submit(
         const page = typeof record["successPage"] === "string" ? record["successPage"] : null;
         return { kind: "sent", successMessage: message, successPage: page };
       }
-      const problems: Record<string, string> = {};
+      // Without a prototype, so an input key such as __proto__ stays an ordinary key.
+      const problems: Record<string, string> = Object.create(null) as Record<string, string>;
       const map = record["problems"];
       if (map !== null && typeof map === "object" && !Array.isArray(map)) {
         for (const [key, value] of Object.entries(map as Record<string, unknown>)) {
@@ -351,11 +357,17 @@ export function createFormEndpoint(options: FormEndpointOptions): (request: Requ
     }
     // The preview of the post: the site's resolved cookie preview, or the body's previewToken when it sent one.
     // Nothing else from the cookie is passed on.
+    // A preview that can't be checked fails the post: sent on without it, a send in preview would be stored.
     let resolvedPreview: string | { token: string; site?: string | null } | null = null;
-    try {
-      resolvedPreview = (await options.previewToken?.(request)) ?? null;
-    } catch {
-      resolvedPreview = null;
+    let previewFailed = false;
+    if (body.previewToken === null) {
+      try {
+        resolvedPreview = (await options.previewToken?.(request)) ?? null;
+      } catch (error) {
+        previewFailed = true;
+        const name = error instanceof Error ? error.name : typeof error;
+        warn(`Aronia: checking a form post's preview failed (${name}); the visitor was asked to try again.`);
+      }
     }
     const resolvedToken = resolvedPreview === null ? null : typeof resolvedPreview === "string" ? resolvedPreview : resolvedPreview.token;
     const previewSite = resolvedPreview !== null && typeof resolvedPreview === "object" ? (resolvedPreview.site ?? null) : null;
@@ -365,7 +377,7 @@ export function createFormEndpoint(options: FormEndpointOptions): (request: Requ
     else if (typeof options.site === "function") site = await options.site(request, previewToken);
     else site = options.site ?? "main";
     const id = body.id ?? newSubmissionId();
-    const outcome = await submit(
+    const outcome: FormOutcome = previewFailed ? { kind: "cms-unavailable" } : await submit(
       request,
       options,
       { id, form: body.form, locale: body.locale, page: body.page, answers: body.answers, hidden: body.hidden },
@@ -385,7 +397,9 @@ export function createFormEndpoint(options: FormEndpointOptions): (request: Requ
         if (page !== null) {
           return emptyAnswer(303, { Location: asciiLocation(page) });
         }
-        const secure = url.protocol === "https:";
+        // Behind a proxy that ends TLS the request itself is http; the header only decides the visitor's own cookie's flag.
+        const forwarded = request.headers.get("X-Forwarded-Proto")?.split(",")[0]?.trim().toLowerCase();
+        const secure = url.protocol === "https:" || forwarded === "https";
         const headers = baseHeaders({
           "Set-Cookie": sentCookieHeader(body.form, body.instance, secure),
           Location: asciiLocation(withParameter(body.page, SENT_QUERY, newSentQueryValue())),

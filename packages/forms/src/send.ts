@@ -95,7 +95,10 @@ function showNotice(form: HTMLFormElement, text: string): void {
   p.setAttribute("role", "alert");
   p.tabIndex = -1;
   p.textContent = text;
-  form.insertBefore(p, form.querySelector("[data-aronia-input]"));
+  // Before the first input's own part of the form: a site's markup may nest its inputs.
+  let before: Element | null = form.querySelector("[data-aronia-input]");
+  while (before !== null && before.parentElement !== form) before = before.parentElement;
+  form.insertBefore(p, before);
   p.focus();
 }
 
