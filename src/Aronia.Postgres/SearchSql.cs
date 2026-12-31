@@ -40,6 +40,10 @@ internal static class SearchSql
     /// <summary>The words of a document's title alone (<c>search_documents.title</c>), in its locale's configuration.</summary>
     public static string TitleVector(string document) => $"to_tsvector({Config($"{document}.locale")}, coalesce({document}.head -> 'sys' ->> 'title', ''))";
 
+    /// <summary>The words of a document's title alone as written (<c>search_documents.title_words</c>), in the simple configuration.</summary>
+    public static string TitleWordsVector(string document) =>
+        $"setweight(to_tsvector('simple'::regconfig, coalesce({document}.head -> 'sys' ->> 'title', '')), 'A')";
+
     /// <summary>The options a Query API search snippet is made with (<c>ts_headline</c>).</summary>
     public static readonly string SnippetOptions = "StartSel=" + SearchSnippets.Start + ", StopSel=" + SearchSnippets.Stop + ", MaxWords=30, MinWords=12, MaxFragments=2, FragmentDelimiter=\" … \"";
 

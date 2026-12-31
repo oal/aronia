@@ -1265,15 +1265,15 @@ changeset's with `changeset`), drafts included, a page at a time:
 
 `entries.search` is full-text search over a layer's view: the shared drafts (the default) or a
 changeset's, drafts and entries never published included, filtered by type, site and locale, each
-entry once with its summary (as `entries.find` gives one), the locale it matched in, whether the document that matched
-is a draft (`drafted`), whether its title alone matches (`inTitle`), its rank and a snippet with the matches' offsets. `q` reads as a web search does (quoted
-phrases, `or`, `-word`), up to 200 characters. Entries whose title matches come first, whatever their type, and the best match first in each part:
-a long text that says a word often would otherwise outrank the page named by it. Draft documents get search documents of their own
-(`draft_search_documents`), built by the search indexer from the same events as the published ones, so
+entry once with its summary (as `entries.find` gives one), the locale it matched in, whether it is a draft (`drafted`),
+whether its title alone matches (`inTitle`), its rank and a snippet with match offsets. `q` reads as a web search does (quoted
+phrases, `or`, `-word`), up to 200 characters. Words that are all stop words in a language are looked for in titles there, as written (phrases, `or` and `-word` still work): such hits have `inTitle: true` and a rank divided by the title's length, never in text, which most pages have. A query that only excludes finds nothing. Entries whose title matches come first, and the best match first in each part:
+a long text that says a word often would otherwise outrank the page named by it. Draft documents get search documents
+(`draft_search_documents`), built by the search indexer from the same events, so
 a draft write becomes searchable after the indexer's interval, as publishing does for the Query API. A search reads the
-layer's drafted documents from them and every other entry's from `search_documents`; each lookup is cut at the newest
+layer's drafts from them and every other entry's from `search_documents`; each lookup is cut at the newest
 1 000 matches per locale before ranking, and at the newest 1 000 titles that match, which an old page is found by however many newer
-texts say the words. So ranking, snippets and summaries cost a bounded number of rows; the index lookup itself grows with the matches. The cursor is the last match's `inTitle`, rank and id. In a changeset's view an entry the changeset holds no draft of and
+texts say the words. So ranking, snippets and summaries cost a bounded number of rows; the index lookup grows with matches. The cursor is the last match's `inTitle`, rank and id. In a changeset's view an entry it holds no draft of and
 never published is searched in its shared draft's search documents (a third side per locale, cut the same way), and
 its summary carries `layer: "shared"` ([Finding entries](#finding-entries)).
 

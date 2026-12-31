@@ -1706,9 +1706,9 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         await using var upsert = new NpgsqlCommand(
             $"""
-            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, title_words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
             SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility,
-                   {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.WeightedVector("t", "'simple'::regconfig")}, {SearchSql.TitleVector("d")}, $1,
+                   {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.WeightedVector("t", "'simple'::regconfig")}, {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1,
                    coalesce(t.text, ''), coalesce(t.outline, '{SnippetSource.NoOutline}'), {SearchSql.Tags("t.text", SearchSql.Config("d.locale"))},
                    to_tsvector('simple', coalesce(t.text, '')), coalesce(t.snippet_etag, ''), $3, t.referenced_titles
             FROM published_documents d
@@ -1717,7 +1717,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
               ON t.entry_id = d.entry_id AND t.locale = d.locale AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.read_etag = d.etag
             WHERE d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT search_documents_key DO UPDATE SET type = EXCLUDED.type, visibility = EXCLUDED.visibility, tsv = EXCLUDED.tsv, words = EXCLUDED.words,
-                title = EXCLUDED.title, indexed_at = EXCLUDED.indexed_at, snippet_text = EXCLUDED.snippet_text, snippet_outline = EXCLUDED.snippet_outline, snippet_tags = EXCLUDED.snippet_tags,
+                title = EXCLUDED.title, title_words = EXCLUDED.title_words, indexed_at = EXCLUDED.indexed_at, snippet_text = EXCLUDED.snippet_text, snippet_outline = EXCLUDED.snippet_outline, snippet_tags = EXCLUDED.snippet_tags,
                 snippet_words = EXCLUDED.snippet_words, snippet_etag = EXCLUDED.snippet_etag, snippet_fields = EXCLUDED.snippet_fields, referenced_titles = EXCLUDED.referenced_titles
             """, connection, transaction);
         upsert.Parameters.Add(Sql.Time(now));
@@ -1783,11 +1783,11 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         await using var title = new NpgsqlCommand(
             $"""
-            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
+            INSERT INTO search_documents (site_id, entry_id, locale, type, visibility, tsv, words, title, title_words, indexed_at, snippet_text, snippet_outline, snippet_tags, snippet_words, snippet_etag, snippet_fields, referenced_titles)
             SELECT d.site_id, d.entry_id, d.locale, d.type, d.visibility,
                    setweight(to_tsvector({SearchSql.Config("d.locale")}, coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
                    setweight(to_tsvector('simple', coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
-                   {SearchSql.TitleVector("d")}, $1, '', '{SnippetSource.NoOutline}', NULL, NULL, '', NULL, NULL
+                   {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1, '', '{SnippetSource.NoOutline}', NULL, NULL, '', NULL, NULL
             FROM published_documents d WHERE d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT search_documents_key DO NOTHING
             """, connection, transaction);
@@ -1868,15 +1868,15 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         }
         await using var drafts = new NpgsqlCommand(
             $"""
-            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, indexed_at, referenced_titles)
-            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type, {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.TitleVector("d")}, $1, t.referenced_titles
+            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, title_words, indexed_at, referenced_titles)
+            SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type, {SearchSql.WeightedVector("t", SearchSql.Config("d.locale"))}, {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1, t.referenced_titles
             FROM draft_documents d
             JOIN unnest($3::uuid[], $4::uuid[], $5::text[], $6::text[], $7::text[], $8::text[], $9::text[], $10::text[], $11::text[], $12::text[])
               AS t(layer_id, entry_id, site_id, locale, read_etag, a, b, c, d, referenced_titles)
               ON t.layer_id = d.layer_id AND t.entry_id = d.entry_id AND t.locale = d.locale
                  AND t.site_id IS NOT DISTINCT FROM d.site_id AND t.read_etag = d.etag
             WHERE NOT d.tombstone AND d.entry_id = ANY($2)
-            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO UPDATE SET type = EXCLUDED.type, tsv = EXCLUDED.tsv, title = EXCLUDED.title,
+            ON CONFLICT ON CONSTRAINT draft_search_documents_key DO UPDATE SET type = EXCLUDED.type, tsv = EXCLUDED.tsv, title = EXCLUDED.title, title_words = EXCLUDED.title_words,
                 indexed_at = EXCLUDED.indexed_at, referenced_titles = EXCLUDED.referenced_titles
             """, connection, transaction);
         drafts.Parameters.Add(Sql.Time(now));
@@ -1927,10 +1927,10 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     {
         await using var title = new NpgsqlCommand(
             $"""
-            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, indexed_at, referenced_titles)
+            INSERT INTO draft_search_documents (layer_id, site_id, entry_id, locale, type, tsv, title, title_words, indexed_at, referenced_titles)
             SELECT d.layer_id, d.site_id, d.entry_id, d.locale, d.type,
                    setweight(to_tsvector({SearchSql.Config("d.locale")}, coalesce(d.head -> 'sys' ->> 'title', '')), 'A'),
-                   {SearchSql.TitleVector("d")}, $1, NULL
+                   {SearchSql.TitleVector("d")}, {SearchSql.TitleWordsVector("d")}, $1, NULL
             FROM draft_documents d WHERE NOT d.tombstone AND d.entry_id = ANY($2)
             ON CONFLICT ON CONSTRAINT draft_search_documents_key DO NOTHING
             """, connection, transaction);
@@ -2203,6 +2203,8 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 AND NOT EXISTS (SELECT 1 FROM search_documents WHERE words IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM search_documents WHERE title IS NULL)
                 AND NOT EXISTS (SELECT 1 FROM draft_search_documents WHERE title IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM search_documents WHERE title_words IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM draft_search_documents WHERE title_words IS NULL)
             """, connection))
         {
             command.Parameters.Add(Sql.Text(stamp));
