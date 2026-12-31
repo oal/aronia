@@ -56,6 +56,12 @@ import {
   siteOfRequest,
   type PreviewSession,
 } from "@aronia-cms/preview";
+import {
+  createFormEndpoint,
+  type FormMessages,
+  type FormMessagesInput,
+} from "@aronia-cms/forms";
+import { bypassesPageCacheForForm, currentFormPost, withFormPost } from "./forms.js";
 import { hashScripts, provideNonce } from "./nonce.js";
 
 export { createTagCache } from "@aronia-cms/client";
@@ -436,9 +442,37 @@ export async function clientForRequest<S extends SchemaShape>(
   return cms.forSite(site as SiteOf<S>).withVisitor(options.visitor ?? null);
 }
 
+/** The forms part of `aroniaHandler`: `POST /__aronia/form`, and sending each submission on to the CMS. */
+export interface FormsHandlerOptions {
+  /**
+   * The visitor's address, for the rate limit and a spam check only. No default: the site gives it, from its own
+   * request after whatever proxy it trusts, never from a header the visitor sent.
+   */
+  visitorAddress: (request: Request) => string | null | undefined | Promise<string | null | undefined>;
+  /**
+   * The site a form is submitted to. Default: the handler's `site` option, else `main`. In preview the session's
+   * site is used.
+   */
+  site?: string | ((request: Request, previewToken: string | null) => string | Promise<string>);
+  /** The service token with the scope `forms:submit`. Default: `ARONIA_FORMS_TOKEN` from the environment. */
+  token?: string | (() => string | undefined);
+  /** The most the site waits for the CMS, in milliseconds. Default and maximum 10 000. */
+  timeoutMs?: number;
+  /** Extra visitor messages by locale, or a function giving the messages for a locale. */
+  messages?: FormMessagesInput | ((locale: string) => FormMessages);
+  /** The address the endpoint is mounted at. Default `/__aronia/form`. */
+  path?: string;
+}
+
 export interface AroniaHandlerOptions {
   /** The CMS's base URL, for the preview routes and the statistics. Default `ARONIA_URL`; an app whose client gets its address another way passes `cms.baseUrl`. */
   baseUrl?: string;
+  /**
+   * Forms (docs/spec/14-forms.md): mounts `POST /__aronia/form`, which checks the answer comes from the site,
+   * sends it to the CMS and answers JSON for a fetch or a 303 or the page again for a plain form post. Without it,
+   * the site has no forms endpoint. Requires `visitorAddress`.
+   */
+  forms?: FormsHandlerOptions;
   /** The revalidate webhook's secret (`whsec_…`). Default `ARONIA_REVALIDATE_SECRET`; without one the endpoint answers 404. */
   revalidateSecret?: string;
   /**
@@ -632,12 +666,22 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     secureHeaders(headers, { policy, frameAncestors, adminOrigin });
     return new Response(rendered.body, { status: rendered.status, statusText: rendered.statusText, headers });
   };
-  return async (request, next) => {
+  const visitorHook = options.visitor;
+  const forms = options.forms;
+  let formEndpoint: ((request: Request) => Promise<Response | null>) | null = null;
+  // The app's handler, as the form endpoint's re-render of a posted page reaches it.
+  let appNext: ((request: Request) => Response | Promise<Response>) | null = null;
+  const handle = async (request: Request, next: (request: Request) => Response | Promise<Response>): Promise<Response> => {
+    appNext = next;
     if (warnedDefaultOff && !warnedNoCache) {
       warnedNoCache = true;
       (globalThis as { console?: { warn(...data: unknown[]): void } }).console?.warn(
         "Aronia: the page cache is off because ARONIA_REVALIDATE_SECRET isn't set, so every request renders the page again. Configure a revalidate webhook to turn it on, or pass cache: null to silence this.",
       );
+    }
+    if (formEndpoint !== null) {
+      const answered = await formEndpoint(request);
+      if (answered !== null) return answered;
     }
     const preview = await handlePreviewRequest(request, {
       baseUrl: cmsAddress,
@@ -685,9 +729,9 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
     // The hook is always asked, even with a preview cookie: a valid preview still reads its token's stack, while the
     // hook's answer is what the page reads as when the token is refused and narrows how the answer may be cached.
     let visitor: Visitor | null = null;
-    if (options.visitor) {
+    if (visitorHook) {
       try {
-        visitor = (await options.visitor(request)) ?? null;
+        visitor = (await visitorHook(request)) ?? null;
       } catch (error) {
         return failure("Aronia: the visitor hook failed.", error);
       }
@@ -726,8 +770,11 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
           return failure("Aronia: checking the preview token failed.", error);
         }
       }
+      // A request with the sent cookie or the form's query parameter never reads from or fills the page cache, and
+      // neither does the page drawn again after a plain post.
+      const formBypass = bypassesPageCacheForForm(request) || currentFormPost() !== null;
       // Every server function this request runs shares the page view's deadline, visitor and preview.
-      const response = cache && !inPreview && !signedIn ? await cache.handle(request, render, { deadline }) : await render(request);
+      const response = cache && !inPreview && !signedIn && !formBypass ? await cache.handle(request, render, { deadline }) : await render(request);
       // Outside the cache, so a page it answers counts too.
       collector?.page(request, response, { publicUrl, site, preview: inPreview });
       // The final answer's cacheability:
@@ -741,7 +788,9 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
         const isPrivate = noStore || /\bprivate\b/i.test(current ?? "");
         const isError = rendered.status >= 400 && rendered.status !== 404 && rendered.status !== 410;
         let wanted: string | null = null;
-        if (inPreview) {
+        if (formBypass) {
+          wanted = "no-store";
+        } else if (inPreview) {
           if (view.preview != null) wanted = "private, no-store";
           else if (isError) wanted = noStore ? null : "no-store";
           else if (!noStore) wanted = "private, max-age=0";
@@ -759,7 +808,58 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       return secured(request, capped(finalCache(response)), inPreview, view.preview ?? null);
     });
   };
+  if (forms !== undefined) {
+    formEndpoint = createFormEndpoint({
+      cmsUrl: () => cmsAddress,
+      ...(options.fetch ? { fetch: options.fetch } : {}),
+      token: forms.token ?? (() => env("ARONIA_FORMS_TOKEN")),
+      ...(forms.site !== undefined ? { site: forms.site } : {}),
+      visitorAddress: forms.visitorAddress,
+      ...(visitorHook
+        ? {
+            visitorGroups: async (request: Request) => {
+              const visitor = await visitorHook(request);
+              return visitor === null || visitor === undefined ? null : [...visitor.groups];
+            },
+          }
+        : {}),
+      previewToken: async (request: Request) => {
+        try {
+          const checked = await previewSessionOfRequest(request, {
+            baseUrl: cmsAddress,
+            ...(options.fetch ? { fetch: options.fetch } : {}),
+          });
+          return checked === null ? null : { token: checked.token, site: checked.session.site };
+        } catch {
+          // A preview that can't be checked here is not passed on; the post itself then fails to reach the CMS.
+          return null;
+        }
+      },
+      renderPage: (request, post) => withFormPost(post, () => handle(formRequest(request, post.page), appNext!)),
+      ...(forms.messages !== undefined ? { messages: forms.messages } : {}),
+      ...(forms.timeoutMs !== undefined ? { timeoutMs: forms.timeoutMs } : {}),
+      ...(forms.path !== undefined ? { path: forms.path } : {}),
+    });
+  }
+  return handle;
 }
+
+/** The inner GET for the posted page drawn again: the visitor's cookies (preview included) and headers, no body. */
+function formRequest(request: Request, page: string): Request {
+  const url = new URL(page, request.url);
+  const headers = new Headers();
+  for (const [name, value] of request.headers) {
+    const lower = name.toLowerCase();
+    if (lower === "content-type" || lower === "content-length" || lower === "origin" || lower === "host"
+      || lower === "referer" || lower === "accept-encoding" || lower.startsWith("sec-fetch-")) continue;
+    headers.set(name, value);
+  }
+  headers.set("accept", "text/html,application/xhtml+xml");
+  return new Request(url, { method: "GET", headers });
+}
+
+export { bypassesPageCacheForForm, currentFormPost, formStateOf } from "./forms.js";
+export type { FormContext, FormPost, FormState } from "./forms.js";
 
 /** `ARONIA_URL`, asked for as the server starts; the client, which may have the address from elsewhere, isn't loaded then. */
 function handlerUrl(): string {
