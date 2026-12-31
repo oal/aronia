@@ -54,6 +54,7 @@ const en = {
   goHome: "The front page",
   usefulLinks: "Try one of these instead",
   inThisSection: "In this section",
+  writeToUs: "Write to us",
   errorTitle: "Something went wrong",
   errorText: "The page couldn't be loaded. Please try again in a moment.",
 };
@@ -85,6 +86,7 @@ const nb: Words = {
   goHome: "Forsiden",
   usefulLinks: "Prøv en av disse i stedet",
   inThisSection: "I denne delen",
+  writeToUs: "Skriv til oss",
   errorTitle: "Noe gikk galt",
   errorText: "Siden kunne ikke lastes. Prøv igjen om litt.",
 };

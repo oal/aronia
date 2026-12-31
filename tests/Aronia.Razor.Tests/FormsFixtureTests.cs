@@ -124,6 +124,30 @@ public sealed class FormsFixtureTests
         Assert.True((bool)query["bypassesPageCache"]!);
         Assert.True((bool)query["canonicalWithoutParameter"]!);
         Assert.True((bool)query["messageNeedsCookieAndParameter"]!);
+        var localPaths = fixture["localPaths"]!.AsObject();
+        foreach (var item in localPaths["cases"]!.AsArray())
+        {
+            var c = item!.AsObject();
+            var local = PreviewRules.IsLocalPath((string)c["path"]!);
+            Assert.True((bool)c["local"]! == local, $"{c["name"]}: {local}");
+        }
+        var jsonSent = localPaths["jsonSent"]!.AsObject();
+        Assert.True(PreviewRules.IsLocalPath((string)jsonSent["localSuccessPage"]!));
+        Assert.Equal((string?)jsonSent["kept"], (string?)jsonSent["localSuccessPage"]);
+        Assert.False(PreviewRules.IsLocalPath((string)jsonSent["otherSuccessPage"]!));
+        Assert.Null((string?)jsonSent["refused"]);
+    }
+
+    [Fact]
+    public void Error_summary_items_match_the_fixture()
+    {
+        var fixture = Fixture("summary.json");
+        foreach (var item in fixture["cases"]!.AsArray())
+        {
+            var c = item!.AsObject();
+            var actual = FormView.SummaryText((string?)c["label"], (string)c["message"]!);
+            Assert.True((string?)c["text"] == actual, $"{c["name"]}: {actual}");
+        }
     }
 
     [Fact]

@@ -183,6 +183,8 @@ public sealed class FormsSiteTests
 
         public int Status { get; set; } = 200;
 
+        public string? SuccessPage { get; set; }
+
         public int Requests;
 
         public static async Task<FakeCms> StartAsync()
@@ -199,7 +201,8 @@ public sealed class FormsSiteTests
                 if (self.Status == 200)
                 {
                     context.Response.ContentType = "application/json";
-                    await context.Response.WriteAsync("""{"status":"sent","successMessage":"Thank you for your message.","successPage":null}""");
+                    var successPage = self.SuccessPage is null ? "null" : System.Text.Json.JsonSerializer.Serialize(self.SuccessPage);
+                    await context.Response.WriteAsync($$"""{"status":"sent","successMessage":"Thank you for your message.","successPage":{{successPage}}}""");
                 }
                 else if (self.Status == 422)
                 {
@@ -594,6 +597,30 @@ public sealed class FormsSiteTests
             ("Sec-Fetch-Site", "same-origin"), ("X-Test-Groups", "signedIn"));
         Assert.Equal(HttpStatusCode.OK, other.Status);
         Assert.Equal(2, await SubmissionsAsync(host));
+    }
+
+    [Fact]
+    public async Task A_success_page_that_is_not_a_same_site_path_is_not_sent_on()
+    {
+        Assert.SkipWhen(SqliteTestStorage.Selected, "A site-only host is a second process on the database, which SQLite storage refuses (HostRuleTests).");
+        await using var cms = await FakeCms.StartAsync();
+        cms.SuccessPage = "https://evil.example.net/thanks";
+        await using var content = await StartAsync();
+        await using var site = await content.StartReplicaAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Roles"] = "site",
+            ["Aronia:Forms:Forward:Url"] = cms.Address.GetLeftPart(UriPartial.Authority),
+            ["Aronia:Forms:Forward:Token"] = "test-token",
+        });
+        // JSON: the answer carries no successPage it may not follow.
+        var json = await PostJsonAsync(site, Body());
+        Assert.Equal(HttpStatusCode.OK, json.Status);
+        Assert.Equal("""{"status":"sent","successMessage":"Thank you for your message.","successPage":null}""", json.Text);
+        // Plain: the posted page with the sent cookie, not the other site.
+        var plain = await PostFormAsync(site, PlainFields());
+        Assert.Equal(HttpStatusCode.SeeOther, plain.Status);
+        Assert.Matches("^/en/contact\\?aronia_form=[0-9a-f]{32}$", plain.Header("Location")!);
+        Assert.NotNull(CookieOf(plain));
     }
 
     [Fact]

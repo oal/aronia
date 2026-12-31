@@ -5,11 +5,12 @@ import { isLocale } from "../i18n";
 import { headOf } from "../seo";
 import { articleDetails } from "../server/articleDetails";
 import { latestArticles } from "../server/articles";
+import { loadForm, readFormState } from "../server/forms";
 import { sectionNav } from "../server/navigation";
 import { resolvePage } from "../server/page";
 import { templates } from "../templates";
 import { ArticleDetailsContext } from "../templates/ArticlePage";
-import { SectionNavContext } from "../templates/LandingPage";
+import { ContactFormContext, SectionNavContext } from "../templates/LandingPage";
 import { LatestArticles } from "../templates/NewsPage";
 
 /**
@@ -29,13 +30,19 @@ export const Route = createFileRoute("/$")({
     const listsArticles = page.entry.sys.site === "main" && (type === "newsPage" || (type === "landingPage" && page.breadcrumbs.length === 0));
     // A landing page's section: the page itself just below the front page, else its ancestor there.
     const section = type === "landingPage" && page.breadcrumbs.length > 0 ? (page.breadcrumbs[1]?.id ?? page.entry.id) : null;
-    const [latest, details, nav] = await Promise.all([
+    // A page's form is read whole; a form that isn't live in the page's language is null and draws nothing.
+    const formRef = type === "landingPage" ? page.entry.fields.form : null;
+    // The sample draws one copy of the form; a page with more copies numbers them 0, 1, ... with `instance`.
+    const formInstance = "0";
+    const [latest, details, nav, form] = await Promise.all([
       listsArticles ? latestArticles({ data: locale }).then((list) => list.items) : [],
       // The article page's author and tags come through GraphQL (a trusted document in production).
       type === "article" ? articleDetails({ data: { id: page.entry.id, locale } }) : null,
       section !== null && isLocale(locale) ? sectionNav({ data: { root: section, locale } }) : null,
+      formRef ? loadForm({ data: { id: formRef.id, locale } }) : null,
     ]);
-    return { page, preview, site, latest, details, nav };
+    const formState = form ? await readFormState({ data: { formId: form.id, instance: formInstance } }) : null;
+    return { page, preview, site, latest, details, nav, form, formState, formInstance };
   },
   // An article an editor hid from search engines is `noindex`, as is every page in preview and every page of a site
   // that isn't indexable here.
@@ -44,14 +51,16 @@ export const Route = createFileRoute("/$")({
 });
 
 function CatchAll() {
-  const { page, preview, latest, details, nav } = Route.useLoaderData();
+  const { page, preview, latest, details, nav, form, formState, formInstance } = Route.useLoaderData();
   return (
     <AroniaPreview session={preview}>
       <AroniaStatistics page={page} preview={preview} />
       <LatestArticles.Provider value={latest}>
         <ArticleDetailsContext.Provider value={details}>
           <SectionNavContext.Provider value={nav}>
-            <PageTemplate<Schema> templates={templates} page={page} />
+            <ContactFormContext.Provider value={{ form, state: formState, instance: formInstance }}>
+              <PageTemplate<Schema> templates={templates} page={page} />
+            </ContactFormContext.Provider>
           </SectionNavContext.Provider>
         </ArticleDetailsContext.Provider>
       </LatestArticles.Provider>
