@@ -256,10 +256,10 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 matched.SeedNewVariant(locale, current);
                 seeded = [.. type.Variant.Fields.Select(f => f.Key).Where(key => !JsonNode.DeepEquals(shown[key], current[key]))];
             }
-            // Reading a language that starts again shows its lists empty, so a list given whole says nothing about the items it starts with.
-            if (!ctx.MatchedCarryDisabled && originalLoaded.Variant(locale) is { } before && MatchedWrites.StartsFresh(before))
+            // Reading a language that starts again, or one with no variant yet, shows its lists empty, so a list given whole says nothing about the items it starts with.
+            if (!ctx.MatchedCarryDisabled && MatchedWrites.StartsFresh(originalLoaded.Variant(locale)))
             {
-                op = MatchedWrites.KeepUnseenItems(type, op, current);
+                op = MatchedWrites.KeepUnseenItems(ctx.Schema, type, op, current);
             }
         }
 

@@ -240,7 +240,24 @@ internal sealed partial class ReadModel(SchemaView view, ContentModel model, ILo
                 }
                 if (last)
                 {
-                    return readField is null ? null : With(readField.Key, Selection.All);
+                    if (readField is null)
+                    {
+                        return null;
+                    }
+                    // A reference with no target type in the model (an optional package reference) has nothing to expand:
+                    // include it as a stub, so asking to include it never asks for a target that can't exist.
+                    if (field.Targets.Count == 0)
+                    {
+                        return new Selection(true, false,
+                            new Dictionary<string, FieldSelection>(StringComparer.Ordinal) { [readField.Key] = new FieldSelection(null, null, []) },
+                            NoFragments);
+                    }
+                    return With(readField.Key, Selection.All);
+                }
+                if (field.Targets.Count == 0)
+                {
+                    var selected = string.Join(".", path.Take(at + 1).Select(FieldKey));
+                    throw Bad(owner, path, $"'{selected}' has no target types, so nothing in it can be selected");
                 }
                 var targets = field.Targets.Select(Code.FindType).OfType<ContentTypeSchema>().ToList();
                 var having = targets.Where(t => t.FindField(FieldKey(path[at + 1])) is { BuiltIn: false }).ToList();

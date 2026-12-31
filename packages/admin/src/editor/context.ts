@@ -1,9 +1,9 @@
 import { createContext, useCallback, useContext, useSyncExternalStore, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
-import type { FieldDef, FieldOwner, FormModel } from "../model/form.js";
+import { fieldShown, isTargetlessReference, type FieldDef, type FieldOwner, type FormModel } from "../model/form.js";
 import type { JsonObject } from "../model/diff.js";
 import type { Appearance, EditorRegistry } from "./registry.js";
-import type { Held, ListOp } from "../model/patch.js";
+import { childPath, type Held, type ListOp } from "../model/patch.js";
 import type { Claims } from "./claims.js";
 import type { FormSaving } from "./saving.js";
 import type { ConflictView, EditorSession, Marker, Warning } from "./session.js";
@@ -92,6 +92,10 @@ export interface FormContextValue {
   readOnlyFields: ReadonlySet<string>;
   /** The value at a path, as the form shows it, read live from the session (a nested editor that writes its value whole reads its own). */
   valueAt: (path: string) => JsonValue | undefined;
+  /** The value at a path as last saved: a removal that isn't saved yet still shows its row. */
+  savedAt: (path: string) => JsonValue | undefined;
+  /** Whether the form's own Undo would put a value back at or inside a path. */
+  canUndoAt: (path: string) => boolean;
   /** Sets a value at a path (the slug follows the title while it is generated). */
   set: (path: string, value: JsonValue, unset?: boolean) => void;
   /** A list operation (insert, move, remove by item key) at a path. */
@@ -202,6 +206,8 @@ export function sameFormShared(a: FormContextValue, b: FormContextValue): boolea
     a.claims === b.claims &&
     a.orderHeld === b.orderHeld &&
     sameSet(a.readOnlyFields, b.readOnlyFields) &&
+    a.savedAt === b.savedAt &&
+    a.canUndoAt === b.canUndoAt &&
     a.slugAuto === b.slugAuto &&
     a.services === b.services &&
     a.titles === b.titles &&
@@ -250,6 +256,20 @@ export function useFormValueAt(path: string | null): JsonValue | undefined {
   const session = ctx.session;
   const subscribe = useCallback((listener: () => void) => (path === null ? () => {} : session.subscribeValue(path, listener)), [session, path]);
   const read = () => (path === null ? undefined : ctx.valueAt(path));
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+/**
+ * Which of these fields' references without a target show now (`fieldShown`), as text to compare. It renders whoever lays
+ * the fields out again when one comes or goes, which nothing else says: neither a key press nor Undo ending changes the
+ * form's context, and a memoised list item keeps the one it has.
+ */
+export function useShownTargetless(fields: readonly FieldDef[], at = ""): string {
+  const ctx = useForm();
+  const session = ctx.session;
+  const some = fields.some(isTargetlessReference);
+  const subscribe = useCallback((listener: () => void) => (some ? session.subscribe(listener) : () => {}), [session, some]);
+  const read = () => (some ? fields.filter((f) => isTargetlessReference(f) && fieldShown(f, childPath(at, f.key), ctx)).map((f) => f.key).join(" ") : "");
   return useSyncExternalStore(subscribe, read, read);
 }
 

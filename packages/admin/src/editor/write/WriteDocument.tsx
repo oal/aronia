@@ -13,10 +13,10 @@ import { Button } from "../../components/ui.js";
 import { builtInLabel } from "../../components/fieldLabels.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { isObject, isRichText } from "../../model/diff.js";
-import { emptyValue, fieldLabel, groupLabel, typeDescription, typeLabel, type FieldDef, type TypeDef } from "../../model/form.js";
+import { emptyValue, fieldLabel, groupLabel, isTargetlessReference, typeDescription, typeLabel, type FieldDef, type TypeDef } from "../../model/form.js";
 import { topOf } from "../../model/patch.js";
 import { allowedComponents, writeLayout, type Place } from "../../model/writeMode.js";
-import { useForm, useFormValueAt, type FormContextValue } from "../context.js";
+import { useForm, useFormValueAt, useShownTargetless, type FormContextValue } from "../context.js";
 import { ElsewhereContext, within, type Elsewhere, type ElsewhereItem, type Origin } from "../elsewhere.js";
 import { FieldRow, idFor } from "../Form.js";
 import { defaultsOf, newItemKey, REVEAL_EVENT } from "../lists.js";
@@ -43,7 +43,10 @@ export function WriteDocument({ type }: { type: TypeDef }) {
   const i18n = useI18n();
   const { t } = i18n;
   const ctx = useForm();
-  const layout = useMemo(() => writeLayout(type), [type]);
+  // The same layout until a reference with no target comes or goes: each text here renders again with a new one (`elsewhere`).
+  const targetless = useShownTargetless(type.fields);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const layout = useMemo(() => writeLayout(type, ctx), [type, targetless]);
   const owner = useMemo(() => ({ type: type.key }), [type.key]);
   const root = useRef<HTMLDivElement>(null);
   const [chip, setChip] = useState<string | null>(null);
@@ -141,8 +144,9 @@ export function WriteDocument({ type }: { type: TypeDef }) {
         () => document.querySelector(`[data-item-path="${CSS.escape(`${path}[k:${key}]`)}"] .item-body`),
         (body) => whenDrawn(() => writable(body), () => focusInto(body, "start")),
       );
-    // A place the form shows read-only (the entry's, the field's own, a permission the actor lacks) takes nothing from here.
-    const editable = (now: FormContextValue, field: FieldDef) => !(now.readOnly || field.readOnly || field.retired || field.computed || now.readOnlyFields.has(field.key) || now.claims.has(field.key));
+    // A place the form shows read-only (the entry's, the field's own, a permission the actor lacks) takes nothing from here,
+    // nor does a reference with no target, which can only be removed.
+    const editable = (now: FormContextValue, field: FieldDef) => !(isTargetlessReference(field) || now.readOnly || field.readOnly || field.retired || field.computed || now.readOnlyFields.has(field.key) || now.claims.has(field.key));
     const list = (path: string): ElsewhereItem[] => {
       const now = ctxRef.current;
       const out: { item: ElsewhereItem; at: string; run: () => boolean }[] = [];

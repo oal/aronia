@@ -955,14 +955,16 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   carries nothing and warns `textsLost` and `matchedListKeys`. Loss is compared by key: a text gone from
   the node with the same key and type is lost, as are a cleared plain object's texts and a replaced shared
   reference's, but not a removed whole item's. It copies no text except by reuse and leaves other fields and references alone.
-  Every write path carries: `entries.update`, `entries.replacePart` (also creating a variant), `entries.addLocale`
-  when its values change items, restore, conflict resolution, discarding one language, `components.extract`,
-  `components.inline`, plans and copies. `entries.create`, `entries.duplicate` and `entries.addLocale` with `from`
-  change no other language. A new language without `from`, or a never-published one with no draft changes, starts lists from the default or first, keeping keys,
-  types, shared references and invariant values, defaulting other fields and skipping languages the changeset takes
-  down. One language asks for no other. A write compares the list its patch applied to, not defaults shown, but a list given whole in a language that starts again keeps items it wasn't shown. A repeated key refuses `validation`/`fieldInvalid`, naming language and key.
-  - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when
-    lengths and types match and named keys match those positions, none elsewhere, warning `matchedListKeys`. Otherwise named keys stay, other items get new keys, and it warns when an item leaves. Nested matched
+  Every write path carries: `entries.update`, `entries.replacePart` (also creating a variant), `entries.addLocale` when items change,
+  restore, conflict resolution, discarding one language, `components.extract`, `components.inline`, plans and copies.
+  `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` alone change no other language; a list in
+  `fields` keeps unnamed copied items and carries added ones. A new language without `from`, or never-published
+  without draft changes, starts lists from the default or first, keeping keys, types, shared references and
+  invariants, defaulting others and skipping languages the changeset takes down. One language asks for no other. A
+  write compares what it patched, not defaults, but a list given whole in a language that starts again or has none
+  yet keeps what it names nowhere, at any level. A repeated key refuses `validation`/`fieldInvalid`, naming language and key.
+  - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position when
+    lengths, types and named keys match, none elsewhere, warning `matchedListKeys`. Otherwise named keys stay, others are new; it warns when an item leaves. Nested matched
     lists compare with that key's item, or by position when the outer list paired, wherever it stood. A keyless
     single component or object keeps its key. Unmatched lists reuse keys by position without warning.
   - **Layers and revisions.** Shared drafts carry into other languages' shared drafts. In a changeset, a live other
@@ -995,15 +997,15 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     language-limited grant edits covered texts; changing another language refuses whole before any save, naming
     every language left out; dry run agrees.
   - **Publishing.** Each language publishes by itself. A new item's required text is empty elsewhere, so it
-    can't publish until written; live content stays. After publishing some languages, the old-to-new item change applies by key to shared drafts of languages left out;
-    other changesets' drafts stay untouched. It asks no grant of a language it carries to: the change was allowed when
-    made. An edit lease on a carried-to language never refuses it; it warns
+    can't publish until written; live content stays. After a publish, the old-to-new item change applies by key to shared drafts of languages left out or whose list didn't change;
+    other changesets' drafts stay untouched. It asks no grant of a carried-to language: the change was allowed when
+    made. An edit lease on a carried-to language never refuses it, warning
     `leasedBy` naming it, and its holder saving an older base gets `conflict`/`fieldConflict`.
     A language taken down by the same publish gets the carry as carried-only and stays down; a skipped
     carried-only draft gives nothing to shared drafts.
-    `changesets.updateScheduled` keeps a merged draft carried only when both drafts are. Sync writes every language as
+    `changesets.updateScheduled` keeps a merged draft carried only if both are. Sync writes every language as
     the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`,
-    naming the item and language; a scheduled one is unscheduled first, then `changesets.removeEntry` with `parts`
+    naming item and language; a scheduled one is unscheduled first, then `changesets.removeEntry` with `parts`
     takes that language out. A carried-only draft publishes its
     language only while it is live at the publish moment (a scheduled one's time); else it is kept,
     the language left out, and `languageNotLive` warns only for the target, never another scheduled changeset. A written draft publishes, and a never-live one may come in

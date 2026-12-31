@@ -533,9 +533,12 @@ export class EditorSession {
    */
   trackUndo(paths: readonly string[] | null): void {
     if (paths === null) {
+      const tracked = this.undoing !== null;
       this.undoing = null;
       this.endRemoval();
       this.undoLostIn = [];
+      // A row that was there only for Undo to bring its value back goes now.
+      if (tracked) this.changed(null);
       return;
     }
     if (this.undoing === null) {
@@ -634,6 +637,15 @@ export class EditorSession {
       this.undoable = { version: this.version, can: waits || this.undoWrites().length > 0 };
     }
     return this.undoable.can;
+  }
+
+  /**
+   * Whether Undo changes would put something back at or inside this path (the field open over the page, or the item it
+   * was widened to). A reference with no target stays shown while this is true, so Undo can still bring it back.
+   */
+  canUndoAt(path: string): boolean {
+    if (this.undoing === null || !this.canUndo) return false;
+    return this.undoing.paths.some((p) => isWithin(path, p) || isWithin(p, path));
   }
 
   /**

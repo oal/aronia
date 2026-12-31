@@ -250,6 +250,19 @@ public interface IFormsStore
     /// <summary>Removes recipients whose form entry no longer exists. Returns how many rows were removed.</summary>
     ValueTask<int> DeleteRecipientsWithoutFormAsync(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Up to <paramref name="limit"/> deleted forms, in id order, that have recipients, have no submissions left, and
+    /// were deleted before <paramref name="deletedBefore"/> according to their newest <c>entry.deleted</c> event (a
+    /// form with no such event left counts as deleted long ago).
+    /// </summary>
+    ValueTask<IReadOnlyList<Guid>> ListPrunableRecipientFormsAsync(DateTimeOffset deletedBefore, int limit, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Removes the recipients of these forms where each is still deleted before <paramref name="deletedBefore"/> and
+    /// has no submissions left. Returns how many rows were removed.
+    /// </summary>
+    ValueTask<int> DeletePrunableRecipientsAsync(IReadOnlyList<Guid> formIds, DateTimeOffset deletedBefore, CancellationToken cancellationToken);
+
     /// <summary>Removes at most <paramref name="batch"/> submissions that are past their time. Returns how many were removed.</summary>
     ValueTask<int> PruneAsync(DateTimeOffset now, int batch, CancellationToken cancellationToken);
 

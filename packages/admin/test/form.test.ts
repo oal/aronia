@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { enumLabel, fieldLabel, groupLabel, readForm, sections, typeLabel } from "../src/model/form.js";
+import { writeLayout } from "../src/model/writeMode.js";
 import { pointerToPath } from "../src/model/problems.js";
 import { fromLocalInput, toLocalInput } from "../src/editor/fields.js";
 
@@ -86,6 +87,65 @@ describe("the form model", () => {
       ["SEO", ["seo"]],
     ]);
     expect(article.fields.find((f) => f.key === "readingTime")!.computed).toBe(true);
+  });
+
+  it("hides a reference with no target only while it has no value, in the form and in write mode", () => {
+    const model = readForm(
+      {
+        types: [
+          {
+            key: "form",
+            kind: "entry",
+            writeMode: true,
+            fields: [
+              { key: "title", kind: "text", label: "Title" },
+              { key: "successPage", kind: "ref", label: "Page after sending", nullable: true, targets: [] },
+              { key: "attachments", kind: "refs", label: "Attachments", default: [], targets: [] },
+              { key: "hero", kind: "asset", label: "Hero", nullable: true, targets: [] },
+              { key: "link", kind: "link", label: "Link", nullable: true, targets: [] },
+              { key: "author", kind: "ref", label: "Author", nullable: true, targets: ["author"] },
+            ],
+          },
+        ],
+      },
+      "en",
+    );
+    const form = model.types.get("form")!;
+    // Only the manifest's own hidden flag is on the field; having no target is a matter of the value.
+    expect(form.fields.map((f) => [f.key, f.hidden])).toEqual([
+      ["title", false],
+      ["successPage", false],
+      ["attachments", false],
+      ["hero", false],
+      ["link", false],
+      ["author", false],
+    ]);
+    const keys = (view: Parameters<typeof sections>[1]) => ({
+      form: sections(form.fields, view).flatMap((s) => s.fields.map((f) => f.key)),
+      write: [
+        ...writeLayout(form, view).places.map((place) => place.field.key),
+        ...writeLayout(form, view).chips.flatMap((group) => group.fields.map((field) => field.key)),
+      ],
+    });
+    const empty = { valueAt: () => null };
+    expect(keys(empty)).toEqual({ form: ["title", "link", "author"], write: ["title", "link", "author"] });
+    const stored: { [key: string]: unknown } = {
+      title: "Form",
+      successPage: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77", type: "page", sys: { title: "Thank you" } },
+      attachments: [{ id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e78", type: "file" }],
+      hero: { id: "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e79", type: "image" },
+    };
+    const withValues = { valueAt: (path: string) => (stored[path] ?? null) as never };
+    expect(keys(withValues)).toEqual({
+      form: ["title", "successPage", "attachments", "hero", "link", "author"],
+      write: ["title", "successPage", "attachments", "hero", "link", "author"],
+    });
+    // A removal that isn't saved yet keeps the row of what the saved draft has.
+    const pendingRemoval = { valueAt: () => null as never, savedAt: (path: string) => (stored[path] ?? null) as never };
+    expect(keys(pendingRemoval).form).toEqual(["title", "successPage", "attachments", "hero", "link", "author"]);
+    // While the form's own Undo would bring the value back, its row stays.
+    const undoable = { valueAt: () => null as never, savedAt: () => null as never, canUndoAt: (path: string) => path === "successPage" };
+    expect(keys(undoable).form).toEqual(["title", "successPage", "link", "author"]);
   });
 
   it("places a validation pointer on the form's path by item key", () => {

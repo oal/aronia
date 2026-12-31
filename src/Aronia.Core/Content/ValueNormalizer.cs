@@ -357,7 +357,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
     {
         var node = ParseReference(value) ?? throw FieldValues.Invalid(field, pointer,
             "must be a reference: the target entry's id, or an object with its \"id\"",
-            $"It points to one of: {string.Join(", ", field.Targets)}.");
+            field.Targets.Count == 0 ? "It allows no target types." : $"It points to one of: {string.Join(", ", field.Targets)}.");
         References.Add(new PendingReference(node, pointer, field.Key, kind, field.Targets, field.Required));
         return node;
     }

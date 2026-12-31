@@ -1117,7 +1117,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             case FieldKind.Link:
             {
                 var refs = operation.Collect(nodes, TypeFilter.Any).Where(f => f.Nodes[0].Name.Value == "ref").SelectMany(f => f.Nodes).ToList();
-                var targets = schema.Targets(field.Targets);
+                var targets = schema.EntryTypes;
                 return refs.Count == 0 || StubOnly(operation, refs, false, targets)
                     ? new FieldSelection(null, null, [])
                     : Expanded(EntrySelection(operation, refs, targets), []);

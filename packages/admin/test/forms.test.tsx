@@ -368,6 +368,7 @@ describe("the inbox", () => {
     await openInbox();
     expect(screen.getByRole("heading", { level: 1, name: "Old contact form" })).toBeTruthy();
     expect(screen.getByTestId("form-deleted-note").textContent).toContain("This form was deleted.");
+    expect(screen.getByTestId("form-deleted-note").textContent).toContain("removed after the last one");
     expect(rows().map((row) => row.getAttribute("data-submission"))).toEqual([submissionIds.old]);
     expect(within(rowOf(submissionIds.old)).getByTestId("row-first").textContent).toBe("Old visitor");
     expect(screen.queryByTestId("forms-tab-recipients")).toBeNull();
