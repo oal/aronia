@@ -383,6 +383,8 @@ internal static class Publisher
                     ["changeset"] = incompleteChangeset.ToString(),
                     ["entry"] = entry.Id.ToString(),
                     ["parts"] = new JsonArray(incompletePart.IsInvariant ? "invariant" : incompletePart.Locale),
+                    // Without it the draft is thrown away for good. An entry created in the changeset refuses it and says why.
+                    ["move"] = true,
                 });
             }
             throw Fail.Validation(reason, "The entry can't be published",

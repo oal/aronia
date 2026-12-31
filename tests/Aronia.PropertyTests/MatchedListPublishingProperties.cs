@@ -232,8 +232,6 @@ internal sealed class MatchedListPublishingModel
         _published[locale] is null && _lastPublished[locale] is null &&
         (_changeset[locale] ?? _shared[locale]).Count == 0;
 
-    private List<PubItem> EffectiveBase(int locale) => IsUntouched(locale) ? [] : BaseItems(locale);
-
     private static List<PubItem> Copy(IEnumerable<PubItem> items) => [.. items.Select(i => i.Copy())];
 
     private static List<PubItem> Carry(List<PubItem> before, List<PubItem> after, List<PubItem> other, out List<string> lost)
@@ -731,9 +729,12 @@ internal sealed class MatchedListPublishingModel
         }
         var existing = existingIn.Where(l => _changeset[l] is not null && !entering.Contains(l))
             .Distinct().OrderBy(l => Locales[l], StringComparer.Ordinal).ToList();
+        // Decided before anything is carried, as production does: a list that receives items here stays untouched.
+        var untouched = Enumerable.Range(0, 3).Where(IsUntouched).ToHashSet();
+        List<PubItem> Base(int locale) => untouched.Contains(locale) ? [] : BaseItems(locale);
         void CarryInto(int source, IEnumerable<int> targetList)
         {
-            var sourceBase = EffectiveBase(source);
+            var sourceBase = Base(source);
             var sourceCurrent = Copy(_changeset[source]!);
             if (!StructureChanged(sourceBase, sourceCurrent))
             {
@@ -783,7 +784,7 @@ internal sealed class MatchedListPublishingModel
         int? alignSource = null;
         foreach (var l in existing.Concat(entering))
         {
-            if (!IsUntouched(l))
+            if (!untouched.Contains(l))
             {
                 alignSource = l;
                 break;
@@ -800,7 +801,7 @@ internal sealed class MatchedListPublishingModel
                 }
             }
         }
-        foreach (var locale in entering.Where(l => alignSource is not null && l != alignSource && IsUntouched(l)))
+        foreach (var locale in entering.Where(l => alignSource is not null && l != alignSource && untouched.Contains(l)))
         {
             AlignInto(locale, alignSource!.Value);
         }
@@ -808,7 +809,7 @@ internal sealed class MatchedListPublishingModel
         {
             var before = Copy(_changeset[locale]!);
             var sourceItems = _changeset[source] ?? _published[source] ?? _lastPublished[source] ?? [];
-            var after = Carry(EffectiveBase(locale), sourceItems, before, out var lost);
+            var after = Carry(Base(locale), sourceItems, before, out var lost);
             if (SameItems(before, after))
             {
                 return;
@@ -919,7 +920,8 @@ internal sealed class MatchedListPublishingModel
             _published[l] = next;
             _live[l] = true;
             _everPublished[l] = true;
-            if (!_sharedDraft[l] || old is null || !SameItems(old, next))
+            // As production rebases it: a shared draft with items of its own stays, with a conflict marker.
+            if (!_sharedDraft[l] || _sharedShell[l] || SameItems(_shared[l], next) || (old is null && _shared[l].Count == 0))
             {
                 _shared[l] = Copy(next);
                 _sharedDraft[l] = false;
@@ -1111,6 +1113,25 @@ internal static class MatchedListPublishingPrograms
         (1, Gen.Const<PubCommand>(new PubPublishWith())));
 
     public static Gen<PubCommand[]> Program() => Command().Array[1, 8];
+
+    /// <summary>Programs whose changeset publish took a live item away that nobody had removed.</summary>
+    public static PubCommand[][] LiveItems() =>
+    [
+        // An item published in one language only, then both languages enter the changeset by a write.
+        [
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Insert, "b", "B nb"),
+            new PubPublish(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Label, "a", "A en changed"),
+            new PubWrite(MatchedListPublishingModel.Nb, true, PubWriteKind.Label, "a", "A nb changed"),
+            new PubPublishChangeset(),
+        ],
+        // A never-published language nobody changed enters from the published version and is taken out again.
+        [
+            new PubFork(MatchedListPublishingModel.De, Published: true),
+            new PubRemove(MatchedListPublishingModel.De),
+            new PubPublishChangeset(),
+        ],
+    ];
 
     /// <summary>One program that reaches every kind of command on purpose.</summary>
     public static PubCommand[] Coverage() =>
@@ -1591,14 +1612,9 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         {
             return MatchedListInvariant.Shape(own);
         }
-        for (var l = 0; l < 3; l++)
-        {
-            if (_publishedViews.TryGetValue(l, out var live) && live is not null)
-            {
-                return MatchedListInvariant.Shape(live);
-            }
-        }
-        return "";
+        // A never-published language starts from the changeset or a live one: only alike live versions give it one base.
+        var live = _publishedViews.Values.OfType<JsonObject>().Select(v => MatchedListInvariant.Shape(v)).Distinct(StringComparer.Ordinal).ToList();
+        return live.Count > 1 ? "differ " + locale : live.FirstOrDefault() ?? "";
     }
 
     private async Task CheckPublishedTogetherAsync(PubOutcome outcome, Dictionary<int, JsonObject?> before, int step, PubCommand command)
@@ -1615,14 +1631,8 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             {
                 return MatchedListInvariant.Shape(own);
             }
-            for (var l = 0; l < 3; l++)
-            {
-                if (before[l] is { } live)
-                {
-                    return MatchedListInvariant.Shape(live);
-                }
-            }
-            return "";
+            var live = before.Values.OfType<JsonObject>().Select(v => MatchedListInvariant.Shape(v)).Distinct(StringComparer.Ordinal).ToList();
+            return live.Count > 1 ? "differ " + locale : live.FirstOrDefault() ?? "";
         }
         foreach (var a in outcome.PublishedTogether)
         {
@@ -1778,6 +1788,10 @@ public sealed class MatchedListPublishingProperties(ITestOutputHelper output)
         await using var host = await MatchedListPublishingRunner.StartHostAsync();
         var runner = new MatchedListPublishingRunner(host);
         await runner.RunAsync(MatchedListPublishingPrograms.Coverage());
+        foreach (var program in MatchedListPublishingPrograms.LiveItems())
+        {
+            await runner.RunAsync(program);
+        }
         await MatchedListPublishingPrograms.Program().SampleAsync(
             async program => await runner.RunAsync(program),
             seed: Environment.GetEnvironmentVariable("ARONIA_PROPERTY_SEED"),

@@ -432,7 +432,7 @@ internal static class MatchedWrites
     /// draft's difference from its base is carried into the other entering drafts, the existing drafts and the live
     /// languages without a changeset draft. Every language with a difference is a source, in the site's order of
     /// languages. For a never-published language the base is a live language's published list, or empty when none is
-    /// live. The changeset's own invariant values and order win, keeping the shared value in a checkpoint and warning
+    /// live; its list that nobody changed has no difference and only receives. The changeset's own invariant values and order win, keeping the shared value in a checkpoint and warning
     /// with textsLost naming the item. Texts that are lost are checkpointed and warned the same way. The returned
     /// loaded entry has each changed draft's view updated in memory; nothing is saved.
     /// </summary>
@@ -484,17 +484,14 @@ internal static class MatchedWrites
             baseFields[locale] = BaseFieldsFor(ctx, loaded, part);
             current[locale] = (JsonObject)part.CurrentFields.DeepClone();
         }
-        bool Untouched(PartState p) => p.Published is null && p.LastPublished is null &&
-            fields.Any(f => p.Draft?.ChangedFields.Contains(f.Key, StringComparer.Ordinal) != true);
+        // A never-published language's list that nobody changed: it has no difference and only receives.
+        bool Untouched(string locale, FieldSchema field) => loaded.Variant(locale) is { Published: null, LastPublished: null } part &&
+            part.Draft?.ChangedFields.Contains(field.Key, StringComparer.Ordinal) != true;
         foreach (var locale in enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal))
         {
-            if (loaded.Variant(locale) is not { } part || !Untouched(part))
+            foreach (var field in fields.Where(f => Untouched(locale, f)))
             {
-                continue;
-            }
-            foreach (var field in fields.Where(f => part.Draft?.ChangedFields.Contains(f.Key, StringComparer.Ordinal) != true))
-            {
-                baseFields[locale][field.Key] = part.BaseFields[field.Key]?.DeepClone();
+                baseFields[locale][field.Key] = loaded.Variant(locale)!.BaseFields[field.Key]?.DeepClone();
             }
         }
         var pending = new Dictionary<string, ReconcileWrite>(StringComparer.Ordinal);
@@ -566,15 +563,13 @@ internal static class MatchedWrites
         {
             CarryFrom(source, targets.Where(l => l != source));
         }
-        // Last, every language in the changeset has the same items: when published versions differ so that the
-        // differences above leave entering and existing drafts apart, the changeset's existing draft wins.
-        void AlignTo(string locale, string source, IReadOnlyCollection<FieldSchema>? onlyFields = null)
+        void AlignTo(string locale, string source, IReadOnlyCollection<FieldSchema> onlyFields)
         {
             var before = current[locale];
             var after = (JsonObject)before.DeepClone();
             var changed = new List<string>();
             var lostFields = new List<string>();
-            foreach (var field in onlyFields ?? fields)
+            foreach (var field in onlyFields)
             {
                 var oldList = baseFields[locale][field.Key] as JsonArray;
                 var newList = current[source][field.Key] as JsonArray;
@@ -600,13 +595,16 @@ internal static class MatchedWrites
                 Note(locale, before, changed, lostFields);
             }
         }
-        var alignSource = existingSet.Concat(enteringSet).FirstOrDefault(l => !Untouched(loaded.Variant(l)!))
-            ?? targets.FirstOrDefault(l => loaded.Variant(l) is { Draft: null, Published: not null });
-        foreach (var locale in enteringSet.Where(l => alignSource is not null && l != alignSource && Untouched(loaded.Variant(l)!)))
+        // Last, each untouched list takes the items of the first language in the changeset whose list is not untouched,
+        // or of a live one. Lists that differ only because their published versions differ stay different.
+        foreach (var field in fields)
         {
-            var untouchedFields = fields.Where(f =>
-                loaded.Variant(locale)!.Draft?.ChangedFields.Contains(f.Key, StringComparer.Ordinal) != true).ToList();
-            AlignTo(locale, alignSource!, untouchedFields);
+            var source = existingSet.Concat(enteringSet).FirstOrDefault(l => !Untouched(l, field))
+                ?? targets.FirstOrDefault(l => loaded.Variant(l) is { Draft: null, Published: not null });
+            foreach (var locale in enteringSet.Where(l => source is not null && l != source && Untouched(l, field)))
+            {
+                AlignTo(locale, source!, [field]);
+            }
         }
         // Shared values and order that the changeset's drafts replaced in entering drafts are warned and kept in
         // a checkpoint.

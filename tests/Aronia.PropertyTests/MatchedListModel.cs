@@ -978,7 +978,7 @@ internal sealed class MatchedModel
             // Last, untouched never-published entering drafts take the language already there, or a live one,
             // while items that differ only because published versions differ stay different.
             int? alignSource = null;
-            foreach (var l in existing.Concat(entering).OrderBy(l => LocaleCodes[l], StringComparer.Ordinal))
+            foreach (var l in existing.Concat(entering))
             {
                 if (!IsUntouched(l))
                 {

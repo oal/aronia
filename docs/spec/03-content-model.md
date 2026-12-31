@@ -981,7 +981,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     version brings nobody, has an empty difference and only receives. Rights and leases are checked first; a
     refusal and the warning name them. A language's difference is from its draft's base to its list; a never-published
     one uses a live language's published list as its base, or empty when none is live. An untouched list (never
-    published, field not in its changed fields) carries nothing, only receives. Every language
+    published, field not in its changed fields) carries nothing, only receives, since nobody emptied it. Every language
     with a difference is carried, in the site's language order: first each existing draft into the entering ones, then
     each entering one into the rest. Afterwards every language in the changeset has the same items, order and
     invariant values, except differences only between published versions (one published alone), which stay until
