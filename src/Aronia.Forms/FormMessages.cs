@@ -68,6 +68,21 @@ public sealed record FormMessages
     /// <summary>The message for a text with NUL or an unpaired surrogate.</summary>
     public string InvalidCharacters { get; init; } = "This text has characters that can't be used.";
 
+    /// <summary>The heading of the summary of problems above a form.</summary>
+    public string ErrorSummary { get; init; } = "There are problems with your answers.";
+
+    /// <summary>The message when the form is too busy or couldn't be sent, with the answers kept.</summary>
+    public string TryAgain { get; init; } = "Something went wrong. Your answers are still here. Please try again.";
+
+    /// <summary>The note a preview shows beside a form: everything is checked, nothing is sent or stored.</summary>
+    public string Preview { get; init; } = "Preview: nothing is sent or stored.";
+
+    /// <summary>The short text after the label of a required input, beside the required attribute.</summary>
+    public string RequiredIndicator { get; init; } = "Required";
+
+    /// <summary>The message when the form can't be sent (a malformed post, an unavailable form or one too large).</summary>
+    public string CannotSend { get; init; } = "The form could not be sent. Please check the page and try again.";
+
     /// <summary>The built-in English messages.</summary>
     public static FormMessages English { get; } = new();
 
@@ -96,6 +111,11 @@ public sealed record FormMessages
         Checkbox = "Du må krysse av dette feltet.",
         Sent = "Takk. Svarene dine er sendt.",
         InvalidCharacters = "Denne teksten har tegn som ikke kan brukes.",
+        ErrorSummary = "Det er feil i svarene dine.",
+        TryAgain = "Noe gikk galt. Svarene dine er fortsatt her. Prøv igjen.",
+        Preview = "Forhåndsvisning: ingenting sendes eller lagres.",
+        RequiredIndicator = "Må fylles ut",
+        CannotSend = "Skjemaet kunne ikke sendes. Sjekk siden og prøv igjen.",
     };
 
     /// <summary>Replaces only the literal <c>{0}</c> and <c>{1}</c> placeholders, leaving other braces and extra placeholders alone.</summary>
@@ -148,6 +168,11 @@ public sealed record FormMessages
         yield return (nameof(Checkbox), Checkbox, 0);
         yield return (nameof(Sent), Sent, 0);
         yield return (nameof(InvalidCharacters), InvalidCharacters, 0);
+        yield return (nameof(ErrorSummary), ErrorSummary, 0);
+        yield return (nameof(TryAgain), TryAgain, 0);
+        yield return (nameof(Preview), Preview, 0);
+        yield return (nameof(RequiredIndicator), RequiredIndicator, 0);
+        yield return (nameof(CannotSend), CannotSend, 0);
     }
 
     /// <summary>The first placeholder in a template that the message doesn't accept, or null.</summary>

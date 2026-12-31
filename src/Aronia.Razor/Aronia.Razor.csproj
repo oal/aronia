@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Razor.Tests" />
+    <InternalsVisibleTo Include="Aronia.Forms.Razor" />
   </ItemGroup>
   <!-- The analyzer is packed into this package, so a site's project gets it with the reference. -->
   <ItemGroup>

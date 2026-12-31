@@ -1,0 +1,21 @@
+@inherits FormInputView<ChoiceInput>
+<fieldset id="@(InputId + "-group")" class="aronia-form-choices" role="radiogroup" aria-required="@Required" @attributes="Aria">
+    <legend>@(Value.Required ? Value.Label + " " : Value.Label)@if (Value.Required) {<span class="aronia-form-required" aria-hidden="true">@RequiredIndicator</span>}</legend>
+    @if (HelpId is not null)
+    {
+        <p id="@HelpId" class="aronia-form-help">@Value.HelpText</p>
+    }
+    @for (var i = 0; i < Value.Options.Count; i++)
+    {
+        var option = Value.Options[i];
+        if (option.Value is null || string.IsNullOrEmpty(option.Key))
+        {
+            continue;
+        }
+        var id = i == 0 ? InputId : $"{InputId}-{i}";
+        <div class="aronia-form-choice">
+            <input type="radio" id="@id" name="@InputName" value="@option.Key" checked="@Chosen(option.Key)" />
+            <label for="@id">@option.Value.Label</label>
+        </div>
+    }
+</fieldset>

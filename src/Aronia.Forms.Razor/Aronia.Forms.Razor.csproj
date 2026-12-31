@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk.Razor">
+  <PropertyGroup>
+    <RootNamespace>Aronia.Forms.Razor</RootNamespace>
+    <IsPackable>true</IsPackable>
+    <Description>Forms in Razor sites for Aronia (AddRazorForms()): component views for a form and its inputs, the /__aronia/form address, sending in process or from a site-only host to the CMS, and the script that sends without reloading the page.</Description>
+    <EnableConfigurationBindingGenerator>true</EnableConfigurationBindingGenerator>
+    <StaticWebAssetsEnabled>false</StaticWebAssetsEnabled>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Aronia.Forms/Aronia.Forms.csproj" />
+    <ProjectReference Include="../Aronia.Razor/Aronia.Razor.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.Razor.Tests" />
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
+  <!-- forms.js: packages/razor's build, made here and embedded. -->
+  <PropertyGroup>
+    <EmbeddedUiPackage>razor</EmbeddedUiPackage>
+    <EmbeddedUiEntry>forms.js</EmbeddedUiEntry>
+  </PropertyGroup>
+  <Import Project="../EmbeddedUi.targets" />
+</Project>

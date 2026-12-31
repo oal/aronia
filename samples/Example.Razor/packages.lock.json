@@ -278,6 +278,13 @@
           "Aronia.AspNetCore": "[0.1.0, )"
         }
       },
+      "aronia.forms.razor": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Forms": "[0.1.0, )",
+          "Aronia.Razor": "[0.1.0, )"
+        }
+      },
       "aronia.graphql": {
         "type": "Project",
         "dependencies": {
