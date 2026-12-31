@@ -247,7 +247,9 @@ internal sealed class MatchedListPublishingModel
         {
             var old = prior.GetValueOrDefault(item.Key);
             var theirItem = theirs.GetValueOrDefault(item.Key);
-            var name = old is not null && old.Name == item.Name ? theirItem?.Name ?? item.Name : item.Name;
+            var name = old is not null && old.Name == item.Name
+                ? (theirs.ContainsKey(item.Key) ? theirItem!.Name : item.Name)
+                : item.Name;
             result.Add(new PubItem(item.Key, theirItem?.Label, name));
         }
         foreach (var item in other)
