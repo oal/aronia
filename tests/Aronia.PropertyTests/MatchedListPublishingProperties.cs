@@ -199,18 +199,6 @@ internal sealed class MatchedListPublishingModel
     public bool PublishesInChangeset(int locale) =>
         _changeset[locale] is not null && !_unpublishedInChangeset.Contains(locale) && !(_changesetCarried[locale] && !LiveForPublish(locale));
 
-    public bool SharedBasesAlike()
-    {
-        var shared = Enumerable.Range(0, 3).Where(l => _sharedDraft[l] && !_sharedShell[l]).ToList();
-        if (shared.Count <= 1)
-        {
-            return true;
-        }
-        List<string> BaseKeys(int locale) => [.. (_published[locale] ?? _lastPublished[locale] ?? []).Select(i => i.Key)];
-        var first = BaseKeys(shared[0]);
-        return shared.All(l => BaseKeys(l).SequenceEqual(first, StringComparer.Ordinal));
-    }
-
     public IReadOnlyList<PubItem> ChangesetView(int locale) => ChangesetViewOf(locale);
 
     private List<PubItem> ChangesetViewOf(int locale) =>
@@ -1183,7 +1171,7 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                     var shapes = new List<(string Locale, string Shape)>();
                     foreach (var locale in outcome.PublishedTogether.OrderBy(l => Locale(l), StringComparer.Ordinal))
                     {
-                        var read = await ReadAsync(locale, changeset: false);
+                        var read = await ReadPublishedAsync(locale);
                         shapes.Add((Locale(locale), MatchedListInvariant.Shape(read)));
                     }
                     if (shapes.Any(x => x.Shape != shapes[0].Shape))
@@ -1489,11 +1477,18 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                 }
             }
         }
-        if (model.SharedBasesAlike() && sharedKeys.Any(k => !k.Keys.SequenceEqual(sharedKeys[0].Keys)))
+        if (sharedKeys.Any(k => !k.Keys.SequenceEqual(sharedKeys[0].Keys)))
         {
             throw new PropertyFailure($"{where}: shared languages differ in item keys: {string.Join(", ", sharedKeys.Select(k => $"{k.Locale} [{string.Join(", ", k.Keys)}]"))}.");
         }
         var drafted = await ChangesetDraftedLocalesAsync();
+        for (var locale = 0; locale < 3; locale++)
+        {
+            if (model.HasChangesetDraft(locale) != drafted.Contains(Locale(locale)))
+            {
+                throw new PropertyFailure($"{where}: {Locale(locale)} drafted in the changeset is {drafted.Contains(Locale(locale))}; the model says {model.HasChangesetDraft(locale)}.");
+            }
+        }
         var shapes = new List<(string Locale, string Shape)>();
         for (var locale = 0; locale < 3; locale++)
         {
@@ -1509,6 +1504,23 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
         {
             throw new PropertyFailure($"{where}: changeset languages differ in items or invariant values: {string.Join(" | ", shapes.Select(k => $"{k.Locale}: {k.Shape}"))}.");
         }
+    }
+
+    private async Task<JsonObject> ReadPublishedAsync(int locale)
+    {
+        var code = Locale(locale);
+        var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{_entry}/versions?locale={code}&kind=published&limit=1", null);
+        if (status != HttpStatusCode.OK || json?["items"] is not JsonArray items || items.Count == 0)
+        {
+            throw new PropertyFailure($"Reading the published version of {code} answered {(int)status}: {text}");
+        }
+        var id = (string)items[0]!["id"]!;
+        var (versionStatus, versionJson, versionText) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{_entry}/versions/{id}", null);
+        if (versionStatus != HttpStatusCode.OK)
+        {
+            throw new PropertyFailure($"Reading published version {id} answered {(int)versionStatus}: {versionText}");
+        }
+        return versionJson!.AsObject();
     }
 
     private async Task<HashSet<string>> ChangesetDraftedLocalesAsync()

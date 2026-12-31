@@ -908,6 +908,7 @@ internal sealed class MatchedModel
             {
                 originalViews[l] = views[l].Clone();
             }
+            var written = new HashSet<int>();
             // First: each language already in the changeset, in the site's order, into every entering draft.
             foreach (var source in existing)
             {
@@ -919,7 +920,14 @@ internal sealed class MatchedModel
                 }
                 foreach (var target in entering)
                 {
-                    views[target].Inputs = CarryInputs(sourceBase.Inputs, sourceCurrent.Inputs, views[target].Inputs);
+                    var before = views[target];
+                    var after = before.Clone();
+                    after.Inputs = CarryInputs(sourceBase.Inputs, sourceCurrent.Inputs, before.Inputs);
+                    if (!SameInputs(before.Inputs, after.Inputs))
+                    {
+                        views[target] = after;
+                        written.Add(target);
+                    }
                 }
             }
             // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts and live languages without one.
@@ -941,6 +949,7 @@ internal sealed class MatchedModel
                     if (!SameInputs(before.Inputs, after.Inputs))
                     {
                         views[target] = after;
+                        written.Add(target);
                     }
                 }
             }
@@ -974,6 +983,7 @@ internal sealed class MatchedModel
                     if (!SameInputs(before.Inputs, after.Inputs))
                     {
                         views[target] = after;
+                        written.Add(target);
                     }
                 }
             }
@@ -1002,6 +1012,7 @@ internal sealed class MatchedModel
                     if (!SameInputs(before.Inputs, after.Inputs))
                     {
                         views[target] = after;
+                        written.Add(target);
                     }
                 }
             }
@@ -1009,7 +1020,7 @@ internal sealed class MatchedModel
             {
                 var original = originalViews[target];
                 var final = views[target];
-                if (!companions.Contains(target) && SameInputs(original.Inputs, final.Inputs))
+                if (!companions.Contains(target) && !written.Contains(target) && SameInputs(original.Inputs, final.Inputs))
                 {
                     continue;
                 }
@@ -1815,7 +1826,7 @@ internal sealed class MatchedModel
         }
         foreach (var theirsItem in other)
         {
-            if (result.Any(i => i.Key == theirsItem.Key) || state.AfterInputs.ContainsKey(theirsItem.Key) || state.PriorInputs.ContainsKey(theirsItem.Key))
+            if (state.Consumed.Contains(theirsItem.Key) || state.AfterHas(theirsItem.Key) || state.BeforeHas(theirsItem.Key))
             {
                 continue;
             }
