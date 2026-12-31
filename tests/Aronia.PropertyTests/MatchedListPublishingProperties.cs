@@ -1021,6 +1021,9 @@ internal sealed class MatchedListPublishingModel
         }
         var oldPublished = new Dictionary<int, List<PubItem>?>();
         _publishes++;
+        // A part with no pending change against its base isn't written by the publish, so the carry
+        // after it treats that language as left out (it applies a published difference to its shared draft).
+        var publishedSet = toPublish.Where(l => _published[l] is null || ChangesetHasOwnChanges(l)).ToHashSet();
         foreach (var l in toPublish)
         {
             _publishedAt[l] = _publishes;
@@ -1042,7 +1045,10 @@ internal sealed class MatchedListPublishingModel
             }
             else
             {
-                _sharedConflict[l] = !SameItems(_shared[l], next);
+                // A conflict needs both sides to have changed the list: a publish that left it as it was
+                // (old equals next) only rebases the shared draft onto the same version. A first publish
+                // changes it from the empty default.
+                _sharedConflict[l] = !SameItems(_shared[l], next) && !SameItems(old ?? [], next);
             }
         }
         foreach (var l in _unpublishedInChangeset)
@@ -1069,8 +1075,7 @@ internal sealed class MatchedListPublishingModel
         {
             outcome.PublishedTogether.Add(l);
         }
-        var publishedSet = toPublish.ToHashSet();
-        foreach (var publishedLocale in toPublish)
+        foreach (var publishedLocale in toPublish.Where(publishedSet.Contains))
         {
             var old = oldPublished[publishedLocale] ?? [];
             var next = Copy(_published[publishedLocale]!);
@@ -1557,7 +1562,8 @@ internal static class MatchedListPublishingPrograms
             .Select(p => (PubCommand)new PubFork(p.Item1, Move: true, Others: [p.Item2]))),
         (1, Gen.Select(Gen.Int[1, 2], l => (PubCommand)new PubUnpublishInChangeset(l))),
         (1, Gen.Const<PubCommand>(new PubPublishWith())),
-        (4, Gen.Const<PubCommand>(new PubUpdateScheduled())));
+        (4, Gen.Const<PubCommand>(new PubUpdateScheduled())),
+        (3, Gen.Const<PubCommand>(new PubPublishChangeset())));
 
     /// <summary>Half the programs end with changesets.updateScheduled, after the edits they made.</summary>
     public static Gen<PubCommand[]> Program() => Gen.Select(Command().Array[1, 8], Gen.Bool,
@@ -1694,6 +1700,47 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Label, "a", "A de changeset"),
             new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "a", "A de shared"),
             new PubUpdateScheduled(),
+        ],
+        // Seed 1Y8ZsImwIqA6: publishing a changeset that leaves a language's list as it was does not conflict
+        // with that language's shared draft removal; updateScheduled takes the removal and the changeset's label.
+        [
+            new PubFork(MatchedListPublishingModel.Nb, Move: true),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", "Beta"),
+            new PubPublishChangeset(),
+            new PubWrite(MatchedListPublishingModel.Nb, true, PubWriteKind.Label, "a", "Gamma"),
+            new PubUpdateScheduled(),
+        ],
+        // Seed bnLPJFZXKh84: an explicit empty shared text in a never-published language is a change that wins
+        // over the changeset's text, so updateScheduled refuses with requiredMissing.
+        [
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "a", ""),
+            new PubUpdateScheduled(),
+        ],
+    ];
+
+    /// <summary>Programs where publishing a changeset leaves a shared draft with a conflict marker.</summary>
+    public static PubCommand[][] Conflicts() =>
+    [
+        // Seed 6zP80K6CH7p3: publishing a never-published language with a carried item conflicts with its shared draft.
+        [
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Insert, "b", "Delta"),
+            new PubPublishChangeset(),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Label, "a", "Alpha"),
+            new PubUpdateScheduled(),
+        ],
+    ];
+
+    /// <summary>Programs where a first publish carries its new items to languages in the changeset with no changes.</summary>
+    public static PubCommand[][] FirstPublishes() =>
+    [
+        // Seed e3oFzQ3FMka2: en and nb have changeset drafts equal to their published versions, so the carry
+        // after de's first publish treats them as left out and adds de's item to their shared drafts.
+        [
+            new PubFork(MatchedListPublishingModel.De, Move: true, All: true),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Remove, "a", ""),
+            new PubPublishChangeset(),
         ],
     ];
 
@@ -2083,10 +2130,15 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
     /// </summary>
     private bool HasEveryText(Dictionary<int, JsonObject> shared, IEnumerable<KeyValuePair<int, JsonObject>> changeset)
     {
-        var views = shared.Concat(changeset).Select(v => (Locale: v.Key, View: v.Value, Items: ReadItems(v.Value))).ToList();
+        var sharedViews = shared.Select(v => (Locale: v.Key, View: v.Value, Items: ReadItems(v.Value))).ToList();
+        var changesetViews = changeset.Select(v => (Locale: v.Key, View: v.Value, Items: ReadItems(v.Value))).ToList();
+        var views = sharedViews.Concat(changesetViews).ToList();
         var keys = views.SelectMany(v => v.Items).Select(i => i.Key).ToHashSet(StringComparer.Ordinal);
-        return views.All(v => !_everPublished.Contains(v.Locale) ||
-                (!string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label)))) &&
+        // A never-published shared draft may have default (null) texts, but an explicit empty string is a text that wins.
+        return sharedViews.All(v => !_everPublished.Contains(v.Locale)
+                ? v.Items.All(i => i.Label != "")
+                : !string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label))) &&
+            changesetViews.All(v => !string.IsNullOrEmpty((string?)v.View["fields"]?["title"]) && v.Items.All(i => !string.IsNullOrEmpty(i.Label))) &&
             Enumerable.Range(0, 3).All(l => views.Any(v => v.Locale == l && !string.IsNullOrEmpty((string?)v.View["fields"]?["title"])) &&
                 keys.IsSubsetOf(views.Where(v => v.Locale == l).SelectMany(v => v.Items).Where(i => !string.IsNullOrEmpty(i.Label)).Select(i => i.Key)));
     }
@@ -2624,6 +2676,14 @@ public sealed class MatchedListPublishingProperties(ITestOutputHelper output)
             await runner.RunAsync(program);
         }
         foreach (var program in MatchedListPublishingPrograms.Merges())
+        {
+            await runner.RunAsync(program);
+        }
+        foreach (var program in MatchedListPublishingPrograms.Conflicts())
+        {
+            await runner.RunAsync(program);
+        }
+        foreach (var program in MatchedListPublishingPrograms.FirstPublishes())
         {
             await runner.RunAsync(program);
         }
