@@ -131,6 +131,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var originalLoaded = loaded;
         var type = loaded.Type;
         var locale = EntryLoader.ResolveLocale(ctx, loaded.Entry, type, op.Locale ?? op.Entry.Locale);
+        var restored = await ReadRestoreTextsAsync(ctx, loaded, locale, op.RestoreTexts, ct).ConfigureAwait(false);
         if (exactRevision && op.BaseRevision != loaded.Revision(locale))
         {
             var (hint, fix) = BaseRevisions.Reread(ctx, loaded, locale, target, "send that sys.revision as baseRevision (or If-Match)", wholePart: true);
@@ -310,6 +311,11 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             if (matchedChanged)
             {
                 var live = MatchedWrites.LiveUndrafted(ctx, loaded, target, entryChanges ?? []);
+                if (restored is not null && live.Count > 0)
+                {
+                    var addedSince = await AddedSinceAsync(ctx, loaded, op.BaseRevision, live, ct).ConfigureAwait(false);
+                    live = [.. live.Where(l => restored.Locales.Contains(l) || addedSince.Contains(l))];
+                }
                 if (live.Count > 0)
                 {
                     var liveStep = await MatchedWrites.EnterAsync(ctx, target, loaded, entryChanges ?? [], live,
@@ -345,7 +351,12 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 WriterHistory = originalLoaded.Variant(locale),
                 PublishedLanguages = enteredFromPublished,
             };
-            carryContext.RestoredFields = op.OtherLocales;
+            carryContext.RestoredFields = restored?.Fields;
+            carryContext.RestoreLocales = restored?.Locales;
+            carryContext.MissingRestoreVersions = restored?.Missing;
+            carryContext.AllowedLocales = restored is not null && target.Layer is not null
+                ? loaded.Variants.Values.Where(p => p.Draft is not null).Select(p => p.Locale).ToHashSet(StringComparer.Ordinal)
+                : null;
             carryContext.BaseRevision = op.BaseRevision;
             carryPlan = carryContext.Plan(locale, writerBefore, outcome.Snapshot, touchedFieldKeys);
         }
@@ -389,6 +400,58 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
             MatchedWrites.WarnLost(ctx, enteringPlan.Writes);
         }
+        var restoredNotes = new List<WriteWarning>();
+        if (restored is not null)
+        {
+            var updatedCarries = new List<MatchedWrites.LocaleCarry>();
+            foreach (var carry in carryPlan.Locales)
+            {
+                if (carry.Locale == locale)
+                {
+                    updatedCarries.Add(carry);
+                    continue;
+                }
+                otherWrites.TryGetValue(carry.Locale, out var other);
+                var finalAfter = other?.After ?? carry.After;
+                var changed = (other?.ChangedFields ?? []).Concat(carry.ChangedFields).Distinct(StringComparer.Ordinal).ToList();
+                var checkedWrite = await CheckRestoredAsync(ctx, loaded, carry.Locale, finalAfter, changed, restored.Fields, ct).ConfigureAwait(false);
+                restoredNotes.AddRange(checkedWrite.Notes);
+                var checkedAfter = checkedWrite.Snapshot;
+                var checkedFields = changed.Concat(checkedWrite.ChangedFields).Distinct(StringComparer.Ordinal).ToList();
+                updatedCarries.Add(carry with { After = checkedAfter, ChangedFields = checkedFields });
+                if (other is not null)
+                {
+                    otherWrites[carry.Locale] = other with { After = checkedAfter, ChangedFields = checkedFields };
+                }
+            }
+            carryPlan = carryPlan with { Locales = updatedCarries };
+            foreach (var other in otherWrites.Values.ToList())
+            {
+                if (carryPlan.Locales.Any(c => c.Locale == other.Locale) || !restored.Locales.Contains(other.Locale))
+                {
+                    continue;
+                }
+                var checkedWrite = await CheckRestoredAsync(ctx, loaded, other.Locale, other.After, other.ChangedFields, restored.Fields, ct).ConfigureAwait(false);
+                restoredNotes.AddRange(checkedWrite.Notes);
+                var checkedFields = other.ChangedFields.Concat(checkedWrite.ChangedFields).Distinct(StringComparer.Ordinal).ToList();
+                otherWrites[other.Locale] = other with { After = checkedWrite.Snapshot, ChangedFields = checkedFields };
+            }
+        }
+        var lostLocales = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var other in otherWrites.Values)
+        {
+            if (other.LostFields.Count > 0 || other.LostItems.Count > 0)
+            {
+                lostLocales.Add(other.Locale);
+            }
+        }
+        foreach (var carry in carryPlan.Locales)
+        {
+            if (carry.LostTexts)
+            {
+                lostLocales.Add(carry.Locale);
+            }
+        }
         if (enteringPlan is not null || otherWrites.Count > 0)
         {
             // The rights and leases of every language this write changes beyond the writer, and of the languages
@@ -404,6 +467,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
         }
 
+        var checkpoints = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var completed = await DraftCompletion.CompleteAsync(ctx, target, loaded.Entry.Id, revision =>
         {
             if (fork is not null)
@@ -472,12 +536,14 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
             foreach (var other in otherWrites.Values.OrderBy(o => o.Locale, StringComparer.Ordinal))
             {
+                var otherLocale = other.Locale;
                 writes.Add(new DraftCompletion.PartWrite(other.Part, other.After, other.ChangedFields, other.ChangedFields)
                 {
                     RowFields = other.ChangedFields,
                     CheckpointBeforeRemoval = other.LostFields.Count > 0 || other.LostItems.Count > 0,
                     CheckpointPart = other.Part,
                     CarriedOnly = other.CarriedOnly,
+                    OnCheckpoint = version => checkpoints[otherLocale] = version.Id,
                 });
             }
             foreach (var companion in companions.Where(c => !otherWrites.ContainsKey(c)))
@@ -494,6 +560,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(working, working.CurrentParent, writes, saveCarry, DraftLocale: locale)
             {
                 ReadPlanChanges = true,
+                OnCarryCheckpoint = (otherLocale, version) => checkpoints[otherLocale] = version.Id,
             });
         }, ct, enteringRevision).ConfigureAwait(false);
         var after = completed.Loaded;
@@ -514,22 +581,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
         }
         otherLocales = [.. otherLocales.DistinctBy(o => o.Locale).OrderBy(o => o.Locale, StringComparer.Ordinal)];
-        var otherBefore = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var other in otherWrites.Values)
-        {
-            if (other.Locale != locale && MatchedBefore(type, other.Before, other.ChangedFields) is { Count: > 0 } fields)
-            {
-                otherBefore[other.Locale] = fields;
-            }
-        }
-        foreach (var carry in carryPlan.Locales)
-        {
-            if (carry.Locale != locale && !otherBefore.ContainsKey(carry.Locale) &&
-                MatchedBefore(type, carry.Before, carry.ChangedFields) is { Count: > 0 } fields)
-            {
-                otherBefore[carry.Locale] = fields;
-            }
-        }
+        var restoreTexts = RestoreTextsFor(otherLocales, locale, lostLocales, checkpoints, originalLoaded);
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, locale, ct, savedDraft?.Conflicts).ConfigureAwait(false),
@@ -537,9 +589,9 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Draft = savedDraft,
             Changes = outcome.Changes,
             OtherLocales = otherLocales,
-            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op)],
+            Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, kept is null ? outcome.Snapshot : after.CurrentFields(locale), ct).ConfigureAwait(false), .. outcome.Notes, .. InvariantOnly(type, op), .. restoredNotes],
             Links = new WriteLinks(null, null, null),
-            Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights, otherBefore),
+            Undo = Undo(loaded.Entry.Id, locale, current, outcome, completed.Revision, target, rights, restoreTexts),
             Unchanged = false,
             DryRun = ctx.DryRun,
         };
@@ -768,6 +820,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             }
         }
 
+        var checkpoints = new Dictionary<string, Guid>(StringComparer.Ordinal);
         var completed = await DraftCompletion.CompleteAsync(ctx, target, entryId, revision =>
         {
             var writes = new List<DraftCompletion.PartWrite>();
@@ -780,12 +833,15 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                     part = Forking.Fork(ctx, part, null, revision, out _);
                 }
                 var carriedOnly = plan.CarriedOnly ?? (part.Draft is { ChangedFields.Count: > 0 } ? part.Draft.CarriedOnly : true);
+                var atLocale = locale;
+                var matchedChanged = plan.ChangedFields.Any(f => type.FindField(f) is { } field && field.IsMatchedList(MatchedContext.Entry));
                 writes.Add(new DraftCompletion.PartWrite(part, plan.After, plan.ChangedFields, plan.ChangedFields)
                 {
                     RowFields = plan.ChangedFields,
-                    CheckpointBeforeRemoval = plan.LostFields.Count > 0 || plan.LostItems.Count > 0,
+                    CheckpointBeforeRemoval = plan.LostFields.Count > 0 || plan.LostItems.Count > 0 || (atLocale != writerLocale && matchedChanged),
                     CheckpointPart = plan.CheckpointPart,
                     CarriedOnly = carriedOnly,
+                    OnCheckpoint = version => checkpoints[atLocale] = version.Id,
                 });
             }
             return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(loaded, loaded.CurrentParent, writes, DraftLocale: writerLocale));
@@ -794,14 +850,21 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         var otherLocales = writeOrder.Where(l => l != writerLocale).Order(StringComparer.Ordinal)
             .Select(l => new OtherLocale(l, completed.Revision, after.Variant(l)?.Draft?.ChangedFields ?? []))
             .ToList();
-        var otherBefore = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var lostLocales = new HashSet<string>(StringComparer.Ordinal);
         foreach (var plan in plans)
         {
-            if (plan.Locale != writerLocale && MatchedBefore(type, plan.Current, plan.Outcome.ChangedFields) is { Count: > 0 } fields)
+            if (plan.Locale != writerLocale &&
+                (plan.Outcome.ChangedFields.Any(f => type.FindField(f) is { } field && field.IsMatchedList(MatchedContext.Entry)) ||
+                 combined.TryGetValue(plan.Locale, out var write) && write.LostFields.Count > 0))
             {
-                otherBefore[plan.Locale] = fields;
+                lostLocales.Add(plan.Locale);
             }
         }
+        foreach (var locale in otherLocales.Select(o => o.Locale).Where(l => !lostLocales.Contains(l)))
+        {
+            lostLocales.Add(locale);
+        }
+        var restoreTexts = RestoreTextsFor(otherLocales, writerLocale, lostLocales, checkpoints, originalLoaded);
         return new EntryWriteResult
         {
             Entry = await EntryLoader.BuildViewAsync(ctx, after, writerLocale, ct, completed.Draft?.Conflicts).ConfigureAwait(false),
@@ -812,7 +875,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
             Warnings = [.. await EntryLoader.WarningsAsync(ctx, type, after.CurrentFields(writerLocale), ct).ConfigureAwait(false), .. (writerOutcome?.Notes ?? [])],
             Links = new WriteLinks(null, null, null),
             Undo = writerOutcome is not null && writerBefore is not null && writerRights is not null
-                ? Undo(entryId, writerLocale, writerBefore, writerOutcome, completed.Revision, target, writerRights, otherBefore)
+                ? Undo(entryId, writerLocale, writerBefore, writerOutcome, completed.Revision, target, writerRights, restoreTexts)
                 : null,
             Unchanged = false,
             DryRun = ctx.DryRun,
@@ -986,31 +1049,160 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         throw new ProblemException(conflict.Problem with { EntryType = loaded.Type.Key });
     }
 
+    /// <summary>The texts entries.update can bring back from versions, by locale, and the languages it named.</summary>
+    private sealed record RestoredTexts(IReadOnlyDictionary<string, JsonObject> Fields, IReadOnlySet<string> Locales, IReadOnlySet<string> Missing);
+
     /// <summary>
-    /// What an update's other languages had, of its matched-list fields that changed: the texts an undo puts back in
-    /// each language. Empty for a write that changed no matched list in another language.
+    /// Reads the versions named by <see cref="UpdateEntry.RestoreTexts"/> as entries.restoreVersion does: each must
+    /// belong to the entry and that language and be one the actor may see. A version that is gone leaves its language
+    /// without texts, said by a warning when it comes to bringing them back.
     /// </summary>
-    private static JsonObject? MatchedBefore(ContentTypeSchema type, JsonObject fields, IEnumerable<string> changedFields)
+    private static async ValueTask<RestoredTexts?> ReadRestoreTextsAsync(OperationContext ctx, LoadedEntry loaded, string? writerLocale,
+        IReadOnlyDictionary<string, Guid?>? restoreTexts, CancellationToken ct)
     {
-        var matched = new JsonObject();
-        foreach (var key in changedFields)
+        if (restoreTexts is null)
         {
-            if (type.FindField(key) is { } field && field.IsMatchedList(MatchedContext.Entry) &&
-                fields.TryGetPropertyValue(key, out var value))
+            return null;
+        }
+        var type = loaded.Type;
+        if (!type.HasMatchedList || !type.HasVariants || writerLocale is null)
+        {
+            throw Fail.Usage(UsageReason.BadInput, "'restoreTexts' needs an entry type with a matched list and languages.",
+                "Leave 'restoreTexts' out for types without a matched list.");
+        }
+        var fields = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var named = new HashSet<string>(StringComparer.Ordinal);
+        var missing = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var (locale, versionId) in restoreTexts.OrderBy(p => p.Key, StringComparer.Ordinal))
+        {
+            EntryLoader.CheckLocale(ctx.Schema, loaded.Entry.SiteId, locale);
+            if (locale == writerLocale)
             {
-                matched[key] = value?.DeepClone();
+                throw Fail.Usage(UsageReason.BadInput, $"'restoreTexts' names '{locale}', the language this write changes.",
+                    "Name the entry's other languages in 'restoreTexts'.",
+                    [new ProblemError("/restoreTexts/" + locale, "badInput", "the language written")]);
+            }
+            named.Add(locale);
+            if (versionId is not { } id)
+            {
+                continue;
+            }
+            var row = (await ctx.Content.GetVersionsAsync([id], ct).ConfigureAwait(false)).FirstOrDefault();
+            if (row is null)
+            {
+                missing.Add(locale);
+                continue;
+            }
+            if (row.EntryId != loaded.Entry.Id ||
+                (row.Kind != VersionRow.Published && row.ChangesetId is { } changeset &&
+                 !await ChangesetAccess.SeesAsync(ctx, changeset, ct).ConfigureAwait(false)))
+            {
+                await Checkpoints.GetAsync(ctx, loaded.Entry.Id, id, ct).ConfigureAwait(false);
+                throw Fail.NotFound(NotFoundReason.Version, $"The entry '{loaded.Entry.Id}' has no version '{id}'.",
+                    "List its versions (entries.versions); checkpoints are removed after the retention period.");
+            }
+            if (row.Locale == PartRow.Invariant || row.Locale != locale)
+            {
+                throw Fail.Usage(UsageReason.BadInput, $"The version '{id}' is of '{row.Locale}', not '{locale}'.",
+                    "Name a version of that language in 'restoreTexts', or leave it out.",
+                    [new ProblemError("/restoreTexts/" + locale, "badInput", "a version of this language")]);
+            }
+            fields[locale] = Checkpoints.ReadFields(ctx, type, row, defaults: false);
+        }
+        return new RestoredTexts(fields, named, missing);
+    }
+
+    /// <summary>The languages the entry has now that it didn't have at <paramref name="baseRevision"/>: their part was made after that write.</summary>
+    private static async ValueTask<HashSet<string>> AddedSinceAsync(OperationContext ctx, LoadedEntry loaded, long? baseRevision,
+        IEnumerable<string> locales, CancellationToken ct)
+    {
+        var added = new HashSet<string>(StringComparer.Ordinal);
+        var candidates = locales.ToList();
+        if (candidates.Count == 0 || baseRevision is null)
+        {
+            return added;
+        }
+        var events = await ctx.Content.ListEntryEventsAsync(loaded.Entry.Id, null, 1000, all: true, ctx.Actor.Id, ct).ConfigureAwait(false);
+        var removal = events.Where(e => e.Payload["revision"] is JsonValue value && value.TryGetValue<long>(out var revision) && revision == baseRevision.Value)
+            .OrderBy(e => e.Position).FirstOrDefault();
+        if (removal is null)
+        {
+            return added;
+        }
+        foreach (var e in events.Where(e => e.Position > removal.Position))
+        {
+            if (e.Type == Aronia.Events.EventTypes.EntryVariantCreated.Name && (string?)e.Payload["locale"] is { } addedLocale && candidates.Contains(addedLocale))
+            {
+                added.Add(addedLocale);
             }
         }
-        return matched;
+        foreach (var locale in candidates)
+        {
+            if (loaded.Variant(locale) is { Part.CreatedAt: var created } && created > removal.At)
+            {
+                added.Add(locale);
+            }
+        }
+        return added;
+    }
+
+    /// <summary>
+    /// Checks and prepares the other language's carried values as an ordinary write of that language does: field
+    /// permissions, retired and unknown fields, references and validation. Added texts come from
+    /// <paramref name="restoredFields"/> (the version's fields), as entries.restoreVersion writes a version.
+    /// </summary>
+    private static async ValueTask<PatchOutcome> CheckRestoredAsync(OperationContext ctx, LoadedEntry loaded, string locale, JsonObject after,
+        IReadOnlyList<string> changedFields, IReadOnlyDictionary<string, JsonObject> restoredFields, CancellationToken ct)
+    {
+        var current = loaded.CurrentFields(locale);
+        var rights = await FieldRights.ForAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
+        var set = new JsonObject();
+        foreach (var field in changedFields)
+        {
+            set[field] = after[field]?.DeepClone();
+        }
+        return await EntryWrites.PatchAsync(ctx, loaded, current, set, null, rights, ct,
+            stored: restoredFields.TryGetValue(locale, out var fields) ? fields : null, heads: ctx.PlanEntries?.Heads).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The restoreTexts input a result's undo sends: one entry for every other language the write changed, with the
+    /// checkpoint (or the published version) holding its texts when texts were lost, else null.
+    /// </summary>
+    private static Dictionary<string, Guid?> RestoreTextsFor(IReadOnlyList<OtherLocale> otherLocales, string? locale,
+        IReadOnlySet<string> lostLocales, IReadOnlyDictionary<string, Guid> checkpoints, LoadedEntry originalLoaded)
+    {
+        var restoreTexts = new Dictionary<string, Guid?>(StringComparer.Ordinal);
+        foreach (var other in otherLocales)
+        {
+            if (other.Locale == locale)
+            {
+                continue;
+            }
+            if (checkpoints.TryGetValue(other.Locale, out var checkpoint))
+            {
+                restoreTexts[other.Locale] = checkpoint;
+            }
+            else if (lostLocales.Contains(other.Locale))
+            {
+                var source = originalLoaded.Variant(other.Locale);
+                restoreTexts[other.Locale] = source?.Base?.Id;
+            }
+            else
+            {
+                restoreTexts[other.Locale] = null;
+            }
+        }
+        return restoreTexts;
     }
 
     /// <summary>
     /// An update that sets the changed top-level fields back to what they were, but for what the actor can't change and the
     /// write took from the shared draft: the undo leaves that out, so it stays. Null when there is nothing else to put back.
-    /// <paramref name="otherBefore"/> is what other languages had of the matched fields, by locale.
+    /// <paramref name="restoreTexts"/> names what the other languages the write changed bring back from versions.
     /// </summary>
     private static UndoCall? Undo(Guid entryId, string? locale, JsonObject before, PatchOutcome outcome, long revision, ResolvedTarget target, FieldRights rights,
-        IReadOnlyDictionary<string, JsonObject>? otherBefore = null)
+        IReadOnlyDictionary<string, Guid?>? restoreTexts = null)
     {
         var set = new JsonObject();
         foreach (var field in outcome.ChangedFields)
@@ -1032,28 +1224,20 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
         {
             input["locale"] = locale;
         }
-        if (otherBefore is { Count: > 0 })
+        if (restoreTexts is { Count: > 0 })
         {
-            var locales = new JsonObject();
-            foreach (var (otherLocale, fields) in otherBefore.OrderBy(p => p.Key, StringComparer.Ordinal))
+            var texts = new JsonObject();
+            foreach (var (otherLocale, version) in restoreTexts.OrderBy(p => p.Key, StringComparer.Ordinal))
             {
-                if (otherLocale == locale || fields.Count == 0)
+                if (otherLocale == locale)
                 {
                     continue;
                 }
-                var copy = new JsonObject();
-                foreach (var (key, value) in fields)
-                {
-                    copy[key] = value?.DeepClone();
-                }
-                if (copy.Count > 0)
-                {
-                    locales[otherLocale] = copy;
-                }
+                texts[otherLocale] = version is { } id ? id.ToString() : null;
             }
-            if (locales.Count > 0)
+            if (texts.Count > 0)
             {
-                input["otherLocales"] = locales;
+                input["restoreTexts"] = texts;
             }
         }
         if (target.Changeset is { } changeset)

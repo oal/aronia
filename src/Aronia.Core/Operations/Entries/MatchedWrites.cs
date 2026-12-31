@@ -49,10 +49,20 @@ internal static class MatchedWrites
         public IReadOnlySet<string>? PublishedLanguages { get; init; }
 
         /// <summary>
-        /// What other languages held before the write being undone, by locale and top-level field
-        /// (<see cref="UpdateEntry.OtherLocales"/>): items the carry adds or replaces take their texts from here.
+        /// What the versions named by <see cref="UpdateEntry.RestoreTexts"/> hold, by locale and top-level field: items
+        /// or objects the carry brings back take their texts from here. A language the write changed without losing a
+        /// text has no entry.
         /// </summary>
         public IReadOnlyDictionary<string, JsonObject>? RestoredFields { get; set; }
+
+        /// <summary>Every other language the write named in <see cref="UpdateEntry.RestoreTexts"/>, including those changed without losing a text.</summary>
+        public IReadOnlySet<string>? RestoreLocales { get; set; }
+
+        /// <summary>Languages whose named version is gone or can't be read: their items come back without texts, with a warning.</summary>
+        public IReadOnlySet<string>? MissingRestoreVersions { get; set; }
+
+        /// <summary>In a changeset with restore texts: the languages that may receive the carried items (those with a draft in the layer).</summary>
+        public IReadOnlySet<string>? AllowedLocales { get; set; }
 
         /// <summary>The revision the write was based on, to tell whether another language changed since.</summary>
         public long? BaseRevision { get; set; }
@@ -122,6 +132,10 @@ internal static class MatchedWrites
             }
             foreach (var locale in MatchedWrites.AvailableLocales(Loaded, Target, Changes, writerLocale))
             {
+                if (AllowedLocales is not null && !AllowedLocales.Contains(locale))
+                {
+                    continue;
+                }
                 var part = Loaded.Variant(locale)!;
                 var before = Loaded.CurrentFields(locale);
                 var after = (JsonObject)before.DeepClone();
@@ -148,6 +162,11 @@ internal static class MatchedWrites
                     if (!carried.Changed)
                     {
                         continue;
+                    }
+                    if (MissingRestoreVersions?.Contains(locale) == true)
+                    {
+                        Operation?.Warn(new WriteWarning("textsNotRestored", "/fields/" + field.Key,
+                            $"The version to bring back the texts of matched list '{field.Key}' in '{locale}' is gone or can't be read; the items come back without their texts.") { Locales = [locale] });
                     }
                     after[field.Key] = carried.List;
                     changed.Add(field.Key);
@@ -214,12 +233,14 @@ internal static class MatchedWrites
         /// <c>entry.draftSaved</c>. The caller projects the layer once with the returned entry.
         /// </summary>
         public ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
-            OperationContext ctx, LoadedEntry after, ResolvedTarget target, long revision, Guid? parentId, CancellationToken ct) =>
-            MatchedWrites.SaveAsync(ctx, after, target, this, revision, parentId, ct);
+            OperationContext ctx, LoadedEntry after, ResolvedTarget target, long revision, Guid? parentId, CancellationToken ct,
+            Action<string, VersionRow>? onCheckpoint = null) =>
+            MatchedWrites.SaveAsync(ctx, after, target, this, revision, parentId, ct, onCheckpoint);
     }
 
     private static async ValueTask<(LoadedEntry Loaded, IReadOnlyList<OtherLocale> OtherLocales)> SaveAsync(
-        OperationContext ctx, LoadedEntry after, ResolvedTarget target, CarryPlan plan, long revision, Guid? parentId, CancellationToken ct)
+        OperationContext ctx, LoadedEntry after, ResolvedTarget target, CarryPlan plan, long revision, Guid? parentId, CancellationToken ct,
+        Action<string, VersionRow>? onCheckpoint = null)
     {
         if (!plan.HasWork)
         {
@@ -269,6 +290,7 @@ internal static class MatchedWrites
                 CheckpointBeforeRemoval = carry.LostTexts,
                 CheckpointPart = checkpointPart,
                 CarriedOnly = carriedOnly,
+                OnCheckpoint = onCheckpoint is null ? null : version => onCheckpoint(carry.Locale, version),
             }, ct).ConfigureAwait(false);
             after = after.WithPart(saved);
             result.Add(new OtherLocale(carry.Locale, revision, saved.Draft?.ChangedFields ?? []));

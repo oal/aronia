@@ -3,6 +3,7 @@ using Aronia.Content;
 using Aronia.Events;
 using Aronia.Json;
 using Aronia.Operations.Changesets;
+using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
 
@@ -43,6 +44,9 @@ internal static class DraftCompletion
         /// <summary>True for a write that publishing makes to another language's draft, which asks no grant or lease of its own.</summary>
         public bool SkipAccessChecks { get; init; }
 
+        /// <summary>The checkpoint a removal kept before this write, when one was made or found.</summary>
+        public Action<VersionRow>? OnCheckpoint { get; init; }
+
         public VariantCreatedPayload? VariantCreated { get; init; }
 
         /// <summary>
@@ -72,6 +76,9 @@ internal static class DraftCompletion
         /// plan reads them; false reads the stored entry changes.
         /// </summary>
         public bool ReadPlanChanges { get; init; }
+
+        /// <summary>Where a carry of this plan keeps a checkpoint before removing texts: the language and the version.</summary>
+        public Action<string, VersionRow>? OnCarryCheckpoint { get; init; }
     }
 
     internal sealed record Result(LoadedEntry Loaded, long Revision, DraftInfo? Draft, IReadOnlyList<OtherLocale> OtherLocales);
@@ -93,7 +100,7 @@ internal static class DraftCompletion
         IReadOnlyList<OtherLocale> otherLocales = [];
         if (plan.Carry is { HasWork: true } carry)
         {
-            var carried = await carry.SaveAsync(ctx, after, target, rev, plan.ParentId, ct).ConfigureAwait(false);
+            var carried = await carry.SaveAsync(ctx, after, target, rev, plan.ParentId, ct, plan.OnCarryCheckpoint).ConfigureAwait(false);
             after = carried.Loaded;
             otherLocales = [.. otherLocales, .. carried.OtherLocales];
         }
@@ -147,7 +154,7 @@ internal static class DraftCompletion
         var draft = await EntryWrites.SaveDraftAsync(ctx, part, write.View, parentId, revision, ct, write.ViewChanged,
             autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
             unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart,
-            carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks).ConfigureAwait(false);
+            carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks, onCheckpoint: write.OnCheckpoint).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

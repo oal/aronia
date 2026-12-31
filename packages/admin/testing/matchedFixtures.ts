@@ -95,6 +95,8 @@ export interface MatchedWorld {
   addEntryWarnings?: Json[];
   /** Warnings entries.update answers with. */
   writeWarnings?: Json[];
+  /** Warnings the undo write answers with, and no restored texts when it has them. */
+  undoWarnings?: Json[];
   /** Its languages have lists of their own, as most types do. */
   ordinary?: boolean;
   /** The fields all languages share have changes. */
@@ -118,6 +120,7 @@ export function matchedWorld(
     others?: readonly { id: string; title: string }[];
     addEntryWarnings?: Json[];
     writeWarnings?: Json[];
+    undoWarnings?: Json[];
   } = {},
 ): MatchedWorld {
   const locales = options.locales ?? ["en", "nb"];
@@ -136,6 +139,7 @@ export function matchedWorld(
     ...(options.others ? { others: options.others } : {}),
     ...(options.addEntryWarnings ? { addEntryWarnings: options.addEntryWarnings } : {}),
     ...(options.writeWarnings ? { writeWarnings: options.writeWarnings } : {}),
+    ...(options.undoWarnings ? { undoWarnings: options.undoWarnings } : {}),
   };
 }
 
@@ -269,9 +273,22 @@ function carry(world: MatchedWorld, writer: string, before: JsonObject, after: J
   return changed;
 }
 
+/** Whether another language lost a text between two states of its matched list. */
+function losesText(before: JsonObject, after: JsonObject): boolean {
+  const items = (fields: JsonObject) => (Array.isArray(fields["items"]) ? fields["items"] : []).filter(isObject);
+  return items(before).some((item) => {
+    const text = isObject(item["fields"]) ? item["fields"]["text"] : null;
+    if (text === null || text === undefined) return false;
+    const now = items(after).find((one) => one["key"] === item["key"] && one["type"] === item["type"]);
+    return now === undefined || !isObject(now["fields"]) || now["fields"]["text"] !== text;
+  });
+}
+
 /** A host answered as the core answers for one matched checklist. */
 export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
   let leases = false;
+  let versionCount = 0;
+  const versions = new Map<string, { locale: string; fields: JsonObject }>();
   const id = matchedIds.checklist;
   const isDrafted = (locale: string) => (world.drafted ?? world.locales).includes(locale);
   const entry = (locale: string): Json => ({
@@ -329,6 +346,8 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
     if (path === `/entries/${id}` && call.method === "PATCH") {
       const locale = typeof body["locale"] === "string" ? body["locale"] : world.locales[0]!;
       const before = clone(world.fields[locale] ?? {});
+      const beforeAll: { [locale: string]: JsonObject } = {};
+      for (const at of world.locales) beforeAll[at] = clone(world.fields[at] ?? {});
       const changes: Change[] = [
         ...Object.entries(isObject(body["set"]) ? (body["set"] as JsonObject) : {}).map(([at, value]): Change => ({ kind: "set", path: at, value, base: undefined })),
         ...((Array.isArray(body["unset"]) ? body["unset"] : []) as string[]).map((at): Change => ({ kind: "unset", path: at, value: null, base: undefined })),
@@ -336,15 +355,26 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
       ];
       const after = applyAsPatch(before, changes);
       world.fields[locale] = after;
-      const restored = isObject(body["otherLocales"]) ? (body["otherLocales"] as JsonObject) : null;
-      for (const [otherLocale, value] of Object.entries(restored ?? {})) {
-        if (!isObject(value)) continue;
-        const current = world.fields[otherLocale] ?? {};
-        const fields: JsonObject = clone(current);
-        for (const [field, saved] of Object.entries(value)) fields[field] = field in fields ? withRestore(fields[field], saved) : clone(saved);
-        world.fields[otherLocale] = fields;
+      // What an undo named for the other languages, taken from their versions.
+      if (isObject(body["restoreTexts"]) && world.undoWarnings === undefined) {
+        for (const [otherLocale, value] of Object.entries(body["restoreTexts"])) {
+          if (typeof value !== "string") continue;
+          const saved = versions.get(value);
+          if (saved === undefined || saved.locale !== otherLocale) continue;
+          world.fields[otherLocale] = withRestore(world.fields[otherLocale] ?? {}, saved.fields) as JsonObject;
+        }
       }
       const carried = carry(world, locale, before, after);
+      const restoreTexts: { [locale: string]: string | null } = {};
+      for (const at of carried) {
+        if (losesText(beforeAll[at] ?? {}, world.fields[at] ?? {})) {
+          const version = `version-${++versionCount}`;
+          versions.set(version, { locale: at, fields: clone(beforeAll[at] ?? {}) });
+          restoreTexts[at] = version;
+        } else {
+          restoreTexts[at] = null;
+        }
+      }
       world.revision += 1;
       const otherLocales = carried.map((at) => ({ locale: at, revision: world.revision, changedFields: ["items"] }));
       return {
@@ -353,10 +383,17 @@ export function matchedHost(world: MatchedWorld, extra?: Handler): Handler {
           entry: entry(locale),
           draft: { revision: world.revision, changedFields: ["items"], conflicts: [] },
           changes: [{ path: "items", before: before["items"] ?? null, after: after["items"] ?? null }],
-          warnings: world.writeWarnings ?? [],
+          warnings: isObject(body["restoreTexts"]) && world.undoWarnings !== undefined ? world.undoWarnings : (world.writeWarnings ?? []),
           otherLocales,
           links: { preview: null, admin: null, live: null },
-          undo: null,
+          undo: {
+            operation: "entries.update",
+            input: {
+              entry: id,
+              locale,
+              ...(carried.length > 0 ? { restoreTexts } : {}),
+            },
+          },
           unchanged: false,
           dryRun: dry,
         },

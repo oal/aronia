@@ -1,8 +1,7 @@
 // Undo in a field open over the page (#827): after removing an item of a matched list, Undo puts it back through the
-// core, with the other language's own text in the same write, and the surface says nothing is lost. Its write is not
-// refused.
+// core, with the restoreTexts the write result named, and the surface says nothing is lost. Its write is not refused.
 import { AppProvider } from "../src/app.js";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -106,11 +105,29 @@ describe("Undo of a removed matched-list item", () => {
     await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
     expect(screen.queryByTestId("matched-undo-texts")).toBeNull();
     expect(screen.queryByTestId("field-refused")).toBeNull();
-    // The undo write inserted the item back, with what Norwegian held, as an ordinary update.
-    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { ops?: { op: string; path: string }[]; otherLocales?: { nb?: { items?: { key: string; fields: { text?: string } }[] } } });
+    // The undo write inserted the item back, with the version the removal's result named for Norwegian.
+    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { ops?: { op: string; path: string }[]; otherLocales?: unknown; restoreTexts?: { nb?: string | null } });
     expect(patches.at(-1)?.ops).toContainEqual(expect.objectContaining({ op: "insert", path: "items" }));
-    const nb = patches.at(-1)?.otherLocales?.nb?.items ?? [];
-    expect(nb.find((item) => item.key === "a2")?.fields.text).toBe("Din e-post");
+    expect(patches.at(-1)?.otherLocales).toBeUndefined();
+    expect(typeof patches.at(-1)?.restoreTexts?.nb).toBe("string");
+  });
+  it("keeps text typed in another item after the removal when Undo runs", async () => {
+    const fake = open();
+    fireEvent.click(await screen.findByRole("button", { name: /Remove Item: Tickets/ }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Remove from every language" }));
+    await waitFor(() => expect(fake.calls.some((c) => c.method === "PATCH")).toBe(true));
+    await waitFor(() => expect(screen.queryByRole("button", { name: /Remove Item: Tickets/ })).toBeNull());
+    const first = screen.getByDisplayValue("Your name");
+    fireEvent.change(first, { target: { value: "Your name later" } });
+    fireEvent.blur(first);
+    await waitFor(() => expect(fake.calls.filter((c) => c.method === "PATCH").length).toBeGreaterThan(1));
+    const undo = await screen.findByTestId<HTMLButtonElement>("field-surface-undo");
+    await waitFor(() => expect(undo.disabled).toBe(false));
+    fireEvent.click(undo);
+    await waitFor(() => expect(screen.getByDisplayValue("Tickets")).toBeTruthy());
+    expect(screen.getByDisplayValue("Your name later")).toBeTruthy();
+    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { restoreTexts?: { nb?: string | null } });
+    expect(typeof patches.at(-1)?.restoreTexts?.nb).toBe("string");
   });
 });
 
@@ -195,9 +212,9 @@ describe("Undo of a removed matched single component", () => {
     fireEvent.click(undo);
     await waitFor(() => expect(screen.getByDisplayValue("Valg")).toBeTruthy());
     expect(screen.queryByTestId("field-refused")).toBeNull();
-    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { otherLocales?: { nb?: { items?: { key: string; fields: { pick?: { fields?: { note?: string } } } }[] } } });
-    const nb = patches.at(-1)?.otherLocales?.nb?.items ?? [];
-    expect(nb.find((item) => item.key === "a1")?.fields.pick?.fields?.note).toBe("Norsk valg");
+    const patches = fake.calls.filter((c) => c.method === "PATCH").map((c) => c.body as { otherLocales?: unknown; restoreTexts?: { nb?: string | null } });
+    expect(patches.at(-1)?.otherLocales).toBeUndefined();
+    expect(typeof patches.at(-1)?.restoreTexts?.nb).toBe("string");
   });
 });
 

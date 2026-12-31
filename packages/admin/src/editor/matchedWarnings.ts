@@ -13,15 +13,22 @@ export interface MatchedWarning {
 /** The warnings about other languages as sentences in the UI language; warnings it doesn't know are left to their caller. */
 export function matchedWarningTexts(warnings: readonly MatchedWarning[] | null | undefined, i18n: Pick<I18n, "t" | "list" | "languageName">): string[] {
   const out: string[] = [];
+  const texts = {
+    languagesEntered: "changeset.warning.languagesEntered",
+    textsLost: "changeset.warning.textsLost",
+    textsKept: "changeset.warning.textsKept",
+    textsNotRestored: "changeset.warning.textsNotRestored",
+  } as const;
   for (const warning of warnings ?? []) {
-    if (warning.code !== "languagesEntered" && warning.code !== "textsLost") continue;
+    if (!(warning.code in texts)) continue;
+    const key = texts[warning.code as keyof typeof texts];
     const locales = (warning.locales ?? []).filter((locale): locale is string => typeof locale === "string" && locale.length > 0);
     if (locales.length === 0) {
       out.push(warning.message);
       continue;
     }
     const languages = i18n.list(locales.map((locale) => i18n.languageName(locale)));
-    out.push(i18n.t(warning.code === "languagesEntered" ? "changeset.warning.languagesEntered" : "changeset.warning.textsLost", { languages }));
+    out.push(i18n.t(key, { languages }));
   }
   return [...new Set(out)];
 }

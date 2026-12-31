@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:9ba02eb3a12f36445695f893b09d60366eb1fee98277c8e9d9088ba4ec3c347a"
+    "x-aronia-catalog-hash": "sha256:dc29db69ab776c8db4fc3460bf5d328fca293dfe4ed01316bde0835358d3dc27"
   },
   "servers": [
     {
@@ -45554,15 +45554,19 @@
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
             "maxItems": 1000
           },
-          "otherLocales": {
+          "restoreTexts": {
             "type": [
               "object",
               "null"
             ],
             "additionalProperties": {
-              "type": "object"
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
             },
-            "description": "For an undo of a matched list: the values the entry's other languages had before the write, by locale and top-level field. Each language keeps its own texts for items that come back."
+            "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version."
           },
           "baseRevision": {
             "type": [
@@ -46585,15 +46589,19 @@
             "description": "List operations, in order after set (a set inside an item moves with it; one inside an item an op removes is refused); a list counts as one field. { \"op\": \"insert\", \"path\": \"sections\", \"value\": { \"type\": \"hero\", \"fields\": { … } }, \"after\": \"k1\" } inserts an item (at the end without after or before); { \"op\": \"move\", \"path\": \"sections\", \"key\": \"k2\", \"before\": \"k1\" } moves one; { \"op\": \"remove\", \"path\": \"sections\", \"key\": \"k2\" } removes one.",
             "maxItems": 1000
           },
-          "otherLocales": {
+          "restoreTexts": {
             "type": [
               "object",
               "null"
             ],
             "additionalProperties": {
-              "type": "object"
+              "type": [
+                "string",
+                "null"
+              ],
+              "format": "uuid"
             },
-            "description": "For an undo of a matched list: the values the entry's other languages had before the write, by locale and top-level field. Each language keeps its own texts for items that come back."
+            "description": "For an undo of a matched list: each other language the write changed, mapped to the id of the version its texts come from, or null for a language changed without losing a text. Only items or objects the write brings back take values from the version."
           },
           "baseRevision": {
             "type": [

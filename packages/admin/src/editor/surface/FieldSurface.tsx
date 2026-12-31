@@ -179,6 +179,11 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
   const [undone, setUndone] = useState(0);
   const undo = () => {
     setUndone((n) => n + 1);
+    if (session.canUndoRemoval) {
+      // A matched-list removal goes back through the same path as the editor's toast: only that removal, with the versions the result names.
+      void session.undoRemoval();
+      return;
+    }
     for (const w of session.undo()) {
       // The page followed the typing: it follows back too.
       if (w.kind === "set" && (typeof w.value === "string" || w.value === null)) form.syncPage?.(w.path, w.value ?? "");

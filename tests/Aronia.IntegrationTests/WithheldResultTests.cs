@@ -268,6 +268,47 @@ public sealed class WithheldResultTests
     }
 
     [Fact]
+    public async Task The_undo_of_a_matched_list_carries_no_other_languages_texts()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "form", "inputs")["personalData"] = true);
+        await using var host = await EditedModel.StartAsync();
+        static JsonObject Item(string key, string label) => new()
+        {
+            ["key"] = key, ["type"] = "formInput", ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Item("a", "Personal en a"), Item("b", "Personal en b")) },
+        })).Expect(HttpStatusCode.Created).Json;
+        var id = (Guid)created["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Item("a", "Personal nb a"), Item("b", "Personal nb b")) },
+        })).Expect(HttpStatusCode.Created);
+
+        var result = await host.Executor.ExecuteAsync(new UpdateEntry
+        {
+            Entry = new EntryRef(id), Locale = "en", Target = "shared",
+            Set = new JsonObject { ["title"] = "Changed en" },
+            Ops = [new FieldOp("remove", "inputs", Key: "b")],
+        }, new ExecutionOptions(Withholding), Ct);
+        var json = JsonSerializer.Serialize(result, host.Services.GetRequiredService<OperationCatalog>().ResultInfo(
+            host.Services.GetRequiredService<OperationCatalog>().Get(typeof(UpdateEntry))));
+        foreach (var text in new[] { "Personal en a", "Personal en b", "Personal nb a", "Personal nb b" })
+        {
+            Assert.DoesNotContain(text, json, StringComparison.Ordinal);
+        }
+        Assert.Contains("inputs", result.Entry.Withheld ?? []);
+        Assert.NotNull(result.Undo);
+        Assert.Null(result.Undo!.Input["otherLocales"]);
+        var restore = result.Undo.Input["restoreTexts"]!.AsObject();
+        Assert.Equal(["nb"], restore.Select(p => p.Key));
+        Assert.True(Guid.TryParse((string?)restore["nb"], out _));
+    }
+
+    [Fact]
     public async Task A_conflict_markers_reference_stubs_keep_no_title_where_the_reader_may_not_see_it()
     {
         // The referenced entry's title is personal data in the model.

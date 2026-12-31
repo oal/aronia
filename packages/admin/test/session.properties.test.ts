@@ -393,6 +393,19 @@ class Host {
     return next;
   }
 
+  /** Versions of the other language as they stood before a write, by id. */
+  private readonly versions = new Map<string, JsonObject>();
+  private versionCount = 0;
+  rememberOther(fields: JsonObject): string {
+    const id = `v${++this.versionCount}`;
+    this.versions.set(id, clone(fields));
+    return id;
+  }
+  restoreOtherVersion(id: string): void {
+    const saved = this.versions.get(id);
+    if (saved !== undefined) this.restoreOther(saved);
+  }
+
   /** What another language held before an undo: current items and values win, missing ones come back. */
   restoreOther(saved: JsonObject): void {
     const merge = (current: JsonValue | undefined, before: JsonValue): JsonValue => {
@@ -1112,20 +1125,23 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
       else next.resolve(host.entry(host.fields, host.revision));
       return;
     }
-    const { set, unset, ops, baseRevision, otherLocales } = next.input as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[]; baseRevision: number; otherLocales?: { [locale: string]: JsonObject } };
+    const { set, unset, ops, baseRevision, restoreTexts } = next.input as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[]; baseRevision: number; restoreTexts?: { [locale: string]: string | null } };
     const patch: Patch = { ...(set ? { set } : {}), ...(unset ? { unset } : {}), ...(ops ? { ops } : {}) };
-    if (otherLocales?.["nb"] !== undefined) host.restoreOther(otherLocales["nb"]!);
+    for (const id of Object.values(restoreTexts ?? {})) if (typeof id === "string") host.restoreOtherVersion(id);
     if (how === "lost") {
       next.reject(problem(503, "unavailable", "unreachable"));
       return;
     }
     try {
       const alone = host.revision === baseRevision;
+      const otherBefore = clone(host.other);
       const entry = host.update(patch, baseRevision, next.key ?? "", next.batch);
       for (const [path, value] of Object.entries(set ?? {})) accepted.set(path, (accepted.get(path) ?? new Set()).add(canonical(value)));
       markSaved();
+      const carried = host.carried(next.batch.map(pathOf).filter((p): p is string => typeof p === "string"));
+      const undo = carried.length > 0 ? { operation: "entries.update", input: { restoreTexts: { nb: host.rememberOther(otherBefore) } } } : null;
       if (how === "lostAnswer") next.reject(problem(503, "unavailable", "timeout"));
-      else next.resolve({ entry, warnings: [], otherLocales: host.carried(next.batch.map(pathOf).filter((p): p is string => typeof p === "string")) });
+      else next.resolve({ entry, warnings: [], otherLocales: carried, undo });
       // Written with nobody else's change in between: the lists are saved in the order the form shows them in.
       const { buffer } = session;
       if (alone && buffer.pending.length === 0 && buffer.held.length === 0 && buffer.conflicts.size === 0) {
@@ -1278,7 +1294,10 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
         const key = pickOf(keysAt(values, list), cmd.pick);
         if (!key) break;
         changeIn(`${list}[k:${key}]`);
-        if (field !== null) session.noteRemovedTexts(`${list}[k:${key}]`, ["nb"], new Map([["nb", host.other]]));
+        if (field !== null) {
+          const snapshot = session.valueAt(`${list}[k:${key}]`);
+          if (snapshot !== undefined) session.trackRemoval(`${list}[k:${key}]`, snapshot, list, key);
+        }
         operate({ op: "remove", path: list, key });
         forget(`${list}[k:${key}]`);
         break;
@@ -2025,7 +2044,7 @@ describe("a matched list and Undo (#827)", () => {
     const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
     const keys = (locale: string) => ((world.fields[locale]!["items"] as JsonObject[]) ?? []).map((item) => item["key"]);
     session.trackUndo(["items"]);
-    session.noteRemovedTexts("items[k:a2]", ["nb"], new Map([["nb", world.fields["nb"]!]]));
+    session.trackRemoval("items[k:a2]", (session.values["items"] as JsonValue[]).find((item) => isObject(item) && item["key"] === "a2")!, "items", "a2");
     session.op({ op: "remove", path: "items", key: "a2" });
     await session.flush();
     expect([session.unsaved, session.heldAt().length]).toEqual([false, 0]);
@@ -2067,7 +2086,7 @@ describe("a matched list and Undo (#827)", () => {
     const entry = await services.api.call("entries.get", { entry: matchedIds.checklist, locale: "en" });
     const session = new EditorSession(services.api, { entry: matchedIds.checklist, locale: "en", changeset: null }, entry, { ...sessionOptions(model, type), delay: 1e9 });
     session.trackUndo(["items"]);
-    session.noteRemovedTexts("items[k:a2]", ["nb"], new Map([["nb", world.fields["nb"]!]]));
+    session.trackRemoval("items[k:a2]", (session.values["items"] as JsonValue[]).find((item) => isObject(item) && item["key"] === "a2")!, "items", "a2");
     session.set("items[k:a2]", { key: "a2", type: "checklistItem", sys: { ref: null }, fields: { text: "Replaced", shortName: "second" } });
     await session.flush();
     session.undo();
@@ -2099,7 +2118,7 @@ describe("a matched list and Undo after any write", () => {
           const key = String(pick["key"]);
           session.trackUndo(["items"]);
           if (cmd.kind === 0) {
-            session.noteRemovedTexts(`items[k:${key}]`, locales.filter((l) => l !== locale), new Map(locales.filter((l) => l !== locale).map((l) => [l, world.fields[l]!])));
+            session.trackRemoval(`items[k:${key}]`, session.valueAt(`items[k:${key}]`)!, "items", key);
             session.op({ op: "remove", path: "items", key });
           } else if (cmd.kind === 1) {
             const other = items.find((i) => i["key"] !== key)!;

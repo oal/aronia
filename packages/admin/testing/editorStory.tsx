@@ -134,12 +134,14 @@ export function formHost(scratch: Scratch, more?: Handler): Handler {
   const entry = scratchEntry(scratch) as unknown as { sys: { [key: string]: Json }; fields: JsonObject };
   let fields: JsonObject = entry.fields;
   let revision = 1;
+  let versionCount = 0;
   return async (call: Call): Promise<Answer> => {
     const answer = more ? await more(call) : undefined;
     if (answer) return answer;
     const path = new URL(call.path, "https://cms.example.com").pathname;
     if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "PATCH") {
-      const body = (call.body ?? {}) as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[] };
+      const body = (call.body ?? {}) as { set?: { [path: string]: JsonValue }; unset?: string[]; ops?: ListOp[]; restoreTexts?: { [locale: string]: string | null } };
+      const before = JSON.parse(JSON.stringify(fields)) as JsonObject;
       const changes: Change[] = [
         ...Object.entries(body.set ?? {}).map(([at, value]): Change => ({ kind: "set", path: at, value, base: undefined })),
         ...(body.unset ?? []).map((at): Change => ({ kind: "unset", path: at, value: null, base: undefined })),
@@ -147,7 +149,22 @@ export function formHost(scratch: Scratch, more?: Handler): Handler {
       ];
       fields = applyAsPatch(fields, changes);
       revision++;
-      return { status: 200, body: { entry: { ...entry, sys: { ...entry.sys, revision }, fields }, draft: null, warnings: [] } as unknown as Json };
+      const changedFields = Object.keys(fields).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(fields[key]));
+      const others = scratch.otherLanguages ?? [];
+      const restoreTexts: { [locale: string]: string | null } = {};
+      for (const locale of others) restoreTexts[locale] = changedFields.length > 0 ? `version-${locale}-${++versionCount}` : null;
+      const otherLocales = others.map((locale) => ({ locale, revision, changedFields }));
+      return {
+        status: 200,
+        body: {
+          entry: { ...entry, sys: { ...entry.sys, revision }, fields },
+          draft: null,
+          warnings: [],
+          otherLocales,
+          undo: { operation: "entries.update", input: { entry: SAMPLE_ID, locale: scratch.locale ?? "en", restoreTexts } },
+          unchanged: false,
+        } as unknown as Json,
+      };
     }
     if (path === `${BASE}/entries/${SAMPLE_ID}` && call.method === "GET") return { status: 200, body: { ...entry, sys: { ...entry.sys, revision }, fields } as unknown as Json };
     if (path.endsWith("/leases")) return { status: 200, body: { entry: SAMPLE_ID, locale: null, changeset: null, held: true, lease: null, takenOver: false, renewAfter: 30 } };

@@ -4464,9 +4464,10 @@ export async function m14bFlow({ browser, host, storageState, out, dev, work, ar
 /**
  * Matched lists in the admin (#827): a checklist whose items are the same in every language. Adds an item in English
  * (carried to Norwegian with an empty text), moves it, asks before removing an item Norwegian has a text in, removes
- * it, undoes the removal with the toast's Undo and sees both languages' texts back, publishes only English from the
- * publish dialog (Norwegian is named as left out), and opens Norwegian to see the hint from English and the
- * switcher's missing-text mark. English desktop, Norwegian, dark and phone shots.
+ * it, types in another item, undoes the removal with the toast's Undo and sees both languages' texts back and the
+ * later text kept, publishes only English from the publish dialog (Norwegian is named as left out), and opens
+ * Norwegian to see the hint from English and the switcher's missing-text mark. English desktop, Norwegian, dark and
+ * phone shots, including the removal toast in English light desktop and Norwegian dark phone.
  */
 export async function matchedFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -4555,18 +4556,28 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await waitSaved(a.page);
   ok("removing an item Norwegian had text in asked first, naming Norwegian and History, and removed it in both");
 
-  // 1b. Undo the removal from the toast: the item is back with both languages' texts, in one write.
+  // 1b. The toast offers Undo. Type in another item first: that text must stay when the removal is undone.
   const undoToast = a.page.getByTestId("toast");
   await undoToast.getByRole("button", { name: "Undo" }).waitFor({ timeout: 10_000 });
+  await axeCheck(a.page, "removal toast (en, light, desktop)");
+  await cspCheck(a.page, "removal toast (en, light, desktop)", a.errors);
+  await shoot(a.page, "remove-toast-en-light-desktop");
+  const keptInput = list.locator(".item-card").filter({ hasText: "Passport" }).locator('[data-path$=".text"] input');
+  await keptInput.fill("Passport updated");
+  await keptInput.press("Tab");
+  await until("text typed in another item after the removal wasn't saved", async () => (await itemsOf("en")).some((item) => item.key === "i1" && item.fields.text === "Passport updated"));
+  await waitSaved(a.page);
   await undoToast.getByRole("button", { name: "Undo" }).click();
   await until("undoing the removal didn't bring the item back with both languages' texts", async () => {
     const [en, nb] = [await itemsOf("en"), await itemsOf("nb")];
     return en.some((item) => item.key === "i2" && item.fields.text === "Tickets") &&
       nb.some((item) => item.key === "i2" && item.fields.text === "Billetter");
   });
+  await until("undoing the removal lost text typed later in another item", async () =>
+    (await itemsOf("en")).some((item) => item.key === "i1" && item.fields.text === "Passport updated"));
   await a.page.waitForFunction(() => [...document.querySelectorAll('input')].some((input) => input.value === "Tickets"), null, { timeout: 10_000 });
   await waitSaved(a.page);
-  ok("undoing the removal brought the item back with both languages' texts, in one write");
+  ok("undoing the removal brought the item back with both languages' texts and kept later text, in one write");
 
   // 2. Publish only English: Norwegian is left out and named.
   await a.page.getByTestId("editor-publish").click();
@@ -4654,6 +4665,30 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await shoot(phone.page, "list-hint-en-light-phone");
   await phone.context.close();
 
+  // 4b. Dark Norwegian phone: removing an item offers Undo in the toast; Undo puts it back with both languages' texts.
+  const phoneToast = await open({ lang: "nb", theme: "dark", device: "phone" });
+  await phoneToast.page.goto(`${host}/admin/entries/${id}?locale=nb&mode=edit`);
+  await phoneToast.page.locator('[data-path="items"]').waitFor({ timeout: 15_000 });
+  await waitSaved(phoneToast.page);
+  const phoneCard = phoneToast.page.locator(".item-card").filter({ hasText: "Billetter" }).first();
+  await phoneCard.waitFor({ timeout: 10_000 });
+  await phoneCard.getByRole("button", { name: /^Fjern / }).click();
+  const phoneQuestion = phoneToast.page.getByRole("alertdialog");
+  await phoneQuestion.waitFor({ timeout: 10_000 });
+  await phoneQuestion.getByRole("button", { name: "Fjern fra alle språk" }).click();
+  await until("the item removed in Norwegian is still in one language", async () => (await keysOf("nb")).join() === `i1,${newKey}`);
+  const norwegianToast = phoneToast.page.getByTestId("toast");
+  await norwegianToast.getByRole("button", { name: "Angre" }).waitFor({ timeout: 10_000 });
+  await axeCheck(phoneToast.page, "removal toast (nb, dark, phone)");
+  await cspCheck(phoneToast.page, "removal toast (nb, dark, phone)", phoneToast.errors);
+  await shoot(phoneToast.page, "remove-toast-nb-dark-phone");
+  await norwegianToast.getByRole("button", { name: "Angre" }).click();
+  await until("the Norwegian toast's Undo didn't bring the item back", async () =>
+    (await keysOf("nb")).join() === `i1,${newKey},i2` && (await itemsOf("nb")).some((item) => item.key === "i2" && item.fields.text === "Billetter"));
+  await waitSaved(phoneToast.page);
+  await phoneToast.context.close();
+  ok("the dark Norwegian phone toast offered Angre, which put the item back in both languages");
+
   // 5. Two tabs of one browser: one adds an item while the other is typing its own language. The typing tab
   // hears the announcement, reads the other language in the background, and waits for its own save before reading
   // its entry (the same browser context, as real tabs share their BroadcastChannel).
@@ -4708,7 +4743,7 @@ export async function matchedFlow({ browser, host, storageState, out, dev }) {
   await multi.close();
   ok("another tab's carried write waited for the open edit to save, and the typed text stayed");
 
-  ok(`matched lists: add, move, remove with a question, undo with every language's texts, publish one language, hint and marks; ${written.length} screenshots in ${out}`);
+  ok(`matched lists: add, move, remove with a question, undo with every language's texts and later text kept, publish one language, hint and marks; ${written.length} screenshots in ${out}`);
   return written;
 }
 

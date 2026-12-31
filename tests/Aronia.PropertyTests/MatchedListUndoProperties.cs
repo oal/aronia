@@ -1,30 +1,34 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using Aronia.AspNetCore;
 using Aronia.Json;
 using Aronia.Testing;
 using CsCheck;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace Aronia.PropertyTests;
 
 /// <summary>
-/// Random writes to a form's matched list and its languages, each followed by the undo the result gives: afterwards
-/// every language is as it was, and undoing that undo gives the written state again. Covers removed, moved and
-/// replaced items, inserted items, text edits and invariant values.
+/// Random writes to a form's matched list and its languages, in the shared drafts and in a changeset, each followed by
+/// the undo the result gives and sometimes by a second writer: afterwards every language is as it was, with the second
+/// writer's text kept. Covers removed, moved and replaced items, inserted items, text edits, invariant values and
+/// plain objects. Fails when a write that changed something offers no undo.
 /// </summary>
 public sealed class MatchedListUndoProperties(ITestOutputHelper output)
 {
     private static readonly string[] Locales = ["en", "nb", "de"];
+    private const string SecondWriter = "kari@example.com";
 
-    private sealed record Step(int Kind, int Locale, int Pick, int Value);
+    private sealed record Step(int Kind, int Locale, int Pick, int Value, int Layer);
 
     private static readonly Gen<Step> StepGen = Gen.Select(
-        Gen.Int[0, 5], Gen.Int[0, Locales.Length - 1], Gen.Int[0, 5], Gen.Int[0, 3],
-        (kind, locale, pick, value) => new Step(kind, locale, pick, value));
+        Gen.Int[0, 7], Gen.Int[0, Locales.Length - 1], Gen.Int[0, 5], Gen.Int[0, 3], Gen.Int[0, 1],
+        (kind, locale, pick, value, layer) => new Step(kind, locale, pick, value, layer));
 
     private static long Iterations => Math.Max(1, MatchedListProperties.Iterations / 6);
 
-    private static JsonObject Input(string key, string? label, string? name = null) => new()
+    private static JsonObject Input(string key, string? label, string? name = null, JsonObject? detail = null, JsonArray? choices = null) => new()
     {
         ["key"] = key,
         ["type"] = "formInput",
@@ -33,8 +37,8 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
             ["label"] = label,
             ["name"] = name ?? "inv-" + key,
             ["options"] = new JsonArray(),
-            ["choices"] = new JsonArray(),
-            ["detail"] = null,
+            ["choices"] = choices ?? new JsonArray(),
+            ["detail"] = detail,
             ["extra"] = null,
             ["fixed"] = new JsonArray(),
             ["tag"] = null,
@@ -44,6 +48,9 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
             ["legacy"] = null,
         },
     };
+
+    private static JsonObject Detail(string text) => new() { ["value"] = "v", ["text"] = text };
+    private static JsonObject Choice(string key, string text) => new() { ["key"] = key, ["fields"] = new JsonObject { ["value"] = "one", ["text"] = text } };
 
     private static JsonObject Note(string key, string? text) => new()
     {
@@ -64,15 +71,18 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
         return (response.StatusCode, text.Length == 0 ? null : StoredJson.Parse(text), text);
     }
 
-    private static async Task<Dictionary<string, JsonNode?>> ReadAllAsync(AroniaTestHost host, string id)
+    private static string Place(string? changeset) => changeset is null ? "shared" : $"changeset '{changeset}'";
+
+    private static async Task<Dictionary<string, JsonNode?>> ReadAllAsync(AroniaTestHost host, string id, string? changeset)
     {
         var all = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
         foreach (var locale in Locales)
         {
-            var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{id}?locale={locale}");
+            var (status, json, text) = await SendAsync(host.Authoring, HttpMethod.Get,
+                $"entries/{id}?locale={locale}" + (changeset is null ? "" : $"&changeset={changeset}"));
             if (status != HttpStatusCode.OK)
             {
-                throw new PropertyFailure($"Reading '{locale}' answered {(int)status}: {text}");
+                throw new PropertyFailure($"Reading '{locale}' in {Place(changeset)} answered {(int)status}: {text}");
             }
             all[locale] = json?["fields"]?.DeepClone();
         }
@@ -90,6 +100,12 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
         }
     }
 
+    private static JsonArray Items(JsonNode? fields) => fields?["inputs"] as JsonArray ?? [];
+    private static JsonObject? Item(JsonNode? fields, string key) =>
+        Items(fields).OfType<JsonObject>().FirstOrDefault(i => (string?)i["key"] == key);
+    private static string? TypeOf(JsonObject item) => (string?)item["type"];
+    private static string TextField(JsonObject item) => TypeOf(item) == "formInput" ? "label" : "text";
+
     [Fact]
     public async Task A_write_and_its_undo_leave_every_language_as_it_was()
     {
@@ -105,13 +121,16 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
 
     private static async Task RunAsync(AroniaTestHost host, IReadOnlyList<Step> steps)
     {
+        var detail = (string locale) => Detail($"Detail {locale}");
         var created = await SendAsync(host.Authoring, HttpMethod.Post, "entries", new JsonObject
         {
             ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
             ["fields"] = new JsonObject
             {
                 ["title"] = "Form",
-                ["inputs"] = new JsonArray(Input("a", "A en", "inv-a"), Input("b", "B en", "inv-b")),
+                ["inputs"] = new JsonArray(
+                    Input("a", "A en", "inv-a", detail("en"), new JsonArray(Choice("c1", "Choice en"))),
+                    Input("b", "B en", "inv-b")),
             },
         });
         if (created.Status != HttpStatusCode.Created)
@@ -128,8 +147,8 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
                 {
                     ["title"] = title,
                     ["inputs"] = new JsonArray(
-                        Input("a", locale == "nb" ? "A nb" : "A de", "inv-a"),
-                        Input("b", locale == "nb" ? "B nb" : "B de", "inv-b")),
+                        Input("a", $"A {locale}", "inv-a", detail(locale), new JsonArray(Choice("c1", $"Choice {locale}"))),
+                        Input("b", $"B {locale}", "inv-b")),
                 },
             });
             if (added.Status != HttpStatusCode.Created)
@@ -137,26 +156,46 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
                 throw new PropertyFailure($"Adding '{locale}' answered {(int)added.Status}: {added.Text}");
             }
         }
+        var published = await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{id}/publish");
+        if (published.Status != HttpStatusCode.OK)
+        {
+            throw new PropertyFailure($"Publishing answered {(int)published.Status}: {published.Text}");
+        }
+        var made = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Undo" });
+        if (made.Status != HttpStatusCode.Created)
+        {
+            throw new PropertyFailure($"Creating a changeset answered {(int)made.Status}: {made.Text}");
+        }
+        var changeset = (string)made.Json!["id"]!;
+        using var secondClient = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync(SecondWriter, "Kari", ["content:read", "content:write"], TestContext.Current.CancellationToken));
 
         var addedCount = 0;
+        var choiceCount = 1;
         for (var index = 0; index < steps.Count; index++)
         {
             var step = steps[index];
             var locale = Locales[step.Locale];
-            var before = await ReadAllAsync(host, id);
-            var keys = ((JsonArray?)before[locale]?["inputs"] ?? []).OfType<JsonObject>().Select(i => (string)i["key"]!).ToList();
-            var body = new JsonObject { ["locale"] = locale, ["target"] = "shared" };
-            var key = keys.Count == 0 ? null : keys[step.Pick % keys.Count];
-            var other = keys.FirstOrDefault(k => k != key);
-            var keyType = key is null
-                ? null
-                : before[locale]!["inputs"]!.AsArray().OfType<JsonObject>().Single(i => (string?)i["key"] == key)["type"]?.GetValue<string>();
+            var layer = step.Layer == 0 ? null : changeset;
+            var before = await ReadAllAsync(host, id, layer);
+            var items = Items(before[locale]).OfType<JsonObject>().ToList();
+            var key = items.Count == 0 ? null : (string)items[step.Pick % items.Count]["key"]!;
+            var picked = key is null ? null : items.First(i => (string?)i["key"] == key);
+            var other = items.FirstOrDefault(i => (string?)i["key"] != key) is { } otherItem ? (string)otherItem["key"]! : null;
+            var body = new JsonObject { ["locale"] = locale };
+            if (layer is null)
+            {
+                body["target"] = "shared";
+            }
+            else
+            {
+                body["changeset"] = layer;
+            }
             switch (step.Kind)
             {
-                case 0 when key is not null:
+                case 0 when picked is not null:
                     body["set"] = new JsonObject
                     {
-                        [$"inputs[k:{key}].{(keyType == "formInput" ? "label" : "text")}"] = $"Text {step.Value} {locale}",
+                        [$"inputs[k:{key}].{TextField(picked)}"] = $"Text {step.Value} {locale}",
                     };
                     break;
                 case 1:
@@ -164,67 +203,117 @@ public sealed class MatchedListUndoProperties(ITestOutputHelper output)
                     body["ops"] = new JsonArray(new JsonObject
                     {
                         ["op"] = "insert", ["path"] = "inputs",
-                        ["value"] = Input(newKey, $"New {step.Value} {locale}"),
+                        ["value"] = Input(newKey, $"New {step.Value} {locale}", detail: step.Value % 2 == 0 ? Detail($"New detail {locale}") : null),
                     });
                     break;
-                case 2 when key is not null && keys.Count > 1:
+                case 2 when key is not null && items.Count > 1:
                     body["ops"] = new JsonArray(new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = key });
                     break;
                 case 3 when key is not null && other is not null:
                     body["ops"] = new JsonArray(new JsonObject { ["op"] = "move", ["path"] = "inputs", ["key"] = key, ["before"] = other });
                     break;
-                case 4 when key is not null:
+                case 4 when picked is not null:
                     body["set"] = new JsonObject
                     {
-                        [$"inputs[k:{key}]"] = keyType == "formInput"
-                            ? Note(key, $"Note {step.Value} {locale}")
-                            : Input(key, $"Text {step.Value} {locale}"),
+                        [$"inputs[k:{key}]"] = picked["type"]?.GetValue<string>() == "formInput"
+                            ? Note(key!, $"Note {step.Value} {locale}")
+                            : Input(key!, $"Text {step.Value} {locale}"),
                     };
                     break;
-                case 5 when key is not null && keyType == "formInput":
+                case 5 when picked is not null && TypeOf(picked) == "formInput":
                     body["set"] = new JsonObject { [$"inputs[k:{key}].name"] = $"inv-{step.Value}" };
+                    break;
+                case 6 when picked is not null && TypeOf(picked) == "formInput":
+                    body["set"] = new JsonObject
+                    {
+                        [$"inputs[k:{key}].detail"] = picked["fields"]?["detail"] is JsonObject ? null : Detail($"Plain {step.Value} {locale}"),
+                    };
+                    break;
+                case 7 when picked is not null && TypeOf(picked) == "formInput":
+                    body["set"] = new JsonObject
+                    {
+                        [$"inputs[k:{key}].choices"] = (picked["fields"]?["choices"] as JsonArray)?.Count > 0
+                            ? new JsonArray()
+                            : new JsonArray(Choice($"c{++choiceCount}", $"Choice {step.Value} {locale}")),
+                    };
                     break;
                 default:
                     continue;
             }
-            if (body["set"] is null && body["ops"] is null)
-            {
-                continue;
-            }
             var sent = await SendAsync(host.Authoring, HttpMethod.Patch, $"entries/{id}", body);
             if (sent.Status != HttpStatusCode.OK)
             {
-                throw new PropertyFailure($"Step {index} ({step}) answered {(int)sent.Status}: {sent.Text}");
+                throw new PropertyFailure($"Step {index} ({step}) in {Place(layer)} answered {(int)sent.Status}: {sent.Text}");
             }
             if ((bool?)sent.Json?["unchanged"] == true)
             {
                 continue;
             }
-            var after = await ReadAllAsync(host, id);
-            var undo = sent.Json?["undo"]?["input"]?.DeepClone().AsObject();
-            if (undo is null)
+            var after = await ReadAllAsync(host, id, layer);
+            var undo = sent.Json?["undo"]?["input"]?.DeepClone().AsObject()
+                ?? throw new PropertyFailure($"Step {index} ({step}) in {Place(layer)} changed something and offered no undo: {sent.Text}");
+            if (undo["otherLocales"] is not null)
             {
-                continue;
+                throw new PropertyFailure($"The undo of step {index} ({step}) carries otherLocales: {undo.ToJsonString()}");
+            }
+
+            // Sometimes a second writer edits an item that exists before and after, in another language.
+            string? secondLocale = null, secondKey = null, secondText = null;
+            var expected = before;
+            if (step.Value == 1)
+            {
+                foreach (var candidate in Locales.Where(l => l != locale))
+                {
+                    var beforeItems = Items(before[candidate]).OfType<JsonObject>().ToList();
+                    var afterItems = Items(after[candidate]).OfType<JsonObject>().ToList();
+                    var stable = beforeItems.FirstOrDefault(b => (string?)b["key"] is { } k &&
+                        afterItems.Any(a => (string?)a["key"] == k && TypeOf(a) == TypeOf(b)));
+                    if (stable is null)
+                    {
+                        continue;
+                    }
+                    secondLocale = candidate;
+                    secondKey = (string)stable["key"]!;
+                    secondText = $"Second {step.Value} {candidate}";
+                    var secondBody = new JsonObject { ["locale"] = candidate };
+                    if (layer is null)
+                    {
+                        secondBody["target"] = "shared";
+                    }
+                    else
+                    {
+                        secondBody["changeset"] = layer;
+                    }
+                    secondBody["set"] = new JsonObject { [$"inputs[k:{secondKey}].{TextField(stable)}"] = secondText };
+                    var secondSent = await SendAsync(secondClient, HttpMethod.Patch, $"entries/{id}", secondBody);
+                    if (secondSent.Status != HttpStatusCode.OK)
+                    {
+                        throw new PropertyFailure($"The second writer's step {index} ({step}) in {Place(layer)} answered {(int)secondSent.Status}: {secondSent.Text}");
+                    }
+                    expected = (Dictionary<string, JsonNode?>)before.ToDictionary(p => p.Key, p => p.Value?.DeepClone());
+                    expected[candidate]!["inputs"]!.AsArray().OfType<JsonObject>().Single(i => (string?)i["key"] == secondKey)["fields"]![TextField(stable)] = secondText;
+                    break;
+                }
             }
             undo.Remove("entry");
             var undone = await SendAsync(host.Authoring, HttpMethod.Patch, $"entries/{id}", undo);
             if (undone.Status != HttpStatusCode.OK)
             {
-                throw new PropertyFailure($"Undoing step {index} ({step}) answered {(int)undone.Status}: {undone.Text}");
+                throw new PropertyFailure($"Undoing step {index} ({step}) in {Place(layer)} answered {(int)undone.Status}: {undone.Text}");
             }
-            AssertSame(before, await ReadAllAsync(host, id), $"Undo of step {index} ({step})");
-            var redo = undone.Json?["undo"]?["input"]?.DeepClone().AsObject();
-            if (redo is null)
-            {
-                throw new PropertyFailure($"The undo of step {index} ({step}) offered no undo of its own: {undone.Text}");
-            }
+            AssertSame(expected, await ReadAllAsync(host, id, layer), $"Undo of step {index} ({step}) in {Place(layer)}");
+            var redo = undone.Json?["undo"]?["input"]?.DeepClone().AsObject()
+                ?? throw new PropertyFailure($"The undo of step {index} ({step}) in {Place(layer)} offered no undo of its own: {undone.Text}");
             redo.Remove("entry");
             var redone = await SendAsync(host.Authoring, HttpMethod.Patch, $"entries/{id}", redo);
             if (redone.Status != HttpStatusCode.OK)
             {
-                throw new PropertyFailure($"Undoing the undo of step {index} ({step}) answered {(int)redone.Status}: {redone.Text}");
+                throw new PropertyFailure($"Undoing the undo of step {index} ({step}) in {Place(layer)} answered {(int)redone.Status}: {redone.Text}");
             }
-            AssertSame(after, await ReadAllAsync(host, id), $"Undo of the undo of step {index} ({step})");
+            if (secondLocale is null)
+            {
+                AssertSame(after, await ReadAllAsync(host, id, layer), $"Undo of the undo of step {index} ({step}) in {Place(layer)}");
+            }
         }
     }
 }

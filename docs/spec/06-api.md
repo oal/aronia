@@ -771,10 +771,8 @@ the first one's id and number at the top for single-part entries, the locales th
 - `draft.changedFields` lists the top-level fields the draft changes from its base, the unit of merging in v1.
   `otherLocales` lists each other language whose draft this write changed by carrying a matched list's change or
   entering with the shared drafts ([03](03-content-model.md#components)): its locale, the part's new revision (one
-  revision for all parts), and its changed fields, empty when a carry returns it to its published version and deletes
-  the draft. Every entry write carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from`
-  report it empty, and a dry run matches the real call. A matched-list carry warns `matchedListKeys` and `textsLost`
-  naming each language whose texts it removed or replaced. A publish leaving out a non-live carried-only language
+  for all parts), and its changed fields, empty when a carry returns it to its published version and deletes the
+  draft. Every entry write carries it; `entries.create`, `entries.duplicate` and `entries.addLocale` with `from` report it empty, and dry runs match. A carry warns `matchedListKeys` and `textsLost` naming each language whose texts it removed or replaced. A publish leaving out a non-live carried-only language
   warns `languageNotLive`, and its carry `textsLost`.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as `changesets.diff`:
   list ops and a list set whole show the items inserted (`before` null), removed (`after` null) and changed inside,
@@ -782,9 +780,7 @@ the first one's id and number at the top for single-part entries, the locales th
   insert elsewhere, or a move, reports it).
 - `sideEffects` shows what hooks changed: always empty, since the hooks (`IBeforeSave<T>`,
   [10](10-platform.md#modules)) aren't built yet.
-- `undo` is an operation call that reverses this one. For a matched list, `otherLocales` carries what the other
-  languages held, by locale and top field, so one `entries.update` puts each language's texts back with one revision;
-  `textsKept` names a language changed since, whose changes stay.
+- `undo` is an operation call that reverses this one. For a matched list, `restoreTexts` maps each other language changed to the version holding its texts, or null if none was lost: the result has no text. One `entries.update` puts all texts back in one revision. A gone version brings items back empty, warned `textsNotRestored`; `textsKept` names a language changed since, whose changes stay.
 - `leasedBy` comes on every result that carries `warnings` (entry writes, `ChangesetView` from
   `changesets.addEntry` and `changesets.removeEntry`, `DraftDiscardResult` from `drafts.discard`, and `plans.apply`)
   when the write touched a part someone else holds an edit lease on: the executor attaches what the core noted,

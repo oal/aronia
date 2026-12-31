@@ -1105,6 +1105,8 @@ public static class MatchedLists
         var childContext = field.ChildContext(context);
         if (current is not null)
         {
+            // A localized plain object the write brings back takes the version's texts when the other language lost it.
+            other ??= restored;
             if (other is not null) return CarryFields(state, objectSchema, childContext, prior, current, other, other, restored);
             if (prior is not null && parentHadPrior) return null;
             return CarryFields(state, objectSchema, childContext, prior, current, null, null, restored);

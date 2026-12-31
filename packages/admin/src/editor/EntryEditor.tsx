@@ -831,9 +831,13 @@ function Editor({
   const undoToast = useReleasedToast();
   const onMatchedRemoved = useLatest((name: string) => {
     undoToast.undo(t("editor.list.removed", { name }), t("editor.list.undo"), () => {
-      session.undo();
-      void session.flush().then(() => session.trackUndo(null));
-      undoToast.close();
+      void session.undoRemoval().then((missing) => {
+        if (missing.length > 0) {
+          undoToast.tell(t("matched.undoNotRestored", { languages: i18n.list(missing.map((locale) => i18n.languageName(locale))) }));
+        } else {
+          undoToast.close();
+        }
+      });
     });
   });
   const ctx = useFormValue({
@@ -1785,7 +1789,7 @@ function Editor({
       ) : null}
       {asking !== null ? <RequestReviewDialog view={asking} isOpen onClose={() => setAsking(null)} onAsked={async () => {}} onFollow={onFollow} onDone={() => announce(t("manage.reviewRequested"))} /> : null}
       <Toast message={earlier.message} onClose={earlier.closeMessage} />
-      <Toast message={undoToast.message} onClose={undoToast.close} />
+      <Toast message={undoToast.message} onClose={() => { session.endRemoval(); undoToast.close(); }} />
       {leaving}
     </FormContext.Provider>
   );

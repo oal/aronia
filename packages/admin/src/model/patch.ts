@@ -1067,6 +1067,56 @@ export class EditBuffer {
     });
   }
 
+  /**
+   * Takes back an unsent removal of a list item: its remove op goes, and the item is shown again as `item` was.
+   * Returns false when no unsent removal of that item is waiting.
+   */
+  takeBackRemoval(opPath: string, key: string, item: JsonObject): boolean {
+    const itemAt = itemPath(opPath, key);
+    const match = (c: Change) => c.kind === "op" && c.op.op === "remove" && c.op.path === opPath && c.op.key === key;
+    let found = false;
+    if (this.pending.some(match)) {
+      this.pending = normalise(this.pending.filter((c) => !match(c)), this.sentView(), this.shape);
+      found = true;
+    }
+    if (this.held.some((h) => match(h.change))) {
+      this.held = this.held.filter((h) => !match(h.change));
+      found = true;
+    }
+    if (!found) return false;
+    const shown = getAt(this.local(), itemAt, this.shape);
+    if (shown === undefined) {
+      // It was inserted here and removed here: put it back at the end.
+      this.pending = add(this.pending, { kind: "op", op: { op: "insert", path: opPath, value: item } }, this.sentView(), this.shape);
+    } else if (!same(shown, item)) {
+      // Keep what was typed in it before it was removed.
+      this.pending = add(this.pending, { kind: "set", path: itemAt, value: item, base: getAt(this.sentView(), itemAt, this.shape) }, this.sentView(), this.shape);
+    }
+    return true;
+  }
+
+  /**
+   * Takes back an unsent removal of a single value (a component cleared to null): its clear goes, and the value
+   * is shown as `item` was. Returns false when no unsent removal there is waiting.
+   */
+  takeBackValueRemoval(path: string, item: JsonValue): boolean {
+    const match = (c: Change) => (c.kind === "unset" || (c.kind === "set" && c.value === null)) && c.path === path;
+    let found = false;
+    if (this.pending.some(match)) {
+      this.pending = normalise(this.pending.filter((c) => !match(c)), this.sentView(), this.shape);
+      found = true;
+    }
+    if (this.held.some((h) => match(h.change))) {
+      this.held = this.held.filter((h) => !match(h.change));
+      found = true;
+    }
+    if (!found) return false;
+    if (!same(getAt(this.local(), path, this.shape), item)) {
+      this.pending = add(this.pending, { kind: "set", path, value: item, base: getAt(this.sentView(), path, this.shape) }, this.sentView(), this.shape);
+    }
+    return true;
+  }
+
   /** Drops held changes (those at or inside `path`, or all): the form shows the saved values there. */
   discardHeld(path?: string): void {
     const shown = this.local();

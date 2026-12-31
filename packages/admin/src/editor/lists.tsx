@@ -224,8 +224,8 @@ function KeyedList({
   const limitId = matchedLimitId(p.id);
   // Items start open; the keys collapsed here (a new item is open). One control collapses or expands them all.
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  // A removal that other languages' texts in the item make worth asking about first, and what they held.
-  const [removing, setRemoving] = useState<{ key: string; name: string; languages: readonly string[]; others: ReadonlyMap<string, JsonObject> } | null>(null);
+  // A removal that other languages' texts in the item make worth asking about first.
+  const [removing, setRemoving] = useState<{ key: string; name: string; languages: readonly string[] } | null>(null);
   const anyOpen = items.some((item) => !collapsed.has(item.key));
   // A field inside a collapsed item that the preview or the Problems tab goes to: its item opens.
   useEffect(() => {
@@ -258,13 +258,13 @@ function KeyedList({
     refocus(list.current, `${p.id}-${item.key}`, button);
   };
   // Focus goes to the next item (or the one before, or Add), not to the page.
-  const removeItem = (key: string, name?: string, languages: readonly string[] = [], others?: ReadonlyMap<string, JsonObject>) => {
+  const removeItem = (key: string, name?: string) => {
     const at = items.findIndex((item) => item.key === key);
     if (at < 0) return;
     const item = items[at]!;
     const next = items[at + 1] ?? items[at - 1];
     const label = name ?? nameOf(item);
-    if (matched && ctx.session.trackRemoval(itemPath(p.path, item.key), languages, others)) {
+    if (matched && isObject(item.source) && ctx.session.trackRemoval(itemPath(p.path, item.key), item.source, p.path, item.key)) {
       ctx.onMatchedRemoved?.(label);
     }
     ctx.op({ op: "remove", path: p.path, key: item.key });
@@ -289,7 +289,7 @@ function KeyedList({
         ctx.otherLanguages,
         (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
       );
-      if (languages.length > 0) setRemoving({ key: item.key, name: nameOf(item), languages, others });
+      if (languages.length > 0) setRemoving({ key: item.key, name: nameOf(item), languages });
       else removeItem(item.key, nameOf(item));
     })();
   };
@@ -353,7 +353,7 @@ function KeyedList({
         confirmLabel={t("matched.removeConfirm")}
         onConfirm={() => {
           if (removing === null) return;
-          removeItem(removing.key, removing.name, removing.languages, removing.others);
+          removeItem(removing.key, removing.name);
           setRemoving(null);
         }}
       >
@@ -566,9 +566,9 @@ export function ComponentEditor(p: FieldEditorProps) {
   const matched = ctx.isMatchedList(p.path);
   const locked = matched && !ctx.mayChangeItems;
   const limitId = matchedLimitId(p.id);
-  const [removing, setRemoving] = useState<{ languages: readonly string[]; others: ReadonlyMap<string, JsonObject> } | null>(null);
-  const remove = (languages: readonly string[] = [], others?: ReadonlyMap<string, JsonObject>) => {
-    if (matched && ctx.session.trackRemoval(p.path, languages, others)) {
+  const [removing, setRemoving] = useState<readonly string[] | null>(null);
+  const remove = () => {
+    if (matched && value !== null && ctx.session.trackRemoval(p.path, value)) {
       ctx.onMatchedRemoved?.(p.label);
     }
     p.onChange(null);
@@ -591,8 +591,8 @@ export function ComponentEditor(p: FieldEditorProps) {
         ctx.otherLanguages,
         (fields, path) => getAt(fields, path, ctx.session.buffer.shape),
       );
-      if (languages.length > 0) setRemoving({ languages, others });
-      else remove([], others);
+      if (languages.length > 0) setRemoving(languages);
+      else remove();
     })();
   };
   const dialog = (
@@ -602,12 +602,12 @@ export function ComponentEditor(p: FieldEditorProps) {
       title={t("matched.removeTitle", { name: p.label })}
       confirmLabel={t("matched.removeConfirm")}
       onConfirm={() => {
-        remove(removing?.languages ?? [], removing?.others);
+        remove();
         setRemoving(null);
       }}
     >
       <p data-testid="matched-remove-question">
-        {t("matched.removeQuestion", { languages: i18n.list((removing?.languages ?? []).map((locale) => i18n.languageName(locale))) })}
+        {t("matched.removeQuestion", { languages: i18n.list((removing ?? []).map((locale) => i18n.languageName(locale))) })}
       </p>
     </ConfirmDialog>
   );
