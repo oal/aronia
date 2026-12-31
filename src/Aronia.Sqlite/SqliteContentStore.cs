@@ -1041,6 +1041,25 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         await WriteAsync("DELETE FROM draft_routes WHERE entry_id = $1 AND derived_from IS NULL AND kind <> 'mount' AND NOT (layer_id IN (SELECT value FROM json_each($2)))", ct, Sql.Uuid(entryId), Sql.UuidArray(keep)).ConfigureAwait(false);
     }
 
+    public async ValueTask DeleteDraftDocumentsAsync(IReadOnlyDictionary<Guid, IReadOnlyCollection<Guid>> keep, CancellationToken ct)
+    {
+        if (keep.Count == 0)
+        {
+            return;
+        }
+        foreach (var (entryId, layers) in keep)
+        {
+            if (!layers.Contains(SharedLayer))
+            {
+                TouchFindKeyTitles(entryId);
+            }
+        }
+        var kept = keep.SelectMany(k => k.Value.Select(layer => $"{k.Key}/{layer}")).ToList();
+        const string dropped = "entry_id IN (SELECT value FROM json_each($1)) AND entry_id || '/' || layer_id NOT IN (SELECT value FROM json_each($2))";
+        await WriteAsync($"DELETE FROM draft_documents WHERE {dropped}", ct, Sql.UuidArray(keep.Keys), Sql.TextArray(kept)).ConfigureAwait(false);
+        await WriteAsync($"DELETE FROM draft_routes WHERE derived_from IS NULL AND kind <> 'mount' AND {dropped}", ct, Sql.UuidArray(keep.Keys), Sql.TextArray(kept)).ConfigureAwait(false);
+    }
+
     private const string PlacementUntil = "(SELECT json_group_array(json_array(p.locale, p.publish_until)) FROM parts p WHERE p.entry_id = placements.entry_id AND p.publish_until IS NOT NULL)";
     private const string PlacementColumns = "entry_id, parent_id, sort_key, site_id, tree_path, " + PlacementUntil;
 

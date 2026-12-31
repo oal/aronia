@@ -621,6 +621,10 @@ internal sealed partial class PostgresContentStore
             conditions.Add("k.editor = $10");
         }
         var rowConditions = new List<string>();
+        // The entries' own rows. Written out, entry_find_keys_view_edited has them of every type in the order of their last edit. The
+        // planner would take it for one type too, supposing its entries are edited as often as the others', and pass over every other
+        // type's rows when they aren't: a subquery isn't known to be what that index is of, which leaves the type's own.
+        var own = query.Types is { Count: 1 } ? "k.locale = (SELECT '')" : "k.locale = ''";
         // A type without variants is in a locale when its site has it.
         const string invariantInLocale = "(k.site_id IS NULL OR k.site_id = ANY ($9))";
         rowConditions.Add(query.Locale is not null
@@ -632,7 +636,7 @@ internal sealed partial class PostgresContentStore
             }
             : keyed
                 ? variants switch { true => "k.locale <> ''", false => "k.locale = ''", null => "(k.locale <> '') = (k.type = ANY ($8))" }
-                : "k.locale = ''");
+                : own);
         if (keyed)
         {
             rowConditions.Add("k.status = $6");
@@ -642,7 +646,7 @@ internal sealed partial class PostgresContentStore
             // Every entry with keys has its invariant row in both views, so without a status or locale nothing more is
             // asked. Otherwise each of the editor's rows probes its entry's rows by key (OFFSET 0 keeps it a probe: as a
             // semi join the planner may hash every row of that status).
-            if (rowConditions is not ["k.locale = ''"])
+            if (rowConditions is not [var only] || only != own)
             {
                 var other = string.Join(" AND ", rowConditions).Replace("k.", "k2.", StringComparison.Ordinal);
                 conditions.Add($"EXISTS (SELECT 1 FROM entry_find_keys k2 WHERE k2.entry_id = k.entry_id AND k2.shared = k.shared AND {other} OFFSET 0)");

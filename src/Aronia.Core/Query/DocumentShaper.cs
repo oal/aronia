@@ -91,6 +91,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         /// <summary>Whether field fallback put another locale's values in <see cref="Fields"/>: then its own document says nothing of them.</summary>
         public bool Lent { get; set; }
 
+        /// <summary>What <see cref="Projected(Node)"/> found, worked out once.</summary>
+        public HashSet<string>? Projected { get; set; }
+
         public JsonObject Fields { get; set; } = [];
         public string Locale => Hit.Locale;
     }
@@ -231,6 +234,27 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         && selection.Fields.Any(p => p.Value.ComputedInput && field.GoesBy(p.Key))
         && (field.Visibility is null || field.Admits(scope.Reader));
 
+    /// <summary>The keys the selection's top level keeps: those it names, and the current key of a field named by an earlier one. Null for every field.</summary>
+    private static HashSet<string>? Projected(Node node)
+    {
+        if (node.Selection.IncludesAll || node.Projected is not null)
+        {
+            return node.Projected;
+        }
+        var selected = new HashSet<string>(node.Selection.Fields.Keys, StringComparer.Ordinal);
+        if (node.Type is { } type)
+        {
+            foreach (var name in node.Selection.Fields.Keys)
+            {
+                if (type.FindByAlias(name) is { } aliased)
+                {
+                    selected.Add(aliased.Key);
+                }
+            }
+        }
+        return node.Projected = selected;
+    }
+
     private async ValueTask ShapeLevelAsync(List<Node> nodes, int depth)
     {
         if (nodes.Count == 0)
@@ -253,7 +277,9 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             }
             // A document projected under an older manifest is served in the shape of the current one. The stored values were
             // parsed for this read and are replaced below, so they are taken, not copied.
-            var fields = node.Type.UpgradeTaking(stored);
+            var fields = Projected(node) is { } projected
+                ? node.Type.UpgradeTaking(stored, f => projected.Contains(f.Key) || node.Selection.Fields.Keys.Any(f.GoesBy))
+                : node.Type.UpgradeTaking(stored);
             ComputedValues.Keep(node.Type, stored, fields);
             if (node.Type.Manifest.AssetKind is not null && fields["blob"] is JsonObject blob && (scope.AssetUrls ?? engine.AssetUrls) is { } assets)
             {
@@ -275,19 +301,8 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         // of a renamed field keeps its current key here; the alias is copied back later.
         foreach (var node in nodes)
         {
-            if (!node.Selection.IncludesAll)
+            if (Projected(node) is { } selected)
             {
-                var selected = new HashSet<string>(node.Selection.Fields.Keys, StringComparer.Ordinal);
-                if (node.Type is { } type)
-                {
-                    foreach (var name in node.Selection.Fields.Keys)
-                    {
-                        if (type.FindByAlias(name) is { } aliased)
-                        {
-                            selected.Add(aliased.Key);
-                        }
-                    }
-                }
                 foreach (var key in node.Fields.Select(p => p.Key).ToList())
                 {
                     if (!selected.Contains(key))

@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Runtime.CompilerServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -48,6 +49,14 @@ public static class SearchSections
     public static string Stamp(SearchRules rules)
     {
         ArgumentNullException.ThrowIfNull(rules);
+        return Stamps.GetValue(rules, MakeStamp);
+    }
+
+    /// <summary>Rules never change once they are made (<see cref="SearchRules.Build"/> keeps a schema's), so each has its stamp worked out once.</summary>
+    private static readonly ConditionalWeakTable<SearchRules, string> Stamps = new();
+
+    private static string MakeStamp(SearchRules rules)
+    {
         var made = new StringBuilder(Version);
         var seen = new Dictionary<SearchRuleSet, int>();
         var ids = 0;

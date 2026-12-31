@@ -8,7 +8,7 @@ namespace Aronia.Cli.Plans;
 
 /// <summary>
 /// <c>aronia export</c>: entries as a plan (docs/spec/08-agents.md#plans) built from <c>entries.find</c> and
-/// <c>entries.get</c>: a <c>create</c> step per entry by id (its own visibility, and its default locale's fields), a <c>set</c> step per other
+/// <c>entries.getMany</c> (<see cref="EntryReader"/>): a <c>create</c> step per entry by id (its own visibility, and its default locale's fields), a <c>set</c> step per other
 /// locale (its localized fields), references as ids. Other entries come first, referenced ones before the entries that
 /// refer to them where the references allow it; then the tree pages, parents before children and siblings in the
 /// tree's order (published or not), which is the order a plan places the pages it creates in. A reference to an entry a later step creates
@@ -247,6 +247,7 @@ internal static class PlanExport
         var referenceNodes = new HashSet<JsonNode>(ReferenceEqualityComparer.Instance);
         var referenceTypes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var order = new List<string>();
+        var reader = new EntryReader(connection);
         while (queue.Count > 0)
         {
             var asked = queue.Dequeue();
@@ -256,7 +257,8 @@ internal static class PlanExport
                 skipped.Add(asked);
                 continue;
             }
-            var first = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = asked }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+            var entry = await reader.ReadAsync(asked, queue.Where(next => skip?.Contains(next) != true && !exported.ContainsKey(next)), ct).ConfigureAwait(false);
+            var first = entry.First(schema);
             // A path or URL resolves to the page's id: the same page named twice, or as several, comes out once.
             var id = (string)first["id"]!;
             if (exported.ContainsKey(id))
@@ -269,7 +271,10 @@ internal static class PlanExport
                 continue;
             }
             var type = FieldValues.Type(schema, (string)first["type"]!);
-            first = await ReadExistingLocaleAsync(connection, id, first, type, schema, ct).ConfigureAwait(false);
+            if (ExistingLocale(first, type, schema) is { } existing)
+            {
+                first = await entry.InAsync(existing, ct).ConfigureAwait(false);
+            }
             var computed = rules.ComputedKeys(type);
             var references = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var create = new JsonObject { ["create"] = type.Key, ["id"] = (string?)first["id"] };
@@ -318,7 +323,7 @@ internal static class PlanExport
             var steps = new List<JsonObject> { create };
             foreach (var other in first["sys"]?["locales"]?.AsArray().Select(l => (string?)l).Where(l => l is not null && l != (string?)first["locale"]) ?? [])
             {
-                var read = (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id, ["locale"] = other }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+                var read = await entry.InAsync(other!, ct).ConfigureAwait(false);
                 if (publishedAt)
                 {
                     FirstPublished(read);
@@ -397,20 +402,25 @@ internal static class PlanExport
     /// The entry read in the locale its create step is written in: the locale read, or, for a localized entry that has no
     /// variant in the default locale there, the first of its locales that it does have (in its site's order).
     /// </summary>
-    internal static async Task<JsonNode> ReadExistingLocaleAsync(Connection connection, string id, JsonNode read, ManifestType type, SchemaManifest schema, CancellationToken ct)
+    internal static async Task<JsonNode> ReadExistingLocaleAsync(Connection connection, string id, JsonNode read, ManifestType type, SchemaManifest schema, CancellationToken ct) =>
+        ExistingLocale(read, type, schema) is { } locale
+            ? (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id, ["locale"] = locale }, new ExecOptions(), ct).ConfigureAwait(false)).Data!
+            : read;
+
+    /// <summary>The locale <see cref="ReadExistingLocaleAsync"/> reads instead of the one read, or null when that one stands.</summary>
+    private static string? ExistingLocale(JsonNode read, ManifestType type, SchemaManifest schema)
     {
         if (!type.Fields.Any(f => f.Localized) || read["sys"]?["locales"] is not JsonArray listed || listed.Count == 0)
         {
-            return read;
+            return null;
         }
         var locales = listed.Select(l => (string?)l).Where(l => l is not null).Select(l => l!).ToList();
         if ((string?)read["locale"] is { } current && locales.Contains(current, StringComparer.Ordinal))
         {
-            return read;
+            return null;
         }
         var site = (string?)read["sys"]?["site"] is { } siteId ? schema.Sites.FirstOrDefault(s => s.Id == siteId) : null;
-        var chosen = site?.Locales.FirstOrDefault(locales.Contains) ?? locales[0];
-        return (await Exec.RunAsync(connection, "entries.get", new JsonObject { ["entry"] = id, ["locale"] = chosen }, new ExecOptions(), ct).ConfigureAwait(false)).Data!;
+        return site?.Locales.FirstOrDefault(locales.Contains) ?? locales[0];
     }
 
     /// <summary>The entry's own visibility as <c>entries.get</c> gives it (<c>sys.visibility</c>), or null, with a warning, when it gives none.</summary>

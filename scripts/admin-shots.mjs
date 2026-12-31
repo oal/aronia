@@ -2410,15 +2410,33 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   const c = await open({ device: "tall" });
   await c.page.goto(editorUrl(article));
   await ready(c.page);
+  // An open form that nobody has typed in takes Kari's save at once, so Ola types first and Ola's saves wait for hers.
+  const whileOlaTypes = async (typing, karisSave) => {
+    let release;
+    const saved = new Promise((resolve) => (release = resolve));
+    const held = async (route) => {
+      if (route.request().method() === "PATCH") await saved;
+      await route.continue();
+    };
+    await c.page.route("**/api/authoring/v1/entries/*", held);
+    await typing();
+    await karisSave();
+    release();
+    await c.page.unroute("**/api/authoring/v1/entries/*", held);
+  };
   const theirs = (await read(article)).body;
   // Kari rewrites the first paragraph.
   const first = theirs.content.findIndex((n) => n.type === "paragraph");
   const kariParagraph = { type: "paragraph", content: [{ type: "text", text: "Kari's opening: prune on a " }, { type: "text", text: "dry", marks: [{ type: "bold" }] }, { type: "text", text: " day." }] };
   const kariBody = { ...theirs, content: theirs.content.map((n, i) => (i === first ? kariParagraph : n)) };
-  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { body: kariBody } });
   const cBody = c.page.locator('.rt[data-path="body"] .ProseMirror');
-  await cBody.locator(":scope > p").first().click({ position: { x: 1, y: 4 } });
-  await c.page.keyboard.type("Mine: ");
+  await whileOlaTypes(
+    async () => {
+      await cBody.locator(":scope > p").first().click({ position: { x: 1, y: 4 } });
+      await c.page.keyboard.type("Mine: ");
+    },
+    () => asKari("PATCH", `entries/${article}`, { locale: "en", set: { body: kariBody } }),
+  );
   await c.page.locator('[data-path="heading"] input').focus();
   const box = c.page.getByTestId("field-conflict");
   await box.waitFor({ timeout: 15_000 }).catch(() => fail("Kari's save of the text didn't show as a conflict"));
@@ -2452,10 +2470,14 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   };
   await c.page.reload();
   await ready(c.page);
-  await kariWrites((content, at) => content.map((n, i) => (i === at ? { type: "paragraph", content: [{ type: "text", text: "Kari's ending." }] } : n)));
-  await cBody.locator(":scope > p").first().click();
-  await c.page.keyboard.press("Home");
-  await c.page.keyboard.type("Ola first. ");
+  await whileOlaTypes(
+    async () => {
+      await cBody.locator(":scope > p").first().click();
+      await c.page.keyboard.press("Home");
+      await c.page.keyboard.type("Ola first. ");
+    },
+    () => kariWrites((content, at) => content.map((n, i) => (i === at ? { type: "paragraph", content: [{ type: "text", text: "Kari's ending." }] } : n))),
+  );
   await until("two people's paragraphs didn't join", async () => {
     const now = paragraphs((await read(article)).body);
     return now[0].startsWith("Ola first. Kari's opening") && now.at(-1) === "Kari's ending.";
@@ -2466,10 +2488,14 @@ export async function m13aFlow({ browser, host, storageState, out, ola, kari, de
   // The same paragraph: both texts, one after the other.
   await c.page.reload();
   await ready(c.page);
-  await kariWrites((content, at) => content.map((n, i) => (i === at ? { type: "paragraph", content: [{ type: "text", text: "Kari's ending, with her last words." }] } : n)));
-  await cBody.locator(":scope > p").last().click();
-  await c.page.keyboard.press("End");
-  await c.page.keyboard.type(" Ola ends it too.");
+  await whileOlaTypes(
+    async () => {
+      await cBody.locator(":scope > p").last().click();
+      await c.page.keyboard.press("End");
+      await c.page.keyboard.type(" Ola ends it too.");
+    },
+    () => kariWrites((content, at) => content.map((n, i) => (i === at ? { type: "paragraph", content: [{ type: "text", text: "Kari's ending, with her last words." }] } : n))),
+  );
   await box.waitFor({ timeout: 15_000 }).catch(() => fail("both wrote in the last paragraph, and nobody was asked"));
   if ((await box.innerText()).includes("Kari's opening")) fail("the choice shows more of the text than what both changed");
   await box.scrollIntoViewIfNeeded();
@@ -11544,6 +11570,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     const wide = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     want(wide <= 0, `${where}: the page scrolls sideways by ${wide} px`);
     await page.locator('[data-path="heading"] :is(input, textarea)').first().focus();
+    // (The desktop's text ends in a heading, so the phone writes in a block of its own under it.)
     await until(`${where}: the text wasn't saved`, async () => (await stored(id)).length === 19);
     await page.evaluate(() => scrollTo(0, 0));
     await check(page, errors, `the text after writing (en, light, ${where})`, { strict: true });
@@ -11648,7 +11675,7 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
     await until(`${where}: a menu of the strip didn't give the caret back`, () => inText(page));
     await page.keyboard.type(" And more.");
     await until(async () => `${where}: writing went on in the wrong place: ${JSON.stringify((await blocks(page)).slice(-2))}`, async () => (await blocks(page)).at(-1).endsWith("The end. And more."));
-    await until(`${where}: the text wasn't saved`, async () => JSON.stringify((await stored(long)).at(-1)).split("And more.").length === (touch ? 3 : 2));
+    await until(`${where}: the text wasn't saved`, async () => JSON.stringify(await stored(long)).split("And more.").length === (touch ? 3 : 2));
     await context.close();
   }
   ok("the tools stand right over the bar, over the keyboard too, on a narrow phone and one on its side, clear of the line being written, and nothing moves as they come");

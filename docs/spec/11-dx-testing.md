@@ -897,8 +897,8 @@ Playwright fixtures:
     `aronia sync pull --from <name>` names one; give it the name the environment has in `aronia.json`.
   - **A pull** (`sync.pull`, `content:publish`) is one step a call, each in one transaction. The source is read before the
     transaction opens (`IOperationPreparer`), so no connection, lock or SQLite writer waits for it; the transaction takes the
-    source's lock, and when another pull or a reset moved things on meanwhile, the step reads again from there (a few times at
-    most, then `conflict`/`concurrentChange`). While more follows, read from the cursor (`sync_sources` keeps source, cursor, pending changeset and
+    source's lock, and when another pull or reset moved things on, the step reads again from there (a few times, then
+    `conflict`/`concurrentChange`). While more follows, read from the cursor (`sync_sources` keeps source, cursor, pending changeset and
     `caught_up`: true when the last sync read the feed to its end for its sync changeset, kept after publish, else false) and
     write it to the sync changeset (kind `sync`) as a plan, so every write goes through the operations' handlers: an upsert by id of the default locale's
     values with the invariant part's, a set per other published variant, an unpublish of each variant published here
@@ -915,15 +915,15 @@ Playwright fixtures:
     in the same transaction, so a page is applied once or not at all; a failed step repeats. An item's end time is
     carried as the source has it even if it passed here: the sync changeset publishes the entry with it and the
     worker takes it down next. If the entry is already down here and the source's time
-    has passed here, the item settles as unchanged and records the entry's place here as its base, so repeating the sync
-    neither brings it up nor takes it down again. Once read to
+    has passed here, the item settles as unchanged with the entry's place here as its base, so repeating the sync
+    neither brings it up nor takes it down. Once read to
     its end, the next step publishes the changeset through the publishing pipeline, or, where the target's approval
-    policy needs an approval, asks for its review (`awaitingApproval`, with the approval link) and waits; a sync
-    changeset abandoned meanwhile is dropped (its changes come again when they change again, or with `--reset`). Each
-    published entry's state is then recorded (`sync_entries`, its hash) as the next pull's base. A changeset a person
+    policy needs one, asks for its review (`awaitingApproval`, with the approval link) and waits; an abandoned sync
+    changeset is dropped (its changes come again when they change again, or with `--reset`). Each
+    published entry's state is then recorded (`sync_entries`, its hash) as the next sync's base. A changeset a person
     publishes later (after approval) can't be read back that way: an editor may have changed an entry here since. So
-    each page sync writes records for the entries it wrote the base they will have once that changeset publishes,
-    computed as publishing would (`sync_pending_bases`), and the next step of that source takes those as the
+    each page records for the entries it wrote the base they will have once that changeset publishes,
+    computed as publishing would (`sync_pending_bases`), and the next step takes those as the
     bases, so an edit made here after that publish is a conflict, not the base. Only what sync itself wrote becomes a
     base: an entry sync didn't write keeps its earlier base, and an entry sync wrote that a reviewer changed further
     in the changeset gets what sync wrote as its base, for a person's publish and the sync's own publish step alike;
@@ -960,14 +960,15 @@ Playwright fixtures:
     conflict, so `--theirs` skips it).
   - **The three-way check.** An incoming entry the target has is left alone and reported as a conflict
     (`changedHere`) when the target changed it since the last sync: its published state differs from the recorded
-    base, it was moved or given another visibility or end time while unpublished, or it has drafts written here; for
+    base (shared by source environment id across pull and push; cursors, pending changesets and pending bases stay
+    per row), it was moved or given another visibility or end time while unpublished, or it has drafts written here; for
     an entry never synced, when this environment wrote it (a version or draft since the database's identity was
     stamped or adopted: what a restored copy brought doesn't count). An entry deleted here since the last sync is
-    changed here too. A change of the model alone is not a change here, except where it publishes new versions (a
-    type's first localized field) or comes between a sync's review and its settlement. An entry already equal to the
-    incoming one just gets its base. `--theirs` takes the incoming state (restoring an entry deleted here), and first reads again the conflicts
-    earlier pulls left (they stay marked until written). Entries that refer to an entry the target lacks and the page
-    doesn't bring are reported (`missingReference`) and skipped; references are the declared reference fields
+    changed too. A model change alone isn't a change here, except where it publishes new versions (a
+    type's first localized field) or comes between a sync's review and settlement. An entry already equal to the
+    incoming gets its base. `--theirs` takes the incoming state (restoring an entry deleted here), and first reads again the conflicts
+    earlier pulls left (marked until written). Entries referring to an entry the target lacks and the page
+    doesn't bring are reported (`missingReference`) and skipped; references are declared reference fields
     (references, assets, links, links in rich text, shared components) and a page's parent.
   - **Refused:** a source running another schema (`conflict`/`schemaMismatch`: sync moves content, not schema; deploy
     the same model), and a source now another environment than the cursor's

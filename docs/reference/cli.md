@@ -397,7 +397,7 @@ Find entries (entries.find): by type, site, parent page, words, status, locale, 
 | `--q`, `-q` `<text>` | Words to find: all of them in the title, in any order and as parts of words, or in the searchable text as aronia search finds them. |
 | `--site` `<site>` | Only entries of this site. |
 | `--parent` `<id>` | Only the pages right under this page (its id), published or not. |
-| `--locale`, `-l` `<locale>` | Only entries in this locale, each summarised in it. |
+| `--locale`, `-l` `<locale>` | Only entries in this locale, each summarized in it. |
 | `--changeset`, `-c` `<id>` | Write to (or read through) this changeset instead of the current target. |
 | `--deleted` | Find deleted entries (to restore one). |
 | `--status` `<status>` | Only entries with this status (in --locale when given): draft, published, changed, scheduled or deleted. |

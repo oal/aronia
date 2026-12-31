@@ -223,6 +223,9 @@ public interface IStorageSession : IAsyncDisposable
     ValueTask AbortAsync() => ValueTask.CompletedTask;
 }
 
+/// <summary>The stored sites (those the model no longer has too, without an <see cref="SiteRow.Ordinal"/>), locales and types whose pages sit in a site's tree.</summary>
+public sealed record StoredSites(IReadOnlyList<SiteRow> Sites, IReadOnlyList<string> Locales, IReadOnlyList<string> TreeTypes);
+
 public interface ISchemaStore
 {
     /// <summary>Serialises schema changes across replicas for the rest of the transaction.</summary>
@@ -254,6 +257,12 @@ public interface ISchemaStore
     /// has one (<c>simple</c> otherwise). A locale already there keeps its configuration (an operator may have changed it).
     /// </summary>
     ValueTask UpsertLocalesAsync(IReadOnlyList<string> locales, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// What <see cref="UpsertSitesAsync"/>, <see cref="UpsertLocalesAsync"/> and <see cref="SyncTreeTypesAsync"/> have stored, in one
+    /// statement that only reads: whoever finds the model's there needn't write it again.
+    /// </summary>
+    ValueTask<StoredSites> GetStoredSitesAsync(CancellationToken cancellationToken);
 
     /// <summary>
     /// Creates a field's index on the published documents: its value's (<c>btree</c> on site, locale and value, or
@@ -1250,6 +1259,12 @@ public interface IContentStore
     /// derived for it and from it, which the caller derives again.
     /// </summary>
     ValueTask DeleteDraftDocumentsAsync(Guid entryId, IReadOnlyCollection<Guid> keep, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// <see cref="DeleteDraftDocumentsAsync(Guid, IReadOnlyCollection{Guid}, CancellationToken)"/> for many entries, each with the layers it
+    /// is kept in, in a fixed number of statements.
+    /// </summary>
+    ValueTask DeleteDraftDocumentsAsync(IReadOnlyDictionary<Guid, IReadOnlyCollection<Guid>> keep, CancellationToken cancellationToken);
 
     /// <summary>An entry's canonical draft route in a layer, site and locale (its own, or one a drafted ancestor derived for it).</summary>
     ValueTask<string?> GetDraftRouteAsync(Guid layerId, string siteId, string locale, Guid entryId, CancellationToken cancellationToken);

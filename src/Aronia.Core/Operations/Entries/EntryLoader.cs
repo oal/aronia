@@ -66,12 +66,22 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     public JsonObject? DraftFallback { get; init; }
 
     /// <summary>The stored values the part's drafts are based on (the defaults when never published), with <see cref="Fallback"/> filled in.</summary>
-    private JsonObject BaseData()
+    private JsonObject BaseData(Func<string, bool>? only = null)
     {
-        var data = (JsonObject?)Base?.Data.DeepClone() ?? Schema.CreateDefaults();
+        var data = only is null ? (JsonObject?)Base?.Data.DeepClone() ?? Schema.CreateDefaults() : [];
+        if (only is not null)
+        {
+            foreach (var (key, value) in Base?.Data ?? Schema.CreateDefaults())
+            {
+                if (only(key))
+                {
+                    data[key] = value?.DeepClone();
+                }
+            }
+        }
         foreach (var (key, value) in Fallback ?? [])
         {
-            if (Base is null || !Base.Data.ContainsKey(key))
+            if ((Base is null || !Base.Data.ContainsKey(key)) && only?.Invoke(key) != false)
             {
                 data[key] = value?.DeepClone();
             }
@@ -85,29 +95,52 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     /// <summary>The values the part's drafts are based on, in this part's shape; the defaults when never published.</summary>
     public JsonObject BaseFields => Schema.Upgrade(BaseStored);
 
+    /// <summary><see cref="BaseFields"/> with only <paramref name="fields"/>' values.</summary>
+    public JsonObject BaseOf(IReadOnlyCollection<string> fields) => Schema.UpgradeOnly(BaseStored, fields);
+
     /// <summary>
     /// The stored values the authoring view is made of: the shared draft's changed fields over what is published now,
     /// including keys the running schema doesn't know. Writes start from this, so they keep those keys.
     /// </summary>
-    public JsonObject RawCurrent
+    public JsonObject RawCurrent => Raw(null);
+
+    /// <summary>What of <see cref="RawCurrent"/> a write carries beside the part's fields (<see cref="PartSchema.Carries"/>): nearly always nothing.</summary>
+    public JsonObject RawCarried => Raw(Schema.Carries);
+
+    /// <summary><see cref="RawCurrent"/>, or what of it is stored under the keys <paramref name="only"/> takes.</summary>
+    internal JsonObject Raw(Func<string, bool>? only)
     {
-        get
+        var published = BaseData(only);
+        if (Draft is not null)
         {
-            var published = BaseData();
-            if (Draft is not null)
-            {
-                Drafts.OverlayInPlace(published, Draft.Data, Draft.ChangedFields);
-            }
-            foreach (var (key, value) in DraftFallback ?? [])
-            {
-                if ((Draft is null || !Draft.ChangedFields.Contains(key)) && (Base is null || !Base.Data.ContainsKey(key)))
-                {
-                    published[key] = value?.DeepClone();
-                }
-            }
-            return published;
+            Drafts.OverlayInPlace(published, Draft.Data, only is null ? Draft.ChangedFields : Draft.ChangedFields.Where(only));
         }
+        foreach (var (key, value) in DraftFallback ?? [])
+        {
+            if ((Draft is null || !Draft.ChangedFields.Contains(key)) && (Base is null || !Base.Data.ContainsKey(key)) && only?.Invoke(key) != false)
+            {
+                published[key] = value?.DeepClone();
+            }
+        }
+        return published;
     }
+
+    /// <summary>
+    /// The fields whose value in the authoring view differs from what the drafts are based on, in schema order, with both values of each. The
+    /// view is the base with some fields laid over it, so only those are read and copied.
+    /// </summary>
+    public (List<string> Fields, JsonObject Before, JsonObject After) DraftedChanges()
+    {
+        var laid = (Draft?.ChangedFields ?? []).Concat((DraftFallback ?? []).Select(p => p.Key)).ToHashSet(StringComparer.Ordinal);
+        var fields = Schema.Fields.Where(f => f.ReadKeys.Any(laid.Contains)).ToList();
+        var keys = fields.Select(f => f.Key).ToList();
+        var before = Schema.UpgradeOnly(BaseStored, keys);
+        var after = Schema.UpgradeOnly(Raw(fields.SelectMany(f => f.ReadKeys).ToHashSet(StringComparer.Ordinal).Contains), keys);
+        return ([.. keys.Where(k => !Drafts.SameValue(after[k], before[k]))], before, after);
+    }
+
+    /// <summary>The part with a copy of its published values (<see cref="LoadedEntry.ToLookThrough"/>).</summary>
+    public PartState ToLookThrough() => Published is null ? this : this with { Published = Published with { Data = (JsonObject)Published.Data.DeepClone() } };
 
     /// <summary>The authoring view of this part: <see cref="RawCurrent"/> in its shape.</summary>
     public JsonObject CurrentFields => Schema.UpgradeTaking(RawCurrent);
@@ -218,15 +251,28 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
         }
     }
 
-    /// <summary>The authoring view of the entry in a locale, from stored values (unknown keys included).</summary>
-    public JsonObject RawCurrent(string? locale)
+    /// <summary>
+    /// The entry with copies of its published values, for a caller that looks inside them and lets go of the copy. Looking inside a value read
+    /// from storage makes a node of everything in it, many times its size, and they last as long as the value: a publish holds its entries'
+    /// values until the last is written. The copy of a value nobody has looked inside shares its bytes.
+    /// </summary>
+    public LoadedEntry ToLookThrough() => this with
     {
-        var combined = Invariant.RawCurrent;
+        Invariant = Invariant.ToLookThrough(),
+        Variants = Variants.ToDictionary(v => v.Key, v => v.Value.ToLookThrough(), StringComparer.Ordinal),
+    };
+
+    /// <summary>The authoring view of the entry in a locale, from stored values (unknown keys included).</summary>
+    public JsonObject RawCurrent(string? locale) => Raw(locale, null);
+
+    private JsonObject Raw(string? locale, Func<string, bool>? only)
+    {
+        var combined = Invariant.Raw(only);
         if (Type.HasVariants)
         {
             // The variant's values are freshly built by RawCurrent (or CreateDefaults): removing each from it detaches
             // the node, so the values move over without being copied.
-            var variant = Variant(locale)?.RawCurrent ?? Type.Variant.CreateDefaults();
+            var variant = Variant(locale)?.Raw(only) ?? Type.Variant.CreateDefaults();
             if (variant.Count > 0)
             {
                 var keys = new string[variant.Count];
@@ -244,6 +290,14 @@ internal sealed record LoadedEntry(EntryRow Entry, ContentTypeSchema Type, PartS
             }
         }
         return combined;
+    }
+
+    /// <summary>The entry's title in the authoring view of a locale (<see cref="EntryLoader.Title"/>), of which only the fields it is read from are copied.</summary>
+    public string? TitleIn(string? locale)
+    {
+        var fields = Type.Fields.Where(f => f.Kind == FieldKind.Blob || f.Key == Type.TitleField || Type.TitleFields.Contains(f.Key)).ToList();
+        var stored = Raw(locale, fields.SelectMany(f => f.ReadKeys).ToHashSet(StringComparer.Ordinal).Contains);
+        return EntryLoader.Title(Type, Type.UpgradeOnly(stored, [.. fields.Select(f => f.Key)]));
     }
 
     /// <summary>The authoring view in a locale, in the type's shape.</summary>
@@ -380,7 +434,7 @@ internal static partial class EntryLoader
         {
             await ctx.Content.LockEntriesAsync([.. ids.Order()], ct).ConfigureAwait(false);
         }
-        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+        var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct, only: new DraftsOf(null)).ConfigureAwait(false);
         return inputs.Values
             .Where(i => i.Entry.CreatedIn is null && i.Entry.Lifecycle == "active" && (ctx.ReadsEverySite || ctx.Actor.ReadsSite(i.Entry.SiteId)))
             .ToDictionary(i => i.Entry.Id, i => Load(ctx, i, null));
@@ -681,7 +735,10 @@ internal static partial class EntryLoader
     /// its state. In a step of another operation (<see cref="OperationContext.InStep"/>) nobody reads the view, and a plan
     /// has a thousand of them: it only names the entry, and reads nothing.
     /// </summary>
-    public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct, JsonArray? conflicts = null)
+    /// <param name="references">Reads what the references point at, instead of a query for this view (a read of many entries shares one).</param>
+    /// <param name="addresses">The entry's page addresses in the layer, read beforehand; null reads them.</param>
+    public static async ValueTask<EntryView> BuildViewAsync(OperationContext ctx, LoadedEntry loaded, string? locale, CancellationToken ct, JsonArray? conflicts = null,
+        ReferenceExpander.Loader? references = null, IEnumerable<PageAddressRow>? addresses = null, JsonObject? fields = null)
     {
         var type = loaded.Type;
         var entry = loaded.Entry;
@@ -689,7 +746,7 @@ internal static partial class EntryLoader
         {
             return StepView(entry, locale);
         }
-        var fields = loaded.CurrentFields(locale);
+        fields ??= loaded.CurrentFields(locale);
         var title = Title(type, fields);
         var site = entry.SiteId is { } siteId ? ctx.Schema.FindSite(siteId) : null;
         var readLocale = locale ?? DefaultLocale(ctx.Schema, entry.SiteId);
@@ -698,7 +755,7 @@ internal static partial class EntryLoader
         var alternates = new Dictionary<string, string>(StringComparer.Ordinal);
         if (type.IsPage && site is not null)
         {
-            foreach (var page in await ctx.Content.GetPageAddressesAsync(loaded.Layer ?? ChangesetRules.SharedLayer, [entry.Id], ct).ConfigureAwait(false))
+            foreach (var page in addresses ?? await ctx.Content.GetPageAddressesAsync(loaded.Layer ?? ChangesetRules.SharedLayer, [entry.Id], ct).ConfigureAwait(false))
             {
                 if (page.SiteId != site.Id)
                 {
@@ -718,7 +775,7 @@ internal static partial class EntryLoader
         // Read before the references are expanded and personal values withheld.
         var addressNeeds = type.IsPage && site is not null && address is null && (locale is not null || !type.HasVariants) ? Routing.MissingFields(type, loaded.CurrentParent, fields) : [];
 
-        var (built, withheld) = await CompleteFieldsAsync(ctx, loaded, locale, fields, conflicts, null, ct).ConfigureAwait(false);
+        var (built, withheld) = await CompleteFieldsAsync(ctx, loaded, locale, fields, conflicts, references, ct).ConfigureAwait(false);
 
         // The part a locale read reports timestamps and the version of: the variant for a type with variants.
         var main = type.HasVariants ? loaded.Variant(readLocale) : loaded.Invariant;

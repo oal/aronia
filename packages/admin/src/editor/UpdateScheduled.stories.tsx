@@ -28,7 +28,7 @@ function Dialog() {
   const model = useMemo(() => readForm(manifest as Parameters<typeof readForm>[0], lang), [lang]);
   return (
     <StoryRouter path="/entries/sample">
-      <UpdateScheduledDialog request={{ id: changesets.summer, title: "Summer opening hours" }} entry={ids.gardenTalk} title="Garden talk in April" locales={["en", "nb"]} type={model.types.get("eventPage")!} model={model} others={[{ id: changesets.april, state: "scheduled", changeset: null, layer: { title: "April programme", kind: "named", owner: people.ola }, drafts: [{ locale: "en", fields: ["summary"] }] }]} saved={async () => true} onClose={() => undefined} onUpdated={() => undefined} />
+      <UpdateScheduledDialog request={{ id: changesets.summer, title: "Summer opening hours" }} entry={ids.gardenTalk} title="Garden talk in April" locales={["en", "nb"]} type={model.types.get("eventPage")!} model={model} others={[{ id: changesets.april, state: "scheduled", changeset: null, layer: { title: "April program", kind: "named", owner: people.ola }, drafts: [{ locale: "en", fields: ["summary"] }] }]} saved={async () => true} onClose={() => undefined} onUpdated={() => undefined} />
     </StoryRouter>
   );
 }

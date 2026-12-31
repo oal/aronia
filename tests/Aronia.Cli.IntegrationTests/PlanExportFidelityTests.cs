@@ -142,6 +142,86 @@ public sealed class PlanExportFidelityTests
         + "  - set: { $key: front }\n    locale: nb\n    fields: { slug: forside, heading: Forside }\n"
         + "  - set: { $key: bbb }\n    locale: nb\n    fields: { slug: bbb-nb, heading: Be }\n");
 
+    /// <summary>A host from before <c>entries.getMany</c>, as its catalog shows it.</summary>
+    private sealed class OlderHost(HttpMessageHandler inner) : DelegatingHandler(inner)
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            var response = await base.SendAsync(request, cancellationToken);
+            if (request.RequestUri!.AbsolutePath.EndsWith("/operations", StringComparison.Ordinal))
+            {
+                var text = await response.Content.ReadAsStringAsync(cancellationToken);
+                response.Content = new StringContent(text.Replace("entries.getMany", "entries.unknown", StringComparison.Ordinal), Encoding.UTF8, "application/json");
+            }
+            return response;
+        }
+    }
+
+    private static async Task<Dictionary<string, string>> FilesAsync(string folder)
+    {
+        var files = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var file in Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+        {
+            files[Path.GetRelativePath(folder, file)] = Convert.ToHexString(await File.ReadAllBytesAsync(file, Ct));
+        }
+        return files;
+    }
+
+    private const string Site = "", Backdated = "--published-at", FollowedRefs = "refs";
+
+    [Theory]
+    [InlineData(Site)]
+    [InlineData(Backdated)]
+    [InlineData(FollowedRefs)]
+    public async Task Reading_many_entries_at_once_exports_what_reading_them_one_by_one_does(string kind)
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (many, _) = await SessionAsync(host);
+        using var manySession = many;
+        await ApplyAndPublishAsync(many, Repo.PathOf("samples", "seed", "plan.yaml"));
+        static string Id(string key) => Aronia.Plans.DeterministicId.Create(Guid.Parse("3d7c1f0e-5b2a-4c8d-9e6f-a1b2c3d4e5f6"), key).ToString();
+        // Written in nb alone, never published; and a drafted change over what is published.
+        (await many.RunAsync("create", "article", "slug=norsk", "heading=Norsk", "publishedOn=2026-01-02", $"author={Id("ingrid")}", "--site", "main", "--locale", "nb", "--shared")).Ok();
+        (await many.RunAsync("set", Id("workshop"), "summary=Drafted only", "--shared")).Ok();
+        using var one = new CliSession(host) { WrapHandler = inner => new OlderHost(inner) };
+        await one.LoginAsync();
+        string[] args = kind switch
+        {
+            Backdated => ["export", Backdated],
+            // An id and a path of the same page, what they refer to, and their parents.
+            FollowedRefs => ["export", Id("workshop"), (string)(await GetAsync(many, Id("workshop")))["sys"]!["url"]!, Id("autumn-layering"), "--with-refs"],
+            _ => ["export"],
+        };
+        many.Requests.Clear();
+        one.Requests.Clear();
+
+        (await many.RunAsync([.. args, "-o", Path.Combine(many.Home, "out")])).Ok();
+        (await one.RunAsync([.. args, "-o", Path.Combine(one.Home, "out")])).Ok();
+
+        var expected = await FilesAsync(Path.Combine(one.Home, "out"));
+        Assert.True(expected.Count > 1);
+        Assert.Equal(expected, await FilesAsync(Path.Combine(many.Home, "out")));
+        static bool Reads(string request) => request.StartsWith("GET /api/authoring/v1/entries/", StringComparison.Ordinal);
+        Assert.Equal(kind == FollowedRefs ? 1 : 0, many.Requests.Count(Reads));
+        Assert.Contains(many.Requests, r => r.EndsWith("entries/get-many", StringComparison.Ordinal));
+        Assert.True(one.Requests.Count(Reads) > 1);
+        Assert.DoesNotContain(one.Requests, r => r.EndsWith("entries/get-many", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_entry_that_is_not_there_is_said_as_entries_get_says_it()
+    {
+        await using var host = await SampleHost.StartAsync();
+        var (cli, folder) = await SessionAsync(host);
+        using var session = cli;
+        await ApplyAndPublishAsync(cli, await WriteAsync(folder, "seed.yaml", Seed()));
+        var missing = Guid.NewGuid().ToString();
+        var export = await cli.RunAsync("export", Id("front"), missing, "-o", Path.Combine(cli.Home, "out"));
+        var get = await cli.RunAsync("get", missing);
+        Assert.Equal((get.Exit, (string?)get.Problem["detail"], (string?)get.Problem["reason"]), (export.Exit, (string?)export.Problem["detail"], (string?)export.Problem["reason"]));
+        Assert.Equal("entry", (string?)export.Problem["reason"]);
+    }
+
     [Fact]
     public async Task An_export_recreates_visibility_order_and_drafts_and_changes_nothing_where_it_came_from()
     {
@@ -1484,7 +1564,7 @@ public sealed class PlanExportFidelityTests
         {
             const string entries = "/api/authoring/v1/entries/";
             var at = r.IndexOf(entries, StringComparison.Ordinal);
-            if (at < 0)
+            if (at < 0 || !r.StartsWith("GET ", StringComparison.Ordinal))
             {
                 return false;
             }

@@ -140,7 +140,7 @@ internal static class ContentCommands
         var q = new Option<string?>("--q", "-q") { Description = "Words to find: all of them in the title, in any order and as parts of words, or in the searchable text as aronia search finds them.", HelpName = "text" };
         var site = new Option<string?>("--site") { Description = "Only entries of this site.", HelpName = "site" };
         var parent = new Option<string?>("--parent") { Description = "Only the pages right under this page (its id), published or not.", HelpName = "id" };
-        var locale = new Option<string?>("--locale", "-l") { Description = "Only entries in this locale, each summarised in it.", HelpName = "locale" };
+        var locale = new Option<string?>("--locale", "-l") { Description = "Only entries in this locale, each summarized in it.", HelpName = "locale" };
         var changeset = Common.Changeset();
         var deleted = new Option<bool>("--deleted") { Description = "Find deleted entries (to restore one)." };
         var status = new Option<string?>("--status") { Description = "Only entries with this status (in --locale when given): draft, published, changed, scheduled or deleted.", HelpName = "status" };

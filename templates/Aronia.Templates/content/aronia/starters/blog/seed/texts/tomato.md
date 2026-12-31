@@ -6,7 +6,7 @@ Cherry varieties ripen with less warmth. Anything described as "beefsteak" will 
 
 ## Give them room
 
-One plant to a pot, and at least fifteen litres of soil. Big pots dry out slowly, which matters more than feeding.
+One plant to a pot, and at least fifteen liters of soil. Big pots dry out slowly, which matters more than feeding.
 
 ## Expect less
 

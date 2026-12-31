@@ -731,8 +731,7 @@ relations.
 - **Updating what is scheduled.** `changesets.updateScheduled` takes shared drafts' changes into a scheduled
   changeset, keeping its time, in one transaction. Where both changed a field, the shared value wins, with the
   changeset's old draft checkpointed. A matched list merges by item key, and changeset-only items stay. An item the
-  shared drafts removed goes in every language, even if the changeset changed it; a lost changeset text warns
-  (`textsLost`). An item the changeset removed and a shared draft changed comes back in every language at its place,
+  shared drafts removed goes in every language, even if the changeset changed it (`textsLost`). An item the changeset removed and a shared draft changed comes back in every language at its place,
   from its shared draft, else its published version, else empty. Carried changes and a never-published language's
   texts don't count, and an item the changeset replaced stays so (`textsLost`). A field put back to its published
   value stays changed. An unresolved conflict in either refuses. It takes the parts the changeset drafts, or `locales`
@@ -937,7 +936,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   other item fields are per language. Component and plain-object lists in a matched item are matched too; a single
   component or plain object stays in it, rich text is not matched. A field is matched with `[Matched]` on the entry, or without `[Invariant]` in a
   matched item, where it is invariant only there. `[Invariant]` on a nested list, single component or plain object
-  in a matched item makes the whole value the same everywhere, texts too; further marks inside add nothing.
+  in a matched item makes the whole value the same everywhere, texts too.
   `[Matched]` is allowed on a localized `Components<T>` field of a type whose entries have languages: a page,
   entry, asset or localized standalone component. Only embedded, it is `ARN0046`, as is a non-localized field or a
   type without languages: a list in a matched item is already matched, one in an ordinary item has no counterpart.
@@ -982,7 +981,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named in `otherLocales` with revision and fields. A carry leaves conflict markers; a stale edit gets
     `conflict`/`fieldConflict`. An undo puts back items, order, shared values and every language's texts in one
     write and revision, carrying no texts: `restoreTexts` maps each other language changed to the version holding
-    its texts, or null when none was lost. Only brought-back items or objects take its values, by key and type; others keep theirs. Values get a write's preparation, validation, reference checks and permissions.
+    its texts, or null when none was lost. Only brought-back items or objects take its values, by key and type; others keep theirs. Values are checked as in any write.
     A version of another language is `badInput`; one gone, not the entry's, not visible or unreadable brings items back empty, warned `textsNotRestored` naming it. Later changes elsewhere stay, warned `textsKept`. With `restoreTexts`, unnamed published languages outside the changeset stay out; ones with a draft there or added since get the items.
   - **Removal wins, with a checkpoint.** Removing or replacing an item discards another language's texts in it
     unless an added or moved item takes them by key and type; replacing a component, plain object or shared

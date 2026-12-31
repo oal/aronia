@@ -308,6 +308,73 @@ public sealed class SearchTests(ITestOutputHelper output)
 
     // --- Who finds what
 
+    /// <summary>A page of entries.search is read in as many statements whatever number of hits it has, with kept texts and without.</summary>
+    [Fact]
+    public async Task Entries_search_runs_a_fixed_number_of_statements()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await InsertDocumentsAsync(host, Enumerable.Range(0, 25).Select(i =>
+            (string.Create(CultureInfo.InvariantCulture, $"01990000-0000-7000-8000-{i:x12}"), "en", "Boat " + i, $"A harbour with {i} boats")));
+        await IndexAsync(host);
+        var sqlite = (SqliteStorage)host.Storage;
+
+        async Task<(long Statements, IReadOnlyList<EntrySearchRow> Rows)> SearchAsync(int limit) => await ReadAsync(host, async s =>
+        {
+            var before = sqlite.StatementCount;
+            var rows = await s.Content.SearchEntriesAsync(new EntrySearchQuery("harbour", Guid.Empty, ["en", "nb"], limit) { Fields = Fields }, Ct);
+            return (sqlite.StatementCount - before, rows);
+        });
+
+        var one = await SearchAsync(1);
+        var many = await SearchAsync(20);
+        Assert.Equal(2, one.Rows.Count);
+        Assert.Equal(21, many.Rows.Count);
+        Assert.Equal(one.Statements, many.Statements);
+        Assert.True(many.Statements <= 8, $"entries.search ran {many.Statements} statements for 20 hits");
+        Assert.All(many.Rows.Take(20), r => Assert.Contains("harbour", r.Snippet, StringComparison.OrdinalIgnoreCase));
+        // The row past the page only says there is another.
+        Assert.Equal("", many.Rows[20].Snippet);
+
+        // Without kept texts the documents are read, in one statement more, and say the same.
+        await WriteAsync(host, "UPDATE search_documents SET snippet_etag = 'old'");
+        var (statements, rows) = await SearchAsync(20);
+        Assert.Equal(many.Statements + 1, statements);
+        Assert.Equal(many.Rows, rows);
+    }
+
+    /// <summary>Equal ranks are ordered by id in C#, which has to be the order SQLite and Postgres have the ids in.</summary>
+    [Fact]
+    public void Ids_compare_as_their_text_does()
+    {
+        var random = new Random(5);
+        var bytes = new byte[16];
+        var ids = Enumerable.Range(0, 2000).Select(_ =>
+        {
+            random.NextBytes(bytes);
+            return new Guid(bytes);
+        }).ToList();
+        Assert.Equal(ids.OrderBy(Sql.Id, StringComparer.Ordinal), ids.Order());
+    }
+
+    /// <summary>Hits that aren't live any more leave no hole: the page is filled with those after them.</summary>
+    [Fact]
+    public async Task Entries_search_fills_its_page_past_hits_that_are_gone()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        string Id(int i) => string.Create(CultureInfo.InvariantCulture, $"01990000-0000-7000-8000-{i:x12}");
+        await InsertDocumentsAsync(host, Enumerable.Range(0, 12).Select(i => (Id(i), "en", "Boat", "A harbour with boats")));
+        await IndexAsync(host);
+        // Equal ranks go by id. The index trails: one entry is deleted, one unpublished.
+        await WriteAsync(host, $"UPDATE entries SET lifecycle = 'deleted' WHERE id IN ('{Id(0)}', '{Id(2)}', '{Id(4)}')", $"DELETE FROM published_documents WHERE entry_id = '{Id(5)}'");
+        async Task<List<Guid>> SearchAsync(int limit) => [.. (await ReadAsync(host, s =>
+            s.Content.SearchEntriesAsync(new EntrySearchQuery("harbour", Guid.Empty, ["en"], limit) { Fields = Fields }, Ct).AsTask())).Select(r => r.EntryId)];
+        Guid[] left = [.. new[] { 1, 3, 6, 7, 8, 9, 10, 11 }.Select(i => Guid.Parse(Id(i)))];
+        for (var limit = 1; limit <= 9; limit++)
+        {
+            Assert.Equal(left.Take(limit + 1), await SearchAsync(limit));
+        }
+    }
+
     /// <summary>Ranking long documents reads the stored vectors as spans and reuses its scratch: a prefix search stays under 1 MB.</summary>
     [Fact]
     public async Task Ranking_long_documents_allocates_little()
@@ -508,6 +575,19 @@ public sealed class SearchTests(ITestOutputHelper output)
         var more = Page(For("moreword") with { Count = true });
         Assert.Equal((1000L, true), ((long?)more.Total, more.MoreThanTotal));
         Assert.Equal(21, more.Items.Count);
+
+        // Few matches are looked up by the ids the index gave, asked once; past the cap a locale's documents are walked from the newest.
+        foreach (var (word, asked, walked) in new[] { ("nineword", 1, false), ("exactword", 1, false), ("moreword", 2, true) })
+        {
+            ManyPagesTests.Steps(read.Db);
+            Page(For(word));
+            var run = ManyPagesTests.Steps(read.Db).Where(s => s.Value > 0 && s.Key.Contains("search_documents s", StringComparison.Ordinal)).Select(s => s.Key).ToList();
+            Assert.Equal((word, asked), (word, run.Count(sql => sql.Contains("search_index MATCH", StringComparison.Ordinal))));
+            var ranked = Assert.Single(run, sql => sql.Contains("s.tsv", StringComparison.Ordinal));
+            var plan = read.Db.List("EXPLAIN QUERY PLAN " + ranked, r => r.GetString(3), [.. Enumerable.Range(0, 64).Select(_ => Sql.Text("[]"))]);
+            Assert.Contains(plan, step => step.Contains(walked ? "s USING COVERING INDEX search_documents_newest (locale=?)" : "s USING INTEGER PRIMARY KEY (rowid=?)", StringComparison.Ordinal));
+            Assert.Equal(walked, !plan.Exists(step => step.Contains("USE TEMP B-TREE FOR ORDER BY", StringComparison.Ordinal)));
+        }
 
         // Counting changes neither the hits nor their order, and offset pages slide over the ranked hits.
         var without = Page(For("moreword"));

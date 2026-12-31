@@ -69,6 +69,18 @@ internal sealed partial class SqliteSchemaStore(SqliteSession session, SqliteCon
         }
     }
 
+    public async ValueTask<StoredSites> GetStoredSitesAsync(CancellationToken ct)
+    {
+        var rows = await ListAsync(
+            "SELECT 'site', id, config_hash, updated_at, default_locale, ordinal FROM sites " +
+            "UNION ALL SELECT 'locale', code, NULL, NULL, NULL, NULL FROM locales " +
+            "UNION ALL SELECT 'treeType', type, NULL, NULL, NULL, NULL FROM tree_types",
+            r => (Kind: r.GetString(0), Row: new SiteRow(r.GetString(1), r.GetText(2) ?? "", r.IsDBNull(3) ? default : r.GetTime(3)) { DefaultLocale = r.GetText(4), Ordinal = r.IsDBNull(5) ? null : r.GetInt32(5) }),
+            ct).ConfigureAwait(false);
+        return new StoredSites([.. rows.Where(r => r.Kind == "site").Select(r => r.Row)], [.. rows.Where(r => r.Kind == "locale").Select(r => r.Row.Id)],
+            [.. rows.Where(r => r.Kind == "treeType").Select(r => r.Row.Id)]);
+    }
+
     public async ValueTask SyncTreeTypesAsync(IReadOnlyList<string> types, CancellationToken ct)
     {
         var stored = await ListAsync("SELECT type FROM tree_types", r => r.GetString(0), ct).ConfigureAwait(false);
