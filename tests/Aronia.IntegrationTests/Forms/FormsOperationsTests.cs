@@ -898,6 +898,44 @@ public sealed class FormsOperationsTests
     }
 
     [Fact]
+    public async Task Set_recipients_at_once_with_the_same_expected_lets_exactly_one_win()
+    {
+        await using var host = await StartAsync();
+        var form = await FormAsync(host);
+        using var first = host.CreateAuthoringClient(await UserTokenAsync(host, "first@example.com", "content:read", "forms:read"));
+        using var second = host.CreateAuthoringClient(await UserTokenAsync(host, "second@example.com", "content:read", "forms:read"));
+        var current = new List<string> { "base@example.com" };
+        (await first.PutJson($"forms/{form}/recipients", new JsonObject
+        {
+            ["form"] = form,
+            ["recipients"] = new JsonArray([.. current.Select(a => (JsonNode)a)]),
+        })).Expect(HttpStatusCode.OK);
+
+        JsonObject Body(string address) => new()
+        {
+            ["form"] = form,
+            ["recipients"] = new JsonArray(address),
+            ["expected"] = new JsonArray([.. current.Select(a => (JsonNode)a)]),
+        };
+
+        for (var round = 0; round < 3; round++)
+        {
+            var left = $"left-{round}@example.com";
+            var right = $"right-{round}@example.com";
+            async Task<(string Address, Reply Reply)> Save(HttpClient client, string address) =>
+                (address, await client.PutJson($"forms/{form}/recipients", Body(address)));
+            var outcomes = await Task.WhenAll(Task.Run(() => Save(first, left), Ct), Task.Run(() => Save(second, right), Ct));
+            Assert.Equal(1, outcomes.Count(o => o.Reply.Status == HttpStatusCode.OK));
+            Assert.Equal(1, outcomes.Count(o => o.Reply.Status == HttpStatusCode.Conflict));
+            outcomes.Single(o => o.Reply.Status == HttpStatusCode.Conflict).Reply.Problem(HttpStatusCode.Conflict, "conflict", "concurrentChange");
+            var winner = outcomes.Single(o => o.Reply.Status == HttpStatusCode.OK).Address;
+            var stored = (await first.GetJson($"forms/{form}/recipients")).Expect(HttpStatusCode.OK).Json;
+            current = stored["recipients"]!.AsArray().Select(r => (string)r!).ToList();
+            Assert.Equal([winner], current);
+        }
+    }
+
+    [Fact]
     public async Task Two_recipient_saves_at_once_both_succeed_and_the_last_stands_whole()
     {
         await using var host = await StartAsync();

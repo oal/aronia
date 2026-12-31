@@ -79,7 +79,7 @@ function FormsList() {
                     ) : (
                       <>
                         <span className="forms-form-unhandled" data-testid="forms-unhandled">
-                          <strong className="forms-unhandled-number">{number(item.unhandled)}</strong> <span>{t("forms.unhandledLabel")}</span>
+                          <strong className="forms-unhandled-number">{number(item.unhandled)}</strong> <span>{t("forms.unhandledLabel", { count: item.unhandled })}</span>
                         </span>
                         <span className="forms-form-total muted" data-testid="forms-submissions">
                           {t("forms.submissionsWord", { count: item.submissions })}

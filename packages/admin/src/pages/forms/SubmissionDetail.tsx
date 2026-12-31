@@ -164,23 +164,27 @@ export function SubmissionDetail({
                 {t("forms.detail.next")}
               </Button>
               <span className="forms-detail-actions-end">
-                {data.handled ? (
-                  <Button size="sm" onPress={() => onHandle(data, false)} isDisabled={busy} data-testid="submission-unhandle">
-                    {t("forms.row.unhandle")}
-                  </Button>
-                ) : (
-                  <Button size="sm" variant="primary" onPress={() => onHandle(data, true)} isDisabled={busy} data-testid="submission-handle">
-                    {t("forms.row.handle")}
-                  </Button>
+                {gone ? null : (
+                  <>
+                    {data.handled ? (
+                      <Button size="sm" onPress={() => onHandle(data, false)} isDisabled={busy} data-testid="submission-unhandle">
+                        {t("forms.row.unhandle")}
+                      </Button>
+                    ) : (
+                      <Button size="sm" variant="primary" onPress={() => onHandle(data, true)} isDisabled={busy} data-testid="submission-handle">
+                        {t("forms.row.handle")}
+                      </Button>
+                    )}
+                    {data.spam && onNotSpam ? (
+                      <Button size="sm" onPress={() => onNotSpam(data)} isDisabled={busy} data-testid="submission-not-spam">
+                        {t("forms.row.notSpam")}
+                      </Button>
+                    ) : null}
+                    <Button size="sm" variant="danger" onPress={() => onDelete(data)} isDisabled={busy} data-testid="submission-delete">
+                      {t("forms.row.delete")}
+                    </Button>
+                  </>
                 )}
-                {data.spam && onNotSpam ? (
-                  <Button size="sm" onPress={() => onNotSpam(data)} isDisabled={busy} data-testid="submission-not-spam">
-                    {t("forms.row.notSpam")}
-                  </Button>
-                ) : null}
-                <Button size="sm" variant="danger" onPress={() => onDelete(data)} isDisabled={busy} data-testid="submission-delete">
-                  {t("forms.row.delete")}
-                </Button>
               </span>
             </div>
             {loadingNext ? (

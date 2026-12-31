@@ -12,6 +12,45 @@ export const submissionsKey = (form: string, folder: Folder, show: InboxShow) =>
 export const submissionKey = (form: string, submission: string) => ["forms", form, "submission", submission] as const;
 export const recipientsKey = (form: string) => ["forms", form, "recipients"] as const;
 
+/**
+ * Runs a write to a form's submissions or counts with the cache held still. Refetches of the
+ * forms list and this form's submission lists are cancelled before it runs, and again before a
+ * successful write changes the cache. Both are then invalidated without an immediate read, so
+ * the cache the write set stays and a refresh that read the state before it cannot put it back.
+ * A failed write invalidates them too, which reads active queries again.
+ */
+export async function writeForm<T>(
+  client: QueryClient,
+  form: string,
+  write: () => Promise<T>,
+  change: (result: T) => void,
+  options: { refetchSubmissions?: boolean } = {},
+): Promise<T> {
+  const cancel = () =>
+    Promise.all([
+      client.cancelQueries({ queryKey: FORMS_KEY }),
+      client.cancelQueries({ queryKey: ["forms", form, "submissions"] }),
+    ]);
+  await cancel();
+  try {
+    const result = await write();
+    // Take the cache back if anything started reading while the write ran.
+    await cancel();
+    change(result);
+    await Promise.all([
+      client.invalidateQueries({ queryKey: FORMS_KEY, refetchType: "none" }),
+      client.invalidateQueries({ queryKey: ["forms", form, "submissions"], refetchType: options.refetchSubmissions ? "active" : "none" }),
+    ]);
+    return result;
+  } catch (error) {
+    await Promise.all([
+      client.invalidateQueries({ queryKey: FORMS_KEY }),
+      client.invalidateQueries({ queryKey: ["forms", form, "submissions"] }),
+    ]);
+    throw error;
+  }
+}
+
 /** Every form the person reads, with its counts. */
 export function useFormsList(enabled = true) {
   const { api } = useApp();

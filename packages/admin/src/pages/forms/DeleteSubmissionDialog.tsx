@@ -17,6 +17,7 @@ export function DeleteSubmissionDialog({
   onClose,
   onDeleted,
   onGone,
+  deleteSubmission,
 }: {
   formId: string;
   /** The submission to delete; null keeps the dialog closed. */
@@ -24,6 +25,8 @@ export function DeleteSubmissionDialog({
   onClose: () => void;
   onDeleted: (id: string, result: AuthoringResult<"forms.deleteSubmissions">) => void;
   onGone: (id: string) => void;
+  /** The real delete, so the inbox can hold the cache still around it. */
+  deleteSubmission?: (submission: string, confirmToken: string | undefined) => Promise<AuthoringResult<"forms.deleteSubmissions">>;
 }) {
   const { t } = useI18n();
   const { api } = useApp();
@@ -61,7 +64,8 @@ export function DeleteSubmissionDialog({
     setError(null);
     setStale(false);
     try {
-      const result = await api.call("forms.deleteSubmissions", input(submission), confirmed(dry?.token));
+      const run = deleteSubmission ?? ((id: string, token: string | undefined) => api.call("forms.deleteSubmissions", input(id), confirmed(token)));
+      const result = await run(submission, dry?.token ?? undefined);
       onDeleted(submission, result);
     } catch (err) {
       if (isGoneSubmission(err)) {

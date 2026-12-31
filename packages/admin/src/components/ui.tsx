@@ -273,6 +273,7 @@ export function TextAreaField({
   onChange,
   description,
   errorMessage,
+  isInvalid,
   isRequired,
   isDisabled,
   maxLength,
@@ -285,6 +286,8 @@ export function TextAreaField({
   description?: string;
   /** Marks the field invalid and says why. */
   errorMessage?: string;
+  /** Marks the field invalid without drawing a message of its own. */
+  isInvalid?: boolean;
   isRequired?: boolean;
   isDisabled?: boolean;
   maxLength?: number;
@@ -299,7 +302,7 @@ export function TextAreaField({
       onChange={onChange}
       isRequired={isRequired ?? false}
       isDisabled={isDisabled ?? false}
-      isInvalid={errorMessage !== undefined}
+      isInvalid={isInvalid ?? errorMessage !== undefined}
       autoFocus={autoFocus ?? false}
       {...(maxLength !== undefined ? { maxLength } : {})}
     >

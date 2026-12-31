@@ -72,3 +72,44 @@ export function deletesSoon(deleteAt: string, now: number = Date.now()): boolean
 export function unhandledFirst<T extends Pick<FormItem, "unhandled">>(items: readonly T[]): T[] {
   return [...items].sort((a, b) => Number((b.unhandled ?? 0) > 0) - Number((a.unhandled ?? 0) > 0));
 }
+
+/** One address a person wrote in the recipients field, with the line number they see. */
+export interface RecipientLine {
+  address: string;
+  line: number;
+}
+
+/** The non-empty lines of the recipients field, trimmed, each with its 1-based line in what was typed. */
+export function recipientLines(text: string): RecipientLine[] {
+  const lines: RecipientLine[] = [];
+  text.split(/\r?\n/).forEach((raw, index) => {
+    const address = raw.trim();
+    if (address.length > 0) lines.push({ address, line: index + 1 });
+  });
+  return lines;
+}
+
+/**
+ * The submission before or after a position in the inbox's order (newest first, then id), or null at that end.
+ * Position alone is enough, so it finds the neighbour whether or not the submission is still in the list.
+ */
+export function neighbourOf<T extends Pick<SubmissionSummary, "id" | "receivedAt">>(
+  items: readonly T[],
+  from: Pick<SubmissionSummary, "id" | "receivedAt">,
+  direction: -1 | 1,
+): T | null {
+  const compare = (left: Pick<SubmissionSummary, "id" | "receivedAt">, right: Pick<SubmissionSummary, "id" | "receivedAt">): number => {
+    const time = Date.parse(left.receivedAt) - Date.parse(right.receivedAt);
+    if (time !== 0) return time;
+    return left.id < right.id ? -1 : left.id > right.id ? 1 : 0;
+  };
+  let found: T | null = null;
+  for (const row of items) {
+    if (row.id === from.id) continue;
+    const order = compare(row, from);
+    // Newest first: a row with a negative order is older (later in the list), a positive one is newer (earlier).
+    if (direction > 0 ? order >= 0 : order <= 0) continue;
+    if (found === null || (direction > 0 ? compare(row, found) > 0 : compare(row, found) < 0)) found = row;
+  }
+  return found;
+}
