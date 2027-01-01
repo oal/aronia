@@ -25,8 +25,9 @@ export interface FocalPoint {
 }
 
 /**
- * An asset's `blob` field: the uploaded bytes by their SHA-256, the file name its URL uses, the focal point, and what
- * the server read from the bytes. `url` is the file's URL when the asset is read from the Query API.
+ * An asset's `blob` field: the uploaded bytes by their SHA-256, the file name its URL uses, the focal point, what the
+ * server read from the bytes (media type, size, dimensions and duration) and when the file was uploaded (`createdAt`).
+ * `url` is the file's URL when the asset is read from the Query API.
  */
 export interface AssetBlob {
   sha256: string;

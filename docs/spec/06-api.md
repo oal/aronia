@@ -390,7 +390,7 @@ two can never collide:
   Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
   shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
   entry ([07](07-frontend.md#visual-editing)).
-- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `duration` (seconds), `createdAt` (UTC), `alt`, `decorative`, `focalPoint` and `placeholder` to it.
+- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `duration` (seconds), `createdAt` (the file's upload time, UTC), `alt`, `decorative`, `focalPoint` and `placeholder` to it.
   They come from its published fields (`null` while it has none, or isn't published); `decorative` is always a boolean, `false` when unset or not live.
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
   `placeholder` (a ThumbHash) is v1. An asset read whole (or expanded by `select`) carries the same URL as its
@@ -2150,8 +2150,7 @@ query ArticlePage($path: String!) {
 - **Caching:** the same `ETag` and cache-tag headers as REST, plus `extensions.cacheTags` in the body. Preview
   tokens work the same way and turn caching off.
 
-As built (the spike; [ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md#the-m9-a-spike) has the findings
-and M9-B's plan), and since M9-B1 served:
+As built:
 
 - **The schema** is written from the manifest by one writer (`src/Aronia.GraphQL/Sdl`) that the model's source
   generator runs at build time (committed as `aronia.graphql` beside `aronia.schema.json`, stale fails a CI build:
@@ -2175,7 +2174,7 @@ and M9-B's plan), and since M9-B1 served:
   `ArticleSort`, `ArticleConnection`, `ArticleCountBy`, a filter input per enum, a component field's union) and root fields (the fixed
   ones, `plural(camel(key))` per listable type, or the type's declared `Plural` (`[Entry("person", Plural = "people")]`), `camel(key)` per singleton,
   `camel(key)` and `Counts` per type with a field to count by: `personCounts`, whatever its plural) that would name two things fail the build
-  (`ARN0027`), as does a field key its type uses itself. The types every count returns (`ValueCounts`, `ValueCount`, `CountedValue`,
+  (`ARN0027`), as does a field key its type uses itself (an asset type reserves `url`, `mediaType`, `width`, `height`, `duration`, `createdAt`, `focalPoint` and `presets`). The types every count returns (`ValueCounts`, `ValueCount`, `CountedValue`,
   `CountedEntry`, `CountedString`, `CountedNumber`, `CountedBoolean`) are in the schema only when the model has a field to count by, and a
   model type that has one of their names then fails the build too, rather than being renamed. So does a field to count by whose key is
   `true`, `false` or `null`, an enum member stored under one of the three (`True`, `False`, `Null`), and a page, entry or asset type

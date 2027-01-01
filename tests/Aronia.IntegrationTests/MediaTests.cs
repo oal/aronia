@@ -248,6 +248,50 @@ public sealed class MediaTests : IDisposable
     }
 
     [Fact]
+    public async Task An_old_asset_blob_without_upload_time_reads_null_created_at_and_keeps_its_duration()
+    {
+        await using var host = await StartAsync();
+        byte[] mp4 = [0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m', 0, 0, 0, 0];
+        var upload = (await UploadAsync(host, mp4, "Old.mp4", "application/octet-stream")).Expect(HttpStatusCode.Created).Json["blob"]!;
+        var sha = (string)upload["sha256"]!;
+        await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET duration = $1 WHERE sha256 = $2", 42.5, sha);
+        var asset = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "file",
+            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha } },
+        });
+        var author = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "author",
+            ["fields"] = new JsonObject { ["name"] = "Kari", ["attachment"] = asset },
+        });
+
+        // An asset saved before createdAt was stored has no createdAt in fields.blob.
+        var stored = JsonNode.Parse((await Database.ScalarTextAsync(host, "SELECT doc::text FROM aronia.published_documents WHERE entry_id = $1::uuid", Guid.Parse(asset)))!)!;
+        stored["fields"]!["blob"]!.AsObject().Remove("createdAt");
+        await Database.ExecuteAsync(host, "UPDATE aronia.published_documents SET doc = $1::jsonb WHERE entry_id = $2::uuid", stored.ToJsonString(), Guid.Parse(asset));
+
+        var read = (await host.Query.GetJson($"entries/{author}?site=main")).Expect(HttpStatusCode.OK).Json;
+        var stub = (read["entry"] ?? read)["fields"]!["attachment"]!;
+        Assert.Equal(42.5, (double?)stub["duration"]);
+        Assert.Null(stub["createdAt"]);
+        var whole = (await host.Query.GetJson($"entries/{asset}?site=main")).Expect(HttpStatusCode.OK).Json;
+        var blob = (whole["entry"] ?? whole)["fields"]!["blob"]!;
+        Assert.Equal(42.5, (double?)blob["duration"]);
+        Assert.Null(blob["createdAt"]);
+
+        var gql = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = $$"""{ author: entry(id: "{{author}}", site: "main") { ... on Author { attachment { duration createdAt } } } asset: entry(id: "{{asset}}", site: "main") { ... on File { duration createdAt } } }""",
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(gql["errors"]);
+        Assert.Equal(42.5, (double?)gql["data"]!["author"]!["attachment"]!["duration"]);
+        Assert.Null(gql["data"]!["author"]!["attachment"]!["createdAt"]);
+        Assert.Equal(42.5, (double?)gql["data"]!["asset"]!["duration"]);
+        Assert.Null(gql["data"]!["asset"]!["createdAt"]);
+    }
+
+    [Fact]
     public async Task A_cached_transform_is_marked_used_at_most_once_an_hour()
     {
         await using var host = await StartAsync();

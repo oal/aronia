@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
 using Example.Model;
 using Aronia.Testing;
 
@@ -14,8 +15,12 @@ internal static class SampleContent
 
     public static async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null)
     {
-        var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>()
-            .UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-graphql-blobs")), configuration: configuration);
+        var host = await AroniaTestHost.StartAsync<ExampleModel>(cms =>
+        {
+            var blobs = Directory.CreateTempSubdirectory("aronia-graphql-blobs-").FullName;
+            cms.AddSite<MainSite>().UseFileSystemBlobs(blobs);
+            cms.Services.AddSingleton(new TemporaryDirectory(blobs));
+        }, configuration: configuration);
         var plan = JsonNode.Parse($$"""
             {
               "version": 1, "namespace": "{{Namespace}}", "changeset": { "title": "Seed" }, "publish": true,
@@ -47,5 +52,22 @@ internal static class SampleContent
             """)!;
         (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan })).Expect(HttpStatusCode.OK);
         return host;
+    }
+
+    private sealed class TemporaryDirectory(string path) : IDisposable
+    {
+        public void Dispose()
+        {
+            try
+            {
+                Directory.Delete(path, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+            catch (UnauthorizedAccessException)
+            {
+            }
+        }
     }
 }
