@@ -6,6 +6,7 @@ import { Dialog as AriaDialog, Heading, Modal, ModalOverlay } from "react-aria-c
 import type {
   BadgeProps,
   DialogProps,
+  DocumentCrumb,
   DocumentPageProps,
   DocumentPartProps,
   DrawerProps,
@@ -13,13 +14,15 @@ import type {
   IconProps,
   LoadingProps,
   ProblemNoticeProps,
+  SectionTab,
   SectionTabsProps,
   SiteNameProps,
   TextAreaFieldProps,
   ToastProps,
 } from "@aronia-cms/admin-extensions";
-import { useSite } from "../../app.js";
+import { useApp, useSite } from "../../app.js";
 import { DocumentPage as AdminDocumentPage, DocumentPart as AdminDocumentPart, EmptyDocument as AdminEmptyDocument, useCurrentTabInView } from "../../components/DocumentPage.js";
+import { sectionTitle } from "../../components/sections.js";
 import { Icon as AdminIcon, type IconName } from "../../components/icons.js";
 import { Loading as AdminLoading, ProblemNotice as AdminProblemNotice } from "../../components/Problem.js";
 import { NotFound as AdminNotFound } from "../../components/Shell.js";
@@ -33,6 +36,8 @@ import {
 } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { siteLabelOf } from "../../model/site.js";
+import { SectionNameContext } from "../sections/context.js";
+import { SectionLink, useSectionPath } from "../sections/runtime.js";
 import { useOpenDrawer, useOverlayFocus } from "./focus.js";
 
 /** The admin's badge: a small label with a tone. */
@@ -108,13 +113,40 @@ export function SiteName({ site }: SiteNameProps): ReactNode {
 /** Whether what is drawn here is in a part's card already. */
 const InCardContext = createContext(false);
 
+/** The name of the extension's section shown now, which a section's page is drawn in. */
+function useSection(): string {
+  const section = useContext(SectionNameContext);
+  if (section.length === 0) throw new Error("DocumentPage and SectionTabs can only be used inside an admin section.");
+  return section;
+}
+
+/** The section's title in the admin's UI language, from the host's config. */
+function useSectionTitle(section: string): string {
+  const { config } = useApp();
+  const { lang } = useI18n();
+  const extension = config.extensions.find((entry) => entry.name === section);
+  return extension?.section === undefined ? section : sectionTitle(extension.section, lang, extension.name);
+}
+
 /** A document page: its heading, its place in the bar and its main action, then what it shows. */
 export function DocumentPage({ title, trail, description, badge, tools, mainAction, children }: DocumentPageProps): ReactNode {
+  const section = useSection();
+  const path = useSectionPath(section);
+  const titleOfSection = useSectionTitle(section);
+  // The section's title is the trail's first step, linked to the section's first page; on that page it is already the heading.
+  const steps: readonly DocumentCrumb[] = [
+    ...(path.length > 0 ? [{ label: titleOfSection, path: [] }] : []),
+    ...(trail ?? []),
+  ];
+  const crumbs = steps.map((crumb) =>
+    crumb.path === undefined
+      ? { label: crumb.label }
+      : { label: crumb.label, section, path: crumb.path, ...(crumb.search !== undefined ? { search: crumb.search } : {}) },
+  );
   return (
     <AdminDocumentPage
       title={title}
-      // The admin's bar takes its own page paths; a section's trail names its steps in words.
-      trail={trail?.map((crumb) => ({ label: crumb.label })) ?? []}
+      trail={crumbs}
       lede={description}
       mark={badge}
       tools={tools}
@@ -167,31 +199,47 @@ export function NotFound(): ReactNode {
   return <AdminNotFound />;
 }
 
-/** A section's tabs, with counts. Each tab is drawn by the given link adapter inside the extension's own section. */
-export function SectionTabs({ label, tabs, link }: SectionTabsProps): ReactNode {
+/** The index of the tab shown at `path`: the exact match or the longest one the path is below, else none. */
+function currentTab(tabs: readonly SectionTab[], path: readonly string[]): number {
+  let found = -1;
+  let length = -1;
+  tabs.forEach((tab, index) => {
+    const tabPath = tab.path ?? [];
+    if (tabPath.length > path.length || !tabPath.every((segment, at) => segment === path[at])) return;
+    if (tabPath.length > length) {
+      found = index;
+      length = tabPath.length;
+    }
+  });
+  return found;
+}
+
+/** A section's tabs, with counts, linked into the extension's own section. The current one follows the address, not the search. */
+export function SectionTabs({ label, tabs }: SectionTabsProps): ReactNode {
   const { number } = useI18n();
   const nav = useRef<HTMLElement>(null);
-  useCurrentTabInView(nav, tabs.findIndex((tab) => tab.current), tabs.length);
+  const section = useSection();
+  const path = useSectionPath(section);
+  const current = currentTab(tabs, path);
+  useCurrentTabInView(nav, current, tabs.length);
   return (
     <nav ref={nav} className="tabs extension-tabs" aria-label={label} data-testid="section-tabs">
       {tabs.map((tab, index) => (
         <Fragment key={`${tab.label}-${index}`}>
-          {link({
-            path: tab.path ?? [],
-            search: tab.search ?? {},
-            current: tab.current ?? false,
-            ...(tab.testId !== undefined ? { testId: tab.testId } : {}),
-            children: (
-              <>
-                {tab.label}
-                {tab.count !== undefined && tab.count !== null ? (
-                  <span className="tab-count" data-testid={tab.testId !== undefined ? `${tab.testId}-count` : undefined}>
-                    {number(tab.count)}
-                  </span>
-                ) : null}
-              </>
-            ),
-          })}
+          <SectionLink
+            path={tab.path ?? []}
+            search={tab.search ?? {}}
+            className="tab"
+            {...(index === current ? { "aria-current": "page" as const } : {})}
+            {...(tab.testId !== undefined ? { "data-testid": tab.testId } : {})}
+          >
+            {tab.label}
+            {tab.count !== undefined && tab.count !== null ? (
+              <span className="tab-count" data-testid={tab.testId !== undefined ? `${tab.testId}-count` : undefined}>
+                {number(tab.count)}
+              </span>
+            ) : null}
+          </SectionLink>
         </Fragment>
       ))}
     </nav>

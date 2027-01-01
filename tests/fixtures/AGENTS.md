@@ -62,3 +62,4 @@ Each rule below has two or three implementations on purpose, held together by th
 - Forms: `tests/fixtures/forms` holds how a posted body becomes answers (`bodies.json`), the same-origin rule (`origin.json`), the answers and the sent cookie
   (`answers.json`), the error summary's item text (`summary.json`) and the visitor message texts (`messages.json`). `Aronia.Forms`'s `FormSubmissionBodies`, `Aronia.Razor`'s `PreviewRules` and `FormMessages`, and `Aronia.Forms.Razor`'s `FormView` run
   them in `FormsFixtureTests`; `@aronia-cms/forms` runs them in `packages/forms/test/fixtures.test.ts`. Change the cases before any copy.
+- Admin section names: tests/fixtures/admin-sections/addresses.json (AdminExtensionsTests, sections.test.tsx).

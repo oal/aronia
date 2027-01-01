@@ -6,6 +6,8 @@ import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import { WaitsMark, useWaitsWords } from "../assistant/Waits.js";
 import type { AssistantWaits } from "../assistant/AssistantProvider.js";
 import { useI18n } from "../i18n/i18n.js";
+import { sectionSplat } from "../extensions/sections/runtime.js";
+import { searchFromText } from "../extensions/sections/search.js";
 import type { BarPlace, BarSize, Crumb } from "./frame.js";
 import { Icon, Mark } from "./icons.js";
 import { WorkingInSwitch } from "./WorkingIn.js";
@@ -137,14 +139,21 @@ function Steps({ crumbs }: { crumbs: readonly Crumb[] }) {
       <ol className="crumbs-list">
         {crumbs.map((crumb, i) => {
           const last = i === crumbs.length - 1;
+          const section = crumb.section !== undefined && crumb.path !== undefined ? { section: crumb.section, path: crumb.path, search: crumb.search as Readonly<Record<string, string>> | undefined } : null;
+          const link = last ? null : section !== null ? (
+            <Link to="/$section/$" params={{ section: section.section, _splat: sectionSplat(section.path) }} search={searchFromText(section.search) as never} className="crumb-link">
+              <Icon name="arrowLeft" className="crumb-back" />
+              <span className="crumb-label">{crumb.label}</span>
+            </Link>
+          ) : crumb.to ? (
+            <Link to={crumb.to} search={crumb.search ?? {}} className="crumb-link">
+              <Icon name="arrowLeft" className="crumb-back" />
+              <span className="crumb-label">{crumb.label}</span>
+            </Link>
+          ) : null;
           return (
             <li key={i} className="crumb">
-              {crumb.to && !last ? (
-                <Link to={crumb.to} search={crumb.search ?? {}} className="crumb-link">
-                  <Icon name="arrowLeft" className="crumb-back" />
-                  <span className="crumb-label">{crumb.label}</span>
-                </Link>
-              ) : (
+              {link ?? (
                 <span className={last ? "crumb-current" : undefined} aria-current={last ? "page" : undefined} title={last ? crumb.label : undefined}>
                   {crumb.label}
                 </span>

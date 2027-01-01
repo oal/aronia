@@ -1,28 +1,9 @@
-import { Button, CheckboxField, FieldProblems, TimeField, useAdminLanguage, useMessages, type EditorProps } from "@aronia-cms/admin-extensions";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Button, CheckboxField, FieldProblems, TimeField, useMessages, type EditorProps } from "@aronia-cms/admin-extensions";
+import { useEffect, useId, useRef, useState } from "react";
 import { messages } from "./messages";
 import { CLOSED, DAYS, hoursOf, isOpen, suggestedHours, usualTargets, usualWeek, withHours, type DayKey, type Hours, type Week } from "./week";
+import { useWords } from "./words";
 import styles from "./WeekEditor.module.css";
-
-/** Days and times as the admin's language writes them. */
-function useWords() {
-  const language = useAdminLanguage();
-  return useMemo(() => {
-    const day = new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" });
-    const time = new Intl.DateTimeFormat(language, { hour: language === "en" ? "numeric" : "2-digit", minute: "2-digit", timeZone: "UTC" });
-    const list = new Intl.ListFormat(language);
-    // 1 January 2024 was a Monday.
-    const names = DAYS.map((_, i) => day.format(Date.UTC(2024, 0, 1 + i)));
-    return {
-      /** As written in a sentence ("mandag"). */
-      day: (key: DayKey) => names[DAYS.indexOf(key)]!,
-      /** As written alone ("Mandag"). */
-      Day: (key: DayKey) => names[DAYS.indexOf(key)]!.replace(/^./u, (first) => first.toLocaleUpperCase(language)),
-      time: (value: string) => time.format(new Date(`2024-01-01T${value}Z`)),
-      list: (items: readonly string[]) => list.format(items),
-    };
-  }, [language]);
-}
 
 /** A week's opening hours: a row per day, checked when it is open, with a day's hours copied to others in two presses. */
 export function WeekEditor({ value, onChange, readOnly, problems }: EditorProps<Week>) {

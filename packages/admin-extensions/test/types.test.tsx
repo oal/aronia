@@ -61,8 +61,6 @@ function checksTranslations(t: Translate<typeof catalogs>): void {
 }
 
 function checksComponents() {
-  const link = SectionTabs;
-  void link;
   return (
     <>
       <Button icon="inbox" tip="Open forms" testId="forms" variant="primary">
@@ -89,11 +87,7 @@ function checksComponents() {
       <Drawer onClose={() => undefined} />
       {/* @ts-expect-error not both */}
       <Drawer title="One form" labelledBy="drawer-title" onClose={() => undefined} />
-      <SectionTabs
-        label="Form sections"
-        tabs={[{ label: "Inbox", path: ["f1"], count: 2, current: true }]}
-        link={(props) => <a href="#inbox">{props.children}</a>}
-      />
+      <SectionTabs label="Form sections" tabs={[{ label: "Inbox", path: ["f1"], count: 2, testId: "inbox" }]} />
       <Button
         // @ts-expect-error className is not part of the public Button
         className="button"
@@ -115,10 +109,14 @@ function checksComponents() {
         No
       </Dialog>
       <SectionTabs
-        label="No adapter"
-        tabs={[]}
-        // @ts-expect-error SectionTabs needs its link adapter
-        link={undefined}
+        label="No current tab"
+        tabs={[
+          {
+            label: "Inbox",
+            // @ts-expect-error the current tab follows the address, not the tab
+            current: true,
+          },
+        ]}
       />
     </>
   );

@@ -3,6 +3,7 @@
 // the contract names nothing from TanStack Router, React Aria or React Query.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringInput, AuthoringOperationName, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { ReactNode } from "react";
+import type { SectionTarget } from "./sections.js";
 
 /** One of the admin's icons, by name. */
 export type AdminIconName =
@@ -122,13 +123,9 @@ export interface ProblemNoticeProps {
   children?: ReactNode;
 }
 
-/** One step before a page in the bar, named in words. */
-export interface DocumentCrumb {
+/** One step before a page in the bar. With a `path` it is a link into the extension's section; without one it is only words. */
+export interface DocumentCrumb extends SectionTarget {
   label: string;
-  /** The rest of the address inside the extension's section, when a step is a link. */
-  path?: readonly string[] | undefined;
-  /** The search parameters of that address. */
-  search?: Readonly<Record<string, string>> | undefined;
 }
 
 /** The props of a document page: its heading, its place in the bar, its main action and what it shows. */
@@ -172,34 +169,19 @@ export interface EmptyDocumentProps {
 }
 
 /** One tab of a section's page. Its `path` and `search` are inside the extension's own section. */
-export interface SectionTab {
+export interface SectionTab extends SectionTarget {
   label: string;
-  path?: readonly string[] | undefined;
-  search?: Readonly<Record<string, string>> | undefined;
   /** A number beside the label, zero included, or null for none. */
   count?: number | null | undefined;
-  /** Whether this is the page shown now. */
-  current?: boolean | undefined;
   /** The test id of the tab. Its count has the same with `-count` after it. */
   testId?: string | undefined;
 }
 
-/** What the link adapter of `SectionTabs` receives for one tab. */
-export interface SectionTabLinkProps {
-  path: readonly string[];
-  search: Readonly<Record<string, string>>;
-  current: boolean;
-  testId?: string | undefined;
-  children?: ReactNode;
-}
-
-/** The props of a section's tabs, with a link adapter into the extension's own section. */
+/** The props of a section's tabs, linked into the extension's own section. */
 export interface SectionTabsProps {
   /** The tabs' accessible label. */
   label: string;
   tabs: readonly SectionTab[];
-  /** Draws a tab as a link inside the extension's section (the admin's `SectionLink`). */
-  link: (props: SectionTabLinkProps) => ReactNode;
 }
 
 /** One message a toast shows, with an action and a link at most. */

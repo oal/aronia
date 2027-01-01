@@ -5701,7 +5701,7 @@ function flowKit({ browser, host, out, asDev, written }) {
   };
   const open = async ({ lang = "en", theme = "light", device = "desktop", viewport = null, storageState = undefined, passkeys = null, working = null, reducedMotion = "no-preference", touch = false, site = "main" } = {}) => {
     const size = viewport ? { viewport, deviceScaleFactor: 1, ...(touch ? { isMobile: true, hasTouch: true } : {}) } : VIEWPORTS[device];
-    const context = await browser.newContext({ ...size, colorScheme: theme, reducedMotion, locale: lang === "nb" ? "nb-NO" : "en-US", timezoneId: "Europe/Oslo", ...(storageState ? { storageState } : {}) });
+    const context = await browser.newContext({ ...size, colorScheme: theme, reducedMotion, locale: { nb: "nb-NO", de: "de-DE" }[lang] ?? "en-US", timezoneId: "Europe/Oslo", ...(storageState ? { storageState } : {}) });
     await watch(context, { site });
     if (working) await context.addInitScript((id) => sessionStorage.setItem("aronia:working-in", id), working);
     const page = await context.newPage();
@@ -10272,6 +10272,8 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
  * A field with an extension's editor (samples/Example.OpeningHoursEditor: the opening hours of a page of its own): edited by
  * keyboard, copied to other days, saved and read again; the core's problem at its day; undone over the page; read-only;
  * loading without moving the form; the built-in editor when the script is missing or throws; Norwegian, dark, a phone.
+ * Then the extension's section at /admin/opening-hours: the panel, Find and the trail; two pages linked together and an
+ * address with search; its loading and failure pages in English and German, light and dark, on a desktop and at 320 px.
  */
 export async function extensionsFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -10456,6 +10458,122 @@ export async function extensionsFlow({ browser, host, storageState, out, dev }) 
   await e.context.close();
   await asDev("POST", `entries/${entry}/leases/release`, { locale: "en" });
   ok("the hours fit a phone, read in Norwegian and are plain text when someone else has the page");
+
+  // 8. The extension's own section at /admin/opening-hours: the panel, Find and the trail name it; its tabs lead to its pages, and
+  // an address by hand gives the section the same search as its own link.
+  const s = await open({ storageState });
+  const heading = (page, name) => page.getByTestId("section-root").getByRole("heading", { level: 1, name }).waitFor({ timeout: 15_000 });
+  const headingFocused = (page, name) =>
+    until(async () => `the heading "${name}" isn't focused: ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 200))}`, () => page.evaluate((text) => document.activeElement?.tagName === "H1" && document.activeElement.textContent === text, name), 20);
+  await s.page.goto(`${host}/admin/opening-hours`);
+  await heading(s.page, "Opening hours");
+  await headingFocused(s.page, "Opening hours");
+  await s.page.getByTestId("breadcrumbs").getByText("Opening hours").waitFor({ timeout: 10_000 }).catch(async () => fail(`the trail doesn't name the section: ${await s.page.getByTestId("breadcrumbs").innerText()}`));
+  const foot = s.page.getByRole("navigation", { name: "More sections" });
+  await foot.getByRole("link", { name: "Opening hours" }).waitFor({ timeout: 10_000 });
+  const footNames = await foot.getByRole("link").evaluateAll((links) => links.map((link) => link.textContent?.trim() ?? ""));
+  const at = footNames.indexOf("Opening hours");
+  const statistics = footNames.indexOf("Statistics");
+  if (at === -1 || statistics === -1 || at > statistics) fail(`the extension's section isn't before Statistics in the panel's foot: ${footNames.join(", ")}`);
+  await s.page.getByTestId("section-tabs").getByRole("link", { name: "The usual week" }).click();
+  await heading(s.page, "The usual week");
+  await headingFocused(s.page, "The usual week");
+  if (!s.page.url().endsWith("/admin/opening-hours/week")) fail(`the link to the week went to ${s.page.url()}`);
+  await s.page.getByRole("link", { name: "Show open days only" }).click();
+  await s.page.getByRole("link", { name: "Show all days" }).waitFor({ timeout: 5_000 });
+  if (!s.page.url().endsWith("/admin/opening-hours/week?open=true")) fail(`the link to the open days went to ${s.page.url()}`);
+  await s.page.goto(`${host}/admin/opening-hours/week?open=true`);
+  await heading(s.page, "The usual week");
+  if ((await s.page.locator("main dt").count()) !== 5) fail("an address with ?open=true doesn't show the five open days");
+  await s.page.goto(`${host}/admin/`);
+  await s.page.getByTestId("panel").waitFor({ timeout: 15_000 });
+  await s.page.keyboard.press("Control+k");
+  const palette = s.page.getByTestId("palette");
+  await palette.waitFor({ timeout: 10_000 });
+  const goTo = palette.getByRole("option", { name: "Go to Opening hours" });
+  await goTo.waitFor({ timeout: 15_000 }).catch(async () => fail(`Find doesn't offer the section: ${await palette.innerText()}`));
+  await goTo.click();
+  await heading(s.page, "Opening hours");
+  await check(s.page, s.errors, "the opening hours section from Find", { strict: true });
+  await s.context.close();
+  ok("the extension's section is in the panel, Find and the trail, its pages link to each other, and an address keeps its search");
+
+  // 9. The same looks for each: the title with the focus while the script is held, the extension's page with its heading in the same
+  // place, its second page, and the failure pages: a script that is missing, and a section that throws on a page of its own.
+  const phone = { width: 320, height: 640 };
+  const looks = [
+    { lang: "en", theme: "light", title: "Opening hours", week: "The usual week", reload: "Reload" },
+    { lang: "de", theme: "dark", title: "Öffnungszeiten", week: "Übliche Woche", reload: "Neu laden" },
+    { lang: "en", theme: "dark", viewport: phone, title: "Opening hours", week: "The usual week", reload: "Reload" },
+    { lang: "de", theme: "light", viewport: phone, title: "Öffnungszeiten", week: "Übliche Woche", reload: "Neu laden" },
+  ];
+  const throwing = 'export default { section: { component() { throw new Error("broken on purpose"); } } };';
+  for (const { title, week, reload, ...look } of looks) {
+    const name = `${look.lang}-${look.theme}-${look.viewport ? "phone" : "desktop"}`;
+    const v = await open({ storageState, ...look });
+    const picture = async (shot, errors = v.errors) => {
+      await axeCheck(v.page, `${shot} (${name})`, { strict: true });
+      await cspCheck(v.page, `${shot} (${name})`, errors);
+      await noSidewaysScroll(v.page, `${shot} (${name})`);
+      await shoot(v.page, `${shot}-${name}`);
+    };
+    let release = () => {};
+    const held = new Promise((resolve) => (release = resolve));
+    await v.page.route(script, async (route) => {
+      await held;
+      await route.continue();
+    });
+    await v.page.goto(`${host}/admin/opening-hours`);
+    const loading = v.page.getByTestId("section-loading");
+    await loading.locator(".loading").waitFor({ timeout: 15_000 });
+    await headingFocused(v.page, title);
+    await picture("section-loading");
+    const before = await loading.locator("h1").boundingBox();
+    release();
+    await heading(v.page, title);
+    await headingFocused(v.page, title);
+    const after = await v.page.getByTestId("section-root").locator("h1").boundingBox();
+    if (before?.x !== after?.x || before?.y !== after?.y || before?.height !== after?.height) fail(`the heading moved when the section showed (${name}): ${JSON.stringify({ before, after })}`);
+    await quiet(v.page);
+    await picture("section");
+    if (look.viewport) {
+      await v.page.getByTestId("panel-toggle").click();
+      const person = await v.page.locator(".side-panel-foot .person-button").boundingBox();
+      for (const link of await v.page.locator(".panel-nav-foot .nav-link").all()) {
+        const box = await link.boundingBox();
+        if (box.x < 0 || box.x + box.width > person.x) fail(`"${await link.innerText()}" doesn't fit in the panel's foot (${name})`);
+      }
+      await picture("section-panel");
+      await v.page.getByTestId("panel-close").click();
+    }
+    await v.page.goto(`${host}/admin/opening-hours/week`);
+    await heading(v.page, week);
+    await quiet(v.page);
+    await picture("section-week");
+    await v.page.unroute(script);
+
+    for (const [kind, shot, path, answer] of [
+      ["load", "section-failed", "", { status: 404, contentType: "text/plain", body: "Not found" }],
+      ["render", "section-stopped", "/week", { status: 200, contentType: "text/javascript", body: throwing }],
+    ]) {
+      v.errors.length = 0;
+      await v.page.route(script, (route) => route.fulfill(answer));
+      await v.page.goto(`${host}/admin/opening-hours${path}`);
+      const failed = v.page.getByTestId("section-failed");
+      await failed.waitFor({ timeout: 20_000 });
+      if ((await failed.getAttribute("data-kind")) !== kind) fail(`the section failed as ${await failed.getAttribute("data-kind")}, not ${kind}`);
+      await headingFocused(v.page, title);
+      await failed.getByRole("button", { name: reload }).waitFor();
+      if ((await v.page.getByTestId("section-start").count()) !== (path === "" ? 0 : 1)) fail(`the way to the section's first page is wrong at "${path}"`);
+      const why = kind === "load" ? "Admin extension 'opening-hours'" : "broken on purpose";
+      if (!v.errors.some((error) => error.includes(why))) fail(`the console doesn't say why: ${v.errors.join(" | ")}`);
+      if ((await failed.innerText()).includes("broken on purpose")) fail("the failure page shows the technical reason");
+      await picture(shot, v.errors.filter((error) => !error.includes("opening-hours") && !error.includes("broken on purpose")));
+      await v.page.unroute(script);
+    }
+    await v.context.close();
+  }
+  ok("the section's title stays in its place from loading to its own page, and a failure says what to do, in English and German, light and dark, and at 320 px");
   return written;
 }
 

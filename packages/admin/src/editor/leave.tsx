@@ -11,6 +11,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import { toMarkdown, toPlainText, type RichText } from "@aronia-cms/richtext";
 import { errorText } from "../api.js";
 import { useWorkingIn } from "../app.js";
+import { LeaveQuestion } from "../components/LeaveQuestion.js";
 import { ProblemNotice } from "../components/Problem.js";
 import { Button, Notice } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
@@ -185,34 +186,7 @@ const NO_FIELDS: FormFields = { any: () => false, redrawn: () => false };
 /** Before a field goes with text in it that isn't a value yet ("12x" in a number): going on is the first answer. */
 export function UnfinishedDialog({ isOpen, onKeep, onDiscard }: { isOpen: boolean; onKeep: () => void; onDiscard: () => void }) {
   const { t } = useI18n();
-  return (
-    <ModalOverlay
-      className="modal-overlay"
-      isOpen={isOpen}
-      onOpenChange={(open) => {
-        if (!open) onKeep();
-      }}
-    >
-      <Modal className="modal">
-        <Dialog role="alertdialog" className="dialog" data-testid="unfinished-dialog">
-          <Heading slot="title" className="dialog-title">
-            {t("editor.unfinished.title")}
-          </Heading>
-          <div className="dialog-body">
-            <p>{t("surface.unfinished")}</p>
-          </div>
-          <div className="dialog-actions">
-            <Button variant="primary" onPress={onKeep} autoFocus>
-              {t("surface.goOn")}
-            </Button>
-            <Button variant="danger" onPress={onDiscard}>
-              {t("editor.leave.confirm")}
-            </Button>
-          </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
-  );
+  return <LeaveQuestion isOpen={isOpen} title={t("editor.unfinished.title")} text={t("surface.unfinished")} stay={t("surface.goOn")} leave={t("editor.leave.confirm")} onStay={onKeep} onLeave={onDiscard} testId="unfinished" />;
 }
 
 /** Whether the person stays with the same entry, language and layer (another mode, or a field of it): the form stays open. */

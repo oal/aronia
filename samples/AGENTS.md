@@ -10,7 +10,7 @@
   preview with a token of its own site); pictures of both sites in `artifacts/e2e-razor/shots`. The site-only host runs on
   5198 (`ARONIA_E2E_RAZOR_SITE_PORT`).
 - `samples/Example.OpeningHoursEditor` is an admin extension as someone outside this repository would write one: it uses only the public
-  API (`AddAdminExtension` and `@aronia-cms/admin-extensions`). Both hosts add it, for the landing page's opening hours. Its build embeds
+  API (`AddAdminExtension` and `@aronia-cms/admin-extensions`). Both hosts add it, for the landing page's opening hours and the section at `/admin/opening-hours`. Its build embeds
   `admin/dist`, which is never committed.
 - After a change to the sample model, regenerate the front end's types:
   `cd samples && dotnet run --project ../src/Aronia.Cli -- codegen`, and commit `samples/web/src/aronia.gen.ts`

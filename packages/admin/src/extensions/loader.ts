@@ -140,10 +140,13 @@ export function loadExtension(config: AdminExtensionConfig): Entry {
   return entry;
 }
 
-/** The state of an extension, subscribing while a field is shown and starting its 10-second limit then. */
-export function useExtension(config: AdminExtensionConfig): ExtensionLoadState {
+const WAITING: ExtensionLoadState = { status: "loading" };
+
+/** The state of an extension, subscribing while a field is shown and starting its 10-second limit then. Null: not to be loaded yet. */
+export function useExtension(config: AdminExtensionConfig | null): ExtensionLoadState {
   const subscribe = useCallback(
     (listener: () => void) => {
+      if (config === null) return () => undefined;
       const entry = loadExtension(config);
       entry.listeners.add(listener);
       startTimer(entry, config);
@@ -161,7 +164,7 @@ export function useExtension(config: AdminExtensionConfig): ExtensionLoadState {
     },
     [config],
   );
-  const getSnapshot = () => loadExtension(config).state;
+  const getSnapshot = () => (config === null ? WAITING : loadExtension(config).state);
   return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 }
 

@@ -31,7 +31,7 @@ import type { PanelTab } from "../model/panel.js";
 import { asNoun } from "../pages/content/parts.js";
 import { useToSharedDraft } from "../pages/content/scope.js";
 import { Icon, type IconName } from "./icons.js";
-import { SECTIONS } from "./sections.js";
+import { useSections, type SectionPath } from "./sections.js";
 import type { PanelState } from "./FramePanel.js";
 import { EntryStatusBadge, StateBadge } from "./ui.js";
 
@@ -370,6 +370,7 @@ function Results({
 }) {
   const i18n = useI18n();
   const { t } = i18n;
+  const sections = useSections();
   const { api, resolvePreview } = useApp();
   const access = useAccessIn(useWorkingIn().changeset);
   const navigate = useNavigate();
@@ -580,9 +581,9 @@ function Results({
   if (!address) {
     const today = t("palette.goTo", { section: t("panel.today") });
     if (matches(today)) options.push({ id: "s:today", group: "sections", label: today, icon: "clock", run: onToday });
-    for (const section of SECTIONS.filter((s) => s.shows?.(access.data) ?? true)) {
-      const label = t("palette.goTo", { section: t(section.label) });
-      if (matches(label) || matches(t(section.label)))
+    for (const section of sections) {
+      const label = t("palette.goTo", { section: section.label });
+      if (matches(label) || matches(section.label))
         options.push({
           id: `s:${section.to}`,
           group: "sections",
@@ -590,7 +591,8 @@ function Results({
           icon: section.icon,
           run: () => {
             onClose();
-            void navigate({ to: section.to });
+            if (section.extension !== undefined) void navigate({ to: "/$section/$", params: { section: section.extension, _splat: "" } });
+            else void navigate({ to: section.to as SectionPath });
           },
         });
     }

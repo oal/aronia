@@ -46,6 +46,13 @@ export const nb: Catalog = {
   "pageError.title": "Kunne ikke laste siden",
   "pageError.text": "CMS-et kan ha blitt oppdatert siden du åpnet denne fanen, eller det kan være utilgjengelig akkurat nå. Last inn på nytt for å prøve igjen.",
   "pageError.reload": "Last inn på nytt",
+  "section.failed.load.title": "Kunne ikke laste denne seksjonen",
+  "section.failed.load.text": "CMS-et kan ha blitt oppdatert siden du åpnet denne fanen, eller det kan være utilgjengelig akkurat nå. Last inn på nytt for å prøve igjen. Si fra til en administrator hvis det ikke hjelper.",
+  "section.failed.render.title": "Denne seksjonen sluttet å virke",
+  "section.failed.render.text": "Endringer du ikke hadde lagret her, kan være tapt. Last inn på nytt for å åpne den igjen. Hvis det fortsetter å skje, fortell en administrator hva du gjorde.",
+  "section.failed.unusable.title": "Denne seksjonen kan ikke åpnes",
+  "section.failed.version.text": "Den er laget for en annen versjon av CMS-et, og det hjelper ikke å laste inn på nytt. Be en administrator oppdatere den.",
+  "section.failed.missing.text": "Den er ikke satt opp riktig, og det hjelper ikke å laste inn på nytt. Si fra til en administrator.",
 
   "common.loading": "Laster …",
   "common.retry": "Prøv igjen",

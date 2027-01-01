@@ -4,6 +4,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import type { ComponentType, ReactNode } from "react";
 import type { AdminIconName } from "./components.js";
+import type { ExtensionSection } from "./sections.js";
 
 /** One of the core's messages about the field, placed relative to it. */
 export interface EditorProblem {
@@ -66,6 +67,8 @@ export interface AdminExtension {
    */
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each editor has its own value type
   editors?: Readonly<Record<string, ExtensionEditor<any>>>;
+  /** The section the extension adds, if it has one. */
+  section?: ExtensionSection;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each editor has its own value type
@@ -216,3 +219,6 @@ export interface NoticeProps {
 }
 
 export type { AuthoringClient };
+
+// Sections: the section an extension adds, its props, links and leave question.
+export type { EntryLinkProps, ExtensionSection, LeaveQuestionTexts, SectionLinkProps, SectionNavigate, SectionProps, SectionTarget } from "./sections.js";

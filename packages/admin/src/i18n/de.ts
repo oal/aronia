@@ -47,6 +47,13 @@ export const de: Catalog = {
   "pageError.title": "Diese Seite konnte nicht geladen werden",
   "pageError.text": "Das CMS wurde möglicherweise aktualisiert, seit Sie diesen Tab geöffnet haben, oder ist gerade nicht erreichbar. Laden Sie die Seite neu, um es erneut zu versuchen.",
   "pageError.reload": "Neu laden",
+  "section.failed.load.title": "Dieser Bereich konnte nicht geladen werden",
+  "section.failed.load.text": "Das CMS wurde möglicherweise aktualisiert, seit Sie diesen Tab geöffnet haben, oder ist gerade nicht erreichbar. Laden Sie die Seite neu, um es erneut zu versuchen. Wenn das nicht hilft, wenden Sie sich an einen Administrator.",
+  "section.failed.render.title": "Dieser Bereich funktioniert nicht mehr",
+  "section.failed.render.text": "Änderungen, die Sie hier noch nicht gespeichert hatten, sind möglicherweise verloren. Laden Sie die Seite neu, um den Bereich wieder zu öffnen. Wenn es erneut passiert, teilen Sie einem Administrator mit, was Sie gerade getan haben.",
+  "section.failed.unusable.title": "Dieser Bereich kann nicht geöffnet werden",
+  "section.failed.version.text": "Er wurde für eine andere Version des CMS erstellt. Neu laden hilft nicht. Bitten Sie einen Administrator, ihn zu aktualisieren.",
+  "section.failed.missing.text": "Er ist nicht richtig eingerichtet. Neu laden hilft nicht. Wenden Sie sich an einen Administrator.",
 
   // Shared
   "common.loading": "Wird geladen…",

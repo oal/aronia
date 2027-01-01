@@ -41,77 +41,104 @@ An editor for an object draws the whole object. `[ReadOnly]` and `[Hidden]` on a
 
 The editor components are `TextInputField`, `TimeField`, `SelectField`, `CheckboxField`, `FieldProblems`, `Button`, `Notice`, `Badge` and `TextAreaField`. `Button` also takes `icon` (a name from `AdminIconName`), `tip` (a tooltip on hover or focus) and `testId`. `Notice` takes `testId`.
 
-## Drawing a section's page
+## Adding a section
 
-These are the admin's own components and hooks, so a section keeps the admin's look, language, focus and dialogs.
+An extension may declare one section in C# with `.Section(s => s.Title("en", "Opening hours").Icon("clock").ShownFor("entries.find"))`. The English title is required, and the icon and operations name what the admin lists and shows it for. It is served at `/admin/{extension}`. The smallest page is one component:
 
 ```tsx
+import { defineExtension, DocumentPage, type SectionProps } from "@aronia-cms/admin-extensions";
+
+export function HoursSection({ path, search }: SectionProps) {
+  return <DocumentPage title="Opening hours">Path: {path.join("/")}</DocumentPage>;
+}
+
+export default defineExtension({ section: { component: HoursSection } });
+```
+
+`path` is the decoded path after the section's name (`["week"]` at `/admin/opening-hours/week`), and `search` has the address's values as text: `?page=2` gives `"2"`, and a key written twice gives a JSON list. The host keeps the same rules for the section's name as the admin (`tests/fixtures/admin-sections/addresses.json`).
+
+Here is the same section with tabs, a drawer and a leave question:
+
+```tsx
+import { useState } from "react";
 import {
-  Badge,
   Button,
   DocumentPage,
   DocumentPart,
-  EmptyDocument,
+  Drawer,
   SectionTabs,
+  TextAreaField,
+  useFormats,
+  useLeaveQuestion,
   useMessages,
+  type SectionProps,
 } from "@aronia-cms/admin-extensions";
 
-function FormsPage() {
-  const t = useMessages({
-    en: {
-      title: "Contact us",
-      forms: "Forms",
-      inbox: "Inbox",
-      spam: "Spam",
-      submissions: { one: "{count} submission", other: "{count} submissions" },
-    },
-    nb: {
-      title: "Kontakt oss",
-      forms: "Skjemaer",
-      inbox: "Innboks",
-      spam: "Søppelpost",
-      submissions: { one: "{count} innsending", other: "{count} innsendinger" },
-    },
+const messages = {
+  en: {
+    title: "Opening hours",
+    week: "The usual week",
+    note: "Note",
+    openWeek: "Open the usual week",
+    drawerText: "A page gets these hours when you add opening hours to it.",
+    close: "Close",
+    leaveTitle: "Leave without saving?",
+    leaveText: "Your note is not saved.",
+    stay: "Keep editing",
+    leave: "Leave",
+  },
+};
+
+export function OpeningHoursSection({ path, search }: SectionProps) {
+  const t = useMessages(messages);
+  const formats = useFormats();
+  const [note, setNote] = useState("");
+  const [drawer, setDrawer] = useState(false);
+  useLeaveQuestion(note.length > 0, {
+    title: t("leaveTitle"),
+    text: t("leaveText"),
+    stay: t("stay"),
+    leave: t("leave"),
   });
+  const week = path[0] === "week";
   return (
-    <DocumentPage title={t("title")} trail={[{ label: t("forms") }]} description={t("submissions", { count: 12 })} badge={<Badge tone="success">Live</Badge>}>
+    <DocumentPage title={week ? t("week") : t("title")}>
       <SectionTabs
-        label="Form sections"
+        label={t("title")}
         tabs={[
-          { label: t("inbox"), path: ["f1"], count: 12, current: true },
-          { label: t("spam"), path: ["f1", "spam"], count: 0 },
+          { label: t("title"), path: [] },
+          { label: t("week"), path: ["week"], search: { open: "true" } },
         ]}
-        link={(props) => (
-          <a
-            href={`#${props.path.join("/")}`}
-            className="tab"
-            aria-current={props.current ? "page" : undefined}
-            data-testid={props.testId}
-          >
-            {props.children}
-          </a>
-        )}
       />
-      <DocumentPart title="Details">
-        <dl>
-          <dt>Submissions</dt>
-          <dd>12</dd>
-        </dl>
+      <DocumentPart title={t("title")} description={formats.day(new Date())}>
+        <p>{search["open"] === "true" ? t("week") : t("title")}</p>
+        <TextAreaField label={t("note")} value={note} onChange={setNote} rows={2} />
+        <Button variant="primary" isDisabled={!week} onPress={() => setDrawer(true)}>
+          {t("openWeek")}
+        </Button>
       </DocumentPart>
+      {drawer ? (
+        <Drawer
+          title={t("week")}
+          description={formats.day(new Date())}
+          onClose={() => setDrawer(false)}
+          actions={<Button onPress={() => setDrawer(false)}>{t("close")}</Button>}
+        >
+          <p>{t("drawerText")}</p>
+        </Drawer>
+      ) : null}
     </DocumentPage>
   );
 }
 ```
 
-`SectionTabs` takes the links of the section as a small adapter, `link`. The admin's `SectionLink` is passed there: it receives `path`, `search`, `current`, `testId` and `children`, and adds the `tab` class and `aria-current="page"` when `current` is true. Counts are written in the admin's language, and `0` shows while `null` or `undefined` does not. A tab's `testId` gives its count the same id with `-count` after it. Tabs that don't fit scroll sideways, and the current one is brought into view.
+- **`SectionTabs`** takes the tabs' `label`, `tabs` and nothing else. Each tab has a `label`, `path` and optional `search`, `count` and `testId`. `path: []` is the section's first page. The admin draws each tab with `SectionLink` and the admin's `tab` class. It marks the tab whose `path` is the address, or the longest one the address is below; `search` never counts, so a filter keeps its tab. There is one current tab, or none when no tab matches. Counts are written in the admin's language, and `0` shows while `null` or `undefined` does not. A tab's `testId` gives its count the same id with `-count` after it. Tabs that don't fit scroll sideways, and the current one is brought into view.
+- **`DocumentPage`** takes the page's `title`, which is its heading and its last step in the bar, `trail` for the steps before it, `description` a line under the heading, `badge` its state beside the name, `tools` the quieter buttons beside the heading, and `mainAction` the one main action, in the bar. The section's own title is the first step of the trail, linked to the section's first page; on the first page it is not repeated. A trail step has a `label` and an optional `path` and `search`: without a `path` it is only words.
+- **`DocumentPart`**: a part of the document in a card, with `title`, `description`, `badge`, `tools` and children. Set `bare` when what it holds has a card of its own, such as a table. Give it an `id` only when something points at its heading.
+- **`EmptyDocument`**: why there is nothing, with an `icon`, a `title` and optional children. It draws a card, or uses the card of the `DocumentPart` it is in.
+- **`useLeaveQuestion(unsaved, { title, text, stay, leave })`** asks in the admin's dialog before unsaved work is left on another path, and on closing the tab. A search change alone does not ask. Staying is the primary button and takes the focus.
 
-The document components are:
-
-- `DocumentPage`: the page's `title`, which is its heading and its last step in the bar. `trail` is the steps before it, `description` a line under the heading, `badge` its state beside the name, `tools` the quieter buttons beside the heading, and `mainAction` the one main action, in the bar.
-- `DocumentPart`: a part of the document in a card, with `title`, `description`, `badge`, `tools` and children. Set `bare` when what it holds has a card of its own, such as a table. Give it an `id` only when something points at its heading.
-- `EmptyDocument`: why there is nothing, with an `icon`, a `title` and optional children. It draws a card, or uses the card of the `DocumentPart` it is in.
-
-To say what was just done, draw a `Toast`. To say what went wrong, draw a `ProblemNotice` first in the page.
+A page drawn outside a section, as in a story or a test, needs `SectionNameContext` from the admin's runtime around it; extensions always run inside one.
 
 The other components are:
 
@@ -125,6 +152,8 @@ The other components are:
 - `Toast`: the admin's toast, with a `ToastMessage` (`id`, `text`, optional `action` and `link`), or `null` for nothing, and `onClose`. Draw it once in the section. While a `Drawer` is open the toast is drawn in the drawer, so its button can be reached.
 - `Button`: the admin's button, with `icon`, `tip` and `testId` in addition to its variants, sizes and states. `tip` also names a button that has only an icon.
 - `Notice`: the admin's notice, with `tone`, `title`, `children`, `role` and `testId`.
+
+The host's declaration also decides whether the section shows: the person needs one of its operations. A section has no built-in page to fall back to. While its script loads (up to 10 seconds), the admin shows the section's title as the focused heading, then moves focus to the extension's `h1` unless the person moved it, so start every page with one. A missing script after an upgrade reloads the admin once per build; otherwise the failure page says what happened and offers Reload. Another API version, or a script without a section, gets a failure page that says to ask an administrator. A throw while drawing or in an effect gets the failure page, and the rest of the admin stays usable. Another address in the section tries again. The technical reason is only in the browser's console. A throw in an event handler goes only to the console.
 
 ### Dialogs and drawers
 
@@ -181,6 +210,8 @@ Focus moves into the dialog or drawer when it opens and goes back to what opened
 - `useAdminLanguage()` is the UI language's code, such as `en` or `nb`.
 - `useFormats()` gives `dateTime`, `relative`, `day`, `number` and `languageName`, all in the admin's UI language. `dateTime` is medium length, `relative` takes an optional `now`, `day` is a UTC day short or long, and `languageName` names a language such as `nb`.
 - `useMessages(messages)` gives `t(key, params)`. Numbers in `params` are written in the admin's language. A text missing in the language shows in English. A key missing in English is a type error.
+- `SectionLink` links to a `path` and `search` inside the same section. `useSectionNavigate()` returns `(path, search) => void` for the same move. `EntryLink` opens an entry page, with an optional `locale` and `changeset`.
+- `useLeaveQuestion(unsaved, texts)` asks before leaving unsaved work, as described above.
 - `dryRun(api, operation, input, options?)` runs a typed call as a dry run and returns `{ result, token }`.
 - `confirmed(token, options?)` gives the real call's options with the dry run's `confirmToken` when there was one.
 - `dryRunOutdated(error)` says whether a confirmed call was refused because its dry run was out of date (`badConfirmToken`, `approvalStale` or `contentChanged`).
@@ -209,7 +240,7 @@ The form is chosen by `Intl.PluralRules` in the admin's language, from the numbe
 
 ## Types
 
-The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabLinkProps`, `SectionTabsProps`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
+The package exports these public types beside the functions and components: `AdminExtension`, `AdminIconName`, `AdminActor`, `ActorLike`, `BadgeTone`, `BadgeProps`, `TextAreaFieldProps`, `LoadingProps`, `ProblemNoticeProps`, `DocumentCrumb`, `DocumentPageProps`, `DocumentPartProps`, `EmptyDocumentProps`, `SectionTab`, `SectionTabsProps`, `SectionProps`, `SectionTarget`, `SectionLinkProps`, `SectionNavigate`, `EntryLinkProps`, `LeaveQuestionTexts`, `ExtensionSection`, `ToastMessage`, `ToastProps`, `DialogProps`, `DrawerProps`, `SiteNameProps`, `IconProps`, `Formats`, `DryRun`, `Plural`, `Message`, `MessageCatalogs`, `MessageKeyOf`, `Translate`, and the Authoring API's `AuthoringClient`, `AuthoringCallOptions`, `AuthoringInput`, `AuthoringOperationName` and `AuthoringResult`.
 
 ## Styling
 

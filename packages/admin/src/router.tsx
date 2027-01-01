@@ -1,8 +1,10 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, Outlet, redirect, retainSearchParams, useRouterState, type RouterHistory } from "@tanstack/react-router";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, Outlet, parseSearchWith, redirect, retainSearchParams, stringifySearchWith, useRouterState, type RouterHistory } from "@tanstack/react-router";
+import { Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
+import { parseExactly, searchAsText } from "./extensions/sections/search.js";
+import { SectionPage } from "./extensions/sections/SectionHost.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
 import { readPreviewSearch, type PreviewSearch } from "./editor/preview/address.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
@@ -495,6 +497,21 @@ const events = createRoute({
 /** The sites as the host has them, for everybody: it asks for no permission. */
 const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: () => <Suspense fallback={<EditorLoading />}><SiteSettings /></Suspense> });
 
+/**
+ * One route for every section an admin extension adds (ADR 0047): `/$section/$`.
+ * The extension's name is the first segment, the rest of the address is its own path, and the admin's own routes win.
+ */
+const extensionSection = createRoute({
+  getParentRoute: () => root,
+  path: "/$section/$",
+  component: function ExtensionSectionRoute() {
+    const { section: name, _splat } = extensionSection.useParams();
+    const search = extensionSection.useSearch();
+    const text = useMemo(() => searchAsText(search), [search]);
+    return <SectionPage name={name} splat={_splat} search={text} />;
+  },
+});
+
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsSection });
 
 const general = createRoute({ getParentRoute: () => settings, path: "/", component: GeneralSettings });
@@ -520,11 +537,11 @@ const siteSettings = createRoute({
   },
 });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsIndex, form.addChildren([formInbox, formSpam, formRecipients])]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsIndex, form.addChildren([formInbox, formSpam, formRecipients])]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, extensionSection, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {
-  return createRouter({ routeTree, basepath: "/admin", ...(history ? { history } : {}), defaultPreload: false, defaultErrorComponent: PageError });
+  return createRouter({ routeTree, basepath: "/admin", parseSearch: parseSearchWith(parseExactly), stringifySearch: stringifySearchWith(JSON.stringify, parseExactly), ...(history ? { history } : {}), defaultPreload: false, defaultErrorComponent: PageError });
 }
 
 export function memoryRouter(path: string) {

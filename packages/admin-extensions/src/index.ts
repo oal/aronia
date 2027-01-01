@@ -3,7 +3,7 @@
 // their types and using one throws a clear error.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringInput, AuthoringOperationName, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { AdminActor, ActorLike, BadgeProps, DialogProps, DocumentPageProps, DocumentPartProps, DrawerProps, DryRun, EmptyDocumentProps, Formats, IconProps, LoadingProps, ProblemNoticeProps, SectionTabsProps, SiteNameProps, TextAreaFieldProps, ToastProps } from "./components.js";
-import type { AdminExtension, ButtonProps, CheckboxFieldProps, FieldProblemsProps, MessageCatalogs, NoticeProps, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate } from "./types.js";
+import type { AdminExtension, ButtonProps, CheckboxFieldProps, EntryLinkProps, FieldProblemsProps, LeaveQuestionTexts, MessageCatalogs, NoticeProps, SectionLinkProps, SectionNavigate, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate } from "./types.js";
 
 export { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 export type { AdminExtensionsApiVersion } from "./version.js";
@@ -15,14 +15,21 @@ export type {
   EditorField,
   EditorProblem,
   EditorProps,
+  EntryLinkProps,
   ExtensionComponent,
   ExtensionEditor,
+  ExtensionSection,
   FieldProblemsProps,
+  LeaveQuestionTexts,
   Message,
   MessageCatalogs,
   MessageKeyOf,
   NoticeProps,
   Plural,
+  SectionLinkProps,
+  SectionNavigate,
+  SectionProps,
+  SectionTarget,
   SelectFieldProps,
   SelectOption,
   TextInputFieldProps,
@@ -51,7 +58,6 @@ export type {
   LoadingProps,
   ProblemNoticeProps,
   SectionTab,
-  SectionTabLinkProps,
   SectionTabsProps,
   SiteNameProps,
   TextAreaFieldProps,
@@ -164,6 +170,26 @@ export function FieldProblems(_props: FieldProblemsProps): never {
 /** The admin's notice. */
 export function Notice(_props: NoticeProps): never {
   outside("Notice");
+}
+
+/** A link to a path and search inside the extension's own section. */
+export function SectionLink(_props: SectionLinkProps): never {
+  outside("SectionLink");
+}
+
+/** Goes to a path and search inside the extension's own section. */
+export function useSectionNavigate(): SectionNavigate {
+  outside("useSectionNavigate");
+}
+
+/** A link to an entry's page in the admin. */
+export function EntryLink(_props: EntryLinkProps): never {
+  outside("EntryLink");
+}
+
+/** Asks in the admin's dialog before unsaved work is left, and on closing the tab. */
+export function useLeaveQuestion(_unsaved: boolean, _texts: LeaveQuestionTexts): void {
+  outside("useLeaveQuestion");
 }
 
 /** The admin's text area. */

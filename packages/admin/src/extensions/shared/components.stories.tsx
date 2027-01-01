@@ -4,6 +4,7 @@ import { AroniaError } from "@aronia-cms/client";
 import { useState, type ReactNode } from "react";
 import { Frame } from "../../components/Shell.js";
 import { libraryHost } from "../../../testing/fixtures.js";
+import type { AdminExtensionConfig } from "../../config.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { Button, Notice } from "../runtime.js";
 import {
@@ -21,6 +22,7 @@ import {
   Toast,
 } from "./components.js";
 import type { AdminIconName } from "@aronia-cms/admin-extensions";
+import { SectionNameContext } from "../sections/context.js";
 
 const ICONS: readonly AdminIconName[] = [
   "home", "changesets", "settings", "chart", "inbox", "content", "folder", "pencil", "trash", "restore", "menu", "filter",
@@ -30,12 +32,24 @@ const ICONS: readonly AdminIconName[] = [
   "expand", "info", "image", "search", "grid", "list", "video", "audio", "file", "focus", "lock", "point", "swap", "spark",
 ];
 
-const trail = [{ label: "Forms" }] as const;
+const trail = [{ label: "Inbox", path: ["f1"] }] as const;
+
+const FORMS: AdminExtensionConfig = {
+  name: "forms",
+  api: 1,
+  base: "/admin/static/ext/forms/",
+  script: "index-abc123.js",
+  styles: [],
+  editors: [],
+  section: { titles: { en: "Forms", nb: "Skjemaer" }, icon: "inbox", operations: ["entries.find"] },
+};
 
 function InFrame({ children, path = "/forms/f1" }: { children: ReactNode; path?: string }) {
   return (
     <StoryRouter path={path}>
-      <Frame>{children}</Frame>
+      <Frame>
+        <SectionNameContext.Provider value="forms">{children}</SectionNameContext.Provider>
+      </Frame>
     </StoryRouter>
   );
 }
@@ -54,34 +68,19 @@ function refusal(): AroniaError {
   });
 }
 
-function LinkTab(props: { path: readonly string[]; search: Readonly<Record<string, string>>; current: boolean; testId?: string | undefined; children?: ReactNode }) {
-  const query = new URLSearchParams(props.search).toString();
-  return (
-    <a
-      href={`#${props.path.join("/")}${query ? `?${query}` : ""}`}
-      className="tab"
-      aria-current={props.current ? "page" : undefined}
-      data-testid={props.testId}
-    >
-      {props.children}
-    </a>
-  );
-}
-
 function TabsShow({ withCounts = true }: { withCounts?: boolean }) {
   return (
-    <div className="story-pad">
+    <InFrame>
       <SectionTabs
         label="Form sections"
-        link={(props) => <LinkTab {...props} />}
         tabs={[
-          { label: "Inbox", path: ["f1"], count: withCounts ? 12 : null, current: true, testId: "tab-inbox" },
+          { label: "Inbox", path: ["f1"], count: withCounts ? 12 : null, testId: "tab-inbox" },
           { label: "Spam", path: ["f1", "spam"], count: withCounts ? 0 : null, testId: "tab-spam" },
           { label: "Recipients", path: ["f1", "recipients"], search: { show: "all" }, testId: "tab-recipients" },
         ]}
       />
       <p className="section-text">The form's inbox, as its tabs open it.</p>
-    </div>
+    </InFrame>
   );
 }
 
@@ -110,7 +109,7 @@ function ToastShow() {
 const meta = {
   title: "Extensions/Components",
   component: Button,
-  parameters: { layout: "fullscreen", fakeHost: libraryHost() },
+  parameters: { layout: "fullscreen", fakeHost: libraryHost(), extensions: [FORMS] },
 } satisfies Meta<typeof Button>;
 
 export default meta;
@@ -122,8 +121,7 @@ function ManyTabs() {
   return (
     <SectionTabs
       label="Bereiche des Formulars"
-      link={(props) => <LinkTab {...props} />}
-      tabs={MANY.map((label, index) => ({ label, path: ["f1", String(index)], count: index < 2 ? 1204 - index * 1204 : null, current: index === 5 }))}
+      tabs={MANY.map((label, index) => ({ label, path: ["f1", String(index)], count: index < 2 ? 1204 - index * 1204 : null }))}
     />
   );
 }
@@ -167,10 +165,10 @@ export const DocumentPageStory: Story = {
 /** Long words everywhere: they wrap, the tabs scroll sideways to the one shown, and the main action stays in the bar. */
 export const DocumentPageLong: Story = {
   render: () => (
-    <InFrame>
+    <InFrame path="/forms/f1/5">
       <DocumentPage
         title="Anmeldung zur Veranstaltungsreihe Grundstücksverkehrsgenehmigungszuständigkeit und Gartenpflege"
-        trail={[{ label: "Formulare" }, { label: "Veranstaltungsanmeldungen und Warteliste" }]}
+        trail={[{ label: "Formulare", path: ["forms"] }, { label: "Veranstaltungsanmeldungen und Warteliste" }]}
         description={
           <>
             <SiteName site="main" /> <Badge>Nicht veröffentlicht</Badge>
@@ -222,7 +220,7 @@ export const DocumentPageFailed: Story = {
 /** A part with nothing to show: the words stand in the part's own card. */
 export const EmptyDocumentStory: Story = {
   render: () => (
-    <InFrame>
+    <InFrame path="/forms">
       <DocumentPage title="Forms">
         <DocumentPart title="All forms">
           <EmptyDocument icon="inbox" title="No forms yet">
@@ -249,7 +247,7 @@ export const SectionTabsStory: Story = { render: () => <TabsShow /> };
 export const SectionTabsWithoutCounts: Story = { render: () => <TabsShow withCounts={false} /> };
 
 /** More tabs than there is room for: they scroll sideways, and the one shown is in view. */
-export const SectionTabsMany: Story = { render: () => <div className="story-pad"><ManyTabs /></div> };
+export const SectionTabsMany: Story = { render: () => <InFrame path="/forms/f1/5"><ManyTabs /></InFrame> };
 
 /** The admin's button variants, with icons, a tooltip and a test id. */
 export const ButtonStory: Story = {

@@ -152,3 +152,5 @@ export function Notice(props: NoticeProps): ReactNode {
 // The components and hooks an extension's section draws whole pages with (extensions/shared).
 export { Badge, Dialog, DocumentPage, DocumentPart, Drawer, EmptyDocument, Icon, Loading, NotFound, ProblemNotice, SectionTabs, SiteName, TextAreaField, Toast } from "./shared/components.js";
 export { confirmed, dryRun, dryRunOutdated, isAroniaError, useActorName, useFormats, useMe } from "./shared/hooks.js";
+// The section's own link, navigation, entry link and leave question (extensions/sections/runtime.tsx).
+export { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "./sections/runtime.js";

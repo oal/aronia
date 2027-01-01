@@ -2,7 +2,7 @@
   "name": "example-opening-hours",
   "private": true,
   "type": "module",
-  "description": "The sample admin extension's editor: a week's opening hours.",
+  "description": "The sample admin extension: an editor for a week's opening hours, and a small section.",
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc --noEmit",
@@ -11,7 +11,9 @@
   "devDependencies": {
     "@aronia-cms/admin-extensions": "workspace:*",
     "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
     "react": "19.3.1",
+    "react-dom": "19.3.1",
     "vite": "8.4.0"
   }
 }

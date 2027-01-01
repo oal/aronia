@@ -10,12 +10,14 @@ import {
   DocumentPart,
   Drawer,
   EmptyDocument,
+  EntryLink,
   FieldProblems,
   Icon,
   Loading,
   NotFound,
   Notice,
   ProblemNotice,
+  SectionLink,
   SectionTabs,
   SelectField,
   SiteName,
@@ -32,8 +34,10 @@ import {
   useAdminLanguage,
   useAuthoring,
   useFormats,
+  useLeaveQuestion,
   useMe,
   useMessages,
+  useSectionNavigate,
 } from "../src/index.js";
 
 const outside = /@aronia-cms\/admin-extensions can only be used inside the Aronia admin/;
@@ -62,13 +66,17 @@ describe("the public package outside the admin", () => {
     expect(() => DocumentPage({ title: "Forms" })).toThrow(outside);
     expect(() => DocumentPart({ id: "a", title: "A", children: null })).toThrow(outside);
     expect(() => EmptyDocument({ icon: "inbox", title: "Nothing" })).toThrow(outside);
-    expect(() => SectionTabs({ label: "Tabs", tabs: [], link: () => null })).toThrow(outside);
+    expect(() => SectionTabs({ label: "Tabs", tabs: [] })).toThrow(outside);
     expect(() => Dialog({ title: "Title", onClose: () => undefined })).toThrow(outside);
     expect(() => Drawer({ labelledBy: "title", onClose: () => undefined })).toThrow(outside);
     expect(() => Toast({ message: null, onClose: () => undefined })).toThrow(outside);
     expect(() => Icon({ name: "inbox" })).toThrow(outside);
     expect(() => SiteName({ site: "main" })).toThrow(outside);
     expect(() => NotFound()).toThrow(outside);
+    expect(() => SectionLink({ path: ["a"], children: "A" })).toThrow(outside);
+    expect(() => useSectionNavigate()).toThrow(outside);
+    expect(() => EntryLink({ id: "e-1", children: "E" })).toThrow(outside);
+    expect(() => useLeaveQuestion(true, { title: "Leave?", text: "Unsaved", stay: "Stay", leave: "Leave" })).toThrow(outside);
     expect(() => useMe()).toThrow(outside);
     expect(() => useActorName()).toThrow(outside);
     expect(() => useFormats()).toThrow(outside);

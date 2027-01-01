@@ -14,15 +14,15 @@ import { FramePanel, usePanel, type PanelState } from "./FramePanel.js";
 import { Icon } from "./icons.js";
 import { useKeyboardRoom } from "./keyboard.js";
 import { SignOutProblem, useSignOut } from "./PersonMenu.js";
-import { SECTIONS } from "./sections.js";
+import { useSections, type Section } from "./sections.js";
 import { Toast } from "./Toast.js";
 import { Button } from "./ui.js";
 import { WorkingInClosed, WorkingInLeft, useWorkingState } from "./WorkingIn.js";
 
 /** The section a path is in (the longest match), for the default breadcrumb. */
-function sectionOf(pathname: string) {
+function sectionOf(pathname: string, sections: readonly Section[]) {
   const path = pathname.replace(/^\/admin/, "") || "/";
-  return [...SECTIONS].sort((a, b) => b.to.length - a.to.length).find((s) => path === s.to || path.startsWith(`${s.to}/`));
+  return [...sections].sort((a, b) => b.to.length - a.to.length).find((s) => path === s.to || path.startsWith(`${s.to}/`));
 }
 
 /** Whether a path is `/admin` itself. */
@@ -47,7 +47,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const { writable } = useWorkingState();
   const panel = usePanel();
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
-  const [plain, setPlain] = useState(false);
+  const [plainPage, setPlain] = useState(false);
   const [staged, setStaged] = useState<Staged | null>(null);
   const [stagedTitle, setStagedTitle] = useState<string | null>(null);
   // The site is the opened page's. The person may choose another beside it, until they open another page.
@@ -68,6 +68,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const waits = assistant?.waits ?? null;
   const waitsWords = useWaitsWords(assistant?.waitsUnseen ? waits : null);
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const sections = useSections();
   // An entry opened at a field (`?field=`, a click in the preview) focuses that field itself.
   const namesField = useRouterState({ select: (s) => typeof (s.location.search as { field?: unknown }).field === "string" });
   const settled = useRouterState({ select: (s) => s.status === "idle" && !s.isLoading });
@@ -79,10 +80,12 @@ export function Frame({ children }: { children: ReactNode }) {
   useMainHeadingFocus(settled ? pathname : null, firstPath, mainRef, namesField);
   usePartKeys(panelRef, mainRef, barRef);
   useNarrowedPanel(panel, panelRef, toggleRef);
-  const section = sectionOf(pathname);
-  const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: t(section.label) }] : []);
+  const section = sectionOf(pathname, sections);
+  // An extension's section says itself where its changes go: the switch has no say there, whether its page is a DocumentPage or not.
+  const plain = plainPage || section?.extension !== undefined;
+  const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: section.label }] : []);
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
-  const owner = section ? null : (SECTIONS.find((s) => s.to === crumbs?.[0]?.to)?.to ?? null);
+  const owner = section ? null : (sections.find((s) => s.to === crumbs?.[0]?.to)?.to ?? null);
   // Where edits go is the frame's colour: neutral for the shared draft, the changeset's teal, and attention once that
   // changeset no longer takes edits (its alert over the bar says so). A page where nothing goes to a draft is neutral too.
   const layer = plain || changeset === null ? "shared" : writable ? "changeset" : "closed";

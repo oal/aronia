@@ -36,6 +36,9 @@ import {
   useMessages,
 } from "../src/extensions/runtime.js";
 import { ConfirmDialog } from "../src/components/ui.js";
+import { Frame } from "../src/components/Shell.js";
+import type { AdminExtensionConfig } from "../src/config.js";
+import { SectionNameContext } from "../src/extensions/sections/context.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { libraryHost } from "../testing/fixtures.js";
 import { FakeAdmin, fakeHost, problem, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
@@ -53,6 +56,27 @@ function renderIn(ui: ReactNode, handler: Handler = () => undefined, options: Re
   return render(
     <FakeAdmin services={servicesFor(host, options)} queries={testQueryClient()}>
       {ui}
+    </FakeAdmin>,
+  );
+}
+
+const FORMS: AdminExtensionConfig = {
+  name: "forms",
+  api: 1,
+  base: "/admin/static/ext/forms/",
+  script: "index-abc123.js",
+  styles: [],
+  editors: [],
+  section: { titles: { en: "Forms", nb: "Skjemaer" }, icon: "inbox", operations: ["entries.find"] },
+};
+
+function renderSection(ui: ReactNode, path = "/forms", options: RenderOptions = {}) {
+  const host = fakeHost(() => undefined);
+  return render(
+    <FakeAdmin services={servicesFor(host, { extensions: [FORMS], ...options })} queries={testQueryClient()}>
+      <StoryRouter path={path}>
+        <SectionNameContext.Provider value="forms">{ui}</SectionNameContext.Provider>
+      </StoryRouter>
     </FakeAdmin>,
   );
 }
@@ -546,43 +570,73 @@ function inside(dialog: HTMLElement, testId: string): HTMLElement {
 }
 
 describe("SectionTabs", () => {
-  it("renders links through its adapter, marks the current tab and shows counts, zero included", async () => {
-    const seen: { path: readonly string[]; search: Readonly<Record<string, string>>; current: boolean; testId?: string }[] = [];
-    const tabs = [
-      { label: "Inbox", path: ["f1"], count: 1200, current: true, testId: "tab-inbox" },
-      { label: "Spam", path: ["f1", "spam"], count: 0, testId: "tab-spam" },
-      { label: "Recipients", path: ["f1", "recipients"], search: { q: "a" }, count: null, testId: "tab-recipients" },
-    ];
-    renderIn(
+  it("draws its own links, marks the current tab by the longest path, ignores search, and shows counts, zero included", async () => {
+    renderSection(
       <SectionTabs
         label="Form sections"
-        tabs={tabs}
-        link={(props) => {
-          seen.push({ path: props.path, search: props.search, current: props.current, ...(props.testId !== undefined ? { testId: props.testId } : {}) });
-          return (
-            <a
-              href={`/admin/forms/${props.path.join("/")}`}
-              className="tab"
-              aria-current={props.current ? "page" : undefined}
-              data-testid={props.testId}
-            >
-              {props.children}
-            </a>
-          );
-        }}
+        tabs={[
+          { label: "Inbox", path: ["f1"], count: 1200, testId: "tab-inbox" },
+          { label: "Spam", path: ["f1", "spam"], count: 0, testId: "tab-spam" },
+          { label: "Recipients", path: ["f1", "recipients"], search: { q: "a" }, count: null, testId: "tab-recipients" },
+          { label: "Spam detail", path: ["f1", "spam", "detail"], testId: "tab-detail" },
+        ]}
       />,
+      "/forms/f1/spam/detail?q=filter",
     );
-    const nav = screen.getByRole("navigation", { name: "Form sections" });
-    expect(within(nav).getByTestId("tab-inbox").getAttribute("aria-current")).toBe("page");
-    expect(within(nav).getByTestId("tab-inbox").textContent).toContain("Inbox");
+    const nav = await screen.findByRole("navigation", { name: "Form sections" });
+    expect(within(nav).getByTestId("tab-detail").getAttribute("aria-current")).toBe("page");
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(within(nav).getByTestId("tab-inbox-count").textContent).toBe("1,200");
     expect(within(nav).getByTestId("tab-spam").textContent).toContain("0");
     expect(within(nav).queryByTestId("tab-recipients-count")).toBeNull();
-    expect(seen).toEqual([
-      { path: ["f1"], search: {}, current: true, testId: "tab-inbox" },
-      { path: ["f1", "spam"], search: {}, current: false, testId: "tab-spam" },
-      { path: ["f1", "recipients"], search: { q: "a" }, current: false, testId: "tab-recipients" },
-    ]);
+    expect(within(nav).getByTestId("tab-inbox").getAttribute("href")).toBe("/admin/forms/f1");
+    expect(within(nav).getByTestId("tab-recipients").getAttribute("href")).toBe("/admin/forms/f1/recipients?q=a");
+    expect(within(nav).getByTestId("tab-detail").getAttribute("href")).toBe("/admin/forms/f1/spam/detail");
+  });
+
+  it("marks the longest tab the address is below, and leaves search out of it", async () => {
+    renderSection(
+      <SectionTabs
+        label="Form sections"
+        tabs={[
+          { label: "Inbox", path: ["f1"], testId: "tab-inbox" },
+          { label: "Spam", path: ["f1", "spam"], testId: "tab-spam" },
+        ]}
+      />,
+      "/forms/f1/spam/received?sort=old",
+    );
+    const nav = await screen.findByRole("navigation", { name: "Form sections" });
+    expect(within(nav).getByTestId("tab-spam").getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByTestId("tab-inbox").getAttribute("aria-current")).toBeNull();
+    cleanup();
+    renderSection(
+      <SectionTabs
+        label="Form sections"
+        tabs={[
+          { label: "Inbox", path: ["f1"], testId: "tab-inbox" },
+          { label: "Spam", path: ["f1", "spam"], testId: "tab-spam" },
+        ]}
+      />,
+      "/forms/other",
+    );
+    expect((await screen.findByRole("navigation", { name: "Form sections" })).querySelectorAll('[aria-current="page"]')).toHaveLength(0);
+  });
+
+  it("matches encoded segments and writes them encoded", async () => {
+    renderSection(
+      <SectionTabs
+        label="Form sections"
+        tabs={[
+          { label: "My page", path: ["my page"], testId: "tab-page" },
+          { label: "Under it", path: ["my page", "å"], testId: "tab-under" },
+        ]}
+      />,
+      "/forms/my%20page/%C3%A5?q=1",
+    );
+    const nav = await screen.findByRole("navigation", { name: "Form sections" });
+    expect(within(nav).getByTestId("tab-under").getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByTestId("tab-page").getAttribute("href")).toBe("/admin/forms/my%20page");
+    expect(within(nav).getByTestId("tab-under").getAttribute("href")).toBe("/admin/forms/my%20page/%C3%A5");
   });
 });
 
@@ -607,7 +661,7 @@ describe("the admin's components", () => {
   });
 
   it("draws the admin's Icon, Badge, TextAreaField, Loading, ProblemNotice, EmptyDocument, DocumentPart and DocumentPage", async () => {
-    renderIn(
+    renderSection(
       <div>
         <Icon name="inbox" />
         <Badge tone="success" testId="badge">
@@ -629,7 +683,7 @@ describe("the admin's components", () => {
         </DocumentPage>
       </div>,
     );
-    expect(screen.getByTestId("badge").textContent).toBe("Live");
+    expect((await screen.findByTestId("badge")).textContent).toBe("Live");
     expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
     expect(screen.getByText("Loading…")).toBeTruthy();
     expect(screen.getByText("Approval required")).toBeTruthy();
@@ -638,6 +692,35 @@ describe("the admin's components", () => {
     expect(screen.getByRole("heading", { level: 2, name: "A part" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Forms Draft" })).toBeTruthy();
     expect(document.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("puts the section's title first in the trail, linked to its first page, and does not repeat it there", async () => {
+    renderSection(
+      <Frame>
+        <DocumentPage title="The usual week" trail={[{ label: "Inbox", path: ["f1"] }, { label: "Notes" }]}>
+          <p>Body</p>
+        </DocumentPage>
+      </Frame>,
+      "/forms/f1/week",
+    );
+    const crumbs = await screen.findByTestId("breadcrumbs");
+    expect(within(crumbs).getByRole("link", { name: "Forms" }).getAttribute("href")).toBe("/admin/forms");
+    expect(within(crumbs).getByRole("link", { name: "Inbox" }).getAttribute("href")).toBe("/admin/forms/f1");
+    expect(within(crumbs).getByText("Notes")).toBeTruthy();
+    expect(within(crumbs).queryByRole("link", { name: "Notes" })).toBeNull();
+    expect(within(crumbs).getByText("The usual week").getAttribute("aria-current")).toBe("page");
+    cleanup();
+    renderSection(
+      <Frame>
+        <DocumentPage title="Forms">
+          <p>Body</p>
+        </DocumentPage>
+      </Frame>,
+      "/forms",
+    );
+    const root = await screen.findByTestId("breadcrumbs");
+    expect(root.textContent).toBe("Forms");
+    expect(within(root).queryByRole("link")).toBeNull();
   });
 
   it("names a button that has only an icon by its tip", () => {
