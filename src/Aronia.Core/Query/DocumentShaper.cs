@@ -487,7 +487,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         await ReferenceExpander.ExpandAllAsync(Schema, targets, async (ids, whole, token) =>
         {
             var rows = await LoadReferencedAsync(chain, urls, ids, whole, token).ConfigureAwait(false);
-            var known = new Dictionary<Guid, ReferencedEntry>();
+            var known = new Dictionary<Guid, ReferencedEntry>(rows.Count);
             foreach (var row in rows)
             {
                 // The document is the same whichever locale's URL the row carries.
@@ -568,7 +568,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
                 {
                     title = titleValue.GetString();
                 }
-                if (sys.TryGetProperty("url", out var urlValue) && urlValue.ValueKind == JsonValueKind.String)
+                if (row.Url is null && sys.TryGetProperty("url", out var urlValue) && urlValue.ValueKind == JsonValueKind.String)
                 {
                     url = urlValue.GetString();
                 }
@@ -695,7 +695,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         CancellationToken token)
     {
         var key = Site.Id + "|" + string.Join(",", chain) + "|" + urls?.Locale;
-        var rows = new List<ReferencedRow>();
+        var rows = new List<ReferencedRow>(ids.Count);
         var missing = new List<Guid>();
         foreach (var id in ids)
         {
@@ -710,7 +710,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         }
         if (missing.Count > 0)
         {
-            foreach (var row in await ReadAsync(store => store.GetReferencedAsync(scope.Source, Site.Id, chain, missing, [.. whole.Intersect(missing)], urls, token)).ConfigureAwait(false))
+            foreach (var row in await ReadAsync(store => store.GetReferencedAsync(scope.Source, Site.Id, chain, missing, whole.Count == 0 ? [] : [.. whole.Intersect(missing)], urls, token)).ConfigureAwait(false))
             {
                 scope.Cache.Add(key, row);
                 rows.Add(row);

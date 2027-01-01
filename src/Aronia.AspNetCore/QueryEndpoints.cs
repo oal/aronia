@@ -572,12 +572,15 @@ internal static class QueryEndpoints
     }
 
     /// <summary>An <see cref="IBufferWriter{T}"/> over a rented array: it grows by renting a larger one and returns each one when done.</summary>
-    private sealed class PooledBufferWriter(int initialCapacity) : IBufferWriter<byte>, IDisposable
+    internal sealed class PooledBufferWriter(int initialCapacity) : IBufferWriter<byte>, IDisposable
     {
         private byte[] _buffer = ArrayPool<byte>.Shared.Rent(initialCapacity);
         private int _written;
 
         public ReadOnlyMemory<byte> WrittenMemory => _buffer.AsMemory(0, _written);
+
+        /// <summary>Forgets what was written and keeps the array.</summary>
+        public void Clear() => _written = 0;
 
         public void Advance(int count) => _written += count;
 

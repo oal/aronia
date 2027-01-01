@@ -1439,16 +1439,20 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             r => MapRoute(r) with { PublishUntilTimes = StoredPublishUntil.Parse(r.GetText(15)) },
             ct, Sql.Text(siteId), Sql.Text(locale), Sql.Uuid(entryId));
 
+    /// <summary>
+    /// The routes of a kind (<c>$4</c>) that serve a full path. The kind is written <c>+$4</c>: compared with the bare parameter, a partial
+    /// index on <c>kind</c> makes SQLite plan by its value, and prepare the statement again each time one is bound.
+    /// </summary>
     internal const string HoldersSql = """
         SELECT r.site_id, r.locale, r.path, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, NULL AS anchor_path, r.status, r.location, r.source_entry_id, r.expires_at,
                r.id, r.anchor_route_id
         FROM routes r
-        WHERE r.site_id = $1 AND r.locale = $2 AND r.kind = $4 AND r.anchor_route_id IS NULL AND r.path = $3
+        WHERE r.site_id = $1 AND r.locale = $2 AND r.kind = +$4 AND r.anchor_route_id IS NULL AND r.path = $3
         UNION ALL
         SELECT r.site_id, r.locale, $3, r.entry_id, r.kind, r.created_at, r.anchor_key, r.anchor_entry_id, a.path, r.status, r.location, r.source_entry_id, r.expires_at,
                r.id, r.anchor_route_id
         FROM routes a
-        JOIN routes r ON r.anchor_route_id = a.id AND r.kind = $4
+        JOIN routes r ON r.anchor_route_id = a.id AND r.kind = +$4
                      AND r.path = CASE WHEN a.path = '/' THEN substr($3, 2) ELSE substr($3, length(a.path) + 2) END
         WHERE a.site_id = $1 AND a.locale = $2 AND a.kind IN ('mount', 'anchor') AND a.path IN (SELECT value FROM json_each($5))
         """;

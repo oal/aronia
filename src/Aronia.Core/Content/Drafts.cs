@@ -1,7 +1,7 @@
-using System.Buffers;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
 
@@ -637,8 +637,8 @@ public static partial class Drafts
         {
             return JsonNode.DeepEquals(a, b);
         }
-        using (var first = new Written(a!))
-        using (var second = new Written(b!))
+        using (var first = new WrittenJson(a!))
+        using (var second = new WrittenJson(b!))
         {
             if (first.Bytes.SequenceEqual(second.Bytes))
             {
@@ -646,40 +646,6 @@ public static partial class Drafts
             }
         }
         return JsonNode.DeepEquals(a, b);
-    }
-
-    /// <summary>A value as it is written, in a rented buffer.</summary>
-    private sealed class Written : IBufferWriter<byte>, IDisposable
-    {
-        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(4096);
-        private int _length;
-
-        public Written(JsonNode value)
-        {
-            using var writer = new Utf8JsonWriter(this, new JsonWriterOptions { SkipValidation = true });
-            value.WriteTo(writer);
-        }
-
-        public ReadOnlySpan<byte> Bytes => _buffer.AsSpan(0, _length);
-
-        public void Advance(int count) => _length += count;
-
-        public Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            var needed = _length + Math.Max(sizeHint, 1);
-            if (needed > _buffer.Length)
-            {
-                var larger = ArrayPool<byte>.Shared.Rent(Math.Max(needed, _buffer.Length * 2));
-                Bytes.CopyTo(larger);
-                ArrayPool<byte>.Shared.Return(_buffer);
-                _buffer = larger;
-            }
-            return _buffer.AsMemory(_length);
-        }
-
-        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
-
-        public void Dispose() => ArrayPool<byte>.Shared.Return(_buffer);
     }
 
     /// <summary>A patch path with a renamed field's earlier key replaced by its current key (input may still name the old one).</summary>

@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.ObjectPool;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Aronia.AspNetCore;
@@ -35,6 +36,20 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     private readonly ConcurrentDictionary<Type, byte> _untemplated = new();
 
     private readonly FrontEndAssetUrls _urls = new(urls);
+
+    /// <summary>The streams pages are rendered into, kept with their arrays: a few, and none that a very large page grew.</summary>
+    private static readonly ObjectPool<MemoryStream> Buffers = new DefaultObjectPool<MemoryStream>(new PageBuffers());
+
+    private sealed class PageBuffers : PooledObjectPolicy<MemoryStream>
+    {
+        public override MemoryStream Create() => new();
+
+        public override bool Return(MemoryStream obj)
+        {
+            obj.SetLength(0);
+            return obj.Capacity <= 256 * 1024;
+        }
+    }
 
     /// <summary>What the pages may load (<see cref="RazorSiteOptions.ContentSecurity"/>); the same for every page, so a shared cache can keep them.</summary>
     private readonly string? _policy = options.ContentSecurity is { } allow ? SiteHeaders.Policy(WithMedia(allow, media), host.Value.EnvironmentKind == EnvironmentKind.Development) : null;
@@ -631,7 +646,7 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
         var response = context.Response;
         response.StatusCode = status;
         var body = response.Body;
-        using var page = new MemoryStream();
+        var page = Buffers.Get();
         response.Body = page;
         var endpoint = context.GetEndpoint();
         context.SetEndpoint(assets.With(endpoint));
@@ -740,6 +755,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
                 keep?.Invoke();
             }
         }
+        // Only here, where nothing reads or writes it anymore (a kept page is a copy); on every other way out it is left to the garbage collector.
+        Buffers.Return(page);
     }
 
     /// <summary>

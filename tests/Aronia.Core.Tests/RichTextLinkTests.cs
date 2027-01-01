@@ -56,6 +56,30 @@ public sealed class RichTextLinkTests
     }
 
     [Fact]
+    public void Links_and_components_are_found_in_a_parsed_document_however_its_text_is_escaped()
+    {
+        // The words "internal" and "component" decide which blocks are looked into: in other places, or written with escapes, they change nothing.
+        var doc = JsonNode.Parse("""
+            { "type": "doc", "content": [
+              { "type": "paragraph", "content": [ { "type": "text", "text": "internal" }, { "type": "text", "text": "\"internal\" component" } ] },
+              { "type": "paragraph", "content": [ { "type": "text", "text": "a", "marks": [ { "type": "link", "attrs": { "kind": "\u0069nternal", "ref": { "$id": "1" } } } ] } ] },
+              { "type": "\u0063omponent", "attrs": { "key": "c1", "fields": { "kind": "internal", "ref": { "$id": "not a link" } } } },
+              { "content": [ { "type": "component", "attrs": { "key": "nested" } } ], "type": "blockquote" },
+              { "attrs": { "key": "c2" }, "type": "component" },
+              { "type": "component" },
+              "internal", null,
+              { "marks": [ { "attrs": { "ref": { "$id": "2" }, "kind": "internal" }, "type": "link" }, { "type": "link", "attrs": { "kind": "internal", "ref": null } } ], "type": "component" }
+            ] }
+            """)!.AsObject();
+        var parts = RichTextParts.Of(doc);
+
+        Assert.Equal(["1", "2"], parts.Links.Select(l => (string?)l.Ref["$id"]).Order());
+        Assert.Equal(ValueWalker.RichTextLinks(doc, "").Select(l => l.Ref).ToHashSet(ReferenceEqualityComparer.Instance), parts.Links.Select(l => l.Ref).ToHashSet(ReferenceEqualityComparer.Instance));
+        Assert.Equal(["c1", "c2"], parts.Components.Select(c => (string?)c["key"]));
+        Assert.Equal(ValueWalker.RichTextComponents(doc, "").Select(c => c.Attrs), parts.Components, ReferenceEqualityComparer.Instance);
+    }
+
+    [Fact]
     public void Empty_anchor_and_query_parts_never_add_a_separator_to_a_link_url()
     {
         var target = new ReferencedEntry(Guid.Empty, "article", "T", "/en/guide", true, null);

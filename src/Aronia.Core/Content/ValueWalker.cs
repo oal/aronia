@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Problems;
+using Aronia.Json;
 using Aronia.Schema;
 
 namespace Aronia.Content;
@@ -165,6 +166,86 @@ public static class ValueWalker
                     }
                     break;
             }
+        }
+    }
+
+    /// <summary>
+    /// The fields of <see cref="Values"/>, in its order, that hold something a read expands: a reference, an asset, a link, rich
+    /// text or a component. Empty ones are left out, and so is rich text <paramref name="plain"/> says holds nothing of the kind.
+    /// One list, as a page's values are listed on every read of it.
+    /// </summary>
+    internal static List<ExpandableField> Expandable(ContentSchema schema, IFieldSet set, JsonObject values, Func<JsonObject, bool>? plain = null)
+    {
+        var found = new List<ExpandableField>();
+        AddExpandable(schema, set, values, plain, found);
+        return found;
+    }
+
+    private static void AddExpandable(ContentSchema schema, IFieldSet set, JsonObject values, Func<JsonObject, bool>? plain, List<ExpandableField> found)
+    {
+        var fields = set.Fields;
+        for (var f = 0; f < fields.Count; f++)
+        {
+            var field = fields[f];
+            if (field.Kind is not (FieldKind.Ref or FieldKind.Asset or FieldKind.Refs or FieldKind.Link or FieldKind.RichText or FieldKind.Object or FieldKind.Objects or
+                FieldKind.Component or FieldKind.Components) || !values.TryGetPropertyValue(field.Key, out var value) || value is null)
+            {
+                continue;
+            }
+            switch (field.Kind)
+            {
+                case FieldKind.Ref or FieldKind.Asset or FieldKind.Refs or FieldKind.Link:
+                    found.Add(new ExpandableField(field, values, null));
+                    break;
+                case FieldKind.Objects when value is JsonArray objects && field.Object is { } itemSchema:
+                    for (var i = 0; i < objects.Count; i++)
+                    {
+                        if (objects[i] is JsonObject item && item["fields"] is JsonObject itemFields)
+                        {
+                            AddExpandable(schema, itemSchema, itemFields, plain, found);
+                        }
+                    }
+                    break;
+                case FieldKind.Object when value is JsonObject obj && field.Object is { } objectSchema:
+                    AddExpandable(schema, objectSchema, obj, plain, found);
+                    break;
+                case FieldKind.Component when value is JsonObject item:
+                    found.Add(new ExpandableField(field, values, null));
+                    AddExpandableComponent(schema, item, plain, found);
+                    break;
+                case FieldKind.Components when value is JsonArray { Count: > 0 } items:
+                    found.Add(new ExpandableField(field, values, null));
+                    for (var i = 0; i < items.Count; i++)
+                    {
+                        if (items[i] is JsonObject item)
+                        {
+                            AddExpandableComponent(schema, item, plain, found);
+                        }
+                    }
+                    break;
+                case FieldKind.RichText when value is JsonObject doc && plain?.Invoke(doc) != true:
+                    var parts = RichTextParts.Of(doc);
+                    if (parts.Links.Count > 0 || parts.Components.Count > 0)
+                    {
+                        found.Add(new ExpandableField(field, values, parts));
+                    }
+                    if (field.Components.Count > 0)
+                    {
+                        foreach (var attrs in parts.Components)
+                        {
+                            AddExpandableComponent(schema, attrs, plain, found);
+                        }
+                    }
+                    break;
+            }
+        }
+    }
+
+    private static void AddExpandableComponent(ContentSchema schema, JsonObject item, Func<JsonObject, bool>? plain, List<ExpandableField> found)
+    {
+        if (item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type)
+        {
+            AddExpandable(schema, type, fields, plain, found);
         }
     }
 
@@ -542,39 +623,7 @@ public static class ValueWalker
     public static List<(JsonObject Attrs, JsonObject Ref)> RichTextLinkMarks(JsonObject doc)
     {
         ArgumentNullException.ThrowIfNull(doc);
-        var found = new List<(JsonObject Attrs, JsonObject Ref)>();
-        var stack = new Stack<JsonArray>();
-        if (doc["content"] is JsonArray top)
-        {
-            stack.Push(top);
-        }
-        while (stack.TryPop(out var content))
-        {
-            // By index: a foreach over a JsonArray boxes its enumerator.
-            for (var i = 0; i < content.Count; i++)
-            {
-                if (content[i] is not JsonObject node)
-                {
-                    continue;
-                }
-                if (node["marks"] is JsonArray marks)
-                {
-                    for (var j = 0; j < marks.Count; j++)
-                    {
-                        if (marks[j] is JsonObject m && (string?)m["type"] == "link" &&
-                            m["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
-                        {
-                            found.Add((attrs, reference));
-                        }
-                    }
-                }
-                if (node["content"] is JsonArray inner)
-                {
-                    stack.Push(inner);
-                }
-            }
-        }
-        return found;
+        return RichTextParts.Of(doc).Links;
     }
 
     /// <summary>The path of a list item: by key (<c>sections[k:7Hq2]</c>), or by position for a component without one yet.</summary>
@@ -591,6 +640,86 @@ public static class ValueWalker
         node is JsonObject obj && obj["id"] is JsonValue id && id.GetValueKind() == JsonValueKind.String && Guid.TryParse(id.GetValue<string>(), out var guid)
             ? (guid, (string?)obj["type"])
             : null;
+}
+
+/// <summary>A field that holds something a read expands, the object holding it, and for rich text what was found in it.</summary>
+internal readonly record struct ExpandableField(FieldSchema Field, JsonObject Parent, RichTextParts? Text);
+
+/// <summary>What a rich-text document holds that a read expands.</summary>
+internal sealed class RichTextParts
+{
+    private static readonly RichTextParts None = new();
+
+    /// <summary>Every internal link's attrs and its <c>ref</c>, in no particular order.</summary>
+    public List<(JsonObject Attrs, JsonObject Ref)> Links { get; } = [];
+
+    /// <summary>The attrs of each component node at the top level, in the document's order.</summary>
+    public List<JsonObject> Components { get; } = [];
+
+    /// <summary>
+    /// Finds them. A parsed document's node gets its dictionary when something first looks inside it, so a block is looked into only
+    /// when its text has the JSON string an internal link (<c>"internal"</c>) or a component (<c>"component"</c>) holds.
+    /// </summary>
+    public static RichTextParts Of(JsonObject doc)
+    {
+        if (doc["content"] is not JsonArray { Count: > 0 } blocks)
+        {
+            return None;
+        }
+        var parts = new RichTextParts();
+        var stack = new Stack<JsonArray>();
+        using (var written = new WrittenJson())
+        {
+            // By index: a foreach over a JsonArray boxes its enumerator.
+            for (var i = 0; i < blocks.Count; i++)
+            {
+                if (blocks[i] is not JsonObject block)
+                {
+                    continue;
+                }
+                written.Write(block);
+                if (written.Bytes.IndexOf("\"component\""u8) >= 0 && (string?)block["type"] == "component" && block["attrs"] is JsonObject attrs)
+                {
+                    parts.Components.Add(attrs);
+                }
+                if (written.Bytes.IndexOf("\"internal\""u8) >= 0)
+                {
+                    parts.AddLinks(block, stack);
+                }
+            }
+        }
+        while (stack.TryPop(out var content))
+        {
+            for (var i = 0; i < content.Count; i++)
+            {
+                if (content[i] is JsonObject node)
+                {
+                    parts.AddLinks(node, stack);
+                }
+            }
+        }
+        return parts;
+    }
+
+    /// <summary>Adds the links a node is marked with, and leaves its content for later.</summary>
+    private void AddLinks(JsonObject node, Stack<JsonArray> later)
+    {
+        if (node["marks"] is JsonArray marks)
+        {
+            for (var i = 0; i < marks.Count; i++)
+            {
+                if (marks[i] is JsonObject mark && (string?)mark["type"] == "link" &&
+                    mark["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
+                {
+                    Links.Add((attrs, reference));
+                }
+            }
+        }
+        if (node["content"] is JsonArray content)
+        {
+            later.Push(content);
+        }
+    }
 }
 
 /// <summary>

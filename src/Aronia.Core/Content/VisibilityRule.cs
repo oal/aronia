@@ -24,6 +24,7 @@ public sealed class VisibilityRule : IEquatable<VisibilityRule>
     {
         Requirements = requirements;
         Encoded = requirements.Count == 0 ? PublicName : string.Join("&", requirements.Select(r => string.Join("|", r)));
+        Names = [.. requirements.SelectMany(r => r).Distinct(StringComparer.Ordinal)];
     }
 
     /// <summary>Everyone may read it.</summary>
@@ -96,7 +97,7 @@ public sealed class VisibilityRule : IEquatable<VisibilityRule>
     public bool Widens(VisibilityRule before) => !Implies(before);
 
     /// <summary>The names of every requirement (the groups and <c>signedIn</c> it mentions).</summary>
-    public IEnumerable<string> Names => Requirements.SelectMany(r => r).Distinct(StringComparer.Ordinal);
+    public IEnumerable<string> Names { get; }
 
     /// <summary>The same rule with group names mapped (a schema plan's renames); names the map doesn't hold stay.</summary>
     public VisibilityRule Rename(IReadOnlyDictionary<string, string> renames) =>
