@@ -317,6 +317,35 @@ public sealed class UpdateScheduledTests
     }
 
     [Fact]
+    public async Task A_conflict_only_shared_draft_that_differs_in_no_field_still_refuses()
+    {
+        await using var host = await Hosts.StartAsync();
+        var (_, page) = await Entries.DocsRootAsync(host);
+        var first = await Cs.CreateAsync(host, "First");
+        var second = await Cs.CreateAsync(host, "Second");
+
+        // The shared draft and the first changeset change the same field; moving the changeset's draft out leaves
+        // a conflict marker in the shared draft.
+        (await SharedPatchAsync(host, page, new JsonObject { ["heading"] = "A" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, page, first, new JsonObject { ["heading"] = "B" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{first}/entries/{page}/remove", new JsonObject { ["move"] = true })).Expect(HttpStatusCode.OK);
+
+        // Publishing the second changeset's heading A makes the shared draft's heading equal the view again while
+        // leaving its conflict marker.
+        (await Cs.PatchAsync(host, page, second, new JsonObject { ["heading"] = "A" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{second}/publish")).Expect(HttpStatusCode.OK);
+
+        // The first changeset still touches the entry through its invariant draft, and is scheduled.
+        (await Cs.PatchAsync(host, page, first, new JsonObject { ["publishedOn"] = "2027-03-02" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{first}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+
+        var problem = (await UpdateWithAsync(host, first, ["en"])).Problem(HttpStatusCode.Conflict, "conflict", "fieldConflict");
+        Assert.Contains(page, (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains("heading", (string?)problem["detail"], StringComparison.Ordinal);
+        Assert.Contains("shared draft has an unresolved conflict", (string?)problem["detail"], StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task An_older_shared_draft_that_differs_is_taken_in_too()
     {
         await using var host = await Hosts.StartAsync();
@@ -462,6 +491,34 @@ public sealed class UpdateScheduledTests
         Assert.Contains(page, (string?)problem["detail"], StringComparison.Ordinal);
         Assert.Equal("scheduled", (string?)(await Cs.GetAsync(host, changeset))["state"]);
         Assert.Equal("Newer", (string?)(await Cs.EntryAsync(host, page))["fields"]!["summary"]);
+    }
+
+    [Fact]
+    public async Task A_taken_down_shared_only_entry_is_skipped_unasked_and_refused_when_locales_names_it()
+    {
+        await using var host = await Hosts.StartAsync();
+        var noteId = (string)(await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "note", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["heading"] = "Shared only" },
+        })).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var changeset = await Cs.CreateAsync(host, "Delete a shared-only note");
+        (await host.Authoring.PostJson($"entries/{noteId}/delete", new JsonObject { ["changeset"] = changeset })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{noteId}", new JsonObject
+        {
+            ["target"] = "shared", ["locale"] = "en", ["set"] = new JsonObject { ["heading"] = "Edited" },
+        })).Expect(HttpStatusCode.OK);
+
+        // Without locales or entries the taken-down entry's shared draft is skipped with a warning.
+        var skipped = (await UpdateAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.False((bool)skipped["updated"]!);
+        Assert.Contains(skipped["warnings"]!.AsArray(), w => (string?)w!["code"] == "takenDownLeftOut");
+
+        // Naming its part in locales asks for it, so it refuses even without entries.
+        var refused = (await UpdateLocalesAsync(host, changeset, ["en", "nb"])).Problem(HttpStatusCode.BadRequest, "usage", "badInput");
+        Assert.Contains(noteId, (string?)refused["detail"], StringComparison.Ordinal);
+        Assert.Contains("takes the entry", (string?)refused["detail"], StringComparison.Ordinal);
     }
 
     [Fact]

@@ -263,6 +263,41 @@ public sealed class BlockingLeaseProperties
     }
 
     /// <summary>
+    /// The program CsCheck found for seed 7jHpwdxYc7_l: updateScheduled names locales on a changeset that deletes a
+    /// shared-only throwaway entry, so the taken-down entry's asked-for part refuses it (#1158).
+    /// </summary>
+    [Fact]
+    public async Task Blocking_edit_leases_handles_seed_7jHpwdxYc7_l()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true);
+        var runner = new ProgramRunner(host, blockingLeases: true);
+        Command[] program =
+        [
+            new DirectUntil(0, 0, 600),
+            new SetTarget(0, 1, 1),
+            new ScheduleMoment(0, 600),
+            new Tick(),
+            new SharedOnly(0, 1, 7),
+            new PublishChangeset(1),
+            new MoveOut(0, 1),
+            new LapseLeases(),
+            new BasedSet(new Set(null, 1, 1, "heading", "\u200B"), 3),
+            new Schedule(0),
+            new DeleteIn(1, 1),
+            new Checkpoint(null, 1, 2),
+            new RestoreVersion(null, 0, 2, 1),
+            new SharedOnly(1, 1, 6),
+            new Set(1, 1, 2, "summary", ""),
+            new RenameChangeset(1),
+            new SetTarget(0, 0, 0),
+            new UpdateScheduled(0, -1, ["en", "nb"]),
+            new TakeLease(2, 0, 1, 2, false),
+            new Set(0, 0, 2, "summary", "Aasen"),
+        ];
+        await runner.RunAsync(program);
+    }
+
+    /// <summary>
     /// The reduced program for seed dinHbVgMotc8: updateScheduled takes a shared invariant draft into a scheduled
     /// changeset's invariant part and discards the shared one, which is a write to the invariant part and meets every
     /// whole-part lease on that entry in the layer (docs/spec/13-admin.md#edit-leases); a lease on the shared nb variant
@@ -305,6 +340,48 @@ public sealed class AssistantWriterProperties
             iter: DraftsAndChangesetsProperties.Iterations,
             threads: 1,
             print: program => string.Join("\n", program.Select((c, i) => $"{i}: {c}")));
+    }
+
+    /// <summary>
+    /// The program CsCheck found for seed 7251EEDNq6es: a changeset publishes a referrer draft and sets an end time on
+    /// the target's unpublished part; the end time takes nothing down at its time, so requiredRefNotLive wins over
+    /// referenced (#1158).
+    /// </summary>
+    [Fact]
+    public async Task The_assistant_is_not_held_back_by_its_persons_own_leases_handles_seed_7251EEDNq6es()
+    {
+        await using var host = await ProgramRunner.StartHostAsync(blockingLeases: true, assistant: true);
+        var runner = new ProgramRunner(host, blockingLeases: true, assistantWriter: true);
+        Command[] program =
+        [
+            new DirectUntil(0, 1, 600),
+            new UnpublishIn(0, 1),
+            new ScheduleMoment(0, 600),
+            new Tick(),
+            new Set(null, 0, 2, "heading", ""),
+            new Set(null, 0, 2, "summary", "Alpha"),
+            new Set(0, 0, 0, "tagline", "Äpple"),
+            new Set(0, 0, 2, "heading", ""),
+            new RestoreVersion(0, 1, 1, 3),
+            new SectionOp(1, 1, "insert", "f2", "f2", true),
+            new SharedOnly(1, 0, 3),
+            new BasedSet(new Set(0, 0, 2, "heading", "Ålesund"), 15),
+            new BasedSet(new Set(1, 1, 1, "heading", "Beta"), 2),
+            new MoveOut(1, 1),
+            new ReleaseLease(1, null, 1, 2),
+            new MoveOut(1, 0),
+            new PublishEntryUntil(0, 3000),
+            new ResolveAll(null, 1, 0, false),
+            new BasedSet(new Set(0, 0, 1, "heading", "Alpha"), 1),
+            new SetPublishUntil(1, 0, 1, 600),
+            new BasedSet(new Set(1, 0, 0, "tagline", "Ålesund"), 2),
+            new MoveIn(0, 0),
+            new CreateIn(0),
+            new MoveIn(1, 1),
+            new PublishChangeset(1),
+            new TakeLease(0, 0, 0, 2, false),
+        ];
+        await runner.RunAsync(program);
     }
 
     /// <summary>

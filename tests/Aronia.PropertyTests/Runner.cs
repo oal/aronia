@@ -819,7 +819,12 @@ public sealed class ProgramRunner(AroniaTestHost host, bool blockingLeases = fal
                 // Writing into the changeset is refused only when it doesn't take edits (as for CreateIn).
                 if (o.Kind == 1)
                 {
-                    await ExpectAsync(HttpMethod.Post, $"entries/{id}/delete", new JsonObject { ["changeset"] = changesets[o.Slot].ToString() }, model.CreateIn(o.Slot));
+                    var reason = model.CreateIn(o.Slot);
+                    await ExpectAsync(HttpMethod.Post, $"entries/{id}/delete", new JsonObject { ["changeset"] = changesets[o.Slot].ToString() }, reason);
+                    if (reason is null)
+                    {
+                        model.SharedOnlyDeletedIn(o.Slot, 1);
+                    }
                 }
                 else if (o.Kind == 2)
                 {

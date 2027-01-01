@@ -179,6 +179,12 @@ public sealed class NoteModel
 
         /// <summary>When it comes due, in the model's seconds.</summary>
         public int DueTime { get; set; }
+
+        /// <summary>
+        /// Parts of shared-draft-only throwaway notes whose deletion this changeset records (parts of entries outside
+        /// the model): updateScheduled refuses when it asks for one of them.
+        /// </summary>
+        public HashSet<int> SharedOnlyTakenDownParts { get; } = [];
     }
 
     public NoteModel(int entries, int changesets, IReadOnlyList<int> idOrder)
@@ -392,9 +398,16 @@ public sealed class NoteModel
 
     private int _nextDue;
 
-    public NoteModel Clone() =>
-        new([.. Entries.Select(e => e.Clone())], [.. Slots.Select(s => new Slot { State = s.State, Due = s.Due, DueTime = s.DueTime, InReview = s.InReview })], IdOrder,
-            _nextDue, Blocking, new Dictionary<LeaseKey, Lease>(Leases), Foreign, Now) { AssistantWriter = AssistantWriter };
+    public NoteModel Clone()
+    {
+        var copy = new NoteModel([.. Entries.Select(e => e.Clone())], [.. Slots.Select(s =>
+        {
+            var slot = new Slot { State = s.State, Due = s.Due, DueTime = s.DueTime, InReview = s.InReview };
+            slot.SharedOnlyTakenDownParts.UnionWith(s.SharedOnlyTakenDownParts);
+            return slot;
+        })], IdOrder, _nextDue, Blocking, new Dictionary<LeaseKey, Lease>(Leases), Foreign, Now) { AssistantWriter = AssistantWriter };
+        return copy;
+    }
 
     /// <summary>Whether a layer finds the entry: it isn't deleted, or the layer is a changeset that records its restore.</summary>
     private bool Visible(int entry, int? slot) => !Entries[entry].Deleted || (slot is { } c && Entries[entry].RestoredIn.Contains(c));
@@ -569,6 +582,12 @@ public sealed class NoteModel
     /// <summary>Rule 7 for setting part 0/1/2's end time to <paramref name="at"/>, over the state after that change.</summary>
     private string? EndSetProblem(int target, int part, int at)
     {
+        // A time on a part that isn't live after the publish takes nothing down at its time, so rule 7 has nothing
+        // to check (mirrors PublishUntilRules.CheckSetAsync). Judge liveness before the time takes effect, as core does.
+        if (part == 0 ? !LiveIn(target, 1) && !LiveIn(target, 2) : !LiveIn(target, part))
+        {
+            return null;
+        }
         var after = Clone();
         after.EndTimesAt(at);
         return ReferrerProblem(after, target);
@@ -838,6 +857,18 @@ public sealed class NoteModel
     /// </summary>
     /// <summary>A throwaway entry made in a changeset: only an open one takes it, and nothing the model tracks changes.</summary>
     public string? CreateIn(int slot) => Slots[slot].State != SlotState.Open ? "changesetNotOpen" : null;
+
+    /// <summary>
+    /// A shared-draft-only throwaway note (outside the model) whose deletion is recorded in the changeset, with its
+    /// changed shared draft part: en (1) for the property programs' note.
+    /// </summary>
+    public void SharedOnlyDeletedIn(int slot, int part)
+    {
+        if (Slots[slot].State == SlotState.Open)
+        {
+            Slots[slot].SharedOnlyTakenDownParts.Add(part);
+        }
+    }
 
     public string? MoveIn(int slot, int entry)
     {
@@ -1243,6 +1274,7 @@ public sealed class NoteModel
             e.UnpublishedPartsIn.RemoveWhere(p => p.Slot == slot);
         }
         DropLeases(slot);
+        Slots[slot].SharedOnlyTakenDownParts.Clear();
         Slots[slot].State = SlotState.Open;
     }
 
@@ -2220,6 +2252,7 @@ public sealed class NoteModel
             entry.UnpublishedPartsIn.RemoveWhere(p => p.Slot == slot);
         }
         DropLeases(slot);
+        Slots[slot].SharedOnlyTakenDownParts.Clear();
         Slots[slot].State = SlotState.Open;
         return null;
     }
@@ -2392,6 +2425,7 @@ public sealed class NoteModel
             }
         }
         var takes = new List<(int Entry, int Part, Draft Merged, List<string> Taken, List<string> Replaced)>();
+        var conflicts = false;
         foreach (var e in selected)
         {
             foreach (var part in new[] { 0, 1, 2 })
@@ -2404,10 +2438,6 @@ public sealed class NoteModel
                 }
                 var cs = p.Changesets.GetValueOrDefault(slot);
                 var allowed = requested is not null ? requested.Contains(part) : cs is not null;
-                if (allowed && (shared.Conflicts.Count > 0 || (cs is not null && cs.Conflicts.Count > 0)))
-                {
-                    return Fail("fieldConflict");
-                }
                 var merged = cs is null ? shared.Clone() : cs.Clone();
                 if (cs is not null)
                 {
@@ -2418,19 +2448,34 @@ public sealed class NoteModel
                 }
                 var before = View(e, part, slot);
                 var differs = merged.Changed.Any(pair => before.GetValueOrDefault(pair.Key) != pair.Value);
-                if (!differs && shared.Conflicts.Count == 0)
+                var hasMarkers = shared.Conflicts.Count > 0 || (cs is not null && cs.Conflicts.Count > 0);
+                if (!differs && !hasMarkers)
                 {
                     continue;
                 }
-                if (Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot) || Entries[e].UnpublishedPartsIn.Contains((slot, part)))
+                var down = Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot)
+                    || Entries[e].UnpublishedPartsIn.Contains((slot, part));
+                if (down)
                 {
-                    if (entry is not null)
+                    var wholeDown = Entries[e].DeletedIn.Contains(slot) || Entries[e].UnpublishedIn.Contains(slot);
+                    var askedForPart = requested is not null && requested.Contains(part);
+                    if (askedForPart || (locales is null && entry is not null && wholeDown))
                     {
                         return Fail("badInput");
                     }
                     continue;
                 }
-                if (!allowed || !differs)
+                if (!allowed)
+                {
+                    continue;
+                }
+                if (hasMarkers)
+                {
+                    // Core collects conflicts while it walks every entry, and reports a requested taken-down part first.
+                    conflicts = true;
+                    continue;
+                }
+                if (!differs)
                 {
                     continue;
                 }
@@ -2438,6 +2483,14 @@ public sealed class NoteModel
                 var replaced = cs is null ? [] : taken.Where(f => cs.Changed.ContainsKey(f)).ToList();
                 takes.Add((e, part, merged, taken, replaced));
             }
+        }
+        if (entry is null && requested is not null && Slots[slot].SharedOnlyTakenDownParts.Any(requested.Contains))
+        {
+            return Fail("badInput");
+        }
+        if (conflicts)
+        {
+            return Fail("fieldConflict");
         }
         if (takes.Count == 0)
         {
@@ -2569,7 +2622,8 @@ public sealed class NoteModel
         }
         foreach (var slot in Slots)
         {
-            sb.Append(slot.State).Append('@').Append(slot.State == SlotState.Scheduled ? slot.Due : 0).Append('/').Append(slot.State == SlotState.Scheduled ? slot.DueTime : 0).Append(' ');
+            sb.Append(slot.State).Append('@').Append(slot.State == SlotState.Scheduled ? slot.Due : 0).Append('/').Append(slot.State == SlotState.Scheduled ? slot.DueTime : 0)
+                .Append('[').Append(string.Join(",", slot.SharedOnlyTakenDownParts.Order())).Append("] ");
         }
         foreach (var (key, lease) in Leases.OrderBy(l => (l.Key.Entry, l.Key.Part, l.Key.Slot ?? -1)))
         {
