@@ -73,6 +73,9 @@ public sealed class ResolvedValueTests
 
         var image = Read("""{ "i": { "id": "$id", "url": "/b/x.jpg", "mediaType": "image/jpeg", "width": 3, "height": 2, "alt": "A", "decorative": true, "focalPoint": { "x": 0.2, "y": 0.4 } } }""", f => FieldJson.ToAsset<Image>(f, "i"))!;
         Assert.Equal(new AssetFile { Url = "/b/x.jpg", MediaType = "image/jpeg", Width = 3, Height = 2, Alt = "A", Decorative = true, FocalPoint = new FocalPoint(0.2, 0.4) }, image.File);
+        Assert.Equal((null, null), (image.File!.Duration, image.File.CreatedAt));
+        var clip = Read("""{ "i": { "id": "$id", "url": "/b/x.mp4", "mediaType": "video/mp4", "width": 4, "height": 3, "duration": 12.5, "createdAt": "2027-03-01T09:30:00Z" } }""", f => FieldJson.ToAsset<Video>(f, "i"))!;
+        Assert.Equal(new AssetFile { Url = "/b/x.mp4", MediaType = "video/mp4", Width = 4, Height = 3, Duration = 12.5, CreatedAt = DateTimeOffset.Parse("2027-03-01T09:30:00Z", System.Globalization.CultureInfo.InvariantCulture) }, clip.File);
         Assert.False(Read("""{ "i": { "id": "$id", "url": "/b/x.jpg" } }""", f => FieldJson.ToAsset<Image>(f, "i"))!.File!.Decorative);
         Assert.Equal(new Asset<Image>(Id), image);
         Assert.Equal(new Asset<Image>(Id).GetHashCode(), image.GetHashCode());

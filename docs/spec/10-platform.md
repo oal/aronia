@@ -340,9 +340,9 @@ As built (M18-B):
   each attempt to send, and for whoever lists the deliveries with `payloads`. Field
   permissions in the codebase are edit permissions (`[RequiresPermission<T>]`): a field whose permission the reader lacks is left out of the body (at any depth of
   the body's documents: in components, plain objects and lists of them, rich text and expanded references, under the field's
-  key or an earlier or newer one that isn't another field's own, with the title and URL it gives, and an asset stub's field values
-  null: `alt` from its alt text field, `decorative` from its field, and `url`, `mediaType`, `width`, `height`,
-  `focalPoint`, `placeholder` and `presets` from its file, whose name may be its title); a `where` naming such a field by any of these, a reader without `content.read`,
+  key or an earlier or newer one that isn't another field's own, with the title and URL it gives, and an asset stub's values
+  null: `alt` from its field, `decorative` from its field, and `url`, `mediaType`, `width`, `height`,
+  `duration`, `createdAt`, `focalPoint`, `placeholder`, `presets` from its file, whose name may be its title); a `where` naming such a field by any of these, a reader without `content.read`,
   or a reader who can't act any more (a revoked token, a deleted or disabled user) withholds the document
   (`documentWithheld`; the event still goes out, ids only) and sets the webhook's `documentWarning` (with
   `documentWarningAt`) until documents are read again. Reading drafts needs `content.read` as reading published
@@ -902,7 +902,7 @@ As built:
 - **Assets.** An asset type's bytes are its invariant `blob` field (kind `blob`, C# `AssetBlob`):
   `{ "sha256", "name", "focalPoint": { "x", "y" } | null }` as written; saving it checks that the blob was uploaded
   and fits the asset's kind (an image asset holds an image; `usage`/`badUpload` otherwise), and fills in `mediaType`,
-  `size`, `width`, `height` and `duration` from `blobs`. A blob is referenced by any version, draft or conflict marker
+  `size`, `width`, `height`, `duration`, `createdAt` from `blobs`. A blob is referenced by any version, draft or conflict marker
   that names its hash, which is what `blobs.collect` checks.
 - <a id="removing-files"></a>**Removing files.** A blob store and the database can't commit together, so `blobs.collect` and `transforms.cleanup`
   remove rows first and files after. The transaction that removes a row writes its storage key to `removed_files`; after it,

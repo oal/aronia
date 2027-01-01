@@ -220,6 +220,7 @@ public sealed class WebhookFieldRuleTests
             host.Clock.Advance(TimeSpan.FromSeconds(1));
 
             var sha = (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(40, 30), "ruled-file.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+            await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET duration = $1 WHERE sha256 = $2", 12.5, sha);
             var asset = await Entries.CreateAndPublishAsync(host, new JsonObject
             {
                 ["type"] = "image",
@@ -231,7 +232,7 @@ public sealed class WebhookFieldRuleTests
             await SendAsync(host, receiver, "/reader", "/whole");
 
             JsonObject Sent(string path) => Json(receiver.Requests.Last(r => r.Path == "/" + path).Body)["data"]!["document"]!["body"]!["fields"]!["portrait"]!.AsObject();
-            string[] file = ["url", "mediaType", "width", "height", "focalPoint", "presets"];
+            string[] file = ["url", "mediaType", "width", "height", "duration", "createdAt", "focalPoint", "presets"];
             var full = Sent("whole");
             Assert.Equal("A lake", (string?)full["alt"]);
             Assert.True((bool)full["decorative"]!);

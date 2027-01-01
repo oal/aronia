@@ -390,8 +390,8 @@ two can never collide:
   Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
   shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
   entry ([07](07-frontend.md#visual-editing)).
-- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `decorative`, `focalPoint` and `placeholder` to it.
-  The others come from the asset's published fields (`null` while it has none, or isn't published); `decorative` is always a boolean, `false` when unset or not live.
+- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `duration` (seconds), `createdAt` (UTC), `alt`, `decorative`, `focalPoint` and `placeholder` to it.
+  They come from its published fields (`null` while it has none, or isn't published); `decorative` is always a boolean, `false` when unset or not live.
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
   `placeholder` (a ThumbHash) is v1. An asset read whole (or expanded by `select`) carries the same URL as its
   `fields.blob.url`. Authoring reads build the same stubs.
@@ -2158,7 +2158,7 @@ and M9-B's plan), and since M9-B1 served:
   [04](04-schema.md#the-schema-manifest)) and the host runs at startup, so the committed file is what the endpoint
   serves (`GET /graphql/schema` serves it too). An object type per content type (`implements Entry`, and the
   interfaces it implements); a component type has `key`, an entry type `id`, `locale` and `sys`, an asset type its
-  file (`url`, `mediaType`, `width`, `height`, `focalPoint`, `presets`). A reference returns its one target type, the
+  file (`url`, `mediaType`, `width`, `height`, `duration`, `createdAt`, `focalPoint`, `presets`). A reference returns its one target type, the
   interface it is declared with (`Ref<IPromotable>` → `interface Promotable implements Entry` with the fields every
   implementing type shares, recorded in the manifest's `interfaces[]`), or `Entry`; a component field returns its one
   component type, the union of the interface it is declared with (`Components<ISection>` → `union Section = Hero |

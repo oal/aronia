@@ -14,7 +14,8 @@ internal static class SampleContent
 
     public static async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null)
     {
-        var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>(), configuration: configuration);
+        var host = await AroniaTestHost.StartAsync<ExampleModel>(cms => cms.AddSite<MainSite>()
+            .UseFileSystemBlobs(Path.Combine(Path.GetTempPath(), "aronia-graphql-blobs")), configuration: configuration);
         var plan = JsonNode.Parse($$"""
             {
               "version": 1, "namespace": "{{Namespace}}", "changeset": { "title": "Seed" }, "publish": true,

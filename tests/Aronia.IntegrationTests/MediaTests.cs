@@ -131,6 +131,9 @@ public sealed class MediaTests : IDisposable
         Assert.Equal(1200, (int)first["blob"]!["width"]!);
         Assert.Equal(800, (int)first["blob"]!["height"]!);
         Assert.Equal("Lake-view.jpg", (string?)first["blob"]!["name"]);
+        var uploadedAt = (string)first["blob"]!["createdAt"]!;
+        Assert.EndsWith("Z", uploadedAt, StringComparison.Ordinal);
+        Assert.Null(first["blob"]!["duration"]);
         var sha = (string)first["blob"]!["sha256"]!;
         Assert.Equal(Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(jpeg)), sha);
         Assert.False((bool)(await UploadAsync(host, jpeg, "again.jpg")).Expect(HttpStatusCode.Created).Json["created"]!);
@@ -150,6 +153,8 @@ public sealed class MediaTests : IDisposable
         var stored = (await host.Authoring.GetJson($"entries/{asset}")).Expect(HttpStatusCode.OK).Json["fields"]!["blob"]!;
         Assert.Equal(1200, (int)stored["width"]!);
         Assert.Equal("Lake-view.jpg", (string?)stored["name"]);
+        Assert.Equal(uploadedAt, (string?)stored["createdAt"]);
+        Assert.Null(stored["duration"]);
         var author = await Entries.CreateAndPublishAsync(host, Entries.Author("Kari").Also(a => a["fields"]!["portrait"] = asset));
 
         var read = (await host.Query.GetJson($"entries/{author}?site=main&select=name,portrait:card:wide")).Expect(HttpStatusCode.OK).Json;
@@ -159,6 +164,8 @@ public sealed class MediaTests : IDisposable
         Assert.Equal("image/jpeg", (string?)stub["mediaType"]);
         Assert.Equal(1200, (int)stub["width"]!);
         Assert.Equal(800, (int)stub["height"]!);
+        Assert.Null(stub["duration"]);
+        Assert.Equal(uploadedAt, (string?)stub["createdAt"]);
         Assert.Equal("A lake at dawn", (string?)stub["alt"]);
         Assert.False((bool)stub["decorative"]!);
         Assert.Equal(0.25, (double)stub["focalPoint"]!["x"]!);
@@ -166,6 +173,8 @@ public sealed class MediaTests : IDisposable
         // The asset read whole carries its file's URL in its blob value.
         var whole = (await host.Query.GetJson($"entries/{asset}?site=main")).Expect(HttpStatusCode.OK).Json;
         Assert.Equal(url, (string?)(whole["entry"] ?? whole)["fields"]!["blob"]!["url"]);
+        Assert.Equal(uploadedAt, (string?)(whole["entry"] ?? whole)["fields"]!["blob"]!["createdAt"]);
+        Assert.Null((whole["entry"] ?? whole)["fields"]!["blob"]!["duration"]);
 
         // The original: the bytes, immutable caching, and the upload safety headers; ranges work.
         var (status, body, response) = await GetBytesAsync(host, url);
@@ -192,6 +201,50 @@ public sealed class MediaTests : IDisposable
         (await host.Query.GetJson(url.Replace(sha[..12], "0123456789ab", StringComparison.Ordinal))).Problem(HttpStatusCode.NotFound, "not_found", "asset");
         (await host.Authoring.PostJson($"entries/{asset}/unpublish")).Expect(HttpStatusCode.OK);
         Assert.Equal(HttpStatusCode.NotFound, (await GetBytesAsync(host, url)).Status);
+    }
+
+    [Fact]
+    public async Task An_asset_stub_carries_the_blobs_duration_and_upload_time_over_REST_and_GraphQL()
+    {
+        await using var host = await StartAsync();
+        // An MP4 header sniffs as video/mp4; an upload alone doesn't probe a duration.
+        byte[] mp4 = [0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m', 0, 0, 0, 0];
+        var upload = (await UploadAsync(host, mp4, "Tour.mp4", "application/octet-stream")).Expect(HttpStatusCode.Created).Json["blob"]!;
+        Assert.Equal("video/mp4", (string?)upload["mediaType"]);
+        Assert.Null(upload["duration"]);
+        var uploadedAt = (string)upload["createdAt"]!;
+        var sha = (string)upload["sha256"]!;
+        // What a media probe records on the blob is copied into the asset's stored blob when it is saved.
+        await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET duration = $1 WHERE sha256 = $2", 42.5, sha);
+        Assert.Equal(42.5, (double?)(await host.Authoring.GetJson($"uploads/{sha}")).Expect(HttpStatusCode.OK).Json["duration"]);
+
+        var asset = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "file",
+            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha } },
+        });
+        var author = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "author",
+            ["fields"] = new JsonObject { ["name"] = "Kari", ["attachment"] = asset },
+        });
+
+        var stored = (await host.Authoring.GetJson($"entries/{asset}")).Expect(HttpStatusCode.OK).Json["fields"]!["blob"]!;
+        Assert.Equal((42.5, uploadedAt), ((double?)stored["duration"], (string?)stored["createdAt"]));
+
+        var read = (await host.Query.GetJson($"entries/{author}?site=main")).Expect(HttpStatusCode.OK).Json;
+        var stub = (read["entry"] ?? read)["fields"]!["attachment"]!;
+        Assert.Equal((42.5, uploadedAt), ((double?)stub["duration"], (string?)stub["createdAt"]));
+        var whole = (await host.Query.GetJson($"entries/{asset}?site=main")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal((42.5, uploadedAt), ((double?)(whole["entry"] ?? whole)["fields"]!["blob"]!["duration"], (string?)(whole["entry"] ?? whole)["fields"]!["blob"]!["createdAt"]));
+
+        var gql = (await host.Query.PostJson("graphql", new JsonObject
+        {
+            ["query"] = $$"""{ author: entry(id: "{{author}}", site: "main") { ... on Author { attachment { duration createdAt } } } asset: entry(id: "{{asset}}", site: "main") { ... on File { duration createdAt } } }""",
+        })).Expect(HttpStatusCode.OK).Json;
+        Assert.Null(gql["errors"]);
+        Assert.Equal((42.5, uploadedAt), ((double?)gql["data"]!["author"]!["attachment"]!["duration"], (string?)gql["data"]!["author"]!["attachment"]!["createdAt"]));
+        Assert.Equal((42.5, uploadedAt), ((double?)gql["data"]!["asset"]!["duration"], (string?)gql["data"]!["asset"]!["createdAt"]));
     }
 
     [Fact]
