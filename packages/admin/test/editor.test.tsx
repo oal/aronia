@@ -871,7 +871,8 @@ describe("component lists", () => {
   });
 
   it("collapses and expands every item at once, from a control shown once a list has two", async () => {
-    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
+    // No save is answered: an answer without the added item would take it out of the list on a slow run.
+    const fake = host({ update: () => new Promise<Answer>(() => {}) });
     await open(fake);
     expect(screen.queryByRole("button", { name: "Collapse all" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Add to Sections" }));
