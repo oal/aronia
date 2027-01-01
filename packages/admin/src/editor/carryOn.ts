@@ -84,6 +84,9 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       here.current = false;
     };
   }, []);
+  // The page may start being left while an effect waits: the latest `leaving` tells it to stop.
+  const leavingNow = useRef(leaving);
+  leavingNow.current = leaving;
 
   // Kept over a reload.
   useEffect(() => {
@@ -138,7 +141,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       } else {
         // (The refusal goes as the text moves, and this effect with it: what follows still has to happen.)
         await session.moveTo(null, now);
-        if (!here.current) return;
+        if (leavingNow.current || !here.current) return;
         setCarried({ from: came, fresh: now.sys.status !== "changed" });
         onCarried(now, null);
         await saving.movePictures();
@@ -175,7 +178,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       if (!wanted || now === null) return;
       setFrom(came);
       await session.moveTo(to, now);
-      if (!here.current) return;
+      if (leavingNow.current || !here.current) return;
       setCarried({ from: came, fresh: false });
       onCarried(now, to);
       void saving.flush();
@@ -206,7 +209,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       if (!wanted || now === null || session.target.changeset === null) return;
       const typed = session.unsaved;
       await session.moveTo(null, now);
-      if (!here.current) return;
+      if (leavingNow.current || !here.current) return;
       onCarried(now, null);
       if (typed) setCarried({ from: { id: sent.id, title: changesetTitle(sent, i18n), by: "sent" }, fresh: now.sys.status !== "changed" });
       else stepOut(sent);
@@ -244,10 +247,10 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       const came: CameFrom = { id: out.id, title: changesetTitle(out, i18n), by: "published" };
       if (typed) setFrom(came);
       await session.moveTo(null, now);
-      if (!here.current) return;
+      if (leavingNow.current || !here.current) return;
       const onSite = now.sys.publishedAt !== null && (now.sys.status === "published" || now.sys.status === "changed");
       const isLive = !typed && onSite && (await publishedBy(api, { entry, locale }, out.id));
-      if (!here.current) return;
+      if (leavingNow.current || !here.current) return;
       if (typed) setCarried({ from: came, fresh: now.sys.status !== "changed" });
       else if (isLive) setCarried({ from: { id: out.id, title: now.sys.title, by: "live" }, fresh: false });
       onCarried(now, null);
@@ -262,11 +265,16 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
   }, [out?.id, out?.state, unsent, session, saving, readShared, readChangeset, onCarried, stepOut]);
   useEffect(() => {
     if (leaving || own !== null || changeset === null || (pictures !== "takenOut" && pictures !== "changesetSent")) return;
+    let wanted = true;
     void saving.movePictures("takenOut", "changesetSent");
-    if (pictures === "takenOut") return;
-    void cameFrom(api, i18n, changeset, pictures, () => here.current).then((came) => {
-      if (here.current) setCarried({ from: { ...came, by: "picture" }, fresh: false });
-    });
+    if (pictures !== "takenOut") {
+      void cameFrom(api, i18n, changeset, pictures, () => wanted).then((came) => {
+        if (wanted && !leavingNow.current && here.current) setCarried({ from: { ...came, by: "picture" }, fresh: false });
+      });
+    }
+    return () => {
+      wanted = false;
+    };
   }, [pictures, own, leaving, saving, api, changeset, i18n]);
 
   useEffect(() => {
