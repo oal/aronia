@@ -512,7 +512,7 @@ internal static class DoctorCommand
                 var skill = await GeneratedAsync().ConfigureAwait(false);
                 var state = SkillCommands.State(rootFolder, skill);
                 add("skillRoot", state == "current" ? "ok" : "warning", $"The skill at the repository root ({context.Display(rootFolder)}) is {state}.",
-                    state == "current" ? null : Invocation.Command($"skill install --out {SkillCommands.QuoteArgument(context.Display(rootFolder))}{(state == "edited" ? " --force" : "")}"), name);
+                    state == "current" ? null : Invocation.Command($"skill install --out {Aronia.Cli.Output.ShellText.Quote(context.Display(rootFolder))}{(state == "edited" ? " --force" : "")}"), name);
             }
             if (SkillCommands.GitRootAgentsFile(connection.Config) is { } rootAgents && File.Exists(rootAgents))
             {

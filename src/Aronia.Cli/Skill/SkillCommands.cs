@@ -206,7 +206,7 @@ internal static class SkillCommands
             if (editedSkill.Count > 0)
             {
                 var skillPath = editedSkill[0];
-                var reinstall = requested is { Length: > 0 } ? $" --out {QuoteArgument(requested)}"
+                var reinstall = requested is { Length: > 0 } ? $" --out {ShellText.Quote(requested)}"
                     : userMode ? " --user" : "";
                 throw new CliProblemException(new CliProblem("conflict", "skillEdited", $"{context.Display(skillPath)} has local edits, so it wasn't overwritten.",
                     Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: Invocation.Fix($"skill install{reinstall} --force")));
@@ -340,15 +340,10 @@ internal static class SkillCommands
             return null;
         }
         var commands = rootFolders.Select(rootFolder =>
-            Invocation.Command($"skill install --out {QuoteArgument(Path.GetRelativePath(context.WorkingDirectory, rootFolder).Replace('\\', '/'))}"));
+            Invocation.Command($"skill install --out {ShellText.Quote(Path.GetRelativePath(context.WorkingDirectory, rootFolder).Replace('\\', '/'))}"));
         var agentsRelative = Path.GetRelativePath(context.WorkingDirectory, rootAgents).Replace('\\', '/');
         return $"aronia.json is in {context.Display(config.Directory)}, a subfolder of the git repository at {context.Display(root)}: an agent started at the repository root won't find the agent files in {context.Display(folder)}. Write them at the root too with: {string.Join(" and ", commands)}, and add the aronia block to {agentsRelative}.";
     }
-
-    internal static string QuoteArgument(string value) =>
-        value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || "-_./".Contains(c, StringComparison.Ordinal))
-            ? value
-            : $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'";
 
     /// <summary>The project's skill folders, beside aronia.json.</summary>
     public static IReadOnlyList<string> ProjectFolders(string projectDirectory) =>

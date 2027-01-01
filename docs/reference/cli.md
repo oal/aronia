@@ -623,6 +623,21 @@ Move a tree page (entries.move): to another parent, and/or among its siblings. I
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
 
+## `aronia new [name]`
+
+Create a new Aronia project from the template. Installs the template into a private folder of this CLI, runs dotnet new aronia with every choice explicit, and restores the project's tools. On a terminal it asks for the missing choices; elsewhere pass the name, --frontend and --storage, or --yes.
+
+| Option | Description |
+|---|---|
+| `--frontend` `<name>` | The front end: tanstack, astro, razor, none. Default: tanstack. |
+| `--storage` `<name>` | Where the content is kept: postgres, sqlite. Default: postgres. |
+| `--starter` `<name>` | What the project starts with: minimal, blog. Default: minimal. |
+| `--skill` `<true\|false>` | Add the Aronia skill for coding agents (.claude/skills/aronia): true or false. Default: true. |
+| `--cms-port` `<port>` | The CMS host's local port, 1 to 65535. Default: 5180. |
+| `--web-port` `<port>` | The front end's local port, 1 to 65535. Default: 5181. Unused with razor or none. |
+| `--output`, `-o` `<dir>` | The folder to create the project in. Default: a folder named after the project, in the working directory. |
+| `--yes`, `-y` | Take the template's defaults for every choice but the name, and ask no questions. |
+
 ## `aronia op <name> [property=value…]`
 
 Run any operation in the host's catalog by name, with its input as JSON or property=value arguments.
