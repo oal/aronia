@@ -154,9 +154,9 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const marker = isTop ? ctx.markerAt(field.key) : undefined;
   const translated = ctx.translation !== null && ctx.isLocalized(path) && !field.computed;
   const beside = translated && (!CONTAINERS.has(field.kind) || extensionDrawn);
-  // An extension's object shows its aside only while the extension draws it. The editor keeps its place in the tree
-  // either way: moved to another parent it would mount again and forget that it had failed.
-  const paired = translated && (!CONTAINERS.has(field.kind) || field.editor !== null);
+  // A field with an extension's editor always has the pair's elements, whether or not its aside shows: moved to another
+  // parent the editor would mount again and forget that it had failed.
+  const paired = beside || field.editor !== null;
   const hints = hintsFor(field, i18n);
   const id = idFor(path, useContext(RowIds));
   const labelId = `${id}-label`;

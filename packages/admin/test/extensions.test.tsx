@@ -870,6 +870,38 @@ describe("extension fields in translation mode", () => {
     expect(screen.getByTestId("extension-fallback")).toBeTruthy();
     expect(screen.queryByTestId("week-editor")).toBeNull();
   });
+
+  it("keeps the built-in editor when Translate is turned on after the extension threw", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const mounts = vi.fn();
+    serves(
+      editorWith(() => {
+        useEffect(() => mounts(), []);
+        const [broken, setBroken] = useState(false);
+        if (broken) throw new Error("boom");
+        return <button type="button" data-testid="week-editor" onClick={() => setBroken(true)}>break</button>;
+      }),
+    );
+    const text: Scratch = { fields: [field({ localized: true })], values: { week: "2026-W01" } };
+    const translating: Scratch = { ...text, translation: { locale: "nb", fields: { week: "2026-W02" } } };
+    const host = fakeHost(formHost(text));
+    const services = servicesFor(host, { extensions: [WEEK] });
+    const queries = testQueryClient();
+    const form = (scratch: Scratch): ReactNode => (
+      <FakeAdmin services={services} queries={queries}>
+        <StoryRouter path="/entries/sample">
+          <ScratchForm scratch={scratch}>{(v) => <FormSections fields={v.type.fields} owner={{ type: "sample" }} />}</ScratchForm>
+        </StoryRouter>
+      </FakeAdmin>
+    );
+    const result = render(form(text));
+    fireEvent.click(await screen.findByTestId("week-editor"));
+    await screen.findByTestId("extension-fallback");
+    result.rerender(form(translating));
+    await screen.findByTestId("translation-aside");
+    expect(screen.getByTestId("extension-fallback")).toBeTruthy();
+    expect(mounts).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("an extension's controls", () => {

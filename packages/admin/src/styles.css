@@ -4884,11 +4884,14 @@ select.input {
   gap: var(--space-3);
   align-items: start;
 }
-/* An extension's object without its aside: the editor takes the whole width. */
+/* An extension's field without an aside: the editor takes the whole width. */
 .translation-pair[data-alone] {
   display: block;
 }
 .translation-here {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-2);
   min-width: 0;
 }
 .translation-aside {
