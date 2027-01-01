@@ -19,14 +19,14 @@ Connect a TanStack Start app using the server handler, catch-all route, template
 The project template ships the front end alongside the host, the model, and the tests:
 
 ```sh
-dotnet new aronia -n Example --frontend tanstack   # the default
+aronia new Example --frontend tanstack --yes   # the default
 ```
 
-Add `--starter blog` for a finished blog with numbered pages, search, a feed, and a component inside rich text to copy from.
+Without the CLI installed, [Create a project](/docs/tutorial/create-a-project) shows the `dnx` command. Add `--starter blog` for a finished blog with numbered pages, search, a feed, and a component inside rich text to copy from.
 
 The front end lives in `web/`. Running `dotnet aronia dev` or `aspire run` starts it with the database, the host, and the initial seed when the database is empty. By default, the front end runs on port 5181 and the host runs on port 5180. You can change these ports with `--web-port` and `--cms-port` when scaffolding, or through `dev.webPort` in `aronia.json`.
 
-The front end reads from the host at `ARONIA_URL` and uses `ARONIA_READ_TOKEN` when configured. Only the development server and Vitest tests use a default address. Set `ARONIA_URL` when using another test runner, and always set it in production because the built server does not start without it. Run `npm run codegen` after changing the C# model to regenerate `src/aronia.gen.ts`.
+The front end reads from the host at `ARONIA_URL` and uses [`ARONIA_READ_TOKEN`](/docs/how-to/restrict-content#read-tokens) when configured. Only the development server and Vitest tests use a default address. Set `ARONIA_URL` when using another test runner, and always set it in production because the built server does not start without it. Run `npm run codegen` after changing the C# model to regenerate `src/aronia.gen.ts`.
 
 The starter creates the client in a server-only module, so the host's URL and a read token never reach the browser:
 
@@ -50,7 +50,7 @@ The TanStack starter sends a `Content-Security-Policy`, so the browser blocks sc
 
 `@aronia-cms/tanstack-start` re-exports those (except `PreviewBridge`, which `AroniaPreview` mounts automatically) along with `AroniaPreview`, `AroniaStatistics`, `seoHead`, `routerNonce`, and `Form` from `@aronia-cms/forms/react`. Its `/server` entry point adds the server helpers (`aroniaHandler`, `loadPage`, `withRequest`, `clientForRequest`, `pathInput`, `cacheAtMost`, and `formStateOf`). Import `@aronia-cms/tanstack-start/server` only from server functions and `src/server.ts`.
 
-`aroniaHandler` wraps TanStack Start's request handler in `src/server.ts`. It handles the preview routes, the revalidation endpoint, and the statistics collect endpoint (`/__aronia/collect`), and caches everything else in the page cache. Its `visitor` hook identifies a signed-in visitor from your app's own sign-in. Requests with a signed-in visitor neither read from nor fill the shared page cache.
+`aroniaHandler` wraps TanStack Start's request handler in `src/server.ts`. It handles the preview routes, the revalidation endpoint, and the [statistics collect endpoint](/docs/how-to/statistics) (`/__aronia/collect`), and caches everything else in the page cache. Its `visitor` hook identifies a signed-in visitor from your app's own sign-in. Requests with a signed-in visitor neither read from nor fill the shared page cache.
 
 ```ts
 // src/server.ts
@@ -250,9 +250,7 @@ One TanStack Start app can serve [several sites](/docs/topics/sites) from a sing
 
 The handler and `withRequest` bind the request's client with `forSite`, so a page's menus, singletons, and listings read from its own site, and a GraphQL document that declares `$site` gets it filled in. Because pages selected this way depend on the hostname, they vary on `Host` and the page cache keeps a copy per site.
 
-For a site named under `Aronia:Sites`, host-based selection requires `Aronia:Sites:{site}:Origin` for each non-host-per-locale site, and `Aronia:Sites:{site}:Locales:{locale}:Origin` for every locale on a `HostPerLocale` site. A site-level `Origin` on a `HostPerLocale` site is a startup problem. A missing `Origin` on a non-`HostPerLocale` site only warns, outside development and when more than one site is served.
-
-Outside development, a host serving several sites logs one warning naming each missing origin key, and API-only hosts still start. A site named under `Aronia:Sites` and missing a locale origin is refused at startup only outside development and test. An unnamed one only warns. Without origins, a multi-site front end cannot pick a site by hostname, and canonical links and sitemaps lack absolute URLs.
+For the required origin keys and how missing origins affect startup, see [Several sites](/docs/how-to/astro-front-end#several-sites).
 
 Server routes outside a page, such as `/sitemap.xml` and `/robots.txt`, get their client from `clientForRequest`, which binds it to the request's site. To pin the app to one specific site, pass `site` in the options of `loadPage` or `withRequest`. See [Add a second site](/docs/how-to/add-a-site) for a walkthrough.
 

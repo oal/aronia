@@ -53,7 +53,7 @@ If a reviewer sends a request back, it appears under **Sent back to you** in **T
 
 1. Read the author's note and step through the changes using the bottom bar.
 2. Click **Approve…** or **Send back…** (sending back requires a comment explaining what must change).
-3. Complete step-up authentication with your passkey (user verification) or identity provider MFA if prompted. Approving requires a live, first-party browser session.
+3. Complete [step-up](/docs/topics/security#approvals-and-passkey-step-up) authentication with your passkey (user verification) or identity provider MFA if prompted. Approving requires a live, first-party browser session.
 
 A reviewer must have read access to every site the request touches; otherwise approval is blocked and the UI names who can approve. When four-eyes approval is enabled, anyone who edited the request, including through an agent, cannot approve it.
 
@@ -72,7 +72,7 @@ Each modified field displays its before and after values per language. Formatted
 | Content | How changes appear |
 | --- | --- |
 | Formatting and line breaks | Words whose formatting changed are marked and labeled **Formatting changed**. Added, removed, or changed line breaks in code show `↵`. |
-| Links | Link targets appear after the link text: external URLs in parentheses, internal links as the target's title and path (including query and anchor, or ID if unrouted). |
+| Links | Link targets appear in parentheses after the link text: the whole address for external links, the title and path for internal ones (including query and anchor, or ID if unrouted). |
 | Tables | Compared row by row and word by word in changed cells. Unchanged rows fold into a line such as "2 unchanged rows" while keeping the header visible. Wide tables scroll horizontally within their container. |
 | Lists and code blocks | Short changed lists compare item by item. Multi-line code blocks stay together as a single block. |
 
@@ -80,7 +80,7 @@ Internal link titles and paths reflect the request's own creates and moves. Chan
 
 ### What stops a request
 
-**Publishing blockers** in the panel groups validation issues by entry (up to 100) with links to each entry, matching `dotnet aronia cs validate`. When blockers exist, the primary action becomes **View blockers**.
+**Publishing blockers** in the panel groups validation issues by entry (up to 100) with links to each entry, matching [`dotnet aronia cs validate`](/docs/how-to/work-a-changeset#validate-a-changeset). When blockers exist, the primary action becomes **View blockers**.
 
 References to unpublished targets are also listed as warnings; they do not block publishing, but the reference will not render on the live site.
 
@@ -140,7 +140,7 @@ On published requests, checkboxes are labeled **Checked**. Abandoned requests ha
 
 ### What a comparison doesn't show
 
-- Members-only content is visible on both sides, as in any preview.
+- [Members-only content](/docs/topics/visibility) is visible on both sides, as in any preview.
 - Visibility rules reflect current settings on both sides, so visibility changes appear in the change list rather than on the page.
 - References rendered only as a title (such as a byline) are not outlined.
 
@@ -154,8 +154,9 @@ The bottom bar's primary action reflects the next step you are permitted to take
 | --- | --- |
 | Empty | **Add entry…** |
 | Awaiting approval (you can approve) | **Approve…**, with **Send back…** beside it |
+| Waiting for someone else's review | None (the bar names who can approve, or shows **Publish…** if you can publish directly) |
 | Has publishing blockers | **View blockers** |
-| Open or approved (you can publish) | **Publish…**, with **Schedule…** beside it once approved |
+| Open or approved (you can publish) | **Publish…**, with **Schedule…** beside it when approved, or **Ask for approval…** when open |
 | Open (you cannot publish directly) | **Request approval…** |
 | Failed scheduled publish | **Unschedule** |
 
@@ -173,10 +174,10 @@ To pull newer shared-draft edits into a scheduled request, open the entry and ch
 
 - **Add entry…** adds an entry by copying its draft, moving its draft into the request, or starting from its published version.
 - **Remove** removes an entry, moving its edits to the shared draft or discarding them (**Discard edits**). The dialog notes anything that cannot transfer, such as a page tree move.
-- **Remove from schedule** takes one entry out of a scheduled request and reschedules the rest for the same time (re-approval is required if approval rules apply).
+- **Remove from schedule** takes one entry out of a scheduled request and reschedules the rest for the same time (re-approval is required if approval rules apply). This option is unavailable when the request holds only that entry, when new pages in the request sit under it, or within two minutes of the scheduled time.
 - **Edit title and description** and **Abandon…** live in the "…" menu. Abandoning permanently discards the request's edits.
 
-You can rename a request if you own it or have write access to one of its sites. Renaming a request that contains only shared entries requires an unscoped write grant unless you own the request.
+You can rename a request if you own it or have write access to one of its sites. Renaming a request that contains only shared entries requires an unscoped write grant unless you own the request. Anyone with permission to rename requests can rename an empty request.
 
 ## When an entry is in a request
 

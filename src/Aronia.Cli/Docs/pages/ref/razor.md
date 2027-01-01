@@ -26,8 +26,8 @@ Options, SiteReader queries, built-in components, page results, and build diagno
 | `VisitorScheme` | none | Authentication scheme visitors sign in with. A restricted page a visitor cannot access responds with its challenge (when signed out) or forbid (when not in an allowed group). Without it, the host returns a plain `401` or `403`. |
 | `OnRestricted` | none | Handles restricted pages directly for a custom "sign in to read this" page, given `ResolvedRestricted` (`SignedIn`, `Visibility`). The response is `private, no-store` unless you set a `private` header of your own. It is never public. |
 | `HiddenFromSearch` | none | Callback taking `(SiteReader, CancellationToken)` and returning entry IDs hidden from search engines, omitted from `sitemap.xml`. Called once per locale. Also add `<PageHead NoIndex>` on those pages. |
-| `SiteName` | none | The site's name in the pages' structured data. |
-| `Organization` | none | Publisher of the site, as a schema.org `Organization` `JsonObject`, in structured data. |
+| `SiteName` | none | The site's name in the pages' structured data, including the root breadcrumb. |
+| `Organization` | none | Publisher of the site, as a schema.org `Organization` `JsonObject`, in structured data. String `url`, `logo` and `image` values are made absolute on the page's origin. |
 | `StructuredData` | `true` | Whether pages include a JSON-LD graph. Set to `false` if the site writes its own. |
 | `CacheControl` | `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60` | `Cache-Control` for tagged public pages, redirects, 404s, and 410s. Untagged responses get `no-store`. Shorten `s-maxage` when no webhook purges the CDN. Preview and visitor pages are never public, even if a page or endpoint sets a public header. |
 | `ContentSecurity` | none | Allowed external sources sent as `Content-Security-Policy`. Pass `new() { Scripts = ["https://plausible.io"] }` or `new()` to allow only the site. Also supports `Styles`, `Images`, `Media`, `Fonts`, `Connect`, `Frames`, and `Forms`. The starter sets this. See [the site's own headers](/docs/how-to/cms-hostname#the-site-s-own-headers). |
@@ -57,7 +57,7 @@ A layout (`LayoutComponentBase`) is not a `SiteComponent`. Inject `SiteRequest` 
 
 ## Typed queries
 
-`Site` reads the site as the request's visitor sees it, or as the preview shows it. Every read adds its cache tags to the page's `Cache-Tag` header, including missing items that might be published later. Within the 200-tag budget (`Aronia:Cache:MaxTags`), a publish purges only the pages that read the changed content. Over that budget, the header collapses to the site's `s:` and `x:` catch-all tags, and a publish purges the whole site.
+`Site` reads the site as the request's visitor sees it, or as the preview shows it. Every read adds its [cache tags](/docs/ref/cache-headers) to the page's `Cache-Tag` header, including missing items that might be published later. Within the 200-tag budget (`Aronia:Cache:MaxTags`), a publish purges only the pages that read the changed content. Over that budget, the header collapses to the site's `s:` and `x:` catch-all tags, and a publish purges the whole site.
 
 | Method | What it reads |
 | --- | --- |
@@ -245,7 +245,7 @@ On `<PageHead>`, `Canonical` replaces the page's own URL. A query string such as
 
 `NotFoundTemplate` and `ErrorTemplate` define the site's 404 and error pages. Any component inheriting one is picked up automatically. `NotFoundTemplate.Gone` reports whether something was once published at the path. `ErrorTemplate.TraceId` holds the identifier logged by the host. The error page is shown outside development and should not read content, because reading may be what failed.
 
-Structured data is on by default. Every entry page with an absolute canonical URL gets a JSON-LD graph of the site and page. A canonical URL is absolute when a configured origin makes it so, or when the page's own canonical URL is already absolute. Without an absolute canonical URL, no graph is emitted. A template adds what the page is about by overriding `JsonLd(JsonLdContext context)` with schema.org nodes, placing the main node first. Null and empty values are omitted.
+Structured data is on by default. Every entry page with an absolute canonical URL gets a JSON-LD graph of the site and page. A canonical URL is absolute when a configured origin makes it so, or when the page's own canonical URL is already absolute. Without an absolute canonical URL, no graph is emitted. A template adds what the page is about by overriding `JsonLd(JsonLdContext context)` with schema.org nodes, placing the main node first. Null and empty values are omitted. The breadcrumb list ends with the entry's title, and its root uses `SiteName` when set; `WebPage.name` is the page's title.
 
 ### Share images
 

@@ -17,7 +17,7 @@ This guide uses the project from [Create a project](/docs/tutorial/create-a-proj
 
 ## The test project you start with
 
-`dotnet new aronia` creates a test project next to the host, `Example.Tests`. It references the model and the host projects, plus `Aronia.Testing`, `xunit.v3`, `xunit.runner.visualstudio`, and the test SDK. Its `SiteTests.cs` has two working tests by default: a published page resolving on the Query API and an event handler queuing a job. It has three with `--frontend razor` (adding a page rendered by its Razor template), and four with `--starter blog` and `--frontend razor`.
+`aronia new` creates a test project next to the host, `Example.Tests`. It references the model and the host projects, plus `Aronia.Testing`, `xunit.v3`, `xunit.runner.visualstudio`, and the test SDK. Its `SiteTests.cs` has two working tests by default: a published page resolving on the Query API and an event handler queuing a job. It has three with `--frontend razor` (adding a page rendered by its Razor template), and twelve with `--starter blog` and `--frontend razor`.
 
 Run them like any .NET tests. Unless the project uses SQLite or `ARONIA_TEST_POSTGRES` names a server you run, you need Podman or Docker, as `dotnet aronia dev` does:
 
@@ -189,7 +189,7 @@ The search index is updated on the worker too. Run `host.Services.GetRequiredSer
 ## Restart the host or start a replica
 
 - `RestartAsync()` stops the host and starts a new one over the same database, clock, and configuration, as a deploy would: startup runs the system migrations and the schema plan again. `RestartAsync(changes)` lays configuration changes over the old configuration (a `null` value clears a key), such as a staging environment opening a development database.
-- `StartReplicaAsync()` starts a second host over the same database while the first keeps running. For a host that renders a Razor site, `StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "site" })` gives you a site-only host alongside the CMS. Dispose the replica before the first host.
+- `StartReplicaAsync()` starts a second host over the same database while the first keeps running. For a host that renders a Razor site, `StartReplicaAsync(new Dictionary<string, string?> { ["Aronia:Roles"] = "site" })` gives you a [site-only host](/docs/how-to/site-only-hosts) alongside the CMS. Dispose the replica before the first host.
 
 > **Note: Dispose the new host after RestartAsync()**
 >

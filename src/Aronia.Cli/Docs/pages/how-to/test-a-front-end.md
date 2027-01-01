@@ -10,7 +10,7 @@ Run parallel Playwright tests against a real Aronia host using @aronia-cms/testi
 > - Write tests using the `cms`, `page`, and `sandbox` fixtures. The fixtures require `baseURL` and connect to the host via `ARONIA_URL` and `ARONIA_TOKEN` ([Wire up the fixtures](/docs/how-to/test-a-front-end#wire-up-the-fixtures)).
 > - Pass `leftovers: false` or `leftovers: { olderThanMs }` to `aroniaGlobalSetup` to control cleanup of changesets and sandboxes left behind by crashed runs ([Write tests](/docs/how-to/test-a-front-end#write-tests)).
 
-`@aronia-cms/testing` runs [Playwright](https://playwright.dev/) tests against a running host and front end. Tests run in parallel against one host without seeing each other's drafts, and published content changes only when a test publishes on purpose:
+`@aronia-cms/testing` runs [Playwright](https://playwright.dev) tests against a running host and front end. Tests run in parallel against one host without seeing each other's drafts, and published content changes only when a test publishes on purpose:
 
 - Global setup applies a seed plan. Its IDs are deterministic, so running it again repairs any drift without changing other entries.
 - Each worker gets its own changeset and a preview token for it. The fixture's `context` sends that token in the `aronia_preview` cookie, the same cookie used by the preview handshake. The site then shows the worker's drafts over published content without exposing other workers' drafts. Contexts you create with `browser.newContext()` do not carry this cookie.
@@ -72,7 +72,7 @@ export { expect } from "@aronia-cms/testing/playwright";
 
 In `playwright.config.ts`, set `globalSetup: "./e2e/global-setup.ts"` and `use.baseURL` to the front end's address. The fixtures need `baseURL` to set the preview cookie.
 
-The fixtures connect to the host at `ARONIA_URL` (default `http://localhost:5180`) using the Authoring API token in `ARONIA_TOKEN`. That token must be allowed to write, publish, and create preview tokens. Against a local development host, a loopback-only `Aronia:Authoring:DevelopmentToken` also works (see [Configuration](/docs/ref/configuration)). You can also pass `baseUrl` and `token` directly to `aroniaTest` and `aroniaGlobalSetup`.
+The fixtures connect to the host at `ARONIA_URL` (default `http://localhost:5180`) using the [Authoring API token](/docs/ref/authoring-api) in `ARONIA_TOKEN`. That token must be allowed to write, publish, and create preview tokens. Against a local development host, a loopback-only `Aronia:Authoring:DevelopmentToken` also works (see [Configuration](/docs/ref/configuration)). You can also pass `baseUrl` and `token` directly to `aroniaTest` and `aroniaGlobalSetup`.
 
 ## Write tests
 

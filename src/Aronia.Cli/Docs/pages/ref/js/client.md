@@ -219,7 +219,7 @@ These helpers make URLs absolute using an explicit `baseUrl`, or the site's orig
 | `sitemap(routes, { baseUrl, site, locale })` | A sitemaps.org XML sitemap with `xhtml:link` alternates. Requires absolute URLs and throws a `TypeError` without an origin. With a host per locale, `locale` keeps one origin's routes. |
 | `routesByLocale(routes)` | Routes grouped by locale. |
 | `robots(site, { sitemap, baseUrl, locale })` | A `robots.txt` that disallows everything when the site is not indexable, or allows everything otherwise. Includes a `Sitemap:` line when `sitemap` names one. |
-| `jsonLd(page, options)` | One schema.org graph containing `WebSite`, the publisher (`organization`), `WebPage`, `BreadcrumbList`, and any nodes added by `pieces`. Returns `null` when the page has no absolute URL. |
+| `jsonLd(page, options)` | One schema.org graph with `WebSite`, the publisher (`organization`), `WebPage`, `BreadcrumbList`, and any nodes added by `pieces`. The last breadcrumb is the entry's title, and the root uses `siteName` when set; `WebPage.name` is the page's title. String `url`, `logo` and `image` on `organization` are made absolute on the page's origin. Returns `null` without an absolute URL. |
 | `jsonLdText(graph)` | The graph formatted for `<script type="application/ld+json">`, escaped so content cannot close the element. |
 | `urlOf(target, { site, locale })` | The href of a reference stub, entry, internal link, or breadcrumb. Uses an absolute URL on another locale's origin when the site has a host per locale. |
 | `redirectLocation(redirect, { site, locale })` | Target URL for a redirect returned by `resolve`, on the right origin. |
@@ -368,7 +368,7 @@ await authoring.call("entries.update", { entry: pageId, changeset: changeset.id,
 
 A failed call throws an `AroniaError` with the problem. A file download (`uploads.file`) returns a `Blob`.
 
-`stream(operation, input, options)` opens an operation that answers with a live server-sent event stream (`live.stream`) and returns the open `Response` to read event by event. `options` takes `signal` and `lastEventId`, which is sent as `Last-Event-ID` to resume after the last event read. A failed stream throws `AroniaError` with the problem.
+`stream(operation, input, options)` opens an operation that returns a live server-sent event stream (`live.stream`) and resolves to the open `Response` so you can read events as they arrive. Pass `undefined` for `input` when the operation takes none. `options` takes `signal` and `lastEventId`, which is sent as `Last-Event-ID` to resume after the last event read. A failed stream throws `AroniaError` with the problem.
 
 `AuthoringInput<"entries.create">` and `AuthoringResult<"entries.create">` name an operation's types, and `buildAuthoringRequest` builds a call's request without sending it. The generated catalog also exports `AUTHORING_API_PATH`, `AUTHORING_ROUTES`, `AuthoringOperations`, `AuthoringOperationName`, `AuthoringRoute` (for `AUTHORING_ROUTES` entries, each with `file` and `stream` booleans), and `Run`. It also exports one `*Input` and `*Result` type per operation, plus the client types `AuthoringClient`, `AuthoringClientOptions`, `AuthoringCallOptions`, `AuthoringStreamOptions`, and `AuthoringRequest`.
 
@@ -584,7 +584,7 @@ Playwright fixtures give each worker its own changeset and preview token on a ru
 - `@aronia-cms/testing` exports `definePlan` and `deterministicId`. Type a seed plan with `as const satisfies Plan<Schema>` using the generated `Schema`, with each key's entry ID in `refs`. It also exports the framework-free session helpers `Cms`, `AroniaSession`, `Sandbox`, `WorkerSpace`, and `PREVIEW_COOKIE`, and the types `DefinedPlan`, `Plan`, `PlanKeys`, `PlanStep`, `PlanTarget`, `PlanValue`, `AroniaTestingOptions`, `CreateOptions`, `Created`, `LeftoverOptions`, `Leftovers`, and `SandboxOptions`.
 - `@aronia-cms/testing/playwright` exports `aroniaTest`, `aroniaGlobalSetup`, and `expect`, and the fixture types `AroniaFixtureOptions`, `AroniaTestFixtures`, and `AroniaWorkerFixtures`.
 
-See [Test your site](/docs/how-to/testing) for a walkthrough.
+See [Test your site](/docs/how-to/testing) for a walkthrough, or [Test a front end with Playwright](/docs/how-to/test-a-front-end) for the Playwright fixtures.
 
 ## `aronia-cms`
 

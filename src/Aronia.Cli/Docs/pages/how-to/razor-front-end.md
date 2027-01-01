@@ -18,7 +18,7 @@ You need an ASP.NET Core host with an Aronia content model. The project template
 
 ## Set up a project
 
-Scaffold a new project with `dotnet new aronia --frontend razor`. Add `--starter blog` for a working blog you can inspect.
+Scaffold a new project with `aronia new Example --frontend razor --yes`. Add `--starter blog` for a working blog you can inspect. Without the CLI installed, [Create a project](/docs/tutorial/create-a-project) shows the `dnx` command.
 
 To add Razor rendering to an existing host, install the `Aronia.Razor` package and register the site with `AddRazorSite<App>()`:
 
@@ -98,7 +98,7 @@ The handler is a minimal-API delegate that can bind `SitePage<TPage>`, which exp
 
 Page endpoints inherit the page's request context. Preview, visitor groups, hosts, redirects, members-only responses, and cache tags all follow the page. Return `SiteFragmentResult<TComponent>` to render a component without the document or layout, `SitePageResult<TComponent>` to render inside the site's document, or any other minimal-API result. A `404` without a body renders the site's 404 page. Both result types are described in [Razor reference](/docs/ref/razor#page-results).
 
-Link to an endpoint with `Request.EndpointUrl("feed.xml")`. Use `Request.AbsoluteUrl(path)` for absolute URLs such as feed links. It uses the site's configured origin, or the request's address in development when no origin is set. Authorization attributes on the handler are refused because an endpoint shares its page's visibility. Stega marks are off in page endpoints so feeds and JSON stay clean, while `Edit(...)` still works in a fragment.
+Link to an endpoint with `Request.EndpointUrl("feed.xml")`. Use `Request.AbsoluteUrl(path)` for absolute URLs such as feed links. It uses the site's configured origin, or the request's address in development when no origin is set. Authorization attributes on the handler are refused because an endpoint shares its page's visibility. [Stega marks](/docs/topics/preview#stega-marks) are off in page endpoints so feeds and JSON stay clean, while `Edit(...)` still works in a fragment.
 
 ## Templates
 

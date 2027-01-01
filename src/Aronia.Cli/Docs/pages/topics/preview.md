@@ -81,7 +81,7 @@ What to add for each front end is in [Add the preview badge and the bridge](/doc
 
 In the admin's Edit mode, clicking content on the page opens its field there, and a plain text is [edited where it stands](/docs/editor-guide/preview#edit-on-the-page). While the form is open beside the page, a click goes to the field in the form. Pointing at something for the [assistant](/docs/editor-guide/assistant) uses the same addresses. Two mechanisms address the fields:
 
-For text, the host appends invisible **stega marks** to readable plain-text fields (no `[Format]`, not `[Unique]`, not `[Hidden]`/`[Stega(false)]`) and to the first text node of each top-level rich-text block, encoding the field's address. Other fields need `data-aronia`/`editable(…)`. Clicking text finds its mark, and no template code is needed.
+For text, the host appends invisible **stega marks** that encode the field's address. It marks readable plain-text fields (excluding `[Format]`, `[Unique]`, `[Hidden]`, and `[Stega(false)]`), each item in a list of readable text, and the first text node of each top-level rich-text block. Other fields need `data-aronia`/`editable(…)`. Clicking text finds its mark, and no template code is needed.
 
 For structure (an image, a list, or a section with no text to mark), add a `data-aronia` attribute using `editable(...)` in JavaScript or `Edit(...)` in Razor. Clicking anywhere in the element opens the field.
 
