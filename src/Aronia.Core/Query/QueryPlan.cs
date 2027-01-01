@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
 using Aronia.Json;
@@ -385,8 +387,48 @@ public sealed record ValueCountRow(string ValueJson, long Count);
 public sealed record KeysetPosition(IReadOnlyList<string?> Values, Guid EntryId);
 
 /// <summary>A document a query found, with the values of its sort keys (for the next cursor).</summary>
-public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, string Type, string Visibility, string DocumentJson)
+public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, string Type, string Visibility)
 {
+    private string? _json;
+
+    public DocumentHit(Guid entryId, string? siteId, string locale, string type, string visibility, string documentJson)
+        : this(entryId, siteId, locale, type, visibility) =>
+        _json = documentJson;
+
+    /// <summary>A hit with the document's JSON as storage read it. The bytes can be a buffer that is used again.</summary>
+    public DocumentHit(Guid entryId, string? siteId, string locale, string type, string visibility, ReadOnlySpan<byte> documentUtf8)
+        : this(entryId, siteId, locale, type, visibility)
+    {
+        try
+        {
+            Document = StoredJson.ParseElement(documentUtf8);
+        }
+        catch (JsonException)
+        {
+            // Nested deeper than the parser goes: whoever reads this document fails, not the query that found it among others.
+            _json = Encoding.UTF8.GetString(documentUtf8);
+        }
+    }
+
+    /// <summary>
+    /// The document as storage read it, parsed from its bytes: a document can be long, and as a text it takes twice the memory
+    /// and is turned into bytes again to be parsed. Undefined when the hit was made with a text, when it can't be parsed, and for a search's hit past the page,
+    /// which only says there is another.
+    /// </summary>
+    public JsonElement Document
+    {
+        get;
+        init
+        {
+            field = value;
+            // A copy of a hit whose text was read would answer with that one.
+            _json = null;
+        }
+    }
+
+    /// <summary>The document's JSON as text, made when it is asked for; empty for a hit without one.</summary>
+    public string DocumentJson => _json ??= Document.ValueKind == JsonValueKind.Undefined ? "" : Document.GetRawText();
+
     public IReadOnlyList<string?> SortValues { get; init; } = [];
 
     /// <summary>A search hit's excerpt when <see cref="SearchQuery.Snippet"/> asked for one: matches between <see cref="SearchSnippets.Start"/> and <see cref="SearchSnippets.Stop"/>.</summary>

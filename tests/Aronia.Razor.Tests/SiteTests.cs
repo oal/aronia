@@ -67,13 +67,39 @@ public sealed class SiteTests
         Assert.DoesNotContain("wide", home.Text, StringComparison.Ordinal);
     }
 
+    /// <summary>Pages are rendered into buffers used again: a shorter page after a longer one, and pages at once, hold nothing of another.</summary>
+    [Fact]
+    public async Task Pages_rendered_after_and_beside_each_other_are_each_their_own()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync(Page("story", "long", "home", "Long", $$"""
+            "rank": 9, "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "{{string.Concat(Enumerable.Repeat("long ", 20_000))}}" } ] } ] }
+            """));
+        string[] paths = ["/en/long", "/en/jam", "/en", "/en/nothing-here", "/en/chutney"];
+        var alone = new List<string>();
+        foreach (var path in paths)
+        {
+            alone.Add((await host.GetAsync(path)).Text);
+        }
+        Assert.True(alone[0].Length > 100_000);
+        for (var round = 0; round < 3; round++)
+        {
+            var beside = await Task.WhenAll(paths.Concat(paths).Select(async path => (await host.GetAsync(path)).Text));
+            Assert.Equal(alone.Concat(alone), beside);
+        }
+    }
+
     [Fact]
     public async Task A_page_has_structured_data_of_the_site_and_what_its_template_says()
     {
-        void Named(RazorSiteOptions site) => (site.SiteName, site.Organization) = ("Jams", new JsonObject { ["@type"] = "Organization", ["name"] = "Jams AS" });
+        void Named(RazorSiteOptions site) => (site.SiteName, site.Organization) = ("Jams", new JsonObject
+        {
+            ["@type"] = "Organization", ["name"] = "Jams AS", ["url"] = "/about", ["logo"] = "/logo.png", ["image"] = "images/jam.jpg",
+        });
         await using var host = await SiteHost.StartAsync(Named).SeededAsync(Page("story", "evil", "home", "</script><script>alert(1)</script>", "\"rank\": 9, \"intro\": \"<!-- <script> & å\""));
         var nodes = Graph(await host.GetAsync("/en/jam"));
         Assert.Equal(["Organization", "WebSite", "WebPage", "BreadcrumbList", "Article"], nodes.Select(n => (string)n["@type"]!));
+        Assert.Equal(("https://www.example.com/about", "https://www.example.com/logo.png", "https://www.example.com/images/jam.jpg"),
+            ((string?)nodes[0]["url"], (string?)nodes[0]["logo"], (string?)nodes[0]["image"]));
         Assert.Equal(("Jams", "https://www.example.com/#organization"), ((string?)nodes[1]["name"], (string?)nodes[1]["publisher"]!["@id"]));
         Assert.Equal(("https://www.example.com/en/jam", "Jam", "Boil it.", "en"), ((string?)nodes[2]["@id"], (string?)nodes[2]["name"], (string?)nodes[2]["description"], (string?)nodes[2]["inLanguage"]));
         var published = JsonNode.Parse((await host.GetAsync("/api/query/v1/sites/main/resolve?path=/en/jam")).Text)!["entry"]!["sys"]!;

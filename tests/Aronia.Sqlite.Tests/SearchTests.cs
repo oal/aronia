@@ -632,6 +632,20 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.Equal(3, snippet.Items.Count);
         Assert.All(snippet.Items.Take(2), hit => Assert.NotEmpty(hit.Snippet ?? ""));
         Assert.Null(snippet.Items[2].Snippet);
+        // The hit past the page only says there is another: no document is read for it.
+        var place = new SearchQuery(ReadSource.Published, "main", "en", null, "moreword", null, 10, Fields) { Count = true };
+        foreach (var excerpts in new[] { true, false })
+        {
+            var shown = Page(place with { Snippet = excerpts });
+            foreach (var offset in new[] { 0, 3 })
+            {
+                var page = Page(place with { Snippet = excerpts, Limit = 2 }, offset).Items;
+                Assert.Equal(shown.Items.Skip(offset).Take(3).Select(h => h.EntryId), page.Select(h => h.EntryId));
+                Assert.Equal(shown.Items.Skip(offset).Take(2).Select(h => h.DocumentJson), page.Take(2).Select(h => h.DocumentJson));
+                Assert.All(page.Take(2), h => Assert.StartsWith("{", h.DocumentJson, StringComparison.Ordinal));
+                Assert.Equal("", page[2].DocumentJson);
+            }
+        }
     }
 
     [Fact]

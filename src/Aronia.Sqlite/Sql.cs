@@ -332,17 +332,25 @@ internal static class Sql
 
     public static SqliteParameter UuidArray(IEnumerable<Guid> values)
     {
-        var buffer = new System.Buffers.ArrayBufferWriter<byte>(values is ICollection<Guid> collection ? 2 + collection.Count * 38 : 32);
-        using (var writer = new Utf8JsonWriter(buffer))
+        var all = values as IReadOnlyCollection<Guid> ?? [.. values];
+        if (all.Count == 0)
         {
-            writer.WriteStartArray();
-            foreach (var value in values)
-            {
-                writer.WriteStringValue(value);
-            }
-            writer.WriteEndArray();
+            return Of("[]");
         }
-        return Of(Encoding.UTF8.GetString(buffer.WrittenSpan));
+        // ["id","id"]: each id with its quotes and the bracket or comma before it, then the last bracket.
+        return Of(string.Create((all.Count * 39) + 1, all, static (text, ids) =>
+        {
+            var at = 0;
+            foreach (var id in ids)
+            {
+                text[at] = at == 0 ? '[' : ',';
+                text[at + 1] = '"';
+                id.TryFormat(text[(at + 2)..], out _);
+                text[at + 38] = '"';
+                at += 39;
+            }
+            text[at] = ']';
+        }));
     }
 
     public static Guid? GetUuid(this SqliteDataReader reader, int ordinal) => reader.IsDBNull(ordinal) ? null : reader.GetGuid(ordinal);

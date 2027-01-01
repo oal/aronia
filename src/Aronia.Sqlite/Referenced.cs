@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using Microsoft.Data.Sqlite;
 using Aronia.Query;
@@ -101,6 +102,9 @@ internal static class Referenced
         IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, DocumentFieldCut? fields = null) =>
         ids.Count == 0 ? [] : source is StackSource ? ReadStack(db, source, siteId, locales, ids, whole, urls, fields) : ReadPublished(db, siteId, locales, ids, whole, urls, fields);
 
+    /// <summary>The statements of reads that cut no fields, by the parameters they name: a page makes several of these reads, and the text is long.</summary>
+    private static readonly ConcurrentDictionary<(string? Some, string? Local), string> WithoutCut = new();
+
     private static List<ReferencedRow> ReadPublished(SqliteDb db, string? siteId, IReadOnlyList<string> locales, IReadOnlyCollection<Guid> ids, IReadOnlyCollection<Guid>? whole,
         ReadLocaleUrls? urls, DocumentFieldCut? fields)
     {
@@ -118,10 +122,17 @@ internal static class Referenced
         {
             document = $"CASE WHEN d.entry_id IN (SELECT value FROM json_each({some})) THEN {document} ELSE {Cut} END";
         }
+        var asked = ids as IReadOnlyList<Guid> ?? [.. ids];
         // Put in the order asked for here: sorting in the statement would copy every document.
         var rows = new ReferencedRow?[ids.Count];
-        foreach (var (key, row) in db.List(
-            $"""
+        var sql = fields is null ? WithoutCut.GetOrAdd((some, local), _ => Statement(document, local)) : Statement(document, local);
+        foreach (var (key, row) in db.List(sql, r => (r.GetInt32(0), Map(r)), [.. parameters]))
+        {
+            rows[key] = row;
+        }
+        return [.. rows.OfType<ReferencedRow>()];
+
+        static string Statement(string document, string? local) => $"""
             SELECT ids.key, e.id, e.type, e.site_id, d.locale, CASE WHEN d.locale IS NOT NULL THEN {document} END, d.site_id, d.visibility, {RouteSql.FullPath}, r.anchor_route_id,
                    {(local is null ? "NULL, NULL" : PublishedJoins.FallbackPath + ", fr.anchor_route_id")},
                    (SELECT json_group_array(json_array(p.locale, p.publish_until)) FROM parts p WHERE p.entry_id = e.id AND p.publish_until IS NOT NULL)
@@ -129,15 +140,12 @@ internal static class Referenced
             {PublishedJoins.Document("e.id", "$3", "$2 IS NULL OR pd.site_id = $2 OR pd.site_id IS NULL")}
             {PublishedJoins.Canonical}
             {(local is null ? "" : PublishedJoins.Fallback(local))}
-            """, r => (r.GetInt32(0), Map(r)), [.. parameters]))
-        {
-            rows[key] = row;
-        }
-        return [.. rows.OfType<ReferencedRow>()];
+            """;
 
         ReferencedRow Map(SqliteDataReader r)
         {
-            var id = r.GetGuid(1);
+            // The one asked for, as e.id is: reading that would make a string of it first.
+            var id = asked[r.GetInt32(0)];
             var (type, entrySite, locale) = (r.GetString(2), r.GetText(3), r.GetText(4));
             var (all, times) = (wanted is null || wanted.Contains(id), StoredPublishUntil.Parse(r.GetText(12)));
             if (locale is null)

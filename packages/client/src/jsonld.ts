@@ -52,7 +52,10 @@ export interface JsonLdOptions extends CanonicalOptions {
   description?: string | null;
   /** The site's name, as search results may show it, and the root breadcrumb's when set. */
   siteName?: string | null;
-  /** Who publishes the site: an `Organization` (or a `Person`). It is the site's `publisher`. */
+  /**
+   * Who publishes the site: an `Organization` (or a `Person`). It is the site's `publisher`. Relative string `url`,
+   * `logo` and `image` values are made absolute on the page's origin; the object given is not changed.
+   */
   organization?: JsonLdInput | null;
   /** What the page is about. */
   pieces?: JsonLdPieces;
@@ -80,6 +83,22 @@ function compact(value: unknown): unknown {
     return kept === undefined ? [] : [[key, kept] as const];
   });
   return entries.some(([key]) => key !== "@type") ? Object.fromEntries(entries) : undefined;
+}
+
+/**
+ * The organization with its string `url`, `logo` and `image` made absolute on the origin. Empty and whitespace-only
+ * strings are left as they are, for `compact` to drop; any other value is left as it is too. The object given is not
+ * changed.
+ */
+function absoluteOrganization(organization: JsonLdInput, base: string): JsonLdInput {
+  const normalized: Record<string, unknown> = { ...organization };
+  for (const property of ["url", "logo", "image"] as const) {
+    const value = normalized[property];
+    if (typeof value !== "string") continue;
+    const clean = withoutMarks(value);
+    if (clean.trim() !== "") normalized[property] = absolute(clean, base);
+  }
+  return normalized as JsonLdInput;
 }
 
 const typeName = (node: JsonLdNode): string => {
@@ -124,7 +143,7 @@ export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {
     return added;
   };
 
-  const organization = options.organization ? add({ url: `${base}/`, ...options.organization }, () => ids.organization) : null;
+  const organization = options.organization ? add({ url: `${base}/`, ...absoluteOrganization(options.organization, base) }, () => ids.organization) : null;
   add({
     "@type": "WebSite",
     "@id": ids.website,

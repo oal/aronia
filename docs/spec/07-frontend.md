@@ -515,7 +515,7 @@ A CDN that caches pages hides the bots it answers. A site with no server counts 
 
 Every page has its schema.org data as one JSON-LD graph in the head, from read and template. **The content model says nothing about schema.org**: a mapping in the CMS drifts from what the page shows, and search engines' types change faster than a model should.
 
-- The graph has the `WebSite`, the `WebPage`, its breadcrumbs, the site's `organization` when given, and the template's nodes. `tests/fixtures/jsonld/cases.json` defines it.
+- `WebSite`, `WebPage`, breadcrumbs, `organization` if given (string `url`/`logo`/`image` made absolute on origin), template nodes; see `tests/fixtures/jsonld/cases.json`.
 - **The template's first node is what the page is about**, and gets `mainEntityOfPage`. A node with another's `@id` is merged into it, its properties winning.
 - **Breadcrumbs**: the root is `siteName` when set, and the last item is the entry's title; `WebPage.name` is the page's title.
 - **Empty values are left out** at any depth, so optional fields need no conditions.

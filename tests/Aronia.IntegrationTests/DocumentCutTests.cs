@@ -435,6 +435,53 @@ public sealed class DocumentCutTests
         Assert.NotNull(delivery.Version);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_search_reads_no_document_for_the_hit_past_its_page(bool snippet)
+    {
+        await using var host = await Hosts.StartAsync();
+        var root = await Entries.CreateAndPublishAsync(host, Entries.LandingPage("home", "Home", site: "main"));
+        for (var i = 0; i < 4; i++)
+        {
+            await Entries.CreateAndPublishAsync(host, Entries.LandingPage($"okapi-{i}", $"Okapi {i}", site: "main", parent: root));
+        }
+        await host.Services.GetRequiredService<SearchIndexer>().RunAsync(Ct);
+        var engine = host.Services.GetRequiredService<QueryEngine>();
+        foreach (var cut in new[] { null, Cut(engine, "heading", "landingPage"), Cut(engine, "sys", "landingPage") })
+        {
+            var query = new SearchQuery(ReadSource.Published, "main", "en", ["landingPage"], "okapi", [Reader.PublicVisibility], 50, QueryEngine.SearchFields(engine.Schema))
+            {
+                Snippet = snippet,
+                Cut = cut,
+            };
+            var all = (await QueryStore(host).SearchAsync(query, Ct)).Items;
+            Assert.Equal(4, all.Count);
+            Assert.All(all, h => Assert.StartsWith("Okapi", (string?)Document(h.DocumentJson)["sys"]!["title"], StringComparison.Ordinal));
+            foreach (var offset in new[] { 0, 1 })
+            {
+                var page = (await QueryStore(host).SearchAsync(query with { Limit = 2, Offset = offset }, Ct)).Items;
+                // One more than asked for says there is another page. It has a place in the order, and nothing else is read of it.
+                Assert.Equal(all.Skip(offset).Take(3).Select(h => (h.EntryId, h.SortValues[0])), page.Select(h => (h.EntryId, h.SortValues[0])));
+                Assert.Equal(all.Skip(offset).Take(2).Select(h => (h.DocumentJson, h.Snippet)), page.Take(2).Select(h => (h.DocumentJson, h.Snippet)));
+                Assert.Equal("", page[2].DocumentJson);
+                Assert.Null(page[2].Snippet);
+            }
+        }
+
+        // The pages a reader walks are those of one long page.
+        var whole = (await host.Query.GetJson($"search?site=main&q=okapi&snippet={(snippet ? "true" : "false")}")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var walked = new List<string>();
+        for (string? cursor = ""; cursor is not null;)
+        {
+            var page = (await host.Query.GetJson($"search?site=main&q=okapi&limit=1&snippet={(snippet ? "true" : "false")}{(cursor.Length == 0 ? "" : "&cursor=" + Uri.EscapeDataString(cursor))}"))
+                .Expect(HttpStatusCode.OK).Json;
+            walked.AddRange(page["items"]!.AsArray().Select(i => i!.ToJsonString()));
+            cursor = (string?)page["next"];
+        }
+        Assert.Equal(whole.Select(i => i!.ToJsonString()), walked);
+    }
+
     [Fact]
     public async Task Search_returns_cut_documents_and_keeps_snippets_and_sections()
     {

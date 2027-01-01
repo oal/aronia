@@ -1,4 +1,3 @@
-using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -647,10 +646,10 @@ public static partial class Drafts
         {
             return JsonNode.DeepEquals(a, b);
         }
-        using (var first = Written(a!))
-        using (var second = Written(b!))
+        using (var first = new WrittenJson(a!))
+        using (var second = new WrittenJson(b!))
         {
-            if (first.Written.SequenceEqual(second.Written))
+            if (first.Bytes.SequenceEqual(second.Bytes))
             {
                 return true;
             }
@@ -670,8 +669,8 @@ public static partial class Drafts
         }
         if ((stored, value) is (JsonObject, JsonObject) or (JsonArray, JsonArray))
         {
-            using var written = Written(stored!);
-            var reader = new Utf8JsonReader(written.Written, new JsonReaderOptions { MaxDepth = StoredJson.MaxDepth });
+            using var written = new WrittenJson(stored!);
+            var reader = new Utf8JsonReader(written.Bytes, new JsonReaderOptions { MaxDepth = StoredJson.MaxDepth });
             if (reader.Read() && Reads(ref reader, value))
             {
                 return true;
@@ -749,15 +748,6 @@ public static partial class Drafts
             default:
                 return value is null;
         }
-    }
-
-    /// <summary>A value as it is written, in a rented buffer.</summary>
-    private static RentedBuffer Written(JsonNode value)
-    {
-        var buffer = new RentedBuffer();
-        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { SkipValidation = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
-        value.WriteTo(writer);
-        return buffer;
     }
 
     /// <summary>A patch path with a renamed field's earlier key replaced by its current key (input may still name the old one).</summary>
