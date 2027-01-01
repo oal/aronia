@@ -1,4 +1,4 @@
-// The host's admin-config names its extensions before any extension code loads (ADR 0046): each one's API version,
+// The host's admin-config names its extensions before any extension code loads (ADR 0047): each one's API version,
 // where its files are served, its script, styles and editors.
 import { describe, expect, it } from "vitest";
 import { readConfig, readExtensions } from "../src/config.js";

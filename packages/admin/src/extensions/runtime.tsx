@@ -1,4 +1,4 @@
-// The runtime behind `@aronia-cms/admin-extensions` (ADR 0046): the extension API the admin's import map points to.
+// The runtime behind `@aronia-cms/admin-extensions` (ADR 0047): the extension API the admin's import map points to.
 // Extensions share the admin's React instance and contexts, so their hooks read this admin's language, messages and
 // Authoring API client, and their components are the admin's own.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";

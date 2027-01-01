@@ -9,7 +9,7 @@ using Aronia.Hosting;
 namespace Aronia.AspNetCore;
 
 /// <summary>
-/// Builds the registration of one admin extension (docs/spec/13-admin.md#extensions, ADR 0046): the files it serves
+/// Builds the registration of one admin extension (docs/spec/13-admin.md#extensions, ADR 0047): the files it serves
 /// under <c>/admin/static/ext/{name}/</c> and the editors it adds. Without <c>AddAdmin()</c> the registration does nothing.
 /// </summary>
 public sealed class AdminExtensionBuilder
@@ -86,7 +86,7 @@ internal sealed class AdminExtensionRegistryValidator(AdminExtensionDeclarations
 public static class AdminExtensionBuilderExtensions
 {
     /// <summary>
-    /// Registers an admin extension (docs/spec/13-admin.md#extensions, ADR 0046): its embedded files are served under
+    /// Registers an admin extension (docs/spec/13-admin.md#extensions, ADR 0047): its embedded files are served under
     /// <c>/admin/static/ext/{name}/</c> and named in the admin's <c>aronia-config</c> before any of its code loads.
     /// Without <c>AddAdmin()</c> the registration does nothing. Its script can do everything the signed-in person may.
     /// </summary>

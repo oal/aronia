@@ -1,4 +1,4 @@
-// Loads an admin extension's stylesheets and entry script on first show (ADR 0046, docs/spec/13-admin.md#extensions).
+// Loads an admin extension's stylesheets and entry script on first show (ADR 0047, docs/spec/13-admin.md#extensions).
 // One import serves every field that uses the extension. Stylesheets finish loading before the editor shows. The
 // bare imports inside the extension (`react`, `react-dom`, `react/jsx-runtime`, `@aronia-cms/admin-extensions`)
 // resolve through the page's import map to this build's files.

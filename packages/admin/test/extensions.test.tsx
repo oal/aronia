@@ -1,4 +1,4 @@
-// Admin extensions in a form (ADR 0046, docs/spec/13-admin.md#extensions): the extension's editor is chosen for a
+// Admin extensions in a form (ADR 0047, docs/spec/13-admin.md#extensions): the extension's editor is chosen for a
 // field that names it, loaded once, and replaced by the built-in editor, with a hint, when it cannot be used.
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useState, type ReactNode } from "react";

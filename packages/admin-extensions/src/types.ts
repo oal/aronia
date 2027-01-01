@@ -1,4 +1,4 @@
-// The public types of an admin extension (ADR 0046, docs/spec/13-admin.md#extensions). The admin's runtime
+// The public types of an admin extension (ADR 0047, docs/spec/13-admin.md#extensions). The admin's runtime
 // supplies their implementations; outside the admin, using one throws a clear error.
 import type { JsonValue } from "@aronia-cms/client";
 import type { AuthoringClient } from "@aronia-cms/client/authoring";

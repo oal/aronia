@@ -1594,7 +1594,7 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
   script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; font-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
   page in a meta tag; the diff shows an image's reference, never loads it from another origin). When the admin's index has
-  an inline import map, its SHA-256 is added to `script-src` (ADR 0046). `X-Frame-Options: DENY`, `nosniff`, no referrer,
+  an inline import map, its SHA-256 is added to `script-src` (ADR 0047). `X-Frame-Options: DENY`, `nosniff`, no referrer,
   `media-src 'self'` lets the player load video and audio only from the admin's origin, never a site's or `Aronia:Media:BaseUrl`. `uploads.link` signs its address for one blob until the end of the next hour; signing out doesn't end one already given.
   `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`;
   `/admin/assets` is the media library) are cached for a year as immutable, its scripts and styles sent

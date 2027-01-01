@@ -2,7 +2,7 @@ import { readAssistantConfig, type AssistantConfig } from "./assistant/wire.js";
 import { BUNDLED_LANGUAGES, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 
 /**
- * An admin extension the host registered (ADR 0046): its API version, where its built files are, and the
+ * An admin extension the host registered (ADR 0047): its API version, where its built files are, and the
  * editors it adds. Known before any of its code loads.
  */
 export interface AdminExtensionConfig {
