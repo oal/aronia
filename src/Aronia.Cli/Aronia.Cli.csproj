@@ -55,4 +55,10 @@
     <InternalsVisibleTo Include="Aronia.Cli.Tests" />
     <InternalsVisibleTo Include="Aronia.Cli.IntegrationTests" />
   </ItemGroup>
+  <ItemGroup>
+    <!-- The docs snapshot (scripts/import-docs.mjs) is plain embedded Markdown, with its path in the logical name. -->
+    <EmbeddedResource Include="Docs/pages/**/*.md" LogicalName="Aronia.Cli.Docs.pages/%(RecursiveDir)%(Filename)%(Extension)" />
+    <!-- The snapshot's CC BY-SA 4.0 notice goes with the pages and in the NuGet package. -->
+    <None Update="Docs/LICENSE.md" Pack="true" PackagePath="Docs/LICENSE.md" />
+  </ItemGroup>
 </Project>

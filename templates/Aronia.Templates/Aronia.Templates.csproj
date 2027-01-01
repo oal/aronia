@@ -29,6 +29,7 @@
     <_TemplateStamped Include="content/aronia/web-astro/package.json" StampTo="aronia/web-astro/package.json" />
     <_TemplateStamped Include="content/aronia/.claude/skills/aronia/SKILL.md" StampTo="aronia/.claude/skills/aronia/SKILL.md" />
     <_TemplateStamped Include="content/aronia/starters/blog/.claude/skills/aronia/SKILL.md" StampTo="aronia/starters/blog/.claude/skills/aronia/SKILL.md" />
+    <_TemplateStamped Include="content/aronia/AGENTS.md" StampTo="aronia/AGENTS.md" />
   </ItemGroup>
 
   <Target Name="AroniaStampTemplate" AfterTargets="_GetPackageFiles" BeforeTargets="GenerateNuspec">
