@@ -1,5 +1,5 @@
 import { resolvePage, stegaClean } from "@aronia-cms/astro";
-import { siteOrigin } from "@aronia-cms/client";
+import { localeFromHost, siteOrigin } from "@aronia-cms/client";
 import type { APIRoute } from "astro";
 import { cardSelect, requestLocale } from "../blog";
 import { endpointUrl, type Locale } from "../words";
@@ -26,6 +26,9 @@ export const GET: APIRoute = async (context) => {
   const locale = page.route.locale as Locale;
   const origin = (site ? siteOrigin(site, locale) : null) ?? context.url;
   const link = (to: string | null) => text(new URL(to ?? "/", origin).href);
+  // Without an origin (Sites in the host's configuration), or on a host that isn't one of the site's origins, links follow the address asked for, which no other visitor may be given.
+  const origins = site === null ? null : { ...site.origins, ...(site.origin === null ? {} : { "": site.origin }) };
+  const cacheable = origins !== null && localeFromHost(context.url, { origins }) !== null;
 
   const { items } = await client.entries("post", { sort: ["-publishedOn"], limit: 20, select: cardSelect, locale, where: { locale } });
   const posts = items.map(({ id, sys, fields }) => `
@@ -47,8 +50,7 @@ export const GET: APIRoute = async (context) => {
 </rss>`, {
     headers: {
       "Content-Type": "application/rss+xml; charset=utf-8",
-      // Without an origin (Sites in the host's configuration) links follow the address asked for, which no other visitor may be given.
-      ...(site?.origin ? {} : { "Cache-Control": "no-store" }),
+      ...(cacheable ? {} : { "Cache-Control": "no-store" }),
     },
   });
 };

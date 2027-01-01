@@ -3,16 +3,16 @@ import { useMatch, type ErrorComponentProps } from "@tanstack/react-router";
 import { useLocale } from "../locale";
 import { endpointUrl, wordsOf } from "../words";
 
-/** The front page's address in the page's language, from the root route's menu. */
-function useHome(): string {
-  return useMatch({ from: "__root__", shouldThrow: false })?.loaderData?.home ?? "/";
+/** The front page's address in the page's language, from the root route's menu, or null when it has none. */
+function useHome(): string | null {
+  return useMatch({ from: "__root__", shouldThrow: false })?.loaderData?.home ?? null;
 }
 
 /** A path nothing is published at (404). */
 export function NotFoundPage() {
   const words = wordsOf(useLocale());
   const home = useHome();
-  const search = endpointUrl(home, words.searchPath) ?? "/" + words.searchPath;
+  const search = endpointUrl(home, words.searchPath);
   return (
     <article className="text intro">
       {/* React moves <title> and <meta> into the head. */}
@@ -21,9 +21,14 @@ export function NotFoundPage() {
       <h1>{words.pageNotFound}</h1>
       <p>
         {words.notFoundLead}
-        <a href={home}>{words.newestPosts}</a>
-        {words.notFoundOr}
-        <a href={search}>{words.searchLink}</a>.
+        <a href={home ?? "/"}>{words.newestPosts}</a>
+        {search !== null && (
+          <>
+            {words.notFoundOr}
+            <a href={search}>{words.searchLink}</a>
+          </>
+        )}
+        .
       </p>
       <AroniaStatistics missing />
     </article>

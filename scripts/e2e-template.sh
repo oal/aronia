@@ -956,9 +956,10 @@ expect_pager() {
   [[ "$got" == "$2" ]] || { echo "  pager of $1: $got" >&2; fail "the pager isn't $2"; }
 }
 
-# add_second_language PROJECT FRONTEND PLAN: give the generated blog the locales en, nb and de, an nb block of words,
-# and a plan with two posts in nb. The run then checks that a second language's words show and that a locale without a
-# block gets English.
+# add_second_language PROJECT FRONTEND PLAN: give the generated blog the locales en, nb, de and fr, an nb block of
+# words, a de block with its own search word and no de front page, a page at /sok in English, and a plan with two posts in
+# nb. The run then checks that a second language's words show, that a language without a front page has no search link,
+# and that a locale without a block gets English.
 add_second_language() {
   local project="$1" frontend="$2" plan="$3"
   node - "$project" "$frontend" "$plan" <<'NODE'
@@ -974,7 +975,7 @@ function replace(file, before, after) {
 replace(
   "Acme.Blog.Model/StarterModel.cs",
   '[Site("main", "en")]',
-  '[Site("main", "en", "nb", "de", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault)]',
+  '[Site("main", "en", "nb", "de", "fr", UrlStrategy = UrlStrategy.LocalePrefixExceptDefault)]',
 );
 if (frontend === "razor") {
   replace(
@@ -999,6 +1000,17 @@ if (frontend === "razor") {
       '            Search = "Søk",\n' +
       '            Feed = "Straum",\n' +
       '            SearchFound = count => count == 1 ? "1 treff." : $"{count} treff.",\n' +
+      '        },\n' +
+      '        ["de"] = English with\n' +
+      '        {\n' +
+      '            PageNotFound = "Seite nicht gefunden",\n' +
+      '            NotFoundLead = "Unter dieser Adresse ist nichts veröffentlicht. Versuchen Sie ",\n' +
+      '            NewestPosts = "die neuesten Beiträge",\n' +
+      '            NotFoundOr = " oder die ",\n' +
+      '            SearchPath = "suche",\n' +
+      '            SearchLink = "Suche",\n' +
+      '            SearchPosts = "Beiträge durchsuchen",\n' +
+      '            Search = "Suche",\n' +
       '        },\n',
   );
 } else {
@@ -1026,6 +1038,17 @@ if (frontend === "razor") {
       '    feed: "Straum",\n' +
       '    searchFound: (count) => (count === 1 ? "1 treff." : `${count} treff.`),\n' +
       '  },\n' +
+      '  de: {\n' +
+      '    ...en,\n' +
+      '    pageNotFound: "Seite nicht gefunden",\n' +
+      '    notFoundLead: "Unter dieser Adresse ist nichts veröffentlicht. Versuchen Sie ",\n' +
+      '    newestPosts: "die neuesten Beiträge",\n' +
+      '    notFoundOr: " oder die ",\n' +
+      '    searchPath: "suche",\n' +
+      '    searchLink: "Suche",\n' +
+      '    searchPosts: "Beiträge durchsuchen",\n' +
+      '    search: "Suche",\n' +
+      '  },\n' +
       '};\n',
   );
 }
@@ -1037,6 +1060,14 @@ fs.writeFileSync(
     '  title: Second language for the blog\n' +
     'publish: true\n' +
     'steps:\n' +
+    '  - create: page\n' +
+    '    key: sok\n' +
+    '    site: main\n' +
+    '    locale: en\n' +
+    '    parent: { $key: home }\n' +
+    '    fields:\n' +
+    '      slug: sok\n' +
+    '      heading: Search landing\n' +
     '  - set: { $key: home }\n' +
     '    locale: nb\n' +
     '    fields:\n' +
@@ -1290,6 +1321,8 @@ fs.writeFileSync(out, yaml);
     curl -fsS -D "$WORK/blog-prod.headers" -o "$WORK/blog-prod.html" "$prod/workshop" || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server doesn't answer"; }
     grep -qi "^x-aronia-cache: hit" "$WORK/blog-prod.headers" || { cat "$WORK/blog-prod.headers" >&2; fail "the blog's production server doesn't cache a category"; }
     curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
+    grep -qi '^cache-control:.*no-store' "$WORK/blog-prod-feed.headers" || { cat "$WORK/blog-prod-feed.headers" >&2; fail "the feed on a host outside the site's origins isn't no-store"; }
+    ok "the feed on a host outside the site's origins is no-store"
     curl -fsS -o "$WORK/blog-prod-feed.xml" "$prod/feed.xml?z=1"
     ! grep -q "other.example" "$WORK/blog-prod-feed.xml" || fail "the feed was cached with another request's host in its links"
     in_browser '{"label":"the built '"$frontend"' blog","site":"'"$prod"'","react":'"$react"',"pages":'"$blog_pages"',"pager":"/","preview":'"$blog_preview"',"click":{"href":"/about","h1":"About","soft":'"$react"'}}'
@@ -1354,7 +1387,12 @@ fs.writeFileSync(out, yaml);
   expect_status 404 "$site/nb/search" "$WORK/blog-missing-nb-search.html"
   expect_status 404 "$site/en/sok" "$WORK/blog-missing-en-sok.html"
   expect_status 404 "$site/de/no-such-page" "$WORK/blog-missing-de.html"
-  expect_contains "$WORK/blog-missing-de.html" "<h1>Page not found</h1>" "a language without a words block falls back to English"
+  expect_contains "$WORK/blog-missing-de.html" "<h1>Seite nicht gefunden</h1>" "the 404 page has the German words"
+  ! grep -qF 'href="/suche"' "$WORK/blog-missing-de.html" || fail "a language without a front page links to its search page"
+  ! grep -qF '>Suche</a>' "$WORK/blog-missing-de.html" || fail "a language without a front page has a search link"
+  ok "a language without a front page has no search link"
+  expect_status 404 "$site/fr/no-such-page" "$WORK/blog-missing-fr.html"
+  expect_contains "$WORK/blog-missing-fr.html" "<h1>Page not found</h1>" "a language without a words block falls back to English"
   expect_status 200 "$site/nb/posts/the-loaf-that-survives-a-busy-week" "$WORK/blog-post-nb.html"
   expect_contains "$WORK/blog-post-nb.html" 'lang="nb"' "a post's document is in the page's language"
   expect_contains "$WORK/blog-post-nb.html" 'href="/nb/sok"' "the post's header links to the language's search page"
@@ -1399,10 +1437,8 @@ fs.writeFileSync(out, yaml);
   expect_contains "$WORK/blog-search-en-multi.html" 'href="/posts/the-loaf-that-survives-a-busy-week"' "the default language's search finds its post"
   grep -qi '^cache-control:.*no-store' "$WORK/blog-search-en-multi.headers" || { cat "$WORK/blog-search-en-multi.headers" >&2; fail "the default language's search page is cacheable"; }
   ok "the default language's search page is no-store"
-  code="$(curl -sS --max-time 5 -o "$WORK/blog-search-de.html" -w '%{http_code}' "$site/de/search?q=sourdough")"
-  [[ "$code" == "200" || "$code" == "404" ]] || fail "$site/de/search answered $code, not 200 or 404"
-  if [[ "$code" == "200" ]]; then expect_contains "$WORK/blog-search-de.html" "<h1>Search</h1>" "/de/search has English words"; fi
-  ok "/de/search is not an error"
+  expect_status 404 "$site/de/search?q=sourdough" "$WORK/blog-search-de.html"
+  ok "a language with its own search word has no search at /de/search"
   expect_status 200 "$site/nb/feed.xml" "$WORK/blog-feed-nb.xml"
   expect_contains "$WORK/blog-feed-nb.xml" "<title>Loafen som holder en travel uke</title>" "the second language's feed has its post"
   expect_contains "$WORK/blog-feed-nb.xml" "<link>$site/nb/posts/the-loaf-that-survives-a-busy-week</link>" "the second language's feed links its post"
@@ -1414,12 +1450,51 @@ fs.writeFileSync(out, yaml);
   if [[ "$frontend" == tanstack ]]; then
     in_browser '{"label":"the tanstack blog moving between languages","site":"'"$site"'","strict":false,"react":true,"pages":{"/nb":"Helgeprosjekter, ferdige eller ikke"},"move":{"from":"/nb","to":"/","h1":"Weekend projects, finished or not","before":{"lang":"nb","brand":"/nb","search":"/nb/sok","feed":"/nb/feed.xml","headFeed":"/nb/feed.xml"},"expect":{"lang":"en","brand":"/","search":"/search","feed":"/feed.xml","headFeed":"/feed.xml"}}}'
   fi
+  if [[ "$frontend" == razor ]]; then
+    # A host for each language (the Razor starter): each language's search answers only on its own host, so /sok on
+    # the English host reaches the page there.
+    step "The blog (razor) with a host for each language"
+    stop_pid "the blog's dev server" "$DEV_PID"
+    DEV_PID=""
+    free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
+    sed -i 's/UrlStrategy = UrlStrategy.LocalePrefixExceptDefault/UrlStrategy = UrlStrategy.HostPerLocale/' "$project/Acme.Blog.Model/StarterModel.cs"
+    build_in "$project" "$WORK/build-blog-model-hosts.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model-hosts.log" >&2; fail "the blog's model with a host for each language didn't build"; }
+    build_in "$project" "$WORK/build-blog-hosts.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog-hosts.log" >&2; fail "the blog with a host for each language didn't build"; }
+    (cd "$project" && exec env "Aronia__Sites__main__Locales__nb__Origin=http://nb.localhost:$CMS_PORT" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog-hosts.log" 2>&1 &
+    DEV_PID=$!
+    for _ in $(seq 1 1500); do
+      code=0
+      curl -fsS --max-time 60 -o "$WORK/blog-hosts.html" "$site/" 2>/dev/null || code=$?
+      [[ $code != 28 ]] || fail "the razor blog's per-host front page took more than a minute"
+      if [[ $code == 0 ]] && grep -q "The loaf that survives" "$WORK/blog-hosts.html"; then break; fi
+      kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog-hosts.log" >&2; fail "aronia dev exited (blog, host per language)"; }
+      sleep 0.2
+    done
+    expect_status 200 "$site/" "$WORK/blog-hosts.html"
+    expect_contains "$WORK/blog-hosts.html" "<h1>Weekend projects, finished or not</h1>" "the English front page answers on the English host"
+    expect_status 200 "$site/search" "$WORK/blog-hosts-en-search.html"
+    expect_contains "$WORK/blog-hosts-en-search.html" "<h1>Search</h1>" "the English search answers on the English host"
+    expect_status 200 "$site/sok" "$WORK/blog-hosts-en-sok.html"
+    expect_contains "$WORK/blog-hosts-en-sok.html" "<h1>Search landing</h1>" "a page at /sok is reachable on the English host"
+    code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$CMS_PORT" -o "$WORK/blog-hosts-nb-front.html" -w '%{http_code}' "$site/")"
+    [[ "$code" == "200" ]] || { head -c 2000 "$WORK/blog-hosts-nb-front.html" >&2; fail "the Norwegian front page on the Norwegian host answered $code, not 200"; }
+    expect_contains "$WORK/blog-hosts-nb-front.html" "<h1>Helgeprosjekter, ferdige eller ikke</h1>" "the Norwegian front page answers on the Norwegian host"
+    code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$CMS_PORT" -o "$WORK/blog-hosts-nb-search.html" -w '%{http_code}' "$site/sok")"
+    [[ "$code" == "200" ]] || { head -c 2000 "$WORK/blog-hosts-nb-search.html" >&2; fail "the Norwegian search on the Norwegian host answered $code, not 200"; }
+    expect_contains "$WORK/blog-hosts-nb-search.html" "<h1>Søk</h1>" "the Norwegian search answers on the Norwegian host"
+    code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$CMS_PORT" -o "$WORK/blog-hosts-nb-search-en.html" -w '%{http_code}' "$site/search")"
+    [[ "$code" == "404" ]] || { head -c 2000 "$WORK/blog-hosts-nb-search-en.html" >&2; fail "the English search on the Norwegian host answered $code, not 404"; }
+    ok "each language's search answers on its own host only"
+  fi
   if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $site until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   stop_pid "the blog's dev server" "$DEV_PID"
   DEV_PID=""
   free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" | head -40 >&2; fail "the host logged errors (blog, second language)"; }
+  if [[ "$frontend" == razor ]]; then
+    ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog-hosts.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog-hosts.log" | head -40 >&2; fail "the host logged errors (blog, host per language)"; }
+  fi
   front_end_log_clean "at the end"
   ok "nothing failed in the host's log or the front end's"
   only_a_file "$project/Acme.Blog.Cms"

@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Aronia;
 using Aronia.Jobs;
 //#if (razor)
+using Aronia.AspNetCore;
 using Aronia.Razor;
 //#endif
 using Aronia.Testing;
@@ -13,6 +14,9 @@ using AroniaStarter.Cms;
 //#endif
 using AroniaStarter.Cms.Reactions;
 using AroniaStarter.Model;
+//#if (razor)
+using Microsoft.AspNetCore.Routing;
+//#endif
 using Microsoft.Extensions.DependencyInjection;
 
 namespace AroniaStarter.Tests;
@@ -127,6 +131,86 @@ public sealed class SiteTests
         Assert.Contains("<h1>A loaf</h1>", page, StringComparison.Ordinal);
         Assert.Contains("<a href=\"/kitchen\">Kitchen</a>", page, StringComparison.Ordinal);
         Assert.Contains("<time datetime=\"2027-02-01\">1 February 2027</time>", page, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Without_a_front_page_the_site_has_no_search_link()
+    {
+        await using var host = await StartBlogAsync();
+        var (status, missing) = await AnswerOnAsync(host, null, "/");
+        Assert.Equal(404, status);
+        Assert.Contains("<h1>Page not found</h1>", missing, StringComparison.Ordinal);
+        Assert.DoesNotContain("href=\"/search\"", missing, StringComparison.Ordinal);
+        Assert.DoesNotContain(">Search<", missing, StringComparison.Ordinal);
+
+        await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        var front = await GetOnAsync(host, null, "/");
+        Assert.Contains("href=\"/search\"", front, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Each_language_search_answers_on_its_own_host_only()
+    {
+        var configuration = new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Locales:en:Origin"] = "http://en.example.com",
+            ["Aronia:Sites:main:Locales:nb:Origin"] = "http://nb.example.com",
+        };
+        await using var host = await StartBlogAsync(configuration, hostPerLocale: true);
+        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        await PublishAsync(host, new Page { Heading = "Search landing" }, "search", home);
+
+        var english = await GetOnAsync(host, "en.example.com", "/search");
+        Assert.Contains("<h1>Search</h1>", english, StringComparison.Ordinal);
+        var norwegian = await GetOnAsync(host, "nb.example.com", "/search");
+        Assert.Contains("<h1>Search</h1>", norwegian, StringComparison.Ordinal);
+        var other = await GetOnAsync(host, "other.example.com", "/search");
+        Assert.Contains("<h1>Search landing</h1>", other, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h1>Search</h1>", other, StringComparison.Ordinal);
+    }
+
+    private sealed class HostsSite : ISite
+    {
+        public static SiteDefinition Definition { get; } = new("main", ["en", "nb"], UrlStrategy.HostPerLocale);
+    }
+
+    private sealed class MapBlogEndpoints : IAroniaEndpoints
+    {
+        public void Map(IEndpointRouteBuilder endpoints) => endpoints.MapBlog();
+    }
+
+    private static Task<AroniaTestHost> StartBlogAsync(IReadOnlyDictionary<string, string?>? configuration = null, bool hostPerLocale = false) =>
+        AroniaTestHost.StartAsync<StarterModel>(cms =>
+        {
+            if (hostPerLocale)
+            {
+                cms.AddSite<HostsSite>();
+            }
+            else
+            {
+                cms.AddSite<MainSite>();
+            }
+            cms.AddRazorSite<App>();
+            cms.Services.AddSingleton<IAroniaEndpoints, MapBlogEndpoints>();
+        }, configuration: configuration);
+
+    private static async Task<(int Status, string Body)> AnswerOnAsync(AroniaTestHost host, string? hostName, string path)
+    {
+        using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        if (hostName is not null)
+        {
+            request.Headers.Host = hostName;
+        }
+        using var response = await visitor.SendAsync(request, Ct);
+        return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
+    }
+
+    private static async Task<string> GetOnAsync(AroniaTestHost host, string? hostName, string path)
+    {
+        var (status, body) = await AnswerOnAsync(host, hostName, path);
+        Assert.True(status is >= 200 and < 300, $"{hostName ?? "localhost"}{path} answered {status}: {body}");
+        return body;
     }
 
 //#endif

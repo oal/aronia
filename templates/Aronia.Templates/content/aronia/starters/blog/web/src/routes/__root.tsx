@@ -35,7 +35,7 @@ function SiteDocument({ children }: Readonly<{ children: ReactNode }>) {
   const locale = useLocale();
   const words = wordsOf(locale);
   const name = menu?.name ?? words.blog;
-  const searchUrl = endpointUrl(menu?.home, words.searchPath) ?? "/" + words.searchPath;
+  const searchUrl = endpointUrl(menu?.home, words.searchPath);
   const feedUrl = endpointUrl(menu?.home, "feed.xml") ?? "/feed.xml";
   return (
     <html lang={locale}>
@@ -43,7 +43,7 @@ function SiteDocument({ children }: Readonly<{ children: ReactNode }>) {
         <HeadContent />
       </head>
       <body>
-        {menu && <SiteHeader name={name} home={menu.home} pages={menu.pages} searchUrl={searchUrl} words={words} />}
+        {menu && <SiteHeader name={name} home={menu.home ?? "/"} pages={menu.pages} searchUrl={searchUrl} words={words} />}
         <main>{children}</main>
         {menu && (
           <footer className="site-footer">
@@ -68,7 +68,7 @@ function SiteHeader({
   name: string;
   home: string;
   pages: Menu["pages"];
-  searchUrl: string;
+  searchUrl: string | null;
   words: Words;
 }) {
   return (
@@ -83,7 +83,7 @@ function SiteHeader({
             {page.title}
           </Link>
         ))}
-        <Link to={searchUrl}>{words.search}</Link>
+        {searchUrl !== null && <Link to={searchUrl}>{words.search}</Link>}
       </nav>
     </header>
   );
