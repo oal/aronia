@@ -42,6 +42,10 @@ export interface Scratch {
   localized?: boolean;
   /** The locale the form is open in (default `en`). */
   locale?: string;
+  /** The form is read-only. */
+  readOnly?: boolean;
+  /** The type is laid out in write mode. */
+  writeMode?: boolean;
   /** Overrides of the entry's sys (its markers in `conflicts`, its status). */
   sys?: { [key: string]: Json };
   /** Problems a check found, by top field. */
@@ -49,6 +53,8 @@ export interface Scratch {
   changeset?: string | null;
   /** Fields someone else has. */
   claims?: FormClaims["claims"];
+  /** What the preview's page is told as the form changes (on-page editing's patch). */
+  patchPage?: (path: string, previous: string, value: string) => void;
   /** Other languages of the entry, in the site's order, and what they hold (for matched lists' hints and questions). */
   otherLanguages?: string[];
   otherValues?: { [locale: string]: JsonObject };
@@ -64,7 +70,7 @@ export interface ScratchView {
 
 function manifestOfScratch(scratch: Scratch): Json {
   return {
-    types: [{ key: "sample", kind: "entry", name: "Sample", label: "Sample", titleField: null, localized: scratch.localized ?? false, fields: scratch.fields }, ...(scratch.types ?? [])],
+    types: [{ key: "sample", kind: "entry", name: "Sample", label: "Sample", titleField: null, localized: scratch.localized ?? false, ...(scratch.writeMode ? { writeMode: true } : {}), fields: scratch.fields }, ...(scratch.types ?? [])],
     objects: scratch.objects ?? [],
     enums: scratch.enums ?? [],
     labels: {},
@@ -115,13 +121,14 @@ export function ScratchForm({ scratch, children }: { scratch: Scratch; children?
     model,
     type,
     target,
-    readOnly: false,
+    readOnly: scratch.readOnly ?? false,
     hold: scratch.claims ? { claims: scratch.claims, takeOver: async () => undefined, withWhole: atOnce } : null,
     announce: () => undefined,
     checked,
     otherLanguages: scratch.otherLanguages ?? [],
     otherValues,
     readOtherValues: async () => otherValues,
+    ...(scratch.patchPage ? { patchPage: scratch.patchPage } : {}),
   });
   return (
     <FormContext.Provider value={ctx}>

@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { useAccess, useAdminClient, useApp } from "../app.js";
+import { registryForExtensions } from "../extensions/select.js";
 import { shapeOf, type FieldDef, type FieldOwner, type FormModel, type TypeDef } from "../model/form.js";
 import { getAt, isWithin, reachable, topOf, type ListOp } from "../model/patch.js";
 import { errorText } from "../api.js";
@@ -94,7 +95,7 @@ export function useFormValue({
   /** The field the page is editing in place (M17-C). */
   onPage?: string | null;
 }): FormContextValue {
-  const { api, upload } = useApp();
+  const { api, upload, config } = useApp();
   const i18n = useI18n();
   const { t } = i18n;
   const access = useAccess();
@@ -164,6 +165,12 @@ export function useFormValue({
   }, [claims]);
 
   const valueAt = useCallback((path: string): JsonValue | undefined => getAt(session.values, path, session.buffer.shape), [session]);
+  const relativeProblemPath = (base: string, path: string): string => {
+    if (path === base) return "";
+    if (path.startsWith(`${base}.`)) return path.slice(base.length + 1);
+    if (path.startsWith(`${base}[`)) return path.slice(base.length);
+    return path;
+  };
   const savedAt = useCallback((path: string): JsonValue | undefined => getAt(session.buffer.server, path, session.buffer.shape), [session]);
   const canUndoAt = useCallback((path: string): boolean => session.canUndoAt(path), [session]);
 
@@ -267,7 +274,7 @@ export function useFormValue({
     model,
     session,
     saving,
-    registry: editorRegistry(),
+    registry: registryForExtensions(editorRegistry(), config.extensions),
     entryType: type.key,
     site: sys.site,
     locale: target.locale,
@@ -297,6 +304,10 @@ export function useFormValue({
     slugAuto,
     services,
     warningsAt: (path) => fieldProblems.get(path) ?? [],
+    problemsAt: (path) =>
+      [...fieldProblems].flatMap(([at, warnings]) =>
+        isWithin(at, path) ? warnings.map((warning) => ({ path: relativeProblemPath(path, at), warning })) : [],
+      ),
     hasProblems: (path) => [...fieldProblems.keys()].some((at) => isWithin(at, path)),
     conflictAt: (path) => session.conflictAt(path),
     heldAt: (path) => session.heldAt(path),
@@ -315,6 +326,7 @@ export function useFormValue({
     reactive: { problems, conflicts, held: session.buffer.held, markers: session.markers, sys, otherValues },
   }), [
     model,
+    config.extensions,
     session,
     saving,
     type,

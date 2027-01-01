@@ -58,6 +58,8 @@ export function onPageFields(model: FormModel, type: TypeDef, values: JsonObject
       if (field.hidden || field.readOnly || field.retired || field.computed) continue;
       if (depth === 0 && options.readOnlyFields.has(field.key)) continue;
       const path = childPath(prefix, field.key);
+      // A field with its own editor is never edited in place, nor anything inside it.
+      if (field.editor !== null) continue;
       const value = at[field.key];
       if (registry.find(field)?.onPage && !field.format) {
         out.push({ path, label: options.label(owner, field), multiLine: field.multiLine, field });

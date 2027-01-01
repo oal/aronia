@@ -909,6 +909,7 @@ export const nb: Catalog = {
   "form.noPermission": "Du har ikke tillatelse til å redigere dette feltet",
   "form.readOnly": "Skrivebeskyttet",
   "form.noEditor": "Vises som rådata",
+  "form.extensionFallback": "Den egne editoren kunne ikke brukes. Den innebygde editoren vises.",
   "form.hint.lengthBetween": "{min}–{max} tegn",
   "form.hint.maxLength": { one: "Maks {count} tegn", other: "Maks {count} tegn" },
   "form.hint.minLength": { one: "Minst {count} tegn", other: "Minst {count} tegn" },

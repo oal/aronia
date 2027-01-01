@@ -27,6 +27,7 @@ import { useChoice } from "./useChoice.js";
 import type { Choice } from "./session.js";
 import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
+import { useExtensionRevision } from "../extensions/loader.js";
 import type { FieldName } from "../model/problems.js";
 import type { Appearance } from "./registry.js";
 
@@ -116,6 +117,8 @@ function sameFieldRow(a: MemoFieldRowProps, b: MemoFieldRowProps): boolean {
 const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, appearance, quiet, ctx, value: raw }: MemoFieldRowProps) {
   const i18n = useI18n();
   const { t } = i18n;
+  // An extension's editor is chosen asynchronously: re-read the registry when its load state changes (its labelling).
+  useExtensionRevision(field.editor !== null);
   const registered = ctx.registry.find(field);
   const label = fieldLabel(ctx.model, owner, field, builtInLabel(t));
   const description = fieldDescription(ctx.model, owner, field);
@@ -171,7 +174,8 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const Editor = registered?.component ?? JsonReadOnly;
   // The page follows the form back too: a value from elsewhere (a held change discarded) patches the page only where an
   // earlier patch left it showing another value (M17-B's finding: the page never keeps a value that wasn't saved).
-  const patchable = registered?.patches === true && !field.format;
+  // A field with its own editor is never patched onto the page: the extension's editor holds the value whole.
+  const patchable = registered?.patches === true && !field.format && field.editor === null;
   const shownText = typeof value === "string" ? value : "";
   const { syncPage } = ctx;
   useEffect(() => {

@@ -921,6 +921,7 @@ export const sv: Catalog = {
   "form.noPermission": "Du har inte behörighet att redigera det här fältet",
   "form.readOnly": "Skrivskyddat",
   "form.noEditor": "Visas som rådata",
+  "form.extensionFallback": "Den egna editorn kunde inte användas. Den inbyggda editorn visas.",
   "form.hint.lengthBetween": "{min}–{max} tecken",
   "form.hint.maxLength": { one: "Max {count} tecken", other: "Max {count} tecken" },
   "form.hint.minLength": { one: "Minst {count} tecken", other: "Minst {count} tecken" },

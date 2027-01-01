@@ -22,6 +22,8 @@ export interface FieldDef {
   key: string;
   kind: string;
   format: string | null;
+  /** The extension editor's key (`[Editor("extension/editor")]`), or null for the built-in editor. */
+  editor: string | null;
   required: boolean;
   nullable: boolean;
   localized: boolean;
@@ -171,6 +173,7 @@ export function readField(f: JsonObject, index: number, computed = false): Field
     key,
     kind,
     format: str(f["format"]),
+    editor: str(f["editor"]),
     required: f["required"] === true,
     nullable: f["nullable"] === true,
     localized: f["localized"] === true,

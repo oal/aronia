@@ -14,6 +14,7 @@
     "build-storybook": "storybook build --output-dir storybook-static --quiet"
   },
   "dependencies": {
+    "@aronia-cms/admin-extensions": "workspace:*",
     "@aronia-cms/client": "workspace:*",
     "@aronia-cms/preview": "workspace:*",
     "@aronia-cms/react": "workspace:*",

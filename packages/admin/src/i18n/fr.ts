@@ -962,6 +962,7 @@ export const fr: Catalog = {
   "form.noPermission": "Vous n'avez pas l'autorisation de modifier ce champ",
   "form.readOnly": "Lecture seule",
   "form.noEditor": "Affiché en données brutes",
+  "form.extensionFallback": "Son propre éditeur n'a pas pu être utilisé. L'éditeur intégré est affiché.",
   "form.hint.lengthBetween": "{min}–{max} caractères",
   "form.hint.maxLength": { one: "Max {count} caractère", many: "Max {count} caractères", other: "Max {count} caractères" },
   "form.hint.minLength": { one: "Min {count} caractère", many: "Min {count} caractères", other: "Min {count} caractères" },

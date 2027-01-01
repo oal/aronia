@@ -536,6 +536,7 @@ const looseField: FieldDef = {
   key: "value",
   kind: "json",
   format: null,
+  editor: null,
   required: false,
   nullable: true,
   localized: false,
