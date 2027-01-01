@@ -20,8 +20,7 @@ approval, a lease) is the core's, and the admin shows what the core answered.
   `/admin/changesets/{id}` and `/admin/schema/plans/{hash}`, keep working.
 - **Devices.** Desktop first, and usable on a tablet and a phone ([On a phone](#on-a-phone)). Pages side by side and the tree's
   drag and drop are for wider windows.
-- **Languages.** The admin's own text is in English, Norwegian Bokmål, Danish, Swedish, German and French, and so are the model's labels where the model translates
-  them ([Languages](#languages)).
+- **Languages.** The admin's own text and the model's translated labels are in English, Norwegian Bokmål, Danish, Swedish, German and French ([Languages](#languages)).
 
 ## Structure
 

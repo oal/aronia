@@ -992,7 +992,7 @@ internal static class MatchedWrites
         {
             var draft = write.Part.Draft
                 ?? Forking.Fork(ctx, write.Part, Forking.FromPublished, write.Part.Part.PublishedRevision, out _).Draft!;
-            var changed = write.Part.Schema.ChangedFields(write.After, write.Part.BaseFields);
+            var changed = write.Part.ChangedAt(write.After);
             updated = updated.WithPart(write.Part with { Draft = draft with { Data = write.After, ChangedFields = changed } });
         }
         return new EnteringPlan(updated, writes);

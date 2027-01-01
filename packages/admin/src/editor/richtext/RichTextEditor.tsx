@@ -132,7 +132,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
   // The latest props and handlers, read by the editor's callbacks (made once per editor).
   const latest = useRef({ p, ctx, allowed });
   latest.current = { p, ctx, allowed };
-  const lastOut = useRef<JsonValue | undefined>(undefined);
+  const lastOut = useRef<string | undefined>(undefined);
   // A picture was pasted or dropped here, which a text doesn't hold.
   const [noPictures, setNoPictures] = useState(false);
   const openLinkRef = useRef<() => void>(() => {});
@@ -341,7 +341,7 @@ export default function RichTextEditor(p: FieldEditorProps) {
       onUpdate: ({ editor: e, transaction }) => {
         if (transaction.getMeta(EXTERNAL_CHANGE)) return;
         const out = fromEditorNode(e.state.doc);
-        lastOut.current = out;
+        lastOut.current = identityKey(e.schema, out, latest.current.allowed);
         latest.current.p.onChange(out);
       },
       onBlur: ({ event, editor: e }) => {
@@ -431,8 +431,11 @@ export default function RichTextEditor(p: FieldEditorProps) {
 
   // A value from outside is taken in where it differs (`takeIn`); the editor's own value is left alone.
   useEffect(() => {
-    if (editor.isDestroyed || p.value === lastOut.current) return;
+    if (editor.isDestroyed) return;
+    // By identity, not by reference: a save's answer can hand back a copy of what was last written, which must not
+    // replace what someone else changed in the editor meanwhile.
     const incoming = identityKey(editor.schema, p.value, allowed);
+    if (incoming === lastOut.current) return;
     if (incoming === canonical(identityOf(fromEditorNode(editor.state.doc)))) return;
     const tr = takeIn(editor.state, editor.schema.nodeFromJSON(toEditorJson(reduce(p.value, allowed))), editor.view.hasFocus());
     if (tr) editor.view.dispatch(tr.setMeta(TAKEN_IN, true));

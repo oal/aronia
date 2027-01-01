@@ -979,7 +979,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     `changesets.updateScheduled` or a write) reconciles: from a shared draft it brings every shared draft, whatever
     parts named; from published it only receives. A write neither changing nor giving it anything leaves it out. Rights
     and leases are checked first and named. A language's difference is its draft's stored base version to its list
-    (never-published: the live list it started from or entered with, or empty; untouched ones only receive).
+    (never-published: the live list it started from, entered with, or empty; untouched ones only receive; an emptied list is an edit).
     Differences carry in site language order: existing drafts into entering ones, then into the rest, leaving the
     changeset's languages with the same items, order and invariant values except where only published versions differ,
     until shared drafts publish the pending item; a live-only item goes only when removed. In `changesets.addEntry` or
