@@ -1,0 +1,333 @@
+// Stories for the extension API's documents, tabs, controls and pages.
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { AroniaError } from "@aronia-cms/client";
+import { useState, type ReactNode } from "react";
+import { Frame } from "../../components/Shell.js";
+import { libraryHost } from "../../../testing/fixtures.js";
+import { StoryRouter } from "../../../testing/StoryRouter.js";
+import { Button, Notice } from "../runtime.js";
+import {
+  Badge,
+  DocumentPage,
+  DocumentPart,
+  EmptyDocument,
+  Icon,
+  Loading,
+  NotFound,
+  ProblemNotice,
+  SectionTabs,
+  SiteName,
+  TextAreaField,
+  Toast,
+} from "./components.js";
+import type { AdminIconName } from "@aronia-cms/admin-extensions";
+
+const ICONS: readonly AdminIconName[] = [
+  "home", "changesets", "settings", "chart", "inbox", "content", "folder", "pencil", "trash", "restore", "menu", "filter",
+  "close", "chevronDown", "chevronUp", "chevronRight", "arrowLeft", "arrowRight", "check", "plus", "copy", "more", "history",
+  "arrowUp", "arrowDown", "upload", "alert", "review", "clock", "agent", "mine", "system", "play", "bolt", "people",
+  "signOut", "globe", "key", "link", "site", "preview", "external", "reload", "desktop", "tablet", "phone", "collapse",
+  "expand", "info", "image", "search", "grid", "list", "video", "audio", "file", "focus", "lock", "point", "swap", "spark",
+];
+
+const trail = [{ label: "Forms" }] as const;
+
+function InFrame({ children, path = "/forms/f1" }: { children: ReactNode; path?: string }) {
+  return (
+    <StoryRouter path={path}>
+      <Frame>{children}</Frame>
+    </StoryRouter>
+  );
+}
+
+function refusal(): AroniaError {
+  return new AroniaError({
+    type: "about:blank",
+    title: "Approval required",
+    status: 403,
+    code: "refused",
+    reason: "approvalRequired",
+    detail: "This request needs an approval before it publishes.",
+    hint: "Ask for approval, then publish once it is approved.",
+    fix: null,
+    errors: [],
+  });
+}
+
+function LinkTab(props: { path: readonly string[]; search: Readonly<Record<string, string>>; current: boolean; testId?: string | undefined; children?: ReactNode }) {
+  const query = new URLSearchParams(props.search).toString();
+  return (
+    <a
+      href={`#${props.path.join("/")}${query ? `?${query}` : ""}`}
+      className="tab"
+      aria-current={props.current ? "page" : undefined}
+      data-testid={props.testId}
+    >
+      {props.children}
+    </a>
+  );
+}
+
+function TabsShow({ withCounts = true }: { withCounts?: boolean }) {
+  return (
+    <div className="story-pad">
+      <SectionTabs
+        label="Form sections"
+        link={(props) => <LinkTab {...props} />}
+        tabs={[
+          { label: "Inbox", path: ["f1"], count: withCounts ? 12 : null, current: true, testId: "tab-inbox", countTestId: "tab-inbox-count" },
+          { label: "Spam", path: ["f1", "spam"], count: withCounts ? 0 : null, testId: "tab-spam", countTestId: "tab-spam-count" },
+          { label: "Recipients", path: ["f1", "recipients"], search: { show: "all" }, testId: "tab-recipients" },
+        ]}
+      />
+      <p className="section-text">The form's inbox, as its tabs open it.</p>
+    </div>
+  );
+}
+
+function FieldsShow() {
+  const [message, setMessage] = useState("Copy for the autumn issue: bulbs, pruning and the first frost.");
+  return (
+    <div className="story-stack story-form">
+      <TextAreaField label="Message" value={message} onChange={setMessage} description="Shown to reviewers beside the change." rows={3} />
+      <TextAreaField label="Refused" value="" onChange={() => undefined} errorMessage="Say what changed, for whoever reviews it." />
+      <TextAreaField label="Disabled" value="Read only for now" onChange={() => undefined} isDisabled />
+    </div>
+  );
+}
+
+function ToastShow() {
+  return (
+    <div className="story-pad">
+      <Toast
+        message={{ id: 1, text: "Dismissed for everyone. It comes back if it doubles, or after 90 days.", action: { label: "Undo", run: () => undefined } }}
+        onClose={() => undefined}
+      />
+    </div>
+  );
+}
+
+const meta = {
+  title: "Extensions/Components",
+  component: Button,
+  parameters: { layout: "fullscreen", fakeHost: libraryHost() },
+} satisfies Meta<typeof Button>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** A document page with its trail, state, action, one part and one empty part. */
+export const DocumentPageStory: Story = {
+  render: () => (
+    <InFrame>
+      <DocumentPage
+        title="Contact us"
+        trail={trail}
+        lede="Answers from the contact form."
+        mark={<Badge tone="success">Live</Badge>}
+        tools={<Button icon="pencil">Edit form</Button>}
+        action={<Button variant="primary" icon="plus" onPress={() => undefined}>New form</Button>}
+        said="The recipients are saved."
+      >
+        <DocumentPart id="details" title="Details" text="Where the form lives." mark={<Badge>Draft changes</Badge>}>
+          <dl className="facts">
+            <div>
+              <dt>Site</dt>
+              <dd>
+                <SiteName site="main" />
+              </dd>
+            </div>
+            <div>
+              <dt>Submissions</dt>
+              <dd>24</dd>
+            </div>
+          </dl>
+        </DocumentPart>
+        <DocumentPart id="empty" title="Nothing else" bare>
+          <EmptyDocument icon="inbox" title="No submissions yet">
+            Answers will show here as they arrive.
+          </EmptyDocument>
+        </DocumentPart>
+      </DocumentPage>
+    </InFrame>
+  ),
+};
+
+/** A document page that loads. */
+export const DocumentPageLoading: Story = {
+  render: () => (
+    <InFrame>
+      <DocumentPage title="Contact us" trail={trail}>
+        <Loading label="Loading…" />
+      </DocumentPage>
+    </InFrame>
+  ),
+};
+
+/** A document page whose read failed. */
+export const DocumentPageFailed: Story = {
+  render: () => (
+    <InFrame>
+      <DocumentPage title="Contact us" trail={trail}>
+        <ProblemNotice error={refusal()}>
+          <div className="buttons">
+            <Button onPress={() => undefined}>Try again</Button>
+          </div>
+        </ProblemNotice>
+      </DocumentPage>
+    </InFrame>
+  ),
+};
+
+/** A document page with nothing to show, and a part in its own card. */
+export const EmptyDocumentStory: Story = {
+  render: () => (
+    <InFrame>
+      <DocumentPage title="Forms" trail={trail}>
+        <DocumentPart id="all" title="All forms">
+          <EmptyDocument icon="inbox" title="No forms yet">
+            Forms that the site's model declares will show here.
+          </EmptyDocument>
+        </DocumentPart>
+      </DocumentPage>
+    </InFrame>
+  ),
+};
+
+/** The admin's not found page. */
+export const NotFoundStory: Story = {
+  render: () => (
+    <StoryRouter path="/missing">
+      <NotFound />
+    </StoryRouter>
+  ),
+};
+
+/** Section tabs with counts, the current one marked. */
+export const SectionTabsStory: Story = { render: () => <TabsShow /> };
+/** Section tabs without counts. */
+export const SectionTabsWithoutCounts: Story = { render: () => <TabsShow withCounts={false} /> };
+
+/** The admin's button variants, with icons, a tooltip and a test id. */
+export const ButtonStory: Story = {
+  render: () => (
+    <div className="story-pad story-stack">
+      <div className="buttons">
+        <Button variant="primary" icon="plus" tip="Add a form" testId="add">
+          Add
+        </Button>
+        <Button icon="pencil" tip="Edit the form">
+          Edit
+        </Button>
+        <Button variant="quiet" icon="more" aria-label="More actions" tip="More actions" />
+        <Button variant="danger" icon="trash">
+          Delete
+        </Button>
+        <Button icon="upload" isPending>
+          Uploading
+        </Button>
+        <Button icon="check" isDisabled>
+          Disabled
+        </Button>
+      </div>
+      <div className="buttons">
+        <Button size="sm" icon="check" testId="small">
+          Small
+        </Button>
+        <Button variant="primary" icon="reload" isDisabled>
+          Disabled primary
+        </Button>
+      </div>
+    </div>
+  ),
+};
+
+/** The admin's notices in every tone, with test ids. */
+export const Notices: Story = {
+  render: () => (
+    <div className="story-pad story-stack">
+      <Notice tone="success" title="Saved" testId="notice-success">
+        <p>The recipients were saved.</p>
+      </Notice>
+      <Notice tone="warning" title="Check this" testId="notice-warning">
+        <p>Somebody changed the form meanwhile.</p>
+      </Notice>
+      <Notice tone="danger" title="Refused" testId="notice-danger">
+        <p>The permission is missing.</p>
+      </Notice>
+      <Notice tone="info" testId="notice-info">
+        <p>It stays in the draft until you publish.</p>
+      </Notice>
+    </div>
+  ),
+};
+
+/** The admin's badges in every tone. */
+export const Badges: Story = {
+  render: () => (
+    <div className="story-pad buttons">
+      <Badge>Neutral</Badge>
+      <Badge tone="accent">Accent</Badge>
+      <Badge tone="changeset">Changeset</Badge>
+      <Badge tone="success">Success</Badge>
+      <Badge tone="warning">Warning</Badge>
+      <Badge tone="danger">Danger</Badge>
+    </div>
+  ),
+};
+
+/** A text area's states. */
+export const TextAreas: Story = { render: () => <div className="story-pad"><FieldsShow /></div> };
+
+/** A quiet loading line. */
+export const LoadingLine: Story = { render: () => <div className="story-pad"><Loading label="Loading…" /></div> };
+
+/** A refusal and an unexpected error. */
+export const Problems: Story = {
+  render: () => (
+    <div className="story-pad story-stack">
+      <ProblemNotice error={refusal()} />
+      <ProblemNotice error={new Error("Failed to fetch")} />
+    </div>
+  ),
+};
+
+/** The admin's icons by their public names. */
+export const Icons: Story = {
+  render: () => (
+    <div className="story-pad">
+      <ul className="story-icons">
+        {ICONS.map((name) => (
+          <li key={name}>
+            <Icon name={name} />
+            <code>{name}</code>
+          </li>
+        ))}
+      </ul>
+    </div>
+  ),
+};
+
+/** A site's mark and name, in the UI language. */
+export const SiteNames: Story = {
+  render: () => (
+    <div className="story-pad story-stack">
+      <p>
+        <SiteName site="main" />
+      </p>
+      <p>
+        <SiteName site="events" />
+      </p>
+      <p>
+        <SiteName site="unknown-site" />
+      </p>
+      <p>
+        <SiteName site={null} />
+        (no site)
+      </p>
+    </div>
+  ),
+};
+
+/** The admin's toast with an action. */
+export const ToastStory: Story = { render: () => <ToastShow /> };

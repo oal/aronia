@@ -58,6 +58,29 @@ function extensionManifestPlugin(): Plugin {
   };
 }
 
+/**
+ * Refuses a build that would bundle `@aronia-cms/client`: `isAroniaError` must be the admin's copy (an instanceof
+ * test, which a second copy answers false to), and the Authoring API client is the admin's `useAuthoring()`.
+ * Type-only imports are erased before this sees them and stay allowed.
+ */
+function noClientBundlePlugin(): Plugin {
+  const refuse = (source: string): never => {
+    throw new Error(
+      `An admin extension must not bundle ${source}. Instead, import isAroniaError from "@aronia-cms/admin-extensions", ` +
+        "and get the Authoring API client from useAuthoring().",
+    );
+  };
+  return {
+    name: "aronia-admin-extension-no-client",
+    apply: "build",
+    enforce: "pre",
+    resolveId(source) {
+      if (source === "@aronia-cms/client" || source.startsWith("@aronia-cms/client/")) return refuse(source);
+      return null;
+    },
+  };
+}
+
 /** The CSS output name, as `assets/name-[hash].css` or `index-[hash].css` for each stylesheet. */
 function assetFileNames(): (asset: { name?: string | undefined; names?: readonly string[] | undefined }) => string {
   return (asset) => {
@@ -91,7 +114,7 @@ export function adminExtensionViteConfig(options: AdminExtensionViteOptions = {}
         development: false,
       },
     },
-    plugins: [esmExternalRequirePlugin({ external: [...EXTENSION_SHARED_MODULES] }), extensionManifestPlugin()],
+    plugins: [noClientBundlePlugin(), esmExternalRequirePlugin({ external: [...EXTENSION_SHARED_MODULES] }), extensionManifestPlugin()],
     build: {
       outDir,
       emptyOutDir: true,

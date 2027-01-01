@@ -3,19 +3,23 @@
 // Authoring API client, and their components are the admin's own.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import { useCallback, type ReactNode } from "react";
+import { Tooltip, TooltipTrigger } from "react-aria-components";
 import type {
   AdminExtension,
   ButtonProps,
   CheckboxFieldProps,
   FieldProblemsProps,
+  Message,
   MessageCatalogs,
   NoticeProps,
+  Plural,
   SelectFieldProps,
   TextInputFieldProps,
   TimeFieldProps,
   Translate,
 } from "@aronia-cms/admin-extensions";
 import { useApp } from "../app.js";
+import type { IconName } from "../components/icons.js";
 import { TimeField as AdminTimeField } from "../components/TimeField.js";
 import { Button as AdminButton, CheckboxField as AdminCheckboxField, Notice as AdminNotice, SelectField as AdminSelectField, TextInputField as AdminTextInputField } from "../components/ui.js";
 import { FieldProblems as AdminFieldProblems } from "../editor/FieldProblems.js";
@@ -41,14 +45,30 @@ export function useAuthoring(): AuthoringClient {
   return useApp().api;
 }
 
+/** Picks a plural form with the admin language's rules, falling back to `other`. */
+function pluralText(message: Plural, language: string, count: number): string {
+  let rules: Intl.PluralRules;
+  try {
+    rules = new Intl.PluralRules(language);
+  } catch {
+    rules = new Intl.PluralRules("en");
+  }
+  const category = rules.select(count);
+  return message[category] ?? message.other;
+}
+
 /**
- * The text for a message key: the current language's text, else English, with `{name}` placeholders filled. Numbers are
- * written in the UI language.
+ * The text for a message key: the current language's text, else English, with `{name}` placeholders filled. A plural is
+ * chosen by `Intl.PluralRules` in the admin's language from `count`. Numbers are written in the UI language.
  */
 function translateMessage(messages: MessageCatalogs, language: string, key: string, params?: Readonly<Record<string, string | number>>): string {
   const catalog = messages[language];
   const english = messages["en"];
-  const template = catalog?.[key] ?? english?.[key] ?? key;
+  const message: Message = catalog?.[key] ?? english?.[key] ?? key;
+  const template =
+    typeof message === "string"
+      ? message
+      : pluralText(message, language, typeof params?.["count"] === "number" ? params["count"] : Number(params?.["count"] ?? 0));
   if (params === undefined) return template;
   const numbers = new Intl.NumberFormat(language);
   return template.replace(/\{(\w+)\}/g, (whole, name: string) => {
@@ -58,7 +78,7 @@ function translateMessage(messages: MessageCatalogs, language: string, key: stri
   });
 }
 
-/** The extension's own texts, in the admin's language, with English where a language has no text. */
+/** The extension's own texts, in the admin's language, with English where a language has no text. Plurals take `count`. */
 export function useMessages<const M extends MessageCatalogs>(messages: M): Translate<M> {
   const language = useAdminLanguage();
   const translate = useCallback(
@@ -68,9 +88,9 @@ export function useMessages<const M extends MessageCatalogs>(messages: M): Trans
   return translate as Translate<M>;
 }
 
-/** The admin's button. */
-export function Button({ children, variant, size, isDisabled, isPending, type, onPress, id, ...rest }: ButtonProps): ReactNode {
-  return (
+/** The admin's button, with an optional icon, tooltip and test id. */
+export function Button({ children, variant, size, isDisabled, isPending, type, onPress, id, icon, tip, testId, ...rest }: ButtonProps): ReactNode {
+  const button = (
     <AdminButton
       {...(variant !== undefined ? { variant } : {})}
       {...(size !== undefined ? { size } : {})}
@@ -79,10 +99,21 @@ export function Button({ children, variant, size, isDisabled, isPending, type, o
       {...(type !== undefined ? { type } : {})}
       {...(onPress !== undefined ? { onPress } : {})}
       {...(id !== undefined ? { id } : {})}
+      {...(icon !== undefined ? { icon: icon as IconName } : {})}
+      {...(testId !== undefined ? { "data-testid": testId } : {})}
       {...rest}
     >
       {children}
     </AdminButton>
+  );
+  if (tip === undefined) return button;
+  return (
+    <TooltipTrigger delay={400}>
+      {button}
+      <Tooltip className="extension-tip" placement="top">
+        {tip}
+      </Tooltip>
+    </TooltipTrigger>
   );
 }
 
@@ -115,3 +146,8 @@ export function FieldProblems(props: FieldProblemsProps): ReactNode {
 export function Notice(props: NoticeProps): ReactNode {
   return <AdminNotice {...props} />;
 }
+
+// The components and hooks an extension's section draws whole pages with (extensions/shared).
+export { Badge, Dialog, DocumentPage, DocumentPart, Drawer, EmptyDocument, Icon, Loading, NotFound, ProblemNotice, SectionTabs, SiteName, TextAreaField, Toast } from "./shared/components.js";
+export { confirmed, dryRun, dryRunOutdated, isAroniaError, useActorName, useFormats, useMe } from "./shared/hooks.js";
+

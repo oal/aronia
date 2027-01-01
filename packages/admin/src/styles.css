@@ -3174,6 +3174,28 @@ table.list tbody tr:hover td {
   width: 18px;
   height: 18px;
 }
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.tab[aria-current="page"] .tab-count {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+.site-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .radio-group {
   display: grid;
   gap: var(--space-2);
@@ -4932,6 +4954,16 @@ select.input {
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
   overflow: auto;
+}
+.extension-drawer {
+  width: min(480px, 100vw);
+}
+.extension-drawer-dialog {
+  outline: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  padding: var(--space-5);
 }
 .drawer-tabs {
   display: grid;
@@ -13198,6 +13230,17 @@ table.redirect-table th:nth-child(2) {
   justify-content: center;
 }
 .forms-tip {
+  z-index: 60;
+  max-width: min(320px, 90vw);
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--text-sm);
+  box-shadow: var(--shadow-lg);
+}
+.extension-tip {
   z-index: 60;
   max-width: min(320px, 90vw);
   padding: 6px 10px;

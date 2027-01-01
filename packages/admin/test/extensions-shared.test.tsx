@@ -1,0 +1,755 @@
+// The public components and hooks of an admin extension's section (docs/plans/admin-sections.md, steps 3 and 4):
+// dialogs and drawers and their focus, tabs, the admin's components, formats, actors, confirmation and the place it is
+// touched, and plurals in the admin's language.
+import { AroniaError } from "@aronia-cms/client";
+import { createAuthoringClient } from "@aronia-cms/client/authoring";
+import type { Translate } from "@aronia-cms/admin-extensions";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { useState, type ReactNode } from "react";
+import { afterEach, describe, expect, it } from "vitest";
+import {
+  Badge,
+  Button,
+  Dialog,
+  DocumentPage,
+  DocumentPart,
+  Drawer,
+  EmptyDocument,
+  Icon,
+  Loading,
+  Notice,
+  NotFound,
+  ProblemNotice,
+  SectionTabs,
+  SiteName,
+  TextAreaField,
+  Toast,
+  confirmed,
+  dryRun,
+  dryRunOutdated,
+  isAroniaError,
+  useActorName,
+  useAuthoring,
+  useFormats,
+  useMe,
+  useMessages,
+} from "../src/extensions/runtime.js";
+import { StoryRouter } from "../testing/StoryRouter.js";
+import { libraryHost } from "../testing/fixtures.js";
+import { FakeAdmin, fakeHost, problem, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
+
+const BASE = "/api/authoring/v1";
+
+afterEach(() => {
+  cleanup();
+  sessionStorage.clear();
+  localStorage.clear();
+});
+
+function renderIn(ui: ReactNode, handler: Handler = () => undefined, options: RenderOptions = {}) {
+  const host = fakeHost(handler);
+  return render(
+    <FakeAdmin services={servicesFor(host, options)} queries={testQueryClient()}>
+      {ui}
+    </FakeAdmin>,
+  );
+}
+
+function OpenDialog({ onClose, onOpen }: { onClose?: () => void; onOpen?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [disappears, setDisappears] = useState(false);
+  const [disabled, setDisabled] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          onOpen?.();
+          setOpen(true);
+        }}
+      >
+        Open
+      </button>
+      {open ? (
+        <Dialog
+          title="Delete form"
+          onClose={() => {
+            onClose?.();
+            setOpen(false);
+          }}
+          actions={
+            <>
+              <Button
+                testId="disappearing"
+                onPress={() => {
+                  setDisappears(true);
+                }}
+              >
+                Remove me
+              </Button>
+              <Button
+                testId="disabling"
+                isDisabled={disabled}
+                onPress={() => {
+                  setDisabled(true);
+                }}
+              >
+                Disable me
+              </Button>
+              <Button
+                testId="close"
+                onPress={() => {
+                  onClose?.();
+                  setOpen(false);
+                }}
+              >
+                Close
+              </Button>
+            </>
+          }
+        >
+          <p>It goes to the deleted pages.</p>
+          {disappears ? null : (
+            <button
+              type="button"
+              data-testid="gone-control"
+              onClick={() => {
+                setDisappears(true);
+              }}
+            >
+              Gone
+            </button>
+          )}
+        </Dialog>
+      ) : null}
+    </>
+  );
+}
+
+function OpenDrawer({ onClose, onOpen }: { onClose?: () => void; onOpen?: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [disappears, setDisappears] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        onClick={() => {
+          onOpen?.();
+          setOpen(true);
+        }}
+      >
+        Open drawer
+      </button>
+      {open ? (
+        <Drawer
+          labelledBy="drawer-title"
+          testId="drawer"
+          onClose={() => {
+            onClose?.();
+            setOpen(false);
+          }}
+        >
+          <h2 id="drawer-title">One submission</h2>
+          {disappears ? null : (
+            <button
+              type="button"
+              data-testid="drawer-gone"
+              onClick={() => {
+                setDisappears(true);
+              }}
+            >
+              Remove me
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onClose?.();
+              setOpen(false);
+            }}
+          >
+            Close drawer
+          </button>
+        </Drawer>
+      ) : null}
+    </>
+  );
+}
+
+describe("Dialog", () => {
+  it("moves focus into the dialog, keeps it there, closes with Escape, returns focus to what opened it, and passes axe", async () => {
+    let closed = 0;
+    renderIn(<OpenDialog onClose={() => (closed += 1)} />);
+    const opener = screen.getByRole("button", { name: "Open" });
+    opener.focus();
+    fireEvent.click(opener);
+    const dialog = await screen.findByRole("dialog", { name: "Delete form" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    expect(document.body.contains(document.activeElement)).toBe(true);
+    const axe = await import("axe-core");
+    const results = await axe.default.run(document.body, { iframes: false, rules: { "color-contrast": { enabled: false } }, resultTypes: ["violations"] });
+    expect(results.violations.map((v) => v.id)).toEqual([]);
+
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(closed).toBe(1);
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("brings focus back into the dialog when it leaves", async () => {
+    renderIn(
+      <>
+        <button type="button" data-testid="outside">
+          Outside
+        </button>
+        <Dialog title="Kept" onClose={() => undefined}>
+          <button type="button">Inside</button>
+        </Dialog>
+      </>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Kept" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    screen.getByTestId("outside").focus();
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+  });
+
+  it("takes the focus when the focused control is removed, and Escape still closes it", async () => {
+    let closed = 0;
+    renderIn(<OpenDialog onClose={() => (closed += 1)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete form" });
+    const control = inside(dialog, "gone-control");
+    control.focus();
+    expect(document.activeElement).toBe(control);
+    fireEvent.click(control);
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+    expect(document.activeElement).not.toBe(document.body);
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(closed).toBe(1));
+  });
+
+  it("takes the focus when the focused control is disabled, and Escape still closes it", async () => {
+    let closed = 0;
+    renderIn(<OpenDialog onClose={() => (closed += 1)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open" }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete form" });
+    const control = inside(dialog, "disabling") as HTMLButtonElement;
+    control.focus();
+    expect(document.activeElement).toBe(control);
+    fireEvent.click(control);
+    await waitFor(() => expect(control.disabled).toBe(true));
+    await waitFor(() => expect(document.activeElement).toBe(dialog));
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(closed).toBe(1));
+  });
+
+  it("closes the topmost of stacked dialogs first on Escape", async () => {
+    const closed: string[] = [];
+    function Stack() {
+      const [first, setFirst] = useState(true);
+      const [second, setSecond] = useState(false);
+      return (
+        <>
+          {first ? (
+            <Dialog
+              title="First"
+              onClose={() => {
+                closed.push("first");
+                setFirst(false);
+              }}
+              actions={
+                <button type="button" onClick={() => setSecond(true)}>
+                  Open second
+                </button>
+              }
+            >
+              <p>First body</p>
+            </Dialog>
+          ) : null}
+          {second ? (
+            <Dialog
+              title="Second"
+              onClose={() => {
+                closed.push("second");
+                setSecond(false);
+              }}
+            >
+              <p>Second body</p>
+            </Dialog>
+          ) : null}
+        </>
+      );
+    }
+    renderIn(<Stack />);
+    await screen.findByRole("dialog", { name: "First" });
+    fireEvent.click(screen.getByRole("button", { name: "Open second" }));
+    const second = await screen.findByRole("dialog", { name: "Second" });
+    await waitFor(() => expect(second.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Second" })).toBeNull());
+    expect(closed).toEqual(["second"]);
+    expect(screen.getByRole("dialog", { name: "First" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "First" })).toBeNull());
+    expect(closed).toEqual(["second", "first"]);
+  });
+
+  it("does not close on Escape when it is not dismissable", async () => {
+    let closed = 0;
+    renderIn(
+      <Dialog title="Stuck" isDismissable={false} onClose={() => (closed += 1)}>
+        <p>Wait</p>
+      </Dialog>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Stuck" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement ?? dialog, { key: "Escape" });
+    expect(closed).toBe(0);
+    expect(screen.getByRole("dialog", { name: "Stuck" })).toBeTruthy();
+  });
+});
+
+describe("Drawer", () => {
+  it("moves focus into the drawer, returns it to what opened it, and passes axe", async () => {
+    renderIn(<OpenDrawer />);
+    const opener = screen.getByRole("button", { name: "Open drawer" });
+    opener.focus();
+    fireEvent.click(opener);
+    const drawer = await screen.findByRole("dialog", { name: "One submission" });
+    await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+    const axe = await import("axe-core");
+    const results = await axe.default.run(document.body, { iframes: false, rules: { "color-contrast": { enabled: false } }, resultTypes: ["violations"] });
+    expect(results.violations.map((v) => v.id)).toEqual([]);
+    fireEvent.keyDown(document.activeElement ?? drawer, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(opener));
+  });
+
+  it("takes the focus when its focused control disappears, and Escape still closes it", async () => {
+    let closed = 0;
+    renderIn(<OpenDrawer onClose={() => (closed += 1)} />);
+    fireEvent.click(screen.getByRole("button", { name: "Open drawer" }));
+    const drawer = await screen.findByRole("dialog", { name: "One submission" });
+    const control = inside(drawer, "drawer-gone");
+    control.focus();
+    fireEvent.click(control);
+    await waitFor(() => expect(document.activeElement).toBe(drawer));
+    fireEvent.keyDown(drawer, { key: "Escape" });
+    await waitFor(() => expect(closed).toBe(1));
+  });
+
+  it("closes a dialog opened over a drawer first on Escape", async () => {
+    const closed: string[] = [];
+    function Stack() {
+      const [drawer, setDrawer] = useState(true);
+      const [dialog, setDialog] = useState(false);
+      return (
+        <>
+          {drawer ? (
+            <Drawer
+              labelledBy="stack-drawer-title"
+              onClose={() => {
+                closed.push("drawer");
+                setDrawer(false);
+              }}
+            >
+              <h2 id="stack-drawer-title">Drawer</h2>
+              <button type="button" onClick={() => setDialog(true)}>
+                Open dialog
+              </button>
+            </Drawer>
+          ) : null}
+          {dialog ? (
+            <Dialog
+              title="Over the drawer"
+              onClose={() => {
+                closed.push("dialog");
+                setDialog(false);
+              }}
+            >
+              <p>Dialog body</p>
+            </Dialog>
+          ) : null}
+        </>
+      );
+    }
+    renderIn(<Stack />);
+    const drawer = await screen.findByRole("dialog", { name: "Drawer" });
+    await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "Open dialog" }));
+    const dialog = await screen.findByRole("dialog", { name: "Over the drawer" });
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Over the drawer" })).toBeNull());
+    expect(closed).toEqual(["dialog"]);
+    expect(screen.getByRole("dialog", { name: "Drawer" })).toBeTruthy();
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Drawer" })).toBeNull());
+    expect(closed).toEqual(["dialog", "drawer"]);
+  });
+});
+
+function inside(dialog: HTMLElement, testId: string): HTMLElement {
+  const found = within(dialog).getByTestId(testId);
+  return found;
+}
+
+describe("SectionTabs", () => {
+  it("renders links through its adapter, marks the current tab and shows counts, zero included", async () => {
+    const seen: { path: readonly string[]; search: Readonly<Record<string, string>>; current: boolean; testId?: string }[] = [];
+    const tabs = [
+      { label: "Inbox", path: ["f1"], count: 1200, current: true, testId: "tab-inbox", countTestId: "count-inbox" },
+      { label: "Spam", path: ["f1", "spam"], count: 0, testId: "tab-spam" },
+      { label: "Recipients", path: ["f1", "recipients"], search: { q: "a" }, count: null, testId: "tab-recipients" },
+    ];
+    renderIn(
+      <SectionTabs
+        label="Form sections"
+        tabs={tabs}
+        link={(props) => {
+          seen.push({ path: props.path, search: props.search, current: props.current, ...(props.testId !== undefined ? { testId: props.testId } : {}) });
+          return (
+            <a
+              href={`/admin/forms/${props.path.join("/")}`}
+              className="tab"
+              aria-current={props.current ? "page" : undefined}
+              data-testid={props.testId}
+            >
+              {props.children}
+            </a>
+          );
+        }}
+      />,
+    );
+    const nav = screen.getByRole("navigation", { name: "Form sections" });
+    expect(within(nav).getByTestId("tab-inbox").getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByTestId("tab-inbox").textContent).toContain("Inbox");
+    expect(within(nav).getByTestId("count-inbox").textContent).toBe("1,200");
+    expect(within(nav).getByTestId("tab-spam").textContent).toContain("0");
+    expect(within(nav).queryByTestId("count-recipients")).toBeNull();
+    expect(seen).toEqual([
+      { path: ["f1"], search: {}, current: true, testId: "tab-inbox" },
+      { path: ["f1", "spam"], search: {}, current: false, testId: "tab-spam" },
+      { path: ["f1", "recipients"], search: { q: "a" }, current: false, testId: "tab-recipients" },
+    ]);
+  });
+});
+
+describe("the admin's components", () => {
+  it("gives Button an icon, a tip and a test id, and Notice a test id", async () => {
+    renderIn(
+      <div>
+        <Button icon="plus" tip="Add a form" testId="add-form" onPress={() => undefined}>
+          Add
+        </Button>
+        <Notice tone="info" testId="note">
+          <p>Kept in the draft.</p>
+        </Notice>
+      </div>,
+    );
+    const button = screen.getByTestId("add-form");
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button.textContent).toContain("Add");
+    button.focus();
+    await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Add a form"), { timeout: 3000 });
+    expect(screen.getByTestId("note").textContent).toContain("Kept in the draft.");
+  });
+
+  it("draws the admin's Icon, Badge, TextAreaField, Loading, ProblemNotice, EmptyDocument, DocumentPart and DocumentPage", async () => {
+    renderIn(
+      <div>
+        <Icon name="inbox" />
+        <Badge tone="success" testId="badge">
+          Live
+        </Badge>
+        <TextAreaField label="Message" value="Hello" onChange={() => undefined} description="Shown in the admin." rows={2} />
+        <Loading label="Loading…" />
+        <ProblemNotice error={new AroniaError({ type: "about:blank", title: "Approval required", status: 403, code: "refused", reason: "approvalRequired", detail: "This needs approval.", hint: "Ask for approval.", fix: null, errors: [] })}>
+          <p>Do it again.</p>
+        </ProblemNotice>
+        <EmptyDocument icon="inbox" title="Nothing here">
+          The inbox is empty.
+        </EmptyDocument>
+        <DocumentPart id="part" title="A part">
+          <p>Part body</p>
+        </DocumentPart>
+        <DocumentPage title="Forms" lede="All forms." said="Saved.">
+          <p>Page body</p>
+        </DocumentPage>
+      </div>,
+    );
+    expect(screen.getByTestId("badge").textContent).toBe("Live");
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeTruthy();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(screen.getByText("Approval required")).toBeTruthy();
+    expect(screen.getByText("Do it again.")).toBeTruthy();
+    expect(screen.getByTestId("document-empty").textContent).toContain("Nothing here");
+    expect(screen.getByRole("heading", { level: 2, name: "A part" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Forms" })).toBeTruthy();
+    expect(screen.getByTestId("document-said").textContent).toContain("Saved.");
+    expect(document.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("draws the admin's NotFound inside a router", async () => {
+    renderIn(
+      <StoryRouter path="/missing">
+        <NotFound />
+      </StoryRouter>,
+    );
+    expect(await screen.findByRole("heading", { level: 1, name: "Page not found" })).toBeTruthy();
+  });
+
+  it("draws the admin's Toast", async () => {
+    render(
+      <FakeAdmin services={servicesFor(fakeHost(() => undefined))} queries={testQueryClient()}>
+        <Toast message={{ id: 1, text: "It is back on the list.", action: { label: "Undo", run: () => undefined } }} onClose={() => undefined} />
+      </FakeAdmin>,
+    );
+    expect(await screen.findByTestId("toast")).toBeTruthy();
+    expect(screen.getByTestId("toast").textContent).toContain("It is back on the list.");
+  });
+});
+
+describe("SiteName", () => {
+  it("shows a site's mark and its name in the UI language", async () => {
+    const { unmount } = renderIn(<SiteName site="main" />, libraryHost());
+    await waitFor(() => expect(screen.getByText("Library")).toBeTruthy());
+    expect(document.querySelector(".site-mark")).not.toBeNull();
+    unmount();
+    renderIn(<SiteName site="main" />, libraryHost(), { browserLanguages: ["nb"] });
+    await waitFor(() => expect(screen.getByText("Biblioteket")).toBeTruthy());
+  });
+
+  it("shows nothing for no site, and the id for an unknown one", async () => {
+    const { container, unmount } = renderIn(<SiteName site={null} />, libraryHost());
+    await waitFor(() => expect(container.innerHTML).toBe(""));
+    unmount();
+    renderIn(<SiteName site="gone" />, libraryHost());
+    await waitFor(() => expect(screen.getByText("gone")).toBeTruthy());
+  });
+});
+
+describe("useMe, useActorName and useFormats", () => {
+  it("gives the signed-in person as an actor, and names actors the admin's way", async () => {
+    function Me() {
+      const me = useMe();
+      const name = useActorName();
+      if (me === null) return <p>not yet</p>;
+      return (
+        <dl>
+          <dt>id</dt>
+          <dd data-testid="me-id">{me.id}</dd>
+          <dt>name</dt>
+          <dd data-testid="me-name">{me.name ?? ""}</dd>
+          <dt>client</dt>
+          <dd data-testid="me-client">{me.client ?? ""}</dd>
+          <dt>named</dt>
+          <dd data-testid="named">
+            {[
+              name(me),
+              name({ id: "local-developer", kind: "user" }),
+              name({ id: "system", kind: "system" }),
+              name({ id: "service:ci", client: "CI" }),
+              name({ id: "nobody@example.com" }),
+            ].join("|")}
+          </dd>
+        </dl>
+      );
+    }
+    renderIn(<Me />);
+    await waitFor(() => expect(screen.getByTestId("me-id").textContent).toBe("ola@example.com"));
+    expect(screen.getByTestId("me-name").textContent).toBe("Ola Nordmann");
+    expect(screen.getByTestId("me-client").textContent).toBe("aronia-admin");
+    expect(screen.getByTestId("named").textContent).toBe("Ola Nordmann|Local developer|Aronia|CI|nobody@example.com");
+  });
+
+  it("formats dates, relative times, days, numbers and language names in the admin's language", async () => {
+    function Formats() {
+      const formats = useFormats();
+      const now = Date.parse("2026-12-09T14:33:00Z");
+      return (
+        <dl>
+          <dt>dateTime</dt>
+          <dd data-testid="dateTime">{formats.dateTime("2026-12-09T14:30:00Z")}</dd>
+          <dt>relative</dt>
+          <dd data-testid="relative">{formats.relative("2026-12-09T14:30:00Z", now)}</dd>
+          <dt>day</dt>
+          <dd data-testid="day">{formats.day("2026-12-09T00:00:00Z")}</dd>
+          <dt>number</dt>
+          <dd data-testid="number">{formats.number(1234.5)}</dd>
+          <dt>language</dt>
+          <dd data-testid="language">{formats.languageName("nb")}</dd>
+        </dl>
+      );
+    }
+    const { unmount } = renderIn(<Formats />);
+    await waitFor(() => expect(screen.getByTestId("number").textContent).toBe(new Intl.NumberFormat("en").format(1234.5)));
+    expect(screen.getByTestId("dateTime").textContent).toBe(new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "short" }).format(new Date("2026-12-09T14:30:00Z")));
+    expect(screen.getByTestId("relative").textContent).toBe(new Intl.RelativeTimeFormat("en", { numeric: "auto", style: "long" }).format(-3, "minute"));
+    expect(screen.getByTestId("day").textContent).toBe(
+      new Intl.DateTimeFormat("en", { day: "numeric", month: "short", timeZone: "UTC", ...(new Date("2026-12-09T00:00:00Z").getUTCFullYear() === new Date().getUTCFullYear() ? {} : { year: "numeric" }) }).format(new Date("2026-12-09T00:00:00Z")),
+    );
+    const languageName = (lang: string) => {
+      const name = new Intl.DisplayNames(lang, { type: "language" }).of("nb") ?? "";
+      return name.charAt(0).toLocaleUpperCase(lang) + name.slice(1);
+    };
+    expect(screen.getByTestId("language").textContent).toBe(languageName("en"));
+    unmount();
+    renderIn(<Formats />, () => undefined, { browserLanguages: ["nb"] });
+    await waitFor(() => expect(screen.getByTestId("number").textContent).toBe(new Intl.NumberFormat("nb").format(1234.5)));
+    expect(screen.getByTestId("language").textContent).toBe(languageName("nb"));
+  });
+});
+
+describe("useMessages", () => {
+  const languages = ["en", "nb", "da", "sv", "de", "fr"] as const;
+
+  const catalog = {
+    en: { items: { zero: "zero:en:{count}", one: "one:en:{count}", two: "two:en:{count}", few: "few:en:{count}", many: "many:en:{count}", other: "other:en:{count}" }, hello: "hello:en:{name}" },
+    nb: { items: { zero: "zero:nb:{count}", one: "one:nb:{count}", two: "two:nb:{count}", few: "few:nb:{count}", many: "many:nb:{count}", other: "other:nb:{count}" }, hello: "hello:nb:{name}" },
+    da: { items: { zero: "zero:da:{count}", one: "one:da:{count}", two: "two:da:{count}", few: "few:da:{count}", many: "many:da:{count}", other: "other:da:{count}" }, hello: "hello:da:{name}" },
+    sv: { items: { zero: "zero:sv:{count}", one: "one:sv:{count}", two: "two:sv:{count}", few: "few:sv:{count}", many: "many:sv:{count}", other: "other:sv:{count}" }, hello: "hello:sv:{name}" },
+    de: { items: { zero: "zero:de:{count}", one: "one:de:{count}", two: "two:de:{count}", few: "few:de:{count}", many: "many:de:{count}", other: "other:de:{count}" }, hello: "hello:de:{name}" },
+    fr: { items: { zero: "zero:fr:{count}", one: "one:fr:{count}", two: "two:fr:{count}", few: "few:fr:{count}", many: "many:fr:{count}", other: "other:fr:{count}" }, hello: "hello:fr:{name}" },
+  } as const;
+
+  function PluralView({ counts }: { counts: readonly number[] }) {
+    const t = useMessages(catalog);
+    return (
+      <ul>
+        {counts.map((count) => (
+          <li key={count} data-testid={`count-${count}`}>
+            {t("items", { count })}
+          </li>
+        ))}
+        <li data-testid="hello">{t("hello", { name: "Ada" })}</li>
+      </ul>
+    );
+  }
+
+  it("chooses plural forms with Intl.PluralRules in each of the six languages", async () => {
+    const counts = [0, 1, 2, 1_000_000];
+    for (const language of languages) {
+      const rendered = renderIn(<PluralView counts={counts} />, () => undefined, { browserLanguages: [language] });
+      const rules = new Intl.PluralRules(language);
+      const numbers = new Intl.NumberFormat(language);
+      for (const count of counts) {
+        const category = rules.select(count);
+        await waitFor(() => expect(screen.getByTestId(`count-${count}`).textContent).toBe(`${category}:${language}:${numbers.format(count)}`));
+      }
+      expect(screen.getByTestId("hello").textContent).toBe(`hello:${language}:Ada`);
+      rendered.unmount();
+    }
+  });
+
+  it("shows English where the language has no text, plural count included", async () => {
+    const onlyEnglish = {
+      en: {
+        items: { one: "{count} item", other: "{count} items" },
+        hello: "Hello {name}",
+        missing: "Only in English.",
+      },
+      nb: {
+        hello: "Hei {name}",
+      },
+    } as const;
+    function Fallback() {
+      const t = useMessages(onlyEnglish);
+      return (
+        <ul>
+          <li data-testid="one">{t("items", { count: 1 })}</li>
+          <li data-testid="many">{t("items", { count: 3 })}</li>
+          <li data-testid="hello">{t("hello", { name: "Ola" })}</li>
+          <li data-testid="missing">{t("missing")}</li>
+        </ul>
+      );
+    }
+    renderIn(<Fallback />, () => undefined, { browserLanguages: ["nb"] });
+    await waitFor(() => expect(screen.getByTestId("one").textContent).toBe("1 item"));
+    expect(screen.getByTestId("many").textContent).toBe("3 items");
+    expect(screen.getByTestId("hello").textContent).toBe("Hei Ola");
+    expect(screen.getByTestId("missing").textContent).toBe("Only in English.");
+  });
+
+  it("limits the keys t takes to the English catalog", () => {
+    const catalogs = {
+      en: { items: { one: "{count} item", other: "{count} items" } },
+      nb: { items: { one: "{count} element", other: "{count} elementer" }, onlyNorwegian: "Bare norsk" },
+    } satisfies import("@aronia-cms/admin-extensions").MessageCatalogs;
+    function check(t: Translate<typeof catalogs>): void {
+      t("items", { count: 1 });
+      // @ts-expect-error a key missing in English is not a key, even when another language has it
+      t("onlyNorwegian");
+      // @ts-expect-error a plural's count is a number
+      t("items", { count: "one" });
+    }
+    expect(check).toBeDefined();
+  });
+});
+
+describe("confirmation and the admin's client", () => {
+  it("runs a dry run, keeps its confirm token and recognizes an outdated one", async () => {
+    const calls: { path: string; token: string | null }[] = [];
+    const host = fakeHost((call) => {
+      if (call.path === `${BASE}/entries/e1/delete?dryRun=true`) {
+        return { status: 200, body: { entry: "e1" }, headers: { "aronia-confirm-token": "ct_1" } };
+      }
+      if (call.path === `${BASE}/entries/e1/delete`) {
+        calls.push({ path: call.path, token: call.confirmToken });
+        if (call.confirmToken === "stale") {
+          return { status: 409, body: { type: "about:blank", title: "Conflict", status: 409, code: "conflict", reason: "badConfirmToken", detail: "Outdated.", hint: null } };
+        }
+        return { status: 200, body: { entry: "e1" } };
+      }
+      return undefined;
+    });
+    const api = createAuthoringClient({ token: () => "tok", fetch: host.fetch });
+    const dry = await dryRun(api, "entries.delete", { entry: "e1" });
+    expect(dry).toEqual({ result: { entry: "e1" }, token: "ct_1" });
+    await api.call("entries.delete", { entry: "e1" }, confirmed(dry.token));
+    expect(calls).toEqual([{ path: `${BASE}/entries/e1/delete`, token: "ct_1" }]);
+    let error: unknown;
+    try {
+      await api.call("entries.delete", { entry: "e1" }, confirmed("stale"));
+    } catch (caught: unknown) {
+      error = caught;
+    }
+    expect(dryRunOutdated(error)).toBe(true);
+    expect(dryRunOutdated(new Error("not an Aronia error"))).toBe(false);
+  });
+
+  it("recognizes a real error from useAuthoring with the admin's own isAroniaError", async () => {
+    const handler: Handler = (call) => {
+      if (call.path === `${BASE}/forms` && call.method === "GET") {
+        return problem(403, "refused", "approvalRequired", "Approval required", "Ask for approval.");
+      }
+      return undefined;
+    };
+    let caught: unknown;
+    function Caller() {
+      const api = useAuthoring();
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            void api.call("forms.list").catch((error: unknown) => {
+              caught = error;
+            });
+          }}
+        >
+          Call
+        </button>
+      );
+    }
+    renderIn(<Caller />, handler);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Call" }));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(caught).toBeDefined();
+    expect(isAroniaError(caught)).toBe(true);
+    expect(isAroniaError(caught, "refused")).toBe(true);
+    expect(isAroniaError(new Error("plain"))).toBe(false);
+    if (isAroniaError(caught)) expect(caught.reason).toBe("approvalRequired");
+  });
+});
