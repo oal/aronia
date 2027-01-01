@@ -719,11 +719,14 @@ internal static class MatchedWrites
     /// Plans how the languages of a changeset are kept alike when languages enter it. Every language with a
     /// difference is a source, in the site's order of languages: existing drafts' differences first, then entering
     /// drafts', each carried into every other entering draft, existing draft and live language without a changeset
-    /// draft. For a never-published language the base is a live language's published list, or empty when none is
-    /// live; an untouched never-published list carries nothing and only receives. The changeset's own invariant values
-    /// and order win, keeping the shared value in a checkpoint and warning with textsLost naming the item. Texts that
-    /// are lost are checkpointed and warned the same way. The returned loaded entry has each changed draft's view
-    /// updated in memory; nothing is saved.
+    /// draft. An existing draft whose base may have changed since its edit reaches only the entering drafts: an item
+    /// published meanwhile looks removed there, and would go from languages that nobody asked to change. That is a
+    /// draft with a conflict marker on the list, or of a never-published language. For a never-published language the
+    /// base is a live language's published list, or empty when none is live; an untouched never-published list
+    /// carries nothing and only receives. The changeset's own invariant values and order win, keeping the shared
+    /// value in a checkpoint and warning with textsLost naming the item. Texts that are lost are checkpointed and
+    /// warned the same way. The returned loaded entry has each changed draft's view updated in memory; nothing is
+    /// saved.
     /// </summary>
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true,
@@ -874,28 +877,34 @@ internal static class MatchedWrites
                 }
             }
         }
+        // Whether the list's base is still the one the draft was edited from. A publish that changed it since leaves a
+        // conflict marker, and a never-published language has a live language's list as it is now.
+        bool BaseIsCurrent(string locale, FieldSchema field) =>
+            loaded.Variant(locale) is { } part && (part.Published ?? part.LastPublished) is not null &&
+            !part.ConflictedFields.Contains(field.Key, StringComparer.Ordinal);
         void CarryFrom(string sourceLocale, IEnumerable<string> toLocales)
         {
             var sourceBase = baseFields[sourceLocale];
             var sourceCurrent = current[sourceLocale];
-            foreach (var locale in toLocales)
+            var different = fields.Where(f => !Untouched(sourceLocale, f) &&
+                HasDifference(ctx.Schema, f, sourceBase[f.Key] as JsonArray, sourceCurrent[f.Key] as JsonArray)).ToList();
+            var onlyEntering = existingSet.Contains(sourceLocale)
+                ? different.Where(f => !BaseIsCurrent(sourceLocale, f)).ToHashSet()
+                : [];
+            foreach (var locale in different.Count > 0 ? toLocales : [])
             {
                 var before = current[locale];
                 var after = (JsonObject)before.DeepClone();
                 var changed = new List<string>();
                 var lostFields = new List<string>();
-                foreach (var field in fields)
+                foreach (var field in different)
                 {
-                    if (Untouched(sourceLocale, field))
+                    if (onlyEntering.Contains(field) && !enteringSet.Contains(locale))
                     {
                         continue;
                     }
                     var oldList = sourceBase[field.Key] as JsonArray;
                     var newList = sourceCurrent[field.Key] as JsonArray;
-                    if (!HasDifference(ctx.Schema, field, oldList, newList))
-                    {
-                        continue;
-                    }
                     var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, before[field.Key] as JsonArray);
                     if (!carried.Changed)
                     {
@@ -915,9 +924,8 @@ internal static class MatchedWrites
                 }
             }
         }
-        // Differences carry in the site's order: each existing draft into every other language, then each
-        // entering draft into every other language. An untouched never-published draft carries nothing and only
-        // receives.
+        // Differences carry in the site's order: each existing draft's, then each entering draft's. An untouched
+        // never-published list carries nothing and only receives.
         foreach (var source in existingSet.Concat(enteringSet))
         {
             CarryFrom(source, targets.Where(l => l != source).ToList());

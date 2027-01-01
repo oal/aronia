@@ -1928,4 +1928,83 @@ public sealed class MatchedListEnteringTests
             Assert.Equal(["c"], Keys(await EntryAsync(host, id, locale, changeset)));
         }
     }
+
+    /// <summary>
+    /// An item published after the changeset's draft was edited isn't an item that the draft removed. A language
+    /// that enters the changeset leaves it alone in the live languages that nobody asked to change.
+    /// </summary>
+    [Theory]
+    [InlineData("label")]
+    [InlineData("insert")]
+    [InlineData("neverPublished")]
+    public async Task A_language_entering_later_removes_no_item_published_since(string draft)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        string[] published = draft == "neverPublished" ? ["en", "nb"] : ["en", "nb", "de"];
+        var id = await CreateWithLocalesAsync(host, ["a"], published);
+        var changeset = await CreateChangesetAsync(host, "Edited before");
+        switch (draft)
+        {
+            case "label":
+                (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "Changed en" }, changeset)).Expect(HttpStatusCode.OK);
+                break;
+            case "insert":
+                (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+                    new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }))).Expect(HttpStatusCode.OK);
+                (await RemoveEntryAsync(host, changeset, id, "nb", "de")).Expect(HttpStatusCode.OK);
+                break;
+            default:
+                (await AddEntryAsync(host, changeset, id, ["de"])).Expect(HttpStatusCode.OK);
+                break;
+        }
+
+        // c is published outside the changeset in every live language but nb, where it has no text yet.
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") }))).Expect(HttpStatusCode.OK);
+        if (published.Contains("de"))
+        {
+            (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:c].label"] = "C de" })).Expect(HttpStatusCode.OK);
+        }
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray([.. published.Where(l => l != "nb").Select(l => (JsonNode)l)]) }))
+            .Expect(HttpStatusCode.OK);
+
+        var added = (await AddEntryAsync(host, changeset, id, ["nb"], from: "published")).Expect(HttpStatusCode.OK).Json;
+
+        Assert.DoesNotContain(added["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        var untouched = await EntryAsync(host, id, draft == "neverPublished" ? "en" : "de", changeset);
+        Assert.Equal(draft == "insert" ? ["a", "b", "c"] : ["a", "c"], Keys(untouched));
+        Assert.Equal(draft == "neverPublished" ? "C en" : "C de", (string?)FieldsOf(InputAt(untouched, "c"))["label"]);
+        Assert.Equal(draft == "insert" ? ["a", "b"] : ["a"], Keys(await EntryAsync(host, id, "nb", changeset)));
+    }
+
+    /// <summary>
+    /// Issue 1161: nb's shared draft has nothing that the changeset lacks, but an item that en's shared draft brings back
+    /// comes back in nb too. So nb's shared draft is taken: the result names it, and it is discarded.
+    /// </summary>
+    [Fact]
+    public async Task A_language_that_only_gets_an_item_back_is_taken_by_updateScheduled()
+    {
+        await using var host = await StartLocalesAsync(null, ["en", "nb"], "en");
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb"), Input("b", "B nb")))).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Brought back");
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:b].label"] = "New nb" })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:b].label"] = "New nb" }, changeset)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "New en" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) })).Expect(HttpStatusCode.OK);
+
+        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled", new JsonObject())).Expect(HttpStatusCode.OK).Json;
+
+        var taken = updated["taken"]!.AsArray().Select(t => $"{t!["locale"]}: {t["fields"]!.ToJsonString()} {t["replaced"]!.ToJsonString()}").Order();
+        Assert.Equal(["en: [\"inputs\"] [\"inputs\"]", "nb: [\"inputs\"] [\"inputs\"]"], taken);
+        var nb = await EntryAsync(host, id, "nb", changeset);
+        Assert.Equal(["a", "b"], Keys(nb));
+        Assert.Equal("A nb", (string?)FieldsOf(InputAt(nb, "a"))["label"]);
+        Assert.Equal("New nb", (string?)FieldsOf(InputAt(nb, "b"))["label"]);
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.DoesNotContain(drafts, d => d!["changeset"] is null);
+    }
 }

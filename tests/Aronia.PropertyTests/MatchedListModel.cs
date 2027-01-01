@@ -914,9 +914,9 @@ internal sealed class MatchedModel
                 originalViews[l] = views[l].Clone();
             }
             var written = new HashSet<int>();
-            // Differences carry in the site's order: each existing draft into every other language, then each
-            // entering draft into every other language. An untouched never-published draft carries nothing and only
-            // receives.
+            // Differences carry in the site's order: each existing draft's, then each entering draft's. An untouched
+            // never-published draft carries nothing and only receives. Another never-published draft that is already
+            // there reaches only the entering ones, since the live list it was edited from may have changed.
             void CarryFrom(int source)
             {
                 if (IsUntouched(source))
@@ -929,8 +929,8 @@ internal sealed class MatchedModel
                 {
                     return;
                 }
-                var targets = entering.Where(l => l != source).Concat(existing.Where(l => l != source)).Concat(liveUndrafted)
-                    .Distinct().OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
+                var targets = entering.Concat(existing.Contains(source) && !_published[source] ? [] : existing.Concat(liveUndrafted))
+                    .Where(l => l != source).Distinct().OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
                 foreach (var target in targets)
                 {
                     var before = views[target];
