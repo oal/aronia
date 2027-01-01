@@ -85,7 +85,7 @@ export function ClosedInbox({ item = null }: { item?: FormItem | null }) {
   return (
     <Notice tone="info" title={t("forms.closed.title")} testId="forms-closed">
       {counts ? (
-        <p className="forms-closed-count" data-testid="forms-closed-count">
+        <p data-testid="forms-closed-count">
           {t("forms.submissionsWord", { count: item.submissions ?? 0 })}
           {item.spam !== null && item.spam > 0 ? ` · ${t("forms.spamWord", { count: item.spam })}` : ""}
         </p>
@@ -112,9 +112,9 @@ export function FormLayout({ formId, children }: { formId: string; children?: Re
   }
   const state = item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>;
   const meta = (
-    <span className="forms-form-meta">
+    <span className={styles.formsFormMeta}>
       {item.site !== null ? (
-        <span className="forms-form-site">
+        <span className={styles.formsFormSite}>
           <SiteName site={item.site} />
         </span>
       ) : null}
@@ -138,24 +138,34 @@ export function FormLayout({ formId, children }: { formId: string; children?: Re
         )
       }
     >
-      <div className={`forms-form-page ${styles.page}`}>
-        {isError && data !== undefined ? <ProblemNotice error={error} /> : null}
+      <div className={styles.formsFormPage}>
+        {isError && data !== undefined ? (
+          <div className={styles.noticeSlot}>
+            <ProblemNotice error={error} />
+          </div>
+        ) : null}
         {item.deleted ? (
-          <Notice tone="info" testId="form-deleted-note">
-            <p>{t("forms.deletedNote")}</p>
-          </Notice>
+          <div className={styles.noticeSlot}>
+            <Notice tone="info" testId="form-deleted-note">
+              <p>{t("forms.deletedNote")}</p>
+            </Notice>
+          </div>
         ) : null}
         {item.access === "none" ? (
-          <ClosedInbox item={item} />
+          <div className={styles.noticeSlot}>
+            <ClosedInbox item={item} />
+          </div>
         ) : (
           <>
             {item.access === "locales" ? (
-              <Notice tone="info" testId="forms-locales-note">
-                <p>{t("forms.localesLimited")}</p>
-              </Notice>
+              <div className={styles.noticeSlot}>
+                <Notice tone="info" testId="forms-locales-note">
+                  <p>{t("forms.localesLimited")}</p>
+                </Notice>
+              </div>
             ) : null}
             <SectionTabs label={t("forms.sections")} tabs={tabs} />
-            <div className="forms-page">{children}</div>
+            <div>{children}</div>
           </>
         )}
       </div>
@@ -193,7 +203,7 @@ function localDate(date: Date): string {
 /** An icon-only row action with an accessible name and the words of its tooltip. */
 function RowAction({ icon, label, tip, onPress, disabled, testId }: { icon: AdminIconName; label: string; tip?: string; onPress: () => void; disabled: boolean; testId: string }) {
   return (
-    <span className="forms-row-action">
+    <span className={styles.formsRowAction}>
       <Button size="sm" variant="quiet" icon={icon} aria-label={label} tip={tip ?? label} onPress={onPress} isDisabled={disabled} testId={testId} />
     </span>
   );
@@ -254,15 +264,15 @@ function SubmissionsPage({ formId, folder, show }: { formId: string; folder: Fol
     }
   };
   return (
-    <div className="forms-view">
-      <div className="forms-toolbar">
+    <div className={styles.formsView}>
+      <div className={styles.formsToolbar}>
         {folder === "inbox" ? (
-          <div className="forms-filters" role="group" aria-label={t("forms.filter.label")}>
+          <div className={styles.formsFilters} role="group" aria-label={t("forms.filter.label")}>
             {(["unhandled", "handled", "all"] as const).map((option) => (
               <button
                 key={option}
                 type="button"
-                className="forms-filter"
+                className={styles.formsFilter}
                 aria-pressed={show === option}
                 onClick={() => navigate([formId], option === "unhandled" ? {} : { show: option })}
                 data-testid={`forms-filter-${option}`}
@@ -701,12 +711,13 @@ function SubmissionsView({
         onNotSpam={(view) => void notSpam(view, true)}
         busy={busyId === opened.id || loadingNext}
         problem={detailProblem}
+        inDrawer={!beside}
       />
     );
 
   return (
-    <div ref={box} className="forms-view-body">
-      <h2 ref={heading} id={headingId} tabIndex={-1} className="section-title forms-list-heading">
+    <div ref={box} className={styles.formsViewBody}>
+      <h2 ref={heading} id={headingId} tabIndex={-1} className={`${styles.sectionTitle} ${styles.formsListHeading}`}>
         {folder === "spam" ? t("forms.tab.spam") : t("forms.inbox.heading")}
       </h2>
       {listProblem ? <ProblemNotice error={listProblem} /> : null}
@@ -719,7 +730,7 @@ function SubmissionsView({
       ) : (
         <>
           {query.isError && problem === null ? <ProblemNotice error={query.error} /> : null}
-          <div className={beside && opened !== null ? "forms-submissions forms-submissions-beside" : "forms-submissions"} aria-busy={query.isPlaceholderData}>
+          <div className={beside && opened !== null ? `${styles.formsSubmissions} ${styles.formsSubmissionsBeside}` : styles.formsSubmissions} aria-busy={query.isPlaceholderData}>
             <div>
               {items.length === 0 ? (
                 query.isFetchingNextPage ? (
@@ -728,54 +739,54 @@ function SubmissionsView({
                   <EmptyDocument icon="inbox" title={emptyTitle} />
                 )
               ) : (
-                <ul className="history-list forms-inbox-list" aria-labelledby={headingId} data-testid="forms-submission-list">
+                <ul className={`${styles.historyList} ${styles.formsInboxList}`} aria-labelledby={headingId} data-testid="forms-submission-list">
                   {items.map((row) => {
                     const { first, rest } = summaryOfRow(row);
                     const firstText = first || t("forms.noText");
                     const unhandled = folder === "inbox" && !row.handled;
                     const parts: ReactNode[] = [];
                     const push = (node: ReactNode) => {
-                      if (parts.length > 0) parts.push(<span key={`sep-${parts.length}`} className="forms-row-sep" aria-hidden="true"> · </span>);
+                      if (parts.length > 0) parts.push(<span key={`sep-${parts.length}`} className={styles.formsRowSep} data-testid="row-sep" aria-hidden="true"> · </span>);
                       parts.push(node);
                     };
                     if (row.handled) {
                       push(
-                        <span key="handled" className="forms-row-handled" data-testid="row-handled-by">
+                        <span key="handled" data-testid="row-handled-by">
                           {row.handledBy ? t("forms.handledByShort", { name: actorName(row.handledBy) }) : t("forms.state.handled")}
                         </span>,
                       );
                     }
-                    if (rest) push(<span key="rest" className="forms-row-rest">{rest}</span>);
-                    if (showLanguage) push(<span key="language" className="forms-row-lang">{formats.languageName(row.locale)}</span>);
-                    if (deletesSoon(row.deleteAt)) push(<span key="deletes" className="forms-row-deletes">{t("forms.deletesAt", { when: formats.relative(row.deleteAt) })}</span>);
+                    if (rest) push(<span key="rest" className={styles.formsRowRest} data-testid="row-rest">{rest}</span>);
+                    if (showLanguage) push(<span key="language">{formats.languageName(row.locale)}</span>);
+                    if (deletesSoon(row.deleteAt)) push(<span key="deletes" className={styles.formsRowDeletes}>{t("forms.deletesAt", { when: formats.relative(row.deleteAt) })}</span>);
                     const current = opened?.id === row.id;
                     return (
-                      <li key={row.id} className={current ? "history-item forms-row forms-row-current" : "history-item forms-row"} data-testid="submission-row" data-submission={row.id} data-handled={row.handled ? "true" : "false"}>
+                      <li key={row.id} className={`${styles.historyItem} ${styles.formsRow}${current ? ` ${styles.formsRowCurrent}` : ""}`} data-testid="submission-row" data-submission={row.id} data-handled={row.handled ? "true" : "false"} data-current={current ? "true" : undefined}>
                         <button
                           type="button"
                           id={`forms-open-${row.id}`}
-                          className="history-pick forms-row-open"
+                          className={`${styles.historyPick} ${styles.formsRowOpen}`}
                           onClick={() => openSubmission(row)}
                           data-testid={`open-${row.id}`}
                           aria-current={current ? "true" : undefined}
                         >
-                          <span className="forms-row-main">
-                            <span className="forms-row-head">
-                              {unhandled ? <span className="forms-row-dot" aria-hidden="true" /> : null}
-                              <span className={unhandled ? "forms-row-first forms-row-first-unhandled" : "forms-row-first"} data-testid="row-first">
+                          <span className={styles.formsRowMain}>
+                            <span className={styles.formsRowHead}>
+                              {unhandled ? <span className={styles.formsRowDot} data-testid="row-dot" aria-hidden="true" /> : null}
+                              <span className={unhandled ? `${styles.formsRowFirst} ${styles.formsRowFirstUnhandled}` : styles.formsRowFirst} data-testid="row-first">
                                 {firstText}
                               </span>
-                              <span className="forms-row-time" data-testid="row-time">
+                              <span className={styles.formsRowTime} data-testid="row-time">
                                 {shortTime(row.receivedAt, t, formats.day)}
                               </span>
                               {row.emailFailure !== null ? (
-                                <span className="forms-row-email" data-testid="row-email-failed" title={t("forms.row.emailFailed")}>
+                                <span className={styles.formsRowEmail} data-testid="row-email-failed" title={t("forms.row.emailFailed")}>
                                   <Icon name="alert" />
-                                  <span className="visually-hidden">{t("forms.row.emailFailed")}</span>
+                                  <span className={styles.visuallyHidden}>{t("forms.row.emailFailed")}</span>
                                 </span>
                               ) : null}
                             </span>
-                            {parts.length > 0 ? <span className="forms-row-second" data-testid="row-second">{parts}</span> : null}
+                            {parts.length > 0 ? <span className={styles.formsRowSecond} data-testid="row-second">{parts}</span> : null}
                           </span>
                         </button>
                         {folder === "spam" ? (
@@ -803,7 +814,7 @@ function SubmissionsView({
                 </ul>
               )}
               {query.hasNextPage ? (
-                <div className="load-more">
+                <div className={styles.loadMore}>
                   <Button
                     onPress={() => {
                       onProblem(null);
@@ -951,8 +962,8 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
   return (
     <>
       <DocumentPart id="forms-recipients-title" title={t("forms.tab.recipients")}>
-        <div className="forms-recipients" data-testid="forms-recipients">
-          <p className="section-text">{t("forms.recipients.text")}</p>
+        <div className={styles.formsRecipients} data-testid="forms-recipients">
+          <p className={styles.sectionText}>{t("forms.recipients.text")}</p>
       {query.data === undefined ? (
         query.isPending && allowed ? (
           <Loading label={t("forms.common.loading")} />
@@ -960,7 +971,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
           <ProblemNotice error={query.error} />
         ) : null
       ) : (
-        <div className="forms-recipients-form">
+        <div className={styles.formsRecipientsForm}>
           {query.isError ? <ProblemNotice error={query.error} /> : null}
           {conflictList !== null ? (
             <Notice tone="warning" title={t("forms.recipients.conflict")} testId="forms-recipients-conflict">
@@ -992,7 +1003,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
           {problem !== null ? (
             <ProblemNotice error={problem}>
               {lineErrors.length > 0 ? (
-                <ul className="forms-field-errors">
+                <ul className={styles.formsFieldErrors}>
                   {lineErrors.map((line, index) => (
                     <li key={index}>{line}</li>
                   ))}
@@ -1000,7 +1011,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
               ) : null}
             </ProblemNotice>
           ) : null}
-            <div className="forms-recipients-actions">
+            <div className={styles.formsRecipientsActions}>
               <Button variant="primary" onPress={() => void save()} isPending={saving} isDisabled={saving || text === null} testId="forms-recipients-save">
                 {t("forms.recipients.save")}
               </Button>

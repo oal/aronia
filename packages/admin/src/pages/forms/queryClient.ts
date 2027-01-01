@@ -15,15 +15,3 @@ export function createFormsQueryClient(): QueryClient {
     },
   });
 }
-
-let active: QueryClient | null = null;
-
-/** The client of the Forms section open now, or null when no section is open. */
-export function activeFormsQueryClient(): QueryClient | null {
-  return active;
-}
-
-/** Makes `client` the Forms section's client while it is open. */
-export function setActiveFormsQueryClient(client: QueryClient | null): void {
-  active = client;
-}

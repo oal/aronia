@@ -10,9 +10,22 @@ import { libraryHost } from "../testing/fixtures.js";
 import { formIds, formsHost, submissionIds, type FormsOptions } from "../testing/formsFixtures.js";
 import { createI18n } from "../src/i18n/i18n.js";
 import { deletesSoon, neighbourOf, recipientLines, shortTime, summaryOfRow, unhandledFirst } from "../src/model/forms.js";
-import { activeFormsQueryClient } from "../src/pages/forms/queryClient.js";
 import { formsText } from "./formsText.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type Call, type FakeHost, type Handler } from "./harness.js";
+
+const created = vi.hoisted(() => ({ clients: [] as QueryClient[] }));
+
+vi.mock("../src/pages/forms/queryClient.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/pages/forms/queryClient.js")>();
+  return {
+    ...actual,
+    createFormsQueryClient: () => {
+      const client = actual.createFormsQueryClient();
+      created.clients.push(client);
+      return client;
+    },
+  };
+});
 
 const BASE = "/api/authoring/v1";
 
@@ -35,8 +48,8 @@ const queryOf = (call: { path: string }) => Object.fromEntries(new URL(call.path
 const formsQueries = (): QueryClient =>
   new Proxy({} as QueryClient, {
     get(_target, prop: string | symbol) {
-      const client = activeFormsQueryClient();
-      if (client === null) throw new Error("Forms is not open.");
+      const client = created.clients.at(-1);
+      if (client === undefined) throw new Error("Forms is not open.");
       const value = (client as unknown as Record<string | symbol, unknown>)[prop];
       return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(client) : value;
     },
@@ -303,8 +316,7 @@ describe("the inbox", () => {
 
     const latest = rowOf(submissionIds.latest);
     expect(within(latest).getByTestId("row-first").textContent).toBe("Ada Lovelace");
-    expect(within(latest).getByTestId("row-first").className).toContain("forms-row-first-unhandled");
-    expect(latest.querySelector(".forms-row-dot")).not.toBeNull();
+    expect(within(latest).getByTestId("row-dot")).toBeTruthy();
     expect(within(latest).getByTestId("row-time").textContent).toContain("5 min ago");
     expect(within(latest).getByTestId("row-second").textContent).toContain("ada@example.com");
     expect(within(latest).getByTestId("row-second").textContent).toContain("Hello! Is the reading room open on Sunday?");
@@ -336,8 +348,7 @@ describe("the inbox", () => {
     expect(router.state.location.search).toMatchObject({ show: "handled" });
     expect(queryOf(under(host, `/forms/${formIds.contact}/submissions`).at(-1)!)).toMatchObject({ spam: "false", handled: "true" });
     const handled = rowOf(submissionIds.handled);
-    expect(within(handled).getByTestId("row-first").className).not.toContain("forms-row-first-unhandled");
-    expect(handled.querySelector(".forms-row-dot")).toBeNull();
+    expect(within(handled).queryByTestId("row-dot")).toBeNull();
     expect(within(handled).getByTestId("row-second").textContent).toContain("Handled by Nora Berg");
     expect(within(handled).queryByRole("button", { name: /Mark as handled/ })).toBeNull();
 
@@ -888,7 +899,7 @@ describe("the submission's reading", () => {
     expect(within(latest).getByTestId("row-second").textContent).toContain(" · English");
     const empty = rowOf(submissionIds.empty);
     expect(within(empty).getByTestId("row-second").textContent).toContain("English · Deletes");
-    for (const sep of empty.querySelectorAll(".forms-row-sep")) {
+    for (const sep of within(empty).getAllByTestId("row-sep")) {
       expect(sep.textContent).toBe(" · ");
     }
   });
@@ -1617,7 +1628,7 @@ describe("the inbox's state", () => {
     const conflict = await screen.findByTestId("forms-recipients-conflict");
     expect(within(conflict).getByTestId("forms-recipients-now").textContent).toContain("first-colleague@example.com");
     expect(conflict.textContent).toContain("Showing the latest list — saving again will overwrite it.");
-    expect(document.querySelectorAll(".forms-recipients-form .notice-warning")).toHaveLength(1);
+    expect(screen.getAllByTestId("forms-recipients-conflict")).toHaveLength(1);
     // A second colleague changes the list: the notice and expected both follow the next read.
     server = ["second-colleague@example.com"];
     await act(async () => {
@@ -1819,10 +1830,10 @@ describe("the inbox's state", () => {
     await openInbox();
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     await screen.findByTestId("submission-detail");
-    expect(rowOf(submissionIds.latest).className).toContain("forms-row-current");
+    expect(rowOf(submissionIds.latest).getAttribute("data-current")).toBe("true");
     const css = readFileSync(join(process.cwd(), "src/pages/forms/Forms.module.css"), "utf8");
-    expect(css).toMatch(/\.forms-inbox-list \.forms-row-current\s*\{[^}]*background:\s*var\(--accent-soft\)/);
-    expect(css).toMatch(/\.forms-inbox-list \.forms-row-current \.forms-row-open[^{]*\{[^}]*background:\s*none/);
+    expect(css).toMatch(/\.formsInboxList \.formsRowCurrent\s*\{[^}]*background:\s*var\(--accent-soft\)/);
+    expect(css).toMatch(/\.formsInboxList \.formsRowCurrent \.formsRowOpen[^{]*\{[^}]*background:\s*none/);
   });
 
   it("switching the filter while a tick is under way reads the new filter's list again", async () => {
@@ -1943,7 +1954,6 @@ describe("the email part of the inbox", () => {
       fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
       const detail = await screen.findByTestId("submission-detail");
       const notice = await within(detail).findByTestId("submission-email-failure");
-      expect(notice.getAttribute("data-reason")).toBe(item.reason);
       expect(notice.textContent).toContain(item.text);
       expect(notice.textContent).toContain("The submission is safely saved");
       if (item.reason === "sendFailed") expect(notice.textContent).toContain("2 recipients may not have received it.");

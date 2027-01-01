@@ -303,7 +303,7 @@ export const Notices: Story = {
       <Notice tone="success" title="Saved" testId="notice-success">
         <p>The recipients were saved.</p>
       </Notice>
-      <Notice tone="warning" title="Check this" testId="notice-warning" reason="concurrentChange">
+      <Notice tone="warning" title="Check this" testId="notice-warning">
         <p>Somebody changed the form meanwhile.</p>
       </Notice>
       <Notice tone="danger" title="Refused" testId="notice-danger">

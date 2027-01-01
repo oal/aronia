@@ -6,6 +6,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { Badge, Button, Loading, Notice, ProblemNotice, useActorName, useAuthoring, useFormats } from "@aronia-cms/admin-extensions";
 import { answerLines, shortTime, type SubmissionView } from "../../model/forms.js";
+import styles from "./Forms.module.css";
 import { useFormsText, type FormsPlainKey } from "./messages.js";
 import { FORMS_KEY, isGoneSubmission, submissionKey, updateSubmissionLists } from "./queries.js";
 
@@ -33,6 +34,8 @@ export interface SubmissionDetailProps {
   busy?: boolean;
   /** A failed write on this submission, shown here (also inside a phone's modal). */
   problem?: unknown;
+  /** In a Drawer, which gives the padding and has no card around it. */
+  inDrawer?: boolean;
 }
 
 export function SubmissionDetail({
@@ -50,6 +53,7 @@ export function SubmissionDetail({
   onNotSpam,
   busy = false,
   problem = null,
+  inDrawer = false,
 }: SubmissionDetailProps) {
   const t = useFormsText();
   const api = useAuthoring();
@@ -107,48 +111,60 @@ export function SubmissionDetail({
   };
   const failed = problem !== null && problem !== undefined;
   return (
-    <section className="panel forms-detail" aria-labelledby="forms-submission-title" data-testid="submission-detail">
-      <header className="panel-header forms-detail-head">
-        <div className="forms-detail-heading">
-          <h2 ref={heading} id="forms-submission-title" className="panel-title" tabIndex={-1}>
+    <section className={`${styles.panel} ${styles.formsDetail}${inDrawer ? ` ${styles.formsDetailInDrawer}` : ""}`} aria-labelledby="forms-submission-title" data-testid="submission-detail">
+      <header className={`${styles.panelHeader} ${styles.formsDetailHead}`}>
+        <div className={styles.formsDetailHeading}>
+          <h2 ref={heading} id="forms-submission-title" className={styles.panelTitle} tabIndex={-1}>
             {title}
           </h2>
           {data ? (
-            <p className="forms-detail-time" data-testid="submission-time">
+            <p className={styles.formsDetailTime} data-testid="submission-time">
               {shortTime(data.receivedAt, t, formats.day)}
             </p>
           ) : null}
         </div>
-        <div className="panel-action">
+        <div className={styles.panelAction}>
           <Button size="sm" variant="quiet" icon="close" aria-label={t("forms.detail.close")} onPress={onClose} testId="submission-close" />
         </div>
       </header>
-      <div className="panel-body forms-detail-body">
+      <div className={`${styles.panelBody} ${styles.formsDetailBody}`}>
         {data === undefined ? (
           query.isPending ? (
             <Loading label={t("forms.common.loading")} />
           ) : gone ? (
-            <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
-              <p>{t("forms.detail.goneText")}</p>
-            </Notice>
+            <div className={styles.noticeSlot}>
+              <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
+                <p>{t("forms.detail.goneText")}</p>
+              </Notice>
+            </div>
           ) : query.isError ? (
-            <ProblemNotice error={query.error} />
+            <div className={styles.noticeSlot}>
+              <ProblemNotice error={query.error} />
+            </div>
           ) : null
         ) : (
           <>
             {gone ? (
-              <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
-                <p>{t("forms.detail.goneText")}</p>
-              </Notice>
+              <div className={styles.noticeSlot}>
+                <Notice tone="warning" title={t("forms.detail.goneTitle")} testId="submission-gone" role="status">
+                  <p>{t("forms.detail.goneText")}</p>
+                </Notice>
+              </div>
             ) : null}
-            {refetchError !== null ? <ProblemNotice error={refetchError} /> : null}
+            {refetchError !== null ? (
+              <div className={styles.noticeSlot}>
+                <ProblemNotice error={refetchError} />
+              </div>
+            ) : null}
             {data.emailFailure !== null ? (
-              <Notice tone="warning" title={t("forms.email.failed.title")} testId="submission-email-failure" reason={data.emailFailure.reason}>
-                <p>{t(EMAIL_FAILURES[data.emailFailure.reason] ?? "forms.email.failed.unknown")}</p>
-                {data.emailFailure.recipients !== null ? <p>{t("forms.email.failed.recipients", { count: data.emailFailure.recipients })}</p> : null}
-              </Notice>
+              <div className={styles.noticeSlot}>
+                <Notice tone="warning" title={t("forms.email.failed.title")} testId="submission-email-failure">
+                  <p>{t(EMAIL_FAILURES[data.emailFailure.reason] ?? "forms.email.failed.unknown")}</p>
+                  {data.emailFailure.recipients !== null ? <p>{t("forms.email.failed.recipients", { count: data.emailFailure.recipients })}</p> : null}
+                </Notice>
+              </div>
             ) : null}
-            <div className="forms-detail-actions" data-testid="submission-actions">
+            <div className={styles.formsDetailActions} data-testid="submission-actions">
               <Button
                 size="sm"
                 variant="quiet"
@@ -174,7 +190,7 @@ export function SubmissionDetail({
               >
                 {t("forms.detail.next")}
               </Button>
-              <span className="forms-detail-actions-end">
+              <span className={styles.formsDetailActionsEnd}>
                 {gone ? null : (
                   <>
                     {data.handled ? (
@@ -203,18 +219,22 @@ export function SubmissionDetail({
                 <Loading label={t("forms.detail.loadingNext")} />
               </div>
             ) : null}
-            {failed ? <ProblemNotice error={problem} /> : null}
-            <h3 className="forms-detail-section">{t("forms.detail.answers")}</h3>
+            {failed ? (
+              <div className={styles.noticeSlot}>
+                <ProblemNotice error={problem} />
+              </div>
+            ) : null}
+            <h3 className={styles.formsDetailSection}>{t("forms.detail.answers")}</h3>
             {data.answers.length === 0 ? (
-              <p className="muted">{t("forms.detail.noAnswers")}</p>
+              <p className={styles.muted}>{t("forms.detail.noAnswers")}</p>
             ) : (
-              <dl className="forms-answers" lang={data.locale} data-testid="submission-answers">
+              <dl className={styles.formsAnswers} lang={data.locale} data-testid="submission-answers">
                 {data.answers.map((answer) => (
-                  <div key={answer.key} className="forms-answer" data-answer-key={answer.key}>
-                    <dt className="forms-answer-label">{answer.label || answer.name || answer.key}</dt>
-                    <dd className="forms-answer-value">
+                  <div key={answer.key} className={styles.formsAnswer} data-answer-key={answer.key}>
+                    <dt className={styles.formsAnswerLabel}>{answer.label || answer.name || answer.key}</dt>
+                    <dd className={styles.formsAnswerValue} data-testid="answer-value">
                       {(answer.agreedText !== null ? [t("forms.answer.yes")] : answerLines(answer)).map((line, i) => (
-                        <p key={i} className="forms-answer-text" dir="auto">
+                        <p key={i} className={styles.formsAnswerText} dir="auto">
                           {line}
                         </p>
                       ))}
@@ -223,7 +243,7 @@ export function SubmissionDetail({
                 ))}
               </dl>
             )}
-            <dl className="forms-facts forms-facts-small" data-testid="submission-facts">
+            <dl className={`${styles.formsFacts} ${styles.formsFactsSmall}`} data-testid="submission-facts">
               <div>
                 <dt>{t("forms.detail.state")}</dt>
                 <dd>
@@ -242,7 +262,7 @@ export function SubmissionDetail({
               <div>
                 <dt>{t("forms.detail.deletes")}</dt>
                 <dd data-testid="submission-delete-at">
-                  {formats.dateTime(data.deleteAt)} <span className="cell-detail">{formats.relative(data.deleteAt)}</span>
+                  {formats.dateTime(data.deleteAt)} <span className={styles.cellDetail}>{formats.relative(data.deleteAt)}</span>
                 </dd>
               </div>
               {data.handled && data.handledAt ? (

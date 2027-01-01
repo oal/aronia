@@ -9853,7 +9853,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   });
   const longRowText = await a.page.getByTestId(`open-${sixthId}`).innerText();
   for (const expected of ["Long Question", "long@example.com", "This is a very long question about opening hours"]) if (!longRowText.includes(expected)) fail(`the long submission's row doesn't show "${expected}": ${longRowText}`);
-  const cutStyle = await a.page.getByTestId(`open-${sixthId}`).locator(".forms-row-rest").evaluate((el) => getComputedStyle(el).textOverflow);
+  const cutStyle = await a.page.getByTestId(`open-${sixthId}`).getByTestId("row-rest").evaluate((el) => getComputedStyle(el).textOverflow);
   if (cutStyle !== "ellipsis") fail(`the long submission's row isn't cut with an ellipsis: ${cutStyle}`);
   const multiRowText = await a.page.getByTestId(`open-${fifthId}`).innerText();
   for (const expected of ["Tobias Lind", "tobias@example.com", "Please call me back."]) if (!multiRowText.includes(expected)) fail(`the multi-line submission's row doesn't show "${expected}": ${multiRowText}`);
@@ -9867,17 +9867,17 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   const detail = a.page.getByTestId("submission-detail");
   await detail.waitFor({ timeout: 15_000 });
   await detail.getByTestId("submission-actions").waitFor({ timeout: 15_000 });
-  const cutRow = await a.page.getByTestId(`open-${sixthId}`).locator(".forms-row-rest").evaluate((el) => ({ over: el.scrollWidth > el.clientWidth, style: getComputedStyle(el).textOverflow }));
+  const cutRow = await a.page.getByTestId(`open-${sixthId}`).getByTestId("row-rest").evaluate((el) => ({ over: el.scrollWidth > el.clientWidth, style: getComputedStyle(el).textOverflow }));
   if (!cutRow.over || cutRow.style !== "ellipsis") fail(`the long submission's row isn't cut with an ellipsis beside the submission: ${JSON.stringify(cutRow)}`);
   const detailText = await detail.innerText();
   for (const expected of ["Grace Hopper", "grace@example.com", "Hello <b>not HTML</b> at https://example.com/info"]) if (!detailText.includes(expected)) fail(`the submission doesn't show "${expected}": ${detailText}`);
-  if ((await detail.locator(".forms-answer-value b, .forms-answer-value img, .forms-answer-value script").count()) > 0) fail("an answer became markup");
-  if ((await detail.locator(".forms-answer-value a").count()) > 0) fail("an address in an answer became a link");
+  if ((await detail.locator('[data-testid="answer-value"] b, [data-testid="answer-value"] img, [data-testid="answer-value"] script').count()) > 0) fail("an answer became markup");
+  if ((await detail.locator('[data-testid="answer-value"] a').count()) > 0) fail("an address in an answer became a link");
   const kept = await a.page.evaluate(() => [location.href, JSON.stringify(localStorage), JSON.stringify(sessionStorage)].join("\n"));
   for (const secret of ["grace@example.com", "Hello <b>not HTML</b>"]) if (kept.includes(secret)) fail(`the answer "${secret}" is in the address or browser storage`);
   const [listWidth, detailWidth] = await a.page.evaluate(() => [
-    document.querySelector(".forms-inbox-list")?.getBoundingClientRect().width ?? 0,
-    document.querySelector(".forms-detail")?.getBoundingClientRect().width ?? 0,
+    document.querySelector('[data-testid="forms-submission-list"]')?.getBoundingClientRect().width ?? 0,
+    document.querySelector('[data-testid="submission-detail"]')?.getBoundingClientRect().width ?? 0,
   ]);
   if (Math.abs(listWidth - detailWidth) > 80) fail(`the list (${Math.round(listWidth)} px) and the submission (${Math.round(detailWidth)} px) aren't about equal width`);
   await check(a.page, a.errors, "Forms, one submission (en, light, desktop)", { strict: true });
@@ -9910,7 +9910,7 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   const handledRow = a.page.locator(`[data-testid="submission-row"][data-submission="${secondId}"]`);
   await handledRow.waitFor({ timeout: 15_000 });
   if (!(await handledRow.innerText()).includes("Handled by Ola Nordmann")) fail(`the handled row doesn't say who handled it: ${await handledRow.innerText()}`);
-  if ((await handledRow.locator(".forms-row-dot").count()) !== 0) fail("a handled row has the unhandled dot");
+  if ((await handledRow.getByTestId("row-dot").count()) !== 0) fail("a handled row has the unhandled dot");
   await a.page.getByTestId("forms-filter-unhandled").click();
   await a.page.getByTestId(`open-${firstId}`).waitFor({ timeout: 15_000 });
   ok("a submission was read as text, handled, undone and handled again, and the filter shows it as handled by Ola");

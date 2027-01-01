@@ -154,7 +154,7 @@ A page drawn outside a section, as in a story or a test, needs `SectionNameConte
 ### Other components
 
 - `Button`: the admin's button, with `icon`, `tip` and `testId` in addition to its variants, sizes and states. `tip` also names a button that has only an icon. An icon-only button needs `tip` or `aria-label`.
-- `Notice`: the admin's notice, with `tone`, `title`, `children`, `role`, `testId` and `reason`.
+- `Notice`: the admin's notice, with `tone`, `title`, `children`, `role` and `testId`.
 - `Badge`: a small label with a `tone` of `neutral`, `accent`, `changeset`, `success`, `warning` or `danger`, and a `testId`.
 - `TextAreaField`: the admin's text area with `label`, `value`, `onChange`, `description`, `errorMessage`, `isInvalid`, `isRequired`, `isDisabled`, `maxLength`, `rows` and `autoFocus`.
 - `Loading`: a quiet status line with a `label`.
@@ -355,7 +355,7 @@ The package exports these public types beside the functions and components: `Adm
 
 ## Styling
 
-Style with CSS modules and the admin's own custom properties, which follow dark mode: `--text`, `--text-2`, `--surface`, `--surface-2`, `--surface-3`, `--border`, `--control-border`, `--accent`, `--accent-soft`, `--focus`, `--danger`, `--success`, `--radius`, `--text-sm`, `--space-1` to `--space-4` and `--shadow`. The admin's content security policy allows no `style` attributes and no inline `<style>`. An editor is as wide as its form, which can be 320 px: use container queries.
+Style with CSS modules and the admin's own custom properties, which follow dark mode: `--text`, `--text-2`, `--text-3`, `--surface`, `--surface-2`, `--surface-3`, `--border`, `--border-strong`, `--control-border`, `--hover`, `--accent`, `--accent-soft`, `--accent-soft-text`, `--attn`, `--focus`, `--danger`, `--success`, `--radius`, `--radius-sm`, `--radius-lg`, `--text-xs`, `--text-sm`, `--text-base`, `--text-md`, `--text-xl`, `--weight-medium`, `--weight-semibold`, `--weight-bold`, `--space-1` to `--space-5` and `--shadow`. The admin's content security policy allows no `style` attributes and no inline `<style>`. An editor is as wide as its form, which can be 320 px: use container queries.
 
 ## Building with Vite
 

@@ -16,55 +16,63 @@ export function FormsListPage() {
   const anyClosed = items.some((item) => item.access === "none");
   return (
     <DocumentPage title={t("forms.title")} description={t("forms.lede")}>
-      <div className={`forms-list-page ${styles.page}`}>
+      <div className={styles.formsListPage}>
         {anyClosed ? (
-          <Notice tone="info" title={t("forms.closed.title")} testId="forms-closed-note">
-            <p>{t("forms.closed.text")}</p>
-          </Notice>
+          <div className={styles.noticeSlot}>
+            <Notice tone="info" title={t("forms.closed.title")} testId="forms-closed-note">
+              <p>{t("forms.closed.text")}</p>
+            </Notice>
+          </div>
         ) : null}
         {list.data === undefined ? (
           list.isPending ? (
             <Loading label={t("forms.common.loading")} />
           ) : (
-            <ProblemNotice error={list.error} />
+            <div className={styles.noticeSlot}>
+              <ProblemNotice error={list.error} />
+            </div>
           )
         ) : (
           <>
-            {list.isError ? <ProblemNotice error={list.error} /> : null}
+            {list.isError ? (
+              <div className={styles.noticeSlot}>
+                <ProblemNotice error={list.error} />
+              </div>
+            ) : null}
             {items.length === 0 ? (
               <EmptyDocument icon="inbox" title={t("forms.list.emptyTitle")}>
                 {t("forms.list.emptyText")}
               </EmptyDocument>
             ) : (
-              <ul className="history-list forms-list" data-testid="forms-list">
+              <ul className={`${styles.historyList} ${styles.formsList}`} data-testid="forms-list">
                 {sorted.map((item) => {
                   const title = item.title || t("forms.common.untitled");
                   const content = (
                     <>
-                      <span className="forms-form-open-text">
-                        <span className="forms-form-titles">
-                          <span className="forms-form-title">{title}</span>
+                      <span className={styles.formsFormOpenText}>
+                        <span className={styles.formsFormTitles}>
+                          <span className={styles.formsFormTitle}>{title}</span>
                           {severalSites ? (
-                            <span className="forms-form-site">
+                            <span className={styles.formsFormSite}>
                               <SiteName site={item.site} />
                             </span>
                           ) : null}
                         </span>
-                        <span className="forms-form-counts">
+                        <span className={styles.formsFormCounts}>
                           {item.submissions === null || item.unhandled === null || item.spam === null ? (
-                            <span className="muted" data-testid="forms-counts-hidden">
+                            <span className={styles.muted} data-testid="forms-counts-hidden">
                               {t("forms.countsHidden")}
                             </span>
                           ) : (
                             <>
-                              <span className="forms-form-unhandled" data-testid="forms-unhandled">
-                                <strong className="forms-unhandled-number">{formats.number(item.unhandled)}</strong> <span>{t("forms.unhandledLabel", { count: item.unhandled })}</span>
+                              <span className={styles.formsFormUnhandled} data-testid="forms-unhandled">
+                                <strong className={styles.formsUnhandledNumber}>{formats.number(item.unhandled)}</strong> <span>{t("forms.unhandledLabel", { count: item.unhandled })}</span>
                               </span>
-                              <span className="forms-form-total muted" data-testid="forms-submissions">
+                              <span className={`${styles.formsFormTotal} ${styles.muted}`} data-testid="forms-submissions">
                                 {t("forms.submissionsWord", { count: item.submissions })}
                               </span>
                               {item.spam > 0 ? (
-                                <span className="forms-form-spam muted" data-testid="forms-spam">
+                                <span className={`${styles.formsFormSpam} ${styles.muted}`} data-testid="forms-spam">
                                   {t("forms.spamWord", { count: item.spam })}
                                 </span>
                               ) : null}
@@ -72,19 +80,19 @@ export function FormsListPage() {
                           )}
                         </span>
                       </span>
-                      <span className="forms-form-state">
+                      <span className={styles.formsFormState}>
                         {item.deleted ? <Badge tone="warning">{t("forms.deleted")}</Badge> : item.live ? <Badge tone="success">{t("forms.live")}</Badge> : <Badge>{t("forms.notLive")}</Badge>}
                       </span>
                     </>
                   );
                   return (
-                    <li key={item.id} className="history-item forms-form-item" data-testid="form-row" data-form={item.id}>
+                    <li key={item.id} className={`${styles.historyItem} ${styles.formsFormItem}`} data-testid="form-row" data-form={item.id}>
                       {item.access === "none" ? (
-                        <div className="history-pick forms-form-open" data-testid={`form-open-${item.id}`}>
+                        <div className={`${styles.historyPick} ${styles.formsFormOpen}`} data-testid={`form-open-${item.id}`}>
                           {content}
                         </div>
                       ) : (
-                        <SectionLink path={[item.id]} className="history-pick forms-form-open" data-testid={`form-open-${item.id}`}>
+                        <SectionLink path={[item.id]} className={`${styles.historyPick} ${styles.formsFormOpen}`} data-testid={`form-open-${item.id}`}>
                           {content}
                         </SectionLink>
                       )}
@@ -94,7 +102,7 @@ export function FormsListPage() {
                           variant="secondary"
                           size="sm"
                           icon="pencil"
-                          className="forms-form-edit"
+                          className={styles.formsFormEdit}
                           aria-label={t("forms.editFor", { title })}
                           data-testid={`form-edit-${item.id}`}
                         >

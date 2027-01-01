@@ -88,7 +88,12 @@ function checksComponents() {
       <Notice tone="info" testId="note">
         Saved.
       </Notice>
-      <Notice tone="warning" testId="failed" reason="sendFailed">
+      <Notice
+        tone="warning"
+        testId="failed"
+        // @ts-expect-error reason is not part of the public Notice
+        reason="sendFailed"
+      >
         The email failed.
       </Notice>
       <SectionLink path={["week"]} variant="primary" size="sm" icon="plus">
