@@ -19,7 +19,7 @@ Aronia enforces every rule in the domain core.
 
 - `dotnet tool install -g Aronia.Cli`. From v1 also native single-file binaries (Homebrew, winget, GitHub
   releases) and `npx aronia-cms` in JS projects.
-- `aronia new [name]` creates a project from the template without installing it first: it installs `Aronia.Templates` at the CLI's version in a private hive under the config folder (one per CLI version, reused once complete), runs `dotnet new aronia` with every choice explicit, then `dotnet tool restore` (a failure is a warning). It reads no `aronia.json` and talks to no host. It asks on a terminal for missing choices (name, front end, storage, starter, skill; never ports), defaults them with `--yes` but the name, and elsewhere refuses missing name, `--frontend` or `--storage` with `usage`/`choicesNeeded` and a fix command. The folder must not exist or be empty, and the name must be valid C# namespace parts and not a template type name ([11](11-dx-testing.md#project-template)).
+- `aronia new [name]` creates a project from `Aronia.Templates` without a separate template install; its rules are in [11 DX](11-dx-testing.md#project-template).
 - **As built (M10-C2), the native distribution:** `.github/workflows/release.yml` (run by hand: Actions → Release, or
   `gh workflow run release.yml -f version=1.0.0`) publishes the CLI as native AOT for linux-x64, linux-arm64,
   osx-arm64 and win-x64, each on a runner of its own OS (native AOT doesn't cross-compile between operating systems),

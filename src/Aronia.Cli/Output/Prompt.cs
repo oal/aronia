@@ -17,6 +17,12 @@ internal enum PromptKey
     Backspace,
     Tab,
 
+    /// <summary>Ctrl+U: clear the text prompt's line.</summary>
+    ClearLine,
+
+    /// <summary>Ctrl+W: delete the last word of the text prompt's line.</summary>
+    DeleteWord,
+
     /// <summary>Ctrl+C: cancel the command, restore the cursor and exit 130.</summary>
     Cancel,
 
@@ -61,6 +67,14 @@ internal static class TerminalConfig
         if (key.KeyChar == '\u0003' || (key.Key == ConsoleKey.C && key.Modifiers.HasFlag(ConsoleModifiers.Control)))
         {
             return KeyStroke.Of(PromptKey.Cancel);
+        }
+        if (key.KeyChar == '\u0015' || (key.Key == ConsoleKey.U && key.Modifiers.HasFlag(ConsoleModifiers.Control)))
+        {
+            return KeyStroke.Of(PromptKey.ClearLine);
+        }
+        if (key.KeyChar == '\u0017' || (key.Key == ConsoleKey.W && key.Modifiers.HasFlag(ConsoleModifiers.Control)))
+        {
+            return KeyStroke.Of(PromptKey.DeleteWord);
         }
         return key.Key switch
         {
@@ -186,18 +200,19 @@ internal sealed class Prompt(CliContext context)
     /// <paramref name="initial"/> is used when Enter is pressed with nothing typed, and
     /// <paramref name="validate"/> returns an error to show instead of accepting the value.
     /// </summary>
-    public async Task<string> AskTextAsync(string question, string initial, Func<string, string?>? validate, CancellationToken cancellationToken)
+    public async Task<string> AskTextAsync(string question, string initial, Func<string, string?>? validate, CancellationToken cancellationToken,
+        string? initialError = null, Func<string, string?>? suggest = null)
     {
         if (!UsesKeys)
         {
-            return await AskTextByLineAsync(question, initial, validate, cancellationToken).ConfigureAwait(false);
+            return await AskTextByLineAsync(question, initial, validate, cancellationToken, initialError, suggest).ConfigureAwait(false);
         }
         using var keyMode = _context.EnterKeyMode();
         try
         {
             HideCursor();
             var text = new StringBuilder(initial);
-            string? error = null;
+            string? error = initialError;
             while (true)
             {
                 var lines = new List<Line> { new($"? {question} {text}█", "1;36") };
@@ -210,7 +225,7 @@ internal sealed class Prompt(CliContext context)
                 if (key is null)
                 {
                     ClearBlock();
-                    return await AskTextByLineAsync(question, text.ToString(), validate, cancellationToken).ConfigureAwait(false);
+                    return await AskTextByLineAsync(question, text.ToString(), validate, cancellationToken, error, suggest).ConfigureAwait(false);
                 }
                 switch (key.Value.Key)
                 {
@@ -224,11 +239,31 @@ internal sealed class Prompt(CliContext context)
                         }
                         error = null;
                         break;
+                    case PromptKey.ClearLine:
+                        text.Clear();
+                        error = null;
+                        break;
+                    case PromptKey.DeleteWord:
+                        while (text.Length > 0 && char.IsWhiteSpace(text[^1]))
+                        {
+                            text.Length--;
+                        }
+                        while (text.Length > 0 && !char.IsWhiteSpace(text[^1]))
+                        {
+                            text.Length--;
+                        }
+                        error = null;
+                        break;
                     case PromptKey.Enter:
                         var value = text.ToString();
                         if (validate?.Invoke(value) is { } problem)
                         {
                             error = problem;
+                            if (suggest?.Invoke(value) is { Length: > 0 } replacement)
+                            {
+                                text.Clear();
+                                text.Append(replacement);
+                            }
                             break;
                         }
                         Collapse($"? {question} {value}");
@@ -249,8 +284,14 @@ internal sealed class Prompt(CliContext context)
         }
     }
 
-    private async Task<string> AskTextByLineAsync(string question, string initial, Func<string, string?>? validate, CancellationToken cancellationToken)
+    private async Task<string> AskTextByLineAsync(string question, string initial, Func<string, string?>? validate, CancellationToken cancellationToken,
+        string? initialError, Func<string, string?>? suggest)
     {
+        if (initialError is not null)
+        {
+            Error.WriteLine("  " + initialError);
+            Error.Flush();
+        }
         while (true)
         {
             Error.Write($"? {question}{(initial.Length > 0 ? $" [{initial}]" : "")}: ");
@@ -265,6 +306,10 @@ internal sealed class Prompt(CliContext context)
             {
                 Error.WriteLine();
                 Error.WriteLine($"  {problem}");
+                if (suggest?.Invoke(value) is { Length: > 0 } replacement)
+                {
+                    initial = replacement;
+                }
                 Error.Flush();
                 continue;
             }

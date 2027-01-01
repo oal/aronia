@@ -228,21 +228,37 @@ internal static class NewCommand
             throw new CliProblemException(new CliProblem("usage", "badInput", "--output needs a folder name.",
                 Hint: "Pass --output with a folder, such as --output Example."));
         }
-        if (options.Name is not null && ValidateNameSyntax(options.Name) is { } syntaxProblem)
-        {
-            throw InvalidName(options.Name, syntaxProblem);
-        }
 
         var prompt = new Prompt(context);
         var interactive = context.IsInteractive && !context.IsAgent && !output.IsJson && !options.Yes;
         var name = options.Name;
+        var initialName = "";
+        string? nameError = null;
+        if (name is not null && ValidateNameSyntax(name) is { } syntaxProblem)
+        {
+            if (!interactive)
+            {
+                throw InvalidName(context, options, name, syntaxProblem,
+                    frontEndGiven ?? DefaultFrontEnd, starterGiven ?? DefaultStarter,
+                    frontEndGiven, storageGiven, starterGiven ?? DefaultStarter, skillGiven, cmsPort, webPort);
+            }
+            initialName = SuggestName(name, frontEndGiven ?? DefaultFrontEnd, starterGiven ?? DefaultStarter);
+            nameError = $"'{name}' isn't a valid project name: {syntaxProblem}";
+            name = null;
+        }
+
         string frontEnd, storage, starter;
         bool skill;
         if (interactive)
         {
+            var checkFrontEnd = frontEndGiven ?? DefaultFrontEnd;
+            var checkStarter = starterGiven ?? DefaultStarter;
+            string? ValidateName(string value) =>
+                ValidateNameSyntax(value) ?? NameProblem(value, checkFrontEnd, checkStarter)?.Problem.Message;
+            string? Suggest(string value) => SuggestName(value, checkFrontEnd, checkStarter);
             if (name is null)
             {
-                name = await prompt.AskTextAsync(NameQuestion, "", ValidateNameSyntax, cancellationToken).ConfigureAwait(false);
+                name = await prompt.AskTextAsync(NameQuestion, initialName, ValidateName, cancellationToken, nameError, Suggest).ConfigureAwait(false);
             }
             frontEnd = frontEndGiven ?? (await prompt.AskChoiceAsync(FrontEndQuestion, PromptChoices(FrontEnds), IndexOf(FrontEnds, DefaultFrontEnd), cancellationToken).ConfigureAwait(false)).Value;
             storage = storageGiven ?? (await prompt.AskChoiceAsync(StorageQuestion, PromptChoices(Storages), IndexOf(Storages, DefaultStorage), cancellationToken).ConfigureAwait(false)).Value;
@@ -253,7 +269,7 @@ internal static class NewCommand
         {
             if (name is null)
             {
-                throw ChoicesNeeded(context, options, [NameSpec]);
+                throw ChoicesNeeded(options, [NameSpec]);
             }
             frontEnd = frontEndGiven ?? DefaultFrontEnd;
             storage = storageGiven ?? DefaultStorage;
@@ -277,7 +293,7 @@ internal static class NewCommand
             }
             if (missing.Count > 0)
             {
-                throw ChoicesNeeded(context, options, missing);
+                throw ChoicesNeeded(options, missing);
             }
             frontEnd = frontEndGiven!;
             storage = storageGiven!;
@@ -287,11 +303,24 @@ internal static class NewCommand
 
         if (name is null)
         {
-            throw InvalidName("", "Enter a name, such as Example or Acme.Site.");
+            throw new CliProblemException(new CliProblem("usage", "invalidName",
+                "Enter a name, such as Example or Acme.Site.",
+                Hint: "Use letters, digits, underscores and dots, such as Example or Acme.Site."));
         }
         if (NameProblem(name, frontEnd, starter) is { } nameProblem)
         {
-            throw nameProblem;
+            if (!interactive)
+            {
+                throw InvalidName(context, options, name, nameProblem.Problem.Message,
+                    frontEnd, starter, frontEndGiven, storageGiven, starter, skill, cmsPort, webPort);
+            }
+            var chosenFrontEnd = frontEnd;
+            var chosenStarter = starter;
+            string? ValidateChosenName(string value) =>
+                ValidateNameSyntax(value) ?? NameProblem(value, chosenFrontEnd, chosenStarter)?.Problem.Message;
+            name = await prompt.AskTextAsync(NameQuestion, SuggestName(name, chosenFrontEnd, chosenStarter),
+                ValidateChosenName, cancellationToken, nameProblem.Problem.Message,
+                value => SuggestName(value, chosenFrontEnd, chosenStarter)).ConfigureAwait(false);
         }
         var choices = new NewChoices(name, frontEnd, storage, starter, skill, cmsPort, webPort);
         var target = Path.GetFullPath(options.Output is not null ? context.ResolvePath(options.Output) : Path.Combine(context.WorkingDirectory, name));
@@ -325,7 +354,7 @@ internal static class NewCommand
                 + (detail.Length > 0 ? " " + detail : ""));
         }
 
-        var commandLine = EquivalentCommand(context, choices, options.Output);
+        var commandLine = EquivalentCommand(context, choices, NonDefaultOutput(context, choices, options.Output));
         var nextSteps = NextSteps(context, choices, target);
         var steps = new JsonArray();
         foreach (var step in nextSteps)
@@ -377,17 +406,46 @@ internal static class NewCommand
             ProcessText.Quote(choices.Name),
             "--frontend", choices.FrontEnd,
             "--storage", choices.Storage,
-            "--starter", choices.Starter,
-            "--skill", choices.Skill ? "true" : "false",
-            "--cms-port", choices.CmsPort.ToString(CultureInfo.InvariantCulture),
-            "--web-port", choices.WebPort.ToString(CultureInfo.InvariantCulture),
         };
+        if (choices.Starter != DefaultStarter)
+        {
+            parts.Add("--starter");
+            parts.Add(choices.Starter);
+        }
+        if (choices.Skill != DefaultSkill)
+        {
+            parts.Add("--skill");
+            parts.Add(choices.Skill ? "true" : "false");
+        }
+        if (choices.CmsPort != DefaultCmsPort)
+        {
+            parts.Add("--cms-port");
+            parts.Add(choices.CmsPort.ToString(CultureInfo.InvariantCulture));
+        }
+        if (choices.WebPort != DefaultWebPort)
+        {
+            parts.Add("--web-port");
+            parts.Add(choices.WebPort.ToString(CultureInfo.InvariantCulture));
+        }
         if (outputOption is not null)
         {
             parts.Add("--output");
             parts.Add(ProcessText.Quote(outputOption));
         }
         return string.Join(' ', parts);
+    }
+
+    /// <summary>The output option to print: none when it names the same folder as the project's own name.</summary>
+    private static string? NonDefaultOutput(CliContext context, NewChoices choices, string? outputOption)
+    {
+        if (outputOption is null)
+        {
+            return null;
+        }
+        var chosen = Path.GetFullPath(context.ResolvePath(outputOption));
+        var byName = Path.GetFullPath(Path.Combine(context.WorkingDirectory, choices.Name));
+        var same = string.Equals(chosen, byName, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+        return same ? null : outputOption;
     }
 
     /// <summary>
@@ -556,10 +614,93 @@ internal static class NewCommand
         return null;
     }
 
-    private static CliProblemException InvalidName(string name, string problem) =>
-        new(new CliProblem("usage", "invalidName",
+    /// <summary>
+    /// A name-derived valid project name: invalid characters split words, each word is capitalized, dot-separated
+    /// parts stay parts, a leading digit gets an underscore, and a part that would clash with a template name gets
+    /// a "Site" suffix. The result always passes <see cref="ValidateNameSyntax"/> and <see cref="NameProblem"/>.
+    /// </summary>
+    internal static string SuggestName(string input, string frontEnd, string starter)
+    {
+        var segments = new List<string>();
+        foreach (var raw in input.Split('.'))
+        {
+            var builder = new StringBuilder();
+            var newWord = true;
+            foreach (var c in raw)
+            {
+                if (char.IsAsciiLetterOrDigit(c))
+                {
+                    builder.Append(newWord ? char.ToUpperInvariant(c) : c);
+                    newWord = false;
+                }
+                else
+                {
+                    newWord = true;
+                }
+            }
+            if (builder.Length == 0)
+            {
+                continue;
+            }
+            var segment = builder.ToString();
+            if (char.IsDigit(segment[0]))
+            {
+                segment = "_" + segment;
+            }
+            if (DeviceNames.Contains(segment))
+            {
+                segment += "Site";
+            }
+            segments.Add(segment);
+        }
+        if (segments.Count == 0)
+        {
+            return "Example";
+        }
+        var candidate = string.Join('.', segments);
+        if (IsValidName(candidate, frontEnd, starter))
+        {
+            return candidate;
+        }
+        var parts = candidate.Split('.');
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var trial = parts.ToArray();
+            trial[i] += "Site";
+            var trialName = string.Join('.', trial);
+            if (IsValidName(trialName, frontEnd, starter))
+            {
+                return trialName;
+            }
+        }
+        for (var i = 0; i < parts.Length; i++)
+        {
+            parts[i] += "Site";
+        }
+        var allFixed = string.Join('.', parts);
+        return IsValidName(allFixed, frontEnd, starter) ? allFixed : "Example";
+    }
+
+    private static bool IsValidName(string name, string frontEnd, string starter) =>
+        ValidateNameSyntax(name) is null && NameProblem(name, frontEnd, starter) is null;
+
+    private static CliProblemException InvalidName(CliContext context, NewOptions options, string name, string problem,
+        string suggestFrontEnd, string suggestStarter, string? fixFrontEnd, string? fixStorage,
+        string starter, bool? skill, int cmsPort, int webPort)
+    {
+        var suggestion = SuggestName(name, suggestFrontEnd, suggestStarter);
+        string? fix = null;
+        if (fixFrontEnd is not null && fixStorage is not null)
+        {
+            var choices = new NewChoices(suggestion, fixFrontEnd, fixStorage, starter,
+                skill ?? DefaultSkill, cmsPort, webPort);
+            fix = EquivalentCommand(context, choices, NonDefaultOutput(context, choices, options.Output));
+        }
+        return new CliProblemException(new CliProblem("usage", "invalidName",
             $"'{name}' isn't a valid project name: {problem}",
-            Hint: "Use letters, digits, underscores and dots, such as Example or Acme.Site."));
+            Hint: $"Use letters, digits, underscores and dots, such as Example or Acme.Site. Did you mean '{suggestion}'?",
+            Fix: fix is null ? null : CliProblem.Command(fix)));
+    }
 
     private static string? ValidateChoice(string? value, string option, IReadOnlyList<NewChoiceValue> choices)
     {
@@ -626,7 +767,7 @@ internal static class NewCommand
         }
     }
 
-    private static CliProblemException ChoicesNeeded(CliContext context, NewOptions options, IReadOnlyList<NewQuestion> missing)
+    private static CliProblemException ChoicesNeeded(NewOptions options, IReadOnlyList<NewQuestion> missing)
     {
         var list = new JsonArray();
         foreach (var item in missing)
@@ -647,20 +788,30 @@ internal static class NewCommand
                 ["default"] = item.Default is null ? null : JsonValue.Create(item.Default),
             });
         }
-        var example = new NewChoices(
-            options.Name ?? "Example",
-            options.FrontEnd ?? DefaultFrontEnd,
-            options.Storage ?? DefaultStorage,
-            options.Starter ?? DefaultStarter,
-            ValidateSkill(options.Skill) ?? DefaultSkill,
-            options.CmsPort ?? DefaultCmsPort,
-            options.WebPort ?? DefaultWebPort);
-        var fix = EquivalentCommand(context, example, options.Output);
+        var example = ChoicesExample(options);
         return new CliProblemException(new CliProblem("usage", "choicesNeeded",
             "The new project needs choices this command can't ask for here.",
-            Hint: "Ask the user for these choices, then pass them as options. --yes takes the template's defaults for everything but the name.",
-            Fix: CliProblem.Command(fix),
-            Details: new JsonObject { ["missing"] = list }));
+            Hint: $"Ask the user for these choices, then pass them as options, for example: {example}. --yes takes the template's defaults for everything but the name.",
+            Details: new JsonObject { ["missing"] = list, ["example"] = example }));
+    }
+
+    /// <summary>The shape of a complete command for a choicesNeeded hint: missing choices are placeholders, given ones stay.</summary>
+    internal static string ChoicesExample(NewOptions options)
+    {
+        var parts = new List<string>
+        {
+            Invocation.Prefix,
+            "new",
+            options.Name ?? "<name>",
+            "--frontend", options.FrontEnd ?? $"<{string.Join('|', FrontEnds.Select(c => c.Value))}>",
+            "--storage", options.Storage ?? $"<{string.Join('|', Storages.Select(c => c.Value))}>",
+        };
+        if (options.Output is not null)
+        {
+            parts.Add("--output");
+            parts.Add(ProcessText.Quote(options.Output));
+        }
+        return string.Join(' ', parts);
     }
 
     private static IReadOnlyList<PromptChoice> PromptChoices(IReadOnlyList<NewChoiceValue> choices) =>

@@ -107,6 +107,10 @@ public sealed class NewCommandTests : IDisposable
 
     private static KeyStroke Backspace => KeyStroke.Of(PromptKey.Backspace);
 
+    private static KeyStroke ClearLine => KeyStroke.Of(PromptKey.ClearLine);
+
+    private static KeyStroke DeleteWord => KeyStroke.Of(PromptKey.DeleteWord);
+
     private static KeyStroke Cancel => KeyStroke.Of(PromptKey.Cancel);
 
     private static KeyStroke[] Keys(params IEnumerable<KeyStroke>[] parts) => [.. parts.SelectMany(p => p)];
@@ -186,7 +190,7 @@ public sealed class NewCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         var command = (string?)result.Json["data"]!["command"];
-        Assert.Equal($"dnx Aronia.Cli@{CliOutput.Version} -y -- new Example --frontend none --storage sqlite --starter minimal --skill true --cms-port 5180 --web-port 5181",
+        Assert.Equal($"dnx Aronia.Cli@{CliOutput.Version} -y -- new Example --frontend none --storage sqlite",
             command);
     }
 
@@ -203,7 +207,7 @@ public sealed class NewCommandTests : IDisposable
         Assert.True((bool)choices["skill"]!);
         Assert.Equal(5180, (int?)choices["cmsPort"]);
         Assert.Equal(5181, (int?)choices["webPort"]);
-        Assert.Contains("--starter minimal --skill true --cms-port 5180 --web-port 5181", (string?)result.Json["data"]!["command"], StringComparison.Ordinal);
+        Assert.Equal("aronia new Example --frontend tanstack --storage postgres", (string?)result.Json["data"]!["command"]);
     }
 
     [Fact]
@@ -231,6 +235,9 @@ public sealed class NewCommandTests : IDisposable
         var error = result.Json["error"]!;
         Assert.Equal("usage", (string?)error["code"]);
         Assert.Equal("choicesNeeded", (string?)error["reason"]);
+        Assert.Null(error["fix"]);
+        Assert.Contains("aronia new <name> --frontend <tanstack|astro|razor|none> --storage <postgres|sqlite>",
+            (string?)error["hint"], StringComparison.Ordinal);
         var missing = error["details"]!["missing"]!.AsArray();
         Assert.Equal("name", (string?)Assert.Single(missing)!["option"]);
         Assert.Empty(_calls);
@@ -252,9 +259,29 @@ public sealed class NewCommandTests : IDisposable
         Assert.Contains("CMS: http://localhost:5180 (admin: http://localhost:5180/admin)", result.Out, StringComparison.Ordinal);
         Assert.Contains("Site: http://localhost:5180 (rendered by the host)", result.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("Front end:", result.Out, StringComparison.Ordinal);
-        Assert.Contains("The same command:\n  aronia new Example --frontend razor --storage sqlite --starter minimal --skill true --cms-port 5180 --web-port 5181",
+        Assert.Contains("The same command:\n  aronia new Example --frontend razor --storage sqlite",
             result.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("--starter", result.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("--skill", result.Out, StringComparison.Ordinal);
+        Assert.DoesNotContain("--cms-port", result.Out, StringComparison.Ordinal);
         Assert.DoesNotContain("warning:", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_same_command_leaves_out_defaults_and_an_output_equal_to_the_name()
+    {
+        UseFakeDotNet();
+        var defaults = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--output", "Example");
+
+        Assert.Equal(0, defaults.ExitCode);
+        Assert.Equal("aronia new Example --frontend none --storage sqlite", (string?)defaults.Json["data"]!["command"]);
+
+        var changed = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--starter", "blog",
+            "--skill", "false", "--cms-port", "6100", "--web-port", "6101", "--output", "Other");
+
+        Assert.Equal(0, changed.ExitCode);
+        Assert.Equal("aronia new Example --frontend none --storage sqlite --starter blog --skill false --cms-port 6100 --web-port 6101 --output Other",
+            (string?)changed.Json["data"]!["command"]);
     }
 
     [Fact]
@@ -287,8 +314,10 @@ public sealed class NewCommandTests : IDisposable
         Assert.Equal("usage", (string?)error["code"]);
         Assert.Equal("choicesNeeded", (string?)error["reason"]);
         Assert.Contains("Ask the user", (string?)error["hint"], StringComparison.Ordinal);
-        var fix = (string?)error["fix"]!["command"];
-        Assert.Equal("aronia new Example --frontend tanstack --storage postgres --starter minimal --skill true --cms-port 5180 --web-port 5181", fix);
+        Assert.Null(error["fix"]);
+        const string example = "aronia new <name> --frontend <tanstack|astro|razor|none> --storage <postgres|sqlite>";
+        Assert.Contains(example, (string?)error["hint"], StringComparison.Ordinal);
+        Assert.Equal(example, (string?)error["details"]!["example"]);
         var missing = error["details"]!["missing"]!.AsArray();
         Assert.Equal(new[] { "name", "--frontend", "--storage" }, missing.Select(m => (string?)m!["option"]));
         foreach (var item in missing)
@@ -316,10 +345,31 @@ public sealed class NewCommandTests : IDisposable
         UseFakeDotNet();
         var result = await _cli.RunAsync("new", "Example", "--frontend", "tanstack");
         Assert.Equal(1, result.ExitCode);
-        var missing = result.Json["error"]!["details"]!["missing"]!.AsArray();
+        var error = result.Json["error"]!;
+        var missing = error["details"]!["missing"]!.AsArray();
         Assert.Equal("--storage", (string?)Assert.Single(missing)!["option"]);
-        Assert.Equal("aronia new Example --frontend tanstack --storage postgres --starter minimal --skill true --cms-port 5180 --web-port 5181",
-            (string?)result.Json["error"]!["fix"]!["command"]);
+        Assert.Null(error["fix"]);
+        const string example = "aronia new Example --frontend tanstack --storage <postgres|sqlite>";
+        Assert.Contains(example, (string?)error["hint"], StringComparison.Ordinal);
+        Assert.Equal(example, (string?)error["details"]!["example"]);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task ChoicesNeeded_keeps_the_options_given_and_uses_placeholders_for_the_rest()
+    {
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "astro", "--output", "App");
+
+        Assert.Equal(1, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("choicesNeeded", (string?)error["reason"]);
+        Assert.Null(error["fix"]);
+        const string example = "aronia new Example --frontend astro --storage <postgres|sqlite> --output App";
+        Assert.Equal(example, (string?)error["details"]!["example"]);
+        Assert.Contains(example, (string?)error["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("--starter", (string?)error["hint"], StringComparison.Ordinal);
+        Assert.DoesNotContain("--cms-port", (string?)error["hint"], StringComparison.Ordinal);
         Assert.Empty(_calls);
     }
 
@@ -334,6 +384,9 @@ public sealed class NewCommandTests : IDisposable
         Assert.Equal(1, result.ExitCode);
         Assert.Contains("choicesNeeded", result.Error, StringComparison.Ordinal);
         Assert.Contains("Ask the user", result.Error, StringComparison.Ordinal);
+        Assert.Contains("aronia new <name> --frontend <tanstack|astro|razor|none> --storage <postgres|sqlite>",
+            result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("fix:", result.Error, StringComparison.Ordinal);
         Assert.Equal("", result.Out);
         Assert.Equal(0, _keyReads);
         Assert.Empty(_calls);
@@ -445,20 +498,73 @@ public sealed class NewCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task An_invalid_name_while_typing_asks_again_before_going_on()
+    public async Task An_invalid_name_while_typing_shows_why_and_prefills_a_valid_suggestion()
     {
         UseFakeDotNet();
         SetKeys(Keys(
-            Type("1Wrong"), [Enter],
-            [Backspace, Backspace, Backspace, Backspace, Backspace, Backspace],
-            Type("Wrong"), [Enter],
+            Type("my-site"), [Enter],
+            [Enter], // accept the prefilled MySite
             [Enter], [Enter], [Enter], [Enter],
             [KeyStroke.Ch('2'), Enter]));
         var result = await _cli.RunInteractiveAsync(new StringReader(""), "new");
 
         Assert.Equal(0, result.ExitCode);
-        Assert.Equal("Wrong", ChoiceOf(result, "name"));
-        Assert.Contains("must start with a letter", result.Error, StringComparison.Ordinal);
+        Assert.Equal("MySite", ChoiceOf(result, "name"));
+        Assert.Contains("my-site", StripAnsi(result.Error), StringComparison.Ordinal);
+        Assert.Contains("can use only letters, digits and underscores", StripAnsi(result.Error), StringComparison.Ordinal);
+        Assert.Contains($"? {NewCommand.NameQuestion} MySite", StripAnsi(result.Error), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Ctrl_U_clears_the_name_and_Ctrl_W_deletes_the_last_word()
+    {
+        UseFakeDotNet();
+        SetKeys(Keys(
+            Type("Junk"), [ClearLine],
+            Type("Demo Extra"), [DeleteWord, Backspace], [Enter],
+            [Enter], [Enter], [Enter], [Enter],
+            [KeyStroke.Ch('2'), Enter]));
+        var result = await _cli.RunInteractiveAsync(new StringReader(""), "new");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("Demo", ChoiceOf(result, "name"));
+    }
+
+    [Fact]
+    public async Task An_invalid_name_given_as_an_option_is_prefilled_on_a_terminal()
+    {
+        UseFakeDotNet();
+        SetKeys(Keys(
+            [Enter], // accept the prefilled MySite
+            [Enter], // starter: default minimal
+            [Enter], // skill: default yes
+            [KeyStroke.Ch('2'), Enter])); // no dev
+        var result = await _cli.RunInteractiveAsync(new StringReader(""), "new", "my-site", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("MySite", ChoiceOf(result, "name"));
+        Assert.Contains("my-site", StripAnsi(result.Error), StringComparison.Ordinal);
+        Assert.Contains($"? {NewCommand.NameQuestion} MySite", StripAnsi(result.Error), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_conditional_template_clash_is_reasked_with_a_suggestion_after_choices()
+    {
+        UseFakeDotNet();
+        SetKeys(Keys(
+            Type("Post"), [Enter],
+            [KeyStroke.Ch('4'), Enter], // frontend none
+            [KeyStroke.Ch('2'), Enter], // storage sqlite
+            [KeyStroke.Ch('2'), Enter], // starter blog
+            [Enter], // skill: default yes
+            [Enter], // accept the prefilled PostSite
+            [KeyStroke.Ch('2'), Enter])); // no dev
+        var result = await _cli.RunInteractiveAsync(new StringReader(""), "new");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("PostSite", ChoiceOf(result, "name"));
+        Assert.Contains("Post", StripAnsi(result.Error), StringComparison.Ordinal);
+        Assert.Contains($"? {NewCommand.NameQuestion} PostSite", StripAnsi(result.Error), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -559,6 +665,100 @@ public sealed class NewCommandTests : IDisposable
     }
 
     // ----- validation -----
+
+    [Theory]
+    [InlineData("my-site", "tanstack", "minimal", "MySite")]
+    [InlineData("My Site", "tanstack", "minimal", "MySite")]
+    [InlineData("acme.my-site", "tanstack", "minimal", "Acme.MySite")]
+    [InlineData("123go", "tanstack", "minimal", "_123go")]
+    [InlineData("Page", "tanstack", "minimal", "PageSite")]
+    [InlineData("Acme.Page", "tanstack", "minimal", "Acme.PageSite")]
+    [InlineData("Page.Acme", "tanstack", "minimal", "PageSite.Acme")]
+    [InlineData("Post", "none", "blog", "PostSite")]
+    [InlineData("App", "razor", "minimal", "AppSite")]
+    [InlineData("App.Page", "razor", "minimal", "AppSite.PageSite")]
+    [InlineData("Layouts", "razor", "minimal", "LayoutsSite")]
+    [InlineData("con", "tanstack", "minimal", "ConSite")]
+    public void Suggested_names_are_derived_from_the_input_and_pass_validation(string input, string frontEnd, string starter, string expected)
+    {
+        var suggestion = NewCommand.SuggestName(input, frontEnd, starter);
+
+        Assert.Equal(expected, suggestion);
+        Assert.Null(NewCommand.ValidateNameSyntax(suggestion));
+        Assert.Null(NewCommand.NameProblem(suggestion, frontEnd, starter));
+    }
+
+    [Fact]
+    public void Every_suggested_name_passes_validation_for_every_front_end_and_starter()
+    {
+        var inputs = new[] { "my-site", "My Site", "acme.my-site", "123go", "Page", "Acme.Page", "Post", "App", "App.Page", "Layouts", "con", "Ærø", "..." };
+        foreach (var input in inputs)
+        {
+            foreach (var frontEnd in NewCommand.FrontEnds.Select(c => c.Value))
+            {
+                foreach (var starter in NewCommand.Starters.Select(c => c.Value))
+                {
+                    var suggestion = NewCommand.SuggestName(input, frontEnd, starter);
+                    Assert.True(NewCommand.ValidateNameSyntax(suggestion) is null,
+                        $"SuggestName('{input}', '{frontEnd}', '{starter}') gave '{suggestion}', which is not valid syntax.");
+                    Assert.True(NewCommand.NameProblem(suggestion, frontEnd, starter) is null,
+                        $"SuggestName('{input}', '{frontEnd}', '{starter}') gave '{suggestion}', which clashes with the template.");
+                }
+            }
+        }
+    }
+
+    [Fact]
+    public void Control_U_and_control_W_map_to_clear_line_and_delete_word()
+    {
+        var clear = new ConsoleKeyInfo('\u0015', ConsoleKey.U, false, false, true);
+        var deleteWord = new ConsoleKeyInfo('\u0017', ConsoleKey.W, false, false, true);
+
+        Assert.Equal(PromptKey.ClearLine, TerminalConfig.Convert(clear).Key);
+        Assert.Equal(PromptKey.DeleteWord, TerminalConfig.Convert(deleteWord).Key);
+    }
+
+    [Fact]
+    public async Task An_invalid_name_suggests_a_valid_name_and_gives_a_fix_when_choices_were_given()
+    {
+        UseFakeDotNet();
+        var withOptions = await _cli.RunAsync("new", "my-site", "--frontend", "astro", "--storage", "sqlite");
+
+        Assert.Equal(1, withOptions.ExitCode);
+        var error = withOptions.Json["error"]!;
+        Assert.Equal("invalidName", (string?)error["reason"]);
+        Assert.Contains("MySite", (string?)error["hint"], StringComparison.Ordinal);
+        Assert.Equal("aronia new MySite --frontend astro --storage sqlite", (string?)error["fix"]!["command"]);
+        Assert.Empty(_calls);
+
+        var withoutOptions = await _cli.RunAsync("new", "my-site");
+
+        Assert.Equal(1, withoutOptions.ExitCode);
+        var hintOnly = withoutOptions.Json["error"]!;
+        Assert.Null(hintOnly["fix"]);
+        Assert.Contains("MySite", (string?)hintOnly["hint"], StringComparison.Ordinal);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task A_template_name_clash_suggests_a_site_suffixed_name_and_gives_a_fix_when_choices_were_given()
+    {
+        UseFakeDotNet();
+        var clash = await _cli.RunAsync("new", "Page", "--frontend", "tanstack", "--storage", "postgres");
+
+        Assert.Equal(1, clash.ExitCode);
+        var error = clash.Json["error"]!;
+        Assert.Equal("invalidName", (string?)error["reason"]);
+        Assert.Contains("PageSite", (string?)error["hint"], StringComparison.Ordinal);
+        Assert.Equal("aronia new PageSite --frontend tanstack --storage postgres", (string?)error["fix"]!["command"]);
+
+        var yes = await _cli.RunAsync("new", "Page", "--yes");
+
+        Assert.Equal(1, yes.ExitCode);
+        Assert.Null(yes.Json["error"]!["fix"]);
+        Assert.Contains("PageSite", (string?)yes.Json["error"]!["hint"], StringComparison.Ordinal);
+        Assert.Empty(_calls);
+    }
 
     [Theory]
     [InlineData("My-App")]
