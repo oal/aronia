@@ -161,7 +161,7 @@ internal static class DraftCompletion
             autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
             unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart,
             carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks, onCheckpoint: write.OnCheckpoint,
-            bases: write.Bases, writtenFields: write.WrittenFields ?? write.ViewChanged).ConfigureAwait(false);
+            bases: write.Bases, writtenFields: write.WrittenFields).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

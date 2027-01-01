@@ -448,8 +448,10 @@ internal static class EntryWrites
     /// the running schema doesn't know), the fields it changes relative to what is published, the published version each
     /// changed field was based on, and the conflict markers still on changed fields. A shared draft that changes nothing
     /// on a published part is removed; a changeset draft stays (the part stays in the changeset until it is removed).
-    /// A changeset draft records the revision of each field whose view changed (<paramref name="viewChanged"/>). The
-    /// draft's references are re-indexed.
+    /// A changeset draft records the revision of each field whose view changed (<paramref name="viewChanged"/>).
+    /// <paramref name="writtenFields"/> names the fields the write itself changed from the view it worked on, and
+    /// defaults to <paramref name="viewChanged"/>: a new variant's view changes every variant field, while adding it
+    /// with an empty matched list writes none of them. The draft's references are re-indexed.
     /// </summary>
     /// <remarks>
     /// The draft as it stood first goes to the autosave history when it was last written in an earlier bucket
