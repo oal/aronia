@@ -6,7 +6,7 @@ import type { Appearance, EditorRegistry } from "./registry.js";
 import { childPath, type Held, type ListOp } from "../model/patch.js";
 import type { Claims } from "./claims.js";
 import type { FormSaving } from "./saving.js";
-import type { ConflictView, EditorSession, Marker, Warning } from "./session.js";
+import type { ConflictView, EditorSession, Marker, PlacedProblem, Warning } from "./session.js";
 
 /** Translation mode: another locale's values beside this one's, read-only (its draft in the layer, else published). */
 export interface TranslationView {
@@ -111,6 +111,11 @@ export interface FormContextValue {
   /** Uploads a file (uploads.create, multipart). */
   services: { upload: (file: File) => Promise<UploadedBlob> };
   warningsAt: (path: string) => readonly Warning[];
+  /**
+   * The core's problems at a path and inside it, in order, each with its path relative to `path` (`""` for the
+   * path itself, `"title"` for a nested field, `"days[k:mon].open"` inside a list).
+   */
+  problemsAt: (path: string) => readonly PlacedProblem[];
   /** Whether the core has a problem with the value at a path or with anything in it (a folded field says so). */
   hasProblems: (path: string) => boolean;
   conflictAt: (path: string) => ConflictView | undefined;

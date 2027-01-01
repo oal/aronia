@@ -1,0 +1,73 @@
+# @aronia-cms/admin-extensions
+
+The API and Vite build helper for Aronia admin extensions: field editors that run in the admin's page with the admin's React, components, language, messages and Authoring API client ([ADR 0046](../../docs/adr/0046-admin-extensions-run-in-the-admins-page.md), [docs/spec/13-admin.md#extensions](../../docs/spec/13-admin.md#extensions)).
+
+An extension is a small ES module the host serves and the admin loads when a form first shows one of its editors. The host registers the extension and names its editors; a model field names one with `[Editor("{extension}/{editor}")]`; the host passes `{ api, base, script, styles, editors }` in `aronia-config`. The admin's import map provides `react`, `react-dom`, `react/jsx-runtime` and `@aronia-cms/admin-extensions` from the admin's own build, so there is one React and one set of contexts.
+
+## Writing an editor
+
+```tsx
+import { defineExtension, useMessages, type EditorProps } from "@aronia-cms/admin-extensions";
+
+function WeekEditor({ id, label, value, onChange, readOnly, invalid, describedBy }: EditorProps<string>) {
+  const t = useMessages({
+    en: { picked: "Week: {value}" },
+    nb: { picked: "Uke: {value}" },
+  });
+  return (
+    <div>
+      <label htmlFor={id}>{label}</label>
+      <input
+        id={id}
+        value={value ?? ""}
+        readOnly={readOnly}
+        aria-invalid={invalid || undefined}
+        aria-describedby={describedBy}
+        onChange={(event) => onChange(event.target.value)}
+      />
+      <p>{t("picked", { value: value ?? "" })}</p>
+    </div>
+  );
+}
+
+export default defineExtension({
+  editors: { week: { component: WeekEditor, labelling: "input" } },
+});
+```
+
+`EditorProps<V>` has `id`, `label`, `describedBy`, `value`, `onChange`, `readOnly`, `invalid`, `placeholder`, `problems` (the core's messages at or inside the field with paths relative to it) and `field` (`key`, `kind`, `required`). `onChange` gives back the field's whole value; the form writes, saves, claims, conflicts and undoes it.
+
+The admin also provides: `useAdminLanguage()`, `useMessages({ en: {...}, nb: {...} })` (English where the language has no text), `useAuthoring()` (the `@aronia-cms/client/authoring` client), and `Button`, `TextInputField`, `SelectField`, `CheckboxField` and `Notice`.
+
+Outside the admin, the package provides types and constants only: using a function throws an error saying it can only be used inside the Aronia admin.
+
+## Building with Vite
+
+```ts
+// vite.config.ts
+import { defineConfig } from "vite";
+import { adminExtensionViteConfig } from "@aronia-cms/admin-extensions/vite";
+
+export default defineConfig(adminExtensionViteConfig());
+```
+
+`adminExtensionViteConfig()` builds an ES library from `src/index.tsx` to `dist/`, with hashed `index-[hash].js` and `index-[hash].css`, the shared modules external, and writes `extension.json` beside them:
+
+```json
+{
+  "api": 1,
+  "script": "index-abc123.js",
+  "styles": ["index-def456.css"]
+}
+```
+
+Options: `entry` (default `src/index.tsx`), `outDir` (default `dist`), `root` (default `process.cwd()`), `sourcemap` (default `false`). `extensionViteConfig` is the same helper under a shorter name, and `extensionManifest(script, styles)` makes the manifest object.
+
+## What the admin does
+
+- Imports the extension on first show, once for every field that uses it, and waits for its stylesheets before showing the editor.
+- Shows the admin's loading indicator in place of the field while it loads.
+- Falls back to the built-in editor, with a short hint under the field and a `console.error` with the reason, when the extension is built for another API version, fails to import, does not load within 10 seconds, has no such editor, or throws. The fallback stays for as long as the form is open and shows the form's latest value.
+- Never patches an extension field onto the preview page or edits it in place.
+
+This package is experimental and its API may change between releases.

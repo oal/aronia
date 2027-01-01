@@ -105,7 +105,7 @@ pack() {
       cmp -s "$ROOT/${package}package.json" "$snapshot/${package}package.json" || fail "pack-npm.mjs didn't restore ${package}package.json"
       [[ -e "$ROOT/${package}LICENSE" || ! -e "$snapshot/${package}LICENSE" ]] || fail "pack-npm.mjs left ${package}LICENSE behind"
     done
-    for package in client richtext preview react tanstack-start astro; do
+    for package in client richtext preview react tanstack-start astro admin-extensions; do
       tarball="$folder/npm/aronia-cms-$package-$version.tgz"
       [[ -f "$tarball" ]] || fail "no $tarball: the npm packages aren't stamped with the NuGet version"
       tar -xzOf "$tarball" package/package.json | node -e '

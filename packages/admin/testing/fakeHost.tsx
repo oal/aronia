@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { authoringFor, previewCheckerFor, previewResolverFor, uploaderFor } from "../src/api.js";
 import { AppProvider, AppRoot, type AppServices } from "../src/app.js";
 import { assistantClientFor, type AssistantConfig } from "../src/assistant/wire.js";
+import type { AdminExtensionConfig } from "../src/config.js";
 import { BUNDLED_LANGUAGES, type UiLanguage } from "../src/i18n/i18n.js";
 import { faviconsFor, type Favicons } from "../src/model/favicons.js";
 import { presenceAnswer, quietStream } from "./live.js";
@@ -225,6 +226,8 @@ export interface RenderOptions {
   live?: boolean;
   /** The media types besides images the host makes thumbnails of (default none: it has no thumbnailer). */
   thumbnails?: readonly string[];
+  /** Admin extensions the host registered (default none). */
+  extensions?: readonly AdminExtensionConfig[];
   /**
    * Sites' favicons: by origin, the one URL its favicon loads from (a data: URL or one served beside the stories), or the
    * page's favicons as a test controls them. Default none: every site shows its letters, and nothing is fetched.
@@ -256,7 +259,7 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
   return {
     session,
     api: authoringFor(session, fetchImpl),
-    config: { languages: options.languages ?? BUNDLED_LANGUAGES, assistant: options.assistant ?? null, live: options.live ?? true, thumbnails: options.thumbnails ?? [] },
+    config: { languages: options.languages ?? BUNDLED_LANGUAGES, assistant: options.assistant ?? null, live: options.live ?? true, thumbnails: options.thumbnails ?? [], extensions: options.extensions ?? [] },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),
