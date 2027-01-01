@@ -219,7 +219,12 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
     {
         var type = loaded.Type;
         var baseFields = part.BaseFields;
-        var sourceFields = loaded.Variant(sourceLocale)!.CurrentFields;
+        var source = loaded.Variant(sourceLocale)!;
+        var sourceFields = source.CurrentFields;
+        // In a changeset the list taken may be older than what is live, so the version it was edited from is its base too.
+        // Every publish is carried into the shared drafts, so there the language's own published version stays the base.
+        var bases = target.Layer is null ? null : type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry))
+            .ToDictionary(f => f.Key, f => MatchedWrites.StoredBaseOf(source, f.Key));
         var result = (JsonObject)baseFields.DeepClone();
         var publishedTexts = MatchedLists.KeyedNodes(ctx.Schema, part.Schema, baseFields).Select(n => (JsonNode)n.DeepClone()).ToList();
         foreach (var field in type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)))
@@ -264,6 +269,7 @@ internal sealed class DiscardDraftHandler : IOperationHandler<DiscardDraft, Draf
             var write = new DraftCompletion.PartWrite(cleared, result, resultChanged, target.Layer is null ? changed : resultChanged)
             {
                 RowFields = changed,
+                Bases = bases,
             };
             return new ValueTask<DraftCompletion.Plan>(new DraftCompletion.Plan(loaded, loaded.CurrentParent, [write], DraftLocale: part.Locale));
         }, ct).ConfigureAwait(false);

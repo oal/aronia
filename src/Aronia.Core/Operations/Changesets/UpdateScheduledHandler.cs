@@ -290,9 +290,12 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             // draft if that has it, else its published version, else empty, at the item's place.
             var bringBack = new Dictionary<string, Dictionary<string, JsonObject>>(StringComparer.Ordinal);
             var bringBackTemplates = new Dictionary<string, JsonArray>(StringComparer.Ordinal);
+            var matchedFields = entry.Type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)).ToList();
+            var storedBases = !ctx.MatchedCarryDisabled && matchedFields.Count > 0 && entry.Type.HasVariants
+                ? await MatchedWrites.BaseFieldsAsync(ctx, entry, [.. entry.Variants.Values], matchedFields, ct).ConfigureAwait(false)
+                : new Dictionary<string, JsonObject>();
             if (!ctx.MatchedCarryDisabled && entry.Type.HasMatchedList && entry.Type.HasVariants)
             {
-                var matchedFields = entry.Type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)).ToList();
                 var takenShared = candidates.Where(c => !c.Part.IsInvariant && c.Down is null &&
                     (IsAllowed(c.Part, requested) || bringsLanguages) && c.Shared.Conflicts.Count == 0 && (c.Part.Draft?.Conflicts.Count ?? 0) == 0).ToList();
                 if (takenShared.Count > 0)
@@ -300,7 +303,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     var removed = matchedFields.ToDictionary(f => f.Key, _ => new HashSet<string>(StringComparer.Ordinal), StringComparer.Ordinal);
                     foreach (var part in entry.Variants.Values.Where(p => p.Draft is not null).OrderBy(p => p.Locale, StringComparer.Ordinal))
                     {
-                        var baseFields = MatchedWrites.BaseFieldsFor(ctx, entry, part);
+                        var baseFields = storedBases[part.Locale];
                         foreach (var field in matchedFields)
                         {
                             var beforeKeys = new HashSet<string>(StringComparer.Ordinal);
@@ -316,7 +319,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                     foreach (var (part, shared, _) in takenShared)
                     {
                         var sharedView = part.Schema.Upgrade(shared.Data);
-                        var baseFields = MatchedWrites.BaseFieldsFor(ctx, entry, part);
+                        var baseFields = storedBases[part.Locale];
                         var neverPublished = part.Published is null && part.LastPublished is null;
                         foreach (var field in matchedFields)
                         {
@@ -368,7 +371,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 var draft = part.Draft;
                 var mergedRaw = (JsonObject)part.RawCurrent.DeepClone();
                 var mergedLists = new Dictionary<string, MatchedLists.MatchedListMerge>(StringComparer.Ordinal);
-                JsonObject? sharedView = null, listBase = null;
+                JsonObject? sharedView = null;
                 foreach (var field in shared.ChangedFields)
                 {
                     var schemaField = part.Schema.FindField(field);
@@ -376,8 +379,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         part.CurrentFields[field] is JsonArray changesetList && (sharedView ??= part.Schema.Upgrade(shared.Data))[field] is JsonArray sharedList)
                     {
                         // All three in the current model's shape; a never-published language's base is a live language's list.
-                        listBase ??= MatchedWrites.BaseFieldsFor(ctx, entry, part);
-                        var fieldBase = listBase[field] as JsonArray;
+                        var fieldBase = storedBases[part.Locale][field] as JsonArray;
                         var neverPublished = part.Published is null && part.LastPublished is null;
                         if (neverPublished)
                         {
@@ -506,7 +508,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
             }
             if (takes.Count > 0)
             {
-                plan.Entries.Add(new EntryTakes(id, entry, takes, bringBack, bringBackTemplates, RemovedByShared(ctx, entry, takes)));
+                plan.Entries.Add(new EntryTakes(id, entry, takes, bringBack, bringBackTemplates, RemovedByShared(ctx, entry, takes, storedBases)));
             }
         }
         if (withheld)
@@ -518,7 +520,8 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
     /// The matched items the taken shared drafts removed, by field. The removal wins over a change the changeset made
     /// to the item in any language, also one whose shared draft isn't taken in. An item a merge kept stays.
     /// </summary>
-    private static Dictionary<string, HashSet<string>> RemovedByShared(OperationContext ctx, LoadedEntry entry, IReadOnlyList<PartTake> takes)
+    private static Dictionary<string, HashSet<string>> RemovedByShared(OperationContext ctx, LoadedEntry entry, IReadOnlyList<PartTake> takes,
+        IReadOnlyDictionary<string, JsonObject> storedBases)
     {
         var result = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         if (ctx.MatchedCarryDisabled || !entry.Type.HasMatchedList || !entry.Type.HasVariants)
@@ -535,7 +538,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 if (take.Part.SharedInChangeset is { } shared && shared.ChangedFields.Contains(field.Key, StringComparer.Ordinal))
                 {
                     MatchedLists.CollectKeys(ctx.Schema, field, MatchedContext.Entry,
-                        MatchedWrites.BaseFieldsFor(ctx, entry, take.Part)[field.Key] as JsonArray, removed);
+                        storedBases[take.Part.Locale][field.Key] as JsonArray, removed);
                     MatchedLists.CollectKeys(ctx.Schema, field, MatchedContext.Entry, take.Part.Schema.Upgrade(shared.Data)[field.Key] as JsonArray, kept);
                 }
             }
@@ -587,8 +590,10 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
         {
             var loaded = group.Loaded;
             var takenIn = group.Parts.Where(p => !p.Part.IsInvariant).Select(p => p.Part.Locale).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-            var existing = group.Loaded.Variants.Values.Where(p => p.Draft is not null)
-                .Select(p => p.Locale).Where(l => !takenIn.Contains(l, StringComparer.Ordinal)).Order(StringComparer.Ordinal).ToList();
+            // A language that already had a changeset draft is existing too, also when its shared draft is taken in:
+            // its difference carries into the entering languages before the entering ones carry back.
+            var existing = group.Loaded.Variants.Values.Where(p => p.Draft is not null).Select(p => p.Locale)
+                .Order(StringComparer.Ordinal).ToList();
             // The shared drafts thrown away take a revision of their own, before the changeset's: a revision belongs to one
             // layer, and an entry's events are in the order of its revisions.
             var discardRevision = await ctx.Content.NextRevisionAsync(group.EntryId, ct).ConfigureAwait(false);

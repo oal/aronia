@@ -56,6 +56,10 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
 
         // The new variant's view: the invariant part as it is, and the localized fields from the source locale or defaults.
         var view = loaded.Invariant.CurrentFields;
+        // A copied matched list is the source's list, so it is edited from the source's stored base version too.
+        var copiedBases = from is not null && type.HasMatchedList
+            ? type.Fields.Where(f => f.IsMatchedList(MatchedContext.Entry)).ToDictionary(f => f.Key, f => MatchedWrites.StoredBaseOf(from, f.Key))
+            : null;
         // Without a source locale, a field localized since the invariant part was written starts from the value the other variants read.
         var start = type.Variant.CreateDefaults();
         foreach (var (key, value) in loaded.Fallback ?? [])
@@ -140,6 +144,7 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
                     InsertPart = insert,
                     VariantCreated = new VariantCreatedPayload(locale, op.From),
                     VariantCreatedAfterSave = true,
+                    Bases = copiedBases,
                 }],
                 carryPlan)
             {

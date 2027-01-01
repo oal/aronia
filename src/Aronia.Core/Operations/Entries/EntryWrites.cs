@@ -456,7 +456,7 @@ internal static class EntryWrites
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
         IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null,
         IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null, bool carriedOnly = false, bool checkAccess = true,
-        Action<VersionRow>? onCheckpoint = null)
+        Action<VersionRow>? onCheckpoint = null, IReadOnlyDictionary<string, JsonNode?>? bases = null)
     {
         if (autosave)
         {
@@ -525,13 +525,16 @@ internal static class EntryWrites
             return null;
         }
 
-        var bases = new JsonObject();
+        var newBases = new JsonObject();
         foreach (var field in changed)
         {
             // A field keeps the base it was first changed from, also when that is none: nothing was live then.
-            bases[field] = part.Draft is { } old && old.ChangedFields.Contains(field) && old.Bases.TryGetPropertyValue(field, out var kept)
-                ? kept?.DeepClone()
-                : part.BaseOf(field);
+            // A write that took another draft's list names the base that list was edited from.
+            newBases[field] = bases is not null && bases.TryGetValue(field, out var given)
+                ? given?.DeepClone()
+                : part.Draft is { } old && old.ChangedFields.Contains(field) && old.Bases.TryGetPropertyValue(field, out var kept)
+                    ? kept?.DeepClone()
+                    : part.BaseOf(field);
         }
         JsonObject? fieldRevisions = null;
         if (layer is not null)
@@ -543,7 +546,7 @@ internal static class EntryWrites
             }
         }
         var conflicts = Conflicts.OnlyChanged(part.Draft?.Conflicts ?? [], changed);
-        var draft = new DraftRow(entryId, part.Locale, layer, revision, snapshot, part.IsInvariant ? parentId : null, changed, bases, conflicts, merged?.UpdatedBy ?? ctx.Actor.ToRef(), ctx.Now)
+        var draft = new DraftRow(entryId, part.Locale, layer, revision, snapshot, part.IsInvariant ? parentId : null, changed, newBases, conflicts, merged?.UpdatedBy ?? ctx.Actor.ToRef(), ctx.Now)
         {
             FieldRevisions = fieldRevisions,
             // A shared draft with no changed fields has nothing of a carry left in it. A changeset's draft keeps
