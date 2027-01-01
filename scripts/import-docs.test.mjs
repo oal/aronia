@@ -156,14 +156,14 @@ test("links to a local site that aren't in the import go to getaronia.com", asyn
   const localhost = base.replace("127.0.0.1", "localhost");
   const otherPort = "http://localhost:1/docs/beta";
   routes = docsRoutes({
-    "/docs/alpha.md": `# Alpha\n\n[A](${base}/docs/compare.md?x=1#y) [B](${localhost}/release-notes) [C](${localhost}/docs/alpha.md) [D](${otherPort})\n`,
+    "/docs/alpha.md": `# Alpha\n\n[A](${base}/docs/compare.md?x=1#y) [B](${localhost}/release-notes) [C](${localhost}/docs/alpha.md) [D](${otherPort})\n\nSource: ${localhost}/docs/alpha\n`,
   });
 
   const result = await run(root.script, [base]);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(
     fs.readFileSync(path.join(root.pagesDir, "alpha.md"), "utf8"),
-    `# Alpha\n\n[A](https://getaronia.com/docs/compare.md?x=1#y) [B](https://getaronia.com/release-notes) [C](/docs/alpha) [D](${otherPort})\n`,
+    `# Alpha\n\n[A](https://getaronia.com/docs/compare.md?x=1#y) [B](https://getaronia.com/release-notes) [C](/docs/alpha) [D](${otherPort})\n\nSource: https://getaronia.com/docs/alpha\n`,
   );
 });
 

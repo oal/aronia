@@ -226,6 +226,11 @@ function isBaseHost(url) {
     || (loopback.includes(url.hostname) && loopback.includes(base.hostname) && url.port === base.port);
 }
 
+/** A web address at the same path on the public site. */
+function publicUrl(url) {
+  return new URL(url.pathname + url.search + url.hash, DOCS_ORIGIN).href;
+}
+
 function rewriteDestination(inside, currentPage, pageIds) {
   const match = /^(\s*)(\S+)(.*)$/s.exec(inside);
   if (!match) {
@@ -262,7 +267,7 @@ function rewriteDestination(inside, currentPage, pageIds) {
     return `${lead}${canonicalPath(target)}${url.hash}${tail}`;
   }
   // A link to a page outside the import goes to the public site, also when the import came from a local one.
-  return `${lead}${new URL(url.pathname + url.search + url.hash, DOCS_ORIGIN).href}${tail}`;
+  return `${lead}${publicUrl(url)}${tail}`;
 }
 
 /** Lines of a block, with fenced code (even inside blockquotes) left alone. */
@@ -283,6 +288,12 @@ function rewriteLinks(text, currentPage, pageIds) {
     if (open) {
       fence = { char: open[1][0], length: open[1].length };
       out.push(line);
+      continue;
+    }
+    // The line that ends each page is a plain address, not a link.
+    const source = /^Source: (https?:\/\/\S+)$/.exec(line);
+    if (source && URL.canParse(source[1]) && isBaseHost(new URL(source[1]))) {
+      out.push(`Source: ${publicUrl(new URL(source[1]))}`);
       continue;
     }
     out.push(rewriteLinksInLine(line, currentPage, pageIds));
