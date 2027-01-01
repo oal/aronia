@@ -2,6 +2,7 @@
 // Ingrid in the admin or in a session of her own, and Anna. No word goes: what Ingrid types from then on is held, put in
 // the history and shown as not saved, wherever she types it.
 import { PREVIEW_PROTOCOL_VERSION } from "@aronia-cms/preview/protocol";
+import { StrictMode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RouterProvider } from "@tanstack/react-router";
 import type { Editor } from "@tiptap/core";
@@ -239,13 +240,14 @@ afterEach(() => {
 });
 
 /** Ingrid (or `who`) has the page open in Edit, with a field open over it. */
-async function open(site: Shared, path: string, gone?: (call: Call) => boolean, who = ingrid) {
+async function open(site: Shared, path: string, gone?: (call: Call) => boolean, who = ingrid, strict = false) {
   const fake = site.host(who, gone);
-  render(
+  const tree = (
     <FakeAdmin services={servicesFor(fake, { previewUrl: `${ORIGIN}/__aronia/preview?path=/#token={token}` })} queries={testQueryClient()}>
       <RouterProvider router={memoryRouter(`/admin/entries/${PAGE}?mode=edit`)} />
-    </FakeAdmin>,
+    </FakeAdmin>
   );
+  render(strict ? <StrictMode>{tree}</StrictMode> : tree);
   const iframe = await screen.findByTestId<HTMLIFrameElement>("preview-frame");
   const win = { postMessage: vi.fn() };
   Object.defineProperty(iframe, "contentWindow", { configurable: true, get: () => win });
@@ -260,7 +262,7 @@ async function open(site: Shared, path: string, gone?: (call: Call) => boolean, 
   // The region fills the page, so its field opens in a dialog.
   say({ type: "aronia:focus", path, rect: { x: 0, y: 0, width: 4000, height: 4000 }, open: true });
   const surface = await screen.findByTestId("field-surface");
-  return { fake, surface };
+  return { fake, surface, say };
 }
 
 /** Ingrid starts to write in a text, which is hers from then on. Nothing is left to save. */
@@ -511,12 +513,16 @@ describe("someone takes over while a field is open over the page", () => {
   it("keeps a picture's text, with the notice beside it", async () => {
     const site = new Shared();
     site.renewAfter = 0.1;
-    const { surface } = await open(site, "hero");
+    const { fake, surface } = await open(site, "hero");
     const alt = await within(surface).findByRole<HTMLTextAreaElement>("textbox", { name: /image|screen readers/i });
     act(() => alt.focus());
     await begins(site, alt, "alt", PICTURE);
     await site.takeOver(PICTURE);
-    const notice = await screen.findByTestId("picture-lease");
+    const notice = await within(surface).findByTestId("picture-lease");
+    // The form below stays mounted, but holds no lease on the picture while the surface is open: no notice of its own.
+    const wholeAsked = (call: Call) => pathOf(call) === `${BASE}/entries/${PICTURE}/leases` && (call.body as { field?: string } | undefined)?.field === undefined;
+    await waitFor(() => expect(fake.calls.filter(wholeAsked).length).toBeGreaterThanOrEqual(2));
+    expect(screen.getAllByTestId("picture-lease")).toEqual([notice]);
     expect(alt.readOnly).toBe(false);
     fireEvent.change(alt, { target: { value: "A lake at dawn" } });
     leave(notice);
@@ -524,6 +530,126 @@ describe("someone takes over while a field is open over the page", () => {
     expect([alt.readOnly, alt.value]).toEqual([true, "A lake at dawn"]);
     expect(site.history.at(-1)).toMatchObject({ entry: PICTURE, set: { alt: "A lake at dawn" } });
     expect(site.entries[PICTURE]!.fields["alt"]).toBe("A lake");
+  });
+});
+
+describe("the same picture shown in two rows of the form", () => {
+  async function twoRows(site: Shared, strict = false) {
+    site.entries[PAGE]!.fields["thumb"] = { id: PICTURE, type: "image" };
+    const { surface, say } = await open(site, "hero", undefined, ingrid, strict);
+    fireEvent.click(within(surface).getByTestId("field-surface-done"));
+    await waitFor(() => expect(screen.queryByTestId("field-surface")).toBeNull());
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    const drawer = await screen.findByTestId("editor-drawer");
+    const rows = await waitFor(() => {
+      const found = within(drawer).getAllByTestId("picture-text");
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    expect(rows.every((row) => row.closest("[hidden]") === null)).toBe(true);
+    return { drawer, rows, say };
+  }
+
+  it("shares one lease and one notice between the rows, and takes it back in both", { timeout: 20_000 }, async () => {
+    const site = new Shared();
+    site.renewAfter = 30;
+    const wholeAsks: Call[] = [];
+    const answer = site.answer.bind(site);
+    vi.spyOn(site, "answer").mockImplementation((call, who) => {
+      if (who === ingrid && pathOf(call) === `${BASE}/entries/${PICTURE}/leases` && (call.body as { field?: string } | undefined)?.field === undefined) wholeAsks.push(call);
+      return answer(call, who);
+    });
+    const { rows } = await twoRows(site);
+    const boxes = rows.map((row) => within(row).getByRole<HTMLTextAreaElement>("textbox", { name: /image|screen readers/i }));
+    act(() => boxes[0]!.focus());
+    fireEvent.change(boxes[0]!, { target: { value: "A lake at dawn" } });
+    expect(boxes.map((box) => box.value)).toEqual(["A lake at dawn", "A lake at dawn"]);
+    act(() => boxes[1]!.focus());
+    await waitFor(() => expect(site.claims[PICTURE]?.["alt"]?.by).toBe(ingrid));
+    await site.takeOver(PICTURE);
+    const notices = await waitFor(() => {
+      const found = screen.getAllByTestId("picture-lease");
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    for (const notice of notices) {
+      expect(within(notice).getByText("Anna Dahl took over editing")).toBeTruthy();
+      expect(within(notice).queryByText("Anna Dahl is editing this")).toBeNull();
+    }
+    // One hold: one whole-part lease asked for the picture, however many rows show it.
+    expect(wholeAsks).toHaveLength(1);
+    fireEvent.click(within(notices[0]!).getByRole("button", { name: "Take back" }));
+    await waitFor(() => expect(screen.queryAllByTestId("picture-lease")).toHaveLength(0));
+    expect(boxes.map((box) => box.readOnly)).toEqual([false, false]);
+  });
+
+  it.each([false, true])("keeps the focus, value and caret in the remaining row when the owner row goes (StrictMode: %s)", { timeout: 20_000 }, async (strict) => {
+    const site = new Shared();
+    site.renewAfter = 30;
+    const { drawer, rows } = await twoRows(site, strict);
+    const ownerRow = rows[0]!;
+    const otherRow = rows[1]!;
+    const box = within(otherRow).getByRole<HTMLTextAreaElement>("textbox", { name: /image|screen readers/i });
+    act(() => box.focus());
+    fireEvent.change(box, { target: { value: "A lake at dawn" } });
+    box.setSelectionRange(5, 5);
+    expect([document.activeElement, box.value, box.selectionStart, box.selectionEnd]).toEqual([box, "A lake at dawn", 5, 5]);
+    // The picture moves out of the row that owns the hold: that row goes, and the other takes the hold.
+    const entry = site.entries[PAGE]!;
+    entry.fields["hero"] = null;
+    entry.revision++;
+    act(() => site.tell("change", { id: entry.revision, type: "entry.draftSaved", entry: PAGE, locale: null, fields: ["hero"], changeset: null, at: new Date().toISOString() }));
+    await waitFor(() => expect(within(drawer).getAllByTestId("picture-text")).toHaveLength(1));
+    await act(() => new Promise((r) => setTimeout(r, 100)));
+    expect(ownerRow.isConnected).toBe(false);
+    expect(box.isConnected).toBe(true);
+    expect(document.activeElement).toBe(box);
+    expect([box.value, box.selectionStart, box.selectionEnd]).toEqual(["A lake at dawn", 5, 5]);
+  });
+
+  it("keeps the picture in use and the publish action while another field's surface is open, and holds no lease under it", { timeout: 20_000 }, async () => {
+    const site = new Shared();
+    site.renewAfter = 30;
+    site.publish = true;
+    site.entries[PAGE]!.status = "published";
+    const asks: Call[] = [];
+    const answer = site.answer.bind(site);
+    vi.spyOn(site, "answer").mockImplementation((call, who) => {
+      if (who === ingrid && pathOf(call) === `${BASE}/entries/${PICTURE}/leases` && call.method === "POST") asks.push(call);
+      return answer(call, who);
+    });
+    const { drawer, rows, say } = await twoRows(site);
+    const boxes = rows.map((row) => within(row).getByRole<HTMLTextAreaElement>("textbox", { name: /image|screen readers/i }));
+    act(() => boxes[0]!.focus());
+    fireEvent.change(boxes[0]!, { target: { value: "A lake at dawn" } });
+    await waitFor(() => expect(boxes.map((box) => box.value)).toEqual(["A lake at dawn", "A lake at dawn"]));
+    await waitFor(() => expect(site.claims[PICTURE]?.["alt"]?.by).toBe(ingrid));
+    await waitFor(() => expect(screen.getByTestId("editor-publish")).toBeTruthy());
+    expect(screen.queryByTestId("editor-nothing")).toBeNull();
+    // Close the drawer, so the next field opens over the page; the picture rows stay in the form.
+    fireEvent.click(screen.getByTestId("editor-drawer-toggle"));
+    await waitFor(() => expect(screen.getByTestId("editor-drawer").hidden).toBe(true));
+    expect(screen.getAllByTestId("picture-text")).toHaveLength(2);
+    // Another field's surface opens over the page: the form's picture rows are inert but keep their paths.
+    say({ type: "aronia:focus", path: "summary", rect: { x: 0, y: 0, width: 4000, height: 4000 }, open: true });
+    const surface = await screen.findByTestId("field-surface");
+    expect(within(surface).getByRole("textbox", { name: /Summary/ })).toBeTruthy();
+    expect(screen.queryAllByTestId("picture-text")).toHaveLength(0);
+    // The picture under the surface holds no lease or claim of its own.
+    await waitFor(() => expect(site.claims[PICTURE]?.["alt"]).toBeUndefined());
+    expect(site.leases[PICTURE]).toBeUndefined();
+    expect(screen.getByTestId("editor-publish")).toBeTruthy();
+    expect(screen.queryByTestId("editor-nothing")).toBeNull();
+    const askedBefore = asks.length;
+    await act(() => new Promise((r) => setTimeout(r, 150)));
+    expect(asks.length).toBe(askedBefore);
+    // The picture's edits are still there when the surface closes.
+    fireEvent.click(within(surface).getByTestId("field-surface-done"));
+    await waitFor(() => expect(screen.queryByTestId("field-surface")).toBeNull());
+    const shown = () => within(drawer).getAllByTestId("picture-text").map((row) => row.querySelector("textarea")?.value);
+    expect(shown()).toEqual(["A lake at dawn", "A lake at dawn"]);
+    expect(screen.getByTestId("editor-publish")).toBeTruthy();
+    expect(screen.queryByTestId("editor-nothing")).toBeNull();
   });
 });
 

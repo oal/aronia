@@ -83,6 +83,9 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
     something of its own prevents the event's default, or the surface asks its question. ProseMirror prevents every Escape, so its text is the exception there.
   - The form stays mounted, so a field's rows exist twice: scope a test's queries to `form.editor-form` or the surface. Mark a rich-text transaction
     that comes from outside with `TAKEN_IN`, or both editors open their menus.
+  - A picture's text (`PictureText.tsx`) holds a lease and claims of its own, shared by every row showing that picture. The
+    form's copy beneath an open surface is inert (`OpenFieldSurfaceContext`): it must not hold a second lease or show a second notice,
+    but its path stays registered (`FormSaving.showPicture`) so `usedPictures` keeps the picture's publish state.
   - A press's second press (500 ms, `secondPress.ts`) must reach nothing of the admin's.
 - **The overlay's features are asked for by name** (`editor/preview/link.ts`, `support.ts`). An older overlay on a site must keep working: send nothing it hasn't named,
   and load a second frame of a site only once a first has said `compare`, since an older one keeps one slot per tab.

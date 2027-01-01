@@ -275,3 +275,13 @@ export function useShownTargetless(fields: readonly FieldDef[], at = ""): string
 
 /** Where the open asset's file is drawn large, on the stage, while its field is in the drawer; null elsewhere. The path and entry say which field it is. */
 export const FileStageContext = createContext<{ entry: string; path: string; place: HTMLElement } | null>(null);
+
+/**
+ * Whether a row is drawn in a field opened over the page (`FieldSurface`), rather than in the entry's form:
+ * the form's own rows stay mounted, and a picture's text (which holds a session of its own) must not hold a
+ * second lease on the picture while the surface has it.
+ */
+export const InFieldSurfaceContext = createContext(false);
+
+/** The path of the field open over the page, or null. The entry's form under an open surface is inert. */
+export const OpenFieldSurfaceContext = createContext<string | null>(null);

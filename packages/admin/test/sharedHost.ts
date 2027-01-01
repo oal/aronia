@@ -26,6 +26,7 @@ const manifest: Json = {
         { key: "heading", kind: "text", label: "Heading", required: true },
         { key: "summary", kind: "text", label: "Summary", multiLine: true, nullable: true },
         { key: "hero", kind: "asset", label: "Hero", targets: ["image"], nullable: true },
+        { key: "thumb", kind: "asset", label: "Thumbnail", targets: ["image"], nullable: true },
         { key: "body", kind: "richText", label: "Text" },
       ],
     },
@@ -51,7 +52,9 @@ export class Shared {
   blocking = false;
   /** Whether the forms have the live stream. */
   live = true;
-  readonly entries: { [id: string]: { type: string; fields: Fields; revision: number; changed: { [field: string]: number }; updatedAt?: string; /** Who wrote the draft last, and when. */ drafted?: { by: Person; at: string } } } = {
+  /** Whether the person may publish entries directly. */
+  publish = false;
+  readonly entries: { [id: string]: { type: string; fields: Fields; revision: number; changed: { [field: string]: number }; updatedAt?: string; /** What a read says of its status, "changed" unless named. */ status?: string; /** Who wrote the draft last, and when. */ drafted?: { by: Person; at: string } } } = {
     [PAGE]: { type: "article", fields: { slug: "hello", heading: "Hello", summary: "One.", hero: { id: PICTURE, type: "image" }, body: doc("Body text.") }, revision: 2, changed: {} },
     [PICTURE]: { type: "image", fields: { alt: "A lake", blob }, revision: 2, changed: {} },
   };
@@ -141,14 +144,17 @@ export class Shared {
   }
 
   private read(id: string): Json {
-    const { type, fields, revision, updatedAt = "2026-11-29T09:00:00Z" } = this.entries[id]!;
-    const sys = { site: type === "image" ? null : "main", version: null, revision, status: "changed", title: String(fields["heading"] ?? fields["alt"]), url: type === "image" ? null : "/news/hello", locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt, publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [...(this.leases[id] ? [this.leaseOf(id)] : []), ...this.claimsOf(id), ...(this.inNorwegian ? [{ locale: "nb", layer: null, field: null, actor: { kind: "user", id: anna.id, client: ADMIN_CLIENT }, name: anna.name, since: "2026-11-29T09:00:00Z", expiresAt: "2099-12-01T10:00:00Z" }] : [])] };
+    const { type, fields, revision, updatedAt = "2026-11-29T09:00:00Z", status = "changed" } = this.entries[id]!;
+    const sys = { site: type === "image" ? null : "main", version: null, revision, status, title: String(fields["heading"] ?? fields["alt"]), url: type === "image" ? null : "/news/hello", locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt, publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [...(this.leases[id] ? [this.leaseOf(id)] : []), ...this.claimsOf(id), ...(this.inNorwegian ? [{ locale: "nb", layer: null, field: null, actor: { kind: "user", id: anna.id, client: ADMIN_CLIENT }, name: anna.name, since: "2026-11-29T09:00:00Z", expiresAt: "2099-12-01T10:00:00Z" }] : [])] };
     return { id, type, locale: null, sys, fields: { ...fields } };
   }
 
   answer(call: Call, who: Person): Answer {
     const path = pathOf(call);
-    if (path === `${BASE}/access`) return { status: 200, body: accessOf({ actor: { kind: "user", id: who.id, name: who.name, client: ADMIN_CLIENT, agent: false }, operations: this.live ? operations : operations.filter((o) => o !== "live.stream") }) };
+    if (path === `${BASE}/access`) {
+      const ops = [...operations, ...(this.publish ? ["entries.publish"] : [])];
+      return { status: 200, body: accessOf({ actor: { kind: "user", id: who.id, name: who.name, client: ADMIN_CLIENT, agent: false }, operations: this.live ? ops : ops.filter((o) => o !== "live.stream") }) };
+    }
     if (path === `${BASE}/live`) return { status: 200, events: this.stream(who) };
     if (path === `${BASE}/presence`) return { status: 200, body: { items: [...this.present.values()].map((p) => ({ entry: PAGE, locale: null, changeset: null, actor: { kind: "user", id: p.id, client: ADMIN_CLIENT }, agent: false, name: p.name, since: "2026-11-29T09:00:00Z", expiresAt: "2099-12-01T10:00:00Z" })), more: false } };
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };

@@ -7,9 +7,10 @@ import { sessionOptions } from "./useFormValue.js";
 import type { OpenForm } from "./leave.js";
 import { EditorSession, type Entry, type SaveState } from "./session.js";
 
-/** A picture described in the form, and the field it is chosen in. */
+/** A picture described in the form, and every field it is chosen in now. */
 export interface PictureForm extends OpenForm {
-  path: string;
+  /** Every path where a row shows this picture now. */
+  paths: Set<string>;
   /** Somebody went into its text: read again now and then, as the form is. */
   entered: boolean;
   /** It lacks the open language, whose status then says nothing, and has edits in the shared draft: those of a picture that was never published are all of it. */
@@ -18,6 +19,8 @@ export interface PictureForm extends OpenForm {
 
 export class FormSaving {
   private readonly pictures = new Map<string, PictureForm>();
+  /** How many rows show each picture at each path. */
+  private readonly shownAt = new Map<string, Map<string, number>>();
   private readonly listeners = new Set<() => void>();
   private readonly stops: (() => void)[] = [];
   private version = 0;
@@ -42,31 +45,60 @@ export class FormSaving {
 
   getVersion = (): number => this.version;
 
-  /** The form of a picture chosen at a path: one, however many places show it, kept while this form is open. */
-  picture(entry: Entry, type: TypeDef, path: string): PictureForm {
+  /** The form of a picture: one, however many places show it, kept while this form is open. */
+  picture(entry: Entry, type: TypeDef): PictureForm {
     const known = this.pictures.get(entry.id);
-    if (known) {
-      known.path = path;
-      return known;
-    }
+    if (known) return known;
     const { model, session } = this.form;
     const locale = type.localized ? session.target.locale : null;
     const own = new EditorSession(this.api, { entry: entry.id, locale, changeset: session.target.changeset }, entry, { ...sessionOptions(model, type), me: session.me, ...(session.lostNote ? { lostNote: session.lostNote } : {}), ...(session.takenNote ? { takenNote: session.takenNote } : {}), ...(session.takes ? { takes: session.takes } : {}), addsLocale: true });
-    const form: PictureForm = { session: own, model, type, path, entered: false, waits: false };
+    const form: PictureForm = { session: own, model, type, paths: new Set(), entered: false, waits: false };
     this.pictures.set(entry.id, form);
     this.follow(own);
     return form;
+  }
+
+  /** Shows a picture at a path until the returned function is called; every live path counts. */
+  showPicture(form: PictureForm, path: string): () => void {
+    const id = form.session.target.entry;
+    let counts = this.shownAt.get(id);
+    if (counts === undefined) {
+      counts = new Map();
+      this.shownAt.set(id, counts);
+    }
+    const count = (counts.get(path) ?? 0) + 1;
+    counts.set(path, count);
+    if (count === 1) {
+      form.paths.add(path);
+      this.changed();
+    }
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (counts.get(path) ?? 1) - 1;
+      if (left > 0) {
+        counts.set(path, left);
+        return;
+      }
+      counts.delete(path);
+      form.paths.delete(path);
+      this.changed();
+    };
   }
 
   get pictureForms(): readonly PictureForm[] {
     return [...this.pictures.values()];
   }
 
-  /** The pictures described here that the form still uses. */
+  /** The pictures described here that the form still uses, at any live path. */
   get usedPictures(): readonly string[] {
-    return [...this.pictures].flatMap(([id, { path }]) => {
-      const value = this.form.session.valueAt(path);
-      return isReference(value) && value.id === id ? [id] : [];
+    return [...this.pictures].flatMap(([id, { paths }]) => {
+      for (const path of paths) {
+        const value = this.form.session.valueAt(path);
+        if (isReference(value) && value.id === id) return [id];
+      }
+      return [];
     });
   }
 
