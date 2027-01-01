@@ -260,6 +260,48 @@ public sealed class MatchedListEmptiedTests
         Assert.Empty(Keys(await EntryAsync(host, id, "de")));
     }
 
+    /// <summary>
+    /// A never-published language whose shared draft was moved into a changeset and left as an empty shell still counts
+    /// removing the item it starts from as an edit of that shared draft.
+    /// </summary>
+    [Fact]
+    public async Task Emptied_list_in_a_shell_left_by_a_fork_move_is_an_edit()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "Shell left by move");
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject
+        {
+            ["entry"] = id,
+            ["parts"] = new JsonArray("de"),
+            ["from"] = "shared",
+            ["move"] = true,
+        })).Expect(HttpStatusCode.OK);
+
+        await EmptyAsync(host, id, "de", null, "remove", "a");
+
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var deDraft = Assert.Single(drafts.OfType<JsonObject>(), d => (string?)d["locale"] == "de" && d["changeset"] is null);
+        Assert.Contains("inputs", deDraft["changedFields"]!.AsArray().Select(f => (string?)f));
+    }
+
+    /// <summary>
+    /// A language added while the list it starts from is empty does not edit the matched list: its draft lists only
+    /// the fields it actually gave.
+    /// </summary>
+    [Fact]
+    public async Task Adding_a_language_with_an_empty_matched_list_does_not_edit_the_list()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host);
+
+        (await AddLocaleAsync(host, id, "nb")).Expect(HttpStatusCode.Created);
+
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var nbDraft = Assert.Single(drafts.OfType<JsonObject>(), d => (string?)d["locale"] == "nb" && d["changeset"] is null);
+        Assert.DoesNotContain("inputs", nbDraft["changedFields"]!.AsArray().Select(f => (string?)f));
+    }
+
     /// <summary>An unrelated write after emptying keeps the removal recorded.</summary>
     [Fact]
     public async Task An_unrelated_write_after_emptying_keeps_the_removal()
