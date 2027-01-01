@@ -38,20 +38,38 @@ public static class BlogEndpoints
         // own, not page endpoints, so the page is never cached and has no alternates of the front page.
         var site = app.ServiceProvider.GetRequiredService<SchemaRegistry>().FindServedSite("main")
             ?? app.ServiceProvider.GetRequiredService<SchemaRegistry>().ServedSites[0];
+        var origins = app.ServiceProvider.GetRequiredService<SiteOrigins>();
+        var address = origins.AddressOf(site.Id);
         var mapped = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var mappedAddresses = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // With a host per language, a language's search answers on that language's host only, so it doesn't hide a page at
+        // the same path on another host. A language with no origin configured has no host of its own; the default language
+        // answers on whatever host is asked only when no language has an origin.
+        var hostPerLanguage = !site.PathsNameLocale;
+        var anyHost = hostPerLanguage && site.Locales.Any(l => HostOf(address.OriginOf(l)) is not null);
         foreach (var locale in site.Locales)
         {
             var word = Words.Of(locale).SearchPath;
-            var address = SearchAddress(site.PathPrefix(locale), word);
-            if (!mapped.Add(address))
+            var path = SearchAddress(site.PathPrefix(locale), word);
+            var host = hostPerLanguage ? HostOf(address.OriginOf(locale)) : null;
+            if (hostPerLanguage && host is null && (locale != site.DefaultLocale || anyHost))
             {
                 continue;
             }
-            app.MapMethods(address, ["GET", "HEAD"], (string? q) => new SitePageResult<SearchPage>(new { Query = q, Word = word }))
+            if (!mapped.Add((host is { } own ? own.Host + ":" + own.Port : "") + " " + path))
+            {
+                continue;
+            }
+            mappedAddresses.Add(path);
+            var endpoint = app.MapMethods(path, ["GET", "HEAD"], (string? q) => new SitePageResult<SearchPage>(new { Query = q, Word = word }))
                 .RequireRateLimit(RateLimitPolicies.Query);
+            if (host is { } required)
+            {
+                endpoint.RequireHostName(required.Host, required.Port);
+            }
         }
         // Where every language has a prefix, /search sends to the default language's search, keeping its query.
-        if (!mapped.Contains("/search") && site.PathsNameLocale)
+        if (!mappedAddresses.Contains("/search") && site.PathsNameLocale)
         {
             var defaultLocale = site.DefaultLocale;
             var target = SearchAddress(site.PathPrefix(defaultLocale), Words.Of(defaultLocale).SearchPath);
@@ -63,26 +81,43 @@ public static class BlogEndpoints
 
     private const string HomeKey = "AroniaStarter.Home";
 
-    /// <summary>The front page's URL in the request's locale, or "/" when none is published.</summary>
-    public static async Task<string> HomeAsync(SiteRequest request)
+    /// <summary>The front page's URL in the request's locale, or null when none is published.</summary>
+    public static async Task<string?> FrontPageAsync(SiteRequest request)
     {
-        if (request.HttpContext.Items.TryGetValue(HomeKey, out var cached) && cached is string known)
+        if (request.HttpContext.Items.TryGetValue(HomeKey, out var cached))
         {
-            return known;
+            return cached as string;
         }
-        string home;
+        string? home;
         try
         {
             var tree = await request.Site.TreeAsync(depth: 1);
-            home = tree.Items is [var front, ..] ? request.UrlOf(front.Url, front.UrlLocale) ?? "/" : "/";
+            home = tree.Items is [var front, ..] ? request.UrlOf(front.Url, front.UrlLocale) : null;
         }
         catch (ProblemException problem) when (problem.Problem.Code == ProblemCode.NotFound)
         {
-            home = "/";
+            home = null;
         }
         request.HttpContext.Items[HomeKey] = home;
         return home;
     }
 
+    /// <summary>The front page's URL in the request's locale, or "/" when none is published.</summary>
+    public static async Task<string> HomeAsync(SiteRequest request) => await FrontPageAsync(request) ?? "/";
+
+    /// <summary>The search page's address in the request's locale.</summary>
+    public static string SearchUrl(SiteRequest request) =>
+        SearchAddress(request.Site.Scope.Site.PathPrefix(request.Locale), Words.Of(request.Locale).SearchPath);
+
     private static string SearchAddress(string prefix, string word) => prefix.TrimEnd('/') + "/" + word;
+
+    /// <summary>The host (and port, when it isn't the scheme's) of a configured origin.</summary>
+    private static (string Host, int? Port)? HostOf(string? origin)
+    {
+        if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+        return (uri.Host, uri.IsDefaultPort ? null : uri.Port);
+    }
 }

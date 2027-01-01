@@ -13,7 +13,10 @@
         {
             <a href="@Request.UrlOf(item.Url, item.UrlLocale)" aria-current="@(item.Id == Request.Page?.Page.Id ? "page" : null)">@item.Title</a>
         }
-        <a href="@(SiteRequest.EndpointUrl(_home, words.SearchPath) ?? "/" + words.SearchPath)">@words.Search</a>
+        @if (_search is not null)
+        {
+            <a href="@_search">@words.Search</a>
+        }
     </nav>
 </header>
 <main>
@@ -26,6 +29,7 @@
 @code {
     private string? _name;
     private string _home = "/";
+    private string? _search;
     private IReadOnlyList<TreeItem> _menu = [];
 
     protected override async Task OnInitializedAsync()
@@ -34,7 +38,11 @@
         if (tree.Items is [var front, ..])
         {
             _name = front.Title;
-            _home = Request.UrlOf(front.Url, front.UrlLocale) ?? _home;
+            if (Request.UrlOf(front.Url, front.UrlLocale) is { } home)
+            {
+                _home = home;
+                _search = SiteRequest.EndpointUrl(home, Words.Of(Request.Locale).SearchPath);
+            }
         }
         _menu = [.. tree.Items.Skip(1)];
     }

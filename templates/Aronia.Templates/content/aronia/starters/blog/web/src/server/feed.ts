@@ -3,6 +3,7 @@ import { escapeText } from "@aronia-cms/richtext";
 import { stegaClean } from "@aronia-cms/tanstack-start";
 import { setResponseHeader } from "@tanstack/react-start/server";
 import { withRequest } from "@aronia-cms/tanstack-start/server";
+import { isFeedCacheable } from "../feedCache";
 import { endpointUrl, localeOfRequest, type Locale } from "../words";
 import { cms } from "./cms";
 
@@ -13,8 +14,8 @@ export function feedResponse(request: Request): Promise<Response> {
   return withRequest(cms, async (client, preview) => {
     const site = await client.site();
     if (site.urlStrategy === "hostPerLocale") setResponseHeader("Vary", "Host");
-    // Without an origin (Sites in the host's configuration) links follow the address asked for, which no other visitor may be given.
-    if (site.origin === null) setResponseHeader("Cache-Control", "no-store");
+    // Without an origin (Sites in the host's configuration), or on a host that isn't one of the site's origins, links follow the address asked for, which no other visitor may be given.
+    if (!isFeedCacheable(site, request.url)) setResponseHeader("Cache-Control", "no-store");
     const requestLocale = localeOfRequest(site, request, parent, preview !== null);
     let resolved;
     try {

@@ -7,13 +7,13 @@ import { endpointUrl, wordsOf } from "../words";
 
 const locale = await requestLocale(Astro, null);
 const words = wordsOf(locale);
-const home = (await frontPageUrl(Astro.locals.aronia.client, locale)) ?? "/";
-const search = endpointUrl(home, words.searchPath) ?? "/" + words.searchPath;
+const home = await frontPageUrl(Astro.locals.aronia.client, locale);
+const search = endpointUrl(home, words.searchPath);
 ---
 <Layout head={{ title: words.pageNotFound, noIndex: true }}>
   <article class="text intro">
     <h1>{words.pageNotFound}</h1>
-    <p>{words.notFoundLead}<a href={home}>{words.newestPosts}</a>{words.notFoundOr}<a href={search}>{words.searchLink}</a>.</p>
+    <p>{words.notFoundLead}<a href={home ?? "/"}>{words.newestPosts}</a>{search !== null && <>{words.notFoundOr}<a href={search}>{words.searchLink}</a></>}.</p>
   </article>
   <AroniaStatistics missing />
 </Layout>

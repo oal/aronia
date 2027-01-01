@@ -50,16 +50,17 @@
     {
         CacheAtMost(TimeSpan.Zero);
         var words = Words.Of(Request.Locale);
+        var home = await BlogEndpoints.FrontPageAsync(Request);
+        var search = SiteRequest.EndpointUrl(home, words.SearchPath) ?? BlogEndpoints.SearchUrl(Request);
         if (Word is not null && !string.Equals(Word, words.SearchPath, StringComparison.OrdinalIgnoreCase))
         {
-            var target = SiteRequest.EndpointUrl(await BlogEndpoints.HomeAsync(Request), words.SearchPath) ?? "/" + words.SearchPath;
             Request.HttpContext.Response.StatusCode = StatusCodes.Status307TemporaryRedirect;
-            Request.HttpContext.Response.Headers.Location = target + Request.HttpContext.Request.QueryString.Value;
+            Request.HttpContext.Response.Headers.Location = search + Request.HttpContext.Request.QueryString.Value;
             _redirect = true;
             return;
         }
         Query = Query?.Trim();
-        _search = SiteRequest.EndpointUrl(await BlogEndpoints.HomeAsync(Request), words.SearchPath) ?? _search;
+        _search = search;
         if (string.IsNullOrEmpty(Query))
         {
             return;

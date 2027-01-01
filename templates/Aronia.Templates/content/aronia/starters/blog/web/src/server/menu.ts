@@ -7,7 +7,8 @@ import { cms } from "./cms";
 
 export interface Menu {
   name: string | null;
-  home: string;
+  /** The front page's address in the page's language, or null when it has none. */
+  home: string | null;
   pages: { id: string; title: string | null; url: string }[];
   locale: Locale;
 }
@@ -33,13 +34,13 @@ export const readMenu = createServerFn({ method: "GET" })
           const [front, ...pages] = tree.items;
           return {
             name: front?.sys.title ?? null,
-            home: front?.sys.url ?? "/",
+            home: front?.sys.url ?? null,
             pages: pages.map(({ id, sys }) => ({ id, title: sys.title, url: sys.url ?? "/" })),
             locale,
           };
         } catch (error) {
           if (isAroniaError(error, "not_found")) {
-            return { name: null, home: "/", pages: [], locale };
+            return { name: null, home: null, pages: [], locale };
           }
           throw error;
         }

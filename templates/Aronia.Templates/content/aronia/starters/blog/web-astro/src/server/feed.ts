@@ -2,6 +2,7 @@ import { resolvePage, stegaClean } from "@aronia-cms/astro";
 import { siteOrigin } from "@aronia-cms/client";
 import type { APIRoute } from "astro";
 import { cardSelect, requestLocale } from "../blog";
+import { isFeedCacheable } from "../feedCache";
 import { endpointUrl, type Locale } from "../words";
 
 /** A text in XML, without the marks it carries in the admin's preview pane. */
@@ -24,8 +25,13 @@ export const GET: APIRoute = async (context) => {
   if (page.entry.type !== "frontPage") return new Response(null, { status: 404 });
   const { name, intro } = page.entry.fields;
   const locale = page.route.locale as Locale;
-  const origin = (site ? siteOrigin(site, locale) : null) ?? context.url;
+  // The middleware's public URL comes from the Host header (Astro's own URL can be a probe host when allowedDomains
+  // doesn't match).
+  const url = context.locals.aronia?.url ?? context.url;
+  const origin = (site ? siteOrigin(site, locale) : null) ?? url;
   const link = (to: string | null) => text(new URL(to ?? "/", origin).href);
+  // Without an origin (Sites in the host's configuration), or on a host that isn't one of the site's origins, links follow the address asked for, which no other visitor may be given.
+  const cacheable = isFeedCacheable(site, url);
 
   const { items } = await client.entries("post", { sort: ["-publishedOn"], limit: 20, select: cardSelect, locale, where: { locale } });
   const posts = items.map(({ id, sys, fields }) => `
@@ -47,8 +53,7 @@ export const GET: APIRoute = async (context) => {
 </rss>`, {
     headers: {
       "Content-Type": "application/rss+xml; charset=utf-8",
-      // Without an origin (Sites in the host's configuration) links follow the address asked for, which no other visitor may be given.
-      ...(site?.origin ? {} : { "Cache-Control": "no-store" }),
+      ...(cacheable ? {} : { "Cache-Control": "no-store" }),
     },
   });
 };
