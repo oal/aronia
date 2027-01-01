@@ -7,7 +7,7 @@ import { NotFound, type SectionProps } from "@aronia-cms/admin-extensions";
 import { readInboxSearch } from "../../model/forms.js";
 import { FormInboxTab, FormLayout, FormRecipientsTab, FormSpamTab } from "./FormPage.js";
 import { FormsListPage } from "./FormsList.js";
-import { createFormsQueryClient } from "./queryClient.js";
+import { createFormsQueryClient, emptyForGood } from "./queryClient.js";
 
 function pageFor(path: readonly string[], search: Readonly<Record<string, string>>): ReactNode {
   if (path.length === 0) return <FormsListPage />;
@@ -49,7 +49,7 @@ export function FormsSection({ path, search }: SectionProps) {
       // React runs a parent's cleanup before its children's. The clear waits until the queries have unsubscribed;
       // clearing first lets each of them start its garbage collection timer with the data still in the cache.
       queueMicrotask(() => {
-        if (!open.current) client.clear();
+        if (!open.current) void emptyForGood(client);
       });
     };
   }, [client]);

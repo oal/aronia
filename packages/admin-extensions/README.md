@@ -355,7 +355,7 @@ The package exports these public types beside the functions and components: `Adm
 
 ## Styling
 
-Style with CSS modules and the admin's own custom properties, which follow dark mode: `--text`, `--text-2`, `--text-3`, `--surface`, `--surface-2`, `--surface-3`, `--border`, `--border-strong`, `--control-border`, `--hover`, `--accent`, `--accent-soft`, `--accent-soft-text`, `--attn`, `--focus`, `--danger`, `--success`, `--radius`, `--radius-sm`, `--radius-lg`, `--text-xs`, `--text-sm`, `--text-base`, `--text-md`, `--text-xl`, `--weight-medium`, `--weight-semibold`, `--weight-bold`, `--space-1` to `--space-5` and `--shadow`. The admin's content security policy allows no `style` attributes and no inline `<style>`. An editor is as wide as its form, which can be 320 px: use container queries.
+Style with CSS modules and the admin's own custom properties, which follow dark mode: `--text`, `--text-2`, `--text-3`, `--surface`, `--surface-2`, `--surface-3`, `--border`, `--border-strong`, `--control-border`, `--hover`, `--accent`, `--accent-soft`, `--accent-soft-text`, `--attn` (a warning), `--focus`, `--danger`, `--success`, `--radius`, `--radius-sm`, `--radius-lg`, `--text-xs`, `--text-sm`, `--text-base`, `--text-md`, `--text-xl`, `--weight-medium`, `--weight-semibold`, `--weight-bold`, `--space-1` to `--space-5` and `--shadow`. The admin's content security policy allows no `style` attributes and no inline `<style>`. An editor is as wide as its form, which can be 320 px: use container queries.
 
 ## Building with Vite
 

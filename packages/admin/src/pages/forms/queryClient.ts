@@ -15,3 +15,13 @@ export function createFormsQueryClient(): QueryClient {
     },
   });
 }
+
+/**
+ * Empties the client of a section that has closed. A read that is stopped starts its query's five-minute timer again as
+ * it ends, so the clear waits for that. What a save that was on its way puts in afterwards goes at once.
+ */
+export async function emptyForGood(client: QueryClient): Promise<void> {
+  client.setDefaultOptions({ queries: { gcTime: 0 } });
+  await client.cancelQueries();
+  client.clear();
+}

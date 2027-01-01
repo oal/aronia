@@ -107,6 +107,26 @@ describe("the Forms section's query client", () => {
     expect(pending().filter((delay) => delay >= 60_000)).toEqual([]);
   });
 
+  it("leaves nothing either when it closes while it reads again, or when an answer is kept after that", async () => {
+    const host = fakeHost(formsHost());
+    const rendered = renderFormsOnly(host);
+    await screen.findByTestId("forms-list");
+    const client = latestClient();
+    const pending = watchTimeouts();
+    void client.invalidateQueries();
+    expect(client.isFetching()).toBeGreaterThan(0);
+    rendered.unmount();
+    const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 50)));
+    await settle();
+    expect(client.getQueryCache().getAll()).toEqual([]);
+    expect(pending().filter((delay) => delay >= 60_000)).toEqual([]);
+    // A save that was on its way puts its answer in the cache.
+    client.setQueryData(["forms", "recipients", "late"], { recipients: ["ada@example.com"] });
+    await settle();
+    expect(client.getQueryCache().getAll()).toEqual([]);
+    expect(pending().filter((delay) => delay >= 60_000)).toEqual([]);
+  });
+
   it("keeps its data when StrictMode runs its effects twice, and leaves a reopened section its own client", async () => {
     const host = fakeHost(formsHost());
     renderStrict("/forms", host);
