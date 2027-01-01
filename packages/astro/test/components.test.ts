@@ -1,8 +1,11 @@
 import { describe, expect, expectTypeOf, it } from "vitest";
 import type { Component, Entry, JsonLdContext } from "@aronia-cms/client";
+import type { RichText as RichTextValue } from "@aronia-cms/richtext";
 import type { ComponentViewProps, Edit, EditableComponent, EditableEntry } from "@aronia-cms/preview";
 import { componentJsonLd, defineComponentView } from "../src/components.js";
 import type { CheckedComponentViewExtras, ComponentItemProps, ComponentListProps, ComponentViewExtras, ComponentViews } from "../src/components.js";
+import { defineRichTextComponentView, richTextComponentJsonLd } from "../src/richtext.js";
+import type { RichTextComponentProps, RichTextComponents } from "../src/richtext.js";
 
 type Quote = Component<"quote", { text: string }>;
 type Hero = Component<"hero", { headline: string }>;
@@ -88,18 +91,19 @@ describe("component views' extra props", () => {
   });
 });
 
+const context: JsonLdContext = {
+  url: "https://www.example.com/en/hello",
+  ids: {
+    page: "https://www.example.com/en/hello",
+    website: "https://www.example.com/#website",
+    organization: "https://www.example.com/#organization",
+    breadcrumbs: "https://www.example.com/en/hello#breadcrumbs",
+  },
+  absolute: (path) => (path ? new URL(path, "https://www.example.com").href : null),
+};
+const section = (key: string, type: string, fields: object): EditableComponent => ({ key, type, sys: { ref: null }, fields }) as EditableComponent;
+
 describe("componentJsonLd", () => {
-  const context: JsonLdContext = {
-    url: "https://www.example.com/en/hello",
-    ids: {
-      page: "https://www.example.com/en/hello",
-      website: "https://www.example.com/#website",
-      organization: "https://www.example.com/#organization",
-      breadcrumbs: "https://www.example.com/en/hello#breadcrumbs",
-    },
-    absolute: (path) => (path ? new URL(path, "https://www.example.com").href : null),
-  };
-  const section = (key: string, type: string, fields: object): EditableComponent => ({ key, type, sys: { ref: null }, fields }) as EditableComponent;
 
   it("collects each view's jsonLd in component order, and a nested view's after its parent's", () => {
     const HeroView = defineComponentView<Hero>((props) => props.fields.headline, (fields, ctx, component) => ({
@@ -132,5 +136,46 @@ describe("componentJsonLd", () => {
     expect(componentJsonLd(item, { quote: Without }, context)).toEqual([]);
     const WithOne = defineComponentView<Quote>(() => null, (fields) => ({ "@type": "Quotation", text: fields.text }));
     expect(componentJsonLd(item, { quote: WithOne }, context)).toEqual([{ "@type": "Quotation", text: "So" }]);
+  });
+});
+
+describe("richTextComponentJsonLd", () => {
+  it("collects the embedded component views' jsonLd in document order, with the node's component as the third argument", () => {
+    const QuoteView = defineRichTextComponentView<Quote>(
+      (props) => props.fields.text,
+      (fields, ctx, component) => ({
+        "@type": "Quotation",
+        "@id": `${ctx.url}#${component.key}`,
+        text: `${fields.text}:${component.type}:${component.sys.ref ?? "-"}`,
+      }),
+    );
+    const doc: RichTextValue<Quote> = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Text" }] },
+        { type: "component", attrs: { key: "a", componentType: "quote", fields: { text: "First" } } },
+        { type: "component", attrs: { key: "b", componentType: "quote", fields: { text: "Second" }, sys: { ref: "shared", locale: "nb" } } },
+        { type: "component", attrs: { key: "c", componentType: "quote", ref: "shared" } } as never,
+      ],
+    };
+    expect(richTextComponentJsonLd(doc, { quote: QuoteView }, context)).toEqual([
+      { "@type": "Quotation", "@id": "https://www.example.com/en/hello#a", text: "First:quote:-" },
+      { "@type": "Quotation", "@id": "https://www.example.com/en/hello#b", text: "Second:quote:shared" },
+    ]);
+    const PlainQuote = (props: RichTextComponentProps<Quote>) => props.fields.text;
+    expect(richTextComponentJsonLd(doc, { quote: PlainQuote }, context)).toEqual([]);
+    expect(richTextComponentJsonLd(null, { quote: QuoteView }, context)).toEqual([]);
+  });
+
+  it("types rich-text component views with static jsonLd", () => {
+    const QuoteView = defineRichTextComponentView<Quote>(
+      (props) => props.fields.text,
+      (fields, ctx, component) => ({ "@type": "Quotation", "@id": `${ctx.url}#${component.key}`, text: fields.text }),
+    );
+    const views: RichTextComponents<Quote> = { quote: QuoteView };
+    expect(richTextComponentJsonLd({ type: "doc", attrs: { schemaVersion: 1 }, content: [{ type: "component", attrs: { key: "a", componentType: "quote", fields: { text: "So" } } }] }, views, context)).toEqual([
+      { "@type": "Quotation", "@id": "https://www.example.com/en/hello#a", text: "So" },
+    ]);
   });
 });

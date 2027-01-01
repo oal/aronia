@@ -103,7 +103,7 @@ public sealed class SiteTests
     }
 
     [Fact]
-    public async Task Component_views_add_structured_data_after_the_templates_in_render_order()
+    public async Task Component_views_add_structured_data_after_the_templates_in_document_order()
     {
         await using var host = await SiteHost.StartAsync();
         await host.SeedAsync(
@@ -126,12 +126,12 @@ public sealed class SiteTests
         var page = await host.GetAsync("/en");
         Assert.Equal(HttpStatusCode.OK, page.Status);
         var nodes = Graph(page);
-        // The template's node first, and what the page is about; then the views' nodes as Blazor renders the views: each
-        // level of the tree in order, then that level's nested views. A view that isn't rendered adds nothing.
-        Assert.Equal(["WebSite", "WebPage", "ItemList", "Thing", "ItemList", "Thing", "ItemList", "Thing", "ItemList", "Thing"], nodes.Select(n => (string)n["@type"]!));
-        Assert.Equal(["First", "Stack", "Last", "Stack", "Inner", "Stack", "Leaf"], nodes.Skip(3).Select(n => (string?)n["name"]));
+        // The template's node first, and what the page is about; then the views' nodes in document order: a view's own
+        // nodes, then its nested views' in rendered order, then its next sibling's. A view that isn't rendered adds nothing.
+        Assert.Equal(["WebSite", "WebPage", "ItemList", "Thing", "ItemList", "Thing", "ItemList", "Thing", "Thing", "ItemList"], nodes.Select(n => (string)n["@type"]!));
+        Assert.Equal(["First", "Stack", "Inner", "Stack", "Leaf", "Last", "Stack"], nodes.Skip(3).Select(n => (string?)n["name"]));
         Assert.Equal(["https://www.example.com/en#itemlist", "https://www.example.com/en#thing", "https://www.example.com/en#itemlist-2", "https://www.example.com/en#thing-2", "https://www.example.com/en#itemlist-3",
-            "https://www.example.com/en#thing-3", "https://www.example.com/en#itemlist-4", "https://www.example.com/en#thing-4"],
+            "https://www.example.com/en#thing-3", "https://www.example.com/en#thing-4", "https://www.example.com/en#itemlist-4"],
             nodes.Skip(2).Select(n => (string?)n["@id"]));
         Assert.Equal("https://www.example.com/en", (string?)nodes[2]["mainEntityOfPage"]!["@id"]);
         Assert.All(nodes.Skip(3), n => Assert.Null(n["mainEntityOfPage"]));
@@ -160,6 +160,35 @@ public sealed class SiteTests
         Assert.Equal(["Solo", "Feature"], nodes.Skip(3).Select(n => (string?)n["name"]));
         Assert.Equal(["https://www.example.com/en/solo#custom", "https://www.example.com/en/solo#thing"], nodes.Skip(3).Select(n => (string?)n["@id"]));
         Assert.All(nodes, n => Assert.Null(n["mainEntityOfPage"]));
+
+        static JsonObject[] Graph(Reply page)
+        {
+            var match = Regex.Match(page.Text[..page.Text.IndexOf("</head>", StringComparison.Ordinal)], "<script type=\"application/ld\\+json\">([^<>&]+)</script>");
+            Assert.True(match.Success, page.Text);
+            return [.. JsonNode.Parse(match.Groups[1].Value)!["@graph"]!.AsArray().OfType<JsonObject>()];
+        }
+    }
+
+    [Fact]
+    public async Task Component_views_in_rich_text_add_structured_data_in_document_order()
+    {
+        await using var host = await SiteHost.StartAsync();
+        await host.SeedAsync(
+            SiteHost.Page("home", "home", null, "Home", "\"sections\": []"),
+            SiteHost.Page("story", "rich", "home", "Rich", """
+                "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [
+                  { "type": "paragraph", "content": [{ "type": "text", "text": "Text" }] },
+                  { "type": "component", "attrs": { "key": "inline", "componentType": "badge", "fields": { "label": "Inline" } } }
+                ] }
+                """),
+            SiteHost.Page("story", "one", "home", "One", "\"rank\": 1"));
+
+        var page = await host.GetAsync("/en/rich");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        var nodes = Graph(page);
+        Assert.Equal(["WebSite", "WebPage", "BreadcrumbList", "Thing"], nodes.Select(n => (string)n["@type"]!));
+        Assert.Equal("Inline", (string?)nodes[3]["name"]);
+        Assert.Null(nodes[3]["mainEntityOfPage"]);
 
         static JsonObject[] Graph(Reply page)
         {

@@ -1,5 +1,5 @@
-export { RichText } from "./RichText.js";
-export type { RichTextComponentProps, RichTextComponents, RichTextMarks, RichTextNodes, RichTextProps } from "./RichText.js";
+export { RichText, defineRichTextComponentView, richTextComponentJsonLd } from "./RichText.js";
+export type { RichTextComponent, RichTextComponentJsonLd, RichTextComponentProps, RichTextComponents, RichTextMarks, RichTextNodes, RichTextProps } from "./RichText.js";
 export { ComponentItem, ComponentList, componentJsonLd, defineComponentView } from "./components.js";
 export type { ComponentItemProps, ComponentJsonLd, ComponentJsonLdRegistry, ComponentListProps, ComponentView, ComponentViewExtras, ComponentViewPropsOption, ComponentViews } from "./components.js";
 export { Image } from "./Image.js";

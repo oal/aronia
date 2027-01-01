@@ -204,6 +204,22 @@ describe("templates and editable", () => {
     expect(pageHead<Schema>(templates, page)).toEqual({ title: "Hello", description: "About Hello" });
   });
 
+  it("passes the template's componentJsonLd on", () => {
+    const WithComponents = Object.assign(({ entry }: TemplateProps<Schema, "article">) => <h1>{entry.fields.heading}</h1>, {
+      componentJsonLd: (entry: Article) => ({ "@type": "VideoObject", name: entry.fields.heading }),
+    });
+    const withComponents = defineTemplates<Schema>()({ article: WithComponents, landingPage: ({ entry }) => <h1>{entry.fields.heading}</h1> });
+    const head = pageHead<Schema>(withComponents, page);
+    expect(head.componentJsonLd).toBeTypeOf("function");
+    expect(
+      head.componentJsonLd!({
+        url: "https://www.example.com/hello",
+        ids: { page: "https://www.example.com/hello", website: "https://www.example.com/#website", organization: "https://www.example.com/#organization", breadcrumbs: "https://www.example.com/hello#breadcrumbs" },
+        absolute: (path) => path ?? null,
+      }),
+    ).toEqual({ "@type": "VideoObject", name: "Hello" });
+  });
+
   it("makes a missing page type a type error unless there is a fallback", () => {
     // @ts-expect-error landingPage has no template
     defineTemplates<Schema>()({ article: ArticlePage });

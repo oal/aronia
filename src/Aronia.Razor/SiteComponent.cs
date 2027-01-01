@@ -40,6 +40,47 @@ internal static class TemplateNames
 }
 
 /// <summary>
+/// A place in the page's component tree for structured data: the nodes of the view at this place and the places of the
+/// views rendered inside it. In order, a view's own nodes come first, then its nested views' in render order, then its
+/// next sibling's: the order the views appear in the document. A view that isn't rendered has no place.
+/// </summary>
+internal sealed class JsonLdScope
+{
+    private readonly JsonLdScope? _parent;
+    private readonly List<JsonLdScope> _children = [];
+    private Func<JsonLdContext, IEnumerable<JsonObject?>>? _jsonLd;
+
+    public JsonLdScope(JsonLdScope? parent) => _parent = parent;
+
+    /// <summary>Records the view's nodes and puts this place in its parent, in the order views render.</summary>
+    public void Provide(Func<JsonLdContext, IEnumerable<JsonObject?>> jsonLd)
+    {
+        if (_jsonLd is not null)
+        {
+            return;
+        }
+        _jsonLd = jsonLd;
+        _parent?._children.Add(this);
+    }
+
+    /// <summary>Every view's nodes from here down, in document order.</summary>
+    public IEnumerable<Func<JsonLdContext, IEnumerable<JsonObject?>>> InOrder()
+    {
+        if (_jsonLd is not null)
+        {
+            yield return _jsonLd;
+        }
+        foreach (var child in _children)
+        {
+            foreach (var jsonLd in child.InOrder())
+            {
+                yield return jsonLd;
+            }
+        }
+    }
+}
+
+/// <summary>
 /// A Razor component of the site: what the page being rendered is, and how to read and link. Templates and component views
 /// inherit it; any other component of the site can (<c>@inherits SiteComponent</c>).
 /// </summary>
@@ -51,6 +92,9 @@ public abstract class SiteComponent : ComponentBase
 
     [CascadingParameter]
     internal EditScope? Scope { get; set; }
+
+    [CascadingParameter]
+    internal JsonLdScope? JsonLdScope { get; set; }
 
     /// <summary>Reads the site: <c>Site.Query&lt;Article&gt;()</c>, <c>Site.SingletonAsync&lt;Menu&gt;("main")</c>.</summary>
     protected SiteReader Site => Request.Site;
@@ -194,8 +238,8 @@ public abstract class ComponentView<T> : SiteComponent where T : IComponent
     /// <summary>
     /// What this component adds to the page's structured data (docs/spec/07-frontend.md#structured-data): schema.org nodes
     /// with a <c>@type</c>, only what the component shows. They come after the template's nodes and never become what the
-    /// page is about, in the order Blazor renders the views: all views at one nesting level in tree order, then the views
-    /// nested in them. Null and empty values are left out, so optional fields need no conditions. It is asked once, when
+    /// page is about, in document order: the view's own nodes, then its nested components' in rendered order, then its
+    /// next sibling's. Null and empty values are left out, so optional fields need no conditions. It is asked once, when
     /// the page has finished rendering.
     /// </summary>
     protected virtual IEnumerable<JsonObject?> JsonLd(JsonLdContext context) => [];
@@ -206,7 +250,10 @@ public abstract class ComponentView<T> : SiteComponent where T : IComponent
         if (!_registered)
         {
             _registered = true;
-            Request.ComponentJsonLd.Add(JsonLd);
+            var scope = parameters.TryGetValue<JsonLdScope?>(nameof(JsonLdScope), out var cascaded) && cascaded is not null
+                ? cascaded
+                : new JsonLdScope(Request.JsonLdRoot);
+            scope.Provide(JsonLd);
         }
         return base.SetParametersAsync(parameters);
     }

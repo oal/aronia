@@ -513,14 +513,12 @@ A CDN that caches pages hides the bots it answers. A site with no server counts 
 
 ## Structured data
 
-Every page's schema.org data is one JSON-LD graph in the head, from read and template. **The content model says nothing about schema.org**: a mapping drifts from the page, and search engines' types change faster than a model.
+One JSON-LD graph per page's head, from read and template; the model says nothing of schema.org.
 
-- `WebSite`, `WebPage`, breadcrumbs, `organization` if given (string `url`/`logo`/`image` made absolute on origin), template nodes, then component views' nodes in render order; see `tests/fixtures/jsonld/cases.json`.
-- **The template's first node is what the page is about**, getting `mainEntityOfPage`; a component view's never is. A node with another's `@id` merges into it, its properties winning.
-- **Breadcrumbs**: the root is `siteName` when set, the last item the entry's title; `WebPage.name` is the page's.
-- **Empty values are left out** at any depth; optional fields need no conditions.
-- Only what the page shows belongs: a date comes from content, not `sys`.
-- No graph without an absolute URL. No stega marks and no value can end its script.
+- Order: `WebSite`, `WebPage`, breadcrumbs (root `siteName` when set, last entry title; `WebPage.name` page's), `organization` if given (`url`/`logo`/`image` absolute), template nodes, component views' nodes.
+- **Component view nodes follow document order**: a view's own nodes, then nested views' in render order, then next sibling's; unrendered views add nothing. Razor does this; React, Astro and TanStack Start require the template's `componentJsonLd` to call `componentJsonLd` or `richTextComponentJsonLd` for each field and conditional view.
+- The template's first node gets `mainEntityOfPage`; component views' never. Nodes with the same `@id` merge, later wins.
+- **Empty values are left out** at any depth; fields need no conditions. Only what the page shows belongs: dates from content, not `sys`. No graph without an absolute URL; no stega marks or script-ending values.
 
 ## SEO and i18n helpers
 

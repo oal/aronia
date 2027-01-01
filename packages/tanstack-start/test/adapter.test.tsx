@@ -748,6 +748,25 @@ describe("structured data in the head", () => {
     expect(componentOnly?.[2]).not.toHaveProperty("mainEntityOfPage");
   });
 
+  it("forwards a template's componentJsonLd through pageHead to seoHead", () => {
+    const template: Template<Schema, "landingPage"> = Object.assign(() => null, {
+      jsonLd: () => ({ "@type": "Event", name: "Opening" }),
+      componentJsonLd: () => [
+        { "@type": "VideoObject", name: "Video" },
+        { "@type": "Dataset", name: "Benchmarks" },
+      ],
+    });
+    const templates = defineTemplates<Schema>()({ landingPage: template });
+    const head = seoHead(page, { ...pageHead<Schema>(templates, page), baseUrl: "https://www.example.com" });
+    expect(graphOf(head)).toMatchObject([
+      { "@type": "WebSite" },
+      { "@type": "WebPage" },
+      { "@type": "Event", "@id": "https://www.example.com/#event", mainEntityOfPage: { "@id": "https://www.example.com/" } },
+      { "@type": "VideoObject", "@id": "https://www.example.com/#videoobject" },
+      { "@type": "Dataset", "@id": "https://www.example.com/#dataset" },
+    ]);
+  });
+
   it("is escaped by the router's script", () => {
     const head = seoHead(page, { title: "</script><script>alert(1)</script>", baseUrl: "https://www.example.com" });
     const root = createRootRoute({ head: () => head, component: () => <HeadContent /> });

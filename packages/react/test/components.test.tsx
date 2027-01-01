@@ -14,10 +14,14 @@ import {
   RichText,
   componentJsonLd,
   defineComponentView,
+  defineRichTextComponentView,
   defineTemplates,
+  richTextComponentJsonLd,
   usePage,
   type ComponentViewProps,
   type ComponentViews,
+  type RichTextComponentProps,
+  type RichTextComponents,
   type TemplateProps,
 } from "../src/index.js";
 import type { ReactNode } from "react";
@@ -378,17 +382,18 @@ describe("usePage and PageProvider", () => {
   });
 });
 
+const context: JsonLdContext = {
+  url: "https://www.example.com/en/hello",
+  ids: {
+    page: "https://www.example.com/en/hello",
+    website: "https://www.example.com/#website",
+    organization: "https://www.example.com/#organization",
+    breadcrumbs: "https://www.example.com/en/hello#breadcrumbs",
+  },
+  absolute: (path) => (path ? new URL(path, "https://www.example.com").href : null),
+};
+
 describe("componentJsonLd", () => {
-  const context: JsonLdContext = {
-    url: "https://www.example.com/en/hello",
-    ids: {
-      page: "https://www.example.com/en/hello",
-      website: "https://www.example.com/#website",
-      organization: "https://www.example.com/#organization",
-      breadcrumbs: "https://www.example.com/en/hello#breadcrumbs",
-    },
-    absolute: (path) => (path ? new URL(path, "https://www.example.com").href : null),
-  };
 
   it("collects each view's static jsonLd in component order, and a nested view's after its parent's", () => {
     const HeroBase = ({ fields }: ComponentViewProps<Hero>) => <h2>{fields.headline}</h2>;
@@ -430,5 +435,47 @@ describe("componentJsonLd", () => {
     expect(componentJsonLd(article.fields.box, { quote: Without }, context)).toEqual([]);
     const WithOne = defineComponentView(({ fields }: ComponentViewProps<Quote>) => <q>{fields.text}</q>, (fields) => ({ "@type": "Quotation", text: fields.text }));
     expect(componentJsonLd(article.fields.box, { quote: WithOne }, context)).toEqual([{ "@type": "Quotation", text: "So" }]);
+  });
+});
+
+describe("richTextComponentJsonLd", () => {
+  it("collects the embedded component views' jsonLd in document order, with the node's component as the third argument", () => {
+    const QuoteView = defineRichTextComponentView<Quote>(
+      ({ fields }) => <q>{fields.text}</q>,
+      (fields, ctx, component) => ({
+        "@type": "Quotation",
+        "@id": `${ctx.url}#${component.key}`,
+        text: `${fields.text}:${component.type}:${component.sys.ref ?? "-"}`,
+      }),
+    );
+    const doc: RichTextValue<Quote> = {
+      type: "doc",
+      attrs: { schemaVersion: 1 },
+      content: [
+        { type: "paragraph", content: [{ type: "text", text: "Text" }] },
+        { type: "component", attrs: { key: "a", componentType: "quote", fields: { text: "First" } } },
+        { type: "component", attrs: { key: "b", componentType: "quote", fields: { text: "Second" }, sys: { ref: "shared", locale: "nb" } } },
+        { type: "component", attrs: { key: "c", componentType: "quote", ref: "shared" } } as never,
+      ],
+    };
+    expect(richTextComponentJsonLd(doc, { quote: QuoteView }, context)).toEqual([
+      { "@type": "Quotation", "@id": "https://www.example.com/en/hello#a", text: "First:quote:-" },
+      { "@type": "Quotation", "@id": "https://www.example.com/en/hello#b", text: "Second:quote:shared" },
+    ]);
+    const PlainQuote = ({ fields }: RichTextComponentProps<Quote>) => <q>{fields.text}</q>;
+    expect(richTextComponentJsonLd(doc, { quote: PlainQuote }, context)).toEqual([]);
+    expect(richTextComponentJsonLd(null, { quote: QuoteView }, context)).toEqual([]);
+  });
+
+  it("types rich-text component views with static jsonLd and lets RichText render them", () => {
+    const QuoteView = defineRichTextComponentView<Quote>(
+      ({ fields }) => <q>{fields.text}</q>,
+      (fields, ctx, component) => ({ "@type": "Quotation", "@id": `${ctx.url}#${component.key}`, text: fields.text }),
+    );
+    const views: RichTextComponents<Quote> = { quote: QuoteView };
+    expect(renderToStaticMarkup(<RichText value={article.fields.body} components={views} />)).toBe("<q>So</q>");
+    expect(richTextComponentJsonLd(article.fields.body, views, context)).toEqual([
+      { "@type": "Quotation", "@id": "https://www.example.com/en/hello#r", text: "So" },
+    ]);
   });
 });
