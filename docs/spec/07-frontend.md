@@ -513,22 +513,23 @@ A CDN that caches pages hides the bots it answers. A site with no server counts 
 
 ## Structured data
 
-One JSON-LD graph per page's head, from read and template; the model says nothing of schema.org.
+One JSON-LD graph per page; the model says nothing of schema.org.
 
-- Order: `organization` if given (`url`/`logo`/`image` absolute), `WebSite`, `WebPage`, breadcrumbs (root `siteName` when set, last entry title; `WebPage.name` page's), template nodes, component views' nodes.
-- **Component view nodes follow document order**: a view's own nodes, then nested views' in render order, then next sibling's; unrendered views add nothing. Razor does this; React, Astro and TanStack Start require the template's `componentJsonLd` to call `componentJsonLd` or `richTextComponentJsonLd` for each field and conditional view.
+- Order: `organization` if given (`url`/`logo`/`image` absolute), `WebSite`, `WebPage`, breadcrumbs (root `siteName` when set, last entry title; `WebPage.name` page title), template then component nodes.
+- **Component view nodes follow document order**: a view's nodes, its nested views in render order, then siblings; unrendered views add nothing. Razor does this; React, Astro and TanStack Start require `componentJsonLd`/`richTextComponentJsonLd` in the template for each field and conditional view.
 - The template's first node gets `mainEntityOfPage`; component views' never. Nodes with the same `@id` merge, later wins.
-- **Empty values are left out** at any depth; fields need no conditions. Only what the page shows belongs: dates from content, not `sys`. No graph without an absolute URL; no stega marks or script-ending values.
+- **Empty values are left out** at any depth; fields need no conditions. Only the page's content, not `sys`, gives dates. No graph without an absolute URL; no stega marks or script-ending values.
 
 ## SEO and i18n helpers
 
-- **Absolute URLs come from the site's origin**, which the host's configuration gives per environment ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)). One build then writes production's address in production and staging's in staging.
+- **Absolute URLs come from the site's origin**, which the host's configuration gives per environment ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)).
 - **A site that isn't indexable** has `noindex` on every page and a `robots.txt` that refuses everything. A template can add `noindex` and never take it away. A preview always has it.
 - **A URL in another locale** goes to that locale's origin: `hreflang`, canonical URLs, redirects, references and links in rich text. The stub names the locale its URL is in. References resolve in the reading chain ([03](03-content-model.md#invariant-part-and-variants)), so their URLs are the reading locale's wherever it has a route.
+- **Open Graph tags**: `og:title` (share title, else title), `og:description`, `og:type` (`website` default), `og:url` (canonical), `og:site_name`; an image adds `og:image`, alt and size, and `twitter:card`. Empty values omitted; a page's image wins; image URLs need an origin.
 
 ### The canonical URL of a paged list
 
-A page's canonical URL is its path without a query, which is right for a campaign's parameters. The later pages of a paged list aren't copies of the first, so each gives its own (`Canonical` in Razor, `canonical` in `seoHead`). Name only the parameters that make the page what it is.
+A page's canonical URL is its path without a query. A paged list's later pages give their own (`Canonical` in Razor, `canonical` in `seoHead`), naming only what makes them different.
 
 - **A query alone** goes after the page's own URL. A path goes on that URL's origin. An absolute `http` or `https` URL stays as it is, and a fragment is dropped.
 - **`//docs.example.org/news` is a path**, not another host. The request's path can start with two slashes, and must not name a host.

@@ -388,7 +388,7 @@ internal static class SdlWriter
                     if (asset)
                     {
                         AssetFields(sdl);
-                        reserved.AddRange(["url", "mediaType", "width", "height", "focalPoint", "presets"]);
+                        reserved.AddRange(["url", "mediaType", "width", "height", "duration", "createdAt", "focalPoint", "presets"]);
                     }
                 }
                 Fields(sdl, key, type.Objects("fields").Where(f => !(asset && f.Str("kind") == "blob")).Concat(type.Objects("computed")), reserved);
@@ -402,7 +402,7 @@ internal static class SdlWriter
 
         private void AssetFields(StringBuilder sdl)
         {
-            sdl.Append("  \"The file's URL.\"\n  url: String\n  mediaType: String\n  width: Int\n  height: Int\n  focalPoint: JSON\n");
+            sdl.Append("  \"The file's URL.\"\n  url: String\n  mediaType: String\n  width: Int\n  height: Int\n  \"Seconds, for video and audio when the host could read it.\"\n  duration: Float\n  \"When the file was uploaded.\"\n  createdAt: DateTime\n  focalPoint: JSON\n");
             if (_presets.Count > 0)
             {
                 sdl.Append("  \"The image presets' URLs, by preset (each one asked for is returned).\"\n  presets: ImagePresets\n");

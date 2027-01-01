@@ -151,6 +151,8 @@ public sealed partial record SiteSettings : IEntry
 public interface IPlain : IPage
 {
     string Heading { get; }
+
+    Asset<Video>? Clip { get; }
 }
 
 /// <summary>A page type nothing renders.</summary>

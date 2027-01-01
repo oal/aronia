@@ -136,6 +136,9 @@ public sealed class PageEndpointTests
         Assert.Equal((HttpStatusCode.OK, Shared), (print.Status, print.Header("Cache-Control")));
         Assert.StartsWith("<!DOCTYPE html>", print.Text.TrimStart(), StringComparison.Ordinal);
         Assert.Contains("<title>Jam (print)</title>", print.Text, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:title\" content=\"Jam\"", print.Text, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:type\" content=\"article\"", print.Text, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:url\" content=\"https://www.example.com/en/jam/print\"", print.Text, StringComparison.Ordinal);
         Assert.Contains("<h1 class=\"print\">Jam</h1>", print.Text, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"canonical\" href=\"https://www.example.com/en/jam/print\"", print.Text, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"alternate\" hreflang=\"nb\" href=\"https://www.example.com/nb/syltetoy/print\"", print.Text, StringComparison.Ordinal);

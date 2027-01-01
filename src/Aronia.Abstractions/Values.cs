@@ -25,8 +25,8 @@ public readonly record struct FocalPoint(double X, double Y);
 
 /// <summary>
 /// An asset's blob (the <c>blob</c> field kind of the built-in asset types): the uploaded bytes by their SHA-256, the
-/// file name the asset is served under, and an editor's focal point. Media type, size and dimensions come from the blob
-/// when the value is saved (what a client sends for them is ignored).
+/// file name the asset is served under, and an editor's focal point. Media type, size, dimensions, duration and upload
+/// time come from the blob when the value is saved (what a client sends for them is ignored).
 /// </summary>
 public sealed record AssetBlob(string Sha256)
 {
@@ -45,4 +45,7 @@ public sealed record AssetBlob(string Sha256)
 
     /// <summary>Seconds, for video and audio when the host could read it.</summary>
     public double? Duration { get; init; }
+
+    /// <summary>When the file was uploaded, in UTC.</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
 }

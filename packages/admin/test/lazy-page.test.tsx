@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { Component, Suspense, type ReactNode } from "react";
 import { type Mock, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { assistantConfig, assistantHost } from "../testing/assistantFixtures.js";
-import { holdReload, lazyPage, PageLoadError } from "../src/lazyPage.js";
+import { holdReload, lazyPage, PAGE_PENDING_MS, PageLoadError } from "../src/lazyPage.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow } from "./harness.js";
 
 vi.mock("../src/pages/People.js", () => {
@@ -147,5 +147,104 @@ describe("a page whose script is gone", () => {
     await screen.findByTestId("page-not-loaded");
     expect(reload).not.toHaveBeenCalled();
     expect(screen.getByTestId<HTMLTextAreaElement>("assistant-box").value).toBe("Shorten the introduction");
+  });
+});
+
+describe("a page that loads on first use", () => {
+  const flush = async (times = 3) => {
+    for (let i = 0; i < times; i++) {
+      await act(async () => {
+        await Promise.resolve();
+      });
+    }
+  };
+
+  it("shows a page whose script arrives quickly without waiting for a timer or a Suspense fallback", async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: () => void;
+      const script = new Promise<void>((resolve) => (release = resolve));
+      const Page = lazyPage(async () => {
+        await script;
+        return { default: () => <h1>Opened</h1> };
+      });
+      render(
+        <Suspense fallback={<p>Waiting</p>}>
+          <Page />
+        </Suspense>,
+      );
+      // Nothing is shown yet, and no fallback was committed (so React's 300 ms fallback throttle never starts).
+      expect(screen.queryByText("Waiting")).toBeNull();
+      release();
+      await flush();
+      expect(screen.getByRole("heading", { level: 1, name: "Opened" })).toBeTruthy();
+      expect(screen.queryByText("Waiting")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows the fallback after PAGE_PENDING_MS when the script is slow, and the page when it arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      let release!: () => void;
+      const script = new Promise<void>((resolve) => (release = resolve));
+      const Page = lazyPage(
+        async () => {
+          await script;
+          return { default: () => <h1>Opened</h1> };
+        },
+        () => <p>Still loading</p>,
+      );
+      render(<Page />);
+      expect(screen.queryByText("Still loading")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(PAGE_PENDING_MS - 1);
+      });
+      expect(screen.queryByText("Still loading")).toBeNull();
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByText("Still loading")).toBeTruthy();
+      release();
+      await flush();
+      expect(screen.getByRole("heading", { level: 1, name: "Opened" })).toBeTruthy();
+      expect(screen.queryByText("Still loading")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("warms the script without the upgrade check, and a failed warm is tried again on preload", async () => {
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    let tries = 0;
+    const Page = lazyPage(async () => {
+      tries++;
+      if (tries === 1) throw new TypeError("Importing a module script failed.");
+      return { default: () => <h1>Opened</h1> };
+    });
+    Page.warm();
+    await flush();
+    expect(tries).toBe(1);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    // A pointer moving on the link again doesn't ask the missing script over and over.
+    Page.warm();
+    await flush();
+    expect(tries).toBe(1);
+    await Page.preload();
+    expect(tries).toBe(2);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(reload).not.toHaveBeenCalled();
+    render(<Page />);
+    expect(screen.getByRole("heading", { level: 1, name: "Opened" })).toBeTruthy();
+  });
+
+  it("preload rejects with PageLoadError when the host still serves this build", async () => {
+    vi.stubGlobal("fetch", serves("old"));
+    const Page = lazyPage(() => Promise.reject(new TypeError("Importing a module script failed.")));
+    await expect(Page.preload()).rejects.toBeInstanceOf(PageLoadError);
+    expect(reload).not.toHaveBeenCalled();
   });
 });

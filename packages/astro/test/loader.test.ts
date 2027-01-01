@@ -395,6 +395,9 @@ describe("a static Astro build over the loader", () => {
     expect(html("")).toMatch(/<picture class="hero-picture"><source type="image\/avif" srcset="[^"]+fmt=avif 750w"/);
     // An editing attribute passed to the image lands on its <img>, so the preview can outline and open the field.
     expect(html("")).toMatch(/<img class="[^"]*" data-aronia="fixture:en:hero"|<img data-aronia="fixture:en:hero"/);
+    expect(html("")).toContain('<meta property="og:title" content="Welcome"');
+    expect(html("")).toContain('<meta property="og:type" content="website"');
+    expect(html("")).toContain('<meta property="og:url" content="/"');
     expect(html("head")).toContain('<meta property="og:image" content="https://www.example.com/share.jpg"');
     expect(html("head")).toContain('<meta property="og:image:alt" content="A lake"');
     expect(html("head")).toContain('<meta property="og:image:width" content="800"');

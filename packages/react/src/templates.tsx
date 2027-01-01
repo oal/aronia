@@ -16,6 +16,10 @@ export interface TemplateHead {
   noIndex?: boolean;
   /** A canonical URL in place of the page's own (a paged list's), as `seoHead` takes it. */
   canonical?: string | null;
+  /** The Open Graph type, `og:type`: `website` by default, `article` for a post, say. */
+  type?: string;
+  /** The title link previews show (`og:title`), when it differs from the document's title. */
+  shareTitle?: string | null;
   /** The image a link to the page shows (`shareImageOf(asset, preset)`): `og:image` with its alt text and size, and a large Twitter card. */
   image?: ShareImage | null;
 }
@@ -81,6 +85,8 @@ export interface PageHead {
   description: string | null;
   noIndex?: boolean;
   canonical?: string | null;
+  type?: string;
+  shareTitle?: string | null;
   image?: ShareImage | null;
   /** The template's `jsonLd` for this page, when it has one. */
   jsonLd?: JsonLdPieces;
@@ -101,6 +107,8 @@ export function pageHead<S extends SchemaShape>(templates: Templates<S>, page: R
       description: own.description ?? null,
       ...(own.noIndex !== undefined ? { noIndex: own.noIndex } : {}),
       ...(own.canonical !== undefined ? { canonical: own.canonical } : {}),
+      ...(own.type !== undefined ? { type: own.type } : {}),
+      ...(own.shareTitle !== undefined ? { shareTitle: own.shareTitle } : {}),
       ...(own.image !== undefined ? { image: own.image } : {}),
     }),
     ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(page.entry, context) } : {}),

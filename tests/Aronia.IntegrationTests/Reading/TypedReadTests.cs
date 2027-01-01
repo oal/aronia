@@ -7,6 +7,7 @@ using Aronia.Problems;
 using Aronia.Query;
 using Aronia.Reading;
 using Aronia.Schema;
+using Aronia.Serialization;
 using Aronia.Testing;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -137,7 +138,13 @@ public sealed class TypedReadTests : IDisposable
         Assert.Equal(["Hiking", "Camping"], essay.Topics.Select(t => t.Title));
         // The image and the link, as the stub has them.
         var stub = rest.Json["entry"]!["fields"]!["hero"]!;
-        Assert.Equal(new AssetFile { Url = (string)stub["url"]!, MediaType = "image/jpeg", Width = 640, Height = 480, Alt = "A ridge", Decorative = true, FocalPoint = new FocalPoint(0.25, 0.75) }, essay.Hero!.File);
+        Assert.NotNull(stub["createdAt"]);
+        Assert.Null(stub["duration"]);
+        Assert.Equal(new AssetFile
+        {
+            Url = (string)stub["url"]!, MediaType = "image/jpeg", Width = 640, Height = 480, CreatedAt = FieldJson.ItemInstant(stub["createdAt"]!),
+            Alt = "A ridge", Decorative = true, FocalPoint = new FocalPoint(0.25, 0.75),
+        }, essay.Hero!.File);
         Assert.Equal(HttpStatusCode.OK, (await host.Query.GetAsync(new Uri(essay.Hero.File!.Url!, UriKind.RelativeOrAbsolute), Ct)).StatusCode);
         Assert.Equal(("/en?a=1#top", "Home", "en"), (essay.More!.Url, essay.More.Title, essay.More.UrlLocale));
 

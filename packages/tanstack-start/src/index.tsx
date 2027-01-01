@@ -3,7 +3,7 @@
 
 import { useRouter, useRouterState, type AnyRouter } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, type ReactNode } from "react";
-import { alternateLinks, canonicalUrl, jsonLd, siteOrigin, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type ShareImage, type SiteOrigin } from "@aronia-cms/client";
+import { alternateLinks, canonicalUrl, jsonLd, openGraph, siteOrigin, type AnyEntry, type BaseOptions, type JsonLdGraph, type JsonLdInput, type JsonLdPieces, type ResolvedEntry, type ShareImage, type SiteOrigin } from "@aronia-cms/client";
 import { countMissing, countView } from "@aronia-cms/client/statistics";
 import { PreviewBridge, PreviewProvider, usePreview } from "@aronia-cms/react";
 import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
@@ -107,10 +107,10 @@ export interface AroniaHead {
 
 /**
  * The page head for a resolved page (docs/spec/07-frontend.md#seo-and-i18n-helpers): the title and description, the
- * canonical URL, and `hreflang` alternates for every locale the page has a path in, absolute on the site's origin
- * (`site`, from `cms.site()`) or an explicit `baseUrl`. Pages in preview, and every page of a site that isn't
- * indexable (by default every environment but production) or couldn't be read (`site: null`), are `noindex`.
- * With an absolute URL the page gets its structured data too, one JSON-LD graph.
+ * canonical URL, `hreflang` alternates for every locale the page has a path in (absolute on the site's origin, `site`,
+ * from `cms.site()`, or an explicit `baseUrl`), the Open Graph tags and the structured data. Pages in preview, and
+ * every page of a site that isn't indexable (by default every environment but production) or couldn't be read
+ * (`site: null`), are `noindex`. With an absolute URL the page gets its structured data too, one JSON-LD graph.
  * The head carries no stega marks (docs/spec/07-frontend.md#stega).
  */
 export function seoHead(
@@ -138,7 +138,16 @@ export function seoHead(
      * reachable by the public (or a proxy must send `/api/query/v1/assets` to the CMS).
      */
     image?: ShareImage | null;
-    /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
+    /**
+     * The site's share image, used when the page has none (`image`): `og:image` and its alt text and size, and
+     * `twitter:card`. Same URL rules as `image`.
+     */
+    defaultImage?: ShareImage | null;
+    /** The Open Graph type, `og:type`: `website` by default; an empty string leaves it out. `article` for a post, say. */
+    type?: string | null;
+    /** The title link previews show (`og:title`), when it differs from the document's title. Default: the title. */
+    shareTitle?: string | null;
+    /** The site's name, for `og:site_name` and the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
     siteName?: string | null;
     /** Who publishes the site: the structured data's `Organization` (or `Person`). Relative string `url`, `logo` and `image` values are made absolute on the page's origin. */
     organization?: JsonLdInput | null;
@@ -156,20 +165,26 @@ export function seoHead(
   if ((options.noIndex ?? false) || options.site === null || options.site?.indexable === false) meta.push({ name: "robots", content: "noindex" });
   const origin = options.baseUrl ?? (options.site ? (siteOrigin(options.site, page.entry.locale) ?? undefined) : undefined);
   const ownImage = options.image ? stegaClean(options.image) : null;
-  if (ownImage?.url && origin !== undefined) {
-    const url = /^[a-z][a-z0-9+.-]*:/i.test(ownImage.url) ? ownImage.url : origin.replace(/\/+$/, "") + (ownImage.url.startsWith("/") ? ownImage.url : `/${ownImage.url}`);
-    meta.push({ property: "og:image", content: url });
-    if (ownImage.alt) meta.push({ property: "og:image:alt", content: ownImage.alt });
-    if (ownImage.width !== undefined) meta.push({ property: "og:image:width", content: String(ownImage.width) });
-    if (ownImage.height !== undefined) meta.push({ property: "og:image:height", content: String(ownImage.height) });
-    meta.push({ name: "twitter:card", content: "summary_large_image" });
-  }
+  const defaultImage = options.defaultImage ? stegaClean(options.defaultImage) : null;
   const links: AroniaHead["links"] = [];
   const baseOptions: BaseOptions = {
     ...(options.baseUrl !== undefined ? { baseUrl: options.baseUrl } : {}),
     ...(options.site ? { site: options.site } : {}),
   };
   const canonical = canonicalUrl(page, { ...baseOptions, canonical: options.canonical });
+  for (const tag of openGraph({
+    title,
+    description: description ?? null,
+    type: options.type,
+    url: canonical,
+    siteName: options.siteName,
+    shareTitle: stegaClean(options.shareTitle ?? null),
+    image: ownImage,
+    defaultImage,
+    origin,
+  })) {
+    meta.push(tag);
+  }
   if (canonical) links.push({ rel: "canonical", href: canonical });
   for (const alternate of alternateLinks(page.entry, { ...baseOptions, ...(options.xDefault !== undefined ? { xDefault: options.xDefault } : {}) })) {
     links.push({ rel: "alternate", hrefLang: alternate.hreflang, href: alternate.href });
