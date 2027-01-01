@@ -191,4 +191,4 @@ export interface NoticeProps {
 export type { AuthoringClient };
 
 // Sections: the section an extension adds, its props, links and leave question.
-export type { AdminIconName, EntryLinkProps, ExtensionSection, LeaveQuestionTexts, SectionLinkProps, SectionNavigate, SectionProps, SectionTarget } from "./sections.js";
+export type { EntryLinkProps, ExtensionSection, LeaveQuestionTexts, SectionLinkProps, SectionNavigate, SectionProps, SectionTarget } from "./sections.js";

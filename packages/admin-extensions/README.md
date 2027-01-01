@@ -54,7 +54,7 @@ Outside the admin, the package provides types and constants only: using a functi
 An extension may also declare one section in C# with `.Section(s => s.Title("en", "Opening hours").Icon("clock").ShownFor("entries.find"))` (English title required, plus the admin's icon and operations). It is served at `/admin/{extension}` and listed in the panel, Find and the trail for people who have one of its operations.
 
 ```tsx
-import { SectionLink, useMessages, type SectionProps } from "@aronia-cms/admin-extensions";
+import { defineExtension, SectionLink, useMessages, type SectionProps } from "@aronia-cms/admin-extensions";
 
 function HoursSection({ path, search }: SectionProps) {
   const t = useMessages({ en: { weekdays: "See weekdays" }, nb: { weekdays: "Se ukedagene" } });
@@ -67,7 +67,6 @@ function HoursSection({ path, search }: SectionProps) {
 }
 
 export default defineExtension({
-  editors: { week: { component: WeekEditor, labelling: "group" } },
   section: { component: HoursSection },
 });
 ```

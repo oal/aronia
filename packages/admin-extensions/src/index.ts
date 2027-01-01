@@ -8,7 +8,6 @@ export { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 export type { AdminExtensionsApiVersion } from "./version.js";
 export type {
   AdminExtension,
-  AdminIconName,
   AuthoringClient,
   ButtonProps,
   CheckboxFieldProps,

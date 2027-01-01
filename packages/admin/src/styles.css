@@ -3608,6 +3608,14 @@ table.list tbody tr:hover td {
 }
 /* The admin's own places and the person fit on one line on the narrowest phones: the icons over their names. An extension's take another line. */
 @media (max-width: 367px) {
+  .panel-nav-foot .nav-list {
+    flex-wrap: nowrap;
+    justify-content: space-between;
+  }
+  .panel-nav-foot .nav-list:has(> :nth-child(5)) {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+  }
   .panel-nav-foot .nav-link {
     flex-direction: column;
     justify-content: center;

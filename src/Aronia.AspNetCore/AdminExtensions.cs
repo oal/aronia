@@ -266,11 +266,6 @@ internal static class AdminExtensionLoader
                 failures.Add($"The admin extension '{name}' is registered twice. Register each admin extension once with AddAdminExtension().");
                 continue;
             }
-            if (AdminExtensionRegistry.ReservedNames.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                failures.Add($"The admin extension '{name}' has the name of one of the admin's own addresses. Choose another name for it.");
-                continue;
-            }
             if (!TryReadSection(name, declaration.Sections, catalog, failures, out var section))
             {
                 continue;
@@ -402,6 +397,11 @@ internal static class AdminExtensionLoader
         if (calls.Count > 1)
         {
             failures.Add($"The admin extension '{name}' calls Section() more than once. An extension has one section.");
+            return false;
+        }
+        if (AdminExtensionRegistry.ReservedNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            failures.Add($"The admin extension '{name}' has the name of one of the admin's own addresses. Choose another name for it.");
             return false;
         }
         var declaration = calls[0];

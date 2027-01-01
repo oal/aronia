@@ -165,3 +165,10 @@ it("keeps a link's address in its own direction, whatever the link's text holds"
   expect(css).toMatch(/\.link-note \{\s*unicode-bidi: isolate;\s*direction: ltr;/);
   expect(css).toMatch(/\.review-link,\s*\.internal-link \{\s*unicode-bidi: isolate;/);
 });
+
+it("keeps the panel foot on one line at 320 px unless it has a fifth link", () => {
+  const css = read("../src/styles.css");
+  expect(css).toMatch(
+    /@media \(max-width: 367px\) \{\s*\.panel-nav-foot \.nav-list \{\s*flex-wrap: nowrap;\s*justify-content: space-between;\s*\}\s*\.panel-nav-foot \.nav-list:has\(> :nth-child\(5\)\) \{\s*flex-wrap: wrap;\s*justify-content: flex-start;\s*\}/,
+  );
+});

@@ -2,69 +2,76 @@
 // extension's default export adds, what the admin gives its component, the links and the question before leaving.
 import type { ComponentType, ReactNode } from "react";
 
-/** One of the admin's icons, by name (the short list the extension API offers, checked by the host at startup). */
-export type AdminIconName =
-  | "home"
-  | "changesets"
-  | "settings"
-  | "chart"
-  | "inbox"
-  | "content"
-  | "folder"
-  | "pencil"
-  | "trash"
-  | "restore"
-  | "menu"
-  | "filter"
-  | "close"
-  | "chevronDown"
-  | "chevronUp"
-  | "chevronRight"
-  | "arrowLeft"
-  | "arrowRight"
-  | "check"
-  | "plus"
-  | "copy"
-  | "more"
-  | "history"
-  | "arrowUp"
-  | "arrowDown"
-  | "upload"
-  | "alert"
-  | "review"
-  | "clock"
-  | "agent"
-  | "mine"
-  | "system"
-  | "play"
-  | "bolt"
-  | "people"
-  | "signOut"
-  | "globe"
-  | "key"
-  | "link"
-  | "site"
-  | "preview"
-  | "external"
-  | "reload"
-  | "desktop"
-  | "tablet"
-  | "phone"
-  | "collapse"
-  | "expand"
-  | "info"
-  | "image"
-  | "search"
-  | "grid"
-  | "list"
-  | "video"
-  | "audio"
-  | "file"
-  | "focus"
-  | "lock"
-  | "point"
-  | "swap"
-  | "spark";
+/**
+ * The admin's icons an extension's section may use (the short list the extension API offers, checked by the host at
+ * startup). tests/fixtures/admin-sections/icons.json keeps this list, the host's and the admin's together.
+ */
+export const ADMIN_ICON_NAMES = [
+  "home",
+  "changesets",
+  "settings",
+  "chart",
+  "inbox",
+  "content",
+  "folder",
+  "pencil",
+  "trash",
+  "restore",
+  "menu",
+  "filter",
+  "close",
+  "chevronDown",
+  "chevronUp",
+  "chevronRight",
+  "arrowLeft",
+  "arrowRight",
+  "check",
+  "plus",
+  "copy",
+  "more",
+  "history",
+  "arrowUp",
+  "arrowDown",
+  "upload",
+  "alert",
+  "review",
+  "clock",
+  "agent",
+  "mine",
+  "system",
+  "play",
+  "bolt",
+  "people",
+  "signOut",
+  "globe",
+  "key",
+  "link",
+  "site",
+  "preview",
+  "external",
+  "reload",
+  "desktop",
+  "tablet",
+  "phone",
+  "collapse",
+  "expand",
+  "info",
+  "image",
+  "search",
+  "grid",
+  "list",
+  "video",
+  "audio",
+  "file",
+  "focus",
+  "lock",
+  "point",
+  "swap",
+  "spark",
+] as const;
+
+/** One of the admin's icons, by name. */
+export type AdminIconName = (typeof ADMIN_ICON_NAMES)[number];
 
 /** What the admin gives a section's page. */
 export interface SectionProps {
