@@ -1768,8 +1768,8 @@ The browser flows in `e2e-admin.sh` run on the scripted model.
     or `CLAUDE.md`; `--out <dir>` writes only it.
   - the block between `<!-- aronia:begin version=… hash=… -->` and `<!-- aronia:end -->` in `AGENTS.md` (created when
     missing, appended when absent, replaced when stale), and `CLAUDE.md` with `@AGENTS.md` when missing. A `CLAUDE.md`
-    importing it (`@AGENTS.md` or `@./AGENTS.md` anywhere) or resolving to `AGENTS.md`'s file is current; without the
-    import it gets a warning; a dangling link is refused naming its target. Text outside the block stays the project's.
+    importing it (`@AGENTS.md` or `@./AGENTS.md` anywhere) or resolving to `AGENTS.md`'s file is current; without it, a
+    warning; a dangling link is refused naming its target. Text outside the block stays the project's.
   - Front matter and begin line record version and hash; local edits stay unless `--force`. Before the first write every
     target is checked: strict UTF-8 (byte order mark kept, other encodings refused), writable targets, project links
     inside the project, markers, edited copies. Writes use a temporary file in the resolved target's folder, keep its
@@ -1792,10 +1792,10 @@ The model guide covers pages, entries, standalone components and plain records, 
 abstract base records, dates and instants, `[RenamedFrom]`, `[Retired]`, schema plans and diagnostics; a missing page
 template or component view is a type error.
 
-For a front end it can tell from the files (TanStack Start/React or Astro from package.json dependencies read as JSON,
-Razor from the host csproj's PackageReference/ProjectReference items, inside the project's git root or aronia.json's
-folder) it prints one fixed short example with made-up types; a headless project, several front ends or malformed
-package.json gets the short pointer only.
+For a recognized front end (TanStack Start/React or Astro from package.json dependencies read as JSON, Razor from the
+host csproj's PackageReference/ProjectReference items, inside the project's git root or aronia.json's folder) it prints
+one fixed short example with made-up types; a headless project, several front ends or bad package.json get the short
+pointer only. The reference notes give what a slug and list key may be.
 
 Values table and examples are checked: every shape applies without refusal, "Not" shapes and a null list item are
 refused, every `FieldKind` has a row, the field types table compiles, and the examples equal their fixtures.
@@ -1804,8 +1804,8 @@ In a git repository with `aronia.json` in a subfolder, installing beside it warn
 won't find the files (unless both skill copies and the block are there), gives the `skill install --out` commands for
 both root folders through `Invocation`, and names the root `AGENTS.md` block; it never writes there unasked.
 `aronia doctor` checks root skill folders and block when present, naming `skill print --agents` for a stale block.
-Agents prefer the user's skill copy, so installing warns while one exists, and `doctor` says to remove it when a project
-has both.
+Agents prefer the user's skill copy: installing warns while one exists, and `doctor` says to remove it when both
+exist.
 
 - The host serves no `/llms.txt` (dropped in M19-C): the address belongs to the site, and the skill, MCP, OpenAPI
   (`/api/authoring/v1/openapi.json`, `/api/query/v1/openapi.json`) and `aronia ops` describe the APIs and the model. A site
