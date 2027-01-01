@@ -8,8 +8,8 @@
 //   node scripts/import-docs.mjs [base URL, default https://getaronia.com] [--allow-fewer-pages]
 //
 // The base URL is only where pages are fetched from: links in the pages are always resolved against
-// https://getaronia.com, and only links to getaronia.com or the base URL's host are rewritten. A stored link to a
-// non-getaronia base host fails the import.
+// https://getaronia.com, and only links to getaronia.com or the base URL's host are rewritten. Such a link to
+// a page outside the import is stored as a https://getaronia.com link.
 //
 // Leaves out /docs/compare/** and the tag pages. Refuses to replace a committed snapshot with fewer than 80% of its
 // pages unless --allow-fewer-pages is passed (an empty target folder is allowed), non-Markdown pages, pages that
@@ -219,6 +219,18 @@ function rewriteLinksInLine(line, currentPage, pageIds) {
   return stripInlineCode(line, rewrite);
 }
 
+/** Whether a link goes to the site being imported. A local site may write its address as localhost or 127.0.0.1. */
+function isBaseHost(url) {
+  const loopback = ["localhost", "127.0.0.1", "[::1]"];
+  return url.host === base.host
+    || (loopback.includes(url.hostname) && loopback.includes(base.hostname) && url.port === base.port);
+}
+
+/** A web address at the same path on the public site. */
+function publicUrl(url) {
+  return new URL(url.pathname + url.search + url.hash, DOCS_ORIGIN).href;
+}
+
 function rewriteDestination(inside, currentPage, pageIds) {
   const match = /^(\s*)(\S+)(.*)$/s.exec(inside);
   if (!match) {
@@ -239,9 +251,7 @@ function rewriteDestination(inside, currentPage, pageIds) {
   if (url.protocol !== "http:" && url.protocol !== "https:") {
     return null;
   }
-  const hostAllowed = url.hostname.toLowerCase() === DOCS_HOST
-    || url.host.toLowerCase() === base.host.toLowerCase();
-  if (!hostAllowed) {
+  if (url.hostname.toLowerCase() !== DOCS_HOST && !isBaseHost(url)) {
     // Links to other sites stay as they are.
     return null;
   }
@@ -256,8 +266,8 @@ function rewriteDestination(inside, currentPage, pageIds) {
   if (target !== null) {
     return `${lead}${canonicalPath(target)}${url.hash}${tail}`;
   }
-  // Links to getaronia.com (or the base host) outside the import stay absolute on that host.
-  return `${lead}${url.href}${tail}`;
+  // A link to a page outside the import goes to the public site, also when the import came from a local one.
+  return `${lead}${publicUrl(url)}${tail}`;
 }
 
 /** Lines of a block, with fenced code (even inside blockquotes) left alone. */
@@ -280,82 +290,15 @@ function rewriteLinks(text, currentPage, pageIds) {
       out.push(line);
       continue;
     }
+    // The line that ends each page is a plain address, not a link.
+    const source = /^Source: (https?:\/\/\S+)$/.exec(line);
+    if (source && URL.canParse(source[1]) && isBaseHost(new URL(source[1]))) {
+      out.push(`Source: ${publicUrl(new URL(source[1]))}`);
+      continue;
+    }
     out.push(rewriteLinksInLine(line, currentPage, pageIds));
   }
   return out.join("\n");
-}
-
-/** Calls visit with every Markdown link destination outside fences and inline code. */
-function forEachLinkDestination(text, visit) {
-  const lines = text.split("\n");
-  let fence = null;
-  for (const line of lines) {
-    const inner = line.replace(/^(?: {0,3}> ?)*/, "");
-    if (fence) {
-      if (new RegExp(`^ {0,3}${fence.char}{${fence.length},}\\s*$`).test(inner)) {
-        fence = null;
-      }
-      continue;
-    }
-    const open = /^ {0,3}(`{3,}|~{3,})/.exec(inner);
-    if (open) {
-      fence = { char: open[1][0], length: open[1].length };
-      continue;
-    }
-    let i = 0;
-    while (i < line.length) {
-      if (line[i] === "`") {
-        let run = 1;
-        while (i + run < line.length && line[i + run] === "`") run++;
-        const marker = "`".repeat(run);
-        const close = line.indexOf(marker, i + run);
-        if (close >= 0) {
-          i = close + run;
-          continue;
-        }
-      }
-      const at = line.indexOf("](", i);
-      if (at < 0) {
-        break;
-      }
-      let depth = 1;
-      let j = at + 2;
-      while (j < line.length && depth > 0) {
-        if (line[j] === "(") depth++;
-        else if (line[j] === ")") depth--;
-        if (depth > 0) j++;
-      }
-      if (depth !== 0) {
-        break;
-      }
-      const inside = line.slice(at + 2, j);
-      const match = /^(\s*)(\S+)(.*)$/s.exec(inside);
-      if (match) {
-        visit(match[2]);
-      }
-      i = j + 1;
-    }
-  }
-}
-
-function checkStoredLinks(relative, markdown) {
-  if (base.hostname.toLowerCase() === DOCS_HOST) {
-    return;
-  }
-  forEachLinkDestination(markdown, (destination) => {
-    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(destination) && !/^https?:/i.test(destination)) {
-      return;
-    }
-    let url;
-    try {
-      url = new URL(destination, new URL("/docs", DOCS_ORIGIN));
-    } catch {
-      return;
-    }
-    if (url.host.toLowerCase() === base.host.toLowerCase()) {
-      throw new Error(`Stored page ${relative} has a link to the import host ${base.host}: '${destination}'. Links must resolve against ${DOCS_ORIGIN}; fix the page or import from a site without that link.`);
-    }
-  });
 }
 
 function validatePage(relative, pathname, text) {
@@ -483,7 +426,6 @@ async function main() {
   for (const [relative] of entries) {
     const id = pageIdOf(relative);
     const rewritten = rewriteLinks(fetched.get(relative), id, pageIds).replace(/\n*$/, "\n");
-    checkStoredLinks(relative, rewritten);
     final.set(relative, rewritten);
   }
   checkPathConflicts([...final.keys()]);
