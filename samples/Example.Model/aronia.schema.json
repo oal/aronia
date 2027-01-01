@@ -1,6 +1,6 @@
 {
   "formatVersion": 1,
-  "hash": "sha256:86893e15fc3f49f6f2eb24ce829510397fd7b0233a0c45c71d4247a17c9c4d18",
+  "hash": "sha256:6724c929ddbd8c3ad1bb3fd7afae47b6aaf0f8c195bb5ef9e80c7e958b130523",
   "sites": [
     {
       "id": "docs",
@@ -1617,6 +1617,21 @@
           "builtIn": false,
           "targets": ["form"],
           "label": "Form"
+        },
+        {
+          "key": "openingHours",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningHours",
+          "label": "Opening hours",
+          "description": "Shown under the text.",
+          "editor": "opening-hours/week"
         }
       ]
     },
@@ -2062,6 +2077,153 @@
       ]
     },
     {
+      "name": "OpeningDay",
+      "fields": [
+        {
+          "key": "opens",
+          "kind": "time",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Opens"
+        },
+        {
+          "key": "closes",
+          "kind": "time",
+          "format": null,
+          "required": false,
+          "nullable": true,
+          "localized": false,
+          "default": null,
+          "constraints": {},
+          "builtIn": false,
+          "label": "Closes",
+          "description": "Leave both times empty when it is closed."
+        }
+      ]
+    },
+    {
+      "name": "OpeningHours",
+      "fields": [
+        {
+          "key": "monday",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "opens": null,
+            "closes": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningDay",
+          "label": "Monday"
+        },
+        {
+          "key": "tuesday",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "opens": null,
+            "closes": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningDay",
+          "label": "Tuesday"
+        },
+        {
+          "key": "wednesday",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "opens": null,
+            "closes": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningDay",
+          "label": "Wednesday"
+        },
+        {
+          "key": "thursday",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "opens": null,
+            "closes": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningDay",
+          "label": "Thursday"
+        },
+        {
+          "key": "friday",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "opens": null,
+            "closes": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningDay",
+          "label": "Friday"
+        },
+        {
+          "key": "saturday",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "opens": null,
+            "closes": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningDay",
+          "label": "Saturday"
+        },
+        {
+          "key": "sunday",
+          "kind": "object",
+          "format": null,
+          "required": false,
+          "nullable": false,
+          "localized": false,
+          "default": {
+            "opens": null,
+            "closes": null
+          },
+          "constraints": {},
+          "builtIn": false,
+          "object": "OpeningDay",
+          "label": "Sunday"
+        }
+      ]
+    },
+    {
       "name": "SeoMeta",
       "fields": [
         {
@@ -2249,6 +2411,16 @@
       "FactSource.name": "Navn",
       "MenuLink.label": "Tekst",
       "MenuLink.target": "Lenker til",
+      "OpeningDay.closes": "Stenger",
+      "OpeningDay.closes:description": "La begge tidene st\u00e5 tomme n\u00e5r det er stengt.",
+      "OpeningDay.opens": "\u00c5pner",
+      "OpeningHours.friday": "Fredag",
+      "OpeningHours.monday": "Mandag",
+      "OpeningHours.saturday": "L\u00f8rdag",
+      "OpeningHours.sunday": "S\u00f8ndag",
+      "OpeningHours.thursday": "Torsdag",
+      "OpeningHours.tuesday": "Tirsdag",
+      "OpeningHours.wednesday": "Onsdag",
       "SeoMeta.description": "Beskrivelse",
       "SeoMeta.noIndex": "Skjul for s\u00f8kemotorer",
       "SeoMeta.title": "Tittel",
@@ -2391,6 +2563,8 @@
       "landingPage.body": "Tekst",
       "landingPage.form": "Skjema",
       "landingPage.heading": "Overskrift",
+      "landingPage.openingHours": "\u00c5pningstider",
+      "landingPage.openingHours:description": "Vises under teksten.",
       "landingPage.slug": "Adresse",
       "landingPage.summary": "Sammendrag",
       "landingPage:description": "En side i nettstedets tre, for eksempel forsiden.",

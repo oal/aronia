@@ -1,6 +1,24 @@
 import { readAssistantConfig, type AssistantConfig } from "./assistant/wire.js";
 import { BUNDLED_LANGUAGES, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 
+/**
+ * An admin extension the host registered (ADR 0047): its API version, where its built files are, and the
+ * editors it adds. Known before any of its code loads.
+ */
+export interface AdminExtensionConfig {
+  readonly name: string;
+  /** The extension API version it was built for; the admin uses only its own. */
+  readonly api: number;
+  /** The address its files are served under, ending with `/`. */
+  readonly base: string;
+  /** The entry script's file name under `base`. */
+  readonly script: string;
+  /** Its stylesheet file names under `base`. */
+  readonly styles: readonly string[];
+  /** The field editor names it exports. */
+  readonly editors: readonly string[];
+}
+
 /** What the host tells the page when it serves it (a meta tag, so the page needs no inline script). Each site's preview address is sites.list's. */
 export interface AdminConfig {
   /** The UI languages the host ships (the core's UiLanguages) that this bundle has a catalog for; English first when there. */
@@ -11,6 +29,34 @@ export interface AdminConfig {
   live: boolean;
   /** The media types besides images that uploads.file gives a thumbnail of (the host's thumbnailer); none without one. */
   thumbnails: readonly string[];
+  /** Admin extensions the host registered, by name; none when absent. */
+  extensions: readonly AdminExtensionConfig[];
+}
+
+const nonEmptyStrings = (value: unknown): string[] =>
+  Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
+
+/** Reads `aronia-config`'s `extensions` object; a malformed entry is left out, as it is for the rest of the config. */
+export function readExtensions(raw: unknown): AdminExtensionConfig[] {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
+  return Object.entries(raw as Record<string, unknown>).flatMap(([name, value]): AdminExtensionConfig[] => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
+    const o = value as Record<string, unknown>;
+    const api = o["api"];
+    const base = o["base"];
+    const script = o["script"];
+    if (typeof api !== "number" || !Number.isInteger(api) || api < 1) return [];
+    if (typeof base !== "string" || !base.startsWith("/") || !base.endsWith("/")) return [];
+    if (typeof script !== "string" || script.length === 0) return [];
+    return [{
+      name,
+      api,
+      base,
+      script,
+      styles: nonEmptyStrings(o["styles"]),
+      editors: nonEmptyStrings(o["editors"]),
+    }];
+  });
 }
 
 /** The languages both the host and this bundle have; every bundled one when the host names none (the Vite dev server). */
@@ -30,8 +76,9 @@ export function readConfig(doc: Document = document): AdminConfig {
       assistant: readAssistantConfig(o["assistant"]),
       live: o["live"] !== false,
       thumbnails: Array.isArray(o["thumbnails"]) ? o["thumbnails"].filter((type) => typeof type === "string") : [],
+      extensions: readExtensions(o["extensions"]),
     };
   } catch {
-    return { languages: BUNDLED_LANGUAGES, assistant: null, live: true, thumbnails: [] };
+    return { languages: BUNDLED_LANGUAGES, assistant: null, live: true, thumbnails: [], extensions: [] };
   }
 }

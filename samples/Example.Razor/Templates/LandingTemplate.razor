@@ -38,6 +38,21 @@ else
             </div>
             <SectionNavigation />
         </div>
+        @if (Entry.OpeningHours is { } hours)
+        {
+            <section class="hours" aria-labelledby="hours-heading" @attributes="Edit(p => p.OpeningHours)">
+                <h2 id="hours-heading">@Request.Words().OpeningHours</h2>
+                <dl>
+                    @foreach (var (day, open) in Week(hours))
+                    {
+                        <div>
+                            <dt>@Words.Weekday(day)</dt>
+                            <dd>@Request.Words().Hours(open)</dd>
+                        </div>
+                    }
+                </dl>
+            </section>
+        }
         @if (Entry.Form is not null)
         {
             <section class="contact" aria-labelledby="contact-form-heading">
@@ -46,4 +61,12 @@ else
             </section>
         }
     </article>
+}
+
+@code {
+    private static (DayOfWeek Day, OpeningDay Hours)[] Week(OpeningHours week) =>
+    [
+        (DayOfWeek.Monday, week.Monday), (DayOfWeek.Tuesday, week.Tuesday), (DayOfWeek.Wednesday, week.Wednesday), (DayOfWeek.Thursday, week.Thursday),
+        (DayOfWeek.Friday, week.Friday), (DayOfWeek.Saturday, week.Saturday), (DayOfWeek.Sunday, week.Sunday),
+    ];
 }

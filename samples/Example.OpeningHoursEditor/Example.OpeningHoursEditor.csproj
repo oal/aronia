@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- An admin extension as a package of one's own: one registration in C#, and the editor's script built from admin/ and embedded here. -->
+  <ItemGroup>
+    <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <AdminInput Include="admin/src/**;admin/package.json;admin/tsconfig.json;admin/vite.config.ts" />
+    <!-- In this repository the API package is built from source too. -->
+    <AdminInput Include="$(RepoRoot)packages/admin-extensions/src/**;$(RepoRoot)packages/admin-extensions/package.json;$(RepoRoot)packages/client/src/**;$(RepoRoot)pnpm-lock.yaml" />
+  </ItemGroup>
+  <!--
+    Runs when the sources are newer than admin/dist, which is never committed. A project outside this repository runs
+    `npm ci` and `npm run build` in admin/ here. The script below does the same with pnpm, and takes turns with the other
+    projects that build a package. BuildEmbeddedUi=false embeds a dist built elsewhere.
+  -->
+  <Target Name="BuildAdminExtension" Inputs="@(AdminInput)" Outputs="admin/dist/extension.json"
+          Condition="'$(BuildEmbeddedUi)' != 'false' and '$(DesignTimeBuild)' != 'true' and '$(NoBuild)' != 'true'">
+    <PropertyGroup>
+      <AdminInputList>$([MSBuild]::NormalizePath('$(MSBuildProjectDirectory)', '$(IntermediateOutputPath)', 'admin.inputs'))</AdminInputList>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(AdminInputList)" Lines="@(AdminInput->'%(FullPath)')" Overwrite="true" />
+    <Exec Command="node scripts/build-embedded-ui.mjs example-opening-hours extension.json &quot;$(AdminInputList)&quot; build samples/Example.OpeningHoursEditor/admin/dist"
+          WorkingDirectory="$(RepoRoot)" StandardOutputImportance="low" />
+  </Target>
+  <!-- Listed after the build: the files carry their hashes in their names. -->
+  <Target Name="EmbedAdminExtension" BeforeTargets="AssignTargetPaths" DependsOnTargets="BuildAdminExtension"
+          Condition="'$(DesignTimeBuild)' != 'true' and '$(NoBuild)' != 'true'">
+    <Error Condition="!Exists('admin/dist/extension.json')" Text="The editor isn't built: admin/dist/extension.json is missing." />
+    <ItemGroup>
+      <AdminFile Include="admin/dist/**" />
+      <EmbeddedResource Include="@(AdminFile)" LogicalName="opening-hours/%(AdminFile.RecursiveDir)%(AdminFile.Filename)%(AdminFile.Extension)" WithCulture="false" />
+    </ItemGroup>
+  </Target>
+</Project>

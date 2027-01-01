@@ -62,18 +62,38 @@ export interface FieldEditor {
   onPage?: boolean;
 }
 
-/** Editors by `kind` and `kind:format`. */
+/** Chooses an extension's editor for a field, when the field names one and an extension provides it. */
+export type ExtensionEditorResolver = (field: Pick<FieldDef, "kind" | "format"> & { editor?: string | null | undefined }, builtIn: FieldEditor | undefined) => FieldEditor | undefined;
+
+/** Editors by `kind` and `kind:format`, and an optional resolver for a field's named extension editor. */
 export class EditorRegistry {
   private readonly entries = new Map<string, FieldEditor>();
+
+  constructor(private readonly extensionEditor: ExtensionEditorResolver | null = null) {}
 
   register(editor: FieldEditor): this {
     this.entries.set(editor.format ? `${editor.kind}:${editor.format}` : editor.kind, editor);
     return this;
   }
 
-  /** The editor for a field: its kind and format, else its kind, else none. */
-  find(field: Pick<FieldDef, "kind" | "format">): FieldEditor | undefined {
-    return (field.format ? this.entries.get(`${field.kind}:${field.format}`) : undefined) ?? this.entries.get(field.kind);
+  /**
+   * The editor for a field: the extension's when the field names one and the resolver provides it, else the built-in
+   * one of its kind and format, else its kind, else none.
+   */
+  find(field: Pick<FieldDef, "kind" | "format"> & { editor?: string | null | undefined }): FieldEditor | undefined {
+    const builtIn = (field.format ? this.entries.get(`${field.kind}:${field.format}`) : undefined) ?? this.entries.get(field.kind);
+    if (field.editor && this.extensionEditor) {
+      const chosen = this.extensionEditor(field, builtIn);
+      if (chosen !== undefined) return chosen;
+    }
+    return builtIn;
+  }
+
+  /** A copy of this registry with a resolver for extension editors. */
+  withExtensionEditor(extensionEditor: ExtensionEditorResolver): EditorRegistry {
+    const copy = new EditorRegistry(extensionEditor);
+    for (const [key, editor] of this.entries) copy.entries.set(key, editor);
+    return copy;
   }
 
   kinds(): string[] {

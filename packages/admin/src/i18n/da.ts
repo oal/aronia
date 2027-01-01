@@ -921,6 +921,8 @@ export const da: Catalog = {
   "form.noPermission": "Du har ikke tilladelse til at redigere dette felt",
   "form.readOnly": "Skrivebeskyttet",
   "form.noEditor": "Vises som rå data",
+  "form.extensionFallback": "Den sædvanlige editor er ikke tilgængelig nu, så her er en enklere.",
+  "form.extensionFallback.saved": "Den gemmer som normalt.",
   "form.hint.lengthBetween": "{min}–{max} tegn",
   "form.hint.maxLength": { one: "Højst {count} tegn", other: "Højst {count} tegn" },
   "form.hint.minLength": { one: "Mindst {count} tegn", other: "Mindst {count} tegn" },

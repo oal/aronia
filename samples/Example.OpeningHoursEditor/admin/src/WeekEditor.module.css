@@ -1,0 +1,94 @@
+/* The admin's own colors and measures, so dark mode and touch sizes follow. */
+.week {
+  container-type: inline-size;
+}
+.days {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.day {
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--border);
+}
+.day:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.row {
+  display: grid;
+  grid-template-columns: 9rem auto 1fr;
+  align-items: center;
+  gap: 0 var(--space-3);
+  min-height: 40px;
+}
+.times {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+.problems:not(:empty) {
+  margin-top: var(--space-2);
+}
+.copy {
+  justify-self: end;
+}
+.quiet {
+  color: var(--text-2);
+}
+.panel {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+}
+.targets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr));
+  gap: var(--space-1) var(--space-3);
+}
+.actions {
+  display: flex;
+  gap: var(--space-2);
+}
+.remove {
+  margin: var(--space-2) 0 0 calc(-1 * var(--space-3));
+}
+.empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+.hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* In the drawer and on a phone, an open day's times go under its name. */
+@container (max-width: 480px) {
+  .row {
+    grid-template-columns: 1fr auto;
+    min-height: 32px;
+  }
+  .times:is(div) {
+    grid-row: 2;
+    grid-column: 1 / -1;
+    margin-top: var(--space-1);
+  }
+  .times:is(span) {
+    justify-self: end;
+    padding-inline-end: var(--space-3);
+  }
+}
+@media (pointer: coarse) {
+  .row,
+  .targets label {
+    min-height: 44px;
+  }
+}

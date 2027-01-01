@@ -267,6 +267,14 @@ steps:
       summary: Questions about an order, a repair or our gear? Write to us.
       body: { $markdown: "Our workshop reads every message. Tell us what you are writing about and we will get back to you." }
       form: { $key: contact-form }
+      openingHours:
+        monday: { opens: "09:00:00", closes: "17:00:00" }
+        tuesday: { opens: "09:00:00", closes: "17:00:00" }
+        wednesday: { opens: "09:00:00", closes: "17:00:00" }
+        thursday: { opens: "09:00:00", closes: "19:00:00" }
+        friday: { opens: "09:00:00", closes: "17:00:00" }
+        saturday: { opens: "10:00:00", closes: "14:00:00" }
+        sunday: { opens: null, closes: null }
   - set: { $key: contact }
     locale: nb
     fields:

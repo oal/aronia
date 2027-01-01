@@ -183,6 +183,9 @@ importers:
 
   packages/admin:
     dependencies:
+      '@aronia-cms/admin-extensions':
+        specifier: workspace:*
+        version: link:../admin-extensions
       '@aronia-cms/client':
         specifier: workspace:*
         version: link:../client
@@ -195,6 +198,9 @@ importers:
       '@aronia-cms/richtext':
         specifier: workspace:*
         version: link:../richtext
+      '@internationalized/date':
+        specifier: 3.12.4
+        version: 3.12.4
       '@tanstack/react-query':
         specifier: 5.107.1
         version: 5.107.1(@types/react@19.3.3)(react@19.3.1)
@@ -316,6 +322,34 @@ importers:
       storybook:
         specifier: 10.6.8
         version: 10.6.8(@types/react@19.3.3)(prettier@3.10.1)(react@19.3.1)
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
+
+  packages/admin-extensions:
+    dependencies:
+      '@aronia-cms/client':
+        specifier: workspace:*
+        version: link:../client
+    devDependencies:
+      '@types/node':
+        specifier: 26.6.11
+        version: 26.6.11
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: 19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      happy-dom:
+        specifier: 21.0.4
+        version: 21.0.4
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: 19.3.1
+        version: 19.3.1(react@19.3.1)
       vite:
         specifier: 8.4.0
         version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
@@ -513,6 +547,21 @@ importers:
       '@playwright/test':
         specifier: 1.65.0
         version: 1.65.0
+
+  samples/Example.OpeningHoursEditor/admin:
+    devDependencies:
+      '@aronia-cms/admin-extensions':
+        specifier: workspace:*
+        version: link:../../../packages/admin-extensions
+      '@types/react':
+        specifier: 19.3.3
+        version: 19.3.3
+      react:
+        specifier: 19.3.1
+        version: 19.3.1
+      vite:
+        specifier: 8.4.0
+        version: 8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1)
 
   samples/web:
     dependencies:

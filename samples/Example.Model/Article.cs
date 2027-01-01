@@ -88,6 +88,10 @@ public sealed partial record LandingPage : IPage<LandingPage>
     /// <summary>The contact form, where the page shows one.</summary>
     [RequiresTargetLanguage, Display("Form")]
     public Ref<FormEntry>? Form { get; init; }
+
+    /// <summary>When the place the page is about is open, where it is about one. The admin edits it with an extension's editor.</summary>
+    [Invariant, Editor("opening-hours/week"), Display("Opening hours", Description = "Shown under the text.")]
+    public OpeningHours? OpeningHours { get; init; }
 }
 
 /// <summary>

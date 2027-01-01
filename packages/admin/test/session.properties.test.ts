@@ -998,7 +998,11 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
   const succeeded = session.buffer.succeeded.bind(session.buffer);
   session.buffer.succeeded = (answer, revision) => {
     const base = session.buffer.revision;
-    return keepsOrder("Answer", () => !host.othersRevisions.some((at) => at > base && at <= session.buffer.revision), () => succeeded(answer, revision));
+    // A list the form kept behind the draft at the batch's base (a claimed field coming back) may take the draft's
+    // order from the answer: that is the other writer's change, not a reorder by the answer.
+    const based = host.history.find((h) => h.revision === base)?.fields;
+    const keptBehind = (list: string, server: JsonObject) => based !== undefined && ordersOf(based).get(list)?.join() !== ordersOf(server).get(list)?.join();
+    return keepsOrder("Answer", (list, server) => !keptBehind(list, server) && !host.othersRevisions.some((at) => at > base && at <= session.buffer.revision), () => succeeded(answer, revision));
   };
   // Nor does sending refused changes again, or discarding some (but for an item whose refused move goes).
   const releaseHeld = session.buffer.releaseHeld.bind(session.buffer);
@@ -1762,6 +1766,20 @@ describe("saving under concurrent edits (property)", () => {
     expect(facts.length).toBe(1);
     expect(((facts[0] as JsonObject)["fields"] as JsonObject)["text"] ?? null).toBeNull();
     expect(((fields["source"] as JsonObject)["name"] ?? null)).toBeNull();
+  });
+
+  it("brings in someone else's list order when a claimed field comes back during a conflict (#1190)", async () => {
+    // Kari moves s3 to the front and claims sections while the form's insert is on its way and then removed; the
+    // insert conflicts, sections comes back, and the next save's answer brings Kari's order in (seed -1818823031).
+    await run([
+      { c: "kari", what: 7, pick: 32, value: "K1" },
+      { c: "insert", list: 0, anchor: 0, value: "A" },
+      { c: "claim", pick: 3, writing: false },
+      { c: "remove", list: 0, pick: 1 },
+      { c: "claim", pick: 2, writing: false },
+      { c: "both", value: "A" },
+      { c: "publish", what: 0, value: "P1" },
+    ]);
   });
 
   it("makes what is typed on the page a conflict once the form reads someone else's change there", async () => {

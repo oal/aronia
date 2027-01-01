@@ -1593,15 +1593,15 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
 - The review UI (`/admin`, M8-C) has the auth pages' hardening: `Content-Security-Policy: default-src 'none';
   script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self'; connect-src 'self'; font-src 'self';
   form-action 'self'; frame-ancestors 'none'; base-uri 'none'` (no inline script or style: the host's settings reach the
-  page in a meta tag; the diff shows an image's reference, never loads it from another origin (M9-A)), `X-Frame-Options: DENY`, `nosniff`, no referrer,
+  page in a meta tag; the diff shows an image's reference, never loads it from another origin). When the admin's index has
+  an inline import map, its SHA-256 is added to `script-src` (ADR 0047). `X-Frame-Options: DENY`, `nosniff`, no referrer,
   `media-src 'self'` lets the player load video and audio only from the admin's origin, never a site's or `Aronia:Media:BaseUrl`. `uploads.link` signs its address for one blob until the end of the next hour; signing out doesn't end one already given.
-  `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`, since M14-B;
+  `Cross-Origin-Opener-Policy: same-origin`; its index page is `no-store`, its hashed files (`/admin/static/…`;
   `/admin/assets` is the media library) are cached for a year as immutable, its scripts and styles sent
-  with Brotli to browsers that accept it (as the scripts `Aronia.Razor` serves are), and a missing file is a 404, never the index page. Since M13-B, when a site has a preview address
+  with Brotli to browsers that accept it (as the scripts `Aronia.Razor` serves are), and a missing file is a 404, never the index page. When a site has a preview address
   (`Aronia:Sites:{site}:PreviewUrl`, a locale's own with a host per locale, else its origin;
-  [03](03-content-model.md#sites)), the policy adds `frame-src` with every site's preview origin and nothing else, so the
-  editor's preview pane can frame the sites and no other origin; the admin itself still can't be
-  framed. `img-src` also lists every served site's origin (with a host per locale, each locale's; origins only, never a
+  [03](03-content-model.md#sites)), the policy adds `frame-src` with every site's preview origin, so the
+  editor's preview pane can frame the sites and no other origin. `img-src` also lists every served site's origin (with a host per locale, each locale's; origins only, never a
   path or a wildcard), from which the admin loads each site's favicon as its mark
   ([13](13-admin.md#the-admin-follows-the-chosen-site)); nothing else loads images from there. The pane's frame sends
   no referrer, and the messages between the two are bound to both origins and a protocol

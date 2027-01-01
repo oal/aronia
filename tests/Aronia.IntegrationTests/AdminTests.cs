@@ -1,5 +1,7 @@
 using System.IO.Compression;
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using Aronia.Admin;
 using Aronia.Mcp;
@@ -48,8 +50,12 @@ public sealed partial class RemoteMcpTests
         // No inline style either: React Aria's pressable rule is in the stylesheet, and the page marks it present.
         Assert.DoesNotMatch("<style[\\s>]", html);
         Assert.Contains("id=\"react-aria-pressable-style\"", html, StringComparison.Ordinal);
-        // No inline script: every script has a src.
-        Assert.DoesNotMatch("<script(?![^>]*\\ssrc=)[^>]*>", html);
+        // One script without a src: the import map extensions share the admin's modules through (ADR 0047), which the policy
+        // names by its hash.
+        var inline = Assert.Single(Regex.Matches(html, "<script(?![^>]*\\ssrc=)([^>]*)>(.*?)</script>", RegexOptions.Singleline));
+        Assert.Equal(" type=\"importmap\"", inline.Groups[1].Value);
+        var importMapHash = Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(inline.Groups[2].Value)));
+        Assert.Contains($"script-src 'self' 'sha256-{importMapHash}';", csp, StringComparison.Ordinal);
         var script = Regex.Match(html, "src=\"(/admin/static/[^\"]+\\.js)\"").Groups[1].Value;
         var style = Regex.Match(html, "href=\"(/admin/static/[^\"]+\\.css)\"").Groups[1].Value;
         Assert.NotEmpty(script);

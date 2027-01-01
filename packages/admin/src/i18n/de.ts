@@ -921,6 +921,8 @@ export const de: Catalog = {
   "form.noPermission": "Sie haben keine Berechtigung, dieses Feld zu bearbeiten",
   "form.readOnly": "Schreibgeschützt",
   "form.noEditor": "Als Rohdaten angezeigt",
+  "form.extensionFallback": "Der übliche Editor ist gerade nicht verfügbar, daher sehen Sie einen einfacheren.",
+  "form.extensionFallback.saved": "Er speichert wie gewohnt.",
   "form.hint.lengthBetween": "{min}–{max} Zeichen",
   "form.hint.maxLength": { one: "Max. {count} Zeichen", other: "Max. {count} Zeichen" },
   "form.hint.minLength": { one: "Min. {count} Zeichen", other: "Min. {count} Zeichen" },

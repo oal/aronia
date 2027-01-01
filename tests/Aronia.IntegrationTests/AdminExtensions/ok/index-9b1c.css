@@ -1,0 +1,4 @@
+/* A fake admin extension stylesheet for the host tests. */
+.opening-hours { display: grid; gap: 0.5rem; color: rgb(20, 20, 20); background: rgb(250, 250, 250); }
+.opening-hours .day { padding: 0.25rem 0.5rem; border: 1px solid rgb(200, 200, 200); border-radius: 0.25rem; }
+.opening-hours .day input { width: 6rem; }

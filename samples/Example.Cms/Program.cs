@@ -1,4 +1,5 @@
 using Example.Model;
+using Example.OpeningHoursEditor;
 using Aronia.Admin;
 using Aronia.AspNetCore;
 using Aronia.Assistant;
@@ -58,7 +59,10 @@ builder.AddAronia(cms =>
         // Thumbnails of PDFs and videos in the media library, where pdftoppm and ffmpeg are installed.
         .UseThumbnails()
         .AddMcp()
-        .AddAdmin();
+        .AddAdmin()
+        // An editor of its own for the landing page's opening hours (samples/Example.OpeningHoursEditor), and the rule the hours keep.
+        .AddOpeningHours()
+        .AddValidator<LandingPage, OpeningHoursCheck>();
     // Blobs in S3 or an S3-compatible store when configured (Aronia:Blobs:S3: Bucket, ServiceUrl, Region, ...; credentials
     // from the AWS chain), else on the local disk.
     if (builder.Configuration["Aronia:Blobs:S3:Bucket"] is { Length: > 0 })

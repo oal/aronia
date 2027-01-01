@@ -27,7 +27,7 @@ public sealed class EditorMetadataTests
             [MultiLine, Display(Name = "Summary", Group = "Teaser")]
             public string? Summary { get; init; }
 
-            [Format(TextFormats.Email), Display("Contact", Group = "Teaser")]
+            [Format(TextFormats.Email), Editor("opening-hours/week"), Display("Contact", Group = "Teaser")]
             public string? Contact { get; init; }
 
             [Format(TextFormats.Url)]
@@ -123,7 +123,7 @@ public sealed class EditorMetadataTests
         var manifest = stripped.Source("aronia.schema.g.cs");
         // The built-in redirect carries its own default labels and help texts; nothing the model declared gets any.
         var custom = manifest[..manifest.IndexOf("\"key\": \"redirect\"", StringComparison.Ordinal)];
-        foreach (var member in new[] { "\"label\": ", "\"description\": ", "\"group\": ", "\"order\": ", "\"hidden\": ", "\"readOnly\": ", "\"multiLine\": ", "\"placeholder\": ", "\"writeMode\": ", "\"labels\": " })
+        foreach (var member in new[] { "\"label\": ", "\"description\": ", "\"group\": ", "\"order\": ", "\"hidden\": ", "\"readOnly\": ", "\"multiLine\": ", "\"editor\": ", "\"placeholder\": ", "\"writeMode\": ", "\"labels\": " })
         {
             Assert.DoesNotContain(member, custom, StringComparison.Ordinal);
         }
