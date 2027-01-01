@@ -173,11 +173,10 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
     public Func<FieldSchema, bool>? Whole { get; init; }
 
     /// <summary>
-    /// Rich text values (the document objects themselves) the caller knows hold no internal link and no component: they aren't
-    /// walked. Only values that were there before expanding can be known so: a shared component brings in rich text of its own,
-    /// which is always walked. Null walks every value.
+    /// Where the rich text values that were there before expanding may hold an internal link or a component: only there are they
+    /// walked. Of any other value, as the rich text a shared component brings in, each block's text is read first (<see cref="RichTextParts"/>).
     /// </summary>
-    public Func<JsonObject, bool>? PlainRichText { get; init; }
+    internal RichTextBlocks? RichText { get; init; }
 
     /// <summary>
     /// Called when <see cref="DropNotLive"/> leaves a stored reference or component out (null or dropped), with the
@@ -294,7 +293,7 @@ public static class ReferenceExpander
             var fields = new List<ExpandableField>[targets.Count];
             for (var i = 0; i < fields.Length; i++)
             {
-                fields[i] = ValueWalker.Expandable(schema, targets[i].Set, targets[i].Values, options.PlainRichText);
+                fields[i] = ValueWalker.Expandable(schema, targets[i].Set, targets[i].Values, options.RichText);
             }
             foreach (var (id, all) in fields.SelectMany((f, i) => Unexpanded(f, options.Whole, left[i].Components)))
             {
@@ -334,8 +333,8 @@ public static class ReferenceExpander
     /// The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands). Of the
     /// shared components only the first <paramref name="left"/>, which are those <see cref="Replace"/> takes: it goes through them in the same order.
     /// </summary>
-    internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left) =>
-        Unexpanded(ValueWalker.Expandable(schema, set, values, plain), expanded, left);
+    internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, int left) =>
+        Unexpanded(ValueWalker.Expandable(schema, set, values), expanded, left);
 
     private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(List<ExpandableField> fields, Func<FieldSchema, bool>? expanded, int left)
     {

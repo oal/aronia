@@ -76,11 +76,11 @@ Query API reads are designed to need:
 - **listings:** one query on `published_documents`, with expression indexes on filterable fields and keyset
   pagination.
 
-As built (M4-A), a listing reads the documents of the site and the shared ones with the type and field keys inlined
+A listing reads the documents of the site and the shared ones with the type and field keys inlined
 (manifest identifiers), so the partial expression indexes and `published_documents_listing` apply. **A listing is sorted and cut before its
 documents are written out:** the statement orders and limits the rows, and only then turns the page's documents into the
-answer (whole, or cut to a selection's fields). Both providers do this. On SQLite
-the page's rows go through a second sort with their documents, which only shows with very large ones.
+answer (whole, or cut to a selection's fields). A search does the same, and reads no document for the hit past
+its page. On SQLite a listing's rows go through a second sort with their documents, which only shows with very large ones.
 
 A listing has **two shapes**, chosen in one place (`DocumentQuery.RangeTypes`):
 

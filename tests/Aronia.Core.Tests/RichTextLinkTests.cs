@@ -71,7 +71,7 @@ public sealed class RichTextLinkTests
               { "marks": [ { "attrs": { "ref": { "$id": "2" }, "kind": "internal" }, "type": "link" }, { "type": "link", "attrs": { "kind": "internal", "ref": null } } ], "type": "component" }
             ] }
             """)!.AsObject();
-        var parts = RichTextParts.Of(doc);
+        var parts = RichTextParts.Of(doc)!;
 
         Assert.Equal(["1", "2"], parts.Links.Select(l => (string?)l.Ref["$id"]).Order());
         Assert.Equal(ValueWalker.RichTextLinks(doc, "").Select(l => l.Ref).ToHashSet(ReferenceEqualityComparer.Instance), parts.Links.Select(l => l.Ref).ToHashSet(ReferenceEqualityComparer.Instance));

@@ -136,38 +136,43 @@ internal static class SearchSql
         var crowdedExpr = vector?.Crowded;
         var shortValue = shortExpr ?? "false";
         var crowdedValue = crowdedExpr ?? "false";
+        // The page is cut before anything is made of its documents: selected beside the ORDER BY, a document's text would be made for
+        // every match (Postgres computes what it thinks cheap before it sorts), up to MaxCandidates of them, and all but the page's thrown away.
+        var page = $"""
+            (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
+                  FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql}) d
+            """;
+        // row_number() numbers the rows before OFFSET: a page's position is its number minus what it skipped.
+        var position = query.Offset > 0 ? $"d.n - {query.Offset}" : "d.n";
+        // The hit past the page only says there is another: it needs no document, nor a snippet.
+        var shown = Param(Sql.Int(query.Limit));
+        var document = $"CASE WHEN {position} <= {shown} THEN {DocumentCutSql.Text("d", "d.type", query.Cut, p => Param(p))} END";
         if (!query.Snippet)
         {
-            var cutDocument = DocumentCutSql.Text("h", "h.type", query.Cut, p => Param(p));
             if (vector is null)
             {
-                return (with + $"SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument}, h.rank::text FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql}", parameters);
+                return (with + $"SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, d.rank::text FROM {page} ORDER BY d.rank DESC, d.entry_id", parameters);
             }
             // A vector statement always returns its final metadata row (entry_id null): whether the HNSW scan was short or
             // crowded (false for the exact statement), and the ranked count when counted.
             return ($"""
                 {with}SELECT u.entry_id, u.site_id, u.locale, u.type, u.visibility, u.doc, u.rank::text, u.approx_crowded, u.approx_short, u.total
                 FROM (
-                    (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, {cutDocument} AS doc, h.rank, {shortValue} AS approx_short, {crowdedValue} AS approx_crowded, NULL::bigint AS total, false AS is_meta
-                     FROM {from} WHERE {keyset}
-                     ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql})
+                    (SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document} AS doc, d.rank, {shortValue} AS approx_short, {crowdedValue} AS approx_crowded, NULL::bigint AS total, false AS is_meta
+                     FROM {page})
                     UNION ALL
                     SELECT NULL::uuid, NULL::text, NULL::text, NULL::text, NULL::text, NULL::text AS doc, NULL::real, {shortValue}, {crowdedValue}, {totalExpr}, true
                 ) u(entry_id, site_id, locale, type, visibility, doc, rank, approx_short, approx_crowded, total, is_meta)
                 ORDER BY u.is_meta, u.rank DESC NULLS LAST, u.entry_id
                 """, parameters);
         }
-        // Snippets are excerpted for the page's hits only, after the limit, and not for the one that says there is another page.
-        var shown = Param(Sql.Int(query.Limit));
+        // Snippets are excerpted for the page's hits only, after the limit.
         var options = Param(Sql.Text(SnippetOptions));
         var config = Config(locale);
         // The text a snippet is excerpted from is kept with the search document (Kept). A document without one there (a stack's
         // draft, or before the indexer has built it) is read in process and headlined in one later statement; the document sent
         // for that is cut to its searchable fields unless the returned document has them.
-        var document = DocumentCutSql.Text("d", "d.type", query.Cut, p => Param(p));
         var snippetCut = query.Cut is null ? null : SnippetCut(query.Fields, query.Cut);
-        // row_number() numbers the rows before OFFSET: a page's position is its number minus what it skipped.
-        var position = query.Offset > 0 ? $"d.n - {query.Offset}" : "d.n";
         var snippetDocument = snippetCut is null ? "NULL" : $"CASE WHEN k.text IS NULL AND {position} <= {shown} THEN {DocumentCutSql.Text("d", "d.type", snippetCut, p => Param(p), nullForUnlisted: true)} END";
         // OFFSET 0 keeps the text a row of its own, made once per hit: without it the planner copies its expression into
         // each of its uses (the headline, the prefix's words, the tags), and unpacking or building it is much of the work.
@@ -179,8 +184,7 @@ internal static class SearchSql
                        CASE WHEN k.text IS NOT NULL THEN k.tags ELSE NULL END,
                        {snippetDocument}, k.outline, CASE WHEN k.outline <> '{SnippetSource.NoOutline}' THEN k.text END,
                        ({position} <= {shown} AND k.text IS NULL)
-                FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
-                      FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql}) d
+                FROM {page}
                 LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND {position} <= {shown}
                 CROSS JOIN LATERAL (SELECT CASE WHEN {position} <= {shown} THEN k.text END AS src OFFSET 0) s
                 ORDER BY d.rank DESC, d.entry_id
@@ -202,8 +206,7 @@ internal static class SearchSql
                         NULL::bigint AS total,
                         false AS is_meta,
                         d.n AS ord
-                 FROM (SELECT h.entry_id, h.site_id, h.locale, h.type, h.visibility, h.doc, h.head, h.priority, h.rank, row_number() OVER (ORDER BY h.rank DESC, h.entry_id) AS n
-                       FROM {from} WHERE {keyset} ORDER BY h.rank DESC, h.entry_id LIMIT {limit}{offsetSql}) d
+                 FROM {page}
                  LEFT JOIN LATERAL {Kept("d", Param(Sql.Text(SearchSections.Stamp(query.Fields))))} k ON d.priority = 0 AND {position} <= {shown}
                  CROSS JOIN LATERAL (SELECT CASE WHEN {position} <= {shown} THEN k.text END AS src OFFSET 0) s)
                 UNION ALL

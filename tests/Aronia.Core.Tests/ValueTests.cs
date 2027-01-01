@@ -314,8 +314,10 @@ public sealed class ValueTests
         Assert.Contains(found, f => f.Text is { Links.Count: 1, Components.Count: 1 });
         Assert.Equal(expected.Select(v => v.Field.Key), found.Select(f => f.Field.Key));
         Assert.Equal(expected.Select(v => v.Parent), found.Select(f => f.Parent), ReferenceEqualityComparer.Instance);
-        // Rich text the caller knows holds nothing isn't looked into, nor the components in it.
-        Assert.DoesNotContain(ValueWalker.Expandable(Schema, Page, values, doc => doc == text), f => f.Field.Kind == FieldKind.RichText);
+        // Rich text that is known to hold nothing isn't looked into, nor the components in it.
+        var known = new RichTextBlocks();
+        known.AddPlain(text);
+        Assert.DoesNotContain(ValueWalker.Expandable(Schema, Page, values, known), f => f.Field.Kind == FieldKind.RichText);
     }
 
     [Fact]
