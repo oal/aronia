@@ -102,6 +102,7 @@ internal static class AroniaCli
         root.Subcommands.Add(Commands.ChangesetCommands.Create(context, output));
         root.Subcommands.Add(Commands.SchemaCommands.Create(context, output));
         root.Subcommands.Add(Commands.DoctorCommand.Create(context, output, Root));
+        root.Subcommands.Add(Commands.DocsCommands.Create(context, output));
         root.Subcommands.Add(Commands.DevCommand.Create(context, output, Root));
         root.Subcommands.Add(Skill.SkillCommands.Create(context, output, Root));
         root.Subcommands.Add(Mcp.McpCommand.Create(context, Root));

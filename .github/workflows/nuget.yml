@@ -14,7 +14,9 @@ name: NuGet
 #   - here: the repository variable NUGET_USER (the nuget.org account name) and the `nuget` environment (add yourself as a
 #     required reviewer so a publish waits for a click).
 #
-# Before a release, on main (the run stops when either is missing):
+# Before a release, on main (the run stops when any is missing):
+#   - refresh the CLI's bundled docs snapshot BEFORE measuring: run the website locally on its docs branch for this
+#     version, `node scripts/import-docs.mjs http://localhost:<port>`, and commit src/Aronia.Cli/Docs/pages.
 #   - measure it on benchy: scripts/perf/release.sh <version>, and commit docs/perf/releases (.claude/skills/benchy/SKILL.md).
 #     An urgent fix can go without: -f without_benchmarks=true.
 #   - set the new version in README.md's install command.
@@ -65,6 +67,7 @@ jobs:
         run: |
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || { printf "'%s' isn't a SemVer version\n" "$VERSION"; exit 1; }
           grep -qxF "dotnet new install Aronia.Templates@$VERSION" README.md || { printf "README.md doesn't install version %s: set it there first\n" "$VERSION"; exit 1; }
+          grep -qE "Aronia\.Templates@${VERSION//./\\.}([^0-9A-Za-z.-]|\$)" src/Aronia.Cli/Docs/pages/index.md || { printf "src/Aronia.Cli/Docs/pages/index.md doesn't install version %s: run the website locally on its docs branch for %s, run node scripts/import-docs.mjs http://localhost:<port> and commit src/Aronia.Cli/Docs/pages\n" "$VERSION" "$VERSION"; exit 1; }
           [[ "$WITHOUT_BENCHMARKS" == true ]] || compgen -G "docs/perf/releases/$VERSION/*.json" > /dev/null || { printf "Version %s has no benchmarks: run scripts/perf/release.sh %s and commit docs/perf/releases\n" "$VERSION" "$VERSION"; exit 1; }
 
       - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1

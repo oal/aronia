@@ -323,6 +323,33 @@ Throw away an entry's draft in the current write target (drafts.discard): it is 
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
 
+## `aronia docs`
+
+The Aronia documentation bundled with this CLI: list, search and read pages offline, without a host or sign-in.
+
+Subcommands: `ls`, `read`, `search`.
+
+## `aronia docs ls [prefix]`
+
+List the bundled docs pages: path, title and summary.
+
+## `aronia docs read <page>`
+
+Read a bundled docs page, or one section with its subsections. Prints readable Markdown on a terminal or with --text, and one line of JSON when piped (or with --json).
+
+| Option | Description |
+|---|---|
+| `--frontend` `<name>` | Which front-end variants to show: razor, astro, tanstack or all. Default: the project's front end when aronia.json is found, else all. |
+| `--outline` | List the headings with their anchors and sizes instead of the page's text, for large pages. |
+
+## `aronia docs search [words…]`
+
+Search the bundled docs by section (split at headings, not inside code fences). A section's page title, summary, heading and ancestor headings count toward matching, title and heading matches weigh more than body matches, and pages matching more words rank first.
+
+| Option | Description |
+|---|---|
+| `--limit` `<n>` | At most this many results (8 by default). |
+
 ## `aronia doctor`
 
 Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API, preview URLs and stored redirects. Each finding has a severity and a fix.
@@ -788,24 +815,28 @@ Change an entry's fields (entries.update) in the current write target.
 
 ## `aronia skill`
 
-The agent skill for coding agents: install or print it.
+The agent skill and AGENTS.md block for coding agents: install or print them.
 
 Subcommands: `install`, `print`.
 
 ## `aronia skill install`
 
-Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into the project's .claude/skills/aronia, beside aronia.json (without one, into your user skills). An installed copy with local edits is kept unless --force.
+Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into .claude/skills/aronia and .agents/skills/aronia beside aronia.json, and its block into AGENTS.md there (creating CLAUDE.md with @AGENTS.md when there is none). Without aronia.json, writes the skill into your user folders. Local edits are kept unless --force.
 
 | Option | Description |
 |---|---|
-| `--user` | Install into your user skills (~/.claude/skills/aronia), for every project, instead of .claude/skills/aronia beside aronia.json. |
+| `--user` | Install into your user folders (~/.claude/skills/aronia and ~/.agents/skills/aronia), for every project, and touch no AGENTS.md or CLAUDE.md. |
 | `--repo` | Install beside aronia.json, as without it, but fail when there is none. |
-| `--out`, `-o` `<dir>` | Write SKILL.md and reference.md into this folder instead of .claude/skills/aronia beside aronia.json. |
-| `--force` | Overwrite an installed copy that has local edits. |
+| `--out`, `-o` `<dir>` | Write SKILL.md and reference.md into this folder only, instead of the project's skill folders and AGENTS.md. |
+| `--force` | Overwrite an installed copy or AGENTS.md block that has local edits. |
 
 ## `aronia skill print`
 
-Print the agent skill (SKILL.md, then reference.md), for agents without skill support.
+Print the agent files (SKILL.md, reference.md, then the AGENTS.md block), for agents without skill support.
+
+| Option | Description |
+|---|---|
+| `--agents` | Print only the AGENTS.md block. |
 
 ## `aronia sync`
 
