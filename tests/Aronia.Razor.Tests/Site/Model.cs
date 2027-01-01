@@ -181,6 +181,13 @@ public sealed partial record Stack : ISection
     public bool Expanded { get; init; } = true;
 }
 
+/// <summary>A component whose view renders another component view directly, without ComponentList or ComponentItem.</summary>
+[Component("direct")]
+public sealed partial record Direct : ISection
+{
+    public string? Label { get; init; }
+}
+
 [Component("banner", Standalone = true)]
 public sealed partial record Banner : ISection
 {

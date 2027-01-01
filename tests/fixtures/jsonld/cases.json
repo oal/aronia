@@ -1,5 +1,5 @@
 {
-  "$comment": "A page's structured data (docs/spec/07-frontend.md#structured-data): the resolved page and the options in, the graph's nodes out (null: no structured data). Property order doesn't matter, node order does. `absolute` is what the template's helper gives for a path. `pieces` are the template's nodes and `componentPieces` its component views' (each an array of nodes or one node), in document order. `text` values must survive the script text and leave no <, >, & , U+2028 or U+2029 in it.",
+  "$comment": "A page's structured data (docs/spec/07-frontend.md#structured-data): the resolved page and the options in, the graph's nodes out (null: no structured data). Property order doesn't matter, node order does. `absolute` is what the template's helper gives for a path. `pieces` are the template's nodes and `componentPieces` its component views' (each an array of nodes or one node; `{ \"nodes\": …, \"children\": […] }` is a view with nested views), flattened in document order: a view's nodes, then its nested views', then its next sibling's. `text` values must survive the script text and leave no <, >, & , U+2028 or U+2029 in it.",
   "cases": [
     {
       "name": "the site and the page, without breadcrumbs on a root page",
@@ -2019,7 +2019,7 @@
       ]
     },
     {
-      "name": "component views' nodes are in document order: a parent's, then its nested views', then its next sibling's; fallback ids stay unique across them",
+      "name": "component view nodes follow document order: a view's nodes, then its nested views', then its next sibling's; fallback ids stay unique across them",
       "page": {
         "kind": "entry",
         "entry": {
@@ -2063,20 +2063,28 @@
           "name": "First"
         },
         {
-          "@type": "ItemList",
-          "name": "Outer"
-        },
-        {
-          "@type": "VideoObject",
-          "name": "Inner"
-        },
-        {
-          "@type": "ItemList",
-          "name": "Deep"
-        },
-        {
-          "@type": "VideoObject",
-          "name": "Leaf"
+          "nodes": {
+            "@type": "ItemList",
+            "name": "Outer"
+          },
+          "children": [
+            {
+              "@type": "VideoObject",
+              "name": "Inner"
+            },
+            {
+              "nodes": {
+                "@type": "ItemList",
+                "name": "Deep"
+              },
+              "children": [
+                {
+                  "@type": "VideoObject",
+                  "name": "Leaf"
+                }
+              ]
+            }
+          ]
         },
         {
           "@type": "VideoObject",

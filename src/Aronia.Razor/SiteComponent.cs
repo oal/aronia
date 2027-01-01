@@ -52,12 +52,15 @@ internal sealed class JsonLdScope
 
     public JsonLdScope(JsonLdScope? parent) => _parent = parent;
 
+    /// <summary>Whether a view has recorded its nodes here.</summary>
+    public bool Provided => _jsonLd is not null;
+
     /// <summary>Records the view's nodes and puts this place in its parent, in the order views render.</summary>
     public void Provide(Func<JsonLdContext, IEnumerable<JsonObject?>> jsonLd)
     {
         if (_jsonLd is not null)
         {
-            return;
+            throw new InvalidOperationException("This structured data scope already has a view.");
         }
         _jsonLd = jsonLd;
         _parent?._children.Add(this);
@@ -250,9 +253,10 @@ public abstract class ComponentView<T> : SiteComponent where T : IComponent
         if (!_registered)
         {
             _registered = true;
-            var scope = parameters.TryGetValue<JsonLdScope?>(nameof(JsonLdScope), out var cascaded) && cascaded is not null
-                ? cascaded
-                : new JsonLdScope(Request.JsonLdRoot);
+            // ViewOf.Render gives a view its own, unprovided scope. A view rendered directly inside another
+            // ComponentView inherits the parent's already-provided scope instead, so it needs a child of it.
+            var parent = parameters.TryGetValue<JsonLdScope?>(nameof(JsonLdScope), out var cascaded) ? cascaded : null;
+            var scope = parent is { Provided: false } ? parent : new JsonLdScope(parent ?? Request.JsonLdRoot);
             scope.Provide(JsonLd);
         }
         return base.SetParametersAsync(parameters);

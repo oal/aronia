@@ -515,7 +515,7 @@ A CDN that caches pages hides the bots it answers. A site with no server counts 
 
 One JSON-LD graph per page's head, from read and template; the model says nothing of schema.org.
 
-- Order: `WebSite`, `WebPage`, breadcrumbs (root `siteName` when set, last entry title; `WebPage.name` page's), `organization` if given (`url`/`logo`/`image` absolute), template nodes, component views' nodes.
+- Order: `organization` if given (`url`/`logo`/`image` absolute), `WebSite`, `WebPage`, breadcrumbs (root `siteName` when set, last entry title; `WebPage.name` page's), template nodes, component views' nodes.
 - **Component view nodes follow document order**: a view's own nodes, then nested views' in render order, then next sibling's; unrendered views add nothing. Razor does this; React, Astro and TanStack Start require the template's `componentJsonLd` to call `componentJsonLd` or `richTextComponentJsonLd` for each field and conditional view.
 - The template's first node gets `mainEntityOfPage`; component views' never. Nodes with the same `@id` merge, later wins.
 - **Empty values are left out** at any depth; fields need no conditions. Only what the page shows belongs: dates from content, not `sys`. No graph without an absolute URL; no stega marks or script-ending values.

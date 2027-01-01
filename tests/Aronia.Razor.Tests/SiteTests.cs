@@ -146,6 +146,41 @@ public sealed class SiteTests
     }
 
     [Fact]
+    public async Task A_component_view_rendered_directly_inside_another_adds_its_structured_data_in_document_order()
+    {
+        await using var host = await SiteHost.StartAsync();
+        await host.SeedAsync(
+            SiteHost.Page("home", "home", null, "Home", """
+                "sections": [
+                  { "type": "badge", "key": "first", "fields": { "label": "First" } },
+                  { "type": "stack", "key": "outer", "fields": { "expanded": true, "items": [
+                    { "type": "badge", "key": "inner", "fields": { "label": "Inner" } } ] } },
+                  { "type": "direct", "key": "direct", "fields": { "label": "Direct" } },
+                  { "type": "badge", "key": "last", "fields": { "label": "Last" } }
+                ]
+                """),
+            SiteHost.Page("story", "one", "home", "One", "\"rank\": 1"));
+
+        var page = await host.GetAsync("/en");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("<span class=\"badge\">Direct inside</span>", page.Text, StringComparison.Ordinal);
+        var nodes = Graph(page);
+        // The direct child is not dropped and comes right after its parent, before the next sibling.
+        Assert.Equal(["WebSite", "WebPage", "ItemList", "Thing", "ItemList", "Thing", "ItemList", "Thing", "Thing"], nodes.Select(n => (string)n["@type"]!));
+        Assert.Equal(["First", "Stack", "Inner", "Direct", "Direct inside", "Last"], nodes.Skip(3).Select(n => (string?)n["name"]));
+        Assert.Equal(["https://www.example.com/en#itemlist", "https://www.example.com/en#thing", "https://www.example.com/en#itemlist-2", "https://www.example.com/en#thing-2",
+            "https://www.example.com/en#itemlist-3", "https://www.example.com/en#thing-3", "https://www.example.com/en#thing-4"],
+            nodes.Skip(2).Select(n => (string?)n["@id"]));
+
+        static JsonObject[] Graph(Reply page)
+        {
+            var match = Regex.Match(page.Text[..page.Text.IndexOf("</head>", StringComparison.Ordinal)], "<script type=\"application/ld\\+json\">([^<>&]+)</script>");
+            Assert.True(match.Success, page.Text);
+            return [.. JsonNode.Parse(match.Groups[1].Value)!["@graph"]!.AsArray().OfType<JsonObject>()];
+        }
+    }
+
+    [Fact]
     public async Task Component_views_are_not_the_main_entity_when_the_template_adds_no_nodes()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync(SiteHost.Page("plain", "solo", "home", "Solo", """

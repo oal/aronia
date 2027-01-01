@@ -6,17 +6,31 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { jsonLd, jsonLdText, type AnyEntry, type JsonLdInput, type JsonLdNode, type JsonLdOptions, type ResolvedEntry } from "../src/index.js";
 
+type ComponentPiece = Piece | { nodes: Piece; children: readonly ComponentPiece[] };
+type Piece = JsonLdInput | readonly (JsonLdInput | null | undefined)[] | null;
+
 interface Fixtures {
   cases: {
     name: string;
     page: ResolvedEntry<AnyEntry>;
     options: JsonLdOptions;
     pieces?: (JsonLdInput | null)[];
-    componentPieces?: (JsonLdInput | readonly (JsonLdInput | null | undefined)[] | null)[];
+    componentPieces?: ComponentPiece[];
     absolute?: [string | null, string | null][];
     graph: JsonLdNode[] | null;
   }[];
   text: string[];
+}
+
+/** A component view's piece and its nested views', in document order: the view's own, then each child's, then the next sibling's. */
+function views(pieces: readonly ComponentPiece[]): Piece[] {
+  return pieces.flatMap((piece): Piece[] => {
+    if (piece !== null && typeof piece === "object" && !Array.isArray(piece) && !("@type" in piece) && "nodes" in piece && "children" in piece) {
+      const view = piece as { nodes: Piece; children: readonly ComponentPiece[] };
+      return [view.nodes, ...views(view.children)];
+    }
+    return [piece];
+  });
 }
 
 const file = join(dirname(fileURLToPath(import.meta.url)), "../../../tests/fixtures/jsonld/cases.json");
@@ -31,7 +45,7 @@ describe("jsonLd", () => {
         for (const [path] of c.absolute ?? []) asked.push([path, absolute(path)]);
         return c.pieces ?? null;
       },
-      componentPieces: (c.componentPieces ?? []).map((part) => () => part),
+      componentPieces: views(c.componentPieces ?? []).map((piece) => () => piece),
     });
     expect(graph?.["@graph"] ?? null).toEqual(c.graph);
     expect(asked).toEqual(c.absolute ?? []);
