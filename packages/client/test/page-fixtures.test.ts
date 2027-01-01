@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { alternateLinks, canonicalUrl, pictureOf, robots, shareImageOf, sitemap, urlOf, type NamedPreset, type RouteItem } from "../src/index.js";
+import { alternateLinks, canonicalUrl, openGraph, pictureOf, robots, shareImageOf, sitemap, urlOf, type NamedPreset, type RouteItem } from "../src/index.js";
 
 // Image URLs and the head's URLs, which Aronia.Razor has in C# too: both run tests/fixtures/images/cases.json and
 // tests/fixtures/seo/cases.json (FixtureTests in tests/Aronia.Razor.Tests).
@@ -34,6 +34,21 @@ interface SeoCases {
   }[];
   links: { name: string; url: string | null; locale: string | null; from: string; to: string | null }[];
   routes: RouteItem[];
+  openGraph: {
+    name: string;
+    head: {
+      title?: string | null;
+      description?: string | null;
+      type?: string | null;
+      url?: string | null;
+      siteName?: string | null;
+      shareTitle?: string | null;
+      image?: { url: string; alt?: string; width?: number; height?: number } | null;
+      defaultImage?: { url: string; alt?: string; width?: number; height?: number } | null;
+      origin?: string | null;
+    };
+    expected: ({ property: string; content: string } | { name: string; content: string })[];
+  }[];
   sitemap: string;
   sitemapNb: string;
   robots: { indexable: string; not: string };
@@ -52,6 +67,7 @@ describe("the shared head cases", () => {
     expect(canonicalUrl({ entry, route }, { site, canonical: given })).toBe(canonical);
     expect(alternateLinks(entry, { site, ...(xDefault ? { xDefault } : {}) })).toEqual(alternates);
   });
+  it.each(seo.openGraph)("open graph: $name", ({ head, expected }) => expect(openGraph(head)).toEqual(expected));
   it.each(seo.links)("links: $name", ({ url, locale, from, to }) => expect(urlOf({ url, locale }, { site: seo.site, locale: from })).toBe(to));
   it("writes the same sitemap and robots.txt", () => {
     expect(sitemap(seo.routes, { site: seo.site })).toBe(seo.sitemap);
