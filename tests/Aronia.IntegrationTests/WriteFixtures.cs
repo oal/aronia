@@ -180,8 +180,8 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
                 ["ops"] = new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("b", "B en") }),
             });
         }),
-        // Aligning a matched list that differs between two languages: the chosen language's items stay first,
-        // items only the other language has go after them.
+        // Aligning a list that differs between two languages (an ordinary one, since no write leaves a matched list
+        // that way): the chosen language's items stay first, items only the other language has go after them.
         ("entries.alignList", async () =>
         {
             static JsonObject Input(string key, string label) => new()
@@ -191,15 +191,15 @@ internal sealed class WriteFixtures(AroniaTestHost host) : IAsyncDisposable
             var created = (await host.Authoring.PostJson("entries", new JsonObject
             {
                 ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
-                ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+                ["fields"] = new JsonObject { ["title"] = "Form", ["ordinary"] = new JsonArray(Input("a", "A en")) },
             })).Expect(HttpStatusCode.Created).Json;
             var id = (string)created["entry"]!["id"]!;
             (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
             {
                 ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
-                ["fields"] = new JsonObject { ["title"] = "Skjema", ["inputs"] = new JsonArray(Input("a", "A nb"), Input("b", "B nb")) },
+                ["fields"] = new JsonObject { ["title"] = "Skjema", ["ordinary"] = new JsonArray(Input("a", "A nb"), Input("b", "B nb")) },
             })).Expect(HttpStatusCode.Created);
-            return ($"entries/{id}/align-list", new JsonObject { ["field"] = "inputs", ["from"] = "en", ["target"] = "shared" });
+            return ($"entries/{id}/align-list", new JsonObject { ["field"] = "ordinary", ["from"] = "en", ["target"] = "shared" });
         }),
         ("entries.replacePart", async () =>
         {

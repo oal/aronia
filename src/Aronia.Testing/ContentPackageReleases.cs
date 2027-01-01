@@ -51,6 +51,11 @@ public static class ContentPackageReleases
             {
                 Add(differences, $"{Where(step)}: unsupported change. {step.Description} Keep the released shape, or add a new field or type and migrate the content at the site.");
             }
+            else if (step is { Check: SchemaCheck.MatchedList, UnsupportedHint: not null })
+            {
+                // Turning [Matched] or an item's [Invariant] on. A component type a matched list newly accepts has no hint: the package's own lists agree already.
+                Add(differences, $"{Where(step)}: matched list change. {step.Description} A site whose languages differ can't start with this release until it has aligned them. If the break is intended, move the baseline by hand and say so in the package's release notes.");
+            }
             else if (step.Destructive)
             {
                 Add(differences, $"{Where(step)}: destructive change. {step.Description} If the break is intended, move the baseline by hand and say so in the package's release notes.");
