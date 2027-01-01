@@ -18,7 +18,7 @@ You need an ASP.NET Core host with an Aronia content model. The project template
 
 ## Set up a project
 
-Scaffold a new project with `dotnet new aronia --frontend razor`. Add `--starter blog` for a working blog you can inspect.
+Scaffold a new project with `aronia new Example --frontend razor --yes`. Add `--starter blog` for a working blog you can inspect. Without the CLI installed, [Create a project](/docs/tutorial/create-a-project) shows the `dnx` command.
 
 To add Razor rendering to an existing host, install the `Aronia.Razor` package and register the site with `AddRazorSite<App>()`:
 

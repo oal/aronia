@@ -4,7 +4,7 @@ Choosing between in-process Razor and a headless JavaScript front end, typed con
 
 > **At a glance**
 >
-> Both in-process Razor sites and headless front ends read the same published content and support live preview and click-to-edit. Outside development, headless front ends add tag-based cache invalidation when revalidation is configured (an explicit `cache` can override the default). Razor has an optional in-memory page cache (`Aronia:PageCache:Megabytes`) that purges by tag from publish events instead. Scaffold any option with `dotnet new aronia --frontend <tanstack|astro|razor|none>` (add `--starter blog` for a full example).
+> Both in-process Razor sites and headless front ends read the same published content and support live preview and click-to-edit. Outside development, headless front ends add tag-based cache invalidation when revalidation is configured (an explicit `cache` can override the default). Razor has an optional in-memory page cache (`Aronia:PageCache:Megabytes`) that purges by tag from publish events instead. Scaffold any option with `aronia new Example --frontend <tanstack|astro|razor|none> --yes` (add `--starter blog` for a full example).
 >
 > - Pick [`Aronia.Razor`](/docs/topics/front-ends#razor-in-the-host) to render directly inside the .NET host with no Node.js runtime, second deployment, or codegen step.
 > - Pick [`@aronia-cms/astro` or `@aronia-cms/tanstack-start`](/docs/topics/front-ends#astro-or-tanstack-start) for a separate JavaScript front end with a catch-all route, template registry, preview routes, and, outside development when revalidation is configured, a tag-purged page cache (or wire the [framework-agnostic packages](/docs/topics/front-ends#other-frameworks) yourself).
@@ -60,7 +60,7 @@ The framework-agnostic packages (`@aronia-cms/client`, `@aronia-cms/richtext`, a
 
 ## Scaffolding a project
 
-The project template scaffolds any of these setups with `dotnet new aronia --frontend <tanstack|astro|razor|none>`; `--frontend none` creates the host, model, and tests without a front end.
+The project template scaffolds any of these setups with `aronia new Example --frontend <tanstack|astro|razor|none> --yes`; `--frontend none` creates the host, model, and tests without a front end.
 
 Add `--starter blog` to start from a finished blog with posts, categories, tags, search, and an RSS feed instead of two bare pages. The blog starter is available for all three front ends. Its posts open in [write mode](/docs/how-to/write-mode) in the admin. The starter shows a language's search link only when that language has a front page; on a host-per-language Razor site, each language's search route answers only on that language's host. Its feed sends `Cache-Control: no-store` on hosts outside the site's configured origins. See [Create a project](/docs/tutorial/create-a-project).
 

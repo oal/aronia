@@ -13,7 +13,7 @@ Declare a second site, configure its URLs, and serve both sites with preview fro
 
 This guide shows how to add a second site to a single-site project: a help center at `help.example.com` beside a shop at `www.example.com`, sharing the same install, team, and front end. If you aren't sure whether the second site belongs in this install or a separate one, read [Sites](/docs/topics/sites) first.
 
-You need a project with a working site and front end, such as one made with `dotnet new aronia`.
+You need a project with a working site and front end, such as one made with `aronia new`.
 
 ## 1\. Declare the site in the model
 
