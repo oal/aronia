@@ -770,39 +770,16 @@ internal static class MatchedWrites
             .OrderBy(Order).ThenBy(l => l, StringComparer.Ordinal)
             .ToList();
         var locales = enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal).ToList();
-        // The base of a changed matched field is the published version the draft's field was edited from, read
-        // once for all languages, so a publish since the edit doesn't look like a removal there.
-        var baseVersions = new Dictionary<string, Dictionary<string, Guid>>(StringComparer.Ordinal);
-        foreach (var locale in locales)
+        // A list a draft changed is compared with the version it was edited from. Those that aren't published now are read once.
+        Guid? StoredBase(string locale, FieldSchema field) => Guid.TryParse((string?)loaded.Variant(locale)!.Draft!.Bases[field.Key], out var id) ? id : null;
+        bool HasStoredBase(string locale, FieldSchema field) => loaded.Variant(locale)?.Draft is { } draft &&
+            draft.ChangedFields.Contains(field.Key) && draft.Bases.ContainsKey(field.Key);
+        var versions = loaded.Variants.Values.Select(p => p.Base).OfType<VersionRow>().ToDictionary(v => v.Id);
+        var older = locales.SelectMany(l => fields.Where(f => HasStoredBase(l, f)).Select(f => StoredBase(l, f))).OfType<Guid>()
+            .Where(id => !versions.ContainsKey(id)).Distinct().ToList();
+        foreach (var version in older.Count > 0 ? await ctx.Content.GetVersionsAsync(older, ct).ConfigureAwait(false) : [])
         {
-            if (loaded.Variant(locale)?.Draft is not { } draft)
-            {
-                continue;
-            }
-            foreach (var field in fields)
-            {
-                if (draft.ChangedFields.Contains(field.Key, StringComparer.Ordinal) &&
-                    draft.Bases[field.Key] is JsonValue value && value.TryGetValue<string>(out var text) &&
-                    Guid.TryParse(text, out var baseVersion))
-                {
-                    if (!baseVersions.TryGetValue(locale, out var perLocale))
-                    {
-                        baseVersions[locale] = perLocale = [];
-                    }
-                    perLocale[field.Key] = baseVersion;
-                }
-            }
-        }
-        var versions = new Dictionary<Guid, VersionRow>();
-        if (baseVersions.Count > 0)
-        {
-            foreach (var version in await ctx.Content.GetVersionsAsync([.. baseVersions.Values.SelectMany(v => v.Values).Distinct()], ct).ConfigureAwait(false))
-            {
-                if (version.EntryId == loaded.Entry.Id)
-                {
-                    versions[version.Id] = version;
-                }
-            }
+            versions[version.Id] = version with { Data = ctx.Schema.History.Rekey(type, version.Data, version.SchemaHash) };
         }
         var baseFields = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var current = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
@@ -813,14 +790,12 @@ internal static class MatchedWrites
                 continue;
             }
             baseFields[locale] = BaseFieldsFor(ctx, loaded, part);
-            foreach (var (fieldKey, versionId) in baseVersions.GetValueOrDefault(locale) ?? [])
+            foreach (var field in fields.Where(f => HasStoredBase(locale, f) && (part.Base is null || StoredBase(locale, f) != part.Base.Id)))
             {
-                if (versionId == part.Base?.Id || !versions.TryGetValue(versionId, out var version))
-                {
-                    continue;
-                }
-                var data = ctx.Schema.History.Rekey(type, version.Data, version.SchemaHash);
-                baseFields[locale][fieldKey] = part.Schema.Upgrade(data)[fieldKey]?.DeepClone();
+                // Without a version nothing was live when the list was edited, so it took nothing out.
+                baseFields[locale][field.Key] = StoredBase(locale, field) is { } id && versions.TryGetValue(id, out var version)
+                    ? part.Schema.Upgrade(version.Data)[field.Key]?.DeepClone()
+                    : new JsonArray();
             }
             current[locale] = (JsonObject)part.CurrentFields.DeepClone();
         }
@@ -1137,14 +1112,9 @@ internal static class MatchedWrites
         {
             return part.BaseFields;
         }
-        foreach (var locale in EntryLoader.EntryLocales(ctx.Schema, loaded.Entry))
-        {
-            if (loaded.Variant(locale) is { Published: not null } live)
-            {
-                return part.Schema.Upgrade(live.Published.Data);
-            }
-        }
-        return part.BaseFields;
+        return EntryLoader.LiveLanguage(ctx.Schema, loaded.Entry, loaded.Variants) is { Published: { } live }
+            ? part.Schema.Upgrade(live.Data)
+            : part.BaseFields;
     }
 
     /// <summary>

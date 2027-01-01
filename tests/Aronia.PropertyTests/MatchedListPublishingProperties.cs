@@ -269,7 +269,24 @@ internal sealed class MatchedListPublishingModel
         return [];
     }
 
-    private List<PubItem> SharedBaseFor(int locale) => _sharedBase[locale] is { } own ? Copy(own) : LiveBaseFor(locale);
+    /// <summary>
+    /// Every publish is carried into a never-published language's shared draft, so its list is a change of what is live
+    /// now. Another language's is a change of the version it was first edited from.
+    /// </summary>
+    private List<PubItem> SharedBaseFor(int locale) =>
+        (_published[locale] ?? _lastPublished[locale]) is not null && _sharedBase[locale] is { } own ? Copy(own) : LiveBaseFor(locale);
+
+    /// <summary>
+    /// What a changeset's list is edited from when it changes first: a never-published language starts from the first live
+    /// language as the changeset has it, which may be older than what is live.
+    /// </summary>
+    private List<PubItem> FirstBaseFor(int locale)
+    {
+        var live = Array.FindIndex(_published, l => l is not null);
+        return _published[locale] is null && _lastPublished[locale] is null && live >= 0 && _changeset[live] is { } draft && !SameItems(draft, _published[live]!)
+            ? ChangesetBaseFor(live)
+            : LiveBaseFor(locale);
+    }
 
     /// <summary>The live list each language starts from now, captured before a publish changes it.</summary>
     private Dictionary<int, List<PubItem>> SnapshotLiveBases() =>
@@ -700,7 +717,7 @@ internal sealed class MatchedListPublishingModel
             {
                 if (_changesetBase[other] is null)
                 {
-                    _changesetBase[other] = LiveBaseFor(other);
+                    _changesetBase[other] = FirstBaseFor(other);
                 }
                 _changeset[other] = otherAfter;
                 _changesetCarried[other] = !hadOwnDraft;
@@ -749,9 +766,10 @@ internal sealed class MatchedListPublishingModel
 
     private void RunPublish(int locale, PubOutcome outcome, bool overChangeset = false)
     {
-        // Keep shared publishes apart from an open changeset's drafts, except in the fixed program that edits
-        // before publishing; there the draft bases keep the differences apart.
-        if (!overChangeset && Enumerable.Range(0, 3).Any(l => _changeset[l] is not null))
+        // Some publishes wait for the changeset's drafts to go, so that programs also reach what follows without them.
+        // Issue 1163: an emptied list of a never-published language counts as unchanged, so a publish would fill it again.
+        if (Enumerable.Range(0, 3).Any(l => _changeset[l] is { } draft &&
+            (!overChangeset || (draft.Count == 0 && (_published[l] ?? _lastPublished[l]) is null))))
         {
             outcome.SkipCall = true;
             outcome.Unchanged = true;
@@ -871,7 +889,7 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         var saved = SavedChangeset();
-        var savedBase = _changesetBase.Select(l => l is null ? null : Copy(l)).ToArray();
+        var savedBase = SavedBases();
         var savedCarried = (bool[])_changesetCarried.Clone();
         var savedConflict = (bool[])_changesetConflict.Clone();
         var existing = InSiteOrder(Enumerable.Range(0, 3).Where(l => _changeset[l] is not null));
@@ -965,7 +983,7 @@ internal sealed class MatchedListPublishingModel
                 }
                 if (untouched.Contains(l))
                 {
-                    _changesetBase[l] = LiveBaseFor(l);
+                    _changesetBase[l] = FirstBaseFor(l);
                 }
                 _changeset[l] = after;
                 if (undrafted || (!hadOwnChanges && !_changesetCarried[l]))
@@ -1030,11 +1048,9 @@ internal sealed class MatchedListPublishingModel
             {
                 return;
             }
+            _changesetCarried[locale] |= !ChangesetHasOwnChanges(locale);
             _changeset[locale] = after;
-            if (untouched.Contains(locale))
-            {
-                _changesetBase[locale] = LiveBaseFor(locale);
-            }
+            _changesetBase[locale] = FirstBaseFor(locale);
             foreach (var text in lost)
             {
                 outcome.Lost.Add((locale, true, text));
@@ -1706,7 +1722,7 @@ internal static class MatchedListPublishingPrograms
         (6, Gen.Select(Locale, WriteKind, Key, Text, (locale, kind, key, text) => (PubCommand)new PubWrite(locale, true, kind, key, text))),
         (2, Gen.Select(Gen.Int[1, 2], l => (PubCommand)new PubUnpublish(l))),
         (2, Gen.Select(Gen.Int[1, 2], l => (PubCommand)new PubEnd(l))),
-        (3, Gen.Select(Locale, l => (PubCommand)new PubPublish(l))),
+        (3, Gen.Select(Locale, Gen.Bool, (l, over) => (PubCommand)new PubPublish(l, over))),
         (3, Gen.Select(Locale, l => (PubCommand)new PubFork(l))),
         (2, Gen.Select(Locale, l => (PubCommand)new PubFork(l, Published: true))),
         (2, Gen.Select(Locale, l => (PubCommand)new PubRemove(l))),
@@ -2004,6 +2020,15 @@ internal static class MatchedListPublishingPrograms
             new PubPublish(MatchedListPublishingModel.Nb, OverChangeset: true),
             new PubPublish(MatchedListPublishingModel.De, OverChangeset: true),
             new PubFork(MatchedListPublishingModel.De, Published: true),
+        ],
+        // de is published for the first time by the changeset, so its shared draft has a published version under it. The
+        // item the publish took out of that draft goes from en and nb too, with a warning.
+        [
+            new PubFork(MatchedListPublishingModel.De, Move: true),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Remove, "a", null),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.InsertFirst, "c", "Alpha"),
+            new PubPublishChangeset(),
+            new PubFork(MatchedListPublishingModel.Nb, Move: true),
         ],
     ];
 
@@ -2683,16 +2708,9 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                 }
             }
         }
-        var sharedBases = await SharedBaseShapesAsync([.. sharedKeys.Select(k => k.Locale)]);
-        for (var i = 0; i < sharedKeys.Count; i++)
+        if (sharedKeys.Any(k => !k.Keys.SequenceEqual(sharedKeys[0].Keys)))
         {
-            for (var j = i + 1; j < sharedKeys.Count; j++)
-            {
-                if (!sharedKeys[i].Keys.SequenceEqual(sharedKeys[j].Keys) && sharedBases[sharedKeys[i].Locale] == sharedBases[sharedKeys[j].Locale])
-                {
-                    throw new PropertyFailure($"{where}: shared languages differ in item keys while their draft bases agree: {sharedKeys[i].Locale} [{string.Join(", ", sharedKeys[i].Keys)}] | {sharedKeys[j].Locale} [{string.Join(", ", sharedKeys[j].Keys)}].");
-                }
-            }
+            throw new PropertyFailure($"{where}: shared languages differ in item keys: {string.Join(", ", sharedKeys.Select(k => $"{k.Locale} [{string.Join(", ", k.Keys)}]"))}.");
         }
         var drafted = await ChangesetDraftedLocalesAsync();
         for (var locale = 0; locale < 3; locale++)
@@ -2744,45 +2762,6 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                 db.Of("SELECT bases ->> 'inputs' FROM aronia.drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = $3",
                     "SELECT bases ->> 'inputs' FROM drafts WHERE entry_id = $1 AND changeset_id = $2 AND locale = $3"),
                 Guid.Parse(_entry!), Guid.Parse(_changeset), code).ConfigureAwait(false);
-            if (baseId is not null)
-            {
-                if (!_versionContents.TryGetValue(baseId, out var content))
-                {
-                    var (status, _, text) = await SendAsync(host.Authoring, HttpMethod.Get, $"entries/{_entry}/versions/{baseId}", null);
-                    if (status != HttpStatusCode.OK)
-                    {
-                        throw new PropertyFailure($"Reading base version {baseId} of {code} answered {(int)status}: {text}");
-                    }
-                    _versionContents[baseId] = content = text;
-                }
-                result[code] = MatchedListInvariant.Shape(JsonNode.Parse(content)!);
-            }
-            else
-            {
-                var locale = Array.IndexOf(MatchedListPublishingModel.Locales, code);
-                result[code] = _publishedViews.TryGetValue(locale, out var own) && own is not null
-                    ? MatchedListInvariant.Shape(own)
-                    : liveShapes.Count > 1 ? "differ " + code : liveShapes.FirstOrDefault() ?? "";
-            }
-        }
-        return result;
-    }
-
-    /// <summary>
-    /// The shape of each shared draft's stored base version for the list field, read from the draft row and the
-    /// version it names, or of what it starts from when it has no stored base.
-    /// </summary>
-    private async Task<Dictionary<string, string>> SharedBaseShapesAsync(List<string> drafted)
-    {
-        var result = new Dictionary<string, string>(StringComparer.Ordinal);
-        var liveShapes = _publishedViews.Values.OfType<JsonObject>().Select(MatchedListInvariant.Shape).Distinct(StringComparer.Ordinal).ToList();
-        await using var db = await TestDb.OpenAsync(host);
-        foreach (var code in drafted)
-        {
-            var baseId = (string?)await db.ScalarAsync(
-                db.Of("SELECT bases ->> 'inputs' FROM aronia.drafts WHERE entry_id = $1 AND changeset_id IS NULL AND locale = $2",
-                    "SELECT bases ->> 'inputs' FROM drafts WHERE entry_id = $1 AND changeset_id IS NULL AND locale = $2"),
-                Guid.Parse(_entry!), code).ConfigureAwait(false);
             if (baseId is not null)
             {
                 if (!_versionContents.TryGetValue(baseId, out var content))

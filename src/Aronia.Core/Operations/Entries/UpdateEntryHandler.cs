@@ -564,7 +564,7 @@ internal sealed class UpdateEntryHandler : IOperationHandler<UpdateEntry, EntryW
                 if (part is null)
                 {
                     var row = new PartRow(loaded.Entry.Id, locale!, null, null, null, 0, [], ctx.Now, ctx.Now) { CreatedRevision = revision };
-                    var created = new PartState(schema, row, null, null) { Layer = target.Layer };
+                    var created = new PartState(schema, row, null, null) { Layer = target.Layer, LiveLanguage = EntryLoader.LiveLanguage(ctx.Schema, loaded.Entry, loaded.Variants) };
                     if (target.Layer is not null)
                     {
                         created = Forking.Fork(ctx, created, null, revision, out _);

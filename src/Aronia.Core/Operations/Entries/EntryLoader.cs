@@ -167,12 +167,28 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     /// <summary>The part's end time in this layer: the recorded change when it has one, else the stored time.</summary>
     public DateTimeOffset? PublishUntil => PublishUntilChanged ? PublishUntilChange : Part.PublishUntil;
 
+    /// <summary>For a never-published variant, the entry's first live language as this layer has it; null when none is live.</summary>
+    public PartState? LiveLanguage { get; init; }
+
     /// <summary>
-    /// For a never-published part, the published version of the first live language its drafts start from, or null
-    /// when no language is live. Written as the base of a changed field, so a later publish of that language doesn't
-    /// look like a removal from the draft.
+    /// The version a field is edited from when this draft first changes it: the part's own base, or for a never-published
+    /// variant's matched list the live language's. In a changeset that is the one the live language's list is edited from
+    /// there. Other fields of a never-published variant have none: another language's text is not their original value.
     /// </summary>
-    public VersionRow? LiveBase { get; init; }
+    public JsonNode? BaseOf(string field) =>
+        Base is { } own ? own.Id.ToString()
+        : !IsMatchedList(field) ? null
+        : Layer is not null && LiveLanguage is { Draft: { } draft } && draft.ChangedFields.Contains(field) ? draft.Bases[field]?.DeepClone()
+        : LiveLanguage?.Published?.Id.ToString();
+
+    /// <summary>
+    /// The version a field of the shared draft is edited from. Every publish is carried into a never-published variant's
+    /// shared draft, so its matched list is a change of what is live now.
+    /// </summary>
+    public JsonNode? SharedBaseOf(string field) =>
+        Base is null && IsMatchedList(field) ? LiveLanguage?.Published?.Id.ToString() : SharedDraft?.Bases[field]?.DeepClone();
+
+    private bool IsMatchedList(string field) => Schema.FindField(field)?.IsMatchedList(MatchedContext.Entry) == true;
 }
 
 /// <summary>
@@ -606,24 +622,15 @@ internal static partial class EntryLoader
                 (draftFallback ??= [])[field.Key] = drafted?.DeepClone();
             }
         }
-        VersionRow? liveBase = null;
-        if (type.HasVariants)
+        var variants = parts.Where(p => p.Locale != PartRow.Invariant)
+            .ToDictionary(p => p.Locale, p => State(p) with { Fallback = fallback, DraftFallback = draftFallback }, StringComparer.Ordinal);
+        if (LiveLanguage(ctx.Schema, entry, variants) is { } live)
         {
-            foreach (var locale in EntryLocales(ctx.Schema, entry))
+            foreach (var part in variants.Values.Where(p => p.Base is null).ToList())
             {
-                if (parts.FirstOrDefault(p => p.Locale == locale && p.PublishedVersionId is not null) is { PublishedVersionId: { } liveId })
-                {
-                    liveBase = versions.GetValueOrDefault(liveId);
-                    break;
-                }
+                variants[part.Locale] = part with { LiveLanguage = live };
             }
         }
-        var variants = parts.Where(p => p.Locale != PartRow.Invariant)
-            .ToDictionary(p => p.Locale, p =>
-            {
-                var state = State(p) with { Fallback = fallback, DraftFallback = draftFallback };
-                return state.Published is null && state.LastPublished is null ? state with { LiveBase = liveBase } : state;
-            }, StringComparer.Ordinal);
         JsonObject? entryFallback = null;
         foreach (var (key, value) in (fallback ?? []).Concat(draftFallback ?? []))
         {
@@ -649,6 +656,10 @@ internal static partial class EntryLoader
         }
         return loaded;
     }
+
+    /// <summary>The first live language of an entry, in its site's order; null when none is live.</summary>
+    internal static PartState? LiveLanguage(ContentSchema schema, EntryRow entry, IReadOnlyDictionary<string, PartState> variants) =>
+        EntryLocales(schema, entry).Select(l => variants.GetValueOrDefault(l)).FirstOrDefault(p => p?.Published is not null);
 
     /// <summary>The locales an entry can have documents and variants in: its site's, or every site's for a shared entry.</summary>
     internal static DateTimeOffset? ParsePublishUntil(JsonObject payload) =>
