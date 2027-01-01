@@ -6,9 +6,11 @@ import type { FormEntry, LandingPage as LandingPageEntry, Schema } from "../aron
 import { ArticleCard } from "../components/ArticleCard";
 import { Breadcrumbs } from "../components/Breadcrumbs";
 import { SiteChromeContext } from "../components/Chrome";
-import { wordsOf } from "../i18n";
+import { weekday, wordsOf } from "../i18n";
 import type { SectionNav } from "../server/navigation";
 import { LatestArticles } from "./NewsPage";
+
+const DAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
 
 /** The page's section and the pages below it, read from the tree by the route (null when the section has none). */
 export const SectionNavContext = createContext<SectionNav | null>(null);
@@ -22,7 +24,7 @@ export const ContactFormContext = createContext<{ form: FormEntry | null; state:
  * text when it has any (About: the workshop and careers).
  */
 export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage">) {
-  const { heading, summary, body } = entry.fields;
+  const { heading, summary, body, openingHours } = entry.fields;
   const editable = useEditable();
   const preview = usePreview() !== null;
   const nav = useContext(SectionNavContext);
@@ -42,6 +44,22 @@ export function LandingPage({ entry, page }: TemplateProps<Schema, "landingPage"
         </div>
         {nav !== null && <SectionNavigation nav={nav} current={entry.id} locale={entry.locale} />}
       </div>
+      {openingHours !== null && (
+        <section className="hours" aria-labelledby="hours-heading" {...editable(entry, "openingHours")}>
+          <h2 id="hours-heading">{words.openingHours}</h2>
+          <dl>
+            {DAYS.map((day, i) => {
+              const { opens, closes } = openingHours[day];
+              return (
+                <div key={day}>
+                  <dt>{weekday(i, entry.locale)}</dt>
+                  <dd>{opens === null || closes === null ? words.closed : `${opens.slice(0, 5)} ${words.until} ${closes.slice(0, 5)}`}</dd>
+                </div>
+              );
+            })}
+          </dl>
+        </section>
+      )}
       {contact !== null && contact.form !== null && (
         <section className="contact" aria-labelledby="contact-form-heading">
           <h2 id="contact-form-heading">{words.writeToUs}</h2>

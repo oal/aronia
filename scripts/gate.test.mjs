@@ -1958,7 +1958,7 @@ test("a script told the tree is built refuses a dist that is missing or older th
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
     fs.writeFileSync(path.join(root, file), ""); fs.utimesSync(path.join(root, file), seconds, seconds);
   };
-  for (const dir of ["packages/admin", "packages/client", "samples/web"]) { write(`${dir}/src/a.ts`, 100); write(`${dir}/dist/a.js`, 200); }
+  for (const dir of ["packages/admin", "packages/admin-extensions", "packages/client", "samples/web", "samples/Example.OpeningHoursEditor/admin"]) { write(`${dir}/src/a.ts`, 100); write(`${dir}/dist/a.js`, 200); }
   for (const file of ["tsconfig.base.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) write(file, 100);
   for (const file of ["packages/client/README.md", "packages/client/test/src/a.ts", "packages/client/src/a.stories.tsx"]) write(file, 300);
   const check = () => spawnSync("bash", ["-c", `set -euo pipefail; ROOT="$1"; source ${repoRoot}/scripts/prebuilt.sh; require_built packages/admin/dist/a.js`, "_", root], { encoding: "utf8" });
@@ -1967,6 +1967,8 @@ test("a script told the tree is built refuses a dist that is missing or older th
   assert.match(check().stderr, /packages\/admin\/dist is older than packages\/client\/src\/a\.ts/); // the admin bundles it
   write("packages/admin/dist/a.js", 400); write("packages/client/dist/a.js", 400);
   assert.match(check().stderr, /samples\/web\/dist is older/);
+  write("samples/web/dist/a.js", 400);
+  assert.match(check().stderr, /OpeningHoursEditor\/admin\/dist is older than packages\/client\/src\/a\.ts/);
   fs.rmSync(path.join(root, "samples/web/dist"), { recursive: true });
   assert.match(check().stderr, /samples\/web\/ has no dist/);
 });

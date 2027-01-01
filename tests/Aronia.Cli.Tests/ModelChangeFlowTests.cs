@@ -12,7 +12,7 @@ public sealed class ModelChangeFlowTests
 {
     /// <summary>The sample model's own source files, as committed, plus the implicit usings its project has.</summary>
     private static string[] Model() =>
-        [.. new[] { "ExampleModel.cs", "Article.cs" }.Select(f => File.ReadAllText(Repo.PathOf("samples", "Example.Model", f))), "global using System;", "global using System.Collections.Generic;"];
+        [.. new[] { "ExampleModel.cs", "Article.cs", "OpeningHours.cs" }.Select(f => File.ReadAllText(Repo.PathOf("samples", "Example.Model", f))), "global using System;", "global using System.Collections.Generic;", "global using System.Threading;"];
 
     /// <summary>The label translations of the sample's model and of the forms package, which its build passes to the generator.</summary>
     private static (string Path, string Text)[] Labels() =>

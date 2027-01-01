@@ -1,5 +1,6 @@
 using System.Text.Json.Nodes;
 using Example.Model;
+using Example.OpeningHoursEditor;
 using Example.Razor;
 using Example.Razor.Templates;
 using Aronia.Admin;
@@ -44,6 +45,9 @@ builder.AddAronia(cms => (database.StartsWith(sqlite, StringComparison.OrdinalIg
     // The uploads of samples/Example.Cms, which has the same database.
     .UseFileSystemBlobs(builder.Configuration["Blobs:Root"] ?? Path.Combine(builder.Environment.ContentRootPath, "..", "Example.Cms", "data", "blobs"))
     .AddAdmin()
+    // An editor of its own for the landing page's opening hours (samples/Example.OpeningHoursEditor), and the rule the hours keep.
+    .AddOpeningHours()
+    .AddValidator<LandingPage, OpeningHoursCheck>()
     // How people and AI find and read the site, by page. Counted outside development, or with Aronia:Statistics:Enabled.
     .AddStatistics()
     // Forms editors build, drawn by the package's Razor views and posted to /__aronia/form.

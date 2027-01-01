@@ -55,6 +55,9 @@ const en = {
   usefulLinks: "Try one of these instead",
   inThisSection: "In this section",
   writeToUs: "Write to us",
+  openingHours: "Opening hours",
+  closed: "Closed",
+  until: "to",
   errorTitle: "Something went wrong",
   errorText: "The page couldn't be loaded. Please try again in a moment.",
 };
@@ -87,6 +90,9 @@ const nb: Words = {
   usefulLinks: "Prøv en av disse i stedet",
   inThisSection: "I denne delen",
   writeToUs: "Skriv til oss",
+  openingHours: "Åpningstider",
+  closed: "Stengt",
+  until: "til",
   errorTitle: "Noe gikk galt",
   errorText: "Siden kunne ikke lastes. Prøv igjen om litt.",
 };
@@ -109,4 +115,11 @@ export function formatDate(date: string, locale: string = site.defaultLocale): s
     dateFormats.set(tag, format);
   }
   return format.format(new Date(`${date}T00:00:00Z`));
+}
+
+/** A weekday's name as a label ("Monday", "Mandag"), counted from Monday (0). */
+export function weekday(day: number, locale: string): string {
+  // 1 January 2024 was a Monday.
+  const name = new Intl.DateTimeFormat(locale === "nb" ? "nb-NO" : "en-GB", { weekday: "long", timeZone: "UTC" }).format(Date.UTC(2024, 0, 1 + day));
+  return name.charAt(0).toUpperCase() + name.slice(1);
 }

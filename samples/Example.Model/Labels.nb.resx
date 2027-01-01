@@ -149,6 +149,42 @@
   <data name="landingPage.form" xml:space="preserve">
     <value>Skjema</value>
   </data>
+  <data name="landingPage.openingHours" xml:space="preserve">
+    <value>Åpningstider</value>
+  </data>
+  <data name="landingPage.openingHours:description" xml:space="preserve">
+    <value>Vises under teksten.</value>
+  </data>
+  <data name="OpeningHours.monday" xml:space="preserve">
+    <value>Mandag</value>
+  </data>
+  <data name="OpeningHours.tuesday" xml:space="preserve">
+    <value>Tirsdag</value>
+  </data>
+  <data name="OpeningHours.wednesday" xml:space="preserve">
+    <value>Onsdag</value>
+  </data>
+  <data name="OpeningHours.thursday" xml:space="preserve">
+    <value>Torsdag</value>
+  </data>
+  <data name="OpeningHours.friday" xml:space="preserve">
+    <value>Fredag</value>
+  </data>
+  <data name="OpeningHours.saturday" xml:space="preserve">
+    <value>Lørdag</value>
+  </data>
+  <data name="OpeningHours.sunday" xml:space="preserve">
+    <value>Søndag</value>
+  </data>
+  <data name="OpeningDay.opens" xml:space="preserve">
+    <value>Åpner</value>
+  </data>
+  <data name="OpeningDay.closes" xml:space="preserve">
+    <value>Stenger</value>
+  </data>
+  <data name="OpeningDay.closes:description" xml:space="preserve">
+    <value>La begge tidene stå tomme når det er stengt.</value>
+  </data>
   <data name="newsPage" xml:space="preserve">
     <value>Journal</value>
   </data>

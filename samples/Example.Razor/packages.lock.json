@@ -346,6 +346,12 @@
           "Aronia.Forms": "[0.1.0, )"
         }
       },
+      "example.openinghourseditor": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.AspNetCore": "[0.1.0, )"
+        }
+      },
       "HotChocolate.Language": {
         "type": "CentralTransitive",
         "requested": "[16.7.8, )",

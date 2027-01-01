@@ -42,6 +42,7 @@
   </Target>
   <ItemGroup>
     <ProjectReference Include="../Example.Model/Example.Model.csproj" />
+    <ProjectReference Include="../Example.OpeningHoursEditor/Example.OpeningHoursEditor.csproj" />
     <ProjectReference Include="../../src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
     <ProjectReference Include="../../src/Aronia.Postgres/Aronia.Postgres.csproj" />
     <ProjectReference Include="../../src/Aronia.Sqlite/Aronia.Sqlite.csproj" />

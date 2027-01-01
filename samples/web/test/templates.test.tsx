@@ -125,7 +125,7 @@ const front: ResolvedEntry<LandingPage> = {
     type: "landingPage",
     locale: "en",
     sys: { ...article.sys, title: "Halvard Outdoor", url: "/" },
-    fields: { slug: "home", heading: "Halvard Outdoor", summary: null, body: { type: "doc", attrs: { schemaVersion: 1 }, content: [] }, form: null },
+    fields: { slug: "home", heading: "Halvard Outdoor", summary: null, body: { type: "doc", attrs: { schemaVersion: 1 }, content: [] }, form: null, openingHours: null },
   },
 };
 
