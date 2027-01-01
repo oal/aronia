@@ -408,6 +408,19 @@ public sealed class FixtureTests
         Assert.Equal("2027-03-04T08:00:00Z", (string?)nodes[^1]!["dateModified"]);
         Assert.Null(nodes[^1]!["wordCount"]);
 
+        // Relative URLs in the organization are made absolute on the page's origin; the options' object is not changed.
+        var given = new JsonObject
+        {
+            ["@type"] = "Organization",
+            ["name"] = "Example AS",
+            ["url"] = "/about",
+            ["logo"] = "brand/logo.png",
+            ["image"] = "/brand/image.jpg",
+        };
+        var organizationGraph = JsonLdGraph.Build(first, Canonical(first, site), site, new JsonLdOptions { Organization = given })!["@graph"]!.AsArray();
+        Assert.Equal(("https://www.example.com/about", "https://www.example.com/brand/logo.png", "https://www.example.com/brand/image.jpg"), ((string?)organizationGraph[0]!["url"], (string?)organizationGraph[0]!["logo"], (string?)organizationGraph[0]!["image"]));
+        Assert.Equal(("/about", "brand/logo.png", "/brand/image.jpg"), ((string?)given["url"], (string?)given["logo"], (string?)given["image"]));
+
         static string Canonical(ResolvedPage page, SiteAddress address) =>
             SeoRules.Canonical(new SeoRules.PageUrls(page.Page.Locale, page.Page.Url, page.Page.UrlLocale, page.Page.Alternates), page.Path, page.Canonical, page.CanonicalLocale, address);
 
