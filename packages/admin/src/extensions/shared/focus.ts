@@ -1,66 +1,82 @@
-// Keeps the focus in the topmost Dialog or Drawer: when the control that had it is disabled or taken away, focus goes to
-// the dialog itself rather than to body, so Escape and the keyboard keep working.
-import { useEffect, type RefObject } from "react";
+// The open Dialogs and Drawers of an extension's section. While one is open the focus is never lost: when the control
+// that had it is disabled or taken away, it goes to the dialog itself, so Escape and the keyboard keep working. What is
+// drawn outside the dialog's element (a select's list, a toast, a dialog of the admin's own) keeps the focus it has.
+import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 
-interface OpenOverlay {
+/** A closing list or dialog gives the focus back a moment after it is gone, so it counts as lost only twice in a row. */
+const LOOK_MS = 50;
+
+export interface OpenOverlay {
   element: HTMLElement;
-  ensureFocus: () => void;
+  kind: "dialog" | "drawer";
+  /** Closes it as Escape does; nothing while it can't be dismissed. */
+  dismiss: () => void;
+  look: () => void;
 }
 
-const openOverlays: OpenOverlay[] = [];
+/** In the order they opened. */
+let open: readonly OpenOverlay[] = [];
+const listeners = new Set<() => void>();
 
-function isTop(element: HTMLElement): boolean {
-  return openOverlays.length > 0 && openOverlays[openOverlays.length - 1]?.element === element;
+function setOpen(next: readonly OpenOverlay[]): void {
+  open = next;
+  for (const listener of listeners) listener();
 }
 
-function isUnavailable(element: HTMLElement): boolean {
-  if (element.closest("[inert]") !== null) return true;
-  if (element instanceof HTMLButtonElement || element instanceof HTMLInputElement || element instanceof HTMLSelectElement || element instanceof HTMLTextAreaElement) {
-    return element.disabled;
-  }
-  return element.getAttribute("aria-disabled") === "true";
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
 }
 
-function ensureFocus(element: HTMLElement): void {
-  if (!element.isConnected || !isTop(element)) return;
+/** The drawer opened last, or null while none is open. */
+export function useOpenDrawer(): OpenOverlay | null {
+  return useSyncExternalStore(subscribe, () => open.findLast((overlay) => overlay.kind === "drawer") ?? null);
+}
+
+/** Nowhere, or on a control in the dialog that takes no keys. A pending button is only `aria-disabled`, and keeps it. */
+function isLost(element: HTMLElement): boolean {
   const active = document.activeElement;
-  if (active instanceof HTMLElement && element.contains(active) && !isUnavailable(active)) return;
-  element.focus({ preventScroll: true });
+  if (active === null || active === document.body) return true;
+  return element.contains(active) && (active.matches(":disabled") || active.closest("[inert]") !== null);
 }
 
-/** Watches a modal dialog's element: while it is the topmost, focus stays in it, or on it when where it was is gone. */
-export function useOverlayFocus(ref: RefObject<HTMLElement | null>): void {
+/** Something modal is over it, which has the focus to look after. */
+function isCovered(element: HTMLElement): boolean {
+  return element.closest('[inert], [aria-hidden="true"]') !== null;
+}
+
+/** Watches an open dialog's element from when it is drawn until it is gone. */
+export function useOverlayFocus(ref: RefObject<HTMLElement | null>, kind: OpenOverlay["kind"], dismiss: () => void): void {
+  const latest = useRef(dismiss);
+  latest.current = dismiss;
   useEffect(() => {
     const element = ref.current;
     if (element === null) return;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const schedule = () => {
-      if (timer !== undefined) clearTimeout(timer);
-      timer = setTimeout(() => {
-        timer = undefined;
-        ensureFocus(element);
-      }, 0);
+    const look = (again: boolean) => {
+      clearTimeout(timer);
+      timer = setTimeout(
+        () => {
+          if (!element.isConnected || isCovered(element) || !isLost(element)) return;
+          if (again) element.focus({ preventScroll: true });
+          else look(true);
+        },
+        again ? LOOK_MS : 0,
+      );
     };
-    const entry: OpenOverlay = { element, ensureFocus: () => ensureFocus(element) };
-    openOverlays.push(entry);
-    const onFocusOut = () => schedule();
-    element.addEventListener("focusout", onFocusOut);
-    const observer = new MutationObserver(() => schedule());
-    observer.observe(element, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["disabled", "inert", "aria-disabled", "hidden"],
-    });
+    const onChange = () => look(false);
+    const overlay: OpenOverlay = { element, kind, dismiss: () => latest.current(), look: onChange };
+    setOpen([...open, overlay]);
+    element.addEventListener("focusout", onChange);
+    const observer = new MutationObserver(onChange);
+    observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "inert", "hidden"] });
     return () => {
-      element.removeEventListener("focusout", onFocusOut);
+      element.removeEventListener("focusout", onChange);
       observer.disconnect();
-      if (timer !== undefined) clearTimeout(timer);
-      const index = openOverlays.lastIndexOf(entry);
-      if (index >= 0) openOverlays.splice(index, 1);
-      const next = openOverlays[openOverlays.length - 1];
-      if (next !== undefined) setTimeout(() => next.ensureFocus(), 0);
+      clearTimeout(timer);
+      setOpen(open.filter((other) => other !== overlay));
+      open.at(-1)?.look();
     };
-  }, [ref]);
+  }, [ref, kind]);
 }

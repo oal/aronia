@@ -503,11 +503,12 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   visible. Modals over `--overlay`.
 - **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
   over a hairline.
+- **An extension's** (`extensions/shared`): a `Dialog`'s body scrolls over its buttons; a 480 px `Drawer`
+  keeps head and foot and holds the `Toast`.
 - **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
   title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
   ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the
-  lists under it have a 600 heading. A row that stops the publish stays
-  ticked, with "Untick it to publish the rest" last in its notice. An entry that needs another one says which, linked, with a
+  lists under it have a 600 heading. A row that stops the publish stays ticked, and its notice says to untick it. An entry that needs another one says which, linked, with a
   small **Tick both**, as wide as its words, where ticking that one would do. What stopped a step is at the top. The primary button is last and counts what is
   ticked; on a phone the buttons widen to fill their lines. Schedule and Ask for approval replace the list, with Back in
   Cancel's place.
@@ -516,9 +517,8 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   a change wraps: a phone widens the whole page to the widest line, and a dialog then opens in the middle of that, out of sight.
 - **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
   it, in place of its form. The URL in a read-only `.input` (mono, `--text-sm`; focusing selects it) beside a secondary
-  Copy button that turns to Copied with a check; a status line under it says Copied, or that the field is selected to
-  copy by hand when the clipboard refuses. Then until when it works, and a warning notice that whoever opens it signs in
-  as the person. The dialog's only action is then Done.
+  Copy button that turns to Copied with a check; a status line under it says so, or that the clipboard refused. Then until
+  when it works, and a warning that whoever opens it signs in as the person. Done is the only action.
 - **A secret shown once** (`SecretDialog`, a new webhook's signing secret): `HandedLink`'s field, Copy and status line,
   with one action, "I have copied it".
 - **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a

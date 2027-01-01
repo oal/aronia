@@ -121,12 +121,14 @@ export interface ButtonProps {
   id?: string;
   /** An icon before the words, by name. */
   icon?: AdminIconName;
-  /** The tooltip shown on hover or focus. */
+  /** The tooltip shown on hover or focus. It names a button that has only an icon and no `aria-label`. */
   tip?: string;
   /** The test id of the button. */
   testId?: string;
   "aria-label"?: string;
   "aria-describedby"?: string;
+  /** The keys that do the same, such as `ArrowRight`. The extension listens for them itself. */
+  "aria-keyshortcuts"?: string;
   /** For a button that opens something in place: whether it is open, and the id of what it opens. */
   "aria-expanded"?: boolean;
   "aria-controls"?: string;

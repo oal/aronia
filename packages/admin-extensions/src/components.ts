@@ -133,30 +133,30 @@ export interface DocumentCrumb {
 
 /** The props of a document page: its heading, its place in the bar, its main action and what it shows. */
 export interface DocumentPageProps {
+  /** The page's one heading, and its last step in the bar. */
   title: string;
   /** The steps before the page in the bar. */
   trail?: readonly DocumentCrumb[] | undefined;
-  lede?: ReactNode;
+  /** What the page is about, under its heading: text, or a few words with a Badge. */
+  description?: ReactNode;
   /** What the thing is now, beside its name (a Badge). */
-  mark?: ReactNode;
+  badge?: ReactNode;
   /** Beside the heading: what is quieter than the main action. */
   tools?: ReactNode;
-  /** The page's main action, in the bar. */
-  action?: ReactNode;
-  /** What was just done, said as it happens. */
-  said?: string | null | undefined;
-  /** What just went wrong. */
-  problem?: unknown;
+  /** The page's one main action (a primary Button), in the bar. */
+  mainAction?: ReactNode;
   children?: ReactNode;
 }
 
 /** The props of a part of a document in a card, under its own heading. */
 export interface DocumentPartProps {
-  id: string;
+  /** The id of its heading, when something points at it. */
+  id?: string | undefined;
   title: ReactNode;
-  text?: ReactNode;
+  /** What the part is about, under its heading. */
+  description?: ReactNode;
   /** What the part's thing is now, beside its name (a Badge). */
-  mark?: ReactNode;
+  badge?: ReactNode;
   /** What can be done with this part alone, at the end of its heading's row. */
   tools?: ReactNode;
   /** Without a card around it: what it holds has one (a table). */
@@ -176,12 +176,12 @@ export interface SectionTab {
   label: string;
   path?: readonly string[] | undefined;
   search?: Readonly<Record<string, string>> | undefined;
-  /** A number beside the label, or null for none. */
+  /** A number beside the label, zero included, or null for none. */
   count?: number | null | undefined;
   /** Whether this is the page shown now. */
   current?: boolean | undefined;
+  /** The test id of the tab. Its count has the same with `-count` after it. */
   testId?: string | undefined;
-  countTestId?: string | undefined;
 }
 
 /** What the link adapter of `SectionTabs` receives for one tab. */
@@ -211,37 +211,53 @@ export interface ToastMessage {
   link?: { label: string; href: string } | undefined;
 }
 
-/** The props of the admin's toast. */
+/** The props of the admin's toast. While a Drawer is open it is drawn in that, wherever the section draws it. */
 export interface ToastProps {
+  /** What to say, or null for nothing. Draw the Toast before there is something, so it is heard as it comes. */
   message: ToastMessage | null;
   onClose: () => void;
 }
 
-/** The props of the admin's dialog, drawn while it is mounted. */
-export interface DialogProps {
-  title: string;
+/** What a Dialog and a Drawer share. Both are open while they are mounted. */
+interface OverlayProps {
   children?: ReactNode;
-  /** The buttons at the dialog's foot. */
-  actions?: ReactNode;
-  /** Asked when the dialog is dismissed, by Escape, a press outside or its own buttons. */
+  /** Called when Escape, a press outside or a Drawer's own close button dismisses it. Stop drawing it then. */
   onClose: () => void;
-  role?: "dialog" | "alertdialog" | undefined;
-  testId?: string | undefined;
-  /** Whether Escape or a press outside closes it (default true). */
+  /** False while something runs that must not be left: nothing but the extension closes it (default true). */
   isDismissable?: boolean | undefined;
+  testId?: string | undefined;
 }
 
-/** The props of the admin's drawer, drawn while it is mounted. */
-export interface DrawerProps {
-  /** The id of the heading inside the drawer. */
-  labelledBy: string;
-  children?: ReactNode;
-  /** Asked when the drawer is dismissed, by Escape, a press outside or its own buttons. */
-  onClose: () => void;
-  testId?: string | undefined;
-  /** Whether Escape or a press outside closes it (default true). */
-  isDismissable?: boolean | undefined;
+/** The props of the admin's dialog. */
+export interface DialogProps extends OverlayProps {
+  title: string;
+  /** The buttons at its foot, in sight while the rest scrolls: the way out first, the main one last. */
+  actions?: ReactNode;
+  /** `alertdialog` for a question that must be answered, such as before something is deleted. */
+  role?: "dialog" | "alertdialog" | undefined;
 }
+
+/** A drawer with the admin's own heading, close button and foot. */
+interface TitledDrawerProps extends OverlayProps {
+  title: string;
+  /** A line under the title. */
+  description?: ReactNode;
+  /** The buttons at its foot, in sight while the rest scrolls: the way out first, the main one last. */
+  actions?: ReactNode;
+  labelledBy?: undefined;
+}
+
+/** A drawer around content that has its heading, close button and padding itself, as a panel that also stands on the page does. */
+interface BareDrawerProps extends OverlayProps {
+  /** The id of the heading in the content. */
+  labelledBy: string;
+  title?: undefined;
+  description?: undefined;
+  actions?: undefined;
+}
+
+/** The props of the admin's drawer: a `title`, or `labelledBy` for content with a heading of its own. */
+export type DrawerProps = TitledDrawerProps | BareDrawerProps;
 
 /** The props of a site's name with its mark. */
 export interface SiteNameProps {

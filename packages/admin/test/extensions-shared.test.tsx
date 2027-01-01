@@ -21,6 +21,7 @@ import {
   NotFound,
   ProblemNotice,
   SectionTabs,
+  SelectField,
   SiteName,
   TextAreaField,
   Toast,
@@ -34,6 +35,7 @@ import {
   useMe,
   useMessages,
 } from "../src/extensions/runtime.js";
+import { ConfirmDialog } from "../src/components/ui.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { libraryHost } from "../testing/fixtures.js";
 import { FakeAdmin, fakeHost, problem, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
@@ -389,6 +391,155 @@ describe("Drawer", () => {
   });
 });
 
+describe("Focus while a Dialog or Drawer is open", () => {
+  /** Longer than the guard waits before it takes the focus. */
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+
+  it("leaves the focus in a select's list, and on the select once something is chosen", async () => {
+    function Choice() {
+      const [size, setSize] = useState("s");
+      return (
+        <Dialog title="Choose" onClose={() => undefined}>
+          <p>Chosen: {size}</p>
+          <SelectField label="Size" value={size} onChange={setSize} options={[{ id: "s", label: "Small" }, { id: "m", label: "Medium" }]} />
+        </Dialog>
+      );
+    }
+    renderIn(<Choice />);
+    const dialog = await screen.findByRole("dialog", { name: "Choose" });
+    const select = within(dialog).getByRole("button", { name: /Size/ });
+    act(() => select.focus());
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.keyUp(select, { key: "ArrowDown" });
+    const list = await screen.findByRole("listbox");
+    await settle();
+    expect(dialog.contains(list)).toBe(false);
+    // On the list, or on the popover that holds it.
+    const active = document.activeElement;
+    expect(active !== null && active !== document.body && (list.contains(active) || active.contains(list)) && !dialog.contains(active)).toBe(true);
+    fireEvent.click(within(list).getByRole("option", { name: "Medium" }));
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+    await settle();
+    expect(screen.getByText("Chosen: m")).toBeTruthy();
+    expect(document.activeElement).toBe(select);
+  });
+
+  it("leaves the focus on a pending button, which keeps it while it works", async () => {
+    function Saving() {
+      const [pending, setPending] = useState(false);
+      return (
+        <Dialog
+          title="Save"
+          onClose={() => undefined}
+          actions={
+            <Button testId="save" isPending={pending} onPress={() => setPending(true)}>
+              Save
+            </Button>
+          }
+        />
+      );
+    }
+    renderIn(<Saving />);
+    const button = await screen.findByTestId("save");
+    act(() => button.focus());
+    fireEvent.click(button);
+    await settle();
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("leaves the focus in a dialog of the admin's own over it, whatever changes beneath", async () => {
+    function Asked() {
+      const [asking, setAsking] = useState(false);
+      return (
+        <>
+          <Drawer title="Under" testId="under" onClose={() => undefined} actions={<Button onPress={() => setAsking(true)}>Ask</Button>} />
+          <ConfirmDialog isOpen={asking} onOpenChange={setAsking} title="Sign out?" confirmLabel="Sign out" onConfirm={() => undefined} />
+        </>
+      );
+    }
+    renderIn(<Asked />);
+    fireEvent.click(await screen.findByRole("button", { name: "Ask" }));
+    const over = await screen.findByRole("alertdialog", { name: "Sign out?" });
+    await waitFor(() => expect(over.contains(document.activeElement)).toBe(true));
+    screen.getByTestId("under").append(document.createElement("span"));
+    await settle();
+    expect(over.contains(document.activeElement)).toBe(true);
+  });
+});
+
+describe("Toast while a Drawer is open", () => {
+  function Inbox({ onClose, onUndo }: { onClose: () => void; onUndo: () => void }) {
+    const [open, setOpen] = useState(true);
+    const [said, setSaid] = useState(false);
+    return (
+      <>
+        {open ? (
+          <Drawer
+            title="Ada Lovelace"
+            testId="inbox"
+            onClose={() => {
+              onClose();
+              setOpen(false);
+            }}
+            actions={
+              <Button testId="handle" isDisabled={said} onPress={() => setSaid(true)}>
+                Mark as handled
+              </Button>
+            }
+          >
+            <p>An answer</p>
+          </Drawer>
+        ) : null}
+        <Toast message={said ? { id: 1, text: "Marked.", action: { label: "Undo", run: onUndo } } : null} onClose={() => setSaid(false)} />
+      </>
+    );
+  }
+
+  it("draws it in the drawer, where its button works and Escape closes the drawer once, then on the page", async () => {
+    const calls: string[] = [];
+    renderIn(<Inbox onClose={() => calls.push("close")} onUndo={() => calls.push("undo")} />);
+    const drawer = await screen.findByRole("dialog", { name: "Ada Lovelace" });
+    fireEvent.click(within(drawer).getByTestId("handle"));
+    const undo = await within(drawer).findByRole("button", { name: "Undo" });
+    act(() => undo.focus());
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(document.activeElement).toBe(undo);
+    fireEvent.click(undo);
+    expect(calls).toEqual(["undo"]);
+    fireEvent.keyDown(undo, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(calls).toEqual(["undo", "close"]);
+    expect(screen.getByTestId("toast").textContent).toContain("Marked.");
+  });
+});
+
+describe("the Drawer's own heading, close button and foot", () => {
+  it("names the drawer by its title, closes by its button and holds the actions", async () => {
+    let closed = 0;
+    renderIn(
+      <Drawer title="One submission" description="9 Dec" actions={<Button>Delete</Button>} testId="own" onClose={() => (closed += 1)}>
+        <p>Body</p>
+      </Drawer>,
+    );
+    const drawer = await screen.findByRole("dialog", { name: "One submission" });
+    expect(within(drawer).getByRole("heading", { level: 2, name: "One submission" })).toBeTruthy();
+    expect(within(drawer).getByText("9 Dec")).toBeTruthy();
+    expect(within(drawer).getByRole("button", { name: "Delete" })).toBeTruthy();
+    fireEvent.click(within(drawer).getByRole("button", { name: "Close" }));
+    expect(closed).toBe(1);
+  });
+
+  it("can't be closed by its button either while it must stay", async () => {
+    renderIn(
+      <Drawer title="Saving" isDismissable={false} testId="stay" onClose={() => undefined}>
+        <p>Body</p>
+      </Drawer>,
+    );
+    expect(((await screen.findByTestId("stay-close")) as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
 function inside(dialog: HTMLElement, testId: string): HTMLElement {
   const found = within(dialog).getByTestId(testId);
   return found;
@@ -398,7 +549,7 @@ describe("SectionTabs", () => {
   it("renders links through its adapter, marks the current tab and shows counts, zero included", async () => {
     const seen: { path: readonly string[]; search: Readonly<Record<string, string>>; current: boolean; testId?: string }[] = [];
     const tabs = [
-      { label: "Inbox", path: ["f1"], count: 1200, current: true, testId: "tab-inbox", countTestId: "count-inbox" },
+      { label: "Inbox", path: ["f1"], count: 1200, current: true, testId: "tab-inbox" },
       { label: "Spam", path: ["f1", "spam"], count: 0, testId: "tab-spam" },
       { label: "Recipients", path: ["f1", "recipients"], search: { q: "a" }, count: null, testId: "tab-recipients" },
     ];
@@ -424,9 +575,9 @@ describe("SectionTabs", () => {
     const nav = screen.getByRole("navigation", { name: "Form sections" });
     expect(within(nav).getByTestId("tab-inbox").getAttribute("aria-current")).toBe("page");
     expect(within(nav).getByTestId("tab-inbox").textContent).toContain("Inbox");
-    expect(within(nav).getByTestId("count-inbox").textContent).toBe("1,200");
+    expect(within(nav).getByTestId("tab-inbox-count").textContent).toBe("1,200");
     expect(within(nav).getByTestId("tab-spam").textContent).toContain("0");
-    expect(within(nav).queryByTestId("count-recipients")).toBeNull();
+    expect(within(nav).queryByTestId("tab-recipients-count")).toBeNull();
     expect(seen).toEqual([
       { path: ["f1"], search: {}, current: true, testId: "tab-inbox" },
       { path: ["f1", "spam"], search: {}, current: false, testId: "tab-spam" },
@@ -473,7 +624,7 @@ describe("the admin's components", () => {
         <DocumentPart id="part" title="A part">
           <p>Part body</p>
         </DocumentPart>
-        <DocumentPage title="Forms" lede="All forms." said="Saved.">
+        <DocumentPage title="Forms" description="All forms." badge={<Badge>Draft</Badge>}>
           <p>Page body</p>
         </DocumentPage>
       </div>,
@@ -485,9 +636,28 @@ describe("the admin's components", () => {
     expect(screen.getByText("Do it again.")).toBeTruthy();
     expect(screen.getByTestId("document-empty").textContent).toContain("Nothing here");
     expect(screen.getByRole("heading", { level: 2, name: "A part" })).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1, name: "Forms" })).toBeTruthy();
-    expect(screen.getByTestId("document-said").textContent).toContain("Saved.");
+    expect(screen.getByRole("heading", { level: 1, name: "Forms Draft" })).toBeTruthy();
     expect(document.querySelector("svg[aria-hidden='true']")).not.toBeNull();
+  });
+
+  it("names a button that has only an icon by its tip", () => {
+    renderIn(<Button icon="check" tip="Mark as handled" />);
+    expect(screen.getByRole("button", { name: "Mark as handled" })).toBeTruthy();
+  });
+
+  it("gives a part's heading an id of its own, and no card inside its card", () => {
+    renderIn(
+      <>
+        <DocumentPart title="In a card">
+          <EmptyDocument icon="inbox" title="Nothing" />
+        </DocumentPart>
+        <DocumentPart title="Bare" bare>
+          <EmptyDocument icon="inbox" title="Nothing" />
+        </DocumentPart>
+      </>,
+    );
+    expect(within(screen.getByRole("region", { name: "In a card" })).getByTestId("document-empty").className).toBe("");
+    expect(within(screen.getByRole("region", { name: "Bare" })).getByTestId("document-empty").className).toBe("card");
   });
 
   it("draws the admin's NotFound inside a router", async () => {

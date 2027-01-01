@@ -1,6 +1,7 @@
 // The admin's own components, exposed to extension sections (ADR 0047, docs/spec/13-admin.md#extensions). Each
 // wrapper keeps the admin's look and behavior; the props are the extension contract's own.
-import { Fragment, useRef, type ReactNode } from "react";
+import { createContext, Fragment, useContext, useId, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Dialog as AriaDialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import type {
   BadgeProps,
@@ -18,7 +19,7 @@ import type {
   ToastProps,
 } from "@aronia-cms/admin-extensions";
 import { useSite } from "../../app.js";
-import { DocumentPage as AdminDocumentPage, DocumentPart as AdminDocumentPart, EmptyDocument as AdminEmptyDocument } from "../../components/DocumentPage.js";
+import { DocumentPage as AdminDocumentPage, DocumentPart as AdminDocumentPart, EmptyDocument as AdminEmptyDocument, useCurrentTabInView } from "../../components/DocumentPage.js";
 import { Icon as AdminIcon, type IconName } from "../../components/icons.js";
 import { Loading as AdminLoading, ProblemNotice as AdminProblemNotice } from "../../components/Problem.js";
 import { NotFound as AdminNotFound } from "../../components/Shell.js";
@@ -26,11 +27,13 @@ import { SiteMark } from "../../components/SiteMark.js";
 import { Toast as AdminToast } from "../../components/Toast.js";
 import {
   Badge as AdminBadge,
+  Button as AdminButton,
+  EmptyState,
   TextAreaField as AdminTextAreaField,
 } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { siteLabelOf } from "../../model/site.js";
-import { useOverlayFocus } from "./focus.js";
+import { useOpenDrawer, useOverlayFocus } from "./focus.js";
 
 /** The admin's badge: a small label with a tone. */
 export function Badge({ tone, children, testId }: BadgeProps): ReactNode {
@@ -102,31 +105,56 @@ export function SiteName({ site }: SiteNameProps): ReactNode {
   );
 }
 
-/** A document page: its heading, title, trail, status and main action, then what it shows. */
-export function DocumentPage({ trail, ...rest }: DocumentPageProps): ReactNode {
-  // The admin's bar takes its own page paths; a section's trail names its steps in words.
-  const plainTrail = trail?.map((crumb) => ({ label: crumb.label }));
-  return <AdminDocumentPage {...rest} {...(plainTrail !== undefined ? { trail: plainTrail } : {})} />;
+/** Whether what is drawn here is in a part's card already. */
+const InCardContext = createContext(false);
+
+/** A document page: its heading, its place in the bar and its main action, then what it shows. */
+export function DocumentPage({ title, trail, description, badge, tools, mainAction, children }: DocumentPageProps): ReactNode {
+  return (
+    <AdminDocumentPage
+      title={title}
+      // The admin's bar takes its own page paths; a section's trail names its steps in words.
+      trail={trail?.map((crumb) => ({ label: crumb.label })) ?? []}
+      lede={description}
+      mark={badge}
+      tools={tools}
+      action={
+        mainAction !== undefined && mainAction !== null ? (
+          <>
+            {mainAction}
+            {/* Tells the bar whose action it is, without standing between the slot and its button. */}
+            <span className="bar-part extension-main-action" hidden />
+          </>
+        ) : null
+      }
+    >
+      {children}
+    </AdminDocumentPage>
+  );
 }
 
 /** A part of a document in a card, under its own heading. */
-export function DocumentPart({ id, title, text, mark, tools, bare, children }: DocumentPartProps): ReactNode {
+export function DocumentPart({ id, title, description, badge, tools, bare = false, children }: DocumentPartProps): ReactNode {
+  const ownId = useId();
   return (
-    <AdminDocumentPart
-      id={id}
-      title={title}
-      {...(text !== undefined ? { text } : {})}
-      {...(mark !== undefined ? { mark } : {})}
-      {...(tools !== undefined ? { tools } : {})}
-      {...(bare !== undefined ? { bare } : {})}
-    >
-      {children}
+    <AdminDocumentPart id={id ?? ownId} title={title} text={description} mark={badge} tools={tools} bare={bare}>
+      <InCardContext value={!bare}>{children}</InCardContext>
     </AdminDocumentPart>
   );
 }
 
-/** What a page says when it has nothing to show: why, in a card. */
+/** What a page says when it has nothing to show: why, in a card, or in the card it is already in. */
 export function EmptyDocument({ icon, title, children }: EmptyDocumentProps): ReactNode {
+  const inCard = useContext(InCardContext);
+  if (inCard) {
+    return (
+      <div data-testid="document-empty">
+        <EmptyState icon={icon as IconName} title={title}>
+          {children}
+        </EmptyState>
+      </div>
+    );
+  }
   return (
     <AdminEmptyDocument icon={icon as IconName} title={title}>
       {children}
@@ -142,8 +170,10 @@ export function NotFound(): ReactNode {
 /** A section's tabs, with counts. Each tab is drawn by the given link adapter inside the extension's own section. */
 export function SectionTabs({ label, tabs, link }: SectionTabsProps): ReactNode {
   const { number } = useI18n();
+  const nav = useRef<HTMLElement>(null);
+  useCurrentTabInView(nav, tabs.findIndex((tab) => tab.current), tabs.length);
   return (
-    <nav className="tabs" aria-label={label} data-testid="section-tabs">
+    <nav ref={nav} className="tabs extension-tabs" aria-label={label} data-testid="section-tabs">
       {tabs.map((tab, index) => (
         <Fragment key={`${tab.label}-${index}`}>
           {link({
@@ -155,7 +185,7 @@ export function SectionTabs({ label, tabs, link }: SectionTabsProps): ReactNode 
               <>
                 {tab.label}
                 {tab.count !== undefined && tab.count !== null ? (
-                  <span className="tab-count" data-testid={tab.countTestId}>
+                  <span className="tab-count" data-testid={tab.testId !== undefined ? `${tab.testId}-count` : undefined}>
                     {number(tab.count)}
                   </span>
                 ) : null}
@@ -168,62 +198,102 @@ export function SectionTabs({ label, tabs, link }: SectionTabsProps): ReactNode 
   );
 }
 
-/** The admin's toast, in its place, announced. */
+/**
+ * The admin's toast, in its place, announced. Nothing under an open drawer can be reached, so while one is open the toast
+ * is drawn in it, wherever the section draws it: in sight, in the Tab order, and no press outside the drawer.
+ */
 export function Toast({ message, onClose }: ToastProps): ReactNode {
-  return <AdminToast message={message} onClose={onClose} />;
+  const drawer = useOpenDrawer();
+  const toast = <AdminToast message={message} onClose={onClose} />;
+  if (drawer === null) return toast;
+  return createPortal(
+    // React passes a portal's keys to where the toast was drawn, not to the drawer.
+    <div
+      className="extension-toast"
+      onKeyDown={(event) => {
+        if (event.key !== "Escape") return;
+        event.stopPropagation();
+        drawer.dismiss();
+      }}
+    >
+      {toast}
+    </div>,
+    drawer.element,
+  );
+}
+
+/** What a Dialog and a Drawer share: over the page, closed by Escape or a press outside unless it must stay. */
+function Overlay({ className, modalClassName, onClose, isDismissable, children }: { className: string; modalClassName: string; onClose: () => void; isDismissable: boolean; children: ReactNode }) {
+  return (
+    <ModalOverlay
+      className={className}
+      isOpen
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+      isDismissable={isDismissable}
+      isKeyboardDismissDisabled={!isDismissable}
+    >
+      <Modal className={modalClassName}>{children}</Modal>
+    </ModalOverlay>
+  );
 }
 
 /** The admin's dialog, over the page (or over a drawer), drawn while it is mounted. */
 export function Dialog({ title, children, actions, onClose, role = "dialog", testId, isDismissable = true }: DialogProps): ReactNode {
   const dialog = useRef<HTMLElement>(null);
-  useOverlayFocus(dialog);
+  useOverlayFocus(dialog, "dialog", () => {
+    if (isDismissable) onClose();
+  });
   return (
-    <ModalOverlay
-      className="modal-overlay"
-      isOpen
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      isDismissable={isDismissable}
-      isKeyboardDismissDisabled={!isDismissable}
-    >
-      <Modal className="modal">
-        <AriaDialog ref={dialog} role={role} className="dialog" {...(testId !== undefined ? { "data-testid": testId } : {})}>
-          <Heading slot="title" className="dialog-title">
-            {title}
-          </Heading>
-          {children !== undefined ? <div className="dialog-body">{children}</div> : null}
-          {actions !== undefined ? <div className="dialog-actions">{actions}</div> : null}
-        </AriaDialog>
-      </Modal>
-    </ModalOverlay>
+    <Overlay className="modal-overlay" modalClassName="modal extension-modal" onClose={onClose} isDismissable={isDismissable}>
+      <AriaDialog ref={dialog} role={role} className="dialog" data-testid={testId}>
+        <Heading slot="title" className="dialog-title">
+          {title}
+        </Heading>
+        {children !== undefined && children !== null ? <div className="dialog-body">{children}</div> : null}
+        {actions !== undefined && actions !== null ? <div className="dialog-actions">{actions}</div> : null}
+      </AriaDialog>
+    </Overlay>
   );
 }
 
 /** The admin's drawer, from the page's edge, drawn while it is mounted. */
-export function Drawer({ labelledBy, children, onClose, testId, isDismissable = true }: DrawerProps): ReactNode {
+export function Drawer({ title, description, actions, labelledBy, children, onClose, testId, isDismissable = true }: DrawerProps): ReactNode {
+  const { t } = useI18n();
   const dialog = useRef<HTMLElement>(null);
-  useOverlayFocus(dialog);
+  useOverlayFocus(dialog, "drawer", () => {
+    if (isDismissable) onClose();
+  });
   return (
-    <ModalOverlay
-      className="modal-overlay drawer-overlay"
-      isOpen
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-      isDismissable={isDismissable}
-      isKeyboardDismissDisabled={!isDismissable}
-    >
-      <Modal className="drawer extension-drawer">
-        <AriaDialog
-          ref={dialog}
-          className="extension-drawer-dialog"
-          aria-labelledby={labelledBy}
-          {...(testId !== undefined ? { "data-testid": testId } : {})}
-        >
+    <Overlay className="modal-overlay drawer-overlay" modalClassName="drawer extension-drawer" onClose={onClose} isDismissable={isDismissable}>
+      {labelledBy !== undefined ? (
+        <AriaDialog ref={dialog} className="extension-drawer-bare" aria-labelledby={labelledBy} data-testid={testId}>
           {children}
         </AriaDialog>
-      </Modal>
-    </ModalOverlay>
+      ) : (
+        <AriaDialog ref={dialog} className="extension-drawer-dialog" data-testid={testId}>
+          <header className="panel-header extension-drawer-head">
+            <div className="extension-drawer-heading">
+              <Heading slot="title" className="panel-title">
+                {title}
+              </Heading>
+              {description !== undefined && description !== null ? <p className="extension-drawer-description">{description}</p> : null}
+            </div>
+            <AdminButton
+              size="sm"
+              variant="quiet"
+              icon="close"
+              aria-label={t("common.close")}
+              isDisabled={!isDismissable}
+              onPress={onClose}
+              data-testid={testId !== undefined ? `${testId}-close` : undefined}
+            />
+          </header>
+          <div className="extension-drawer-body">{children}</div>
+          {actions !== undefined && actions !== null ? <div className="extension-drawer-actions">{actions}</div> : null}
+        </AriaDialog>
+      )}
+    </Overlay>
   );
 }

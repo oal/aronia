@@ -75,8 +75,8 @@ function TabsShow({ withCounts = true }: { withCounts?: boolean }) {
         label="Form sections"
         link={(props) => <LinkTab {...props} />}
         tabs={[
-          { label: "Inbox", path: ["f1"], count: withCounts ? 12 : null, current: true, testId: "tab-inbox", countTestId: "tab-inbox-count" },
-          { label: "Spam", path: ["f1", "spam"], count: withCounts ? 0 : null, testId: "tab-spam", countTestId: "tab-spam-count" },
+          { label: "Inbox", path: ["f1"], count: withCounts ? 12 : null, current: true, testId: "tab-inbox" },
+          { label: "Spam", path: ["f1", "spam"], count: withCounts ? 0 : null, testId: "tab-spam" },
           { label: "Recipients", path: ["f1", "recipients"], search: { show: "all" }, testId: "tab-recipients" },
         ]}
       />
@@ -116,6 +116,18 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+const MANY = ["Posteingang", "Spamverdacht", "Empfängerinnen und Empfänger", "Benachrichtigungen", "Aufbewahrungsfristen", "Zugriffsberechtigungen", "Verknüpfte Seiten", "Änderungsverlauf"];
+
+function ManyTabs() {
+  return (
+    <SectionTabs
+      label="Bereiche des Formulars"
+      link={(props) => <LinkTab {...props} />}
+      tabs={MANY.map((label, index) => ({ label, path: ["f1", String(index)], count: index < 2 ? 1204 - index * 1204 : null, current: index === 5 }))}
+    />
+  );
+}
+
 /** A document page with its trail, state, action, one part and one empty part. */
 export const DocumentPageStory: Story = {
   render: () => (
@@ -123,13 +135,12 @@ export const DocumentPageStory: Story = {
       <DocumentPage
         title="Contact us"
         trail={trail}
-        lede="Answers from the contact form."
-        mark={<Badge tone="success">Live</Badge>}
+        description="Answers from the contact form."
+        badge={<Badge tone="success">Live</Badge>}
         tools={<Button icon="pencil">Edit form</Button>}
-        action={<Button variant="primary" icon="plus" onPress={() => undefined}>New form</Button>}
-        said="The recipients are saved."
+        mainAction={<Button variant="primary" icon="plus" onPress={() => undefined}>New form</Button>}
       >
-        <DocumentPart id="details" title="Details" text="Where the form lives." mark={<Badge>Draft changes</Badge>}>
+        <DocumentPart title="Details" description="Where the form lives." badge={<Badge>Draft changes</Badge>}>
           <dl className="facts">
             <div>
               <dt>Site</dt>
@@ -143,10 +154,39 @@ export const DocumentPageStory: Story = {
             </div>
           </dl>
         </DocumentPart>
-        <DocumentPart id="empty" title="Nothing else" bare>
+        <DocumentPart title="Submissions" bare>
           <EmptyDocument icon="inbox" title="No submissions yet">
             Answers will show here as they arrive.
           </EmptyDocument>
+        </DocumentPart>
+      </DocumentPage>
+    </InFrame>
+  ),
+};
+
+/** Long words everywhere: they wrap, the tabs scroll sideways to the one shown, and the main action stays in the bar. */
+export const DocumentPageLong: Story = {
+  render: () => (
+    <InFrame>
+      <DocumentPage
+        title="Anmeldung zur Veranstaltungsreihe Grundstücksverkehrsgenehmigungszuständigkeit und Gartenpflege"
+        trail={[{ label: "Formulare" }, { label: "Veranstaltungsanmeldungen und Warteliste" }]}
+        description={
+          <>
+            <SiteName site="main" /> <Badge>Nicht veröffentlicht</Badge>
+          </>
+        }
+        tools={<Button size="sm" icon="pencil">Formular bearbeiten</Button>}
+        mainAction={<Button variant="primary" icon="plus">Neues Formular erstellen</Button>}
+      >
+        <ManyTabs />
+        <DocumentPart
+          title="Datenschutzgrundverordnungsbestimmungen für eingesandte Anmeldungen"
+          description="Wie lange die Antworten bleiben."
+          badge={<Badge tone="warning">Überprüfung ausstehend</Badge>}
+          tools={<Button size="sm">Einstellungen ändern</Button>}
+        >
+          <p>Antworten werden nach neunzig Tagen gelöscht.</p>
         </DocumentPart>
       </DocumentPage>
     </InFrame>
@@ -179,12 +219,12 @@ export const DocumentPageFailed: Story = {
   ),
 };
 
-/** A document page with nothing to show, and a part in its own card. */
+/** A part with nothing to show: the words stand in the part's own card. */
 export const EmptyDocumentStory: Story = {
   render: () => (
     <InFrame>
-      <DocumentPage title="Forms" trail={trail}>
-        <DocumentPart id="all" title="All forms">
+      <DocumentPage title="Forms">
+        <DocumentPart title="All forms">
           <EmptyDocument icon="inbox" title="No forms yet">
             Forms that the site's model declares will show here.
           </EmptyDocument>
@@ -208,6 +248,9 @@ export const SectionTabsStory: Story = { render: () => <TabsShow /> };
 /** Section tabs without counts. */
 export const SectionTabsWithoutCounts: Story = { render: () => <TabsShow withCounts={false} /> };
 
+/** More tabs than there is room for: they scroll sideways, and the one shown is in view. */
+export const SectionTabsMany: Story = { render: () => <div className="story-pad"><ManyTabs /></div> };
+
 /** The admin's button variants, with icons, a tooltip and a test id. */
 export const ButtonStory: Story = {
   render: () => (
@@ -219,7 +262,7 @@ export const ButtonStory: Story = {
         <Button icon="pencil" tip="Edit the form">
           Edit
         </Button>
-        <Button variant="quiet" icon="more" aria-label="More actions" tip="More actions" />
+        <Button variant="quiet" icon="more" tip="More actions" />
         <Button variant="danger" icon="trash">
           Delete
         </Button>

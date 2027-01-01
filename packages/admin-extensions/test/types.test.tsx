@@ -75,7 +75,7 @@ function checksComponents() {
         Live
       </Badge>
       <TextAreaField label="Message" value="" onChange={() => undefined} rows={4} />
-      <DocumentPage title="Forms" trail={[{ label: "Start" }]} said="Saved.">
+      <DocumentPage title="Forms" trail={[{ label: "Start" }]} description="All forms" badge={<Badge>Draft</Badge>} mainAction={<Button>New</Button>}>
         <p>Body</p>
       </DocumentPage>
       <Dialog title="Delete?" onClose={() => undefined} role="alertdialog" testId="delete">
@@ -84,6 +84,11 @@ function checksComponents() {
       <Drawer labelledBy="drawer-title" onClose={() => undefined} testId="drawer">
         <h2 id="drawer-title">One form</h2>
       </Drawer>
+      <Drawer title="One form" description="Today" actions={<Button>Save</Button>} onClose={() => undefined} />
+      {/* @ts-expect-error a drawer has a title, or the id of a heading it holds */}
+      <Drawer onClose={() => undefined} />
+      {/* @ts-expect-error not both */}
+      <Drawer title="One form" labelledBy="drawer-title" onClose={() => undefined} />
       <SectionTabs
         label="Form sections"
         tabs={[{ label: "Inbox", path: ["f1"], count: 2, current: true }]}

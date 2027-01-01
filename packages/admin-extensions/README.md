@@ -74,7 +74,7 @@ function FormsPage() {
     },
   });
   return (
-    <DocumentPage title={t("title")} trail={[{ label: t("forms") }]} lede={t("submissions", { count: 12 })} mark={<Badge tone="success">Live</Badge>}>
+    <DocumentPage title={t("title")} trail={[{ label: t("forms") }]} description={t("submissions", { count: 12 })} badge={<Badge tone="success">Live</Badge>}>
       <SectionTabs
         label="Form sections"
         tabs={[
@@ -92,7 +92,7 @@ function FormsPage() {
           </a>
         )}
       />
-      <DocumentPart id="details" title="Details">
+      <DocumentPart title="Details">
         <dl>
           <dt>Submissions</dt>
           <dd>12</dd>
@@ -103,13 +103,15 @@ function FormsPage() {
 }
 ```
 
-`SectionTabs` takes the links of the section as a small adapter, `link`. The admin's `SectionLink` is passed there: it receives `path`, `search`, `current`, `testId` and `children`, and adds the `tab` class and `aria-current="page"` when `current` is true. Counts are written in the admin's language, and `0` shows while `null` or `undefined` does not.
+`SectionTabs` takes the links of the section as a small adapter, `link`. The admin's `SectionLink` is passed there: it receives `path`, `search`, `current`, `testId` and `children`, and adds the `tab` class and `aria-current="page"` when `current` is true. Counts are written in the admin's language, and `0` shows while `null` or `undefined` does not. A tab's `testId` gives its count the same id with `-count` after it. Tabs that don't fit scroll sideways, and the current one is brought into view.
 
 The document components are:
 
-- `DocumentPage`: the page's `title`, `trail`, `lede`, `mark`, `tools`, `action` (the bar's main action), `said` (a status notice), `problem` (a `ProblemNotice`) and children.
-- `DocumentPart`: a part of the document in a card, with `id`, `title`, `text`, `mark`, `tools`, `bare` and children.
-- `EmptyDocument`: why there is nothing, with an `icon`, a `title` and optional children.
+- `DocumentPage`: the page's `title`, which is its heading and its last step in the bar. `trail` is the steps before it, `description` a line under the heading, `badge` its state beside the name, `tools` the quieter buttons beside the heading, and `mainAction` the one main action, in the bar.
+- `DocumentPart`: a part of the document in a card, with `title`, `description`, `badge`, `tools` and children. Set `bare` when what it holds has a card of its own, such as a table. Give it an `id` only when something points at its heading.
+- `EmptyDocument`: why there is nothing, with an `icon`, a `title` and optional children. It draws a card, or uses the card of the `DocumentPart` it is in.
+
+To say what was just done, draw a `Toast`. To say what went wrong, draw a `ProblemNotice` first in the page.
 
 The other components are:
 
@@ -120,8 +122,8 @@ The other components are:
 - `NotFound`: the admin's page not found.
 - `Icon`: the admin's stroke icons by `AdminIconName`, the same short list as the section's icon in C#.
 - `SiteName`: `site` as an id, drawn with the site's mark and its name in the UI language. Nothing for `null` or before the sites are read.
-- `Toast`: the admin's toast, with a `ToastMessage` (`id`, `text`, optional `action` and `link`) and `onClose`.
-- `Button`: the admin's button, with `icon`, `tip` and `testId` in addition to its variants, sizes and states.
+- `Toast`: the admin's toast, with a `ToastMessage` (`id`, `text`, optional `action` and `link`), or `null` for nothing, and `onClose`. Draw it once in the section. While a `Drawer` is open the toast is drawn in the drawer, so its button can be reached.
+- `Button`: the admin's button, with `icon`, `tip` and `testId` in addition to its variants, sizes and states. `tip` also names a button that has only an icon.
 - `Notice`: the admin's notice, with `tone`, `title`, `children`, `role` and `testId`.
 
 ### Dialogs and drawers
@@ -146,9 +148,30 @@ The other components are:
 ) : null}
 ```
 
-`Dialog` takes `title`, children, `actions`, `onClose`, `role` (`dialog` or `alertdialog`), `testId` and `isDismissable`. `Drawer` takes `labelledBy` (the id of the heading inside it), children, `onClose`, `testId` and `isDismissable`.
+```tsx
+{opened ? (
+  <Drawer title={opened.name} description={dateTime(opened.receivedAt)} onClose={close} actions={<Button variant="primary" onPress={handle}>Mark as handled</Button>}>
+    <p>{opened.text}</p>
+  </Drawer>
+) : null}
+```
 
-Focus moves into the dialog or drawer when it opens and goes back to what opened it when it closes. When the focused control is disabled or taken away, focus goes to the dialog or drawer itself, never to `body`, so Escape and the keyboard keep working. When dialogs are stacked, Escape closes the topmost one first.
+| Prop | `Dialog` | `Drawer` |
+|---|---|---|
+| `title` | The heading, always | The heading, beside the drawer's own close button |
+| `description` | | A line under the title |
+| `actions` | The buttons at the foot | The buttons at the foot |
+| `labelledBy` | | The id of a heading in the children, in place of `title` |
+| `onClose` | Called by Escape or a press outside | Called by Escape, a press outside or the close button |
+| `isDismissable` | `false` while something runs that must not be left | The same, and the close button is off |
+| `role` | `alertdialog` for a question that must be answered | |
+| `testId` | The dialog's test id | The drawer's. The close button has it with `-close` after it |
+
+Put the way out first in `actions` and the main button last. The title and the buttons stay in reach while a long body scrolls.
+
+Use `labelledBy` only for content that has its heading, close button and padding already, such as a panel that stands on the page where there is room and in a drawer where there isn't. The drawer then adds nothing of its own, and `title`, `description` and `actions` are type errors.
+
+Focus moves into the dialog or drawer when it opens and goes back to what opened it when it closes. When the focused control is disabled or taken away, focus goes to the dialog or drawer itself, never to `body`, so Escape and the keyboard keep working. A select's list, a toast or another dialog over it keeps its own focus. When dialogs are stacked, Escape closes the topmost one first.
 
 ## Hooks and helpers
 

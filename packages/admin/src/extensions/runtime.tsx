@@ -101,6 +101,8 @@ export function Button({ children, variant, size, isDisabled, isPending, type, o
       {...(id !== undefined ? { id } : {})}
       {...(icon !== undefined ? { icon: icon as IconName } : {})}
       {...(testId !== undefined ? { "data-testid": testId } : {})}
+      // An icon alone is named by its tip: a description is no name.
+      {...(tip !== undefined && children === undefined ? { "aria-label": tip } : {})}
       {...rest}
     >
       {children}
@@ -150,4 +152,3 @@ export function Notice(props: NoticeProps): ReactNode {
 // The components and hooks an extension's section draws whole pages with (extensions/shared).
 export { Badge, Dialog, DocumentPage, DocumentPart, Drawer, EmptyDocument, Icon, Loading, NotFound, ProblemNotice, SectionTabs, SiteName, TextAreaField, Toast } from "./shared/components.js";
 export { confirmed, dryRun, dryRunOutdated, isAroniaError, useActorName, useFormats, useMe } from "./shared/hooks.js";
-
