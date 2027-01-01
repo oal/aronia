@@ -29,6 +29,9 @@ public sealed class RichTextView : ComponentBase
     [CascadingParameter]
     internal EditScope? Scope { get; set; }
 
+    [CascadingParameter]
+    internal JsonLdScope? JsonLdScope { get; set; }
+
     /// <summary>The field's value.</summary>
     [Parameter, EditorRequired]
     public RichText? Value { get; set; }
@@ -135,7 +138,7 @@ public sealed class RichTextView : ComponentBase
         {
             var key = (string?)attrs["key"];
             var shared = (string?)attrs["sys"]?["ref"] is { } id && Guid.TryParse(id, out var entry) ? entry : (Guid?)null;
-            ViewOf.Render(builder, Map, Value!.ReadComponent(type, fields), key, ViewOf.ScopeOf(Scope, Field, key, shared, (string?)attrs["sys"]?["locale"]));
+            ViewOf.Render(builder, Map, Value!.ReadComponent(type, fields), key, ViewOf.ScopeOf(Scope, Field, key, shared, (string?)attrs["sys"]?["locale"]), JsonLdScope ?? Request.JsonLdRoot);
         }
     }
 

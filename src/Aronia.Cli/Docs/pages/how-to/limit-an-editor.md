@@ -49,7 +49,7 @@ A site limit restricts both reading and editing. Subtree, type, locale, and own-
    ```
 
    Pass the role first in `--grant`, followed by any limits: `site=`, `subtree=` with a page ID, `types=`, `locales=`, and `own`. Separate multiple values in `types=` or `locales=` with `|`. You can repeat `--grant`. Running `set-roles` replaces the user's assigned grants with the roles and grants you pass, while keeping roles from configuration and identity providers.
-3. To use the admin instead of the CLI, open **People** and edit the user's roles and grants.
+3. To use the admin instead of the CLI, open **People** and edit the user's roles and grants. The admin lets you pick a subtree page from the first three levels of the tree. For a deeper page, use the CLI or API.
 4. To declare the same grant in configuration, put the limits next to `Roles`:
 
    ```json

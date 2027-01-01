@@ -12,7 +12,7 @@ Do not store visitor-updated counters as fields on an Aronia content type. Updat
 
 - Saves a new permanent version of the entry (published versions are never deleted).
 - Purges cached pages that display the entry or list its content type.
-- Editing the entry inside an approved [changeset](/docs/topics/changesets) drops that changeset's approval, so it must be re-approved; a publish by itself does not clear approvals on other approved changesets.
+- Editing an entry inside an approved [changeset](/docs/topics/changesets) drops that changeset's approval, so it must be re-approved. A publish that rebases another changeset's drafts drops its approval the same way.
 
 Use a content field only when an editor sets the value or when it needs review, scheduling, or preview alongside the rest of the entry.
 
@@ -154,7 +154,7 @@ Behind a reverse proxy, configure `Aronia:ForwardedHeaders` as shown in [Deploy 
 
 > **Warning: Rate limiting is not one like per person**
 >
-> A rate limit still allows someone to like the same article repeatedly over time. To enforce one like per person, require sign-in and store one row per user and article with a unique constraint on both columns.
+> A rate limit still allows someone to like the same article repeatedly over time. To enforce one like per person, require sign-in and store one row per user and article with a unique constraint on both columns. For an example of sign-in, member tokens, and one row per member, see [Give members data of their own](/docs/how-to/members-data).
 
 ## 4\. Display the count on the page
 

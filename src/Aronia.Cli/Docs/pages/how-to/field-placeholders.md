@@ -121,7 +121,7 @@ Hints appear for a text field that is `null` or `""`, a null or empty rich-text 
 
 The preview read asks the host for hints with the `Aronia-Hints: 1` header, and the response carries `sys.hints` with the key and value shape listed in [What the markup looks like](/docs/topics/preview#what-the-markup-looks-like). A shared component's hint key uses its own entry and a path from its root. A preview opened in a tab of its own shows hints too. [Stega and empty-field hints](/docs/ref/query-api#stega-and-empty-field-hints) lists the Query API's side.
 
-The preview token's language picks the labels and placeholders, with a per-key fallback to the model's `[Display]` text. That language comes from `preview.createToken`'s `language` parameter, then the creator's stored language, and finally the model's own language. The admin makes preview tokens in the language it shows, so changing the admin language updates them. Published reads, read tokens, visitor tokens, and GraphQL ignore the header, so a published page's HTML, ETag, and cache tags never change.
+The preview token's language picks the labels and placeholders, with a per-key fallback to the model's `[Display]` text. That language comes from `preview.createToken`'s `language` parameter, then the creator's stored language. The admin makes preview tokens in the language it shows, so changing the admin language updates them. Published reads, read tokens, visitor tokens, and GraphQL ignore the header, so a published page's HTML, ETag, and cache tags never change.
 
 ## Style hints
 

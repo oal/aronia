@@ -365,6 +365,24 @@ public sealed class FixtureTests
     }
 
     [Fact]
+    public void Open_graph_tags()
+    {
+        static ShareImage? Image(JsonNode? node) => node is null ? null
+            : new ShareImage((string)node["url"]!, (string?)node["alt"], (int?)node["width"], (int?)node["height"]);
+        foreach (var c in Fixture("seo/cases.json")["openGraph"]!.AsArray())
+        {
+            var head = c!["head"]!;
+            var actual = SeoRules.OpenGraph(new SeoRules.OpenGraphHead(
+                (string?)head["title"], (string?)head["description"], (string?)head["type"], (string?)head["url"], (string?)head["siteName"],
+                (string?)head["shareTitle"], Image(head["image"]), Image(head["defaultImage"]), (string?)head["origin"]));
+            var expected = c["expected"]!.AsArray().Select(t => t!["property"] is { } property
+                ? new SeoRules.MetaTag((string)property!, (string)t["content"]!, true)
+                : new SeoRules.MetaTag((string)t["name"]!, (string)t["content"]!, false)).ToList();
+            Assert.True(expected.SequenceEqual(actual), $"{c["name"]}: {string.Join(", ", actual)}");
+        }
+    }
+
+    [Fact]
     public void Structured_data()
     {
         var cases = Fixture("jsonld/cases.json");
@@ -385,6 +403,7 @@ public sealed class FixtureTests
                     }
                     return (c["pieces"]?.AsArray() ?? []).Select(p => p as JsonObject);
                 },
+                ComponentNodes = (c["componentPieces"]?.AsArray() ?? []).SelectMany(part => Views(part)).Select(part => (Func<JsonLdContext, IEnumerable<JsonObject?>>)(_ => Component(part))),
             });
             Assert.True(JsonNode.DeepEquals(c["graph"], graph?["@graph"]), $"{name}:\n{c["graph"]}\n\nC#:\n{graph?["@graph"]}");
             Assert.True(JsonNode.DeepEquals(c["absolute"] ?? new JsonArray(), asked), $"{name}: {asked}");
@@ -423,6 +442,32 @@ public sealed class FixtureTests
 
         static string Canonical(ResolvedPage page, SiteAddress address) =>
             SeoRules.Canonical(new SeoRules.PageUrls(page.Page.Locale, page.Page.Url, page.Page.UrlLocale, page.Page.Alternates), page.Path, page.Canonical, page.CanonicalLocale, address);
+
+        // A component view's result: one node, several (with nulls), or none.
+        static IEnumerable<JsonObject?> Component(JsonNode? part) => part switch
+        {
+            JsonArray list => list.Select(node => node as JsonObject),
+            JsonObject node => [node],
+            _ => [null],
+        };
+
+        // A component view's piece and its nested views', in document order: the view's own, then each child's, then the next sibling's.
+        static IEnumerable<JsonNode?> Views(JsonNode? part)
+        {
+            if (part is JsonObject view && !view.ContainsKey("@type") && view.ContainsKey("nodes") && view["children"] is JsonArray children)
+            {
+                yield return view["nodes"];
+                foreach (var child in children)
+                {
+                    foreach (var nested in Views(child))
+                    {
+                        yield return nested;
+                    }
+                }
+                yield break;
+            }
+            yield return part;
+        }
 
         // A resolved page from what the Query API returned; a baseUrl is this front end's site on that origin.
         static (ResolvedPage, SiteAddress) Resolved(JsonNode c)

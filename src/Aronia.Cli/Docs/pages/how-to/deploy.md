@@ -182,7 +182,7 @@ Each site previews at its **preview URL**, which defaults to its origin (`Aronia
   1. Ensure the site's `Origin` points to the front end so preview links open there. If previews run on a separate host, set `Aronia:Sites:{site}:PreviewUrl` (for example, `https://preview.example.com`).
   2. Register a revalidation webhook pointing at `https://www.example.com/__aronia/revalidate` (`dotnet aronia webhooks create revalidate --kind revalidate --url https://www.example.com/__aronia/revalidate`) and set the printed signing secret as `ARONIA_REVALIDATE_SECRET` on the front end.
   3. If your front end calls the Query API from a fixed IP range, add that range to `Aronia:RateLimits:ExemptNetworks` or authenticate reads with a read token (`arr_…`).
-  4. If you use GraphQL, run `dotnet aronia graphql register` in your deployment pipeline before rolling out the new front end.
+  4. If you use GraphQL, run [`dotnet aronia graphql register`](/docs/ref/cli#aronia-graphql-register-manifest) in your deployment pipeline before rolling out the new front end.
 
 ### Allow scripts from other sites
 

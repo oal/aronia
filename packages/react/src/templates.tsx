@@ -16,14 +16,19 @@ export interface TemplateHead {
   noIndex?: boolean;
   /** A canonical URL in place of the page's own (a paged list's), as `seoHead` takes it. */
   canonical?: string | null;
+  /** The Open Graph type, `og:type`: `website` by default, `article` for a post, say. */
+  type?: string;
+  /** The title link previews show (`og:title`), when it differs from the document's title. */
+  shareTitle?: string | null;
   /** The image a link to the page shows (`shareImageOf(asset, preset)`): `og:image` with its alt text and size, and a large Twitter card. */
   image?: ShareImage | null;
 }
 
-/** A template: a component, optionally with functions for its entry type: `head`, and `jsonLd` for what the page is about (its structured data). */
+/** A template: a component, optionally with functions for its entry type: `head`, `jsonLd` for what the page is about (its structured data), and `componentJsonLd` for what its component views add. */
 export type Template<S extends SchemaShape, K extends S["pageTypes"]> = ComponentType<TemplateProps<S, K>> & {
   head?: (entry: EntryOf<S, K>) => TemplateHead;
   jsonLd?: (entry: EntryOf<S, K>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
+  componentJsonLd?: (entry: EntryOf<S, K>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
 };
 
 /** One template per page type: a page type without one is a type error, unless the registry has a `fallback`. */
@@ -80,9 +85,13 @@ export interface PageHead {
   description: string | null;
   noIndex?: boolean;
   canonical?: string | null;
+  type?: string;
+  shareTitle?: string | null;
   image?: ShareImage | null;
   /** The template's `jsonLd` for this page, when it has one. */
   jsonLd?: JsonLdPieces;
+  /** The template's `componentJsonLd` for this page, when it has one: what its component views add after the template's nodes. */
+  componentJsonLd?: JsonLdPieces;
 }
 
 /**
@@ -98,8 +107,11 @@ export function pageHead<S extends SchemaShape>(templates: Templates<S>, page: R
       description: own.description ?? null,
       ...(own.noIndex !== undefined ? { noIndex: own.noIndex } : {}),
       ...(own.canonical !== undefined ? { canonical: own.canonical } : {}),
+      ...(own.type !== undefined ? { type: own.type } : {}),
+      ...(own.shareTitle !== undefined ? { shareTitle: own.shareTitle } : {}),
       ...(own.image !== undefined ? { image: own.image } : {}),
     }),
     ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(page.entry, context) } : {}),
+    ...(template.componentJsonLd ? { componentJsonLd: (context: JsonLdContext) => template.componentJsonLd!(page.entry, context) } : {}),
   };
 }

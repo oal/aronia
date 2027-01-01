@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Aronia.Content;
 
@@ -41,6 +42,81 @@ internal static class SeoRules
         }
         return links;
     }
+
+    /// <summary>One tag in a page's head: a property (<c>og:title</c>) or a name (<c>twitter:card</c>), with its content.</summary>
+    public readonly record struct MetaTag(string Name, string Content, bool IsProperty = true);
+
+    /// <summary>
+    /// What a page's Open Graph tags are written from: the head's title, description, type, canonical URL and site
+    /// name; an optional share title; the page's share image and the site's default one; and the origin a relative
+    /// image URL goes on.
+    /// </summary>
+    public readonly record struct OpenGraphHead(string? Title, string? Description, string? Type, string? Url, string? SiteName,
+        string? ShareTitle, ShareImage? Image, ShareImage? DefaultImage, string? Origin);
+
+    /// <summary>
+    /// The page's Open Graph tags (docs/spec/07-frontend.md#seo-and-i18n-helpers): <c>og:title</c>,
+    /// <c>og:description</c>, <c>og:type</c>, <c>og:url</c> and <c>og:site_name</c> from the head's values, then the
+    /// share image's <c>og:image</c>, its alt text and size, and <c>twitter:card</c> (<c>summary_large_image</c>).
+    /// Empty or null values are left out; <c>og:type</c> defaults to <c>website</c>. The image is the page's own, else
+    /// the site's default, and is only written with an origin. The cases are <c>tests/fixtures/seo/cases.json</c>.
+    /// </summary>
+    public static IReadOnlyList<MetaTag> OpenGraph(OpenGraphHead head)
+    {
+        var tags = new List<MetaTag>();
+        var title = Clean(head.ShareTitle);
+        if (string.IsNullOrEmpty(title))
+        {
+            title = Clean(head.Title);
+        }
+        if (!string.IsNullOrEmpty(title))
+        {
+            tags.Add(new("og:title", title));
+        }
+        var description = Clean(head.Description);
+        if (!string.IsNullOrEmpty(description))
+        {
+            tags.Add(new("og:description", description));
+        }
+        var type = head.Type is null ? "website" : Clean(head.Type) ?? "";
+        if (type.Length > 0)
+        {
+            tags.Add(new("og:type", type));
+        }
+        var url = Clean(head.Url);
+        if (!string.IsNullOrEmpty(url))
+        {
+            tags.Add(new("og:url", url));
+        }
+        var siteName = Clean(head.SiteName);
+        if (!string.IsNullOrEmpty(siteName))
+        {
+            tags.Add(new("og:site_name", siteName));
+        }
+        var image = head.Image is { } own && !string.IsNullOrEmpty(Clean(own.Url)) ? own
+            : head.DefaultImage is { } fallback && !string.IsNullOrEmpty(Clean(fallback.Url)) ? fallback : null;
+        if (image is not null && !string.IsNullOrEmpty(head.Origin) && Clean(image.Url) is { Length: > 0 } imageUrl)
+        {
+            tags.Add(new("og:image", SiteAddress.Absolute(imageUrl, head.Origin)));
+            var alt = Clean(image.Alt);
+            if (!string.IsNullOrEmpty(alt))
+            {
+                tags.Add(new("og:image:alt", alt));
+            }
+            if (image.Width is { } width)
+            {
+                tags.Add(new("og:image:width", width.ToString(CultureInfo.InvariantCulture)));
+            }
+            if (image.Height is { } height)
+            {
+                tags.Add(new("og:image:height", height.ToString(CultureInfo.InvariantCulture)));
+            }
+            tags.Add(new("twitter:card", "summary_large_image", IsProperty: false));
+        }
+        return tags;
+    }
+
+    private static string? Clean(string? value) => value is null ? null : Stega.Clean(value);
 
     /// <summary>The canonical URL of a resolved page: the route's own canonical path (a fallback locale's content), else the page's URL.</summary>
     public static string Canonical(PageUrls page, string path, string? canonical, string? canonicalLocale, SiteAddress address) =>

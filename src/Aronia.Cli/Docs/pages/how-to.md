@@ -10,11 +10,11 @@ A guide that differs between front ends either has tabs, which follow the front 
 
 ### Content model
 
-- [Backfill or reshape content](/docs/how-to/content-migrations): Update published content after a model change using a typed content migration, reviewed in a changeset.
-- [Apply a schema change](/docs/how-to/apply-a-schema-change): Inspect a schema plan, approve destructive steps, and roll out a changed content model without downtime.
 - [Add a second site](/docs/how-to/add-a-site): Declare a second site, configure its URLs, and serve both sites with preview from one Razor, Astro, or TanStack Start front end.
 - [Remove a site](/docs/how-to/remove-a-site): Take a site down through review, remove it from the code, and approve the schema plan step that deletes what it stored.
 - [Translate an entry](/docs/how-to/translate-content): Add a language to an entry in the admin, CLI, or API, translate its fields, and publish the variant.
+- [Backfill or reshape content](/docs/how-to/content-migrations): Update published content after a model change using a typed content migration, reviewed in a changeset.
+- [Apply a schema change](/docs/how-to/apply-a-schema-change): Inspect a schema plan, approve destructive steps, and roll out a changed content model without downtime.
 - [Turn on write mode](/docs/how-to/write-mode): Mark a content type with [WriteMode] so its entries open as one document in the admin, and arrange its fields with groups.
 - [Show placeholders in empty fields](/docs/how-to/field-placeholders): Add placeholder hints to empty fields in the admin and render them on previewed pages in Razor, Astro, or TanStack Start.
 
@@ -34,13 +34,13 @@ A guide that differs between front ends either has tabs, which follow the front 
 
 ### Site features
 
-- [Turn on statistics](/docs/how-to/statistics): Count views, searches, missing pages, and bot fetches by adding the statistics module to your host and site.
 - [Add a contact form](/docs/how-to/contact-form): Let editors build forms in the admin, render them on Razor, TanStack Start, or Astro sites, and manage submissions.
 - [Change how a form looks](/docs/how-to/customize-forms): Override input or form markup, style forms with CSS, render multiple forms on one page, and translate form messages.
 - [Add your own form input](/docs/how-to/form-input): Create a custom input for editor-built forms, with server-side validation and a Razor view.
 - [Pass form submissions on](/docs/how-to/form-submissions): Forward form submissions to another system using a host job or a webhook.
 - [Add semantic search](/docs/how-to/semantic-search): Search published content by meaning with pgvector and an embedding model: OpenAI, Ollama, or your own.
 - [Sign image URLs](/docs/how-to/signed-image-urls): Generate signed transform URLs for crops and formats outside the unsigned policy, and manage the signing key.
+- [Turn on statistics](/docs/how-to/statistics): Count views, searches, missing pages, and bot fetches by adding the statistics module to your host and site.
 
 ### APIs
 
@@ -63,6 +63,7 @@ A guide that differs between front ends either has tabs, which follow the front 
 
 - [Sign in with your identity provider](/docs/how-to/sso): Sign people in through Entra ID, Okta, Keycloak, Google, or any OpenID Connect provider, map its groups to roles, and set up step-up for approvals.
 - [Restrict content](/docs/how-to/restrict-content): Set entry visibility in the admin, CLI, or MCP, create a read token, and pass visitor groups to the Query API from Razor or a headless front end.
+- [Give members data of their own](/docs/how-to/members-data): Store per-member rows in the host, call them from TanStack Start with a short-lived signed token, and pass the session's groups to the visitor hook.
 - [Limit an editor to part of the site](/docs/how-to/limit-an-editor): Scope a user's role to a specific site, page subtree, content type, language, or their own entries, and verify their access.
 - [Give the CMS its own host name](/docs/how-to/cms-hostname): Serve the admin UI, APIs, and sign-in on a separate hostname from your public site, and configure site security headers.
 
@@ -75,15 +76,15 @@ A guide that differs between front ends either has tabs, which follow the front 
 
 ### Deploy and operate
 
-- [Run Aronia on a small server](/docs/how-to/small-server): Tune the host and Postgres to run comfortably within a few hundred megabytes of RAM.
 - [Deploy Aronia to production](/docs/how-to/deploy): Configure origins, reverse proxies, blob storage, first-admin bootstrap, and health checks for production.
-- [Serve the site from site-only hosts](/docs/how-to/site-only-hosts): Run a Razor site on dedicated hosts, without the admin UI or APIs, using a read-only database user.
-- [Publish a native AOT host](/docs/how-to/native-aot): Compile a headless host to a native binary that starts faster, uses less memory, and needs no .NET runtime.
-- [Keep a small site in SQLite](/docs/how-to/sqlite): Store a small site's content in a SQLite file instead of PostgreSQL, including trade-offs, deployment, backups, and migrating later.
 - [Check the schema before a deploy](/docs/how-to/check-before-deploy): Run the site's own build against its database to catch a refused schema plan or a throwing computed getter before the new build starts.
 - [Upgrade Aronia](/docs/how-to/upgrading): Update every Aronia package together, regenerate generated files, and deploy the CMS host first.
 - [Back up, restore, and copy production to staging](/docs/how-to/backups): What to back up, how to restore it, and how to safely copy production into staging from a backup or with environment sync.
 - [Store uploads in S3 or Azure Blob Storage](/docs/how-to/blob-storage): Store uploads in Amazon S3, an S3-compatible store, or Azure Blob Storage, and migrate existing files off local disk.
 - [Put a CDN in front](/docs/how-to/cdn): Cache pages at the edge with the headers Aronia sends, purge them by tag on publish, and keep visitors' real IP addresses.
+- [Serve the site from site-only hosts](/docs/how-to/site-only-hosts): Run a Razor site on dedicated hosts, without the admin UI or APIs, using a read-only database user.
+- [Run Aronia on a small server](/docs/how-to/small-server): Tune the host and Postgres to run comfortably within a few hundred megabytes of RAM.
+- [Keep a small site in SQLite](/docs/how-to/sqlite): Store a small site's content in a SQLite file instead of PostgreSQL, including trade-offs, deployment, backups, and migrating later.
+- [Publish a native AOT host](/docs/how-to/native-aot): Compile a headless host to a native binary that starts faster, uses less memory, and needs no .NET runtime.
 
 Source: https://getaronia.com/docs/how-to

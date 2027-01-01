@@ -313,11 +313,11 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
         }
     }
 
-    private static readonly HashSet<string> BlobServerKeys = new(StringComparer.Ordinal) { "mediaType", "size", "width", "height", "duration", "url", "placeholder" };
+    private static readonly HashSet<string> BlobServerKeys = new(StringComparer.Ordinal) { "mediaType", "size", "width", "height", "duration", "createdAt", "url", "placeholder" };
 
     /// <summary>
     /// An asset's blob: <c>{ "sha256": "&lt;64 hex&gt;", "name"?, "focalPoint"?: { "x", "y" } }</c>. What the server fills in
-    /// (media type, size, dimensions, duration, the URL) is accepted back and replaced from <c>blobs</c>.
+    /// (media type, size, dimensions, duration, upload time, the URL) is accepted back and replaced from <c>blobs</c>.
     /// </summary>
     private JsonObject Blob(FieldSchema field, JsonNode value, string pointer)
     {

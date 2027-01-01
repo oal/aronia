@@ -6,11 +6,7 @@
     var words = Words.Of(Request.Locale);
 }
 
-<PageHead Description="@Entry.Summary" Image="@ShareImageOf(Entry.Hero, "photo")">
-    <meta property="og:type" content="article" />
-    <meta property="og:title" content="@Entry.Heading" />
-    <meta property="og:description" content="@Entry.Summary" />
-</PageHead>
+<PageHead Description="@Entry.Summary" Image="@ShareImageOf(Entry.Hero, "photo")" Type="article" />
 <article>
     <header class="text intro">
         <p class="meta">

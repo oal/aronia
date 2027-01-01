@@ -1,4 +1,5 @@
 using Aronia;
+using Aronia.Assets;
 using Aronia.Razor.Tests.Site;
 
 // Types of the site in the global namespace (a file without a namespace).
@@ -21,6 +22,12 @@ public sealed partial record Plain : IPage<Plain>, IPlain
 {
     [Title]
     public required string Heading { get; init; }
+
+    public Asset<Video>? Clip { get; init; }
+
+    public Components<ISection> Sections { get; init; } = [];
+
+    public Component<Badge>? Feature { get; init; }
 }
 
 [Component("quote")]

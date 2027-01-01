@@ -25,8 +25,9 @@ export interface FocalPoint {
 }
 
 /**
- * An asset's `blob` field: the uploaded bytes by their SHA-256, the file name its URL uses, the focal point, and what
- * the server read from the bytes. `url` is the file's URL when the asset is read from the Query API.
+ * An asset's `blob` field: the uploaded bytes by their SHA-256, the file name its URL uses, the focal point, what the
+ * server read from the bytes (media type, size, dimensions and duration) and when the file was uploaded (`createdAt`).
+ * `url` is the file's URL when the asset is read from the Query API.
  */
 export interface AssetBlob {
   sha256: string;
@@ -37,6 +38,7 @@ export interface AssetBlob {
   width: number | null;
   height: number | null;
   duration: number | null;
+  createdAt: IsoInstant | null;
   url?: string | null;
 }
 
@@ -106,8 +108,9 @@ export interface EntryStub<TType extends string = string, TLocale extends string
 export type RefStub<TType extends string = string, TLocale extends string = string> = EntryStub<TType, TLocale>;
 
 /**
- * An asset reference's value: a stub with what rendering a file needs. The URL, media type, dimensions and focal point
- * come from the asset's published blob, so they are `null` until it has one; `placeholder` (a ThumbHash) is v1.
+ * An asset reference's value: a stub with what rendering a file needs. The URL, media type, dimensions, duration,
+ * upload time and focal point come from the asset's published blob, so they are `null` until it has one; `duration` is
+ * in seconds; `placeholder` (a ThumbHash) is v1.
  * `decorative` marks a picture that is only decoration: front ends render it with `alt=""`.
  * Presets requested in `select` (`hero:card`) add `presets: { card: url }`.
  */
@@ -116,6 +119,8 @@ export interface AssetStub<TType extends string = string, TLocale extends string
   mediaType: string | null;
   width: number | null;
   height: number | null;
+  duration: number | null;
+  createdAt: IsoInstant | null;
   alt: string | null;
   decorative: boolean;
   focalPoint: FocalPoint | null;

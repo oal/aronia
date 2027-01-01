@@ -79,7 +79,7 @@ createdb -h db.example.com -U postgres --owner=aronia aronia_restored
 pg_restore --no-owner --role=aronia --dbname="postgresql://postgres:…@db.example.com/aronia_restored" aronia-2026-12-14.dump
 ```
 
-The `--owner` and `--role` flags assign the database and restored tables to the host's database user (`aronia` here). `--no-owner` strips the original ownership from the dump so restores work across servers with different usernames. If you use vector search, either create the `pgvector` extension in the system schema first or grant the host permission to create it at startup. If site-only hosts connect as a read-only user, reapply their grants afterward (see [Serve the site from site-only hosts](/docs/how-to/site-only-hosts)).
+The `--owner` and `--role` flags assign the database and restored tables to the host's database user (`aronia` here). `--no-owner` strips the original ownership from the dump so restores work across servers with different usernames. If you use vector search, either create the [`pgvector`](/docs/how-to/semantic-search#what-it-needs) extension in the system schema first or grant the host permission to create it at startup. If site-only hosts connect as a read-only user, reapply their grants afterward (see [Serve the site from site-only hosts](/docs/how-to/site-only-hosts)).
 
 Next, restore the blob store to its configured location and start the host. On startup, Aronia runs any pending system migrations and applies the schema plan. If the schema plan has destructive steps awaiting confirmation, the host starts with the schema pending. Reads work and writes are refused until an explicit `schema.apply`.
 
@@ -87,13 +87,13 @@ Next, restore the blob store to its configured location and start the host. On s
 >
 > If the backup came from a newer version of Aronia than the host binary and that version upgraded the system schema (added system migrations), startup fails unless `Aronia:Storage:AllowNewerDatabase` is enabled (see [Configuration](/docs/ref/configuration)).
 
-When you restore into the original environment, such as recovering production after an outage, normal operation resumes immediately, including webhooks and jobs. Purge your CDN afterward so visitors do not see stale cached pages.
+When you restore into the original environment, such as recovering production after an outage, normal operation resumes immediately, including webhooks and jobs. [Purge your CDN](/docs/how-to/cdn) afterward so visitors do not see stale cached pages.
 
 ### Restore on another database server
 
 Use the same steps to move a database to another PostgreSQL server. Stop all hosts before taking the final dump so no new writes occur, and keep every host stopped until `pg_restore` finishes.
 
-On first startup, the CMS host renumbers the event log for the new server so webhooks, event handlers, and search resume where the dump left off. On a large event log, this adds startup time. For reference, 500,000 events took 6 seconds.
+On first startup, the CMS host renumbers the event log for the new server so webhooks, event handlers, and search resume where the dump left off. On a large event log, this adds startup time.
 
 External consumers that track their own cursors must reset, because the change feed rejects cursors from the old server with `badCursor`:
 
@@ -101,7 +101,7 @@ External consumers that track their own cursors must reset, because the change f
 - Environments pulling from this one need `dotnet aronia sync pull --reset` once.
 - Run `dotnet aronia sync push --reset` once from this (source) environment for each environment this one pushes to.
 
-If the new PostgreSQL server already has higher transaction IDs than the old server, existing cursors keep working and no reset is needed.
+Aronia skips renumbering only when every restored event and consumer ID is below the new server's snapshot `xmax`. Even then, external cursors are verified against their event before being accepted.
 
 ## Copy production to staging from a backup
 

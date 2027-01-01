@@ -1,11 +1,28 @@
-import type { TemplateProps } from "@aronia-cms/astro";
-import { isAroniaError, presetsOf, type AroniaClient, type PageEntry, type Selected, type Where } from "@aronia-cms/client";
+import { readShell, type PageContext, type TemplateProps } from "@aronia-cms/astro";
+import { isAroniaError, isProblem, presetsOf, unwrap, type AroniaClient, type PageEntry, type Selected, type Where } from "@aronia-cms/client";
 import { addressLocale } from "@aronia-cms/preview";
 import { schema, type Schema } from "./aronia.gen";
 import { maxPages, pageCount, pageNumber, sliceOf } from "./paging";
+import { shell } from "./shell";
 import { localeOfPath, type Locale } from "./words";
 
 // What the pages share.
+
+/** The blog's name: the front page's title, or null when there is no front page yet. */
+export async function frontPageName(astro: PageContext<Schema>): Promise<string | null> {
+  const front = await readShell(astro, shell).then(
+    ({ front }) => {
+      if (!isProblem(front)) return front;
+      if (front.code === "not_found") return null;
+      return unwrap<never>(front);
+    },
+    (error: unknown) => {
+      if (isAroniaError(error, "not_found")) return null;
+      throw error;
+    },
+  );
+  return front?.items[0]?.sys.title ?? null;
+}
 
 /** The locale of the page being shown: the route's, else the request host's or the address's. */
 export async function requestLocale(

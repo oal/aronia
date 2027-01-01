@@ -11,7 +11,7 @@ Run a Razor site on dedicated hosts, without the admin UI or APIs, using a read-
 > - Probe `/__aronia/health/live` and `/__aronia/health/ready` instead of `/health/*`, which belong to the site on a [site-only host](/docs/how-to/site-only-hosts#4-probe-the-right-health-endpoints).
 > - [Deploy the CMS host first](/docs/how-to/site-only-hosts#5-deploy-the-cms-host-first) when upgrading Aronia; site-only hosts keep no [in-memory page cache](/docs/how-to/site-only-hosts#caching-across-replicas) by default, so purge your CDN via a `revalidate` webhook on publish (or shorten `s-maxage`).
 
-A site rendered with `Aronia.Razor` usually runs in the same host as the CMS. You can also run the same app a second time as a **site-only host** that serves only the public site. Use a site-only host when you want to:
+A site rendered with `Aronia.Razor` usually runs in the same host as the CMS. You can also run the same app a second time as a [**site-only host**](/docs/topics/razor#site-only-hosts) that serves only the public site. Use a site-only host when you want to:
 
 - keep `/admin`, sign-in, `/api`, and `/mcp` off the public network on an internal hostname for editors;
 - scale or restart the public site separately from the CMS;
@@ -61,7 +61,7 @@ If you passed another schema to `UsePostgres(…, o => o.Schema = …)`, use tha
 
 ## 2\. Configure the site-only host
 
-Publish one build and run it from the same container image for both hosts. Point both hosts to the same database and blob store (the same S3 bucket, Azure container, or shared disk folder; object storage is easier across separate machines).
+Publish one build and run it from the same container image for both hosts. Point both hosts to the same database and [blob store](/docs/how-to/blob-storage) (the same S3 bucket, Azure container, or shared disk folder; object storage is easier across separate machines).
 
 The examples below show a site with one origin. The CMS host uses its normal configuration, with its own hostname and the site's origin:
 
@@ -100,7 +100,7 @@ Use your site's locale codes in place of `en` and `nb`. Keep `Aronia__Sites__mai
 >
 > However, the host must configure a Razor site: running with `Aronia:Roles=site` and no `AddRazorSite<App>()` stops the host at startup.
 
-Route `www.example.com` to your site-only hosts and `cms.example.com` to the CMS host. For a host-per-locale site, route each locale's origin host to your site-only hosts instead. You can run as many site-only hosts side by side as you need. Both the admin preview and the links returned by MCP's `preview_link` use the site's origin automatically. Set `Aronia:Sites:{site}:PreviewUrl` on the CMS host only if you want previews to go elsewhere.
+Route `www.example.com` to your site-only hosts and `cms.example.com` to the CMS host. For a host-per-locale site, route each locale's origin host to your site-only hosts instead. You can run as many site-only hosts side by side as you need. Both the admin preview and the links returned by MCP's `preview_link` use the site's origin automatically. Set [`Aronia:Sites:{site}:PreviewUrl`](/docs/how-to/set-up-preview) on the CMS host only if you want previews to go elsewhere.
 
 If your site has [forms](/docs/how-to/contact-form#on-site-only-hosts) or [statistics](/docs/how-to/statistics#razor-on-site-only-hosts), the site-only host also needs a token to send submissions and counts to the CMS host.
 

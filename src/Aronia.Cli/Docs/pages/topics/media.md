@@ -75,7 +75,7 @@ Pass the result to a template's `head` as `image`; the head helpers write the Op
 
 To sign a transform that is outside the unsigned policy, see [Sign image URLs](/docs/how-to/signed-image-urls).
 
-Editors can set a focal point (`x` and `y` from `0` to `1`) on an image's `Blob` in the admin UI. `cover` crops use it automatically so subjects stay centered across aspect ratios.
+Editors can set a [focal point](/docs/editor-guide/media#alt-text-and-focal-points) (`x` and `y` from `0` to `1`) on an image's `Blob` in the admin UI. `cover` crops use it automatically so subjects stay centered across aspect ratios.
 
 Encoding AVIF is CPU-intensive. When `Aronia:Media:MaxConcurrentAvifEncodes` is reached, Aronia serves WebP immediately with `Cache-Control: no-store` and `Aronia-Transform-Fallback: webp`. On a host that writes the transform cache, a background job generates the AVIF variant for later requests; a site-only host keeps renders in memory only and generates no background AVIF.
 

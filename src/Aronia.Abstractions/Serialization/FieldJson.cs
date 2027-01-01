@@ -82,6 +82,7 @@ public static class FieldJson
             Width = file["width"]?.GetValue<int>(),
             Height = file["height"]?.GetValue<int>(),
             Duration = file["duration"]?.GetValue<double>(),
+            CreatedAt = file["createdAt"] is { } createdAt ? ItemInstant(createdAt) : null,
         }
         : null;
 
@@ -389,6 +390,8 @@ public static class FieldJson
         MediaType = (string?)asset["mediaType"],
         Width = (int?)asset["width"],
         Height = (int?)asset["height"],
+        Duration = (double?)asset["duration"],
+        CreatedAt = asset["createdAt"] is { } createdAt ? ItemInstant(createdAt) : null,
         Alt = (string?)asset["alt"],
         Decorative = asset["decorative"] is JsonValue decorative && decorative.TryGetValue<bool>(out var isDecorative) && isDecorative,
         FocalPoint = asset["focalPoint"] is JsonObject p ? new FocalPoint((double?)p["x"] ?? 0.5, (double?)p["y"] ?? 0.5) : null,

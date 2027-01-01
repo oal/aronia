@@ -696,6 +696,8 @@ public static class ReferenceExpander
             stub["mediaType"] = blob?["mediaType"]?.DeepClone();
             stub["width"] = blob?["width"]?.DeepClone();
             stub["height"] = blob?["height"]?.DeepClone();
+            stub["duration"] = blob?["duration"]?.DeepClone();
+            stub["createdAt"] = blob?["createdAt"]?.DeepClone();
             stub["alt"] = entry.Fields?["alt"] is JsonValue alt ? alt.DeepClone() : null;
             stub["decorative"] = entry.Fields?["decorative"] is JsonValue decorative && decorative.TryGetValue<bool>(out var isDecorative) && isDecorative;
             stub["focalPoint"] = blob?["focalPoint"]?.DeepClone();
@@ -707,7 +709,7 @@ public static class ReferenceExpander
 
     /// <summary>The size of a stub's JSON: what is about as long in every one (keys, ids, an asset's numbers and URL), and its texts; a link has the URL twice.</summary>
     private static long StubSize(ReferencedEntry entry, bool asset) =>
-        (asset ? 470 : 150) + (entry.Title?.Length ?? 0) + (2 * (entry.Url?.Length ?? 0)) +
+        (asset ? 530 : 150) + (entry.Title?.Length ?? 0) + (2 * (entry.Url?.Length ?? 0)) +
         (asset && entry.Fields?["alt"] is JsonValue alt && alt.TryGetValue<string>(out var text) ? text.Length : 0);
 
     /// <summary>A stub's <c>sys</c>: the entry's title, its URL where it is live, and the locale that URL is in.</summary>

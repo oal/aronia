@@ -456,7 +456,7 @@ internal sealed class DocumentGate
 
     /// <summary>The values an asset's stub takes from the asset's fields, by field (<c>ReferenceExpander</c>'s stub, and the presets a selection adds).</summary>
     public static IReadOnlyList<(string Field, string[] Values)> StubValues { get; } =
-        [("alt", ["alt"]), ("decorative", ["decorative"]), ("blob", ["url", "mediaType", "width", "height", "focalPoint", "placeholder", "presets"])];
+        [("alt", ["alt"]), ("decorative", ["decorative"]), ("blob", ["url", "mediaType", "width", "height", "duration", "createdAt", "focalPoint", "placeholder", "presets"])];
 
     /// <summary>Whether a value stored under <paramref name="key"/> is of a field the reader may not see.</summary>
     public bool HidesKey(ContentTypeSchema type, string key) => type.DocumentFields.Any(f => Hides(f) && f.IsReadFrom(key, type));
