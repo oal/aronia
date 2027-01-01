@@ -147,6 +147,9 @@ internal sealed class MatchedListPublishingModel
     private readonly bool[] _sharedDraft = [false, false, true];
     private readonly bool[] _sharedCarried = [false, false, false];
     private readonly bool[] _sharedShell = [false, false, false];
+    // Whether the layer's draft records the matched list as changed, even when its items equal the empty default.
+    private readonly bool[] _sharedEdited = [false, false, true];
+    private readonly bool[] _changesetEdited = [false, false, false];
     private readonly bool[] _sharedConflict = [false, false, false];
     private readonly bool[] _sharedDefault = [false, false, false];
     private readonly List<PubItem>?[] _changeset = [null, null, null];
@@ -304,9 +307,15 @@ internal sealed class MatchedListPublishingModel
     private List<PubItem> ChangesetBaseFor(int locale) =>
         _changesetBase[locale] is { } own ? Copy(own) : LiveBaseFor(locale);
 
+    /// <summary>
+    /// A never-published language is untouched only while its list in this layer has no items and no edit made it empty.
+    /// A matched list that an editor emptied is an edit, as if it still held its items.
+    /// </summary>
     private bool IsUntouched(int locale) =>
         _published[locale] is null && _lastPublished[locale] is null &&
-        (_changeset[locale] ?? _shared[locale]).Count == 0;
+        (_changeset[locale] is { } changeset
+            ? changeset.Count == 0 && !_changesetEdited[locale]
+            : _shared[locale].Count == 0 && !_sharedEdited[locale]);
 
     private static List<PubItem> Copy(IEnumerable<PubItem> items) => [.. items.Select(i => i.Copy())];
 
@@ -448,7 +457,7 @@ internal sealed class MatchedListPublishingModel
 
     private List<PubItem>?[] SavedBases() => [.. _changesetBase.Select(l => l is null ? null : Copy(l))];
 
-    private void RestoreChangeset(List<PubItem>?[] saved, List<PubItem>?[] savedBase, bool[] savedCarried, bool[] savedConflict)
+    private void RestoreChangeset(List<PubItem>?[] saved, List<PubItem>?[] savedBase, bool[] savedCarried, bool[] savedConflict, bool[] savedEdited)
     {
         for (var l = 0; l < 3; l++)
         {
@@ -456,6 +465,7 @@ internal sealed class MatchedListPublishingModel
             _changesetBase[l] = savedBase[l];
             _changesetCarried[l] = savedCarried[l];
             _changesetConflict[l] = savedConflict[l];
+            _changesetEdited[l] = savedEdited[l];
         }
     }
 
@@ -494,6 +504,7 @@ internal sealed class MatchedListPublishingModel
         _sharedDraft[locale] = true;
         _sharedCarried[locale] = false;
         _sharedShell[locale] = false;
+        _sharedEdited[locale] = true;
         if (_sharedConflict[locale] && (_published[locale] ?? _lastPublished[locale]) is { } baseItems && SameItems(after, baseItems))
         {
             _sharedConflict[locale] = false;
@@ -519,6 +530,7 @@ internal sealed class MatchedListPublishingModel
             _sharedCarried[locale] = false;
             _sharedShell[locale] = false;
             _sharedBase[locale] = null;
+            _sharedEdited[locale] = false;
         }
         else if (!_live[locale] && SameItems(_lastPublished[locale] ?? [], _shared[locale])
             && (_lastPublished[locale] is not null || _sharedDefault[locale]))
@@ -528,6 +540,7 @@ internal sealed class MatchedListPublishingModel
             _sharedCarried[locale] = false;
             _sharedShell[locale] = true;
             _sharedBase[locale] = null;
+            _sharedEdited[locale] = false;
         }
     }
 
@@ -548,12 +561,13 @@ internal sealed class MatchedListPublishingModel
         var savedBase = SavedBases();
         var savedCarried = (bool[])_changesetCarried.Clone();
         var savedConflict = (bool[])_changesetConflict.Clone();
+        var savedEdited = (bool[])_changesetEdited.Clone();
         var lostBefore = outcome.Lost.Count;
         var responseLostBefore = outcome.ResponseLost.Count;
         var enteredBefore = outcome.Entered.Count;
         void UndoChanges()
         {
-            RestoreChangeset(saved, savedBase, savedCarried, savedConflict);
+            RestoreChangeset(saved, savedBase, savedCarried, savedConflict, savedEdited);
             outcome.Lost.RemoveRange(lostBefore, outcome.Lost.Count - lostBefore);
             outcome.ResponseLost.RemoveRange(responseLostBefore, outcome.ResponseLost.Count - responseLostBefore);
             outcome.Entered.RemoveRange(enteredBefore, outcome.Entered.Count - enteredBefore);
@@ -572,6 +586,7 @@ internal sealed class MatchedListPublishingModel
                 _changesetTitle[locale] = true;
                 _changesetCarried[locale] = false;
                 _changesetConflict[locale] = false;
+                _changesetEdited[locale] = false;
                 entering.Add(locale);
             }
             else if (_sharedDraft[locale])
@@ -582,6 +597,7 @@ internal sealed class MatchedListPublishingModel
                 _changesetTitle[locale] = _sharedTitle[locale];
                 _changesetCarried[locale] = false;
                 _changesetConflict[locale] = _sharedConflict[locale];
+                _changesetEdited[locale] = _sharedEdited[locale];
                 entering.Add(locale);
                 foreach (var other in Enumerable.Range(0, 3).Where(l => l != locale && _changeset[l] is null &&
                     !_unpublishedInChangeset.Contains(l) && HasSharedChanges(l)))
@@ -591,6 +607,7 @@ internal sealed class MatchedListPublishingModel
                     _changesetTitle[other] = _sharedTitle[other];
                     _changesetCarried[other] = _sharedCarried[other];
                     _changesetConflict[other] = _sharedConflict[other];
+                    _changesetEdited[other] = _sharedEdited[other];
                     entering.Add(other);
                     outcome.Entered.Add(other);
                 }
@@ -602,6 +619,7 @@ internal sealed class MatchedListPublishingModel
                 _changesetTitle[locale] = false;
                 _changesetCarried[locale] = false;
                 _changesetConflict[locale] = false;
+                _changesetEdited[locale] = false;
             }
             if (entering.Count > 0)
             {
@@ -629,6 +647,10 @@ internal sealed class MatchedListPublishingModel
             outcome.Unchanged = true;
             return;
         }
+        if (!SameItems(layerBefore, layerAfter))
+        {
+            _changesetEdited[locale] = true;
+        }
         // The live languages that got the changeset's items when the writer entered.
         var reached = Enumerable.Range(0, 3).Where(l => l != locale && saved[l] is null && _changeset[l] is not null && !entering.Contains(l)).ToList();
         List<int> liveTargets = [];
@@ -646,6 +668,7 @@ internal sealed class MatchedListPublishingModel
                     _changesetTitle[l] = true;
                     _changesetCarried[l] = true;
                     _changesetConflict[l] = false;
+                    _changesetEdited[l] = false;
                 }
                 var existedBefore = Enumerable.Range(0, 3).Where(l => !liveTargets.Contains(l) && _changeset[l] is not null).ToList();
                 ReconcileChangeset(outcome, liveTargets, existedBefore, inResponse: true);
@@ -667,6 +690,7 @@ internal sealed class MatchedListPublishingModel
             _changeset[l] = null;
             _changesetBase[l] = null;
             _changesetCarried[l] = false;
+            _changesetEdited[l] = false;
         }
     }
 
@@ -718,6 +742,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[other] = true;
                 _sharedCarried[other] = !hadOwnDraft;
                 _sharedShell[other] = false;
+                _sharedEdited[other] = true;
                 NormalizeSharedDraft(other);
             }
             else
@@ -727,6 +752,7 @@ internal sealed class MatchedListPublishingModel
                     _changesetBase[other] = FirstBaseFor(other);
                 }
                 _changeset[other] = otherAfter;
+                _changesetEdited[other] = true;
                 _changesetCarried[other] = !hadOwnDraft;
                 if (_changesetConflict[other] && !ChangesetHasOwnChanges(other))
                 {
@@ -768,15 +794,15 @@ internal sealed class MatchedListPublishingModel
             _sharedCarried[locale] = false;
             _sharedShell[locale] = true;
             _sharedBase[locale] = null;
+            _sharedEdited[locale] = false;
         }
     }
 
     private void RunPublish(int locale, PubOutcome outcome, bool overChangeset = false)
     {
-        // Some publishes wait for the changeset's drafts to go, so that programs also reach what follows without them.
-        // Issue 1163: an emptied list of a never-published language counts as unchanged, so a publish would fill it again.
-        if (Enumerable.Range(0, 3).Any(l => _changeset[l] is { } draft &&
-            (!overChangeset || (draft.Count == 0 && (_published[l] ?? _lastPublished[l]) is null))))
+        // Keep shared publishes apart from an open changeset's drafts, except in the fixed programs that edit
+        // before publishing; there the draft bases keep the differences apart.
+        if (!overChangeset && Enumerable.Range(0, 3).Any(l => _changeset[l] is not null))
         {
             outcome.SkipCall = true;
             outcome.Unchanged = true;
@@ -813,6 +839,7 @@ internal sealed class MatchedListPublishingModel
         _sharedCarried[locale] = false;
         _sharedShell[locale] = false;
         _sharedBase[locale] = null;
+        _sharedEdited[locale] = false;
         RebaseChangesetDrafts([locale], new Dictionary<int, List<PubItem>?> { [locale] = before is null ? null : Copy(before) });
         outcome.PublishedTogether.Add(locale);
         if (before is not null && StructureChanged(before, after))
@@ -837,13 +864,14 @@ internal sealed class MatchedListPublishingModel
             var oldBase = oldPublished.GetValueOrDefault(locale) ?? [];
             var newBase = Copy(_published[locale] ?? []);
             var wasNeverPublished = oldPublished.GetValueOrDefault(locale) is null && _lastPublished[locale] is null;
-            var draftBase = wasNeverPublished && draft.Count == 0 ? [] : ChangesetBaseFor(locale);
+            var draftBase = wasNeverPublished && draft.Count == 0 && !_changesetEdited[locale] ? [] : ChangesetBaseFor(locale);
             if (SameItems(draft, newBase) || SameItems(draft, draftBase))
             {
                 // The field is unchanged in the draft (or equals the new version): its view follows the publish.
                 _changeset[locale] = Copy(newBase);
                 _changesetBase[locale] = Copy(newBase);
                 _changesetConflict[locale] = false;
+                _changesetEdited[locale] = false;
             }
             else if (!SameItems(oldBase, newBase))
             {
@@ -870,6 +898,7 @@ internal sealed class MatchedListPublishingModel
         _sharedCarried[locale] = false;
         _sharedConflict[locale] = false;
         _sharedTitle[locale] = _everPublished[locale];
+        _sharedEdited[locale] = false;
     }
 
     private void RunRemove(int locale, PubOutcome outcome)
@@ -883,6 +912,7 @@ internal sealed class MatchedListPublishingModel
         _changesetBase[locale] = null;
         _changesetCarried[locale] = false;
         _changesetConflict[locale] = false;
+        _changesetEdited[locale] = false;
     }
 
     /// <summary>
@@ -908,6 +938,7 @@ internal sealed class MatchedListPublishingModel
             .Select(item => published?.FirstOrDefault(i => i.Key == item.Key) is { } own ? item with { Label = own.Label } : item with { Label = null }).ToList();
         _changesetCarried[locale] = false;
         _changesetConflict[locale] = false;
+        _changesetEdited[locale] = false;
         // A language that was never published has no title to go back to.
         _changesetTitle[locale] = published is not null;
         if (available.Count == 0 || SameItems(result, published ?? []))
@@ -936,6 +967,7 @@ internal sealed class MatchedListPublishingModel
         var savedBase = SavedBases();
         var savedCarried = (bool[])_changesetCarried.Clone();
         var savedConflict = (bool[])_changesetConflict.Clone();
+        var savedEdited = (bool[])_changesetEdited.Clone();
         var existing = InSiteOrder(Enumerable.Range(0, 3).Where(l => _changeset[l] is not null));
         var entering = new List<int>();
         var forked = new List<int>();
@@ -952,6 +984,7 @@ internal sealed class MatchedListPublishingModel
             _changesetTitle[l] = fromShared ? _sharedTitle[l] : _everPublished[l];
             _changesetCarried[l] = fromShared ? _sharedCarried[l] : false;
             _changesetConflict[l] = fromShared && _sharedConflict[l];
+            _changesetEdited[l] = fromShared && _sharedEdited[l];
             forked.Add(l);
             entering.Add(l);
             if (fromShared && HasSharedChanges(l))
@@ -968,6 +1001,7 @@ internal sealed class MatchedListPublishingModel
                 _changesetTitle[l] = _sharedTitle[l];
                 _changesetCarried[l] = _sharedCarried[l];
                 _changesetConflict[l] = _sharedConflict[l];
+                _changesetEdited[l] = _sharedEdited[l];
                 entering.Add(l);
                 forked.Add(l);
                 outcome.Entered.Add(l);
@@ -987,7 +1021,7 @@ internal sealed class MatchedListPublishingModel
         }
         if (forked.Count == 0)
         {
-            RestoreChangeset(saved, savedBase, savedCarried, savedConflict);
+            RestoreChangeset(saved, savedBase, savedCarried, savedConflict, savedEdited);
             outcome.Unchanged = true;
         }
     }
@@ -1030,6 +1064,7 @@ internal sealed class MatchedListPublishingModel
                     _changesetBase[l] = FirstBaseFor(l);
                 }
                 _changeset[l] = after;
+                _changesetEdited[l] = true;
                 if (undrafted || (!hadOwnChanges && !_changesetCarried[l]))
                 {
                     _changesetCarried[l] = true;
@@ -1094,6 +1129,7 @@ internal sealed class MatchedListPublishingModel
             }
             _changesetCarried[locale] |= !ChangesetHasOwnChanges(locale);
             _changeset[locale] = after;
+            _changesetEdited[locale] = true;
             _changesetBase[locale] = FirstBaseFor(locale);
             foreach (var text in lost)
             {
@@ -1150,6 +1186,7 @@ internal sealed class MatchedListPublishingModel
             _sharedShell[l] = false;
             _sharedConflict[l] = false;
             _sharedBase[l] = null;
+            _sharedEdited[l] = false;
         }
         RebaseChangesetDrafts(toPublish, oldPublished);
         foreach (var l in toPublish)
@@ -1236,6 +1273,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedShell[l] = false;
                 _sharedConflict[l] = false;
                 _sharedBase[l] = null;
+                _sharedEdited[l] = false;
             }
             else
             {
@@ -1265,6 +1303,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[l] = true;
                 _sharedCarried[l] = false;
                 _sharedShell[l] = true;
+                _sharedEdited[l] = false;
             }
         }
         foreach (var l in toPublish)
@@ -1297,6 +1336,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDraft[other] = true;
                 _sharedShell[other] = false;
                 _sharedCarried[other] = !hadOwn;
+                _sharedEdited[other] = true;
                 NormalizeSharedDraft(other);
                 foreach (var text in lost)
                 {
@@ -1314,6 +1354,7 @@ internal sealed class MatchedListPublishingModel
             _changesetBase[l] = null;
             _changesetCarried[l] = false;
             _changesetConflict[l] = false;
+            _changesetEdited[l] = false;
         }
         _unpublishedInChangeset.Clear();
     }
@@ -1550,8 +1591,9 @@ internal sealed class MatchedListPublishingModel
         var merges = new (List<PubItem> Items, bool Replaced)?[3];
         foreach (var l in drafted.Where(HasSharedChanges))
         {
-            // An empty list is no change in a never-published language's shared draft; the removal arrives by the carry.
-            if (_shared[l].Count == 0 && _published[l] is null && _lastPublished[l] is null)
+            // An untouched empty list is no change in a never-published language's shared draft; an edited
+            // empty list is a removal and merges like any other.
+            if (_shared[l].Count == 0 && _published[l] is null && _lastPublished[l] is null && !_sharedEdited[l])
             {
                 merges[l] = (Copy(_changeset[l]!), false);
                 continue;
@@ -1600,9 +1642,9 @@ internal sealed class MatchedListPublishingModel
             }
         }
         // A shared draft whose own merge changes nothing is taken as well when an item comes back in its language.
-        // An empty list is no change in a never-published language, so its shared draft stays.
+        // An untouched empty list is no change in a never-published language, so its shared draft stays.
         foreach (var l in drafted.Where(l => merges[l] is not null && !taken.Contains(l) && !_unpublishedInChangeset.Contains(l) &&
-            (_shared[l].Count > 0 || _published[l] is not null || _lastPublished[l] is not null)).ToList())
+            (_shared[l].Count > 0 || _published[l] is not null || _lastPublished[l] is not null || _sharedEdited[l])).ToList())
         {
             if (ApplyBringBack(Copy(merges[l]!.Value.Items), l, brought, taken: true))
             {
@@ -1650,6 +1692,7 @@ internal sealed class MatchedListPublishingModel
         var savedChangeset = _changeset.Select(l => l is null ? null : Copy(l)).ToArray();
         var savedChangesetCarried = (bool[])_changesetCarried.Clone();
         var savedChangesetTitle = (bool[])_changesetTitle.Clone();
+        var savedChangesetEdited = (bool[])_changesetEdited.Clone();
         var savedShared = _shared.Select(Copy).ToArray();
         var savedSharedDraft = (bool[])_sharedDraft.Clone();
         var savedSharedShell = (bool[])_sharedShell.Clone();
@@ -1657,6 +1700,7 @@ internal sealed class MatchedListPublishingModel
         var savedSharedDefault = (bool[])_sharedDefault.Clone();
         var savedSharedTitle = (bool[])_sharedTitle.Clone();
         var savedSharedConflict = (bool[])_sharedConflict.Clone();
+        var savedSharedEdited = (bool[])_sharedEdited.Clone();
         var savedLost = outcome.Lost.Count;
         var savedResponseLost = outcome.ResponseLost.Count;
         var savedEntered = outcome.Entered.Count;
@@ -1684,10 +1728,12 @@ internal sealed class MatchedListPublishingModel
         {
             if (candidate[l] is not null)
             {
+                _changesetEdited[l] = _changesetEdited[l] || !SameItems(_changeset[l] ?? [], candidate[l]!);
                 _changeset[l] = candidate[l];
             }
             if (taken.Contains(l))
             {
+                _changesetEdited[l] |= _sharedEdited[l];
                 _changesetCarried[l] = candidateCarried[l];
                 _changesetTitle[l] = candidateTitle[l];
                 DiscardShared(l);
@@ -1705,6 +1751,7 @@ internal sealed class MatchedListPublishingModel
                 _changeset[l] = savedChangeset[l];
                 _changesetCarried[l] = savedChangesetCarried[l];
                 _changesetTitle[l] = savedChangesetTitle[l];
+                _changesetEdited[l] = savedChangesetEdited[l];
                 _shared[l] = savedShared[l];
                 _sharedDraft[l] = savedSharedDraft[l];
                 _sharedShell[l] = savedSharedShell[l];
@@ -1712,6 +1759,7 @@ internal sealed class MatchedListPublishingModel
                 _sharedDefault[l] = savedSharedDefault[l];
                 _sharedTitle[l] = savedSharedTitle[l];
                 _sharedConflict[l] = savedSharedConflict[l];
+                _sharedEdited[l] = savedSharedEdited[l];
             }
             outcome.Lost.RemoveRange(savedLost, outcome.Lost.Count - savedLost);
             outcome.ResponseLost.RemoveRange(savedResponseLost, outcome.ResponseLost.Count - savedResponseLost);
@@ -2077,6 +2125,13 @@ internal static class MatchedListPublishingPrograms
     /// <summary>Fixed programs for issues 1166 and 1167, and for other discards.</summary>
     public static PubCommand[][] Issues() =>
     [
+        // Issue 1163: de's shared draft empties its matched list while de was never published. The emptied list is
+        // an edit, so updateScheduled takes de's removal in and de stays empty instead of untouched.
+        [
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", null),
+            new PubFork(MatchedListPublishingModel.Nb),
+            new PubUpdateScheduled(),
+        ],
         // Issue 1166: de's changeset draft is edited before b is published in the live languages,
         // then de's shared draft has b. updateScheduled merges from the stored base and keeps b.
         [

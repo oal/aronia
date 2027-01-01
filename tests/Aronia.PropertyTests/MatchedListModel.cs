@@ -338,6 +338,9 @@ internal sealed class MatchedModel
     private readonly Dictionary<(bool Changeset, int Locale), int> _leases = [];
     private readonly HashSet<(bool Changeset, int Locale)> _drafts = [(false, De)];
     private readonly bool[] _sharedShell = new bool[4];
+    // Whether the layer's draft records the matched list as changed, even when its items equal the empty default.
+    private readonly bool[] _sharedEdited = [false, false, true, false];
+    private readonly bool[] _changesetEdited = new bool[4];
     private readonly bool[] _published = [true, true, false, false];
     private readonly List<Dictionary<string, (FieldsModel Fields, Dictionary<string, int> Stamps)>> _history = [];
     private int _tick;
@@ -481,7 +484,7 @@ internal sealed class MatchedModel
             _drafts.Add((changeset, locale));
             if (!changeset)
             {
-                _sharedShell[locale] = !_published[locale] && SameView(after, Published[locale]);
+                _sharedShell[locale] = !_published[locale] && SameView(after, Published[locale]) && !_sharedEdited[locale];
             }
         }
         else
@@ -533,6 +536,7 @@ internal sealed class MatchedModel
             source = SharedView(En);
             Shared[Fr] = new FieldsModel { Title = null, Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
             _drafts.Add((false, Fr));
+            _sharedEdited[Fr] = true;
             _sharedShell[Fr] = SameView(Shared[Fr]!, Published[Fr]);
             outcome.Unchanged = false;
             return outcome;
@@ -542,6 +546,7 @@ internal sealed class MatchedModel
             source = SharedView(En);
             Shared[Fr] = new FieldsModel { Title = "Formular", Summary = null, Inputs = [.. source.Inputs.Select(NewFrom)] };
             _drafts.Add((false, Fr));
+            _sharedEdited[Fr] = true;
             _sharedShell[Fr] = SameView(Shared[Fr]!, Published[Fr]);
             outcome.Unchanged = false;
             return outcome;
@@ -788,6 +793,10 @@ internal sealed class MatchedModel
         {
             outcome.Lost.Add(new LostTexts(command.Changeset, command.Locale, writerLost));
         }
+        if (!SameInputs(writerBefore.Inputs, writerAfter.Inputs))
+        {
+            _sharedEdited[command.Locale] = true;
+        }
         Store(command.Changeset, command.Locale, writerAfter);
         UpdateDraft(command.Changeset, command.Locale, writerAfter);
         var stamp = _tick + 1;
@@ -799,6 +808,10 @@ internal sealed class MatchedModel
         foreach (var (locale, before, after, lost) in carried)
         {
             var hadDraft = Pending(command.Changeset, locale);
+            if (!SameInputs(before.Inputs, after.Inputs))
+            {
+                _sharedEdited[locale] = true;
+            }
             Store(command.Changeset, locale, after);
             UpdateDraft(command.Changeset, locale, after);
             Stamps(command.Changeset, locale)["inputs"] = stamp;
@@ -838,7 +851,10 @@ internal sealed class MatchedModel
     }
 
     private bool IsUntouched(int locale) =>
-        !_published[locale] && (Changeset[locale] ?? SharedView(locale)).Inputs.Count == 0;
+        !_published[locale] &&
+        (Changeset[locale] is { } changeset
+            ? changeset.Inputs.Count == 0 && !_changesetEdited[locale]
+            : SharedView(locale).Inputs.Count == 0 && !_sharedEdited[locale]);
 
     private FieldsModel EffectiveBaseFor(int locale) => IsUntouched(locale) ? new FieldsModel { Inputs = [] } : BaseItemsFor(locale);
 
@@ -900,6 +916,7 @@ internal sealed class MatchedModel
             foreach (var l in entering)
             {
                 views[l] = l == locale ? writerBefore.Clone() : SharedView(l);
+                _changesetEdited[l] = !_published[l] && HasSharedChanges(l) && _sharedEdited[l];
             }
             foreach (var l in existing)
             {
@@ -1138,6 +1155,10 @@ internal sealed class MatchedModel
         {
             outcome.Lost.Add(new LostTexts(true, locale, writerLost));
         }
+        if (!_published[locale] && changedFields.Contains("inputs"))
+        {
+            _changesetEdited[locale] = true;
+        }
         Store(true, locale, writerAfter);
         UpdateDraft(true, locale, writerAfter);
         var stamp = _tick + 1;
@@ -1148,6 +1169,10 @@ internal sealed class MatchedModel
         foreach (var (target, before, after, lost) in carried)
         {
             var hadDraft = Pending(true, target);
+            if (!SameInputs(before.Inputs, after.Inputs))
+            {
+                _changesetEdited[target] = true;
+            }
             Store(true, target, after);
             UpdateDraft(true, target, after);
             Stamps(true, target)["inputs"] = stamp;
