@@ -879,8 +879,9 @@ NODE
 }
 
 # check_skills STARTER PROJECT_NAME TEMPLATE_DIR HOST: for all four front ends, generate a project with --skill,
-# copy its AGENTS.md block and both skill copies right after dotnet new, and compare them with aronia skill print
-# against HOST. ARONIA_E2E_UPDATE=1 refreshes all four branches, both reference.md files and the template's block.
+# copy its skill files right after dotnet new, and compare them with aronia skill print against HOST, then compare
+# the generated project's AGENTS.md block with the printed block. ARONIA_E2E_UPDATE=1 refreshes all four branches,
+# both reference.md files and the template's block.
 check_skills() {
   local starter="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" host="$4" frontend dir copy file key folder
   local agents_template="$ROOT/templates/Aronia.Templates/content/aronia/AGENTS.md"
@@ -919,21 +920,21 @@ check_skills() {
             fi
             ok "wrote $3/$file ($frontend) into the template (it was stale)"
           else
-            diff "$WORK/installed-$file" "$WORK/$file" | head -20 >&2
+            diff "$WORK/installed-$file" "$WORK/$file" | head -20 >&2 || true
             fail "the template's $folder/skills/aronia/$file for $frontend is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
           fi
         fi
       done
     done
     node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data.agents))' <"$WORK/skill.json" >"$WORK/AGENTS.block"
-    block_of "$agents_template" | sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' >"$WORK/AGENTS.template"
+    block_of "$dir/AGENTS.md" | sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' >"$WORK/AGENTS.project"
     sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' "$WORK/AGENTS.block" >"$WORK/AGENTS.expected"
-    if ! diff -q "$WORK/AGENTS.template" "$WORK/AGENTS.expected" >/dev/null; then
+    if ! diff -q "$WORK/AGENTS.project" "$WORK/AGENTS.expected" >/dev/null; then
       if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
         update_agents_template "$agents_template" "$WORK/AGENTS.block"
         ok "wrote the AGENTS.md block ($frontend) into the template (it was stale)"
       else
-        diff "$WORK/AGENTS.template" "$WORK/AGENTS.expected" | head -20 >&2
+        diff "$WORK/AGENTS.project" "$WORK/AGENTS.expected" | head -20 >&2 || true
         fail "the template's AGENTS.md block for $frontend is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
       fi
     fi

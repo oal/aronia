@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
 using Aronia.Cli;
@@ -784,6 +785,161 @@ public sealed class AgentFilesTests
         finally
         {
             AgentFiles.BeforeRenameHook.Value = null;
+        }
+    }
+
+    [Theory]
+    [InlineData("```dotnet test``` runs tests.\n")]
+    [InlineData("```sh\n")]
+    public async Task Install_never_adds_a_second_block_when_agents_md_has_an_inline_or_unclosed_fence(string text)
+    {
+        await using var host = await SampleHost.StartAsync(module: false);
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var project = Project(cli, "project", Local, ("AGENTS.md", text));
+        cli.WorkingDirectory = project;
+        var block = AgentsDocument.Generate();
+
+        for (var run = 0; run < 3; run++)
+        {
+            (await cli.RunAsync("skill", "install")).Ok();
+            var agents = File.ReadAllText(Path.Combine(project, "AGENTS.md"));
+            Assert.Single(Regex.Matches(agents, Regex.Escape("<!-- aronia:begin")));
+            Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(agents, block).State);
+        }
+    }
+
+    [Fact]
+    public async Task Install_refuses_folder_targets_a_file_parent_and_an_unwritable_folder_before_writing_anything()
+    {
+        await using var host = await SampleHost.StartAsync(module: false);
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+
+        async Task Refused(string name, Action<string> setup, Action<string>? verify = null)
+        {
+            var project = Project(cli, name);
+            setup(project);
+            cli.WorkingDirectory = project;
+            var refused = await cli.RunAsync("skill", "install");
+            Assert.Equal((5, "notWritable"), (refused.Exit, (string?)refused.Problem["reason"]));
+            Assert.False(Directory.Exists(Path.Combine(project, ".claude")));
+            Assert.False(File.Exists(Path.Combine(project, "AGENTS.md")));
+            Assert.False(File.Exists(Path.Combine(project, "CLAUDE.md")));
+            verify?.Invoke(project);
+        }
+
+        await Refused("agents-is-file", project => File.WriteAllText(Path.Combine(project, ".agents"), "not a folder"),
+            project => Assert.True(File.Exists(Path.Combine(project, ".agents"))));
+        await Refused("skill-is-folder", project => Directory.CreateDirectory(Path.Combine(project, ".agents", "skills", "aronia", "SKILL.md")));
+        await Refused("agents-is-folder", project => Directory.CreateDirectory(Path.Combine(project, "AGENTS.md")),
+            project => Assert.True(Directory.Exists(Path.Combine(project, "AGENTS.md"))));
+
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            return;
+        }
+        var lockedProject = Project(cli, "locked");
+        var locked = Directory.CreateDirectory(Path.Combine(lockedProject, ".agents")).FullName;
+        // Owner may read and enter the folder, but not write it; another user's write bit must not count.
+        File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute
+            | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+            | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
+        try
+        {
+            cli.WorkingDirectory = lockedProject;
+            var refused = await cli.RunAsync("skill", "install");
+            Assert.Equal((5, "notWritable"), (refused.Exit, (string?)refused.Problem["reason"]));
+            Assert.False(Directory.Exists(Path.Combine(lockedProject, ".claude")));
+            Assert.False(File.Exists(Path.Combine(lockedProject, "AGENTS.md")));
+            Assert.False(File.Exists(Path.Combine(lockedProject, "CLAUDE.md")));
+            Assert.Empty(Directory.EnumerateFileSystemEntries(locked));
+        }
+        finally
+        {
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
+    [Fact]
+    public async Task Install_reads_an_existing_claude_md_linked_outside_the_project_without_writing_it()
+    {
+        await using var host = await SampleHost.StartAsync(module: false);
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var project = Project(cli, "project");
+        var outside = Directory.CreateDirectory(Path.Combine(cli.Home, "outside")).FullName;
+        var outsideClaude = Path.Combine(outside, "CLAUDE.md");
+        File.WriteAllText(outsideClaude, "@AGENTS.md\n");
+        File.CreateSymbolicLink(Path.Combine(project, "CLAUDE.md"), outsideClaude);
+        cli.WorkingDirectory = project;
+
+        var installed = (await cli.RunAsync("skill", "install")).Ok();
+        var claude = installed.Data!["paths"]!.AsArray().Single(p => (string?)p!["kind"] == "claude")!;
+        Assert.Equal(("current", false), ((string?)claude["state"], (bool?)claude["written"]));
+        Assert.Equal("@AGENTS.md\n", File.ReadAllText(outsideClaude));
+        Assert.True(File.Exists(Path.Combine(project, ".claude", "skills", "aronia", "SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(project, "AGENTS.md")));
+    }
+
+    [Fact]
+    public async Task Dev_refresh_lets_a_host_failure_escape_for_retry_and_notes_file_failures()
+    {
+        await using var host = await SampleHost.StartAsync(module: false);
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var project = Project(cli, "project");
+        cli.WorkingDirectory = project;
+        (await cli.RunAsync("skill", "install")).Ok();
+        var skillPath = SkillFile(project, ".claude");
+        var current = File.ReadAllText(skillPath);
+        File.WriteAllText(skillPath, WithStaleVersion(current));
+
+        cli.WrapHandler = HostFailures.Refusing("/meta", HttpStatusCode.ServiceUnavailable,
+            "unavailable", "hostUnavailable", "The host is busy.");
+        var failure = await Assert.ThrowsAsync<CliProblemException>(() => RefreshProjectAsync(cli, project));
+        Assert.Equal("hostUnavailable", failure.Problem.Reason);
+        Assert.Equal(WithStaleVersion(current), File.ReadAllText(skillPath));
+
+        // With the host answering again the same refresh rewrites the stale copy.
+        cli.WrapHandler = null;
+        var (_, refreshedError) = await RefreshProjectAsync(cli, project);
+        Assert.Equal(current, File.ReadAllText(skillPath));
+        Assert.Contains("was stale; rewrote it", refreshedError, StringComparison.Ordinal);
+
+        // A failure in the file work is noted and skipped instead of escaping.
+        var agentsPath = Path.Combine(project, "AGENTS.md");
+        File.WriteAllBytes(agentsPath, [0xE9, 0x0A]);
+        var (_, fileError) = await RefreshProjectAsync(cli, project);
+        Assert.Equal([0xE9, 0x0A], File.ReadAllBytes(agentsPath));
+        Assert.Contains("not UTF-8", fileError, StringComparison.Ordinal);
+        Assert.Contains("Skipped.", fileError, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Dev_survives_an_unreadable_agents_file()
+    {
+        if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+        {
+            return;
+        }
+        await using var host = await SampleHost.StartAsync(module: false);
+        using var cli = new CliSession(host);
+        await cli.LoginAsync();
+        var project = Project(cli, "project", Local, ("AGENTS.md", "# Notes\n"));
+        var agentsPath = Path.Combine(project, "AGENTS.md");
+        File.SetUnixFileMode(agentsPath, UnixFileMode.None);
+        try
+        {
+            Assert.False(DevCommand.HasAgentFiles(project));
+            var (_, error) = await RefreshProjectAsync(cli, project);
+            Assert.Single(error.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+            Assert.Contains("could not be read", error, StringComparison.Ordinal);
+            Assert.Contains("Skipped.", error, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.SetUnixFileMode(agentsPath, UnixFileMode.UserRead | UnixFileMode.UserWrite);
         }
     }
 

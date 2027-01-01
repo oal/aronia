@@ -1020,7 +1020,7 @@ internal static class DevCommand
                     }
                 }
             }
-            catch (Exception e) when (e is CliProblemException or HttpRequestException or System.Text.Json.JsonException or IOException ||
+            catch (Exception e) when (e is CliProblemException or HttpRequestException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException ||
                                       (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
             {
                 // The host is restarting (dotnet watch); it is asked again.
@@ -1046,7 +1046,7 @@ internal static class DevCommand
             return File.ReadLines(agents).Any(line =>
                 line.Contains(Skill.AgentsDocument.BeginPrefix, StringComparison.Ordinal) || line.Trim() == Skill.AgentsDocument.EndMarker);
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             return false;
         }
@@ -1056,26 +1056,22 @@ internal static class DevCommand
     /// Keeps the existing skill copies and AGENTS.md block of <paramref name="projectDirectory"/> current with the same
     /// checks as <c>skill install</c>: strict UTF-8, links inside the project, writability, and atomic writes that skip a
     /// file that changed meanwhile. It creates nothing, leaves edited files alone with doctor's note, and logs one note
-    /// and skips on any failure instead of failing startup. Built here so a write that began is never cancelled.
+    /// and skips on any file failure instead of failing startup. A failed request to the host is left to the caller,
+    /// which retries it. Built here so a write that began is never cancelled.
     /// </summary>
     internal static async Task RefreshProjectAsync(CliContext context, CliOutput log, Connection connection, string projectDirectory, Command root, CancellationToken cancellationToken)
     {
+        Skill.GeneratedSkill skill;
         try
         {
-            Skill.GeneratedSkill skill;
-            try
-            {
-                skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception e) when (e is CliProblemException or HttpRequestException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException)
-            {
-                log.Note($"Agent files: {Message(e)} Skipped.");
-                return;
-            }
+            skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        try
+        {
             var block = Skill.AgentsDocument.Generate();
             var projectRoot = Skill.SkillFrontEnds.GitRoot(projectDirectory) ?? projectDirectory;
             var writes = new List<(string Path, string Display, string Text, Skill.AgentFile? Original, string SuccessNote)>();

@@ -529,7 +529,7 @@ internal static class DoctorCommand
                         {
                             AgentsBlockState.Current => null,
                             AgentsBlockState.Malformed => $"fix the aronia markers in {context.Display(rootAgents)}",
-                            _ => $"write the current block into {context.Display(rootAgents)} with {Invocation.Command("skill print --agents")}",
+                            _ => $"write the current block into {context.Display(rootAgents)} with {Invocation.Command("skill print --agents --text")}",
                         }, name);
                 }
             }

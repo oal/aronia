@@ -134,12 +134,11 @@ internal static class AgentsDocument
         text.Append("1. Model the content types in C# in the model project named by `model` in `aronia.json` (read `topics/content-model`).\n");
         text.Append("2. With a JavaScript front end, build the model to write `aronia.schema.json`, then run `dotnet aronia codegen` (read `topics/schema-migrations`).\n");
         text.Append("3. Write the seed plan in `seed/plan.yaml` (read `ref/plan-format`).\n");
-        text.Append("4. Add templates and views for each page type and component (read `tutorial/render-it`).\n");
-        text.Append("5. Check each page type on the running site, at phone width too, and the host's log (read `topics/preview`).\n");
+        text.Append("4. With a front end, add templates and views per page type and component (read `tutorial/render-it`).\n");
+        text.Append("5. Check the host's log; with a front end, each page type on the site at phone width too (read `topics/preview`).\n");
         text.Append("6. Check the setup with `dotnet aronia doctor` (read `ref/cli#aronia-doctor`).\n\n");
         text.Append("## Commands\n\n");
-        text.Append("- Start the dev loop: `dotnet aronia dev` (run it in the background). It starts the database, the host under `dotnet watch`, seeds an empty database, and runs codegen and the front end when there is one.\n");
-        text.Append("- Site: http://localhost:5181 with a JavaScript front end, else the host's address. `dotnet aronia dev` prints both; `dev.webPort` and `environments.local.url` in `aronia.json` set them.\n");
+        text.Append("- Start the dev loop: `dotnet aronia dev` (run it in the background). It prints the host's address (and the site's with a front end), starts the host under `dotnet watch`, the database container for PostgreSQL, seeds an empty database, and runs codegen and the JavaScript front end when there is one. `dev.webPort` and `environments.local.url` in `aronia.json` set them.\n");
         text.Append("- Seed the database: `dotnet aronia seed` publishes the plan's content, so ask the user first.\n");
         text.Append("- Run the tests: `dotnet test` in the project (read `how-to/testing`). PostgreSQL needs Podman or Docker.\n");
         text.Append("- As a coding agent: writes go to a changeset, not straight to published content.\n\n");
@@ -224,43 +223,32 @@ internal static class AgentsDocument
         return null;
     }
 
-    /// <summary>The indices of the begin and end marker lines outside fenced code blocks.</summary>
+    /// <summary>The indices of the begin and end marker lines outside fenced code blocks (CommonMark fences).</summary>
     private static (List<int> Begins, List<int> Ends) Markers(List<LineRange> lines)
     {
         var begins = new List<int>();
         var ends = new List<int>();
-        var fenceChar = '\0';
-        var fenceLength = 0;
-        for (var i = 0; i < lines.Count; i++)
+        var i = 0;
+        while (i < lines.Count)
         {
-            var trimmed = lines[i].Text.TrimStart();
-            if (trimmed.Length > 0 && trimmed[0] is '`' or '~')
+            if (FenceOpening(lines[i].Text, out var c, out var length))
             {
-                var c = trimmed[0];
-                var run = 0;
-                while (run < trimmed.Length && trimmed[run] == c)
+                var close = -1;
+                for (var j = i + 1; j < lines.Count; j++)
                 {
-                    run++;
-                }
-                if (run >= 3)
-                {
-                    if (fenceChar == '\0')
+                    if (FenceClosing(lines[j].Text, c, length))
                     {
-                        fenceChar = c;
-                        fenceLength = run;
-                        continue;
-                    }
-                    if (c == fenceChar && run >= fenceLength && string.IsNullOrWhiteSpace(trimmed[run..]))
-                    {
-                        fenceChar = '\0';
-                        fenceLength = 0;
-                        continue;
+                        close = j;
+                        break;
                     }
                 }
-            }
-            if (fenceChar != '\0')
-            {
-                continue;
+                if (close >= 0)
+                {
+                    // A closed fence hides the markers between its lines.
+                    i = close + 1;
+                    continue;
+                }
+                // A fence that never closes does not hide the markers after its opening line.
             }
             if (IsBegin(lines[i].Text))
             {
@@ -270,8 +258,67 @@ internal static class AgentsDocument
             {
                 ends.Add(i);
             }
+            i++;
         }
         return (begins, ends);
+    }
+
+    private static bool FenceOpening(string line, out char c, out int length)
+    {
+        c = '\0';
+        length = 0;
+        var spaces = 0;
+        while (spaces < line.Length && line[spaces] == ' ' && spaces <= 3)
+        {
+            spaces++;
+        }
+        if (spaces > 3 || spaces >= line.Length || line[spaces] is not ('`' or '~'))
+        {
+            return false;
+        }
+        c = line[spaces];
+        var run = spaces;
+        while (run < line.Length && line[run] == c)
+        {
+            run++;
+        }
+        length = run - spaces;
+        if (length < 3)
+        {
+            return false;
+        }
+        // A backtick fence's opening line has no other backtick after the run; a tilde fence's may.
+        return c != '`' || !line.AsSpan(run).Contains('`');
+    }
+
+    private static bool FenceClosing(string line, char c, int minimumLength)
+    {
+        var spaces = 0;
+        while (spaces < line.Length && line[spaces] == ' ' && spaces <= 3)
+        {
+            spaces++;
+        }
+        if (spaces > 3)
+        {
+            return false;
+        }
+        var run = spaces;
+        while (run < line.Length && line[run] == c)
+        {
+            run++;
+        }
+        if (run - spaces < minimumLength)
+        {
+            return false;
+        }
+        for (var k = run; k < line.Length; k++)
+        {
+            if (line[k] is not (' ' or '\t'))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     /// <summary>The block's state in <paramref name="text"/>, or Missing when there is none.</summary>

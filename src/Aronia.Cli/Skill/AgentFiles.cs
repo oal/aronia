@@ -22,7 +22,6 @@ internal static class AgentFiles
 {
     private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
     private static readonly byte[] Bom = [0xEF, 0xBB, 0xBF];
-    private const UnixFileMode WritableBits = UnixFileMode.UserWrite | UnixFileMode.GroupWrite | UnixFileMode.OtherWrite;
 
     /// <summary>A test seam that runs after the temporary file is written and before the target is re-read and renamed.</summary>
     internal static AsyncLocal<Func<string, Task>?> BeforeRenameHook { get; } = new();
@@ -67,11 +66,19 @@ internal static class AgentFiles
     }
 
     /// <summary>
-    /// Refuses a target that can't be written before any file is written: an existing file that can't be opened for
-    /// writing, or a folder that isn't writable for a new one or for the temporary file beside an existing one.
+    /// Refuses a target that can't be written before any file is written: a target that is a folder, an existing
+    /// file that can't be opened for writing, a nearest existing parent that is a file instead of a folder, or a
+    /// folder where no temporary file can be created and removed.
     /// </summary>
     public static void CheckWritable(AgentFile? file, string path, string display)
     {
+        var resolved = file?.ResolvedPath ?? Resolve(path, display);
+        if (Directory.Exists(resolved))
+        {
+            throw new CliProblemException(new CliProblem("conflict", "notWritable",
+                $"{display} is a folder, so nothing was written.",
+                Hint: "Remove or rename the folder and run the command again."));
+        }
         if (file is not null)
         {
             try
@@ -85,13 +92,15 @@ internal static class AgentFiles
                     Hint: "Make the file writable and run the command again."));
             }
         }
-        if (OperatingSystem.IsWindows())
-        {
-            return;
-        }
-        var directory = Path.GetDirectoryName(file?.ResolvedPath ?? Resolve(path, display));
+        var directory = Path.GetDirectoryName(resolved);
         while (directory is not null && !Directory.Exists(directory))
         {
+            if (File.Exists(directory))
+            {
+                throw new CliProblemException(new CliProblem("conflict", "notWritable",
+                    $"{display} can't be written: {directory} is a file, not a folder, so nothing was written.",
+                    Hint: "Move or rename that file and run the command again."));
+            }
             directory = Path.GetDirectoryName(directory);
         }
         if (directory is null)
@@ -99,19 +108,29 @@ internal static class AgentFiles
             throw new CliProblemException(new CliProblem("conflict", "notWritable",
                 $"{display} has no folder to be written in, so nothing was written."));
         }
+        var probe = Path.Combine(directory, $".aronia-write-check-{Guid.NewGuid():N}.tmp");
         try
         {
-            if ((File.GetUnixFileMode(directory) & WritableBits) == 0)
+            using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.None))
             {
-                throw new CliProblemException(new CliProblem("conflict", "notWritable",
-                    $"{display} can't be written: {directory} is not writable, so nothing was written.",
-                    Hint: "Make the folder writable and run the command again."));
             }
+            File.Delete(probe);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            try
+            {
+                if (File.Exists(probe))
+                {
+                    File.Delete(probe);
+                }
+            }
+            catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+            {
+                // Best effort: the probe was not an agent file.
+            }
             throw new CliProblemException(new CliProblem("conflict", "notWritable",
-                $"{display} can't be written: {e.Message} So nothing was written.",
+                $"{display} can't be written: {directory} is not writable ({e.Message}), so nothing was written.",
                 Hint: "Make the folder writable and run the command again."));
         }
     }
@@ -143,7 +162,7 @@ internal static class AgentFiles
     /// failure, so an interrupt can never leave the target half written.
     /// </summary>
     public static async Task<AgentWriteOutcome> WriteAsync(
-        string path, string display, string text, AgentFile? original, Func<string, Task>? beforeRename = null)
+        string path, string display, string text, AgentFile? original)
     {
         var resolved = original?.ResolvedPath ?? Resolve(path, display);
         var bytes = Encode(original?.HasBom == true, text);
@@ -164,10 +183,6 @@ internal static class AgentFiles
             if (original?.Mode is { } mode && !OperatingSystem.IsWindows())
             {
                 File.SetUnixFileMode(temp, mode);
-            }
-            if (beforeRename is not null)
-            {
-                await beforeRename(temp).ConfigureAwait(false);
             }
             if (BeforeRenameHook.Value is { } hook)
             {

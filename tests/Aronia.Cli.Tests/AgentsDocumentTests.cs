@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.Json;
 using Aronia.Cli.Docs;
 using Aronia.Cli.Output;
 using Aronia.Cli.Skill;
@@ -45,10 +46,13 @@ public sealed class AgentsDocumentTests
         Assert.Contains("`dotnet aronia doctor`", generated.Text, StringComparison.Ordinal);
         Assert.Single(System.Linq.Enumerable.Cast<System.Text.RegularExpressions.Match>(System.Text.RegularExpressions.Regex.Matches(generated.Text, "dotnet aronia doctor")));
         Assert.Contains("With a JavaScript front end", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("With a front end", generated.Text, StringComparison.Ordinal);
         Assert.Contains("seeds an empty database", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("the database container for PostgreSQL", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("prints the host's address", generated.Text, StringComparison.Ordinal);
         Assert.Contains("publishes the plan's content", generated.Text, StringComparison.Ordinal);
         Assert.Contains("PostgreSQL needs Podman or Docker.", generated.Text, StringComparison.Ordinal);
-        Assert.Contains("http://localhost:5181", generated.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("http://localhost:5181", generated.Text, StringComparison.Ordinal);
         Assert.Contains("dev.webPort", generated.Text, StringComparison.Ordinal);
         Assert.Contains("environments.local.url", generated.Text, StringComparison.Ordinal);
         Assert.Contains("dotnet test", generated.Text, StringComparison.Ordinal);
@@ -153,6 +157,62 @@ public sealed class AgentsDocumentTests
         var replaced = AgentsDocument.Apply(both, generated);
         Assert.Contains(fenced, replaced, StringComparison.Ordinal);
         Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(replaced, generated).State);
+    }
+
+    [Fact]
+    public void Markers_follow_commonmark_fence_rules_and_unclosed_fences_do_not_hide_them()
+    {
+        var generated = AgentsDocument.Generate();
+        var stale = StaleBlock(generated, "Never publish unless the user asked.", "An older line.");
+
+        // Inline code starting with three backticks is not a fence: the block after it is real.
+        var inline = "```dotnet test``` runs tests.\n\n" + stale + "\n";
+        Assert.Equal(AgentsBlockState.Stale, AgentsDocument.State(inline, generated).State);
+        var replacedInline = AgentsDocument.Apply(inline, generated);
+        Assert.StartsWith("```dotnet test``` runs tests.\n\n", replacedInline, StringComparison.Ordinal);
+        Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(replacedInline, generated).State);
+
+        // A fence that never closes does not hide markers after its opening line.
+        var unclosed = "```sh\n\n" + stale + "\n";
+        Assert.Equal(AgentsBlockState.Stale, AgentsDocument.State(unclosed, generated).State);
+        var appended = AgentsDocument.Apply("```sh\n", generated);
+        Assert.StartsWith("```sh\n\n", appended, StringComparison.Ordinal);
+        Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(appended, generated).State);
+        Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(AgentsDocument.Apply(appended, generated), generated).State);
+
+        // Only up to three spaces of indent open a fence; a closing fence needs the same character, at least its length, and only spaces after.
+        var fourSpaces = "    ```\n" + stale + "\n    ```\n";
+        Assert.Equal(AgentsBlockState.Stale, AgentsDocument.State(fourSpaces, generated).State);
+        var indented = "   ```markdown\n" + stale + "\n   ```   \n";
+        Assert.Equal(AgentsBlockState.Missing, AgentsDocument.State(indented, generated).State);
+        var tildeInfo = "~~~ markdown `code`\n" + stale + "\n~~~\n";
+        Assert.Equal(AgentsBlockState.Missing, AgentsDocument.State(tildeInfo, generated).State);
+        var shortClose = "````markdown\n" + stale + "\n```\n";
+        Assert.Equal(AgentsBlockState.Stale, AgentsDocument.State(shortClose, generated).State);
+    }
+
+    [Fact]
+    public void The_block_contains_nothing_the_template_replaces()
+    {
+        using var template = JsonDocument.Parse(File.ReadAllText(Repo.PathOf("templates", "Aronia.Templates", "content", "aronia", ".template.config", "template.json")));
+        var replaced = new List<string> { template.RootElement.GetProperty("sourceName").GetString()! };
+        if (template.RootElement.TryGetProperty("guids", out var guids) && guids.ValueKind == JsonValueKind.Array)
+        {
+            replaced.AddRange(guids.EnumerateArray().Select(guid => guid.GetString()!).Where(guid => guid.Length > 0));
+        }
+        foreach (var symbol in template.RootElement.GetProperty("symbols").EnumerateObject())
+        {
+            if (symbol.Value.TryGetProperty("replaces", out var replaces) && replaces.GetString() is { Length: > 0 } text)
+            {
+                replaced.Add(text);
+            }
+        }
+        var generated = AgentsDocument.Generate().Text;
+        foreach (var text in replaced)
+        {
+            Assert.DoesNotContain(text, generated, StringComparison.OrdinalIgnoreCase);
+        }
+        Assert.DoesNotContain("localhost:", generated, StringComparison.OrdinalIgnoreCase);
     }
 
     [Theory]

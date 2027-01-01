@@ -1803,7 +1803,7 @@ refused, every `FieldKind` has a row, the field types table compiles, and the ex
 In a git repository with `aronia.json` in a subfolder, installing beside it warns that an agent started at the root
 won't find the files (unless both skill copies and the block are there), gives the `skill install --out` commands for
 both root folders through `Invocation`, and names the root `AGENTS.md` block; it never writes there unasked.
-`aronia doctor` checks root skill folders and block when present, naming `skill print --agents` for a stale block.
+`aronia doctor` checks root skill folders and block, naming `skill print --agents --text` for a stale block.
 Agents prefer the user's skill copy: installing warns while one exists, and `doctor` says to remove it when both
 exist.
 

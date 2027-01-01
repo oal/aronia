@@ -185,7 +185,7 @@ internal static class SkillCommands
                 }
                 else if (File.Exists(resolvedClaude))
                 {
-                    CheckInsideProject(context, projectRoot!, claudeFile);
+                    // An existing CLAUDE.md is only read, never written, so a link out of the project is fine.
                     var claudeText = File.ReadAllText(resolvedClaude);
                     var imports = AgentsDocument.ClaudeImports(claudeText);
                     claudeEntry["state"] = imports ? "current" : "notImporting";

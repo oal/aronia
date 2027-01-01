@@ -58,13 +58,22 @@ public sealed class AgentFilesTests
             }
             var original = AgentFiles.Read(path, "AGENTS.md")!;
             string? tempSeen = null;
-            var outcome = await AgentFiles.WriteAsync(path, "AGENTS.md", "new\n", original, temp =>
+            AgentWriteOutcome outcome;
+            try
             {
-                tempSeen = temp;
-                Assert.True(File.Exists(temp));
-                Assert.Equal(Path.GetDirectoryName(path), Path.GetDirectoryName(temp));
-                return Task.CompletedTask;
-            });
+                AgentFiles.BeforeRenameHook.Value = temp =>
+                {
+                    tempSeen = temp;
+                    Assert.True(File.Exists(temp));
+                    Assert.Equal(Path.GetDirectoryName(path), Path.GetDirectoryName(temp));
+                    return Task.CompletedTask;
+                };
+                outcome = await AgentFiles.WriteAsync(path, "AGENTS.md", "new\n", original);
+            }
+            finally
+            {
+                AgentFiles.BeforeRenameHook.Value = null;
+            }
             Assert.Equal(AgentWriteOutcome.Written, outcome);
             Assert.NotNull(tempSeen);
             Assert.Equal(Bom.Concat(Encoding.UTF8.GetBytes("new\n")).ToArray(), File.ReadAllBytes(path));
@@ -90,8 +99,16 @@ public sealed class AgentFilesTests
             File.WriteAllText(path, "the original\n");
             var original = AgentFiles.Read(path, "AGENTS.md")!;
 
-            var error = await Assert.ThrowsAsync<IOException>(() => AgentFiles.WriteAsync(path, "AGENTS.md", "the replacement\n", original,
-                _ => throw new IOException("interrupted")));
+            IOException error;
+            try
+            {
+                AgentFiles.BeforeRenameHook.Value = _ => throw new IOException("interrupted");
+                error = await Assert.ThrowsAsync<IOException>(() => AgentFiles.WriteAsync(path, "AGENTS.md", "the replacement\n", original));
+            }
+            finally
+            {
+                AgentFiles.BeforeRenameHook.Value = null;
+            }
 
             Assert.Contains("AGENTS.md", error.Message, StringComparison.Ordinal);
             Assert.Equal(Encoding.UTF8.GetBytes("the original\n"), File.ReadAllBytes(path));
@@ -113,11 +130,20 @@ public sealed class AgentFilesTests
             File.WriteAllText(path, "the original\n");
             var original = AgentFiles.Read(path, "AGENTS.md")!;
 
-            var outcome = await AgentFiles.WriteAsync(path, "AGENTS.md", "the replacement\n", original, _ =>
+            AgentWriteOutcome outcome;
+            try
             {
-                File.WriteAllText(path, "edited meanwhile\n");
-                return Task.CompletedTask;
-            });
+                AgentFiles.BeforeRenameHook.Value = _ =>
+                {
+                    File.WriteAllText(path, "edited meanwhile\n");
+                    return Task.CompletedTask;
+                };
+                outcome = await AgentFiles.WriteAsync(path, "AGENTS.md", "the replacement\n", original);
+            }
+            finally
+            {
+                AgentFiles.BeforeRenameHook.Value = null;
+            }
 
             Assert.Equal(AgentWriteOutcome.Changed, outcome);
             Assert.Equal("edited meanwhile\n", File.ReadAllText(path));
@@ -140,6 +166,64 @@ public sealed class AgentFilesTests
             Assert.Equal(Encoding.UTF8.GetBytes("new\n"), File.ReadAllBytes(path));
             var original = AgentFiles.Read(path, "AGENTS.md")!;
             Assert.Equal(AgentWriteOutcome.Unchanged, await AgentFiles.WriteAsync(path, "AGENTS.md", "new\n", original));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CheckWritable_refuses_a_folder_target_and_a_file_parent()
+    {
+        var folder = TempFolder();
+        try
+        {
+            var asFolder = Directory.CreateDirectory(Path.Combine(folder, "AGENTS.md")).FullName;
+            var folderError = Assert.Throws<CliProblemException>(() => AgentFiles.CheckWritable(null, asFolder, "AGENTS.md"));
+            Assert.Equal("notWritable", folderError.Problem.Reason);
+            Assert.Contains("is a folder", folderError.Problem.Message, StringComparison.Ordinal);
+
+            var parentFile = Path.Combine(folder, ".agents");
+            File.WriteAllText(parentFile, "not a folder");
+            var parentError = Assert.Throws<CliProblemException>(() => AgentFiles.CheckWritable(
+                null, Path.Combine(parentFile, "skills", "aronia", "SKILL.md"), ".agents/skills/aronia/SKILL.md"));
+            Assert.Equal("notWritable", parentError.Problem.Reason);
+            Assert.Contains("is a file, not a folder", parentError.Problem.Message, StringComparison.Ordinal);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    [Fact]
+    public void CheckWritable_probes_the_nearest_existing_parent_with_a_temporary_file_and_leaves_none()
+    {
+        var folder = TempFolder();
+        try
+        {
+            AgentFiles.CheckWritable(null, Path.Combine(folder, "not", "yet", "AGENTS.md"), "AGENTS.md");
+            Assert.Empty(Directory.EnumerateFileSystemEntries(folder));
+
+            if (OperatingSystem.IsWindows() || Environment.UserName == "root")
+            {
+                return;
+            }
+            var locked = Directory.CreateDirectory(Path.Combine(folder, "locked")).FullName;
+            File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserExecute
+                | UnixFileMode.GroupRead | UnixFileMode.GroupExecute
+                | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
+            try
+            {
+                var error = Assert.Throws<CliProblemException>(() => AgentFiles.CheckWritable(null, Path.Combine(locked, "SKILL.md"), "locked/SKILL.md"));
+                Assert.Equal("notWritable", error.Problem.Reason);
+                Assert.Empty(Directory.EnumerateFileSystemEntries(locked));
+            }
+            finally
+            {
+                File.SetUnixFileMode(locked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            }
         }
         finally
         {
