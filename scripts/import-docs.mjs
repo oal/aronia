@@ -3,21 +3,29 @@
 // reads <base>/llms.txt, follows the links under /docs, fetches each page's Markdown view (/docs/x/y.md, /docs.md
 // for the index), rewrites links to imported pages to the /docs/<page> form docs read accepts, and writes
 // src/Aronia.Cli/Docs/pages/. A second run over the same site makes no diff. Nothing is written unless every page
-// is fetched and parsed.
+// is fetched, validated and parsed.
 //
 //   node scripts/import-docs.mjs [base URL, default https://getaronia.com] [--allow-fewer-pages]
 //
-// Leaves out /docs/compare/** and the tag pages. Refuses to replace a committed snapshot with
-// fewer than 80% of its pages unless --allow-fewer-pages is passed (an empty target folder is
-// allowed). Node built-ins only.
+// The base URL is only where pages are fetched from: links in the pages are always resolved against
+// https://getaronia.com, and only links to getaronia.com or the base URL's host are rewritten. A stored link to a
+// non-getaronia base host fails the import.
+//
+// Leaves out /docs/compare/** and the tag pages. Refuses to replace a committed snapshot with fewer than 80% of its
+// pages unless --allow-fewer-pages is passed (an empty target folder is allowed), non-Markdown pages, pages that
+// don't start with '# ', pages with control characters other than tab/newline, and path file/directory conflicts.
+// Node built-ins only.
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_BASE = "https://getaronia.com";
+const DOCS_ORIGIN = "https://getaronia.com";
+const DOCS_HOST = "getaronia.com";
 const CONCURRENCY = 6;
 const RETRIES = 6;
 const SHRINK_FLOOR_PERCENT = 80;
+const CONTROL_CHARS = /[\u0000-\u0008\u000B-\u001F\u007F-\u009F]/;
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pagesDir = path.join(root, "src", "Aronia.Cli", "Docs", "pages");
@@ -43,7 +51,7 @@ const base = new URL(baseArg.endsWith("/") ? baseArg : `${baseArg}/`);
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function fetchText(pathname) {
+async function fetchText(pathname, { markdown = false } = {}) {
   const url = new URL(pathname, base);
   let lastError;
   for (let attempt = 1; attempt <= RETRIES; attempt++) {
@@ -75,6 +83,13 @@ async function fetchText(pathname) {
     }
     if (!response.ok) {
       throw new Error(`GET ${url} failed: HTTP ${response.status} ${response.statusText}`.trimEnd());
+    }
+    if (markdown) {
+      const contentType = response.headers.get("content-type") ?? "";
+      const mediaType = contentType.split(";")[0].trim().toLowerCase();
+      if (mediaType !== "text/markdown") {
+        throw new Error(`GET ${url} answered with content type '${contentType || "(none)"}', not text/markdown.`);
+      }
     }
     return await response.text();
   }
@@ -214,7 +229,7 @@ function rewriteDestination(inside, currentPage, pageIds) {
     // aronia: links and other application schemes aren't web addresses.
     return null;
   }
-  const pageUrl = new URL(canonicalPath(currentPage), base);
+  const pageUrl = new URL(canonicalPath(currentPage), DOCS_ORIGIN);
   let url;
   try {
     url = new URL(destination, pageUrl);
@@ -222,6 +237,12 @@ function rewriteDestination(inside, currentPage, pageIds) {
     return null;
   }
   if (url.protocol !== "http:" && url.protocol !== "https:") {
+    return null;
+  }
+  const hostAllowed = url.hostname.toLowerCase() === DOCS_HOST
+    || url.host.toLowerCase() === base.host.toLowerCase();
+  if (!hostAllowed) {
+    // Links to other sites stay as they are.
     return null;
   }
   if (destination.startsWith("#")) {
@@ -235,7 +256,7 @@ function rewriteDestination(inside, currentPage, pageIds) {
   if (target !== null) {
     return `${lead}${canonicalPath(target)}${url.hash}${tail}`;
   }
-  // Other links, including pages left out of the snapshot, stay absolute.
+  // Links to getaronia.com (or the base host) outside the import stay absolute on that host.
   return `${lead}${url.href}${tail}`;
 }
 
@@ -264,6 +285,90 @@ function rewriteLinks(text, currentPage, pageIds) {
   return out.join("\n");
 }
 
+/** Calls visit with every Markdown link destination outside fences and inline code. */
+function forEachLinkDestination(text, visit) {
+  const lines = text.split("\n");
+  let fence = null;
+  for (const line of lines) {
+    const inner = line.replace(/^(?: {0,3}> ?)*/, "");
+    if (fence) {
+      if (new RegExp(`^ {0,3}${fence.char}{${fence.length},}\\s*$`).test(inner)) {
+        fence = null;
+      }
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})/.exec(inner);
+    if (open) {
+      fence = { char: open[1][0], length: open[1].length };
+      continue;
+    }
+    let i = 0;
+    while (i < line.length) {
+      if (line[i] === "`") {
+        let run = 1;
+        while (i + run < line.length && line[i + run] === "`") run++;
+        const marker = "`".repeat(run);
+        const close = line.indexOf(marker, i + run);
+        if (close >= 0) {
+          i = close + run;
+          continue;
+        }
+      }
+      const at = line.indexOf("](", i);
+      if (at < 0) {
+        break;
+      }
+      let depth = 1;
+      let j = at + 2;
+      while (j < line.length && depth > 0) {
+        if (line[j] === "(") depth++;
+        else if (line[j] === ")") depth--;
+        if (depth > 0) j++;
+      }
+      if (depth !== 0) {
+        break;
+      }
+      const inside = line.slice(at + 2, j);
+      const match = /^(\s*)(\S+)(.*)$/s.exec(inside);
+      if (match) {
+        visit(match[2]);
+      }
+      i = j + 1;
+    }
+  }
+}
+
+function checkStoredLinks(relative, markdown) {
+  if (base.hostname.toLowerCase() === DOCS_HOST) {
+    return;
+  }
+  forEachLinkDestination(markdown, (destination) => {
+    if (/^[A-Za-z][A-Za-z0-9+.-]*:/.test(destination) && !/^https?:/i.test(destination)) {
+      return;
+    }
+    let url;
+    try {
+      url = new URL(destination, new URL("/docs", DOCS_ORIGIN));
+    } catch {
+      return;
+    }
+    if (url.host.toLowerCase() === base.host.toLowerCase()) {
+      throw new Error(`Stored page ${relative} has a link to the import host ${base.host}: '${destination}'. Links must resolve against ${DOCS_ORIGIN}; fix the page or import from a site without that link.`);
+    }
+  });
+}
+
+function validatePage(relative, pathname, text) {
+  if (!text.startsWith("# ")) {
+    throw new Error(`GET ${new URL(pathname, base)} did not return a Markdown page: ${relative} must start with '# '.`);
+  }
+  const bad = CONTROL_CHARS.exec(text);
+  if (bad) {
+    const code = bad[0].codePointAt(0).toString(16).toUpperCase().padStart(4, "0");
+    throw new Error(`GET ${new URL(pathname, base)} returned a control character (U+${code}) in ${relative}.`);
+  }
+}
+
 function listFiles(folder) {
   const files = [];
   const walk = (dir) => {
@@ -282,6 +387,19 @@ function countSnapshotPages() {
     return listFiles(pagesDir).filter((file) => file.endsWith(".md")).length;
   } catch {
     return 0;
+  }
+}
+
+function checkPathConflicts(relatives) {
+  const files = new Set(relatives);
+  for (const relative of relatives) {
+    const segments = relative.split("/");
+    for (let i = 1; i < segments.length; i++) {
+      const parent = segments.slice(0, i).join("/");
+      if (files.has(parent)) {
+        throw new Error(`Docs page path conflict: '${parent}' is both a page and a folder of '${relative}'. Rename one of them on the website.`);
+      }
+    }
   }
 }
 
@@ -344,10 +462,11 @@ async function main() {
       if (index >= entries.length) return;
       const [relative, pathname] = entries[index];
       try {
-        const text = (await fetchText(pathname)).replace(/\r\n/g, "\n");
+        const text = (await fetchText(pathname, { markdown: true })).replace(/\r\n/g, "\n");
         if (!text.trim()) {
           throw new Error(`GET ${new URL(pathname, base)} answered with an empty page.`);
         }
+        validatePage(relative, pathname, text);
         fetched.set(relative, text);
       } catch (error) {
         firstError ??= error;
@@ -359,14 +478,17 @@ async function main() {
     throw firstError;
   }
 
-  // Everything was fetched: only now write, and remove pages that are gone.
-  mkdirSync(pagesDir, { recursive: true });
+  // Everything was fetched: rewrite and validate before touching the existing snapshot.
   const final = new Map();
   for (const [relative] of entries) {
     const id = pageIdOf(relative);
     const rewritten = rewriteLinks(fetched.get(relative), id, pageIds).replace(/\n*$/, "\n");
+    checkStoredLinks(relative, rewritten);
     final.set(relative, rewritten);
   }
+  checkPathConflicts([...final.keys()]);
+
+  mkdirSync(pagesDir, { recursive: true });
   const written = new Set([...final.keys()].map((relative) => path.resolve(pagesDir, relative)));
   for (const file of listFiles(pagesDir)) {
     if (!written.has(path.resolve(file))) {

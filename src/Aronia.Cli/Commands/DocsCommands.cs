@@ -174,7 +174,6 @@ internal static class DocsCommands
             }
             var doc = library.Find(id) ?? throw PageNotFound(library, requested, id);
             var (chosenFrontEnd, source) = ResolveFrontEnd(context, parse.GetValue(frontend));
-            var filtered = !string.Equals(chosenFrontEnd, DocMarkdown.FrontEndAll, StringComparison.Ordinal);
 
             var headingIndex = -1;
             if (anchor is not null)
@@ -187,6 +186,7 @@ internal static class DocsCommands
             }
             var lines = headingIndex >= 0 ? DocMarkdown.SectionLines(doc.Parsed, headingIndex) : doc.Parsed.Lines;
             var filteredLines = DocMarkdown.FilterVariants(lines, chosenFrontEnd, out var removed);
+            var filtered = removed > 0;
 
             var data = new JsonObject
             {

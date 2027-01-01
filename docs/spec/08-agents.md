@@ -1816,9 +1816,10 @@ while one exists, and `aronia doctor` says to remove it when a project has both.
 - Documentation is tested against the catalog ([11 DX](11-dx-testing.md#docs-as-tested-artifacts)).
 - The CLI bundles the documentation (`aronia docs ls|search|read`), so agents read docs matching the installed version
   without the website or a host; the commands need no sign-in or aronia.json. Search matches a section's page context
-  (title, summary, tags, heading, ancestors) as well as its body, ranks context and headings above body mentions, and
-  gives a page at most two results unless fewer pages match the limit. The snapshot keeps the website's anchors and is
-  CC BY-SA 4.0 (notice beside the pages and in the NuGet package).
+  (title, summary, heading, ancestors) as well as its body, ranks context and headings above body mentions, falls back
+  to an identifier's word parts only when the exact identifier matches nothing, and gives a page at most two results
+  unless fewer pages match the limit. The snapshot keeps the website's anchors and is CC BY-SA 4.0 (notice beside the
+  pages and in the NuGet package, release archives and npm platform packages).
 - The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current; the template's starter
   and blog starter commit theirs too (`check_skills` in `scripts/e2e-template.sh`).
 

@@ -5,7 +5,7 @@ using System.Text.RegularExpressions;
 namespace Aronia.Cli.Docs;
 
 /// <summary>A heading in a doc page: its level, display text, website anchor and line.</summary>
-internal sealed record DocHeading(int Level, string RawText, string Text, string Anchor, int Line);
+internal sealed record DocHeading(int Level, string Text, string Anchor, int Line);
 
 /// <summary>A page's lines and headings, parsed once.</summary>
 internal sealed class ParsedDoc
@@ -63,13 +63,13 @@ internal static partial class DocMarkdown
                 // The page title is not a heading of the website's rich text, so it doesn't count toward duplicate anchors.
                 if (level == 1 && headings.Count == 0)
                 {
-                    headings.Add(new DocHeading(level, raw, text, baseId, i));
+                    headings.Add(new DocHeading(level, text, baseId, i));
                     continue;
                 }
                 var count = seen.GetValueOrDefault(baseId);
                 seen[baseId] = count + 1;
                 var anchor = count == 0 ? baseId : $"{baseId}-{count + 1}";
-                headings.Add(new DocHeading(level, raw, text, anchor, i));
+                headings.Add(new DocHeading(level, text, anchor, i));
             }
         }
         if (headings.Count > 0 && headings[0].Level == 1)
@@ -274,55 +274,6 @@ internal static partial class DocMarkdown
         return slug.Length > 0 ? slug.ToString() : "section";
     }
 
-    /// <summary>Front-matter tags (<c>tags: [a, b]</c>, <c>tags: a, b</c>, or a <c>- tag</c> list), if any.</summary>
-    public static IReadOnlyList<string> ParseTags(string markdown)
-    {
-        var normalized = markdown.Replace("\r\n", "\n");
-        if (!normalized.StartsWith("---\n", StringComparison.Ordinal))
-        {
-            return [];
-        }
-        var end = normalized.IndexOf("\n---", 4, StringComparison.Ordinal);
-        if (end < 0)
-        {
-            return [];
-        }
-        var tags = new List<string>();
-        var lines = normalized[4..end].Split('\n');
-        var inTags = false;
-        foreach (var line in lines)
-        {
-            var trimmed = line.Trim();
-            if (trimmed.StartsWith("tags:", StringComparison.OrdinalIgnoreCase))
-            {
-                inTags = true;
-                AddTags(tags, trimmed["tags:".Length..]);
-            }
-            else if (inTags && trimmed.StartsWith("- ", StringComparison.Ordinal))
-            {
-                AddTags(tags, trimmed[2..]);
-            }
-            else if (trimmed.Length > 0)
-            {
-                inTags = false;
-            }
-        }
-        return tags;
-    }
-
-    private static void AddTags(List<string> tags, string value)
-    {
-        var cleaned = value.Trim().TrimStart('[').TrimEnd(']');
-        foreach (var part in cleaned.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            var tag = part.Trim('"', '\'');
-            if (tag.Length > 0)
-            {
-                tags.Add(tag);
-            }
-        }
-    }
-
     /// <summary>Markdown with each link replaced by its label, leaving URLs out of the text.</summary>
     public static string LinkLabels(string text) => Link().Replace(text, "$1");
 
@@ -391,61 +342,6 @@ internal static partial class DocMarkdown
             }
         }
         return Whitespace().Replace(string.Join(" ", parts), " ").Trim();
-    }
-
-    /// <summary>The Markdown link destinations outside fences and code spans.</summary>
-    public static IEnumerable<string> LinkDestinations(string markdown)
-    {
-        var lines = markdown.Replace("\r\n", "\n").Split('\n');
-        var fence = default(Fence);
-        foreach (var line in lines)
-        {
-            var (depth, content) = SplitQuotes(line);
-            if (fence.Open)
-            {
-                if (depth == fence.Depth && IsFenceClose(content, fence.Char, fence.Length))
-                {
-                    fence = default;
-                }
-                continue;
-            }
-            if (IsFenceOpen(content, out var ch, out var length))
-            {
-                fence = new Fence(true, depth, ch, length);
-                continue;
-            }
-            var i = 0;
-            while (i < line.Length)
-            {
-                if (line[i] == '`')
-                {
-                    var run = 1;
-                    while (i + run < line.Length && line[i + run] == '`')
-                    {
-                        run++;
-                    }
-                    var marker = new string('`', run);
-                    var close = line.IndexOf(marker, i + run, StringComparison.Ordinal);
-                    if (close >= 0)
-                    {
-                        i = close + run;
-                        continue;
-                    }
-                }
-                var at = line.IndexOf("](", i, StringComparison.Ordinal);
-                if (at < 0)
-                {
-                    break;
-                }
-                var end = line.IndexOf(')', at + 2);
-                if (end < 0)
-                {
-                    break;
-                }
-                yield return line[(at + 2)..end];
-                i = end + 1;
-            }
-        }
     }
 
     /// <summary>How much of a block's text is link labels, and how many list items are links.</summary>

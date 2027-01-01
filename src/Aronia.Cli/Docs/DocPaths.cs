@@ -2,32 +2,40 @@ namespace Aronia.Cli.Docs;
 
 /// <summary>
 /// Page names the CLI accepts: <c>topics/content-model</c>, with or without <c>.md</c>, with a leading
-/// <c>/docs/</c>, or a full http(s) URL. <c>index</c>, <c>/docs</c> and <c>/docs.md</c> are the docs index.
+/// <c>/docs/</c>, or a full <c>getaronia.com</c> http(s) URL. <c>index</c>, <c>/docs</c> and <c>/docs.md</c> are the
+/// docs index. Page names keep their case.
 /// </summary>
 internal static class DocPaths
 {
-    public static string Canonical(string id) => id == "index" ? "/docs" : $"/docs/{id}";
+    private const string DocsHost = "getaronia.com";
 
     /// <summary>
-    /// Normalizes a page argument to its id, or returns false for anything that isn't a plain docs path or URL
-    /// (including traversal-like input: the pages are embedded resources, and no path ever reaches the file system).
+    /// Normalizes a page argument to its id, or returns false for anything that isn't a plain docs path or a
+    /// getaronia.com URL (including traversal-like input: the pages are embedded resources, and no path ever reaches
+    /// the file system).
     /// </summary>
-    public static bool TryNormalizePage(string? input, out string id)
+    public static bool TryNormalizePage(string? input, out string id) => TryNormalize(input, allowEmpty: false, out id);
+
+    /// <summary>The page prefix a listing asked for (empty lists every page).</summary>
+    public static bool TryNormalizePrefix(string? input, out string prefix) => TryNormalize(input, allowEmpty: true, out prefix);
+
+    private static bool TryNormalize(string? input, bool allowEmpty, out string value)
     {
-        id = "";
+        value = "";
         if (string.IsNullOrWhiteSpace(input))
         {
-            return false;
+            return allowEmpty;
         }
         var text = input.Trim();
-        string path;
         if (text.Contains("://", StringComparison.Ordinal))
         {
-            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            if (!Uri.TryCreate(text, UriKind.Absolute, out var uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps)
+                || !uri.Host.Equals(DocsHost, StringComparison.OrdinalIgnoreCase))
             {
                 return false;
             }
-            path = uri.AbsolutePath;
+            text = uri.AbsolutePath;
         }
         else
         {
@@ -36,95 +44,6 @@ internal static class DocPaths
             {
                 text = text[..cut];
             }
-            path = text;
-        }
-        try
-        {
-            path = Uri.UnescapeDataString(path);
-        }
-        catch (UriFormatException)
-        {
-            return false;
-        }
-        if (path.Length == 0 || path.Any(c => c == '\0' || char.IsControl(c) || c == '\\'))
-        {
-            return false;
-        }
-        if (path == "/docs" || path == "/docs/" || path == "/docs.md")
-        {
-            id = "index";
-            return true;
-        }
-        if (path.StartsWith("/docs/", StringComparison.Ordinal))
-        {
-            path = path["/docs/".Length..];
-        }
-        else if (path.StartsWith("/", StringComparison.Ordinal))
-        {
-            return false;
-        }
-        path = path.TrimEnd('/');
-        if (path.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
-        {
-            path = path[..^3];
-        }
-        if (path.Length == 0)
-        {
-            id = "index";
-            return true;
-        }
-        foreach (var segment in path.Split('/'))
-        {
-            if (segment.Length == 0 || segment is "." or ".." || segment.StartsWith('.'))
-            {
-                return false;
-            }
-            foreach (var ch in segment)
-            {
-                if (!(char.IsAsciiLetterOrDigit(ch) || ch is '_' or '-' or '.'))
-                {
-                    return false;
-                }
-            }
-        }
-        id = path.Equals("index", StringComparison.OrdinalIgnoreCase) ? "index" : path.ToLowerInvariant();
-        return true;
-    }
-
-    /// <summary>The page prefix a listing asked for (empty lists every page).</summary>
-    public static bool TryNormalizePrefix(string? input, out string prefix)
-    {
-        prefix = "";
-        if (string.IsNullOrWhiteSpace(input))
-        {
-            return true;
-        }
-        var text = input.Trim();
-        if (text.Contains("://", StringComparison.Ordinal))
-        {
-            if (!TryNormalizePage(text, out var page))
-            {
-                return false;
-            }
-            prefix = page;
-            return true;
-        }
-        if (text.StartsWith("/docs", StringComparison.Ordinal))
-        {
-            if (text is "/docs" or "/docs/" or "/docs.md")
-            {
-                prefix = "index";
-                return true;
-            }
-            if (!text.StartsWith("/docs/", StringComparison.Ordinal))
-            {
-                return false;
-            }
-            text = text["/docs/".Length..];
-        }
-        else if (text.StartsWith("/", StringComparison.Ordinal))
-        {
-            return false;
         }
         try
         {
@@ -134,7 +53,20 @@ internal static class DocPaths
         {
             return false;
         }
-        if (text.Any(c => c == '\0' || char.IsControl(c) || c == '\\'))
+        if (text.Length == 0 || text.Any(c => c == '\0' || char.IsControl(c) || c == '\\'))
+        {
+            return false;
+        }
+        if (text == "/docs" || text == "/docs/" || text == "/docs.md")
+        {
+            value = "index";
+            return true;
+        }
+        if (text.StartsWith("/docs/", StringComparison.Ordinal))
+        {
+            text = text["/docs/".Length..];
+        }
+        else if (text.StartsWith("/", StringComparison.Ordinal))
         {
             return false;
         }
@@ -142,6 +74,15 @@ internal static class DocPaths
         if (text.EndsWith(".md", StringComparison.OrdinalIgnoreCase))
         {
             text = text[..^3];
+        }
+        if (text.Length == 0)
+        {
+            if (allowEmpty)
+            {
+                return false;
+            }
+            value = "index";
+            return true;
         }
         foreach (var segment in text.Split('/'))
         {
@@ -157,7 +98,7 @@ internal static class DocPaths
                 }
             }
         }
-        prefix = text.ToLowerInvariant();
+        value = text.Equals("index", StringComparison.Ordinal) ? "index" : text;
         return true;
     }
 
@@ -169,8 +110,12 @@ internal static class DocPaths
         return candidates.Distinct(StringComparer.Ordinal)
             .Select(candidate =>
             {
-                var distance = Distance(typed, candidate.ToLowerInvariant());
-                if (typed.Length > 0 && candidate.StartsWith(typed, StringComparison.OrdinalIgnoreCase))
+                var lower = candidate.ToLowerInvariant();
+                var slash = lower.LastIndexOf('/');
+                var lastSegment = slash < 0 ? lower : lower[(slash + 1)..];
+                var distance = Math.Min(Distance(typed, lower), Distance(typed, lastSegment));
+                if (typed.Length > 0
+                    && (lower.StartsWith(typed, StringComparison.Ordinal) || lastSegment.StartsWith(typed, StringComparison.Ordinal)))
                 {
                     distance = Math.Min(distance, 1);
                 }
