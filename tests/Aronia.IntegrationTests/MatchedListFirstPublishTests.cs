@@ -155,13 +155,24 @@ public sealed class MatchedListFirstPublishTests
         (await AddLocaleAsync(host, id, "de", "a")).Expect(HttpStatusCode.Created);
         (await PublishAsync(host, id, "en", "nb")).Expect(HttpStatusCode.OK);
 
+        var changeset = await CreateChangesetAsync(host, "Only de has c in the shared layer");
+        // de has a changeset draft already, so moving nb from shared brings en along without moving de's shared draft.
+        (await AddEntryAsync(host, changeset, id, ["de"], from: "published")).Expect(HttpStatusCode.OK);
         (await PatchAsync(host, id, "de", new JsonObject(), ops: Op("insert", "inputs", value: Input("c", "Gamma")))).Expect(HttpStatusCode.OK);
+        // The shared insert already carried c to en and nb. Moving nb from shared brings en along and discards both
+        // shared drafts, leaving only de's shared draft with c, so only de's first publish can put it back.
+        (await AddEntryAsync(host, changeset, id, ["nb"], move: true)).Expect(HttpStatusCode.OK);
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "en")));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "nb")));
+        Assert.Equal(["a", "c"], Keys(await EntryAsync(host, id, "de")));
+
         (await PublishAsync(host, id, "de")).Expect(HttpStatusCode.OK);
 
         foreach (var locale in new[] { "en", "nb", "de" })
         {
             var entry = await EntryAsync(host, id, locale);
             Assert.Equal(["a", "c"], Keys(entry));
+            Assert.Equal(locale == "de" ? "A de" : "A " + locale, (string?)FieldsOf(InputAt(entry, "a"))["label"]);
             Assert.Equal(locale == "de" ? "Gamma" : null, (string?)FieldsOf(InputAt(entry, "c"))["label"]);
         }
     }
@@ -218,7 +229,10 @@ public sealed class MatchedListFirstPublishTests
         // Step 7: discarding en's changeset draft takes de's list with en's published texts.
         (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
             new JsonObject { ["changeset"] = changeset, ["locale"] = "en" })).Expect(HttpStatusCode.OK);
-        Assert.Equal(["a", "c"], Keys(await EntryAsync(host, id, "en", changeset)));
+        var discarded = await EntryAsync(host, id, "en", changeset);
+        Assert.Equal(["a", "c"], Keys(discarded));
+        Assert.Equal("A en", (string?)FieldsOf(InputAt(discarded, "a"))["label"]);
+        Assert.Null((string?)FieldsOf(InputAt(discarded, "c"))["label"]);
         // Step 8: de's changeset draft conflicts with its first publish, so scheduling is refused.
         (await host.Authoring.PostJson($"changesets/{changeset}/schedule",
             new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") }))

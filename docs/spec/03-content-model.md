@@ -1003,8 +1003,8 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     language-limited grant edits covered texts; changing another language refuses whole before any save, naming every
     language left out; dry run agrees.
   - **Publishing.** Each language publishes alone; a new item's required text is empty elsewhere, so it can't publish
-    until written; live content stays. After a publish, the old-to-new change applies by key to shared drafts of
-    languages left out or with an unchanged list; other changesets' drafts stay. It asks no grant of a carried-to
+    until written; live content stays. After a publish, the old-to-new change (a never-published language's old list is
+    empty) applies by key to shared drafts of languages left out or with an unchanged list; other changesets' drafts stay. It asks no grant of a carried-to
     language: the change was allowed when made. An edit lease on a carried-to language never refuses it, warning
     `leasedBy` naming it; its holder saving an older base gets `conflict`/`fieldConflict`. A language taken down by the
     same publish gets the carry as carried-only and stays down; a skipped carried-only draft gives nothing to shared
