@@ -47,7 +47,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const { writable } = useWorkingState();
   const panel = usePanel();
   const [crumbs, setCrumbs] = useState<readonly Crumb[] | null>(null);
-  const [plain, setPlain] = useState(false);
+  const [plainPage, setPlain] = useState(false);
   const [staged, setStaged] = useState<Staged | null>(null);
   const [stagedTitle, setStagedTitle] = useState<string | null>(null);
   // The site is the opened page's. The person may choose another beside it, until they open another page.
@@ -81,6 +81,8 @@ export function Frame({ children }: { children: ReactNode }) {
   usePartKeys(panelRef, mainRef, barRef);
   useNarrowedPanel(panel, panelRef, toggleRef);
   const section = sectionOf(pathname, sections);
+  // An extension's section says itself where its changes go: the switch has no say there, whether its page is a DocumentPage or not.
+  const plain = plainPage || section?.extension !== undefined;
   const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: section.label }] : []);
   // A page outside the sections' paths (an entry's editor) belongs to the section its first breadcrumb names.
   const owner = section ? null : (sections.find((s) => s.to === crumbs?.[0]?.to)?.to ?? null);

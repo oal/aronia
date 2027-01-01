@@ -5,6 +5,7 @@ import { useCallback, useContext, useEffect, useRef, type ReactNode } from "reac
 import { Link, useBlocker, useNavigate } from "@tanstack/react-router";
 import type { EntryLinkProps, LeaveQuestionTexts, SectionLinkProps, SectionNavigate } from "@aronia-cms/admin-extensions";
 import { LeaveRequestContext, SectionNameContext } from "./context.js";
+import { searchFromText } from "./search.js";
 
 /**
  * The path segments of a section address, as one splat: the segments are joined by `/` and the router encodes
@@ -32,7 +33,7 @@ function useSectionName(caller: string): string {
 export function SectionLink({ path, search, children, ...rest }: SectionLinkProps): ReactNode {
   const section = useSectionName("SectionLink");
   return (
-    <Link to="/$section/$" params={{ section, _splat: sectionSplat(path) }} search={(search ?? {}) as never} {...rest}>
+    <Link to="/$section/$" params={{ section, _splat: sectionSplat(path) }} search={searchFromText(search) as never} {...rest}>
       {children}
     </Link>
   );
@@ -43,8 +44,8 @@ export function useSectionNavigate(): SectionNavigate {
   const section = useSectionName("useSectionNavigate");
   const navigate = useNavigate();
   return useCallback(
-    (path, search = {}) => {
-      void navigate({ to: "/$section/$", params: { section, _splat: sectionSplat(path) }, search: search as never });
+    (path, search) => {
+      void navigate({ to: "/$section/$", params: { section, _splat: sectionSplat(path) }, search: searchFromText(search) as never });
     },
     [navigate, section],
   );

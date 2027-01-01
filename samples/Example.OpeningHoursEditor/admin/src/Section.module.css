@@ -1,39 +1,50 @@
-/* Plain layout from the admin's tokens, so dark mode and larger text follow. */
-.section {
+/* The admin's own colors and measures, so dark mode and larger text follow. */
+.page {
   display: grid;
-  gap: var(--space-5);
-  max-width: var(--document-width);
+  gap: var(--space-4);
+  max-width: 40rem;
 }
-.head {
-  display: grid;
-  gap: var(--space-2);
-}
-.head h1 {
+.page h1,
+.page p {
   margin: 0;
-  font-size: 1.875rem;
-  line-height: 1.15;
-  letter-spacing: -0.015em;
+  overflow-wrap: break-word;
 }
-.lede {
-  margin: 0;
-  max-width: 74ch;
+.text {
   color: var(--text-2);
-  font-size: 1rem;
 }
-.card {
-  display: grid;
-  gap: var(--space-3);
-  padding: var(--space-5);
+.week {
+  margin: 0;
+  padding: 0 var(--space-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius);
   background: var(--surface);
+}
+.day {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+}
+.day + .day {
+  border-top: 1px solid var(--border);
+}
+.day dd {
+  margin: 0;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
 }
 .link {
   color: var(--accent);
-  font-weight: 600;
-  text-decoration: underline;
 }
-.note {
-  margin: 0;
-  color: var(--text-2);
+@media (pointer: coarse) {
+  .link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }

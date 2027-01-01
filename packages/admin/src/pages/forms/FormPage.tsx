@@ -4,7 +4,7 @@
 import { isCancelledError, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Outlet, useBlocker, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Dialog, Heading, Modal, ModalOverlay, Tooltip, TooltipTrigger } from "react-aria-components";
+import { Dialog, Modal, ModalOverlay, Tooltip, TooltipTrigger } from "react-aria-components";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { showsForms, useAccess, useAdminClient, useApp, useSessionInfo, useSite } from "../../app.js";
@@ -14,6 +14,7 @@ import { Icon, type IconName } from "../../components/icons.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { NotFound } from "../../components/Shell.js";
 import { SiteMark } from "../../components/SiteMark.js";
+import { LeaveQuestion } from "../../components/LeaveQuestion.js";
 import { Toast, type ToastMessage } from "../../components/Toast.js";
 import { DocumentPage, DocumentPart, EmptyDocument } from "../../components/DocumentPage.js";
 import { Badge, Button, Notice, TextAreaField } from "../../components/ui.js";
@@ -1011,28 +1012,7 @@ export function FormRecipientsTab({ formId }: { formId: string }) {
         </div>
       </DocumentPart>
       <Toast message={toast} onClose={() => setToast(null)} />
-      {blocker.status === "blocked" ? (
-        <ModalOverlay className="modal-overlay" isOpen onOpenChange={(open) => (open ? undefined : blocker.reset?.())} isDismissable>
-          <Modal className="modal">
-            <Dialog role="alertdialog" className="dialog" data-testid="recipients-leave-dialog">
-              <Heading slot="title" className="dialog-title">
-                {t("forms.recipients.leave.title")}
-              </Heading>
-              <div className="dialog-body">
-                <p>{t("forms.recipients.leave.text")}</p>
-              </div>
-              <div className="dialog-actions">
-                <Button onPress={() => blocker.reset?.()} data-testid="recipients-leave-stay">
-                  {t("forms.recipients.leave.stay")}
-                </Button>
-                <Button variant="danger" onPress={() => blocker.proceed?.()} data-testid="recipients-leave-go">
-                  {t("forms.recipients.leave.go")}
-                </Button>
-              </div>
-            </Dialog>
-          </Modal>
-        </ModalOverlay>
-      ) : null}
+      <LeaveQuestion isOpen={blocker.status === "blocked"} title={t("forms.recipients.leave.title")} text={t("forms.recipients.leave.text")} stay={t("forms.recipients.leave.stay")} leave={t("forms.recipients.leave.go")} onStay={() => blocker.reset?.()} onLeave={() => blocker.proceed?.()} testId="recipients-leave" />
     </>
   );
 }

@@ -61,7 +61,7 @@ function HoursSection({ path, search }: SectionProps) {
   return (
     <div>
       <h1>Opening hours</h1>
-      <SectionLink path={["weekdays"]} search={{ day: search["day"] }}>{t("weekdays")}</SectionLink>
+      <SectionLink path={["weekdays"]} search={{ day: "monday" }}>{t("weekdays")}</SectionLink>
     </div>
   );
 }
@@ -72,9 +72,9 @@ export default defineExtension({
 });
 ```
 
-`path` is the decoded path after the section's name (`["weekdays"]` at `/admin/opening-hours/weekdays`), and `search` has the address's string values. `SectionLink` and `useSectionNavigate` move inside the same section; `EntryLink` opens an entry page, with an optional `locale` and `changeset`. `useLeaveQuestion(unsaved, texts)` asks in the admin's dialog before unsaved work is left, and on closing the tab; a search change alone does not ask.
+`path` is the decoded path after the section's name (`["weekdays"]` at `/admin/opening-hours/weekdays`), and `search` has the address's values as text: `?page=2` gives `"2"`, and a key written twice gives a JSON list. `SectionLink` writes `"2"` as `?page=2`. `SectionLink` and `useSectionNavigate` move inside the same section; `EntryLink` opens an entry page, with an optional `locale` and `changeset`. `useLeaveQuestion(unsaved, texts)` asks in the admin's dialog before unsaved work is left, and on closing the tab; a search change alone does not ask.
 
-A section has no built-in page to fall back to. While its script loads (up to 10 seconds), the admin shows the section's title as the focused heading, then moves focus to the extension's heading unless the person moved it. A missing script after an upgrade reloads the admin once per build; otherwise the failure page says what happened and offers Reload. Another API version gets a failure page saying to update the package. A throw while drawing or in an effect gets the failure page, and the rest of the admin stays usable. A throw in an event handler goes only to the console.
+A section has no built-in page to fall back to. While its script loads (up to 10 seconds), the admin shows the section's title as the focused heading, then moves focus to the extension's `h1` unless the person moved it, so start every page with one. The admin styles it, and it stays in the same place when it is first in your page. A missing script after an upgrade reloads the admin once per build; otherwise the failure page says what happened and offers Reload. Another API version, or a script without a section, gets a failure page that says to ask an administrator. A throw while drawing or in an effect gets the failure page, and the rest of the admin stays usable. Another address in the section tries again. The technical reason is only in the browser's console. A throw in an event handler goes only to the console.
 
 ## Building with Vite
 

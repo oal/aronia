@@ -20,6 +20,7 @@ import { ADMIN_OWN_ADDRESSES } from "../src/components/sections.js";
 import { EXTENSION_LOAD_TIMEOUT_MS, extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
 import { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "../src/extensions/runtime.js";
 import { sectionSplat } from "../src/extensions/sections/runtime.js";
+import { LOADING_SIGN_MS } from "../src/extensions/sections/SectionHost.js";
 import type { SectionProps } from "@aronia-cms/admin-extensions";
 import { accessOf, fakeHost, renderAt, sizeWindow } from "./harness.js";
 
@@ -52,6 +53,9 @@ const HIDDEN: AdminExtensionConfig = {
   editors: [],
   section: { titles: { en: "Secret" }, icon: "lock", operations: ["no.one.has.this"] },
 };
+
+/** What was written to the console, in one text. */
+const written = (errors: { mock: { calls: unknown[][] } }) => errors.mock.calls.flat().map((part) => String(part instanceof Error ? part.message : part)).join(" ");
 
 const originalImportScript = extensionLoader.importScript;
 
@@ -102,7 +106,57 @@ describe("a section's address", () => {
     renderAt("/admin/hours/my%20page/spam?tab=handled&day=mon&list=a&list=b&empty=", fakeHost(() => undefined), { extensions: [HOURS] });
     await screen.findByRole("heading", { level: 1, name: "Deep" });
     expect(got?.path).toEqual(["my page", "spam"]);
-    expect(got?.search).toEqual({ tab: "handled", day: "mon", empty: "" });
+    expect(got?.search).toEqual({ tab: "handled", day: "mon", list: '["a","b"]', empty: "" });
+  });
+
+  it("gives the section the text an address has, whatever the router reads it as", async () => {
+    let got: SectionProps | undefined;
+    serves(sectionOf((props) => {
+      got = props;
+      return <h1>Typed</h1>;
+    }));
+    const { router } = renderAt("/admin/hours?page=2&open=true&none=null&braces={}&long=12345678901234567890&hex=12e5&zeros=007&decimal=1.50", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Typed" });
+    expect(got?.search).toEqual({ page: "2", open: "true", none: "null", braces: "{}", long: "12345678901234567890", hex: "12e5", zeros: "007", decimal: "1.50" });
+    // The router writes the address anew as it opens it: nothing may change there either.
+    const address = new URLSearchParams(router.state.location.searchStr);
+    expect(Object.fromEntries(address)).toEqual(got?.search);
+  });
+
+  it("writes a link's search as plain text, and reads the same back", async () => {
+    const values = { page: "2", open: "true", none: "null", braces: "{}", list: '["a"]', quoted: '"2"', long: "12345678901234567890", hex: "12e5", words: "a b&c=d", empty: "" };
+    let got: SectionProps | undefined;
+    serves(sectionOf(function Links(props) {
+      got = props;
+      const go = useSectionNavigate();
+      return (
+        <div>
+          <h1>Links</h1>
+          <SectionLink path={["linked"]} search={values}>
+            Linked
+          </SectionLink>
+          <button type="button" onClick={() => go(["gone"], values)}>
+            Go
+          </button>
+        </div>
+      );
+    }));
+    const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    const link = await screen.findByRole("link", { name: "Linked" });
+    expect(link.getAttribute("href")).toContain("?page=2&open=true&none=null&braces=%7B%7D&");
+    fireEvent.click(link);
+    await waitFor(() => expect(got?.path).toEqual(["linked"]));
+    expect(got?.search).toEqual(values);
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(got?.path).toEqual(["gone"]));
+    expect(got?.search).toEqual(values);
+    // And opened from the address alone, as a shared link is.
+    const shared = `/admin${router.state.location.href}`;
+    cleanup();
+    got = undefined;
+    renderAt(shared, fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Links" });
+    expect((got as SectionProps | undefined)?.search).toEqual(values);
   });
 
   it("keeps the section mounted when the path or the search changes", async () => {
@@ -216,6 +270,9 @@ describe("loading, focus and failure", () => {
       });
     renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
     const loading = await screen.findByTestId("section-loading");
+    // No sign that it loads at first: a script that is soon there would make it flash.
+    expect(within(loading).queryByText("Loading…")).toBeNull();
+    await within(loading).findByText("Loading…", undefined, { timeout: LOADING_SIGN_MS * 5 });
     const loadingHeading = within(loading).getByRole("heading", { level: 1, name: "Hours" });
     await waitFor(() => expect(document.activeElement).toBe(loadingHeading));
     expect(document.title).toBe("Hours · Aronia");
@@ -255,8 +312,8 @@ describe("loading, focus and failure", () => {
       await vi.advanceTimersByTimeAsync(EXTENSION_LOAD_TIMEOUT_MS);
     });
     await screen.findByTestId("section-failed");
-    expect(screen.getByTestId("section-failed-message").textContent).toContain("10 seconds");
-    expect(errors.mock.calls.flat().map((part) => (part instanceof Error ? part.message : String(part))).join(" ")).toContain("10 seconds");
+    expect(screen.getByTestId("section-failed-message").textContent).not.toContain("10 seconds");
+    expect(written(errors)).toContain("10 seconds");
   });
 
   it("shows the failure page with Reload and focus when the script can't load", async () => {
@@ -269,12 +326,13 @@ describe("loading, focus and failure", () => {
     renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
     const failed = await screen.findByTestId("section-failed");
     const heading = within(failed).getByRole("heading", { level: 1, name: "Hours" });
-    expect(screen.getByTestId("section-failed-message").textContent).toContain("Importing a module script failed.");
+    expect(screen.getByTestId("section-failed-message").textContent).toContain("Couldn't load this section");
+    expect(failed.textContent).not.toContain("module script");
     await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(reload).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(errors.mock.calls.flat().map((part) => String(part instanceof Error ? part.message : part)).join(" ")).toContain("Admin extension 'hours'");
+    expect(written(errors)).toContain("Importing a module script failed.");
   });
 
   it("reloads the admin once per build for a missing script after an upgrade, never in a loop", async () => {
@@ -305,12 +363,12 @@ describe("loading, focus and failure", () => {
     renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [{ ...HOURS, api: 2 }] });
     const failed = await screen.findByTestId("section-failed");
     expect(within(failed).getByRole("heading", { level: 1, name: "Hours" })).toBeTruthy();
-    expect(screen.getByTestId("section-failed-message").textContent).toContain("API 2");
-    expect(screen.getByTestId("section-failed-message").textContent).toContain("API 1");
+    expect(failed.textContent).toContain("Ask an administrator to update it.");
+    expect(failed.textContent).not.toContain("API");
     expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(within(failed).getByRole("heading", { level: 1, name: "Hours" })));
     expect(requested).toEqual([]);
-    expect(errors.mock.calls.flat().map((part) => String(part instanceof Error ? part.message : part)).join(" ")).toContain("API 2");
+    expect(written(errors)).toContain("API 2");
   });
 
   it("shows the failure page for a throw while drawing, and keeps the rest of the admin", async () => {
@@ -320,10 +378,11 @@ describe("loading, focus and failure", () => {
     }));
     renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
     const failed = await screen.findByTestId("section-failed");
-    expect(screen.getByTestId("section-failed-message").textContent).toContain("draw broke");
+    expect(failed.textContent).toContain("This section stopped working");
+    expect(failed.textContent).not.toContain("draw broke");
     await waitFor(() => expect(document.activeElement).toBe(within(failed).getByRole("heading", { level: 1, name: "Hours" })));
     expect(screen.getByTestId("panel")).toBeTruthy();
-    expect(errors.mock.calls.flat().map((part) => String(part instanceof Error ? part.message : part)).join(" ")).toContain("draw broke");
+    expect(written(errors)).toContain("draw broke");
   });
 
   it("shows the failure page for a throw in an effect", async () => {
@@ -336,8 +395,113 @@ describe("loading, focus and failure", () => {
     }));
     renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
     await screen.findByTestId("section-failed");
-    expect(screen.getByTestId("section-failed-message").textContent).toContain("effect broke");
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Hours" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Hours" })));
+  });
+
+  it("says that reloading doesn't help when the script has no section", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves({ editors: {} });
+    renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    const failed = await screen.findByTestId("section-failed");
+    expect(failed.textContent).toContain("It isn't set up correctly, and reloading won't help.");
+    expect(screen.queryByRole("button", { name: "Reload" })).toBeNull();
+    expect(written(errors)).toContain("has no section");
+  });
+
+  it("waits for a heading the section draws later, and gives it the focus", async () => {
+    serves(sectionOf(function Late() {
+      const [read, setRead] = useState(false);
+      useEffect(() => {
+        const timer = setTimeout(() => setRead(true), 150);
+        return () => clearTimeout(timer);
+      }, []);
+      return read ? <h1>Read at last</h1> : <p>Reading</p>;
+    }));
+    renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    const heading = await screen.findByRole("heading", { level: 1, name: "Read at last" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+  });
+
+  /** A section whose page `broken` throws as it is drawn, and whose first page throws when asked to. */
+  function Fragile({ path }: SectionProps) {
+    const [broken, setBroken] = useState(false);
+    if (broken || path[0] === "broken") throw new Error("draw broke");
+    return (
+      <div>
+        <h1>Inside the section</h1>
+        <button type="button" onClick={() => setBroken(true)}>
+          Break
+        </button>
+      </div>
+    );
+  }
+
+  it("gives the heading the focus that went with a section failing in use, whatever the person did while it loaded", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let release: (value: unknown) => void = () => undefined;
+    extensionLoader.importScript = () =>
+      new Promise((resolve) => {
+        release = resolve;
+      });
+    renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByTestId("section-loading");
+    fireEvent.keyDown(document, { key: "Tab" });
+    await act(async () => {
+      release({ default: sectionOf(Fragile) });
+    });
+    const button = await screen.findByRole("button", { name: "Break" });
+    button.focus();
+    fireEvent.click(button);
+    await screen.findByTestId("section-failed");
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Hours" })));
+    // The rest of the admin goes on.
+    expect(within(screen.getByRole("navigation", { name: "More sections" })).getByRole("link", { name: "Hours" })).toBeTruthy();
+  });
+
+  it("leaves the focus where the person has it when the section fails", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves(sectionOf(Fragile));
+    renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    const button = await screen.findByRole("button", { name: "Break" });
+    const toggle = screen.getByTestId("panel-toggle");
+    toggle.focus();
+    fireEvent.click(button);
+    await screen.findByTestId("section-failed");
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+    });
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  it("offers the section's first page when another of its pages fails, and tries again there", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves(sectionOf(Fragile));
+    const { router } = renderAt("/admin/hours/broken", fakeHost(() => undefined), { extensions: [HOURS] });
+    const failed = await screen.findByTestId("section-failed");
+    fireEvent.click(within(failed).getByRole("link", { name: "Go to Hours" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Inside the section" });
+    expect(router.state.location.pathname).toBe("/hours");
+    expect(screen.queryByTestId("section-failed")).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    // Back to the page that failed: it is tried again, and has no way to a first page where it is the first.
+    await act(async () => {
+      await router.navigate({ to: "/$section/$", params: { section: "hours", _splat: "broken" } });
+    });
+    await screen.findByTestId("section-failed");
+    cleanup();
+    serves(sectionOf(Fragile));
+    renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    fireEvent.click(await screen.findByRole("button", { name: "Break" }));
+    await screen.findByTestId("section-failed");
+    expect(screen.queryByTestId("section-start")).toBeNull();
+  });
+
+  it("has no switch for where edits go in a section, which says itself where its changes go", async () => {
+    serves(sectionOf(() => <h1>Inside the section</h1>));
+    renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Inside the section" });
+    expect(screen.getByTestId("bar").hasAttribute("data-plain")).toBe(true);
+    expect(document.title).toBe("Hours · Aronia");
   });
 
   it("keeps the page and what was typed when an event handler throws", async () => {
@@ -367,7 +531,7 @@ describe("loading, focus and failure", () => {
     expect(screen.queryByTestId("section-failed")).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Inside the section" })).toBeTruthy();
     expect(screen.getByRole<HTMLInputElement>("textbox", { name: "Note" }).value).toBe("Keep this text");
-    expect(errors.mock.calls.flat().map((part) => String(part instanceof Error ? part.message : part)).join(" ")).toContain("click broke");
+    expect(written(errors)).toContain("click broke");
   });
 });
 
@@ -431,13 +595,12 @@ describe("leaving unsaved work", () => {
   });
 
   it("has the section's texts in all six languages", () => {
-    for (const catalog of [en, nb, da, sv, de, fr]) {
-      expect(catalog["section.reload"].length).toBeGreaterThan(0);
-      expect(catalog["section.failed.load"]).toContain("{reason}");
-      expect(catalog["section.failed.render"]).toContain("{reason}");
-      expect(catalog["section.failed.version"]).toContain("{api}");
-      expect(catalog["section.failed.version"]).toContain("{supported}");
-      expect(catalog["section.failed.missing"].length).toBeGreaterThan(0);
+    const keys = Object.keys(en).filter((key) => key.startsWith("section.failed."));
+    expect(keys).toHaveLength(7);
+    for (const catalog of [en, nb, da, sv, de, fr] as readonly Record<string, unknown>[]) {
+      // The reason is the console's: no placeholder for it, nor another technical word.
+      for (const key of keys) expect(catalog[key]).toMatch(/^[^{}]+$/);
+      expect(keys.map((key) => catalog[key]).join(" ")).not.toMatch(/API/);
     }
   });
 });

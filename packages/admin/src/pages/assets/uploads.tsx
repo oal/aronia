@@ -9,11 +9,11 @@
 // and leaving cancels them; a queue that goes away (the picker closed) cancels what it still runs.
 import { useBlocker } from "@tanstack/react-router";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
 import { useApp, useSite } from "../../app.js";
 import { createAssetEntry, describeUpload } from "../../components/assets.js";
 import { useLayerFor } from "../../components/WorkingIn.js";
 import { Icon } from "../../components/icons.js";
+import { LeaveQuestion } from "../../components/LeaveQuestion.js";
 import { Button, SelectField } from "../../components/ui.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { sizeText } from "../../model/assets.js";
@@ -403,34 +403,9 @@ export function useUploadLeaveCheck(busy: boolean, cancel: () => void): ReactNod
   const { t } = useI18n();
   // Leaving the page, not changing its filters or view (the same path with another search).
   const blocker = useBlocker({ shouldBlockFn: ({ current, next }) => busy && next.pathname !== current.pathname, enableBeforeUnload: () => busy, withResolver: true });
-  const open = blocker.status === "blocked";
-  return (
-    <ModalOverlay className="modal-overlay" isOpen={open} onOpenChange={(next) => (next ? undefined : blocker.reset?.())} isDismissable>
-      <Modal className="modal">
-        <Dialog role="alertdialog" className="dialog" data-testid="upload-leave-dialog">
-          <Heading slot="title" className="dialog-title">
-            {t("assets.upload.leave.title")}
-          </Heading>
-          <div className="dialog-body">
-            <p>{t("assets.upload.leave.text")}</p>
-          </div>
-          <div className="dialog-actions">
-            <Button onPress={() => blocker.reset?.()} data-testid="upload-leave-stay">
-              {t("assets.upload.leave.stay")}
-            </Button>
-            <Button
-              variant="danger"
-              onPress={() => {
-                cancel();
-                blocker.proceed?.();
-              }}
-              data-testid="upload-leave-go"
-            >
-              {t("assets.upload.leave.go")}
-            </Button>
-          </div>
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
-  );
+  const leave = () => {
+    cancel();
+    blocker.proceed?.();
+  };
+  return <LeaveQuestion isOpen={blocker.status === "blocked"} title={t("assets.upload.leave.title")} text={t("assets.upload.leave.text")} stay={t("assets.upload.leave.stay")} leave={t("assets.upload.leave.go")} onStay={() => blocker.reset?.()} onLeave={leave} testId="upload-leave" />;
 }

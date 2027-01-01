@@ -245,7 +245,7 @@ function PanelLinks({ place, label, owner }: { place: SectionPlace; label: strin
           return (
             <li key={s.to}>
               {s.extension !== undefined ? (
-                <Link to="/$section/$" params={{ section: s.extension, _splat: "" }} className="nav-link" activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }} {...(owner === s.to ? { "aria-current": "true" as const } : {})}>
+                <Link to="/$section/$" params={{ section: s.extension, _splat: "" }} className="nav-link" title={s.label} activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }} {...(owner === s.to ? { "aria-current": "true" as const } : {})}>
                   {content}
                 </Link>
               ) : (

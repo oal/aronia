@@ -2,7 +2,7 @@
   "name": "example-opening-hours",
   "private": true,
   "type": "module",
-  "description": "The sample admin extension's editor: a week's opening hours.",
+  "description": "The sample admin extension: an editor for a week's opening hours, and a small section.",
   "scripts": {
     "build": "vite build",
     "typecheck": "tsc --noEmit",

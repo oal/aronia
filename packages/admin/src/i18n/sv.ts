@@ -47,11 +47,13 @@ export const sv: Catalog = {
   "pageError.title": "Det gick inte att läsa in sidan",
   "pageError.text": "CMS:et kan ha uppdaterats sedan du öppnade den här fliken, eller så går det inte att nå just nu. Ladda om för att försöka igen.",
   "pageError.reload": "Ladda om",
-  "section.reload": "Ladda om",
-  "section.failed.load": "Det här avsnittet kunde inte läsas in: {reason}",
-  "section.failed.render": "Avsnittet misslyckades: {reason}",
-  "section.failed.version": "Paketet för det här avsnittet är byggt för admin-tilläggets API {api}, och den här adminen har API {supported}. Uppdatera paketet till adminens version.",
-  "section.failed.missing": "Tillägget har inget eget avsnitt.",
+  "section.failed.load.title": "Det gick inte att läsa in det här avsnittet",
+  "section.failed.load.text": "CMS:et kan ha uppdaterats sedan du öppnade den här fliken, eller så går det inte att nå just nu. Ladda om för att försöka igen. Säg till en administratör om det inte hjälper.",
+  "section.failed.render.title": "Det här avsnittet slutade fungera",
+  "section.failed.render.text": "Ändringar som du inte hade sparat här kan ha gått förlorade. Ladda om för att öppna det igen. Om det fortsätter hända, berätta för en administratör vad du gjorde.",
+  "section.failed.unusable.title": "Det här avsnittet kan inte öppnas",
+  "section.failed.version.text": "Det är gjort för en annan version av CMS:et, och det hjälper inte att ladda om. Be en administratör uppdatera det.",
+  "section.failed.missing.text": "Det är inte rätt konfigurerat, och det hjälper inte att ladda om. Säg till en administratör.",
 
   // Shared
   "common.loading": "Laddar…",
