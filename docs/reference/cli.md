@@ -344,7 +344,7 @@ Read a bundled docs page, or one section with its subsections. Prints readable M
 
 ## `aronia docs search [words…]`
 
-Search the bundled docs by section (split at headings, not inside code fences). Title and heading matches weigh more than body matches, and sections matching every word come before sections matching some.
+Search the bundled docs by section (split at headings, not inside code fences). A section's page title, summary, heading and ancestor headings count toward matching, title and heading matches weigh more than body matches, and pages matching more words rank first.
 
 | Option | Description |
 |---|---|

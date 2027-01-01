@@ -274,6 +274,89 @@ internal static partial class DocMarkdown
         return slug.Length > 0 ? slug.ToString() : "section";
     }
 
+    /// <summary>Front-matter tags (<c>tags: [a, b]</c>, <c>tags: a, b</c>, or a <c>- tag</c> list), if any.</summary>
+    public static IReadOnlyList<string> ParseTags(string markdown)
+    {
+        var normalized = markdown.Replace("\r\n", "\n");
+        if (!normalized.StartsWith("---\n", StringComparison.Ordinal))
+        {
+            return [];
+        }
+        var end = normalized.IndexOf("\n---", 4, StringComparison.Ordinal);
+        if (end < 0)
+        {
+            return [];
+        }
+        var tags = new List<string>();
+        var lines = normalized[4..end].Split('\n');
+        var inTags = false;
+        foreach (var line in lines)
+        {
+            var trimmed = line.Trim();
+            if (trimmed.StartsWith("tags:", StringComparison.OrdinalIgnoreCase))
+            {
+                inTags = true;
+                AddTags(tags, trimmed["tags:".Length..]);
+            }
+            else if (inTags && trimmed.StartsWith("- ", StringComparison.Ordinal))
+            {
+                AddTags(tags, trimmed[2..]);
+            }
+            else if (trimmed.Length > 0)
+            {
+                inTags = false;
+            }
+        }
+        return tags;
+    }
+
+    private static void AddTags(List<string> tags, string value)
+    {
+        var cleaned = value.Trim().TrimStart('[').TrimEnd(']');
+        foreach (var part in cleaned.Split([',', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var tag = part.Trim('"', '\'');
+            if (tag.Length > 0)
+            {
+                tags.Add(tag);
+            }
+        }
+    }
+
+    /// <summary>Markdown with each link replaced by its label, leaving URLs out of the text.</summary>
+    public static string LinkLabels(string text) => Link().Replace(text, "$1");
+
+    /// <summary>Splits a block into its prose and its fenced code, so plain-word search can ignore code examples.</summary>
+    public static (string Prose, string Code) SplitFences(IEnumerable<string> lines)
+    {
+        var prose = new List<string>();
+        var code = new List<string>();
+        var fence = default(Fence);
+        foreach (var line in lines)
+        {
+            var (depth, content) = SplitQuotes(line);
+            if (fence.Open)
+            {
+                if (depth == fence.Depth && IsFenceClose(content, fence.Char, fence.Length))
+                {
+                    fence = default;
+                }
+                else
+                {
+                    code.Add(content);
+                }
+                continue;
+            }
+            if (IsFenceOpen(content, out var ch, out var length))
+            {
+                fence = new Fence(true, depth, ch, length);
+                continue;
+            }
+            prose.Add(line);
+        }
+        return (string.Join("\n", prose), string.Join("\n", code));
+    }
+
     /// <summary>Inline Markdown as plain text: links as their labels, backticks and emphasis removed.</summary>
     public static string PlainInline(string text)
     {
@@ -365,6 +448,51 @@ internal static partial class DocMarkdown
         }
     }
 
+    /// <summary>How much of a block's text is link labels, and how many list items are links.</summary>
+    public readonly record struct LinkStats(int LinkBullets, int LinkChars, int TextChars)
+    {
+        public bool MostlyLinks(int minBullets, int linkPercent) =>
+            LinkBullets >= minBullets && TextChars > 0 && LinkChars * 100 >= TextChars * linkPercent;
+    }
+
+    /// <summary>Counts link-only list items and link-label text outside code fences.</summary>
+    public static LinkStats LinkStatsOf(IEnumerable<string> lines)
+    {
+        var bullets = 0;
+        var linkChars = 0;
+        var textChars = 0;
+        var fence = default(Fence);
+        foreach (var line in lines)
+        {
+            var (depth, content) = SplitQuotes(line);
+            if (fence.Open)
+            {
+                if (depth == fence.Depth && IsFenceClose(content, fence.Char, fence.Length))
+                {
+                    fence = default;
+                }
+                continue;
+            }
+            if (IsFenceOpen(content, out var ch, out var length))
+            {
+                fence = new Fence(true, depth, ch, length);
+                continue;
+            }
+            var trimmed = content.TrimStart();
+            if (LinkBullet().IsMatch(trimmed))
+            {
+                bullets++;
+            }
+            foreach (Match link in Link().Matches(content))
+            {
+                linkChars += link.Groups[1].Value.Count(char.IsLetterOrDigit);
+            }
+            var plain = Link().Replace(content, "$1");
+            textChars += plain.Count(char.IsLetterOrDigit);
+        }
+        return new LinkStats(bullets, linkChars, textChars);
+    }
+
     private readonly record struct Fence(bool Open, int Depth, char Char, int Length);
 
     /// <summary>Splits leading blockquote markers (<c>&gt; </c>) from a line, and how many there were.</summary>
@@ -454,6 +582,9 @@ internal static partial class DocMarkdown
 
     [GeneratedRegex(@"!?\[([^\]]*)\]\([^)]*\)")]
     private static partial Regex Link();
+
+    [GeneratedRegex(@"^(?:[-*+]|\d+\.)\s+\[[^\]]+\]\([^)]*\)")]
+    private static partial Regex LinkBullet();
 
     [GeneratedRegex(@"\\([\\`*_{}\[\]()#+\-.!])")]
     private static partial Regex MarkdownEscape();

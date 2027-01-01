@@ -2,8 +2,8 @@ using System.Text;
 
 namespace Aronia.Cli.Docs;
 
-/// <summary>One embedded docs page: its id (the path without .md, and <c>index</c> for the docs front page), title, summary and Markdown.</summary>
-internal sealed record DocPage(string Id, string Title, string Summary, string Markdown, ParsedDoc Parsed);
+/// <summary>One embedded docs page: its id (the path without .md, and <c>index</c> for the docs front page), title, summary, tags and Markdown.</summary>
+internal sealed record DocPage(string Id, string Title, string Summary, IReadOnlyList<string> Tags, string Markdown, ParsedDoc Parsed);
 
 /// <summary>
 /// The documentation snapshot embedded in the CLI as plain resources:
@@ -23,7 +23,7 @@ internal sealed class DocLibrary
         {
             var normalized = markdown.Replace("\r\n", "\n").Replace('\r', '\n');
             var parsed = DocMarkdown.Parse(normalized);
-            list.Add(new DocPage(id, DocMarkdown.Title(parsed), DocMarkdown.Summary(parsed), normalized, parsed));
+            list.Add(new DocPage(id, DocMarkdown.Title(parsed), DocMarkdown.Summary(parsed), DocMarkdown.ParseTags(normalized), normalized, parsed));
         }
         _pages = list.OrderBy(page => page.Id == "index" ? "" : page.Id, StringComparer.Ordinal).ToList();
         _byId = _pages.ToDictionary(page => page.Id, StringComparer.Ordinal);

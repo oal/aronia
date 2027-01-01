@@ -31,8 +31,9 @@
   only text the host refuses compares unequal. A `$asset` without a `type` walks every asset type's fields.
   Its decimal rule, allowed-node walk, rich-text mark removal, link keys and reference shapes are the core's `FieldDecimal`,
   `RichTextAllowed`, `RichTextMarks`, `LinkRules` and `ReferenceRules`, compiled in through the project file; don't copy them.
-- The docs snapshot in `Docs/pages/` is generated from the website with `node scripts/import-docs.mjs [base URL]` (default
-  `https://getaronia.com`); after docs change, rerun it and commit `Docs/pages/` and `Docs/LICENSE.md` (CC BY-SA 4.0). It is
+- The docs snapshot in `Docs/pages/` is generated from the website with `node scripts/import-docs.mjs [base URL]`
+  (default `https://getaronia.com`); after docs change, rerun it and commit `Docs/pages/` and `Docs/LICENSE.md` (CC BY-SA
+  4.0). It refuses a list with less than 80% of the committed snapshot's pages unless `--allow-fewer-pages` is passed. It is
   embedded as plain resources named `Aronia.Cli.Docs.pages/<path>.md`; `docs read` must return whole pages and sections,
   so `Exec.Print` is called with `full: true`.
 - `tests/Aronia.Cli.IntegrationTests` runs the CLI in process against a `AroniaTestHost` of the sample model

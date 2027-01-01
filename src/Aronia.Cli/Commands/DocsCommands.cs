@@ -84,7 +84,7 @@ internal static class DocsCommands
             Description = $"At most this many results ({DefaultLimit} by default).",
             HelpName = "n",
         };
-        var search = new Command("search", "Search the bundled docs by section (split at headings, not inside code fences). Title and heading matches weigh more than body matches, and sections matching every word come before sections matching some.") { words, limit };
+        var search = new Command("search", "Search the bundled docs by section (split at headings, not inside code fences). A section's page title, summary, heading and ancestor headings count toward matching, title and heading matches weigh more than body matches, and pages matching more words rank first.") { words, limit };
         Verb.Local(search, output, (parse, _) =>
         {
             var asked = parse.GetValue(words) ?? [];
@@ -106,7 +106,6 @@ internal static class DocsCommands
                     ["section"] = hit.Section,
                     ["anchor"] = hit.Anchor,
                     ["snippet"] = hit.Snippet,
-                    ["score"] = hit.Score,
                     ["command"] = Invocation.Command($"docs read {hit.Page}#{hit.Anchor}"),
                 });
             }

@@ -5,22 +5,36 @@
 // src/Aronia.Cli/Docs/pages/. A second run over the same site makes no diff. Nothing is written unless every page
 // is fetched and parsed.
 //
-//   node scripts/import-docs.mjs [base URL, default https://getaronia.com]
+//   node scripts/import-docs.mjs [base URL, default https://getaronia.com] [--allow-fewer-pages]
 //
-// Leaves out /docs/compare/** and the tag pages. Node built-ins only.
+// Leaves out /docs/compare/** and the tag pages. Refuses to replace a committed snapshot with
+// fewer than 80% of its pages unless --allow-fewer-pages is passed (an empty target folder is
+// allowed). Node built-ins only.
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const DEFAULT_BASE = "https://getaronia.com";
-const MIN_PAGES = 2;
 const CONCURRENCY = 6;
 const RETRIES = 6;
+const SHRINK_FLOOR_PERCENT = 80;
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pagesDir = path.join(root, "src", "Aronia.Cli", "Docs", "pages");
 
-const baseArg = (process.argv[2] ?? DEFAULT_BASE).trim();
+const args = process.argv.slice(2);
+const allowFewerPages = args.includes("--allow-fewer-pages");
+const positional = args.filter((arg) => !arg.startsWith("--"));
+const unknown = args.filter((arg) => arg.startsWith("--") && arg !== "--allow-fewer-pages");
+if (unknown.length > 0) {
+  console.error(`Unknown option: ${unknown[0]}`);
+  process.exit(1);
+}
+if (positional.length > 1) {
+  console.error("Usage: node scripts/import-docs.mjs [base URL] [--allow-fewer-pages]");
+  process.exit(1);
+}
+const baseArg = (positional[0] ?? DEFAULT_BASE).trim();
 if (!/^https?:\/\//i.test(baseArg)) {
   console.error(`The base URL must start with http:// or https://: '${baseArg}'.`);
   process.exit(1);
@@ -263,6 +277,14 @@ function listFiles(folder) {
   return files;
 }
 
+function countSnapshotPages() {
+  try {
+    return listFiles(pagesDir).filter((file) => file.endsWith(".md")).length;
+  } catch {
+    return 0;
+  }
+}
+
 async function main() {
   const llms = await fetchText("/llms.txt");
   const pages = new Map();
@@ -307,8 +329,9 @@ async function main() {
   if (!pages.has("index.md")) {
     throw new Error(`${base}llms.txt lists no docs index (/docs.md).`);
   }
-  if (pages.size < MIN_PAGES) {
-    throw new Error(`Only ${pages.size} docs page(s) listed at ${base}llms.txt (expected at least ${MIN_PAGES}): refusing to replace the snapshot.`);
+  const existing = countSnapshotPages();
+  if (!allowFewerPages && existing > 0 && pages.size * 100 < existing * SHRINK_FLOOR_PERCENT) {
+    throw new Error(`Only ${pages.size} docs page(s) listed at ${base}llms.txt, less than ${SHRINK_FLOOR_PERCENT}% of the ${existing} page(s) in the committed snapshot: refusing to replace it. Pass --allow-fewer-pages to allow this.`);
   }
   const pageIds = new Set([...pages.keys()].map(pageIdOf));
   const entries = [...pages.entries()].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));

@@ -67,21 +67,44 @@ public sealed class DocsCommandTests : IDisposable
             Assert.False(string.IsNullOrWhiteSpace((string?)item["section"]));
             Assert.False(string.IsNullOrWhiteSpace((string?)item["anchor"]));
             Assert.False(string.IsNullOrWhiteSpace((string?)item["snippet"]));
+            Assert.False(item.AsObject().ContainsKey("score"));
             Assert.Equal($"aronia docs read {item["page"]}#{item["anchor"]}", (string?)item["command"]);
         });
     }
 
+    [Theory]
+    [InlineData("contact form", "how-to/contact-form")]
+    [InlineData("define a content type", "tutorial/model-a-content-type")]
+    [InlineData("deploy to production docker", "how-to/deploy")]
+    [InlineData("navigation menu", "how-to/razor-front-end")]
+    [InlineData("image sizes srcset razor", "ref/js/client")]
+    [InlineData("add a second site", "how-to/add-a-site")]
+    [InlineData("backup restore sqlite", "how-to/sqlite")]
+    [InlineData("redirect old url", "topics/redirects")]
+    [InlineData("custom mcp tool", "how-to/add-an-mcp-tool")]
+    [InlineData("cache purge on publish", "how-to/cdn")]
+    [InlineData("template for a page type astro", "tutorial/render-it")]
+    [InlineData("upload images in seed plan", "ref/plan-format")]
+    [InlineData("signed image urls", "how-to/signed-image-urls")]
+    [InlineData("translate an entry", "how-to/translate-content")]
+    [InlineData("webhook signature retry", "ref/webhook-deliveries")]
+    public async Task Search_finds_the_right_page_in_the_top_three(string query, string expectedPage)
+    {
+        var result = (await _cli.RunAsync("docs", "search", query, "--limit", "5")).Ok();
+        var pages = result.Json["data"]!["items"]!.AsArray().Select(item => (string?)item!["page"]).ToList();
+        Assert.True(pages.Take(3).Contains(expectedPage),
+            $"Search '{query}' should rank {expectedPage} in the top 3; got: {string.Join(", ", pages.Take(3))}");
+    }
+
     [Fact]
-    public async Task Search_ranks_title_and_heading_matches_first_and_all_words_before_some()
+    public async Task Search_matches_page_context_and_ranks_title_and_heading_matches_first()
     {
         var library = DocLibrary.Embedded;
-        // Every matching section that has all words comes before any section with only some.
-        var hits = DocSearch.Search(library, ["changeset", "publish", "dry"], 1000);
-        Assert.NotEmpty(hits);
-        Assert.Contains(hits, hit => hit.AllWords);
-        Assert.Contains(hits, hit => !hit.AllWords);
-        var firstPartial = hits.ToList().FindIndex(hit => !hit.AllWords);
-        Assert.All(hits.Skip(firstPartial), hit => Assert.False(hit.AllWords));
+        var contact = DocSearch.Search(library, ["contact", "form"], 8);
+        Assert.NotEmpty(contact);
+        Assert.Equal("how-to/contact-form", contact[0].Page);
+        Assert.Equal("add-a-contact-form", contact[0].Anchor);
+        Assert.All(contact.Where(hit => hit.Page == "how-to/contact-form"), hit => Assert.True(hit.AllWords));
 
         // A heading match outranks a passing mention in a body.
         var writeMode = DocSearch.Search(library, ["[WriteMode]"], 8);
@@ -95,8 +118,8 @@ public sealed class DocsCommandTests : IDisposable
         Assert.InRange(items.Count, 1, 8);
         Assert.Equal(8, (int)result.Json["data"]!["limit"]!);
 
-        // A page-level title match comes up for its sections.
-        var byTitle = DocSearch.Search(library, ["content model"], 5);
+        // A page-level title and summary match comes up before later sections.
+        var byTitle = DocSearch.Search(library, ["content", "model"], 5);
         Assert.Contains(byTitle.Take(3), hit => hit.Page == "topics/content-model");
 
         var limited = (await _cli.RunAsync("docs", "search", "the", "--limit", "2")).Ok();
@@ -113,11 +136,84 @@ public sealed class DocsCommandTests : IDisposable
             ("title", "# Alpha\n\n## Intro\n\nNothing else here either.\n"),
         ]);
         var hits = DocSearch.Search(library, ["alpha"], 10);
-        Assert.Equal(4, hits.Count);
-        Assert.Equal("body", hits[^1].Page);
-        Assert.Contains(hits.Take(3), hit => hit.Page == "heading");
-        Assert.Contains(hits.Take(3), hit => hit.Page == "title");
-        Assert.DoesNotContain(hits.Take(3), hit => hit.Page == "body");
+        Assert.Equal(5, hits.Count);
+        Assert.Equal("title", hits[0].Page);
+        Assert.Equal("heading", hits[1].Page);
+        Assert.Equal("body", hits[2].Page);
+        Assert.Equal("alpha", hits[0].Anchor);
+        Assert.Equal("intro", hits[3].Anchor);
+    }
+
+    [Fact]
+    public void Search_ignores_question_words_folds_plurals_and_keeps_identifiers_exact()
+    {
+        var library = DocLibrary.FromPages(
+        [
+            ("contact", "# Add a contact form\n\nLet editors build forms.\n\n## Steps\n\nAdd the fields.\n"),
+            ("plural", "# Image guide\n\n## Sizes\n\nUse widths for a srcset.\n"),
+            ("identifier", "# Code\n\n## Fields\n\nUse `Refs<T>` and `--storage`.\n"),
+            ("parts", "# Fields\n\n## Notes\n\nRefs and storage are words, and t is a letter.\n"),
+        ]);
+        Assert.Equal(["add", "contact", "form"], DocSearch.QueryTerms(["how", "do", "i", "add", "a", "contact", "forms"]));
+        var contact = DocSearch.Search(library, ["how", "do", "i", "add", "a", "contact", "forms"], 5);
+        Assert.Equal("contact", contact[0].Page);
+        Assert.Equal("add-a-contact-form", contact[0].Anchor);
+
+        var plural = DocSearch.Search(library, ["images", "sizes"], 5);
+        Assert.Equal("plural", plural[0].Page);
+
+        var refs = DocSearch.Search(library, ["Refs<T>"], 5);
+        Assert.Equal("identifier", refs[0].Page);
+        var storage = DocSearch.Search(library, ["--storage"], 5);
+        Assert.Equal("identifier", storage[0].Page);
+
+        // Question words alone still search, rather than returning nothing.
+        Assert.NotEmpty(DocSearch.Search(library, ["the"], 5));
+    }
+
+    [Fact]
+    public void Search_uses_front_matter_tags_as_page_context()
+    {
+        var library = DocLibrary.FromPages(
+        [
+            ("tagged", "---\ntags: [gadget, gizmo]\n---\n# A page\n\n## Intro\n\nNothing about the word here.\n"),
+        ]);
+        var hits = DocSearch.Search(library, ["gadget"], 5);
+        Assert.NotEmpty(hits);
+        Assert.All(hits, hit => Assert.Equal("tagged", hit.Page));
+    }
+
+    [Fact]
+    public void Search_caps_results_per_page_unless_fewer_pages_match_than_the_limit()
+    {
+        var many = DocSearch.Search(DocLibrary.Embedded, ["form"], 8);
+        Assert.True(many.Select(hit => hit.Page).Distinct(StringComparer.Ordinal).Count() >= 8);
+        Assert.All(many.GroupBy(hit => hit.Page), group => Assert.True(group.Count() <= 2));
+
+        var one = DocLibrary.FromPages(
+        [
+            ("one", "# One\n\n## First\n\nAlpha.\n\n## Second\n\nAlpha.\n\n## Third\n\nAlpha.\n"),
+        ]);
+        var hits = DocSearch.Search(one, ["alpha"], 3);
+        Assert.Equal(3, hits.Count);
+        Assert.All(hits, hit => Assert.Equal("one", hit.Page));
+    }
+
+    [Fact]
+    public void Search_ranks_link_list_pages_below_the_pages_they_point_to()
+    {
+        var library = DocLibrary.FromPages(
+        [
+            ("index", "# Widgets\n\n## In this section\n\n- [Widget guide](/docs/widget)\n- [Widget reference](/docs/widget-ref)\n- [Widget FAQ](/docs/faq)\n- [Widget changelog](/docs/changelog)\n"),
+            ("widget", "# Widget guide\n\n## Install\n\nWidget details.\n"),
+            ("widget-ref", "# Widget reference\n\n## Options\n\nWidget options.\n"),
+            ("faq", "# Widget FAQ\n\n## Questions\n\nWidget questions.\n"),
+            ("changelog", "# Widget changelog\n\n## Changes\n\nWidget changes.\n"),
+        ]);
+        var hits = DocSearch.Search(library, ["widget"], 5);
+        Assert.Equal(5, hits.Count);
+        Assert.Equal("index", hits[^1].Page);
+        Assert.DoesNotContain(hits.Take(4), hit => hit.Page == "index");
     }
 
     [Fact]
