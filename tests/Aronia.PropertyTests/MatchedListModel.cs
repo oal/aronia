@@ -914,37 +914,22 @@ internal sealed class MatchedModel
                 originalViews[l] = views[l].Clone();
             }
             var written = new HashSet<int>();
-            // First: each language already in the changeset, in the site's order, into every entering draft.
-            foreach (var source in existing)
+            // Differences carry in the site's order: each existing draft into every other language, then each
+            // entering draft into every other language. An untouched never-published draft carries nothing and only
+            // receives.
+            void CarryFrom(int source)
             {
-                var sourceBase = EffectiveBaseFor(source);
-                var sourceCurrent = Changeset[source]!;
-                if (!HasCarriage(sourceBase.Inputs, sourceCurrent.Inputs))
+                if (IsUntouched(source))
                 {
-                    continue;
+                    return;
                 }
-                foreach (var target in entering)
-                {
-                    var before = views[target];
-                    var after = before.Clone();
-                    after.Inputs = CarryInputs(sourceBase.Inputs, sourceCurrent.Inputs, before.Inputs);
-                    if (!SameInputs(before.Inputs, after.Inputs))
-                    {
-                        views[target] = after;
-                        written.Add(target);
-                    }
-                }
-            }
-            // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts and live languages without one.
-            foreach (var source in entering)
-            {
                 var sourceBase = EffectiveBaseFor(source);
                 var sourceCurrent = views[source];
                 if (!HasCarriage(sourceBase.Inputs, sourceCurrent.Inputs))
                 {
-                    continue;
+                    return;
                 }
-                var targets = entering.Where(l => l != source).Concat(existing).Concat(liveUndrafted)
+                var targets = entering.Where(l => l != source).Concat(existing.Where(l => l != source)).Concat(liveUndrafted)
                     .Distinct().OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
                 foreach (var target in targets)
                 {
@@ -957,6 +942,14 @@ internal sealed class MatchedModel
                         written.Add(target);
                     }
                 }
+            }
+            foreach (var source in existing)
+            {
+                CarryFrom(source);
+            }
+            foreach (var source in entering)
+            {
+                CarryFrom(source);
             }
             // The write comes after: its entering rights are checked before the patch is applied. Leases wait until the
             // patch says which fields change.

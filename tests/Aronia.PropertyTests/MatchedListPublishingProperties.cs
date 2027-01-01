@@ -862,6 +862,10 @@ internal sealed class MatchedListPublishingModel
         List<PubItem> Base(int locale) => untouched.Contains(locale) ? [] : BaseItems(locale);
         void CarryInto(int source, IEnumerable<int> targetList)
         {
+            if (untouched.Contains(source))
+            {
+                return;
+            }
             var sourceBase = Base(source);
             var sourceCurrent = Copy(_changeset[source]!);
             if (!StructureChanged(sourceBase, sourceCurrent))
@@ -897,19 +901,13 @@ internal sealed class MatchedListPublishingModel
                 }
             }
         }
-        // First: each language already in the changeset, in the site's order, into every entering draft.
-        foreach (var source in existing)
+        // Differences carry in site order: each existing draft into every other language, then each entering draft
+        // into every other language. An untouched never-published draft carries nothing and only receives.
+        var targets = InSiteOrder(entering.Concat(existing)
+            .Concat(Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l))));
+        foreach (var source in existing.Concat(entering))
         {
-            CarryInto(source, entering);
-        }
-        // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts
-        // and the live languages without a changeset draft.
-        foreach (var source in entering)
-        {
-            var targets = InSiteOrder(entering.Where(l => l != source)
-                .Concat(existing)
-                .Concat(Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l))));
-            CarryInto(source, targets);
+            CarryInto(source, targets.Where(l => l != source));
         }
         // Last, untouched never-published entering drafts take the language already there, or a live one,
         // while items that differ only because published versions differ stay different.
@@ -1822,6 +1820,21 @@ internal static class MatchedListPublishingPrograms
             new PubRemove(MatchedListPublishingModel.En),
             new PubRemove(MatchedListPublishingModel.Nb),
             new PubPublishChangeset(),
+        ],
+    ];
+
+    /// <summary>Programs where languages enter or re-enter a changeset after another language changed its list.</summary>
+    public static PubCommand[][] Enterings() =>
+    [
+        // Issue 1160: all languages move in, en inserts c and removes a, nb and de leave, de enters again.
+        // The removal reaches nb too, so every language in the changeset has c.
+        [
+            new PubFork(MatchedListPublishingModel.En, Move: true, All: true),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Insert, "c", "C en"),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "a", null),
+            new PubRemove(MatchedListPublishingModel.Nb),
+            new PubRemove(MatchedListPublishingModel.De),
+            new PubFork(MatchedListPublishingModel.De),
         ],
     ];
 
@@ -2773,6 +2786,10 @@ public sealed class MatchedListPublishingProperties(ITestOutputHelper output)
             await runner.RunAsync(program);
         }
         foreach (var program in MatchedListPublishingPrograms.FirstPublishes())
+        {
+            await runner.RunAsync(program);
+        }
+        foreach (var program in MatchedListPublishingPrograms.Enterings())
         {
             await runner.RunAsync(program);
         }

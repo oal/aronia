@@ -1736,4 +1736,196 @@ public sealed class MatchedListEnteringTests
 
         static List<string?> Options(JsonNode entry) => [.. FieldsOf(InputAt(entry, "b"))["options"]!.AsArray().Select(o => (string?)o!["key"])];
     }
+
+    private static Task<Reply> RemoveEntryWithMoveAsync(AroniaTestHost host, string changeset, string entry, bool move, params string[] parts) =>
+        host.Authoring.PostJson($"changesets/{changeset}/entries/{entry}/remove", new JsonObject
+        {
+            ["parts"] = new JsonArray([.. parts.Select(p => (JsonNode)p)]),
+            ["move"] = move,
+        });
+
+    private static async Task<string> CreateWithLocalesAsync(AroniaTestHost host, string[] keys, string[] published)
+    {
+        var inputs = keys.Select(k => Input(k, k.ToUpperInvariant() + " en")).ToArray();
+        var id = await CreateAsync(host, "Form", inputs);
+        foreach (var (locale, title) in new[] { ("nb", "Skjema"), ("de", "Formular") })
+        {
+            var other = keys.Select(k => Input(k, k.ToUpperInvariant() + " " + locale)).ToArray();
+            (await AddLocaleAsync(host, id, locale, Fields(title, other))).Expect(HttpStatusCode.Created);
+        }
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray([.. published.Select(p => (JsonNode)p)]) }))
+            .Expect(HttpStatusCode.OK);
+        return id;
+    }
+
+    /// <summary>
+    /// Issue 1160: moving all languages into a changeset, changing one language's items, taking the others out
+    /// and adding one back leaves every language in the changeset with the same items. Spec 03, "Layers and
+    /// revisions": "leaving every language in the changeset with the same items, order and invariant values except
+    /// differences only between published versions".
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Removing_and_readding_a_language_in_a_changeset_keeps_the_languages_alike(bool moveOut)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "Issue 1160");
+        (await AddEntryAsync(host, changeset, id, ["en", "nb", "de"], move: true)).Expect(HttpStatusCode.OK);
+
+        var written = (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") },
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost" &&
+            ((string?)w["message"] ?? "").Contains("'de'", StringComparison.Ordinal));
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["c"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+        var checkpointHoldsDe = false;
+        var checkpoints = (await host.Authoring.GetJson($"entries/{id}/versions?locale=de&kind=checkpoint&changeset={changeset}"))
+            .Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        foreach (var checkpoint in checkpoints.OfType<JsonObject>())
+        {
+            var read = (await host.Authoring.GetJson($"entries/{id}/versions/{checkpoint["id"]}"))
+                .Expect(HttpStatusCode.OK).Json.ToJsonString();
+            if (read.Contains("A de", StringComparison.Ordinal))
+            {
+                checkpointHoldsDe = true;
+                break;
+            }
+        }
+        Assert.True(checkpointHoldsDe, "a checkpoint of de holds its removed text");
+
+        (await RemoveEntryWithMoveAsync(host, changeset, id, moveOut, "nb", "de")).Expect(HttpStatusCode.OK);
+        var added = (await AddEntryAsync(host, changeset, id, ["de"])).Expect(HttpStatusCode.OK).Json;
+        Assert.Contains(added["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost" &&
+            ((string?)w["message"] ?? "").Contains("'nb'", StringComparison.Ordinal));
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["c"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+        Assert.Equal("C en", (string?)FieldsOf(InputAt(await EntryAsync(host, id, "en", changeset), "c"))["label"]);
+    }
+
+    [Fact]
+    public async Task Adding_nb_back_leaves_de_out_of_the_changeset()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "Issue 1160 nb");
+        (await AddEntryAsync(host, changeset, id, ["en", "nb", "de"], move: true)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") },
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        (await RemoveEntryWithMoveAsync(host, changeset, id, false, "nb", "de")).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["nb"])).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(["c"], Keys(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(["c"], Keys(await EntryAsync(host, id, "nb", changeset)));
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        Assert.DoesNotContain(drafts.OfType<JsonObject>(),
+            d => (string?)d["locale"] == "de" && (string?)d["changeset"]?["id"] == changeset);
+    }
+
+    /// <summary>
+    /// Issue 1160: a language entering later receives the item insertion, removal and move, and the invariant
+    /// change, of a language already in the changeset. Spec 03, "Layers and revisions".
+    /// </summary>
+    [Theory]
+    [InlineData("insert", "a,c")]
+    [InlineData("remove", "")]
+    [InlineData("move", "b,a")]
+    [InlineData("invariant", "a")]
+    public async Task A_change_to_one_language_reaches_who_enters_later(string action, string expected)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        string[] keys = action == "move" ? ["a", "b"] : ["a"];
+        var id = await CreateWithLocalesAsync(host, keys, ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "Issue 1160 " + action);
+        (await AddEntryAsync(host, changeset, id, ["en", "nb", "de"], move: true)).Expect(HttpStatusCode.OK);
+        var set = new JsonObject();
+        JsonArray? ops = action switch
+        {
+            "insert" => [new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") }],
+            "remove" => [new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }],
+            "move" => [new JsonObject { ["op"] = "move", ["path"] = "inputs", ["key"] = "b", ["before"] = "a" }],
+            "invariant" => null,
+            _ => throw new InvalidOperationException(),
+        };
+        if (action == "invariant")
+        {
+            set = new JsonObject { ["inputs[k:a].name"] = "en-name" };
+        }
+        (await PatchAsync(host, id, "en", set, changeset, ops)).Expect(HttpStatusCode.OK);
+        (await RemoveEntryWithMoveAsync(host, changeset, id, false, "nb", "de")).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["de"])).Expect(HttpStatusCode.OK);
+
+        var expectedKeys = expected.Length == 0 ? Array.Empty<string?>() : expected.Split(',').Select(k => (string?)k).ToArray();
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(expectedKeys, Keys(entry));
+            if (action == "invariant")
+            {
+                Assert.Equal("en-name", (string?)FieldsOf(InputAt(entry, "a"))["name"]);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Two_languages_removed_and_readded_keep_the_languages_alike()
+    {
+        // Both published.
+        await using (var host = await StartLocalesAsync(null, ["en", "nb"], "en"))
+        {
+            var id = await CreateAsync(host, "Form", Input("a", "A en"));
+            (await AddLocaleAsync(host, id, "nb", Fields("Skjema", Input("a", "A nb")))).Expect(HttpStatusCode.Created);
+            (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+            var changeset = await CreateChangesetAsync(host, "Issue 1160 two published");
+            (await AddEntryAsync(host, changeset, id, ["en", "nb"], move: true)).Expect(HttpStatusCode.OK);
+            (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+                new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") },
+                new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+            (await RemoveEntryWithMoveAsync(host, changeset, id, false, "nb")).Expect(HttpStatusCode.OK);
+            (await AddEntryAsync(host, changeset, id, ["nb"])).Expect(HttpStatusCode.OK);
+            Assert.Equal(["c"], Keys(await EntryAsync(host, id, "en", changeset)));
+            Assert.Equal(["c"], Keys(await EntryAsync(host, id, "nb", changeset)));
+        }
+        // One published, one never published.
+        await using (var host = await StartLocalesAsync(null, ["en", "de"], "en"))
+        {
+            var id = await CreateAsync(host, "Form", Input("a", "A en"));
+            (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+            (await AddLocaleAsync(host, id, "de", Fields("Formular", Input("a", "A de")))).Expect(HttpStatusCode.Created);
+            var changeset = await CreateChangesetAsync(host, "Issue 1160 two shared");
+            (await AddEntryAsync(host, changeset, id, ["en", "de"], move: true)).Expect(HttpStatusCode.OK);
+            (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+                new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") },
+                new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+            (await RemoveEntryWithMoveAsync(host, changeset, id, false, "de")).Expect(HttpStatusCode.OK);
+            (await AddEntryAsync(host, changeset, id, ["de"])).Expect(HttpStatusCode.OK);
+            Assert.Equal(["c"], Keys(await EntryAsync(host, id, "en", changeset)));
+            Assert.Equal(["c"], Keys(await EntryAsync(host, id, "de", changeset)));
+        }
+    }
+
+    [Fact]
+    public async Task All_languages_published_keep_the_changesets_items_alike()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb", "de"]);
+        var changeset = await CreateChangesetAsync(host, "Issue 1160 all published");
+        (await AddEntryAsync(host, changeset, id, ["en", "nb", "de"], move: true)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), changeset, ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C en") },
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        (await RemoveEntryWithMoveAsync(host, changeset, id, false, "nb", "de")).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["de"])).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["c"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
 }

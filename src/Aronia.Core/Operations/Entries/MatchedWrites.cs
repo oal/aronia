@@ -716,15 +716,14 @@ internal static class MatchedWrites
     internal sealed record EnteringPlan(LoadedEntry Loaded, IReadOnlyList<ReconcileWrite> Writes);
 
     /// <summary>
-    /// Plans how the languages of a changeset are kept alike when languages enter it. Every language that enters,
-    /// from the shared draft or from the published version, is reconciled with the languages already in the changeset:
-    /// first each existing draft's difference from its base is carried into the entering drafts, then each entering
-    /// draft's difference from its base is carried into the other entering drafts, the existing drafts and the live
-    /// languages without a changeset draft. Every language with a difference is a source, in the site's order of
-    /// languages. For a never-published language the base is a live language's published list, or empty when none is
-    /// live; its list that nobody changed has no difference and only receives. The changeset's own invariant values and order win, keeping the shared value in a checkpoint and warning
-    /// with textsLost naming the item. Texts that are lost are checkpointed and warned the same way. The returned
-    /// loaded entry has each changed draft's view updated in memory; nothing is saved.
+    /// Plans how the languages of a changeset are kept alike when languages enter it. Every language with a
+    /// difference is a source, in the site's order of languages: existing drafts' differences first, then entering
+    /// drafts', each carried into every other entering draft, existing draft and live language without a changeset
+    /// draft. For a never-published language the base is a live language's published list, or empty when none is
+    /// live; an untouched never-published list carries nothing and only receives. The changeset's own invariant values
+    /// and order win, keeping the shared value in a checkpoint and warning with textsLost naming the item. Texts that
+    /// are lost are checkpointed and warned the same way. The returned loaded entry has each changed draft's view
+    /// updated in memory; nothing is saved.
     /// </summary>
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true,
@@ -887,6 +886,10 @@ internal static class MatchedWrites
                 var lostFields = new List<string>();
                 foreach (var field in fields)
                 {
+                    if (Untouched(sourceLocale, field))
+                    {
+                        continue;
+                    }
                     var oldList = sourceBase[field.Key] as JsonArray;
                     var newList = sourceCurrent[field.Key] as JsonArray;
                     if (!HasDifference(ctx.Schema, field, oldList, newList))
@@ -912,14 +915,10 @@ internal static class MatchedWrites
                 }
             }
         }
-        // First: each language already in the changeset, in the site's order, into every entering draft.
-        foreach (var source in existingSet)
-        {
-            CarryFrom(source, enteringSet);
-        }
-        // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts
-        // and the live languages without a changeset draft.
-        foreach (var source in enteringSet)
+        // Differences carry in the site's order: each existing draft into every other language, then each
+        // entering draft into every other language. An untouched never-published draft carries nothing and only
+        // receives.
+        foreach (var source in existingSet.Concat(enteringSet))
         {
             CarryFrom(source, targets.Where(l => l != source).ToList());
         }
