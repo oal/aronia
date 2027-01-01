@@ -117,7 +117,7 @@ export const STEPS = [
   row("pnpm-test", "pnpm -r --no-bail test -t '^(?!.*\\[timing\\])'", { deps: ["pnpm-build", "playwright"] }),
   row("storybook", "pnpm --filter @aronia-cms/admin build-storybook"),
   row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh", { deps: ["pnpm-build", "playwright"] }),
-  row("gate-tests", "node --test scripts/gate.test.mjs scripts/coverage.test.mjs", { deps: [] }),
+  row("gate-tests", "node --test scripts/gate.test.mjs scripts/coverage.test.mjs scripts/import-docs.test.mjs", { deps: [] }),
   ...TIMING_SUITES.map(([p, sqlite]) => timingTest(p, sqlite)),
   // Only the files that have such a test: loading the others takes most of the time. No file at all is an error.
   row("timing-npm", TIMING_PACKAGES.map((p) => `(cd packages/${p.split("/")[1]} && files=$(grep -rlF '[timing]' test src --include='*.test.*') && pnpm exec vitest run --no-file-parallelism -t '\\[timing\\]' $files)`).join(" && "),

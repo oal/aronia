@@ -36,7 +36,7 @@ dotnet new aronia -n Example --frontend razor   # or tanstack (default), astro, 
 cd Example && aspire run                        # or: dotnet aronia dev
 ```
 
-Pass `--starter blog` for a ready-to-edit blog, `--storage sqlite` to run without a container, or `--skill` to add a skill for coding agents. Follow the **[Tutorial](https://getaronia.com/docs/tutorial)** from here to model a type, render it, let an agent draft an edit, and publish it.
+Pass `--starter blog` for a ready-to-edit blog or `--storage sqlite` to run without a container. Agent files for coding agents (`AGENTS.md`, `CLAUDE.md` and the skill) are included by default; `--skill false` leaves them out. Follow the **[Tutorial](https://getaronia.com/docs/tutorial)** from here to model a type, render it, let an agent draft an edit, and publish it.
 
 ## Content as C#
 

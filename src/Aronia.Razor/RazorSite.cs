@@ -74,7 +74,9 @@ public sealed class RazorSiteOptions
 
     /// <summary>
     /// Who publishes the site, in the pages' structured data, as schema.org describes an <c>Organization</c>:
-    /// <c>new JsonObject { ["@type"] = "Organization", ["name"] = "Example AS" }</c>.
+    /// <c>new JsonObject { ["@type"] = "Organization", ["name"] = "Example AS" }</c>. Relative string <c>url</c>,
+    /// <c>logo</c> and <c>image</c> values are made absolute on each page's origin, so one organization serves a host with
+    /// several origins.
     /// </summary>
     public JsonObject? Organization { get; set; }
 

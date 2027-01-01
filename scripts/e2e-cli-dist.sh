@@ -39,9 +39,11 @@ file "$WORK/publish/aronia" | grep -q "ELF 64-bit" || fail "the binary isn't a n
 ok "one native executable ($(du -h "$WORK/publish/aronia" | cut -f1)), reporting $VERSION"
 cp "$WORK/publish/aronia" "$WORK/bin/linux-x64/aronia"
 cp LICENSE "$WORK/publish/LICENSE"
-tar -C "$WORK/publish" -czf "$WORK/dist/aronia-$VERSION-linux-x64.tar.gz" aronia LICENSE
+cp src/Aronia.Cli/Docs/LICENSE.md "$WORK/publish/LICENSE-docs.md"
+tar -C "$WORK/publish" -czf "$WORK/dist/aronia-$VERSION-linux-x64.tar.gz" aronia LICENSE LICENSE-docs.md
 (cd "$WORK/dist" && sha256sum aronia-* > SHA256SUMS && sha256sum -c SHA256SUMS >/dev/null) || fail "the checksum doesn't verify"
-ok "archived with LICENSE and its SHA-256"
+tar -xzOf "$WORK/dist/aronia-$VERSION-linux-x64.tar.gz" LICENSE-docs.md | grep -q "CC BY-SA 4.0" || fail "the archive has no LICENSE-docs.md"
+ok "archived with LICENSE, LICENSE-docs.md and its SHA-256"
 
 step "npm: the aronia-cms wrapper and @aronia-cms/cli-linux-x64, installed from tarballs; npx aronia-cms"
 # pack-npm.mjs stamps the version into packages/*/package.json and restores them afterwards. Other steps read those files
@@ -73,6 +75,7 @@ for pkg in "$WRAPPER" "$PLATFORM"; do
     || fail "$(basename "$pkg") isn't MPL-2.0 with a repository"
   tar -xzOf "$pkg" package/LICENSE | sed -n 1p | grep -q "Mozilla Public License Version 2.0" || fail "$(basename "$pkg") has no LICENSE"
 done
+tar -xzOf "$PLATFORM" package/LICENSE-docs.md | grep -q "CC BY-SA 4.0" || fail "$(basename "$PLATFORM") has no LICENSE-docs.md"
 for pkg in "$WORK"/npm-all/*.tgz; do
   tar -xzf "$pkg" -O package/LICENSE >/dev/null 2>&1 || fail "$(basename "$pkg") has no LICENSE"
 done

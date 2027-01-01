@@ -196,7 +196,7 @@ state is said in words, with colour as a second channel.
 
 **Key Characteristics:**
 - Few colours, one job each: violet acts, teal means "in a changeset", amber asks for attention.
-- Where edits go is always visible in the frame, never only in a banner.
+- Where edits go shows in the frame, never only a banner.
 - Agents are named, with a spark; they get no colour.
 - White panels with hairlines on a cool ground; never cards inside cards.
 - Figtree for everything but code; sentence case everywhere.
@@ -304,7 +304,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **What a page puts in the bar:** `<BarSlot place="modes">`, `<BarSlot place="state">` (a `.bar-state`: a 16 px icon and a word) and
   `<BarSlot place="action">`, at most one main action. **The bar's size follows its own room in rem** (`data-size`: wide, medium, rows, small,
   phone, narrow, tight), so larger text makes it smaller. At `rows` the modes are a row over the rest. The page's name gives way before the
-  layer's.
+  layer's, and both before the action.
 - **What a page puts in the panel:** `<PanelSlot place="site">` or `<PanelSlot place="today">`, at the top of that tab.
 - **A low window** (560 px high or lower): the panel scrolls as one, its tabs staying at the top. Above that the assistant's
   conversation is at least 180 px high, and its tab scrolls when the rest doesn't fit.
@@ -450,7 +450,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - People, Statistics, System, the person's settings and the schema plan: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
   `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each, with its state and its own buttons on that row) or a table card, never a card in a card, `--space-5` apart. A name that leads to its page is a link in `--accent`, underlined. Tabs and page are at most `--document-width` (960 px).
 - The main action is a `BarAction` in the bar. Buttons on the page are secondary, and danger ones come last.
-- `Read` shows what loads, failed or is there, and `SectionHost` the same for an extension's section; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
+- `Read` shows what loads, failed or is there; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
@@ -489,8 +489,8 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **The assistant's mark** (`.waits-mark`): on its tab, and on the panel's button while the panel is closed. 18 px round and amber
   with "?" for a question or "!" for a turn that didn't finish; a 10 px dot for an answer, violet on the tab and `--bar-ink` on the bar.
 - **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
-  `--on-accent` and 600; smaller in the foot, a long name cut.
-- **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis.
+  `--on-accent` and 600; smaller and in one row in the foot, a long name cut.
+- **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis; the bar-end never shrinks.
 - **The drawer's tabs** are the panel's control; a problem count is an amber token.
 
 ### The working-in switch (signature)

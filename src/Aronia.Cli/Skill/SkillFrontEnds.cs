@@ -109,7 +109,7 @@ internal static class SkillFrontEnds
     internal static bool SamePath(string left, string right) =>
         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(left)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(right)), StringComparison.Ordinal);
 
-    private static bool Inside(string root, string path)
+    internal static bool Inside(string root, string path)
     {
         var relative = Path.GetRelativePath(root, path);
         return relative == "." || (!Path.IsPathRooted(relative) && relative != ".." && !relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal));
