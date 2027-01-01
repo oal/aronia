@@ -16,14 +16,17 @@ import { da } from "../src/i18n/da.js";
 import { sv } from "../src/i18n/sv.js";
 import { de } from "../src/i18n/de.js";
 import { fr } from "../src/i18n/fr.js";
+import { rememberHeight, resetExtensionHeightsForTests } from "../src/extensions/heights.js";
 import { resetExtensionEditorsForTests, resetExtensionReportsForTests } from "../src/extensions/ExtensionFieldEditor.js";
 import { EXTENSION_LOAD_TIMEOUT_MS, extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
 import {
   Button,
   CheckboxField,
+  FieldProblems,
   Notice,
   SelectField,
   TextInputField,
+  TimeField,
   useAdminLanguage,
   useAuthoring,
   useMessages,
@@ -60,6 +63,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
   localStorage.clear();
+  resetExtensionHeightsForTests();
 });
 
 interface Shown {
@@ -193,6 +197,15 @@ describe("choosing and loading an extension's editor", () => {
     expect(shown.view().session.valueAt("nextWeek")).toBe("2026-W02");
   });
 
+  it("keeps a place as high as the editor was last time while it loads", async () => {
+    extensionLoader.importScript = () => new Promise(() => undefined);
+    rememberHeight("week/week", 312);
+    show({ fields: [field(), field({ key: "nextWeek", label: "Next week" })], values: { week: "2026-W01" } });
+    const boxes = await screen.findAllByTestId("extension-loading");
+    // The one without a value hasn't been seen: one control's height.
+    expect(boxes.map((box) => box.style.getPropertyValue("--extension-height"))).toEqual(["312px", "40px"]);
+  });
+
   it("keeps the built-in editor, silently, when no extension of the field's name is registered", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const requested: string[] = [];
@@ -277,7 +290,7 @@ describe("when an extension cannot be used", () => {
     const input = await screen.findByRole<HTMLInputElement>("textbox", { name: "Week" });
     expect(input.value).toBe(value);
     expect(await screen.findByTestId("extension-fallback")).toBeTruthy();
-    expect(screen.getByTestId("extension-fallback").textContent).toBe("Its own editor couldn't be used. The built-in editor is shown.");
+    expect(screen.getByTestId("extension-fallback").textContent).toBe("The usual editor isn't available now, so here is a simpler one. It saves as usual.");
     expect(screen.queryByTestId("ext-editor")).toBeNull();
   };
 
@@ -380,6 +393,67 @@ describe("when an extension cannot be used", () => {
     expect(errors.mock.calls.flat().map((part) => (part instanceof Error ? part.message : String(part))).join(" ")).toContain("effect broke");
   });
 
+  it("keeps a name on the built-in editor when the extension labels its own as a group", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves(
+      editorWith(() => {
+        throw new Error("render broke");
+      }, "group"),
+    );
+    show({ fields: [field()], values: { week: "2026-W01" } });
+    await expectFallback();
+    expect(document.querySelector('label[for="f-week"]')?.textContent).toBe("Week");
+  });
+
+  it("keeps a group around built-in controls when the extension labels its own as one input", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves(
+      editorWith(() => {
+        throw new Error("render broke");
+      }, "input"),
+    );
+    show({
+      fields: [field({ key: "schedule", kind: "object", object: "Schedule", label: "Schedule" })],
+      objects: [{ name: "Schedule", fields: [{ key: "monday", kind: "text", label: "Monday" }] }],
+      values: { schedule: { monday: "09:00" } },
+    });
+    await screen.findByTestId("extension-fallback");
+    expect(screen.getByRole("group", { name: "Schedule" }).contains(screen.getByRole("textbox", { name: "Monday" }))).toBe(true);
+  });
+
+  it("says nothing about saving when the field can't be changed", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    show({ fields: [field()], values: { week: "2026-W01" }, readOnly: true }, [{ ...WEEK, api: 2 }]);
+    expect((await screen.findByTestId("extension-fallback")).textContent).toBe("The usual editor isn't available now, so here is a simpler one.");
+  });
+
+  it("mounts the built-in editor once when the extension's editor throws", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let broken = false;
+    let again: () => void = () => undefined;
+    serves(
+      editorWith(() => {
+        const [, draw] = useState(0);
+        again = () => draw((n) => n + 1);
+        if (broken) throw new Error("render broke");
+        return <div data-testid="ext-editor">editor</div>;
+      }),
+    );
+    show({ fields: [field()], values: { week: "2026-W01" } });
+    await screen.findByTestId("ext-editor");
+    const seen = new Set<Node>();
+    const observer = new MutationObserver((records) => {
+      for (const record of records) for (const node of record.addedNodes) if (node instanceof Element && (node.matches(".extension-fallback") || node.querySelector(".extension-fallback"))) seen.add(node);
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    broken = true;
+    act(() => again());
+    await expectFallback();
+    await act(async () => Promise.resolve());
+    observer.disconnect();
+    expect(seen.size).toBe(1);
+  });
+
   it("does not lose the value when an event handler in the editor throws", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     serves(
@@ -480,7 +554,9 @@ describe("the admin's extension runtime", () => {
             <TextInputField label="Text" value={String(props.value ?? "")} onChange={() => undefined} />
             <SelectField label="Choice" value="a" onChange={() => undefined} options={[{ id: "a", label: "A" }]} />
             <CheckboxField isSelected onChange={() => undefined}>Checked</CheckboxField>
-            <Button onPress={() => undefined}>Press</Button>
+            <TimeField label="Opens" value="09:30:00" onChange={() => undefined} />
+            <FieldProblems id="p" problems={[{ path: "", code: "invalid", message: "Pick another week" }]} />
+            <Button onPress={() => undefined} aria-expanded={false} aria-controls="p">Press</Button>
           </div>
         );
       }),
@@ -495,12 +571,15 @@ describe("the admin's extension runtime", () => {
     expect(screen.getByRole("textbox", { name: "Text" })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Choice/ })).toBeTruthy();
     expect(screen.getByRole("checkbox")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Press" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Opens" }).textContent).toContain("09:30");
+    expect(document.querySelector('#p [data-code="invalid"]')?.textContent).toBe("Pick another week");
+    expect(screen.getByRole("button", { name: "Press" }).getAttribute("aria-expanded")).toBe("false");
   });
 
   it("has the fallback hint in all six UI languages", () => {
     for (const catalog of [en, nb, da, sv, de, fr]) {
       expect(catalog["form.extensionFallback"].length).toBeGreaterThan(0);
+      expect(catalog["form.extensionFallback.saved"].length).toBeGreaterThan(0);
     }
   });
 

@@ -1,18 +1,20 @@
 // Draws a field with an extension's editor (ADR 0046, docs/spec/13-admin.md#extensions). The extension is imported
-// when the field is first shown, once for every field that uses it. While it loads, the admin's loading indicator
-// stands in the field's place and nothing is typeable. On a wrong API version, a failed import, a missing editor
-// export, a 10-second timeout or a render throw, the built-in editor takes over with the form's latest value, says
-// so under the field, and stays for as long as the form is open.
-import { Component, useCallback, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+// when the field is first shown, once for every field that uses it. While it loads, a box as high as the editor was last
+// time keeps its place and nothing is typeable. On a wrong API version, a failed import, a missing editor export, a
+// 10-second timeout or a render throw, the built-in editor takes over with the form's latest value and a line over it that
+// says so, and stays for as long as the form is open.
+import { Component, useCallback, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { AdminExtension, EditorProps } from "@aronia-cms/admin-extensions";
 import type { FieldDef } from "../model/form.js";
 import type { AdminExtensionConfig } from "../config.js";
+import { Icon } from "../components/icons.js";
 import { Loading } from "../components/Problem.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FieldEditor, FieldEditorProps } from "../editor/registry.js";
 import { useForm } from "../editor/context.js";
 import { ADMIN_EXTENSIONS_API_VERSION } from "./runtime.js";
+import { heightOf, rememberHeight } from "./heights.js";
 import { extensionLabelling, useExtension } from "./loader.js";
 
 export interface ExtensionFieldEditorProps extends FieldEditorProps {
@@ -43,21 +45,59 @@ function staticReason(config: AdminExtensionConfig, editorName: string): string 
   return null;
 }
 
-/** The built-in editor with a short hint saying why the field's own editor isn't used. */
+/**
+ * The built-in editor, and over it a calm line for the person, who can't mend it: the reason is in the console. The row is
+ * labelled for the extension's editor, so the built-in one brings the label it needs where the two differ.
+ */
 function ExtensionFallback(props: ExtensionFieldEditorProps): ReactNode {
   const { t } = useI18n();
-  const { config: _config, editorName: _editorName, fallback, ...fieldProps } = props;
+  const { config, editorName, fallback, ...fieldProps } = props;
   const hintId = `${props.id}-extension-fallback`;
-  const describedBy = [props.describedBy, hintId].filter((id): id is string => typeof id === "string" && id.length > 0).join(" ") || undefined;
+  const describedBy = [props.describedBy, hintId].filter(Boolean).join(" ");
   const Fallback = fallback.component;
+  const own = fallback.labelling ?? "input";
+  const row = extensionLabelling(config, editorName) ?? own;
+  const editor = <Fallback {...fieldProps} describedBy={describedBy} />;
   return (
     <>
-      <Fallback {...fieldProps} describedBy={describedBy} />
-      <p className="field-hint extension-fallback" id={hintId} data-testid="extension-fallback">
-        {t("form.extensionFallback")}
+      <p className="extension-fallback" id={hintId} data-testid="extension-fallback">
+        <Icon name="info" />
+        <span>
+          {t("form.extensionFallback")}
+          {props.readOnly ? null : ` ${t("form.extensionFallback.saved")}`}
+        </span>
       </p>
+      {own === "input" && row === "group" ? (
+        <label className="visually-hidden" htmlFor={props.id}>
+          {props.label}
+        </label>
+      ) : null}
+      {own === "group" && row === "input" ? (
+        <div role="group" aria-label={props.label} aria-describedby={describedBy} className="field-group">
+          {editor}
+        </div>
+      ) : (
+        editor
+      )}
     </>
   );
+}
+
+/** The editor's place while it loads: as high as it was last time with a value, or without one. */
+function ExtensionLoading({ config, editorName, fallback, value }: ExtensionFieldEditorProps): ReactNode {
+  const { t } = useI18n();
+  const box = useRef<HTMLDivElement>(null);
+  const height = heightOf(heightKey(config, editorName, value)) ?? ((fallback.labelling ?? "input") === "input" ? 40 : 160);
+  useLayoutEffect(() => box.current?.style.setProperty("--extension-height", `${height}px`), [height]);
+  return (
+    <div className="extension-loading" ref={box} data-testid="extension-loading">
+      <Loading label={t("common.loading")} />
+    </div>
+  );
+}
+
+function heightKey(config: AdminExtensionConfig, editorName: string, value: JsonValue | undefined): string {
+  return `${config.name}/${editorName}${value === null || value === undefined ? ":empty" : ""}`;
 }
 
 interface BoundaryProps {
@@ -97,8 +137,6 @@ function ExtensionEditorBody(props: ExtensionFieldEditorProps & { component: Com
   readOnly.current = fieldProps.readOnly;
   const change = useRef(fieldProps.onChange);
   change.current = fieldProps.onChange;
-  const [renderFailed, setRenderFailed] = useState(false);
-
   const problems = ctx.problemsAt(fieldProps.path).map(({ path, warning }) => ({ path, code: warning.code, message: warning.message }));
   const onChange = useCallback((next: JsonValue) => {
     if (!mounted.current || readOnly.current) return;
@@ -107,13 +145,21 @@ function ExtensionEditorBody(props: ExtensionFieldEditorProps & { component: Com
   const onRenderError = useCallback(
     (error: unknown) => {
       console.error(`Admin extension '${config.name}' editor '${editorName}' failed to render.`, error);
-      setRenderFailed(true);
     },
     [config.name, editorName],
   );
   const fallbackElement = <ExtensionFallback {...fieldProps} config={config} editorName={editorName} fallback={fallback} />;
 
-  if (renderFailed) return fallbackElement;
+  // Remembered for the next time it loads.
+  const box = useRef<HTMLDivElement>(null);
+  const key = heightKey(config, editorName, fieldProps.value);
+  useEffect(() => {
+    const element = box.current;
+    if (element === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => rememberHeight(key, element.offsetHeight));
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [key]);
 
   const extensionProps: EditorProps<JsonValue> = {
     id: fieldProps.id,
@@ -129,15 +175,16 @@ function ExtensionEditorBody(props: ExtensionFieldEditorProps & { component: Com
   };
   return (
     <ExtensionRenderBoundary fallback={fallbackElement} onError={onRenderError}>
-      <ExtensionComponent {...extensionProps} />
+      <div className="extension-editor" ref={box}>
+        <ExtensionComponent {...extensionProps} />
+      </div>
     </ExtensionRenderBoundary>
   );
 }
 
 function LoadedExtensionFieldEditor(props: ExtensionFieldEditorProps): ReactNode {
-  const { t } = useI18n();
   const state = useExtension(props.config);
-  if (state.status === "loading") return <Loading label={t("common.loading")} />;
+  if (state.status === "loading") return <ExtensionLoading {...props} />;
   if (state.status === "failed") return <ExtensionFallback {...props} />;
   const editor = state.module.editors?.[props.editorName];
   if (editor === undefined || typeof editor.component !== "function") {

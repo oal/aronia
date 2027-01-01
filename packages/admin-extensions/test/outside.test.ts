@@ -5,9 +5,11 @@ import {
   ADMIN_EXTENSIONS_API_VERSION,
   Button,
   CheckboxField,
+  FieldProblems,
   Notice,
   SelectField,
   TextInputField,
+  TimeField,
   defineExtension,
   useAdminLanguage,
   useAuthoring,
@@ -29,6 +31,8 @@ describe("the public package outside the admin", () => {
     expect(() => useMessages({ en: { hello: "Hello" } })).toThrow(outside);
     expect(() => Button({ children: "Save" })).toThrow(outside);
     expect(() => TextInputField({ label: "Name", value: "", onChange: () => undefined })).toThrow(outside);
+    expect(() => TimeField({ label: "Opens", value: null, onChange: () => undefined })).toThrow(outside);
+    expect(() => FieldProblems({ problems: [] })).toThrow(outside);
     expect(() => SelectField({ label: "Kind", value: "a", onChange: () => undefined, options: [{ id: "a", label: "A" }] })).toThrow(outside);
     expect(() => CheckboxField({ isSelected: false, onChange: () => undefined, children: "Yes" })).toThrow(outside);
     expect(() => Notice({ tone: "info", children: "Note" })).toThrow(outside);

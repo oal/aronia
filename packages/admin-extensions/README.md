@@ -37,7 +37,9 @@ export default defineExtension({
 
 `EditorProps<V>` has `id`, `label`, `describedBy`, `value`, `onChange`, `readOnly`, `invalid`, `placeholder`, `problems` (the core's messages at or inside the field with paths relative to it) and `field` (`key`, `kind`, `required`). `onChange` gives back the field's whole value; the form writes, saves, claims, conflicts and undoes it.
 
-The admin also provides: `useAdminLanguage()`, `useMessages({ en: {...}, nb: {...} })` (English where the language has no text), `useAuthoring()` (the `@aronia-cms/client/authoring` client), and `Button`, `TextInputField`, `SelectField`, `CheckboxField` and `Notice`.
+The admin also provides: `useAdminLanguage()`, `useMessages({ en: {...}, nb: {...} })` (English where the language has no text), `useAuthoring()` (the `@aronia-cms/client/authoring` client), and `Button`, `TextInputField`, `TimeField` (a time of day as the admin's language writes it), `SelectField`, `CheckboxField`, `FieldProblems` (the core's messages, for the place inside your editor they are about) and `Notice`.
+
+Style the rest with CSS modules and the admin's own custom properties, which follow dark mode: `--text`, `--text-2`, `--surface`, `--surface-2`, `--border`, `--control-border`, `--accent`, `--focus`, `--danger`, `--radius`, `--text-sm` and `--space-1` to `--space-4`. The admin's content security policy allows no `style` attributes. An editor is as wide as its form, which can be 320 px: use container queries.
 
 Outside the admin, the package provides types and constants only: using a function throws an error saying it can only be used inside the Aronia admin.
 
@@ -66,8 +68,8 @@ Options: `entry` (default `src/index.tsx`), `outDir` (default `dist`), `root` (d
 ## What the admin does
 
 - Imports the extension on first show, once for every field that uses it, and waits for its stylesheets before showing the editor.
-- Shows the admin's loading indicator in place of the field while it loads.
-- Falls back to the built-in editor, with a short hint under the field and a `console.error` with the reason, when the extension is built for another API version, fails to import, does not load within 10 seconds, has no such editor, or throws. The fallback stays for as long as the form is open and shows the form's latest value.
+- Keeps a box in the field's place while it loads, as high as the editor was last time in this browser.
+- Falls back to the built-in editor, with a short hint over it and a `console.error` with the reason, when the extension is built for another API version, fails to import, does not load within 10 seconds, has no such editor, or throws. The fallback stays for as long as the form is open and shows the form's latest value.
 - Never patches an extension field onto the preview page or edits it in place.
 
 This package is experimental and its API may change between releases.

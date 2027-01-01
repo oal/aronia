@@ -7,14 +7,18 @@ import type {
   AdminExtension,
   ButtonProps,
   CheckboxFieldProps,
+  FieldProblemsProps,
   MessageCatalogs,
   NoticeProps,
   SelectFieldProps,
   TextInputFieldProps,
+  TimeFieldProps,
   Translate,
 } from "@aronia-cms/admin-extensions";
 import { useApp } from "../app.js";
+import { TimeField as AdminTimeField } from "../components/TimeField.js";
 import { Button as AdminButton, CheckboxField as AdminCheckboxField, Notice as AdminNotice, SelectField as AdminSelectField, TextInputField as AdminTextInputField } from "../components/ui.js";
+import { FieldProblems as AdminFieldProblems } from "../editor/FieldProblems.js";
 import { useI18n } from "../i18n/i18n.js";
 
 /** The version of the admin extension API this admin provides. */
@@ -90,6 +94,11 @@ export function TextInputField(props: TextInputFieldProps): ReactNode {
   return <AdminTextInputField {...props} />;
 }
 
+/** The admin's time of day, written the way the admin's language writes it. */
+export function TimeField(props: TimeFieldProps): ReactNode {
+  return <AdminTimeField {...props} />;
+}
+
 /** The admin's select. */
 export function SelectField<T extends string = string>(props: SelectFieldProps<T>): ReactNode {
   return <AdminSelectField {...props} />;
@@ -98,6 +107,11 @@ export function SelectField<T extends string = string>(props: SelectFieldProps<T
 /** The admin's checkbox. */
 export function CheckboxField(props: CheckboxFieldProps): ReactNode {
   return <AdminCheckboxField {...props} />;
+}
+
+/** The core's problems, drawn as the admin draws them under a field. Nothing when there are none. */
+export function FieldProblems(props: FieldProblemsProps): ReactNode {
+  return <AdminFieldProblems {...props} />;
 }
 
 /** The admin's notice. */

@@ -95,6 +95,9 @@ export interface ButtonProps {
   id?: string;
   "aria-label"?: string;
   "aria-describedby"?: string;
+  /** For a button that opens something in place: whether it is open, and the id of what it opens. */
+  "aria-expanded"?: boolean;
+  "aria-controls"?: string;
 }
 
 export interface TextInputFieldProps {
@@ -121,6 +124,27 @@ export interface SelectFieldProps<T extends string = string> {
   options: readonly SelectOption<T>[];
   isDisabled?: boolean;
   hideLabel?: boolean;
+}
+
+export interface TimeFieldProps {
+  label: string;
+  /** The time as the core stores it, such as `09:00:00`, or null for none. */
+  value: string | null;
+  /** Gets a whole time, or null once it is cleared. A time half filled in is never given. */
+  onChange: (value: string | null) => void;
+  /** Keeps the label for screen readers only. */
+  hideLabel?: boolean;
+  isDisabled?: boolean;
+  isReadOnly?: boolean;
+  isInvalid?: boolean;
+  /** The ids of what describes it, such as its problems. */
+  describedBy?: string;
+}
+
+export interface FieldProblemsProps {
+  /** The id a control's `describedBy` names. */
+  id?: string;
+  problems: readonly EditorProblem[];
 }
 
 export interface CheckboxFieldProps {

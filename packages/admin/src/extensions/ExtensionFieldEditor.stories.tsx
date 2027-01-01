@@ -42,8 +42,8 @@ const meta = { title: "Extensions/Field editor", component: ExtensionField, para
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-/** The extension is still loading: the loading indicator stands in the field and nothing is typeable. */
+/** The extension is still loading: a quiet box keeps the field's place and nothing is typeable. */
 export const Loading: Story = {};
 
-/** The extension cannot be used: the built-in editor takes over, saying so under the field. */
+/** The extension cannot be used: the built-in editor takes over, with a line over it. */
 export const Fallback: Story = { parameters: { extensions: [OTHER_API] } };

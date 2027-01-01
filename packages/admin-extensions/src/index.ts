@@ -2,7 +2,7 @@
 // docs/spec/13-admin.md#extensions). The admin provides the runtime; outside the admin the imports give
 // their types and using one throws a clear error.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
-import type { AdminExtension, ButtonProps, CheckboxFieldProps, MessageCatalogs, NoticeProps, SelectFieldProps, TextInputFieldProps, Translate } from "./types.js";
+import type { AdminExtension, ButtonProps, CheckboxFieldProps, FieldProblemsProps, MessageCatalogs, NoticeProps, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate } from "./types.js";
 
 export { ADMIN_EXTENSIONS_API, ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 export type { AdminExtensionsApiVersion } from "./version.js";
@@ -16,12 +16,14 @@ export type {
   EditorProps,
   ExtensionComponent,
   ExtensionEditor,
+  FieldProblemsProps,
   MessageCatalogs,
   MessageKeyOf,
   NoticeProps,
   SelectFieldProps,
   SelectOption,
   TextInputFieldProps,
+  TimeFieldProps,
   Translate,
 } from "./types.js";
 
@@ -64,6 +66,11 @@ export function TextInputField(_props: TextInputFieldProps): never {
   outside("TextInputField");
 }
 
+/** The admin's time of day, written the way the admin's language writes it. */
+export function TimeField(_props: TimeFieldProps): never {
+  outside("TimeField");
+}
+
 /** The admin's select. */
 export function SelectField(_props: SelectFieldProps): never {
   outside("SelectField");
@@ -72,6 +79,11 @@ export function SelectField(_props: SelectFieldProps): never {
 /** The admin's checkbox. */
 export function CheckboxField(_props: CheckboxFieldProps): never {
   outside("CheckboxField");
+}
+
+/** The core's problems, drawn as the admin draws them under a field. Nothing when there are none. */
+export function FieldProblems(_props: FieldProblemsProps): never {
+  outside("FieldProblems");
 }
 
 /** The admin's notice. */
