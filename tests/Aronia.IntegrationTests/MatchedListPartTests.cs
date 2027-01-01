@@ -1125,6 +1125,127 @@ public sealed class MatchedListPartTests
         }
     }
 
+    /// <summary>A bare option: without the nested lists the writer wasn't shown.</summary>
+    private static JsonObject BareOption(string key, string value, string text) => new()
+    {
+        ["key"] = key,
+        ["type"] = "formOption",
+        ["fields"] = new JsonObject { ["value"] = value, ["text"] = text },
+    };
+
+    [Theory]
+    [InlineData("two lists", "", false)]
+    [InlineData("two lists", "", true)]
+    [InlineData("two items", "", false)]
+    [InlineData("the list and a path in it", "opt(o9:v9:)", false)]
+    [InlineData("a path through the moved item", "", false)]
+    [InlineData("an unset list", "", false)]
+    [InlineData("set and insert", "", false)]
+    [InlineData("set and insert", "", true)]
+    [InlineData("remove and set", "", false)]
+    [InlineData("remove and insert", "", false)]
+    public async Task A_first_write_with_several_paths_moves_a_nested_item_once_with_what_it_holds(string way, string addedToA, bool inChangeset)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "German moves an option") : null;
+        const string a = "inputs[k:a].options", b = "inputs[k:b].options";
+        var o1 = BareOption("o1", "v1", "O1 de");
+        static JsonObject Remove(string path, string key) => new() { ["op"] = "remove", ["path"] = path, ["key"] = key };
+        static JsonObject Insert(string path, JsonObject value) => new() { ["op"] = "insert", ["path"] = path, ["value"] = value };
+        var (set, ops, unset) = way switch
+        {
+            "two lists" => (new JsonObject { [a] = new JsonArray(), [b] = new JsonArray(o1) }, (JsonArray?)null, (JsonArray?)null),
+            "two items" => (new JsonObject
+            {
+                ["inputs[k:a]"] = Input("a", "A de", "inv-a"), ["inputs[k:b]"] = Input("b", "B de", "inv-b", new JsonArray(o1)),
+            }, null, null),
+            "the list and a path in it" => (new JsonObject
+            {
+                ["inputs"] = new JsonArray(Input("a", "A de", "inv-a"), Input("b", "B de", "inv-b", new JsonArray(o1))),
+                [a] = new JsonArray(Option("o9", "v9", "O9 de")),
+            }, null, null),
+            "a path through the moved item" => (new JsonObject
+            {
+                [a] = new JsonArray(), [b] = new JsonArray(o1), [b + "[k:o1].options"] = new JsonArray(),
+            }, null, null),
+            "an unset list" => (new JsonObject { [b] = new JsonArray(o1) }, null, new JsonArray(a)),
+            "set and insert" => (new JsonObject { [a] = new JsonArray() }, new JsonArray(Insert(b, o1)), null),
+            "remove and set" => (new JsonObject { [b] = new JsonArray(o1) }, new JsonArray(Remove(a, "o1")), null),
+            _ => (new JsonObject(), new JsonArray(Remove(a, "o1"), Insert(b, o1)), null),
+        };
+        set["title"] = "Formular";
+        var body = new JsonObject { ["locale"] = "de", ["set"] = set, ["ops"] = ops, ["unset"] = unset };
+        body[inChangeset ? "changeset" : "target"] = inChangeset ? changeset : "shared";
+
+        var dry = (await host.Authoring.PatchJson($"entries/{id}?dryRun=true", (JsonObject)body.DeepClone())).Expect(HttpStatusCode.OK).Json;
+        var written = (await host.Authoring.PatchJson($"entries/{id}", body)).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal(NestedSignature(dry["entry"]!), NestedSignature(written["entry"]!));
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        foreach (var locale in new[] { "en", "nb" })
+        {
+            Assert.Equal($"[a:A {locale}:inv-a]{addedToA}choice(c1:cv1:C1 {locale})[b:B {locale}:inv-b]opt(o1:v1:O1 {locale}<o1x:v1x:O1x {locale}>)",
+                NestedSignature(await EntryAsync(host, id, locale, changeset)));
+        }
+        Assert.EndsWith("opt(o1:v1:O1 de<o1x:v1x:>)", NestedSignature(written["entry"]!), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("options")]
+    [InlineData("choices")]
+    public async Task A_nested_list_unset_in_a_language_that_starts_fresh_stays_and_is_removed_after_that(string list)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        JsonObject Body() => new()
+        {
+            ["locale"] = "de", ["target"] = "shared", ["set"] = new JsonObject { ["title"] = "Formular" }, ["unset"] = new JsonArray($"inputs[k:a].{list}"),
+        };
+        (await host.Authoring.PatchJson($"entries/{id}", Body())).Expect(HttpStatusCode.OK);
+        Assert.Equal(NestedInitialEn, NestedSignature(await EntryAsync(host, id, "en")));
+        Assert.Equal(NestedInitialNb, NestedSignature(await EntryAsync(host, id, "nb")));
+        Assert.Equal("[a::inv-a]opt(o1:v1:<o1x:v1x:>)choice(c1:cv1:)[b::inv-b]", NestedSignature(await EntryAsync(host, id, "de")));
+
+        // The language has its variant now, but no draft change of a list: a text in it makes the list the writer's.
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:a].label"] = "A de" })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PatchJson($"entries/{id}", Body())).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Empty(ItemFields(await EntryAsync(host, id, locale), "a")[list]!.AsArray());
+        }
+    }
+
+    [Theory]
+    [InlineData("inputs[k:a].fixedOptions", "[a:A en:inv-a]opt(o1:v1:O1 en)fixedOption(f2:w2:F2)")]
+    [InlineData("inputs[k:a].fixedOptions[k:f1]", "[a:A en:inv-a]opt(o1:v1:O1 en)fixedOption(f1:w1:changed)")]
+    [InlineData("inputs[k:a].options and fixedOptions", "[a:A en:inv-a]fixedOption(o1:v1:O1 de)")]
+    public async Task An_invariant_list_in_an_item_given_by_its_path_follows_a_language_that_starts_fresh(string way, string expected)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var fixedOptions = new JsonArray(Option("f1", "w1", "F1", options: new JsonArray(Option("f1x", "w1x", "F1x"))));
+        var id = await CreateAsync(host, "en", Input("a", "A en", "inv-a", new JsonArray(Option("o1", "v1", "O1 en")), fixedOptions: fixedOptions));
+        var set = new JsonObject { ["title"] = "Formular" };
+        if (way.EndsWith("[k:f1]", StringComparison.Ordinal))
+        {
+            set[way] = BareOption("f1", "w1", "changed");
+        }
+        else if (way.EndsWith(" and fixedOptions", StringComparison.Ordinal))
+        {
+            (set["inputs[k:a].options"], set["inputs[k:a].fixedOptions"]) = (new JsonArray(), new JsonArray(Option("o1", "v1", "O1 de")));
+        }
+        else
+        {
+            set[way] = new JsonArray(Option("f2", "w2", "F2"));
+        }
+        (await PatchAsync(host, id, "de", set)).Expect(HttpStatusCode.OK);
+        var en = await EntryAsync(host, id, "en");
+        Assert.Equal(expected, NestedSignature(en));
+        Assert.Empty(ItemFields(en, "a")["fixedOptions"]![0]!["fields"]!["options"]!.AsArray());
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

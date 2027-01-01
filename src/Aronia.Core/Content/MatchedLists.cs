@@ -97,68 +97,37 @@ public static class MatchedLists
     }
 
     /// <summary>
-    /// The list a language starting fresh keeps when it gives a matched list whole: what <paramref name="start"/> holds and
-    /// <paramref name="given"/> names nowhere stays, at every level, before the given items of its list. A given node pairs with
-    /// the one of the same key wherever it stood, and a list sent without keys pairs by position as <see cref="KeySettlement"/>
-    /// does. A nested value left out stays as it starts. Invariant values follow the given list.
+    /// What a language starting fresh keeps when a patch gives values in a matched field: what the language starts with and the
+    /// patch names nowhere stays, at every level, before the given items of its list. A given node pairs with the one of the same key
+    /// wherever it stood, and a list sent without keys pairs by position as <see cref="KeySettlement"/> does. A nested value left out
+    /// stays as it starts. Invariant values follow the patch.
     /// </summary>
-    internal static JsonArray KeepUnseen(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? start, JsonArray? given)
+    /// <param name="Schema">The model.</param>
+    /// <param name="Start">What the field starts with, by key.</param>
+    /// <param name="Named">Whether the patch names a key anywhere in the field.</param>
+    internal sealed record UnseenState(ContentSchema Schema, Dictionary<string, JsonObject> Start, Func<string, bool> Named)
     {
-        ArgumentNullException.ThrowIfNull(schema);
-        ArgumentNullException.ThrowIfNull(field);
-        var state = new UnseenState(schema, IndexItems(schema, field, context, start), IndexItems(schema, field, context, given).ContainsKey);
-        return KeepUnseenList(state, field, context, start ?? [], given ?? []);
-    }
-
-    /// <summary>What the fresh language starts with, by key, and whether the given list names a key anywhere.</summary>
-    private sealed record UnseenState(ContentSchema Schema, Dictionary<string, JsonObject> Start, Func<string, bool> Named);
-
-    /// <summary>
-    /// The item or single component a language starting fresh keeps when it gives one whole by its path: fields it
-    /// leaves out stay as they start, and nested lists keep what they name nowhere before what they give.
-    /// </summary>
-    internal static JsonObject KeepUnseenItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? start, JsonObject? given)
-    {
-        ArgumentNullException.ThrowIfNull(schema);
-        ArgumentNullException.ThrowIfNull(field);
-        if (given is null)
+        /// <summary>
+        /// The value to write where the patch gives <paramref name="given"/>: a matched list, an item of one by its key
+        /// (<paramref name="isItem"/>), a single component or a plain object. Any other value is as given.
+        /// </summary>
+        public JsonNode? Keep(FieldSchema field, MatchedContext context, bool isItem, JsonNode? start, JsonNode? given)
         {
-            return start is null ? [] : (JsonObject)start.DeepClone();
+            if (isItem || field.Kind == FieldKind.Component)
+            {
+                var old = given is JsonObject keyed && Text(keyed["key"]) is { } key ? Start.GetValueOrDefault(key) : start as JsonObject;
+                return given is JsonObject node && old is not null && (isItem ? SameItemShape(field, node, old) : SameSingleShape(node, old))
+                    ? KeepUnseenNode(this, field, context, old, node)
+                    : given?.DeepClone();
+            }
+            if (field.IsMatchedList(context) && (given is null or JsonArray))
+            {
+                return KeepUnseenList(this, field, context, start as JsonArray ?? [], given as JsonArray ?? []);
+            }
+            return field.Object is { } set && field.Kind == FieldKind.Object && given is JsonObject plain && start is JsonObject startPlain
+                ? KeepUnseenFields(this, set, field.ChildContext(context), startPlain, plain)
+                : given?.DeepClone();
         }
-        if (start is null)
-        {
-            return (JsonObject)given.DeepClone();
-        }
-        if (field.Kind == FieldKind.Component)
-        {
-            var state = new UnseenState(schema, IndexItems(schema, field, context, start), IndexItems(schema, field, context, given).ContainsKey);
-            return KeepUnseenNode(state, field, context, start, given);
-        }
-        var startList = new JsonArray(start.DeepClone());
-        var givenList = new JsonArray(given.DeepClone());
-        var listState = new UnseenState(schema, IndexItems(schema, field, context, startList), IndexItems(schema, field, context, givenList).ContainsKey);
-        var result = KeepUnseenList(listState, field, context, startList, givenList);
-        return result.Count > 0 && result[^1] is JsonObject kept ? (JsonObject)kept.DeepClone() : (JsonObject)given.DeepClone();
-    }
-
-    /// <summary>
-    /// The plain object a language starting fresh keeps when it gives one whole by its path: fields it leaves out stay
-    /// as they start, and nested lists keep what they name nowhere before what they give.
-    /// </summary>
-    internal static JsonObject KeepUnseenObject(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? start, JsonObject? given)
-    {
-        ArgumentNullException.ThrowIfNull(schema);
-        ArgumentNullException.ThrowIfNull(field);
-        if (given is null)
-        {
-            return start is null ? [] : (JsonObject)start.DeepClone();
-        }
-        if (start is null || field.Object is not { } objectSchema)
-        {
-            return (JsonObject)given.DeepClone();
-        }
-        var state = new UnseenState(schema, IndexItems(schema, field, context, start), IndexItems(schema, field, context, given).ContainsKey);
-        return KeepUnseenFields(state, objectSchema, field.ChildContext(context), start, given);
     }
 
     private static JsonArray KeepUnseenList(UnseenState state, FieldSchema field, MatchedContext context, JsonArray start, JsonArray given)
@@ -367,17 +336,19 @@ public static class MatchedLists
     /// Where only the changeset changed it, the changeset keeps it, and an item only the changeset has stays with its
     /// texts. Where both changed the same value differently, the shared draft wins as for any other field and
     /// <see cref="MatchedListMerge.Replaced"/> is true; the same when one side removed an item the other changed. When
-    /// both moved items so that a key would be in two places, the shared list is taken whole.
+    /// both moved items so that a key would be in two places, the shared list is taken whole. With
+    /// <paramref name="ignoreTexts"/>, for a never-published language, a text alone doesn't bring back an item the changeset
+    /// removed, as in <see cref="CollectBringBack"/>.
     /// </summary>
     internal static MatchedListMerge Merge(ContentSchema schema, FieldSchema field, MatchedContext context,
-        JsonArray? before, JsonArray? shared, JsonArray? changeset)
+        JsonArray? before, JsonArray? shared, JsonArray? changeset, bool ignoreTexts = false)
     {
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(field);
         var baseList = before ?? [];
         var sharedList = shared ?? [];
         var changesetList = changeset ?? [];
-        var state = new MergeState();
+        var state = new MergeState { ChangesetItems = ignoreTexts ? IndexItems(schema, field, context, changesetList) : null };
         var list = MergeList(schema, field, context, baseList, sharedList, changesetList, state);
         if (RepeatsKey(schema, field, context, list))
         {
@@ -401,6 +372,14 @@ public static class MatchedLists
         public bool Replaced { get; set; }
 
         public bool LostTexts { get; set; }
+
+        /// <summary>The changeset's items when texts don't count: one that isn't among them was removed, and comes back only for another change.</summary>
+        public Dictionary<string, JsonObject>? ChangesetItems { get; init; }
+
+        /// <summary>Whether the changeset removed the item, and nothing but its texts differs in the shared draft.</summary>
+        public bool StaysRemoved(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? before, JsonObject shared) =>
+            ChangesetItems is { } items && before is not null && Text(shared["key"]) is { } key && Text(before["key"]) == key && !items.ContainsKey(key) &&
+            !ChangedForMerge(schema, field, context, before, shared, ignoreTexts: true);
     }
 
     private static string Shape(JsonObject item) => (Shared(item) ? "shared:" : "embedded:") + TypeOf(item);
@@ -437,7 +416,7 @@ public static class MatchedLists
             else if (hasShared)
             {
                 // Added by the shared draft (no base), or changed there while the changeset removed it.
-                if (!hasBase || !SameNode(sharedItem, baseItem))
+                if (!hasBase || (!SameNode(sharedItem, baseItem) && !state.StaysRemoved(schema, field, context, baseItem, sharedItem!)))
                 {
                     merged[key] = (JsonObject)sharedItem!.DeepClone();
                     state.Replaced |= hasBase;
@@ -699,6 +678,12 @@ public static class MatchedLists
                         result[key] = MergeNode(schema, field, fieldsContext, baseNode, sharedNode, changesetNode, state);
                         continue;
                     }
+                    if (field.Kind == FieldKind.Component && hasChangeset && changesetValue is null && sharedValue is JsonObject left &&
+                        state.StaysRemoved(schema, field, fieldsContext, baseValue as JsonObject, left))
+                    {
+                        result[key] = null;
+                        continue;
+                    }
                 }
             }
             MergeValueWithPresence(hasBase, baseValue, hasShared, sharedValue, hasChangeset, changesetValue, state,
@@ -841,9 +826,7 @@ public static class MatchedLists
         {
             return !SameNode(shared, before);
         }
-        var beforeList = new JsonArray([before.DeepClone()]);
-        var sharedList = new JsonArray([shared.DeepClone()]);
-        return Carry(schema, field, context, beforeList, sharedList, beforeList).Changed;
+        return !SameNode(EmptyCopy(schema, field, context, new JsonArray(before.DeepClone())), EmptyCopy(schema, field, context, new JsonArray(shared.DeepClone())));
     }
 
     /// <summary>

@@ -1209,7 +1209,7 @@ internal sealed class MatchedListPublishingModel
     /// kept, and where both changed the same value the shared draft wins.
     /// </summary>
     private static (List<PubItem> Items, bool Replaced) MergeShared(
-        List<PubItem> before, List<PubItem> shared, List<PubItem> changeset)
+        List<PubItem> before, List<PubItem> shared, List<PubItem> changeset, bool neverLive)
     {
         var baseIndex = before.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
         var sharedIndex = shared.GroupBy(i => i.Key, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First(), StringComparer.Ordinal);
@@ -1243,7 +1243,8 @@ internal sealed class MatchedListPublishingModel
             }
             else if (hasShared)
             {
-                if (!hasBase || !Same(sharedItem!, baseItem!))
+                // A never-published language's text brings back no item the changeset removed.
+                if (!hasBase || (neverLive ? sharedItem!.Name != baseItem!.Name : !Same(sharedItem!, baseItem!)))
                 {
                     merged[key] = sharedItem!.Copy();
                     replaced |= hasBase;
@@ -1359,7 +1360,7 @@ internal sealed class MatchedListPublishingModel
             }
             // A never-published language has no text to compare with: its base is a live language's items without texts.
             var neverLive = _published[l] is null && _lastPublished[l] is null;
-            merges[l] = MergeShared([.. MergeBase(l).Select(i => neverLive ? i with { Label = null } : i)], Copy(_shared[l]), _changeset[l]!);
+            merges[l] = MergeShared([.. MergeBase(l).Select(i => neverLive ? i with { Label = null } : i)], Copy(_shared[l]), _changeset[l]!, neverLive);
         }
         // Rule 1: a language in the changeset with a shared draft brings every shared draft in. One whose merge changes
         // nothing in the changeset isn't taken, and keeps its shared draft.
@@ -1702,7 +1703,7 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "a", "A de shared"),
             new PubUpdateScheduled(),
         ],
-        // Seed byFBm83mNIH2: de's shared draft still has a, which updateScheduled takes in after the changeset removed it.
+        // Seed byFBm83mNIH2: the texts of de, never published, don't bring back an item the changeset removed.
         [
             new PubFork(MatchedListPublishingModel.En),
             new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Remove, "a", null),
@@ -1927,8 +1928,6 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                 ["fields"] = FieldsJson([new PubItem("a", text, "inv-a")]),
             }, HttpStatusCode.Created);
         }
-        // de stays unpublished with a shared draft of its own from setup, as a shared write would leave it.
-        _sharedEdits.Add((MatchedListPublishingModel.De, "a"));
         await SendAsync(host.Authoring, HttpMethod.Post, $"entries/{_entry}/publish",
             new JsonObject { ["locales"] = new JsonArray("en", "nb") }, HttpStatusCode.OK);
         var changeset = await SendAsync(host.Authoring, HttpMethod.Post, "changesets", new JsonObject { ["title"] = "Publishing properties" }, HttpStatusCode.Created);
@@ -2313,9 +2312,8 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
             }
             foreach (var key in baseIndex.Keys.Where(k => !beforeIndex.ContainsKey(k)))
             {
-                // Read from the commands: what a publish only carried into a shared draft is nobody's edit. A shared
-                // edit of the item may bring it back, since in updateScheduled the shared value wins.
-                var sharedTouched = _sharedEdits.Any(e => e.Key == key && sharedItems[e.Locale].Any(item => item.Key == key));
+                // Read from the commands: what a publish only carried into a shared draft is nobody's edit.
+                var sharedTouched = _sharedEdits.Any(e => e.Key == key);
                 if (!sharedTouched && afterIndex.ContainsKey(key))
                 {
                     throw new PropertyFailure($"Step (updateScheduled): the item '{key}' the changeset removed in '{Locale(locale)}' came back, though no shared draft changed it: {updateJson?.ToJsonString()}");

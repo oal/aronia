@@ -965,7 +965,7 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   unnamed copied items and carries added ones. A new language without `from`, or never-published without draft changes,
   starts lists from the default or first, keeping keys, types, shared references and invariants, defaulting others and
   skipping languages the changeset takes down. One language asks for no other. A write compares what it patched, not
-  defaults; a whole list given in a language that starts again or has none keeps what it names nowhere, at any level. A
+  defaults; a write in a language that starts again or has none keeps what it names nowhere, at any level. A
   repeated key refuses `validation`/`fieldInvalid`, naming language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when lengths,
     types and named keys match those positions, none elsewhere, warning `matchedListKeys`; else named keys stay, others
