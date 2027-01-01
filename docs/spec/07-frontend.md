@@ -513,14 +513,14 @@ A CDN that caches pages hides the bots it answers. A site with no server counts 
 
 ## Structured data
 
-Every page has its schema.org data as one JSON-LD graph in the head, built from what the read returned. The template adds what only it knows. **The content model says nothing about schema.org**: a mapping kept in the CMS drifts from what the page shows, which is what search engines
-check it against, and the types they use change faster than a model should.
+Every page has its schema.org data as one JSON-LD graph in the head, from read and template. **The content model says nothing about schema.org**: a mapping in the CMS drifts from what the page shows, and search engines' types change faster than a model should.
 
-- The graph has the `WebSite`, the `WebPage`, its breadcrumbs, the site's `organization` when given, and the template's own nodes. `tests/fixtures/jsonld/cases.json` defines it.
-- **The template's first node is what the page is about**, and gets `mainEntityOfPage`. A node with another's `@id` is merged into it, and its properties win.
+- The graph has the `WebSite`, the `WebPage`, its breadcrumbs, the site's `organization` when given, and the template's nodes. `tests/fixtures/jsonld/cases.json` defines it.
+- **The template's first node is what the page is about**, and gets `mainEntityOfPage`. A node with another's `@id` is merged into it, its properties winning.
+- **Breadcrumbs**: the root is `siteName` when set, and the last item is the entry's title; `WebPage.name` is the page's title.
 - **Empty values are left out** at any depth, so optional fields need no conditions.
-- Only what the page shows belongs in it, so a date comes from the content's own field, not from `sys`.
-- No graph without an absolute URL. It carries no stega marks, and no value can end its script.
+- Only what the page shows belongs in it, so a date comes from content, not `sys`.
+- No graph without an absolute URL. It has no stega marks and no value can end its script.
 
 ## SEO and i18n helpers
 

@@ -78,7 +78,7 @@ public sealed class SiteTests
         Assert.Equal(("https://www.example.com/en/jam", "Jam", "Boil it.", "en"), ((string?)nodes[2]["@id"], (string?)nodes[2]["name"], (string?)nodes[2]["description"], (string?)nodes[2]["inLanguage"]));
         var published = JsonNode.Parse((await host.GetAsync("/api/query/v1/sites/main/resolve?path=/en/jam")).Text)!["entry"]!["sys"]!;
         Assert.Equal(((string?)published["firstPublishedAt"], (string?)published["publishedAt"]), ((string?)nodes[2]["datePublished"], (string?)nodes[2]["dateModified"]));
-        Assert.Equal(["Hjem på Ås 🫙", "Jam"], nodes[3]["itemListElement"]!.AsArray().Select(i => (string)i!["name"]!));
+        Assert.Equal(["Jams", "Jam"], nodes[3]["itemListElement"]!.AsArray().Select(i => (string)i!["name"]!));
         Assert.Equal(("https://www.example.com/en/jam", "https://www.example.com/#organization"), ((string?)nodes[4]["mainEntityOfPage"]!["@id"], (string?)nodes[4]["publisher"]!["@id"]));
 
         // What an editor wrote can't end the script, and what the template read while it rendered is in it.
