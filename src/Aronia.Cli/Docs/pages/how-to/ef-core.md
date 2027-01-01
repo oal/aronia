@@ -132,7 +132,7 @@ Do not replace the bridge's services with `ReplaceService` or an extension after
 
 > **Warning: Do not publish the bridge host with PublishAot**
 >
-> The bridge builds types and queries at runtime, so it does not run trimmed or as native AOT. Publish this host without `PublishAot`.
+> The bridge builds types and queries at runtime, so it does not run trimmed or as [native AOT](/docs/how-to/native-aot). Publish this host without `PublishAot`.
 
 ## Refer to entries from your own tables
 
@@ -198,7 +198,7 @@ var rows = await db.Reviews
 >
 > `Published<Author>` returns the named site's own authors and the shared ones, which have no site, so their `SiteId` is `null`. Another site's authors are left out. Earlier versions returned only the shared entries of such a type, so after an upgrade your app can get more rows.
 
-For a complete example with a table, endpoints, and a sorted list, see [Add likes and other counters](/docs/how-to/likes-and-counters).
+For a complete example with a table, endpoints, and a sorted list, see [Add likes and other counters](/docs/how-to/likes-and-counters). For rows that belong to signed-in members and an authenticated API between TanStack Start and the host, see [Give members data of their own](/docs/how-to/members-data).
 
 `d.Field(x => x.Property)` reads one field inside a LINQ query, and filters and sorts on fields match the Query API's `where` and `sort` semantics. See [EF Core bridge](/docs/ref/ef-core) for how fields translate to SQL, which field kinds can be filtered and sorted, field renames during a rolling deploy, and the limits.
 
@@ -233,7 +233,7 @@ var forMembers = db.Published<Article>(MainSite.Definition, "en", Reader.WithGro
 
 > **Warning: Reader filters entries, not fields**
 >
-> Each returned document contains all stored fields, including fields marked `[Visibility]` (which the Query API omits for unauthorized readers) and authoring-only fields. The bridge does not check a field's visibility or required permission when filtering or sorting either; check the visitor's permissions in your own code before displaying restricted fields.
+> Each returned document contains all stored fields, including fields marked [`[Visibility]`](/docs/topics/visibility#fields-only-some-readers-get) (which the Query API omits for unauthorized readers) and authoring-only fields. The bridge does not check a field's visibility or required permission when filtering or sorting either; check the visitor's permissions in your own code before displaying restricted fields.
 
 ## What the bridge leaves out
 

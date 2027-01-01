@@ -91,7 +91,7 @@ Changing visibility requires the `content.visibility` permission. The built-in `
 
 ### Publishing check
 
-Publishing checks one more rule: a required reference's target must be readable by everyone who can read the entry that refers to it. Publishing an entry with a required reference to a more restricted entry, or narrowing an entry that live entries require, is refused as `validation`/`referenceRestricted`. Optional references are allowed, and read as `null` for readers who cannot see the target.
+Publishing checks one more rule: a required reference's target must be readable by everyone who can read the entry that refers to it. Publishing an entry with a required reference to a more restricted entry, or narrowing an entry that live entries require, is refused as `validation`/[`referenceRestricted`](/docs/ref/problems). Optional references are allowed, and read as `null` for readers who cannot see the target.
 
 ## Let readers in
 
@@ -137,7 +137,7 @@ The header is sent only when the client has a token.
 
 The Astro and TanStack Start adapters fail closed: without a `visitor`, every client they give you reads as an anonymous visitor, including `clientForRequest` in server routes and `Astro.locals.aronia.client` on prerendered pages. To read with all of the token's groups, ask for it with `withVisitor(undefined)`.
 
-A signed-in visitor's requests skip the page cache. A cacheable answer returns `private, max-age=0`, and a non-cacheable or error answer returns `no-store` (a route's own `private`/`no-store` wins on a cacheable status).
+A signed-in visitor's requests skip the [page cache](/docs/topics/caching#what-is-never-cached). A cacheable answer returns `private, max-age=0`, and a non-cacheable or error answer returns `no-store` (a route's own `private`/`no-store` wins on a cacheable status).
 
 > **TanStack Start**
 >
@@ -199,6 +199,8 @@ A signed-in visitor's requests skip the page cache. A cacheable answer returns `
 > When the model declares any groups, the groups you return must be declared in the model. Otherwise only the name rule applies: 1 to 64 ASCII characters without spaces, `|`, `&` or `,`. Responses read with visitor groups are not stored by a shared cache, and pages vary by `Cookie`.
 
 Use the group names your model and read token use. If your sign-in provider uses other names, map them first. Reads for a visitor whose group name has a comma or space fail with an error.
+
+For a complete example that passes the same session to the `visitor` hook and keeps member-owned rows in the host, see [Give members data of their own](/docs/how-to/members-data).
 
 ## Check it worked
 

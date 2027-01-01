@@ -23,7 +23,7 @@ Recent entries in the [Release notes](https://getaronia.com/release-notes) inclu
 >
 > On PostgreSQL, a database last started on 0.1.0-preview.18 or earlier cannot upgrade straight to 0.1.0-preview.20 or later. Start 0.1.0-preview.19 on it once first to run the older migrations. On SQLite, only databases last started on 0.1.0-preview.16 or earlier need preview.19 first, because their schema version is below 9. Preview.17 and preview.18 already reach version 9 and can upgrade straight to preview.20 or later.
 
-If you reused the key of a renamed field or enum member on 0.1.0-preview.16 or earlier, and then skipped preview.17 and preview.18, start preview.18 first and then preview.19. Preview.19 removed the fix for reused keys. Later versions start on that database without an error or warning, so step through preview.18 first to fix the history. The same rule applies when you restore an older backup.
+If you [reused the key of a renamed field](/docs/topics/schema-migrations/edge-cases#reusing-a-renamed-field-s-key) or enum member on 0.1.0-preview.16 or earlier, and then skipped preview.17 and preview.18, start preview.18 first and then preview.19. Preview.19 removed the fix for reused keys. Later versions start on that database without an error or warning, so step through preview.18 first to fix the history. The same rule applies when you restore an older backup.
 
 ## 2\. Back up production
 
@@ -87,7 +87,7 @@ The admin compares a changeset with the live site through the site's own package
 1. **Build.** `dotnet build` also writes the model project's `aronia.schema.json` and `aronia.graphql`. A new version can change them even when your model didn't change. Commit any changes.
 2. **Fix what the build reports.** Breaking changes to the C# API and new analyzer rules show up here. Check the release notes' breaking changes section for what to change.
 3. **Regenerate the front end's types**, if you have a JavaScript front end. `dotnet aronia codegen` rewrites `aronia.gen.ts` for the new version. When `codegen.graphql` is configured, or you pass `--graphql` / `--graphql-documents`, it also rewrites the introspection and trusted documents. In CI, `dotnet aronia codegen --check` fails when the module is out of date.
-4. **Refresh the agent skill**, if you use one. The skill is generated from the host's operation catalog, which can change between versions. Run `dotnet aronia skill install` for a project-level skill, or add `--user` for the copy in your home folder. Existing copies with local edits are kept unless you pass `--force`.
+4. **Refresh the agent skill**, if you use one. The skill is generated from the host's operation catalog, which can change between versions. Run [`dotnet aronia skill install`](/docs/how-to/connect-an-mcp-client#install-the-agent-skill) for a project-level skill, or add `--user` for the copy in your home folder. Existing copies with local edits are kept unless you pass `--force`.
 5. **Run your tests.** `dotnet test` runs against the new packages and a real database, using PostgreSQL 18 or SQLite if your tests are [set up for it](/docs/how-to/testing).
 
 ### Verify locally with doctor
@@ -130,8 +130,8 @@ Deploy in this order.
 
 1. **The host with the CMS** (the `web` and `worker` roles). Wait until `/health/ready` is healthy.
 2. **Site-only hosts**, if you run any. A newer site-only host returns `503` until the CMS host finishes migrating the database, applying the schema plan, preparing system keys, and rebuilding sort keys. Deploy it second (see [Serve the site from site-only hosts](/docs/how-to/site-only-hosts)).
-3. **A headless front end.** If it uses GraphQL, run `dotnet aronia graphql register` against the environment before rolling it out, so the host knows its trusted documents. Registering a document again changes nothing.
-4. **Purge your CDN** if the release changed how pages render.
+3. **A headless front end.** If it uses GraphQL, run [`dotnet aronia graphql register`](/docs/ref/graphql#trusted-documents) against the environment before rolling it out, so the host knows its trusted documents. Registering a document again changes nothing.
+4. [**Purge your CDN**](/docs/how-to/cdn) if the release changed how pages render.
 
 Editors can leave the admin open during an upgrade. When an older tab navigates to a screen it has not loaded yet, it reloads automatically or shows a **Reload** button. Unsaved changes are never discarded.
 

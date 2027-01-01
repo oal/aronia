@@ -136,7 +136,7 @@ Replace `<changeset>` with the ID the apply printed. Validation checks the state
 >
 > If publishing requires human approval, a plan with `publish: true` within the dry-run limit fails with `approvalRequired` and saves nothing. A larger publishing plan keeps the chunks it already wrote in an open changeset when its final publish is refused.
 
-Steps can be in any order: a page's step can come before its parent's. If a page depends on a chain of more than 100 parents that all come later in the plan, Aronia refuses the plan with `tooComplex`, so put parents first in very deep trees.
+Steps can appear in any order, so a page can come before its parent. If a `create` step comes before more than 100 steps it depends on, Aronia refuses the plan with `tooComplex`. List parents before their children.
 
 Each step in a plan's answer names the entry it touched: `index`, `action`, `entry`, `outcome`, and, when known, `type`, `key` (when the plan gives one) and `title` (the title listings show, read after all steps and before publishing). `title` is `null` when the entry's type is unknown, its site is not readable, or the title is personal data the caller may not see. `dotnet aronia apply --dry-run` prints one line per changed step, for example:
 

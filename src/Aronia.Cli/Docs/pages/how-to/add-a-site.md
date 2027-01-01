@@ -64,7 +64,7 @@ builder.AddAronia(cms => cms
 
 ## 3\. Give each site its addresses
 
-A front end distinguishes sites by host name, so each site needs its own origin in every environment. Because `dotnet aronia dev` sets an origin only when a model has one site, and Aspire's `WithAronia` sets it only for the site you specify, configure both sites in `appsettings.Development.json`. Subdomains under `localhost`, such as `help.localhost`, resolve to your local machine in browsers:
+A front end distinguishes sites by host name, so each site needs its own origin in every environment. Because `dotnet aronia dev` sets an origin only when a model has one site, and Aspire's [`WithAronia`](/docs/how-to/aspire#wire-a-front-end) sets it only for the site you specify, configure both sites in `appsettings.Development.json`. Subdomains under `localhost`, such as `help.localhost`, resolve to your local machine in browsers:
 
 > **Razor**
 >
@@ -225,7 +225,7 @@ Publish the page, and the site becomes reachable at its origin.
 
 For other frameworks, resolve the site with `siteOfRequest(cms, request, { preview })` from `@aronia-cms/preview` and create a site-scoped client with `cms.forSite(site)`. See the [JavaScript packages reference](/docs/ref/js).
 
-Read tokens (`arr_…`), used for members-only content or private sites, are scoped to a single site, so a front end using one can read only that site.
+[Read tokens](/docs/how-to/restrict-content#read-tokens) (`arr_…`), used for members-only content or private sites, are scoped to a single site, so a front end using one can read only that site.
 
 ## 7\. Give people access
 
