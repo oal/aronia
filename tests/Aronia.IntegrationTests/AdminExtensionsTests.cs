@@ -15,7 +15,7 @@ using Aronia.TestModel;
 namespace Aronia.IntegrationTests;
 
 /// <summary>
-/// The host side of admin extensions (docs/spec/13-admin.md#extensions, ADR 0046): registration, startup checks,
+/// The host side of admin extensions (docs/spec/13-admin.md#extensions, ADR 0047): registration, startup checks,
 /// serving under /admin/static/ext/{name}/, the page config, and the import map's hash in the content security policy.
 /// </summary>
 public sealed class AdminExtensionsTests

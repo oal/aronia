@@ -992,7 +992,7 @@ The panel holds filters, period and sorting; the address has them and the opened
 
 ## Extensions
 
-An admin extension is a package's, or the host's own, script in the admin ([ADR 0046](../adr/0046-admin-extensions-run-in-the-admins-page.md)). Today it adds field editors.
+An admin extension is a package's, or the host's own, script in the admin ([ADR 0047](../adr/0047-admin-extensions-run-in-the-admins-page.md)). Today it adds field editors.
 
 - **The host registers it** with `cms.AddAdminExtension(name, …)`, which names its editors and where its built files are. Without `AddAdmin()` it does nothing.
   A name registered twice, or files that are missing or unreadable, stop the host at startup.

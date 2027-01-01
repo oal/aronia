@@ -1,4 +1,4 @@
-// Draws a field with an extension's editor (ADR 0046, docs/spec/13-admin.md#extensions). The extension is imported
+// Draws a field with an extension's editor (ADR 0047, docs/spec/13-admin.md#extensions). The extension is imported
 // when the field is first shown, once for every field that uses it. While it loads, a box as high as the editor was last
 // time keeps its place and nothing is typeable. On a wrong API version, a failed import, a missing editor export, a
 // 10-second timeout or a render throw, the built-in editor takes over with the form's latest value and a line over it that

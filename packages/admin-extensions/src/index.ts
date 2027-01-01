@@ -1,4 +1,4 @@
-// @aronia-cms/admin-extensions: the public API of admin extensions (ADR 0046,
+// @aronia-cms/admin-extensions: the public API of admin extensions (ADR 0047,
 // docs/spec/13-admin.md#extensions). The admin provides the runtime; outside the admin the imports give
 // their types and using one throws a clear error.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";

@@ -8,7 +8,7 @@ import { defineConfig } from "vitest/config";
 const here = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 
 /**
- * The shared modules an admin extension may import by bare name, and the entry that exports each (ADR 0046:
+ * The shared modules an admin extension may import by bare name, and the entry that exports each (ADR 0047:
  * `@aronia-cms/admin-extensions` is the runtime in `src/extensions/runtime.tsx`; the rest re-export React's and
  * React DOM's own exports).
  */

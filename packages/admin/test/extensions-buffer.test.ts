@@ -1,4 +1,4 @@
-// What a form does with the whole value an extension's editor gives back (ADR 0046,
+// What a form does with the whole value an extension's editor gives back (ADR 0047,
 // docs/spec/13-admin.md#extensions): it is sent, claimed, compared and undone as the field's value, while writes
 // inside the field fold into it.
 import type { AuthoringClient } from "@aronia-cms/client/authoring";

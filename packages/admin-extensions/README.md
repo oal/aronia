@@ -1,6 +1,6 @@
 # @aronia-cms/admin-extensions
 
-The API and Vite build helper for Aronia admin extensions: field editors that run in the admin's page with the admin's React, components, language, messages and Authoring API client ([ADR 0046](../../docs/adr/0046-admin-extensions-run-in-the-admins-page.md), [docs/spec/13-admin.md#extensions](../../docs/spec/13-admin.md#extensions)).
+The API and Vite build helper for Aronia admin extensions: field editors that run in the admin's page with the admin's React, components, language, messages and Authoring API client ([ADR 0047](../../docs/adr/0047-admin-extensions-run-in-the-admins-page.md), [docs/spec/13-admin.md#extensions](../../docs/spec/13-admin.md#extensions)).
 
 An extension is a small ES module the host serves and the admin loads when a form first shows one of its editors. The host registers the extension and names its editors; a model field names one with `[Editor("{extension}/{editor}")]`; the host passes `{ api, base, script, styles, editors }` in `aronia-config`. The admin's import map provides `react`, `react-dom`, `react/jsx-runtime` and `@aronia-cms/admin-extensions` from the admin's own build, so there is one React and one set of contexts.
 

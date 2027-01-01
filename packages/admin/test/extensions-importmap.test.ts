@@ -1,4 +1,4 @@
-// The admin's shared entries for admin extensions (ADR 0046): the import map names this build's hashed files, and the
+// The admin's shared entries for admin extensions (ADR 0047): the import map names this build's hashed files, and the
 // React entry re-exports React's own export list, so the list cannot go stale.
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";

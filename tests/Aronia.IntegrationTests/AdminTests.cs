@@ -50,7 +50,7 @@ public sealed partial class RemoteMcpTests
         // No inline style either: React Aria's pressable rule is in the stylesheet, and the page marks it present.
         Assert.DoesNotMatch("<style[\\s>]", html);
         Assert.Contains("id=\"react-aria-pressable-style\"", html, StringComparison.Ordinal);
-        // One script without a src: the import map extensions share the admin's modules through (ADR 0046), which the policy
+        // One script without a src: the import map extensions share the admin's modules through (ADR 0047), which the policy
         // names by its hash.
         var inline = Assert.Single(Regex.Matches(html, "<script(?![^>]*\\ssrc=)([^>]*)>(.*?)</script>", RegexOptions.Singleline));
         Assert.Equal(" type=\"importmap\"", inline.Groups[1].Value);
