@@ -488,8 +488,9 @@ internal sealed class Connection : IDisposable
                 return cached is not null && cached.Host == host && cached.CatalogHash == meta.CatalogHash && cached.Content is { } content
                     && CachedCatalog.Sha256(content) == cached.ContentSha256 ? JsonSerializer.Deserialize(content, type) : null;
             }
-            catch (JsonException)
+            catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
             {
+                // A cache that can't be read is only slower: the catalog is fetched again.
                 return null;
             }
         }
