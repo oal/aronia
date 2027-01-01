@@ -364,6 +364,13 @@ public sealed partial class MatchedListsTests
         Assert.Equal("v1", (string?)detail["value"]);
         Assert.Null((string?)detail["text"]);
 
+        // A language that already has the object keeps its text while the writer's invariant value follows.
+        var otherWithDetailAtStart = List(FieldSet("a", "input", "A nb", "n", detail: new JsonObject { ["value"] = "old", ["text"] = "Text nb" }));
+        var over = Carry(before, after, otherWithDetailAtStart);
+        var overDetail = Nested(Item(over.List, "a")!, "detail")!.AsObject();
+        Assert.Equal("v1", (string?)overDetail["value"]);
+        Assert.Equal("Text nb", (string?)overDetail["text"]);
+
         // A missing counterpart stays missing when the write neither sets nor clears the object, as for a single component.
         var changed = List(FieldSet("a", "input", "A en", "n", detail: new JsonObject { ["value"] = "v2", ["text"] = "Text en 2" }));
         var missing = Carry(after, changed, other);

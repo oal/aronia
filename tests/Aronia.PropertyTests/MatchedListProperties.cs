@@ -47,6 +47,38 @@ public sealed class MatchedListProperties(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task A_plain_objects_invariant_value_follows_the_writer_and_keeps_other_languages_text()
+    {
+        await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
+        var runner = new MatchedListRunner(host, blockingLeases: false, limitedActor: true);
+        // Issue #1003 (seed 5IXmx_HWxd_3), minimized: en sets its changeset detail text, then de enters the changeset
+        // setting its detail (invariant value and text); en keeps its text.
+        await runner.RunAsync([
+            new SetDetail(0, true, MatchedModel.En, 0, "a", "", "Gamma", false),
+            new SetDetail(0, true, MatchedModel.De, 0, "a", "Ålesund", "Ålesund", false),
+        ]);
+    }
+
+    [Fact]
+    public async Task The_seed_5IXmx_HWxd_3_program_keeps_the_changeset_languages_texts_apart()
+    {
+        await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
+        var runner = new MatchedListRunner(host, blockingLeases: false, limitedActor: true);
+        // The exact program printed for issue #1003 (seed 5IXmx_HWxd_3).
+        await runner.RunAsync([
+            new InsertInput(0, true, 1, 0, "b", "", "Ålesund"),
+            new LeaseCommand(1, false, 0, 0, false),
+            new LeaseCommand(1, false, 0, 0, true),
+            new MoveOptionCase(0, true, 0, 0, 3, false, false, "", ""),
+            new PathWrite(0, false, 1, 0, PathTarget.ChoiceValue, "a", "b", "Gamma", false),
+            new MoveOptionCase(1, true, 1, 0, 2, true, false, "", "Alpha"),
+            new RemoveInput(1, false, 0, 1, "b"),
+            new SetDetail(1, true, 0, 3, "a", "", "Gamma", false),
+            new SetDetail(0, true, 2, 0, "a", "Ålesund", "Ålesund", false),
+        ]);
+    }
+
+    [Fact]
     public async Task Matched_lists_carry_moves_with_changes_inside_swap_and_settle_nested_keys()
     {
         await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
