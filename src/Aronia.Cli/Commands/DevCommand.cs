@@ -436,7 +436,7 @@ internal static class DevCommand
                 }
                 WakeChildren();
             }
-            var skill = KeepSkillAsync(context, log, baseUrl, token, Path.Combine(config.Directory, ".claude", "skills", "aronia"), root, stop.Token);
+            var skill = KeepSkillAsync(context, log, baseUrl, token, config.Directory, root, stop.Token);
             if (manifestWatcher is not null)
             {
                 watcherTask = Task.Run(async () =>
@@ -995,10 +995,11 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Keeps the repository's skill (<c>.claude/skills/aronia</c>, when there is one) in step with the host: it is
-    /// checked at start and whenever the host's catalog or schema changes (a model change rebuilds and restarts it).
+    /// Keeps what exists of the repository's agent files (<c>.claude/skills/aronia</c>, <c>.agents/skills/aronia</c> and the
+    /// block in <c>AGENTS.md</c>) in step with the host: it is checked at start and whenever the host's catalog or schema
+    /// changes (a model change rebuilds and restarts it). It creates nothing and rewrites nothing that is current.
     /// </summary>
-    private static async Task KeepSkillAsync(CliContext context, CliOutput log, string baseUrl, string token, string folder, Func<Command> root, CancellationToken cancellationToken)
+    private static async Task KeepSkillAsync(CliContext context, CliOutput log, string baseUrl, string token, string projectDirectory, Func<Command> root, CancellationToken cancellationToken)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
@@ -1007,7 +1008,7 @@ internal static class DevCommand
         {
             try
             {
-                if (File.Exists(Path.Combine(folder, "SKILL.md")))
+                if (HasAgentFiles(projectDirectory))
                 {
                     var meta = JsonNode.Parse(await http.GetStringAsync(new Uri(baseUrl + "/api/authoring/v1/meta"), cancellationToken).ConfigureAwait(false));
                     var hashes = $"{(string?)meta?["catalogHash"]} {(string?)meta?["schemaHash"]}";
@@ -1015,12 +1016,12 @@ internal static class DevCommand
                     {
                         var connection = Connection.Open(context, log, baseUrl, agent: false);
                         connection.Client.Token = token;
-                        await RefreshSkillAsync(context, log, connection, folder, root(), cancellationToken).ConfigureAwait(false);
+                        await RefreshProjectAsync(context, log, connection, projectDirectory, root(), cancellationToken).ConfigureAwait(false);
                         seen = hashes;
                     }
                 }
             }
-            catch (Exception e) when (e is CliProblemException or HttpRequestException or System.Text.Json.JsonException or IOException ||
+            catch (Exception e) when (e is CliProblemException or HttpRequestException or System.Text.Json.JsonException or IOException or UnauthorizedAccessException ||
                                       (e is TaskCanceledException && !cancellationToken.IsCancellationRequested))
             {
                 // The host is restarting (dotnet watch); it is asked again.
@@ -1029,33 +1030,161 @@ internal static class DevCommand
         }
     }
 
-    /// <summary>
-    /// Rewrites the skill in <paramref name="folder"/> when it is stale (generated from another catalog or schema) and
-    /// unedited; an edited one is left alone with doctor's warning. Returns the state it found.
-    /// </summary>
-    internal static async Task<string> RefreshSkillAsync(CliContext context, CliOutput log, Connection connection, string folder, Command root, CancellationToken cancellationToken)
+    /// <summary>Whether the project has either skill copy or an AGENTS.md block to keep in step.</summary>
+    internal static bool HasAgentFiles(string projectDirectory)
     {
+        if (Skill.SkillCommands.ProjectFolders(projectDirectory).Any(folder => File.Exists(Path.Combine(folder, "SKILL.md"))))
+        {
+            return true;
+        }
+        var agents = Path.Combine(projectDirectory, Skill.AgentsDocument.FileName);
+        if (!File.Exists(agents))
+        {
+            return false;
+        }
         try
         {
-            var skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
-            var state = Skill.SkillCommands.State(folder, skill);
-            if (state == "stale")
+            return File.ReadLines(agents).Any(line =>
+                line.Contains(Skill.AgentsDocument.BeginPrefix, StringComparison.Ordinal) || line.Trim() == Skill.AgentsDocument.EndMarker);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Keeps the existing skill copies and AGENTS.md block of <paramref name="projectDirectory"/> current with the same
+    /// checks as <c>skill install</c>: strict UTF-8, links inside the project, writability, and atomic writes that skip a
+    /// file that changed meanwhile. It creates nothing, leaves edited files alone with doctor's note, and logs one note
+    /// and skips on any file failure instead of failing startup. A failed request to the host is left to the caller,
+    /// which retries it. Built here so a write that began is never cancelled.
+    /// </summary>
+    internal static async Task RefreshProjectAsync(CliContext context, CliOutput log, Connection connection, string projectDirectory, Command root, CancellationToken cancellationToken)
+    {
+        Skill.GeneratedSkill skill;
+        try
+        {
+            skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return;
+        }
+        try
+        {
+            var block = Skill.AgentsDocument.Generate();
+            var projectRoot = Skill.SkillFrontEnds.GitRoot(projectDirectory) ?? projectDirectory;
+            var writes = new List<(string Path, string Display, string Text, Skill.AgentFile? Original, string SuccessNote)>();
+            var notes = new List<string>();
+            var announced = new HashSet<string>(StringComparer.Ordinal);
+
+            // Check every existing target before writing any of them.
+            foreach (var folder in Skill.SkillCommands.ProjectFolders(projectDirectory))
             {
-                await File.WriteAllTextAsync(Path.Combine(folder, "SKILL.md"), skill.SkillMd, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, cancellationToken).ConfigureAwait(false);
-                log.Note($"Skill: {context.Display(folder)} was stale; rewrote it for the current model and catalog.");
+                var skillPath = Path.Combine(folder, "SKILL.md");
+                if (!File.Exists(skillPath))
+                {
+                    continue;
+                }
+                try
+                {
+                    var referencePath = Path.Combine(folder, "reference.md");
+                    Skill.SkillCommands.CheckInsideProject(context, projectRoot, skillPath);
+                    Skill.SkillCommands.CheckInsideProject(context, projectRoot, referencePath);
+                    var skillFile = Skill.AgentFiles.Read(skillPath, context.Display(skillPath));
+                    if (skillFile is null)
+                    {
+                        continue;
+                    }
+                    var referenceFile = Skill.AgentFiles.Read(referencePath, context.Display(referencePath));
+                    var state = Skill.SkillCommands.StateOf(skillFile.Text, referenceFile?.Text ?? "", skill);
+                    if (state == "stale")
+                    {
+                        Skill.AgentFiles.CheckWritable(skillFile, skillPath, context.Display(skillPath));
+                        Skill.AgentFiles.CheckWritable(referenceFile, referencePath, context.Display(referencePath));
+                        var note = $"Skill: {context.Display(folder)} was stale; rewrote it for the current model and catalog.";
+                        writes.Add((skillPath, context.Display(skillPath), skill.SkillMd, skillFile, note));
+                        writes.Add((referencePath, context.Display(referencePath), skill.ReferenceMd, referenceFile, note));
+                    }
+                    else if (state == "edited")
+                    {
+                        notes.Add($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --force.");
+                    }
+                }
+                catch (Exception e) when (e is CliProblemException or IOException or UnauthorizedAccessException)
+                {
+                    notes.Add($"Skill: {Message(e)} Skipped.");
+                }
             }
-            else if (state == "edited")
+
+            var agents = Path.Combine(projectDirectory, Skill.AgentsDocument.FileName);
+            if (File.Exists(agents))
             {
-                log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --force.");
+                try
+                {
+                    Skill.SkillCommands.CheckInsideProject(context, projectRoot, agents);
+                    var agentsFile = Skill.AgentFiles.Read(agents, context.Display(agents));
+                    if (agentsFile is not null)
+                    {
+                        var status = Skill.AgentsDocument.State(agentsFile.Text, block);
+                        switch (status.State)
+                        {
+                            case Skill.AgentsBlockState.Stale:
+                                Skill.AgentFiles.CheckWritable(agentsFile, agents, context.Display(agents));
+                                writes.Add((agents, context.Display(agents), Skill.AgentsDocument.Apply(agentsFile.Text, block), agentsFile,
+                                    $"Agents: {context.Display(agents)} was stale; rewrote its aronia block for the current model and catalog."));
+                                break;
+                            case Skill.AgentsBlockState.Edited:
+                                notes.Add($"Agents: {context.Display(agents)} has local edits in its aronia block. Overwrite it with {Invocation.Prefix} skill install --force.");
+                                break;
+                            case Skill.AgentsBlockState.Malformed:
+                                notes.Add($"Agents: {context.Display(agents)} {status.Message} Fix the markers by hand.");
+                                break;
+                        }
+                    }
+                }
+                catch (Exception e) when (e is CliProblemException or IOException or UnauthorizedAccessException)
+                {
+                    notes.Add($"Agents: {Message(e)} Skipped.");
+                }
             }
-            return state;
+
+            foreach (var note in notes)
+            {
+                log.Note(note);
+            }
+            foreach (var (path, display, text, original, successNote) in writes)
+            {
+                try
+                {
+                    var outcome = await Skill.AgentFiles.WriteAsync(path, display, text, original).ConfigureAwait(false);
+                    if (outcome == Skill.AgentWriteOutcome.Changed)
+                    {
+                        log.Note($"{display} changed while it was being written; left it as it is.");
+                    }
+                    else if (outcome == Skill.AgentWriteOutcome.Written && announced.Add(successNote))
+                    {
+                        log.Note(successNote);
+                    }
+                }
+                catch (Exception e) when (e is CliProblemException or IOException or UnauthorizedAccessException)
+                {
+                    log.Note($"{Message(e)} Skipped.");
+                }
+            }
+        }
+        catch (Exception e) when (e is CliProblemException or IOException or UnauthorizedAccessException)
+        {
+            log.Note($"Agent files: {Message(e)} Skipped.");
         }
         finally
         {
             log.PrintNewWarnings();
         }
     }
+
+    private static string Message(Exception e) => e is CliProblemException problem ? problem.Problem.Message : e.Message;
 
     /// <summary>
     /// Whether Postgres runs on the host's network: on Linux with rootless Podman, whose published ports (slirp4netns or

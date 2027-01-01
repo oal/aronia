@@ -58,6 +58,28 @@ export const Default: Story = {
   ),
 };
 
+/** A very long title is cut with an ellipsis in the bar, with its whole text as a tooltip; the main action stays in sight. */
+export const LongTitle: Story = {
+  render: () => (
+    <Page>
+      <DocumentPage
+        title="Spring opening hours at the main library, extended for the whole summer season and every holiday in between, with evening readings on Thursdays, a late night every last Friday of the month, and a family reading on the first Sunday."
+        trail={trail}
+        action={<BarAction icon="plus" label="Add opening hours" short="Add" onPress={() => {}} />}
+      >
+        <DocumentPart id="hours" title="Opening hours" text="The same every week.">
+          <dl className="facts">
+            <div>
+              <dt>Weekdays</dt>
+              <dd>10 to 18</dd>
+            </div>
+          </dl>
+        </DocumentPart>
+      </DocumentPage>
+    </Page>
+  ),
+};
+
 export const Loading: Story = {
   render: () => (
     <Page>

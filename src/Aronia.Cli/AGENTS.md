@@ -31,6 +31,14 @@
   only text the host refuses compares unequal. A `$asset` without a `type` walks every asset type's fields.
   Its decimal rule, allowed-node walk, rich-text mark removal, link keys and reference shapes are the core's `FieldDecimal`,
   `RichTextAllowed`, `RichTextMarks`, `LinkRules` and `ReferenceRules`, compiled in through the project file; don't copy them.
+- The docs snapshot in `Docs/pages/` is generated from the website with `node scripts/import-docs.mjs [base URL]`
+  (default `https://getaronia.com`); after docs change, rerun it and commit `Docs/pages/` and `Docs/LICENSE.md` (CC BY-SA
+  4.0). It resolves links against `https://getaronia.com` whatever the base URL is, rewrites only getaronia.com and the
+  base host (to getaronia.com), and refuses non-`text/markdown` pages, pages not starting with `# `, control characters
+  other than tab and newline, path file/directory conflicts, and a list with less than 80% of the
+  committed snapshot's pages unless `--allow-fewer-pages` is passed. It is embedded as plain resources named
+  `Aronia.Cli.Docs.pages/<path>.md`; `docs read` must return whole pages and sections, so `Exec.Print` is called with
+  `full: true`.
 - `tests/Aronia.Cli.IntegrationTests` runs the CLI in process against a `AroniaTestHost` of the sample model
   (`CliSession`: its own config folder and environment variables, none of the machine's), and `aronia mcp` as a process
   against a host started with `listen: true`. After changing commands, options or descriptions, regenerate
@@ -40,6 +48,11 @@
   (`Invocation.Fix("login")`, `{Invocation.Prefix} login` in prose), never a literal `aronia …`: it prints `dotnet
   aronia` under the `dotnet` host, `npx aronia-cms` from the npm wrapper, `ARONIA_COMMAND` when set. Test contexts set
   `ProcessPath` to a native binary, so tests see `aronia …`.
+- The generated AGENTS.md block and skill are fixed text, never `Invocation`: the block says `dotnet aronia`, and the
+  skill says `aronia` plus one line naming `dotnet aronia` and `npx aronia-cms`, so files don't change with the launcher.
+- Agent files (AGENTS.md, CLAUDE.md, the skill) are read and written only through `Skill/AgentFiles.cs`: strict UTF-8
+  (a byte order mark is kept, other encodings refused), checks before the first write, and a temporary file in the
+  resolved target's folder renamed into place only when the target did not change.
 - The CLI keeps credentials in `$ARONIA_CONFIG_DIR` (else `$XDG_CONFIG_HOME/aronia`); tests and scripts set
   `ARONIA_CONFIG_DIR` so they never touch yours (a named config folder also keeps token secrets out of the OS
   keychain unless `ARONIA_KEYCHAIN=1`; tests replace `CliContext.OpenKeychain` with one in memory, never the machine's). Under Claude Code `CLAUDECODE` is set, so the CLI acts as an agent
