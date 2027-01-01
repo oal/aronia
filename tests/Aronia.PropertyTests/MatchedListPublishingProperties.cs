@@ -22,6 +22,8 @@ internal enum PubWriteKind
     Insert,
     Remove,
     Move,
+    InsertFirst,
+    MoveFirst,
 }
 
 internal abstract record PubCommand
@@ -86,6 +88,9 @@ internal sealed class PubOutcome
     public string? Reason { get; set; }
 
     public string? UpdateReason { get; set; }
+
+    /// <summary>The item that a write to the front of the list names as the one after it, or null in an empty list.</summary>
+    public string? Before { get; set; }
 
     public bool Unchanged { get; set; }
 
@@ -365,6 +370,8 @@ internal sealed class MatchedListPublishingModel
         return true;
     }
 
+    private static string? FirstOther(List<PubItem> items, PubWrite write) => items.FirstOrDefault(i => i.Key != write.Key)?.Key;
+
     private static (List<PubItem>? After, string? Reason) Apply(List<PubItem> items, PubWrite write)
     {
         var index = items.FindIndex(i => i.Key == write.Key);
@@ -378,19 +385,19 @@ internal sealed class MatchedListPublishingModel
                 if (index < 0) return (null, "badPath");
                 items[index] = items[index] with { Name = write.Value };
                 return (items, null);
-            case PubWriteKind.Insert:
+            case PubWriteKind.Insert or PubWriteKind.InsertFirst:
                 if (index >= 0) return (null, "badInput");
-                items.Add(new PubItem(write.Key, write.Value, "inv-" + write.Key));
+                items.Insert(write.Write == PubWriteKind.InsertFirst ? 0 : items.Count, new PubItem(write.Key, write.Value, "inv-" + write.Key));
                 return (items, null);
             case PubWriteKind.Remove:
                 if (index < 0) return (null, "component");
                 items.RemoveAt(index);
                 return (items, null);
-            case PubWriteKind.Move:
+            case PubWriteKind.Move or PubWriteKind.MoveFirst:
                 if (index < 0) return (null, "component");
                 var moved = items[index];
                 items.RemoveAt(index);
-                items.Add(moved);
+                items.Insert(write.Write == PubWriteKind.MoveFirst ? 0 : items.Count, moved);
                 return (items, null);
             default:
                 throw new InvalidOperationException();
@@ -424,6 +431,7 @@ internal sealed class MatchedListPublishingModel
                 before = [.. source.Select(i => new PubItem(i.Key, null, i.Name))];
             }
         }
+        outcome.Before = FirstOther(before, write);
         var (after, reason) = Apply(Copy(before), write);
         if (reason is not null)
         {
@@ -547,6 +555,7 @@ internal sealed class MatchedListPublishingModel
             }
         }
         var layerBefore = Copy(_changeset[locale]!);
+        outcome.Before = FirstOther(layerBefore, write);
         var (layerAfter, layerReason) = Apply(Copy(layerBefore), write);
         if (layerReason is not null)
         {
@@ -1574,7 +1583,7 @@ internal static class MatchedListPublishingPrograms
     private static readonly Gen<string> Key = Gen.Int[0, 2].Select(i => new[] { "a", "b", "c" }[i]);
     private static readonly Gen<string?> Text = Gen.Int[0, 5].Select(i => new string?[] { "Alpha", "Beta", "Gamma", "", null, "Delta" }[i]);
     private static readonly Gen<int> Locale = Gen.Int[0, 2];
-    private static readonly Gen<PubWriteKind> WriteKind = Gen.Int[0, 4].Select(i => (PubWriteKind)i);
+    private static readonly Gen<PubWriteKind> WriteKind = Gen.Int[0, 6].Select(i => (PubWriteKind)i);
 
     private static Gen<PubCommand> Command() => Gen.Frequency(
         (8, Gen.Select(Locale, WriteKind, Key, Text, (locale, kind, key, text) => (PubCommand)new PubWrite(locale, false, kind, key, text))),
@@ -2009,19 +2018,26 @@ internal sealed class MatchedListPublishingRunner(AroniaTestHost host)
                     case PubWriteKind.Name:
                         body["set"] = new JsonObject { [$"inputs[k:{write.Key}].name"] = write.Value };
                         break;
-                    case PubWriteKind.Insert:
+                    case PubWriteKind.Insert or PubWriteKind.InsertFirst:
                         body["ops"] = new JsonArray(new JsonObject
                         {
                             ["op"] = "insert",
                             ["path"] = "inputs",
+                            ["before"] = write.Write == PubWriteKind.InsertFirst ? outcome.Before : null,
                             ["value"] = ItemJson(new PubItem(write.Key, write.Value, "inv-" + write.Key)),
                         });
                         break;
                     case PubWriteKind.Remove:
                         body["ops"] = new JsonArray(new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = write.Key });
                         break;
-                    case PubWriteKind.Move:
-                        body["ops"] = new JsonArray(new JsonObject { ["op"] = "move", ["path"] = "inputs", ["key"] = write.Key });
+                    case PubWriteKind.Move or PubWriteKind.MoveFirst:
+                        body["ops"] = new JsonArray(new JsonObject
+                        {
+                            ["op"] = "move",
+                            ["path"] = "inputs",
+                            ["key"] = write.Key,
+                            ["before"] = write.Write == PubWriteKind.MoveFirst ? outcome.Before : null,
+                        });
                         break;
                 }
                 break;

@@ -754,6 +754,27 @@ public sealed partial class MatchedListsTests
         Assert.True(small > 2_000, $"only {small} steps for 2,000 items");
         Assert.True(large < small * 3, $"{small} steps for 2,000 items and {large} for 4,000: not linear");
     }
+
+    [Fact]
+    public async Task Long_lists_without_a_common_item_are_carried_in_linear_time()
+    {
+        static JsonArray Items(int count, string prefix) => new([.. Enumerable.Range(0, count).Select(i => (JsonNode)FieldSet($"{prefix}{i}", "input", $"{prefix} {i}", $"n{i}"))]);
+        static long Steps(int count)
+        {
+            long steps = 0;
+            var result = MatchedLists.Carry(Schema, Inputs, MatchedContext.Entry, null, Items(count, "en"), Items(count, "nb"), () => steps++);
+            Assert.Equal(["en0", $"en{count - 1}", "nb0", $"nb{count - 1}"],
+                new[] { 0, count - 1, count, (2 * count) - 1 }.Select(i => (string?)result.List[i]!["key"]));
+            return steps;
+        }
+
+        // Looking for each item's neighbours from the start takes minutes at this size, and a publish holds its locks meanwhile.
+        var cancel = TestContext.Current.CancellationToken;
+        var small = await Task.Run(() => Steps(2_000), cancel).WaitAsync(TimeSpan.FromSeconds(20), cancel);
+        var large = await Task.Run(() => Steps(4_000), cancel).WaitAsync(TimeSpan.FromSeconds(20), cancel);
+        Assert.True(large < small * 3, $"{small} steps for 2,000 items and {large} for 4,000: not linear");
+    }
+
     [Fact]
     public void Replacing_a_shared_component_reference_in_another_language_loses_its_texts()
     {

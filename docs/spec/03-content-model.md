@@ -952,21 +952,22 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
   `checkpoints` names each version for `entries.restoreVersion`; losses warn `textsLost`. Rights, grants, leases, claims
   and dry run match `entries.update`.
 - **Matched lists on write.** A keyed node (item, single component, shared reference) pairs by key wherever it stands;
-  place pairs only keyless values. Other types, or shared and embedded, pair no texts. The other field is built from the
-  writer's: paired nodes keep their texts, unpaired get defaults, invariant values follow it. A missing plain object
-  stays missing unless set or cleared, giving writer shape and invariants. Unknown fields stay in each existing language
-  and go to a new item only when invariant. A write changing no key, item or invariant carries nothing, warning
-  `textsLost` and `matchedListKeys`. Loss compares by key: a text gone from the node with the same key and type, a
-  cleared plain object's texts and a replaced shared reference's are lost; a removed whole item's are not. It copies no
-  text except by reuse and leaves other fields and references alone. Every write path carries: `entries.update`,
-  `entries.replacePart` (also creating a variant), `entries.addLocale` when it changes items, restore, conflict
-  resolution, discarding one language, `components.extract`, `components.inline`, plans and copies. `entries.create`,
-  `entries.duplicate` and `entries.addLocale` with `from` alone change no other language; a list in `fields` keeps
-  unnamed copied items and carries added ones. A new language without `from`, or never-published without draft changes,
-  starts lists from the default or first, keeping keys, types, shared references and invariants, defaulting others and
-  skipping languages the changeset takes down. One language asks for no other. A write compares what it patched, not
-  defaults; a write in a language that starts again or has none keeps what it names nowhere, at any level. A
-  repeated key refuses `validation`/`fieldInvalid`, naming language and key.
+  place pairs only keyless values. Other types, or shared and embedded, pair no texts. The other field is built from
+  the writer's: paired nodes keep their texts, unpaired get defaults, invariant values follow it. An item only the
+  other has goes before the next both have, or last. A missing plain object stays missing unless set or cleared,
+  giving writer shape and invariants. Unknown fields stay in each existing language and go to a new item only when
+  invariant. A write changing no key, item or invariant carries nothing, warning `textsLost` and `matchedListKeys`.
+  Loss compares by key: a text gone from the node with the same key and type, a cleared plain object's texts and a
+  replaced shared reference's are lost; a removed whole item's are not. It copies no text except by reuse, nor
+  other fields. Every write path carries: `entries.update`, `entries.replacePart` (also creating a variant),
+  `entries.addLocale` when it changes items, restore, conflict resolution, discarding one language,
+  `components.extract`, `components.inline`, plans and copies. `entries.create`, `entries.duplicate` and
+  `entries.addLocale` with `from` alone change no other language; a list in `fields` keeps unnamed copied items and
+  carries added ones. A new language without `from`, or never-published without draft changes, starts lists from the
+  default or first, keeping keys, types, shared references and invariants, defaulting others and skipping languages
+  the changeset takes down. A write compares what it patched, not defaults; a write in a language that starts again or
+  has none keeps what it names nowhere, at any level. A repeated key refuses `validation`/`fieldInvalid`, naming
+  language and key.
   - **Lists sent without keys.** A matched list sent without keys reuses stored keys by position and type when lengths,
     types and named keys match those positions, none elsewhere, warning `matchedListKeys`; else named keys stay, others
     are new, warning when one leaves. Nested matched lists compare with that key's item, or by position when the outer

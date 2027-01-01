@@ -1391,75 +1391,71 @@ public static class MatchedLists
         JsonArray? restored = null)
     {
         var restoreIndex = restored is null ? null : IndexItems(state.Schema, field, context, restored);
-        var result = new JsonArray();
-        foreach (var node in after)
-        {
-            state.Step();
-            if (node is not JsonObject current)
-            {
-                result.Add(node?.DeepClone());
-                continue;
-            }
-            result.Add((JsonNode?)CarryListItem(state, field, context, current, restoreIndex));
-        }
+        // The items only the other language has, by the writer's item each goes before; those after the last one go at the end.
+        var places = state.AppendLeftovers ? null : PlacesAmong(state, after, other);
+        var leading = new Dictionary<int, List<JsonNode?>>();
+        var trailing = new List<JsonNode?>();
         for (var i = 0; i < other.Count; i++)
         {
             state.Step();
-            var node = other[i];
-            if (node is not JsonObject theirs)
+            if (other[i] is not JsonObject theirs || Text(theirs["key"]) is not { } key)
             {
-                result.Add(node?.DeepClone());
-                continue;
-            }
-            var key = Text(theirs["key"]);
-            if (key is null)
-            {
-                result.Add((JsonNode?)theirs.DeepClone());
+                trailing.Add(other[i]?.DeepClone());
                 continue;
             }
             if (state.AfterHas(key) || state.BeforeHas(key)) continue;
             var item = PruneItem(state.Schema, field, context, theirs, state.DropsLeftoverKey);
-            // An item only the other language has keeps its place among its neighbours unless the caller wants
-            // the writer's items first (aligning builds its union that way).
-            var at = state.AppendLeftovers ? -1 : LeftoverPosition(result, other, i);
-            if (at < 0)
+            if (places?[i] is { } place)
             {
-                result.Add((JsonNode?)item);
+                if (!leading.TryGetValue(place, out var items)) leading[place] = items = [];
+                items.Add(item);
             }
             else
             {
-                result.Insert(at, (JsonNode?)item);
+                trailing.Add(item);
             }
+        }
+        var result = new JsonArray();
+        for (var i = 0; i < after.Count; i++)
+        {
+            state.Step();
+            foreach (var item in leading.GetValueOrDefault(i) ?? [])
+            {
+                result.Add(item);
+            }
+            result.Add(after[i] is JsonObject current ? CarryListItem(state, field, context, current, restoreIndex) : after[i]?.DeepClone());
+        }
+        foreach (var item in trailing)
+        {
+            result.Add(item);
         }
         return (result, !SameNode(other, result));
     }
+
     /// <summary>
-    /// Where an item of <paramref name="other"/> that the writer neither has nor had belongs in
-    /// <paramref name="result"/>: before the next of its neighbours in other that is already there, else at the end
-    /// (after the writer's items, so a new item keeps its place ahead of others' trailing items).
+    /// For each item of the other language's list, where in the writer's list the next of its neighbours that the writer has
+    /// there stands, or null after the last of them. An item only the other language has goes before that one, so it stays
+    /// where it was unless the writer moved its neighbour. One pass over each list: a list can have thousands of items.
     /// </summary>
-    private static int LeftoverPosition(JsonArray result, JsonArray other, int index)
+    private static int?[] PlacesAmong(CarryState state, JsonArray after, JsonArray other)
     {
-        static int IndexOf(JsonArray list, string key)
+        var writer = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < after.Count; i++)
         {
-            for (var i = 0; i < list.Count; i++)
-            {
-                if (list[i] is JsonObject item && Text(item["key"]) == key)
-                {
-                    return i;
-                }
-            }
-            return -1;
+            state.Step();
+            if (after[i] is JsonObject item && Text(item["key"]) is { } key) writer.TryAdd(key, i);
         }
-        for (var i = index + 1; i < other.Count; i++)
+        var places = new int?[other.Count];
+        int? next = null;
+        for (var i = other.Count - 1; i >= 0; i--)
         {
-            if (other[i] is JsonObject next && Text(next["key"]) is { } key && IndexOf(result, key) is var at and >= 0)
-            {
-                return at;
-            }
+            state.Step();
+            places[i] = next;
+            if (other[i] is JsonObject item && Text(item["key"]) is { } key && writer.TryGetValue(key, out var at)) next = at;
         }
-        return -1;
+        return places;
     }
+
     private static JsonObject CarryListItem(CarryState state, FieldSchema field, MatchedContext context, JsonObject current,
         Dictionary<string, JsonObject>? restoreIndex = null)
     {

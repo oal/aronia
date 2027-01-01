@@ -1693,4 +1693,25 @@ public sealed class MatchedListPublishingTests
             new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = removed }), scheduled: true);
         Assert.Equal(["a", "b", "c"], keys);
     }
+
+    [Fact]
+    public async Task Publishing_an_added_item_leaves_one_waiting_in_another_languages_shared_draft_in_its_place()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        (await AddLocaleAsync(host, id, "de", Fields("Form de", Input("a", "A de"), Input("b", "B de")), "en")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en", "de") })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["before"] = "a", ["value"] = Input("x", "X en") }))).Expect(HttpStatusCode.OK);
+
+        // de is published already, so the publish has an old version to compare with, and neither version has x.
+        var changeset = await CreateChangesetAsync(host, "German change");
+        (await PatchAsync(host, id, "de", new JsonObject(), changeset, new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C de") }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(["x", "a", "b", "c"], Keys(await EntryAsync(host, id, "en")));
+    }
 }
