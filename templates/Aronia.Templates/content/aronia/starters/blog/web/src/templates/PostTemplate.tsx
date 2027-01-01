@@ -22,7 +22,6 @@ export function PostTemplate({ entry }: TemplateProps<Schema, "post">) {
   const { beside } = data;
   return (
     <>
-      <ShareTags post={entry} />
       <article>
         <header className="text intro">
           <p className="meta">
@@ -69,19 +68,7 @@ function minutes(post: Post): number {
   return 1 + Math.floor(words.length / 220);
 }
 
-/** What a link to the post looks like where it is shared (its image comes from the head). React puts these in the head. */
-function ShareTags({ post }: { post: Post }) {
-  const { heading, summary } = stegaClean(post.fields);
-  return (
-    <>
-      <meta property="og:type" content="article" />
-      <meta property="og:title" content={heading} />
-      <meta property="og:description" content={summary} />
-    </>
-  );
-}
-
-PostTemplate.head = (entry: Post): TemplateHead => ({ description: entry.fields.summary, image: shareImageOf(entry.fields.hero, presets.photo) });
+PostTemplate.head = (entry: Post): TemplateHead => ({ description: entry.fields.summary, type: "article", image: shareImageOf(entry.fields.hero, presets.photo) });
 
 /** What the page is about, for search engines: only what it shows. Empty values are left out. */
 PostTemplate.jsonLd = (entry: Post, { absolute }: JsonLdContext): JsonLdInput => {

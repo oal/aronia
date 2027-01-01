@@ -365,6 +365,24 @@ public sealed class FixtureTests
     }
 
     [Fact]
+    public void Open_graph_tags()
+    {
+        static ShareImage? Image(JsonNode? node) => node is null ? null
+            : new ShareImage((string)node["url"]!, (string?)node["alt"], (int?)node["width"], (int?)node["height"]);
+        foreach (var c in Fixture("seo/cases.json")["openGraph"]!.AsArray())
+        {
+            var head = c!["head"]!;
+            var actual = SeoRules.OpenGraph(new SeoRules.OpenGraphHead(
+                (string?)head["title"], (string?)head["description"], (string?)head["type"], (string?)head["url"], (string?)head["siteName"],
+                (string?)head["shareTitle"], Image(head["image"]), Image(head["defaultImage"]), (string?)head["origin"]));
+            var expected = c["expected"]!.AsArray().Select(t => t!["property"] is { } property
+                ? new SeoRules.MetaTag((string)property!, (string)t["content"]!, true)
+                : new SeoRules.MetaTag((string)t["name"]!, (string)t["content"]!, false)).ToList();
+            Assert.True(expected.SequenceEqual(actual), $"{c["name"]}: {string.Join(", ", actual)}");
+        }
+    }
+
+    [Fact]
     public void Structured_data()
     {
         var cases = Fixture("jsonld/cases.json");

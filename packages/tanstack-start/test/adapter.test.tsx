@@ -607,7 +607,14 @@ describe("seoHead", () => {
   it("builds the title, description, canonical and hreflang links", () => {
     const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
     expect(seoHead(page, { description: "Welcome", baseUrl: "https://www.example.com", xDefault: "en", jsonLd: false })).toEqual({
-      meta: [{ title: "Home" }, { name: "description", content: "Welcome" }],
+      meta: [
+        { title: "Home" },
+        { name: "description", content: "Welcome" },
+        { property: "og:title", content: "Home" },
+        { property: "og:description", content: "Welcome" },
+        { property: "og:type", content: "website" },
+        { property: "og:url", content: "https://www.example.com/" },
+      ],
       links: [
         { rel: "canonical", href: "https://www.example.com/" },
         { rel: "alternate", hrefLang: "en", href: "https://www.example.com/" },
@@ -624,7 +631,12 @@ describe("seoHead", () => {
     expect(head.meta).toContainEqual({ name: "robots", content: "noindex" });
     expect(head.links[0]).toEqual({ rel: "canonical", href: "https://www.example.com/" });
     expect(seoHead(page, { site: { ...site, indexable: true }, baseUrl: "http://localhost:3000", jsonLd: false })).toEqual({
-      meta: [{ title: "Home" }],
+      meta: [
+        { title: "Home" },
+        { property: "og:title", content: "Home" },
+        { property: "og:type", content: "website" },
+        { property: "og:url", content: "http://localhost:3000/" },
+      ],
       links: [
         { rel: "canonical", href: "http://localhost:3000/" },
         { rel: "alternate", hrefLang: "en", href: "http://localhost:3000/" },
@@ -652,6 +664,8 @@ describe("seoHead", () => {
         description: "About",
         noIndex: true,
         canonical: "?after=x",
+        type: "article",
+        shareTitle: "Titled for sharing",
         image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 },
       }),
     });
@@ -660,6 +674,8 @@ describe("seoHead", () => {
     expect(head.meta).toContainEqual({ title: "Titled" });
     expect(head.meta).toContainEqual({ name: "description", content: "About" });
     expect(head.meta).toContainEqual({ name: "robots", content: "noindex" });
+    expect(head.meta).toContainEqual({ property: "og:title", content: "Titled for sharing" });
+    expect(head.meta).toContainEqual({ property: "og:type", content: "article" });
     expect(head.meta).toContainEqual({ property: "og:image", content: "https://www.example.com/share.jpg" });
     expect(head.meta).toContainEqual({ property: "og:image:alt", content: "A lake" });
     expect(head.meta).toContainEqual({ property: "og:image:width", content: "1200" });
@@ -679,6 +695,9 @@ describe("seoHead", () => {
     const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
     expect(seoHead(page, { site: origin, jsonLd: false, image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 } }).meta).toEqual([
       { title: "Home" },
+      { property: "og:title", content: "Home" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "https://www.example.com/" },
       { property: "og:image", content: "https://www.example.com/share.jpg" },
       { property: "og:image:alt", content: "A lake" },
       { property: "og:image:width", content: "1200" },
@@ -687,14 +706,67 @@ describe("seoHead", () => {
     ]);
     expect(seoHead(page, { site: origin, jsonLd: false, image: { url: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12", alt: "A lake" } }).meta).toEqual([
       { title: "Home" },
+      { property: "og:title", content: "Home" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "https://www.example.com/" },
       { property: "og:image", content: "https://media.example.com/api/query/v1/assets/a.jpg?v=ab12" },
       { property: "og:image:alt", content: "A lake" },
       { name: "twitter:card", content: "summary_large_image" },
     ]);
-    expect(seoHead(page, { jsonLd: false, image: { url: "/share.jpg", alt: "A lake" } }).meta).toEqual([{ title: "Home" }]);
-    expect(seoHead(page, { site: { origin: null, origins: {} }, jsonLd: false, image: { url: "/share.jpg" } }).meta).toEqual([{ title: "Home" }]);
+    expect(seoHead(page, { jsonLd: false, image: { url: "/share.jpg", alt: "A lake" } }).meta).toEqual([
+      { title: "Home" },
+      { property: "og:title", content: "Home" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "/" },
+    ]);
+    expect(seoHead(page, { site: { origin: null, origins: {} }, jsonLd: false, image: { url: "/share.jpg" } }).meta).toEqual([
+      { title: "Home" },
+      { property: "og:title", content: "Home" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "/" },
+    ]);
     const mark = "⁤​⁠​​⁤";
     expect(seoHead(page, { site: origin, jsonLd: false, image: { url: "/share.jpg", alt: `A lake${mark}`, height: 10 } }).meta).toContainEqual({ property: "og:image:alt", content: "A lake" });
+  });
+
+  it("writes the Open Graph tags with the site's name, a share title, a type and a default image", () => {
+    const page: ResolvedEntry<Page> = { kind: "entry", entry: { id: "1", type: "landingPage", locale: "en", sys, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] };
+    const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
+    const head = seoHead(page, {
+      site: origin,
+      description: "Boil it.",
+      siteName: "Jams",
+      type: "article",
+      shareTitle: "Jam on toast",
+      defaultImage: { url: "/default.jpg", alt: "Default", width: 1200, height: 630 },
+      jsonLd: false,
+    });
+    expect(head.meta).toEqual([
+      { title: "Home" },
+      { name: "description", content: "Boil it." },
+      { property: "og:title", content: "Jam on toast" },
+      { property: "og:description", content: "Boil it." },
+      { property: "og:type", content: "article" },
+      { property: "og:url", content: "https://www.example.com/" },
+      { property: "og:site_name", content: "Jams" },
+      { property: "og:image", content: "https://www.example.com/default.jpg" },
+      { property: "og:image:alt", content: "Default" },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ]);
+    // An explicit page image wins over the default.
+    const own = seoHead(page, { site: origin, defaultImage: { url: "/default.jpg" }, image: { url: "/own.jpg", alt: "Own" }, jsonLd: false });
+    expect(own.meta).toContainEqual({ property: "og:image", content: "https://www.example.com/own.jpg" });
+    expect(own.meta).toContainEqual({ property: "og:image:alt", content: "Own" });
+    // Without an origin there are no image tags, but the rest are written.
+    const nowhere = seoHead(page, { title: "Jam", defaultImage: { url: "/default.jpg" }, jsonLd: false });
+    expect(nowhere.meta).toEqual([
+      { title: "Jam" },
+      { property: "og:title", content: "Jam" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "/" },
+    ]);
   });
 });
 
@@ -769,8 +841,16 @@ describe("stega marks in the admin's pane (M17-A)", () => {
   it("writes the head without marks", () => {
     const mark = "⁤​⁠​​⁤";
     const page = { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys: { ...sys, title: `Home${mark}` }, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] } as unknown as ResolvedEntry<Page>;
-    const head = seoHead(page, { description: `About${mark}` });
-    expect(head.meta).toEqual([{ title: "Home" }, { name: "description", content: "About" }]);
+    const head = seoHead(page, { description: `About${mark}`, siteName: `Jams${mark}` });
+    expect(head.meta).toEqual([
+      { title: "Home" },
+      { name: "description", content: "About" },
+      { property: "og:title", content: "Home" },
+      { property: "og:description", content: "About" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "/" },
+      { property: "og:site_name", content: "Jams" },
+    ]);
   });
 });
 

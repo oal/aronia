@@ -21,7 +21,7 @@ export const templates = defineTemplates<Schema, typeof pageSelect>()({
   page: { component: PageTemplate, head: ({ fields }) => ({ description: fields.summary }) },
   post: {
     component: PostTemplate,
-    head: ({ fields }) => ({ description: fields.summary, image: shareImageOf(fields.hero, presets.photo) }),
+    head: ({ fields }) => ({ description: fields.summary, type: "article", image: shareImageOf(fields.hero, presets.photo) }),
     jsonLd: ({ fields, sys }, { absolute }) => ({
       "@type": "BlogPosting",
       headline: fields.heading,

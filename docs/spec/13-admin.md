@@ -121,8 +121,8 @@ A page is one person's from its first token until it is closed.
 
 Most pages are scripts of their own, named by content. A tab opened before an upgrade asks for names the host no longer has.
 
-- **A page's script loads before the page changes**, warmed on pointer or focus over a link: a fast one shows no loading state; a slow one after 200 ms.
-- **If the host now serves another build**, the tab reloads once per build, so hosts answering with different builds never keep it reloading.
+- **A page's script loads before the page changes**, warmed on pointer or focus: a fast one shows no loading state; a slow one after 200 ms.
+- **If the host now serves another build**, the tab reloads there once per build, so hosts with different builds never keep it reloading.
 - **Otherwise** the page's place says it couldn't load, with **Reload**, and the rest stays.
 - **It never reloads when that would take work with it**: while the assistant has a turn on its way or unsent text, or when the person has gone to another page. Leaving a form saves or asks before the next page loads.
 - A part of a page in use never reloads it.
