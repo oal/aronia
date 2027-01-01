@@ -1714,4 +1714,29 @@ public sealed class MatchedListPublishingTests
 
         Assert.Equal(["x", "a", "b", "c"], Keys(await EntryAsync(host, id, "en")));
     }
+
+    [Fact]
+    public async Task Publishing_a_changeset_that_leaves_the_list_as_it_was_keeps_the_shared_drafts_conflict_marker()
+    {
+        await using var host = await Hosts.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        (await PublishAsync(host, id)).Expect(HttpStatusCode.OK);
+
+        // en's shared draft and a changeset both change the list: a conflict marker on inputs.
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "Shared en" })).Expect(HttpStatusCode.OK);
+        var first = await CreateChangesetAsync(host, "First");
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "Published en" }, first)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{first}/publish")).Expect(HttpStatusCode.OK);
+        var shared = await EntryAsync(host, id, "en");
+        Assert.Equal("Shared en", (string?)FieldsOf(InputAt(shared, "a"))["label"]);
+        Assert.Contains(shared["sys"]!["conflicts"]!.AsArray(), m => (string?)m!["field"] == "inputs");
+
+        // A second changeset changes only the title: the published list stays as it was, and the marker stays too.
+        var second = await CreateChangesetAsync(host, "Second");
+        (await PatchAsync(host, id, "en", new JsonObject { ["title"] = "Renamed" }, second)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{second}/publish")).Expect(HttpStatusCode.OK);
+        shared = await EntryAsync(host, id, "en");
+        Assert.Equal("Shared en", (string?)FieldsOf(InputAt(shared, "a"))["label"]);
+        Assert.Contains(shared["sys"]!["conflicts"]!.AsArray(), m => (string?)m!["field"] == "inputs");
+    }
 }

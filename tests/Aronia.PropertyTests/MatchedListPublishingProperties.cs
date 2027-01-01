@@ -1080,9 +1080,11 @@ internal sealed class MatchedListPublishingModel
             else
             {
                 // A conflict needs both sides to have changed the list: a publish that left it as it was
-                // (old equals next) only rebases the shared draft onto the same version. A first publish
-                // changes it from the empty default.
-                _sharedConflict[l] = !SameItems(_shared[l], next) && !SameItems(old ?? [], next);
+                // (old equals next) keeps the shared draft's existing marker, as Conflicts.Rebase clones it.
+                // A first publish changes it from the empty default.
+                _sharedConflict[l] = SameItems(old ?? [], next)
+                    ? _sharedConflict[l]
+                    : !SameItems(_shared[l], next);
             }
         }
         foreach (var l in _unpublishedInChangeset)
@@ -1453,10 +1455,17 @@ internal sealed class MatchedListPublishingModel
             else if (_changeset[l] is not null)
             {
                 candidate[l] = Copy(_changeset[l]!);
-                ApplyBringBack(candidate[l]!, l, brought, taken: false);
+                // A shared item brought back changes the view from the shared view, as BringBack's Replaced says.
+                candidateReplaced[l] = ApplyBringBack(candidate[l]!, l, brought, taken: false);
                 candidateCarried[l] = _changesetCarried[l];
             }
         }
+        // Only a part whose shared draft changed is a candidate for the report, as UpdateScheduledHandler's
+        // PlanTakesAsync builds its list from parts with shared changes. ReconcileChangeset may discard the shared
+        // drafts later, so remember the set first.
+        var candidateShared = Enumerable.Range(0, 3)
+            .Select(l => candidate[l] is not null && (taken.Contains(l) ||
+                (HasSharedChanges(l) && (_published[l] is not null || _lastPublished[l] is not null || _shared[l].Count > 0)))).ToArray();
         if (taken.Count == 0)
         {
             var wouldPublish = Enumerable.Range(0, 3)
@@ -1545,7 +1554,7 @@ internal sealed class MatchedListPublishingModel
             outcome.UpdateReason = "requiredMissing";
             return;
         }
-        foreach (var l in InSiteOrder(taken))
+        foreach (var l in InSiteOrder(Enumerable.Range(0, 3).Where(l => candidateShared[l])))
         {
             var oldView = oldViews[l];
             var newItems = candidate[l] ?? [];
@@ -1563,7 +1572,7 @@ internal sealed class MatchedListPublishingModel
             {
                 continue;
             }
-            var replacedFields = savedChangeset[l] is not null && candidateReplaced[l]
+            var replacedFields = savedChangeset[l] is not null && candidateReplaced[l] && fields.Contains("inputs")
                 ? new List<string> { "inputs" }
                 : [];
             outcome.UpdateTaken.Add((l, fields, replacedFields));
@@ -1765,6 +1774,19 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "a", ""),
             new PubUpdateScheduled(),
         ],
+        // Seed 2k67QtLo_TY1: a never-published language shares another language's item and its changeset
+        // removes it; updateScheduled must report every language whose view changed and the fields it replaced.
+        [
+            new PubPublishChangeset(),
+            new PubUpdateScheduled(),
+            new PubPublish(MatchedListPublishingModel.En),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Remove, "a", null),
+            new PubFork(MatchedListPublishingModel.De, Move: true),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Alpha"),
+            new PubFork(MatchedListPublishingModel.Nb, Published: true),
+            new PubFork(MatchedListPublishingModel.Nb, Published: true),
+            new PubUpdateScheduled(),
+        ],
     ];
 
     /// <summary>Programs where publishing a changeset leaves a shared draft with or without a conflict marker.</summary>
@@ -1785,6 +1807,16 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Label, "a", "A de changeset"),
             new PubPublishChangeset(),
             new PubPublish(MatchedListPublishingModel.De),
+        ],
+        // A changeset publish that leaves en's list as it was keeps the conflict marker of en's shared draft,
+        // so publishing en from the shared draft still conflicts.
+        [
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Shared en"),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Label, "a", "Published en"),
+            new PubPublishChangeset(),
+            new PubFork(MatchedListPublishingModel.En, Published: true),
+            new PubPublishChangeset(),
+            new PubPublish(MatchedListPublishingModel.En),
         ],
     ];
 
