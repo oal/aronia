@@ -59,7 +59,7 @@ and the person's menu with [Settings](#settings) and Sign out.
 and while the panel is closed also that the assistant waits.
 
 - **Its shape goes by the room there is, measured in the text's own size**, so larger text gets the smaller shape and parts never
-  cover each other.
+  cover each other. A long title is cut with an ellipsis, never the action.
 - **F6** goes from the panel to the page, to the bar and to the entry's open drawer, and Shift+F6 the other way. Each part gets the focus
   where it last had it.
 - After a change of page the focus moves to the new page's main heading, so a screen reader hears where it is. A skip link leads to
