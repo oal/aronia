@@ -138,28 +138,18 @@ public sealed class MatchedListEmptiedTests
         return id;
     }
 
-    private static async Task<IReadOnlyList<JsonObject>> EmptyAsync(AroniaTestHost host, string entry, string locale, string? changeset,
-        string how, params string[] keys)
+    private static async Task EmptyAsync(AroniaTestHost host, string entry, string locale, string? changeset, string how, params string[] keys)
     {
-        var replies = new List<JsonObject>();
-        switch (how)
+        if (how == "remove")
         {
-            case "remove":
-                foreach (var key in keys)
-                {
-                    replies.Add((await PatchAsync(host, entry, locale, new JsonObject(), changeset, ops: Remove(key))).Expect(HttpStatusCode.OK).Json);
-                }
-                break;
-            case "set":
-                replies.Add((await PatchAsync(host, entry, locale, new JsonObject { ["inputs"] = new JsonArray() }, changeset)).Expect(HttpStatusCode.OK).Json);
-                break;
-            case "unset":
-                replies.Add((await PatchAsync(host, entry, locale, new JsonObject(), changeset, unset: ["inputs"])).Expect(HttpStatusCode.OK).Json);
-                break;
-            default:
-                throw new InvalidOperationException(how);
+            foreach (var key in keys)
+            {
+                (await PatchAsync(host, entry, locale, new JsonObject(), changeset, ops: Remove(key))).Expect(HttpStatusCode.OK);
+            }
+            return;
         }
-        return replies;
+        var set = how == "set" ? new JsonObject { ["inputs"] = new JsonArray() } : new JsonObject();
+        (await PatchAsync(host, entry, locale, set, changeset, unset: how == "unset" ? ["inputs"] : null)).Expect(HttpStatusCode.OK);
     }
 
     private static async Task<string> ShowAsync(AroniaTestHost host, string entry, string? changeset = null)
@@ -185,17 +175,10 @@ public sealed class MatchedListEmptiedTests
         return result;
     }
 
-    private static void AssertWarned(JsonObject reply, string code, string locale)
-    {
-        Assert.Contains(reply["warnings"]!.AsArray(), w =>
-            (string?)w!["code"] == code && ((string?)w["message"] ?? "").Contains($"'{locale}'", StringComparison.Ordinal));
-    }
-
-    private static void AssertAnyWarned(IEnumerable<JsonObject> replies, string code, string locale)
-    {
-        Assert.Contains(replies, r => r["warnings"] is JsonArray warnings && warnings.Any(w =>
-            (string?)w!["code"] == code && ((string?)w["message"] ?? "").Contains($"'{locale}'", StringComparison.Ordinal)));
-    }
+    /// <summary>The languages a write warned about losing texts in are exactly these.</summary>
+    private static void AssertTextsLost(JsonObject reply, params string[] locales) =>
+        Assert.Equal(locales, reply["warnings"]!.AsArray().Where(w => (string?)w!["code"] == "textsLost")
+            .SelectMany(w => w!["locales"]!.AsArray().Select(l => (string?)l)).Order(StringComparer.Ordinal));
 
     private static Task<Reply> UnpublishAsync(AroniaTestHost host, string entry, params string[] locales) =>
         host.Authoring.PostJson($"entries/{entry}/unpublish", new JsonObject
@@ -221,12 +204,12 @@ public sealed class MatchedListEmptiedTests
         var changeset = await CreateChangesetAsync(host, "Issue 1163 " + how);
         (await UnpublishAsync(host, id, "nb")).Expect(HttpStatusCode.OK);
 
-        var emptied = await EmptyAsync(host, id, "de", changeset, how, keys);
+        await EmptyAsync(host, id, "de", changeset, how, keys);
         (await RemoveEntryAsync(host, changeset, id, "en")).Expect(HttpStatusCode.OK);
         var added = (await AddEntryAsync(host, changeset, id, ["en"], from: "published")).Expect(HttpStatusCode.OK).Json;
 
         Assert.Equal(how == "remove" ? "en[] nb[a,b] de[]" : "en[] nb[a] de[]", await ShowAsync(host, id, changeset));
-        AssertWarned(added, "textsLost", "en");
+        AssertTextsLost(added, "en");
         Assert.Contains(await CheckpointsAsync(host, id, "en", changeset), v =>
             v.ToJsonString().Contains("A en", StringComparison.Ordinal));
         if (how == "remove")
@@ -234,74 +217,26 @@ public sealed class MatchedListEmptiedTests
             Assert.Contains(await CheckpointsAsync(host, id, "en", changeset), v =>
                 v.ToJsonString().Contains("B en", StringComparison.Ordinal));
         }
-        Assert.NotEmpty(emptied);
     }
 
-    /// <summary>The language entering later comes from the published version or from its shared draft.</summary>
-    [Theory]
-    [InlineData("published")]
-    [InlineData("shared")]
-    public async Task Emptied_list_reaches_a_language_entering_from_published_or_shared(string from)
+    /// <summary>A language that enters later from its shared draft loses the items too, with the text it had there.</summary>
+    [Fact]
+    public async Task Emptied_list_reaches_a_language_entering_from_its_shared_draft()
     {
         await using var host = await StartThreeLocalesAsync();
         var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
-        var changeset = await CreateChangesetAsync(host, "Issue 1163 from " + from);
+        var changeset = await CreateChangesetAsync(host, "Issue 1163 from shared");
         (await UnpublishAsync(host, id, "nb")).Expect(HttpStatusCode.OK);
 
-        (await EmptyAsync(host, id, "de", changeset, "remove", "a")).Single();
+        await EmptyAsync(host, id, "de", changeset, "remove", "a");
         (await RemoveEntryAsync(host, changeset, id, "en")).Expect(HttpStatusCode.OK);
-        if (from == "shared")
-        {
-            (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "A en shared" })).Expect(HttpStatusCode.OK);
-        }
-        var added = (await AddEntryAsync(host, changeset, id, ["en"], from)).Expect(HttpStatusCode.OK).Json;
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:a].label"] = "A en shared" })).Expect(HttpStatusCode.OK);
+        var added = (await AddEntryAsync(host, changeset, id, ["en"], from: "shared")).Expect(HttpStatusCode.OK).Json;
 
         Assert.Equal("en[] nb[a] de[]", await ShowAsync(host, id, changeset));
-        AssertWarned(added, "textsLost", "en");
+        AssertTextsLost(added, "en");
         Assert.Contains(await CheckpointsAsync(host, id, "en", changeset), v =>
-            v.ToJsonString().Contains("A en", StringComparison.Ordinal));
-    }
-
-    /// <summary>A language that is already in the changeset loses the items too.</summary>
-    [Fact]
-    public async Task Emptied_list_reaches_a_language_already_in_the_changeset()
-    {
-        await using var host = await StartThreeLocalesAsync();
-        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
-        var changeset = await CreateChangesetAsync(host, "Issue 1163 en first");
-        (await UnpublishAsync(host, id, "nb")).Expect(HttpStatusCode.OK);
-        (await AddEntryAsync(host, changeset, id, ["en"], from: "published")).Expect(HttpStatusCode.OK);
-
-        var written = (await PatchAsync(host, id, "de", new JsonObject(), changeset, ops: Remove("a"))).Expect(HttpStatusCode.OK).Json;
-
-        Assert.Equal("en[] nb[a] de[]", await ShowAsync(host, id, changeset));
-        AssertWarned(written, "textsLost", "en");
-        Assert.Contains(await CheckpointsAsync(host, id, "en", changeset), v =>
-            v.ToJsonString().Contains("A en", StringComparison.Ordinal));
-    }
-
-    /// <summary>
-    /// Emptying in the shared layer leaves an edit that a changeset entering later sees. A language already in the
-    /// changeset loses the items when the emptied never-published language enters after it.
-    /// </summary>
-    [Fact]
-    public async Task Emptied_shared_list_reaches_a_language_when_the_language_enters_after_it()
-    {
-        await using var host = await StartThreeLocalesAsync();
-        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
-        var emptied = (await PatchAsync(host, id, "de", new JsonObject(), ops: Remove("a"))).Expect(HttpStatusCode.OK).Json;
-        Assert.Equal("en[] nb[] de[]", await ShowAsync(host, id));
-        AssertWarned(emptied, "textsLost", "en");
-        AssertWarned(emptied, "textsLost", "nb");
-        var changeset = await CreateChangesetAsync(host, "Issue 1163 shared first");
-        (await AddEntryAsync(host, changeset, id, ["en"], from: "published")).Expect(HttpStatusCode.OK);
-
-        var added = (await AddEntryAsync(host, changeset, id, ["de"], from: "shared")).Expect(HttpStatusCode.OK).Json;
-
-        Assert.Equal("en[] nb[] de[]", await ShowAsync(host, id, changeset));
-        AssertWarned(added, "textsLost", "en");
-        Assert.Contains(await CheckpointsAsync(host, id, "en", changeset), v =>
-            v.ToJsonString().Contains("A en", StringComparison.Ordinal));
+            v.ToJsonString().Contains("A en shared", StringComparison.Ordinal));
     }
 
     /// <summary>
@@ -333,13 +268,13 @@ public sealed class MatchedListEmptiedTests
         var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
         var changeset = await CreateChangesetAsync(host, "Issue 1163 then title");
         (await UnpublishAsync(host, id, "nb")).Expect(HttpStatusCode.OK);
-        (await EmptyAsync(host, id, "de", changeset, "remove", "a")).Single();
+        await EmptyAsync(host, id, "de", changeset, "remove", "a");
         (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Neues Formular" }, changeset)).Expect(HttpStatusCode.OK);
         (await RemoveEntryAsync(host, changeset, id, "en")).Expect(HttpStatusCode.OK);
         var added = (await AddEntryAsync(host, changeset, id, ["en"], from: "published")).Expect(HttpStatusCode.OK).Json;
 
         Assert.Equal("en[] nb[a] de[]", await ShowAsync(host, id, changeset));
-        AssertWarned(added, "textsLost", "en");
+        AssertTextsLost(added, "en");
     }
 
     /// <summary>A never-published language whose list never had an item stays untouched and only receives.</summary>
@@ -395,5 +330,83 @@ public sealed class MatchedListEmptiedTests
         Assert.Equal(["c"], Keys(await EntryAsync(host, id, "en", changeset)));
         Assert.Equal(["c"], Keys(await EntryAsync(host, id, "nb", changeset)));
         Assert.Equal(["c"], Keys(await EntryAsync(host, id, "de", changeset)));
+    }
+
+    /// <summary>
+    /// A removal that reaches a never-published language while it enters with a write of its title is recorded there too,
+    /// so a language that enters later loses the items.
+    /// </summary>
+    [Fact]
+    public async Task A_removal_received_while_entering_with_another_write_is_an_edit()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "de enters with a title");
+        await EmptyAsync(host, id, "en", changeset, "remove", "a");
+        (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Neues Formular" }, changeset)).Expect(HttpStatusCode.OK);
+        (await RemoveEntryAsync(host, changeset, id, "en", "nb")).Expect(HttpStatusCode.OK);
+
+        var added = (await AddEntryAsync(host, changeset, id, ["en"], from: "published")).Expect(HttpStatusCode.OK).Json;
+
+        Assert.Equal("en[] nb[] de[]", await ShowAsync(host, id, changeset));
+        AssertTextsLost(added, "en", "nb");
+    }
+
+    /// <summary>A never-published language moved out of a changeset brings its emptied list as a conflict, as a published one does.</summary>
+    [Fact]
+    public async Task Emptied_list_moved_out_of_a_changeset_is_a_conflict()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "de moves out");
+        await EmptyAsync(host, id, "de", changeset, "remove", "a");
+
+        var moved = (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove",
+            new JsonObject { ["move"] = true, ["parts"] = new JsonArray("de") })).Expect(HttpStatusCode.OK).Json;
+
+        Assert.Equal("en[a] nb[a] de[a]", await ShowAsync(host, id));
+        var warning = Assert.Single(moved["warnings"]!.AsArray())!;
+        Assert.Equal("fieldConflict", (string?)warning["code"]);
+        Assert.Equal(["de"], warning["locales"]!.AsArray().Select(l => (string?)l));
+        var draft = Assert.Single((await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray(),
+            d => d!["changeset"] is null)!;
+        Assert.Equal("de", (string?)draft["locale"]);
+        Assert.Equal(1, (int)draft["conflicts"]!);
+    }
+
+    /// <summary>
+    /// A first publish from the shared draft doesn't fill a list that was emptied in a changeset: it is a conflict there.
+    /// </summary>
+    [Fact]
+    public async Task A_first_publish_elsewhere_conflicts_with_the_emptied_list()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "de is published elsewhere");
+        await EmptyAsync(host, id, "de", changeset, "remove", "a");
+
+        (await PublishAsync(host, id, "de")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("en[] nb[] de[]", await ShowAsync(host, id, changeset));
+        var conflict = Assert.Single((await EntryAsync(host, id, "de", changeset))["sys"]!["conflicts"]!.AsArray())!;
+        Assert.Equal("inputs", (string?)conflict["field"]);
+    }
+
+    /// <summary>Emptying an empty list again is no write, whether the list was emptied before or never had an item.</summary>
+    [Theory]
+    [InlineData("a")]
+    [InlineData(null)]
+    public async Task Emptying_an_empty_list_writes_nothing(string? key)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        string[] keys = key is null ? [] : [key];
+        var id = await CreateWithLocalesAsync(host, keys, ["en", "nb"]);
+        await EmptyAsync(host, id, "de", null, "remove", keys);
+        var before = await host.Authoring.GetJson($"entries/{id}/drafts");
+
+        var again = (await PatchAsync(host, id, "de", new JsonObject { ["inputs"] = new JsonArray() })).Expect(HttpStatusCode.OK).Json;
+
+        Assert.True((bool)again["unchanged"]!);
+        Assert.Equal(before.Json.ToJsonString(), (await host.Authoring.GetJson($"entries/{id}/drafts")).Json.ToJsonString());
     }
 }

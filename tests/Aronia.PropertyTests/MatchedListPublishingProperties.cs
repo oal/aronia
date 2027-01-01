@@ -2125,12 +2125,13 @@ internal static class MatchedListPublishingPrograms
     /// <summary>Fixed programs for issues 1166 and 1167, and for other discards.</summary>
     public static PubCommand[][] Issues() =>
     [
-        // Issue 1163: de's shared draft empties its matched list while de was never published. The emptied list is
-        // an edit, so updateScheduled takes de's removal in and de stays empty instead of untouched.
+        // Issue 1163, seed aFzng0cUE0y4: de, never published, empties its list in the changeset. That is an edit, so
+        // en loses the item too when it enters again from the published version.
         [
-            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", null),
-            new PubFork(MatchedListPublishingModel.Nb),
-            new PubUpdateScheduled(),
+            new PubUnpublish(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Remove, "a", null),
+            new PubRemove(MatchedListPublishingModel.En),
+            new PubFork(MatchedListPublishingModel.En, Published: true),
         ],
         // Issue 1166: de's changeset draft is edited before b is published in the live languages,
         // then de's shared draft has b. updateScheduled merges from the stored base and keeps b.

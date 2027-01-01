@@ -126,6 +126,23 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     }
 
     /// <summary>
+    /// The fields a draft of this part changes when it has the values in <paramref name="fields"/>, in schema order: those that differ from
+    /// the base. A matched list emptied in a never-published variant equals the default but is an edit, so it counts when the draft
+    /// changed the list before or the values change it now.
+    /// </summary>
+    public List<string> ChangedAt(JsonObject fields)
+    {
+        var changed = Schema.ChangedFrom(fields, BaseStored);
+        if (Base is not null || !Schema.Type.HasMatchedList)
+        {
+            return changed;
+        }
+        var current = CurrentFields;
+        return [.. Schema.Fields.Select(f => f.Key).Where(key => changed.Contains(key) ||
+            (IsMatchedList(key) && (Draft?.ChangedFields.Contains(key) == true || !Drafts.SameValue(fields[key], current[key]))))];
+    }
+
+    /// <summary>
     /// The fields whose value in the authoring view differs from what the drafts are based on, in schema order, with both values of each. The
     /// view is the base with some fields laid over it, so only those are read and copied.
     /// </summary>

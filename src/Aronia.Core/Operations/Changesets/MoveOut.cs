@@ -364,7 +364,7 @@ internal static class MoveOut
         {
             return DraftSide.Nothing with { Fields = fields };
         }
-        var changed = part.Schema.ChangedFields(fields, part.BaseFields);
+        var changed = part.ChangedAt(fields);
         foreach (var unknown in part.UnknownChangedFields.Where(f => !changed.Contains(f)))
         {
             changed.Add(unknown);

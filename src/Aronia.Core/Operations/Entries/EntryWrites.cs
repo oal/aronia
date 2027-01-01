@@ -486,23 +486,8 @@ internal static class EntryWrites
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
-        var changed = schema.ChangedFrom(fields, part.BaseStored);
+        var changed = part.ChangedAt(fields);
         schema.CarryInto(fields, part.RawCarried);
-        if (part.Published is null && part.LastPublished is null)
-        {
-            // An emptied matched list in a never-published language equals the empty default, but it is an edit:
-            // keep its field changed so its removal reaches the languages that enter the changeset later.
-            var before = part.CurrentFields;
-            var edited = schema.Fields
-                .Where(f => f.IsMatchedList(MatchedContext.Entry) && !changed.Contains(f.Key, StringComparer.Ordinal) &&
-                    (part.Draft?.ChangedFields.Contains(f.Key, StringComparer.Ordinal) == true ||
-                     !Drafts.SameValue(fields[f.Key], before[f.Key])))
-                .Select(f => f.Key).ToHashSet(StringComparer.Ordinal);
-            if (edited.Count > 0)
-            {
-                changed = [.. schema.Fields.Select(f => f.Key).Where(k => changed.Contains(k, StringComparer.Ordinal) || edited.Contains(k))];
-            }
-        }
         if (unknownChanged is not null)
         {
             // An explicit set of unknown changed fields (changesets.updateScheduled's merge): their values come from view.
