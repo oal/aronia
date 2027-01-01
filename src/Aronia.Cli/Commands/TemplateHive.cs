@@ -149,7 +149,8 @@ internal static class TemplateHive
     internal static bool IsComplete(string hive, string version, TemplateSource source)
     {
         var markerPath = Path.Combine(hive, MarkerFileName);
-        if (!File.Exists(markerPath))
+        // dotnet new rewrites its package list on a run too, and leaves it empty when it is killed meanwhile.
+        if (!File.Exists(markerPath) || new FileInfo(Path.Combine(hive, "packages.json")) is { Exists: true, Length: 0 })
         {
             return false;
         }

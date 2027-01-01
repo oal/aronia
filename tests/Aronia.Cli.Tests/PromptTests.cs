@@ -44,9 +44,8 @@ public sealed class PromptTests
             "    " + description,
             "  Arrow keys or j/k move, 1-1 picks, Enter chooses, Ctrl+C cancels.",
         };
-        // Prompt lines wrap one column short of the width, so a full row never breaks a redraw on Windows.
-        var wrapWidth = 20 - 1;
-        var expected = drawn.Sum(line => Math.Max(1, (line.Length + wrapWidth - 1) / wrapWidth));
+        // The terminal wrapped the drawn lines again at its new full width.
+        var expected = drawn.Sum(line => Math.Max(1, (line.Length + 20 - 1) / 20));
         Assert.True(expected > drawn.Length, "The test needs the block to take more rows at the new width.");
         Assert.Contains($"\x1b[{expected}A", error.ToString(), StringComparison.Ordinal);
     }

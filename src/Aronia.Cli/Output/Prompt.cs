@@ -624,11 +624,8 @@ internal sealed class Prompt(CliContext context)
 
     private static int WrapWidth(int width) => Math.Max(1, width - 1);
 
-    private int RowsToMoveUp(int width)
-    {
-        var wrapWidth = WrapWidth(width);
-        return _blockLines.Sum(line => Math.Max(1, (line.Length + wrapWidth - 1) / wrapWidth));
-    }
+    /// <summary>The rows the block takes now: a resized terminal wraps the drawn lines again, at its full width.</summary>
+    private int RowsToMoveUp(int width) => _blockLines.Sum(line => Math.Max(1, (line.Length + width - 1) / width));
 
     /// <summary>Replaces the prompt block with one line: the question and the answer.</summary>
     private void Collapse(string line) => Draw([new Line(line, "1")], keep: false);

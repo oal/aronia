@@ -35,10 +35,13 @@ internal static partial class ChildProcess
     private const int InterruptedBySigInt = 130;
     private const int InterruptedBySigTerm = 143;
 
+    /// <summary>STATUS_CONTROL_C_EXIT, how Windows ends a process on Ctrl+C.</summary>
+    private const int InterruptedOnWindows = unchecked((int)0xC000013A);
+
     private const int SigTerm = 15;
 
     /// <summary>Whether a child's exit code means it was interrupted by a signal rather than finished or failed.</summary>
-    public static bool IsInterrupted(int exitCode) => exitCode is InterruptedBySigInt or InterruptedBySigTerm;
+    public static bool IsInterrupted(int exitCode) => exitCode is InterruptedBySigInt or InterruptedBySigTerm or InterruptedOnWindows;
 
     [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static partial int KillUnix(int pid, int signal);

@@ -1365,9 +1365,21 @@ public sealed class NewCommandTests : IDisposable
         Assert.DoesNotContain(_calls, c => c.Arguments is ["tool", "restore"]);
     }
 
+    [Fact]
+    public async Task An_interrupt_before_dotnet_new_wrote_anything_says_so()
+    {
+        UseFakeDotNet(command => command.Arguments is ["new", "aronia", ..] ? new ProcessResult(130, "", "") : null);
+
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.Contains("Nothing was written", (string?)result.Json["error"]!["message"], StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(130)]
     [InlineData(143)]
+    [InlineData(unchecked((int)0xC000013A))]
     public async Task An_interrupted_tool_restore_is_a_cancellation_and_keeps_the_folder_and_hive_marker(int exitCode)
     {
         UseFakeDotNet(command => command.Arguments is ["tool", "restore"]
@@ -1604,6 +1616,19 @@ public sealed class NewCommandTests : IDisposable
         Assert.Single(_calls, c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "install");
         var installed = JsonNode.Parse(File.ReadAllText(Path.Combine(HivePath, TemplateHive.MarkerFileName)))!;
         Assert.Equal(CliOutput.Version, (string?)installed["version"]);
+    }
+
+    [Fact]
+    public async Task A_hive_whose_package_list_was_left_empty_is_reinstalled()
+    {
+        UseFakeDotNet();
+        await _cli.RunAsync("new", "First", "--frontend", "none", "--storage", "sqlite");
+        File.WriteAllText(Path.Combine(HivePath, "packages.json"), "");
+
+        var result = await _cli.RunAsync("new", "Second", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal(2, _calls.Count(c => c.Arguments is ["new", "install", ..]));
     }
 
     // ----- starting aronia dev at the end -----

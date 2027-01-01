@@ -28,7 +28,7 @@ Example/
 - The project owns its host, model, tests and front end. Aronia ships as versioned NuGet and npm packages.
   `aronia upgrade` moves every Aronia package (NuGet and npm) to one version together and shows the release notes.
   It never touches project code. It comes after v1 ([12](12-roadmap.md#after-v1)).
-- Starters are minimal by default. `--starter blog` (as built, below) writes a finished site instead: a model, templates, styles and
+- Starters are minimal by default. `--starter blog` (below) writes a finished site instead: a model, templates, styles and
   example content. `docs` and `marketing` are later ([12](12-roadmap.md#after-v1)).
 - As built (M6-B): `dotnet new install Aronia.Templates` then `dotnet new aronia -n Example [--frontend tanstack|astro|razor|none]
   [--skill true|false]` writes the layout above: `Example.slnx`; `Directory.Build.props` and `Directory.Packages.props` with the
@@ -48,7 +48,7 @@ Example/
     the model, the seed and a test of the model. The three are small projects to compare, each its framework's own way.
   - The photos are an asset type of the model's own, `Photo`, which adds a **credit** to the built-in image's fields. The seed fills it in, and a post shows it under its photo. The credit is read from the photo's entry beside the page.
   - The tag cloud is one [count](06-api.md#counts) of the posts by tag, on the front page and the search page.
-  - The seed's photos are CC0; `seed/files/CREDITS.md` names their sources. The font, Instrument Sans, is under the Open Font License, whose text is beside it.
+  - The seed's photos are CC0; `seed/files/CREDITS.md` names their sources. The font, Instrument Sans, is under the Open Font License.
   - A project whose name ends in one of the model's types (`Acme.Post`, `Acme.Tag`, `Category`, `Page`) doesn't compile, as its namespace
     hides the type. The front page is `FrontPage` so that `Acme.Blog` does.
 - As built (M10-C1): `--frontend astro` writes `web/` as the Astro starter instead: `output: "server"` on `@astrojs/node` (`npm run build && npm start`), `src/middleware.ts` exporting
@@ -68,7 +68,7 @@ Example/
   (Razor, or `--no-web`), since the host serves the site there (without a single site, it sets no address). For a site with a host per locale both set the default locale's (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:PreviewUrl`; `WithAronia` takes
   `locale:`), since one front end on one port is one host: other locales resolve by path and need their own origin in configuration (another port, or a name such as `nb.localhost` that resolves to the same machine).
 
-- **Agent files.** `--skill` (default true) adds `AGENTS.md`, `CLAUDE.md` and both skill folders; packing stamps both copies and the block.
+- **Agent files.** `--skill` (default true) adds `AGENTS.md`, `CLAUDE.md` and both skill folders.
 - **Storage.** `--storage sqlite` (default `postgres`), with any `--frontend` and `--starter`, keeps content in
   `Example.Cms/data/aronia.db` and uploads beside it, ignored by git ([02](02-architecture.md#sqlite-storage)). Nothing names or needs Postgres: the host references
   `Aronia.Sqlite` and the packages it uses instead of the metapackage, and `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`

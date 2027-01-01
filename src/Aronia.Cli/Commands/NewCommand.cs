@@ -606,8 +606,9 @@ internal static class NewCommand
         }
         catch (OperationCanceledException)
         {
-            throw new CliProblemException(new CliProblem("cancelled", "cancelled",
-                $"Canceled. The project folder {context.Display(target)} is incomplete: aronia new was stopped before it finished. Its files are kept; delete the folder yourself or choose another."));
+            throw new CliProblemException(new CliProblem("cancelled", "cancelled", !Directory.Exists(target)
+                ? $"Canceled. aronia new was stopped before it created the project. Nothing was written to {context.Display(target)}."
+                : $"Canceled. The project folder {context.Display(target)} is incomplete: aronia new was stopped before it finished. Its files are kept; delete the folder yourself or choose another."));
         }
     }
 
