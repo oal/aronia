@@ -79,6 +79,20 @@ public sealed class MatchedListProperties(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task An_item_only_the_other_language_has_stays_before_the_next_item_both_have()
+    {
+        await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
+        var runner = new MatchedListRunner(host, blockingLeases: false, limitedActor: true);
+        // Issue #1174: en's shared list is [b, c], its changeset list is [d, a, c]; a de write in the changeset
+        // carries en's change and keeps de's b before c, where it was.
+        await runner.RunAsync([
+            new SetWhole(0, false, MatchedModel.En, 0, [new WholeItem("b", "B", "n"), new WholeItem("c", "C", "n")]),
+            new SetWhole(0, true, MatchedModel.En, 0, [new WholeItem("d", "D", "n"), new WholeItem("a", "A", "n"), new WholeItem("c", "C", "n")]),
+            new PathWrite(0, true, MatchedModel.De, 0, PathTarget.Label, "a", null, "Label", false),
+        ]);
+    }
+
+    [Fact]
     public async Task Matched_lists_carry_moves_with_changes_inside_swap_and_settle_nested_keys()
     {
         await using var host = await MatchedListRunner.StartHostAsync(blocking: false);
