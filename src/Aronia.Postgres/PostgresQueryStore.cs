@@ -444,7 +444,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
     }
 
     private static DocumentHit MapHit(NpgsqlDataReader r, int offset = 0) =>
-        new(r.GetGuid(offset), r.GetText(offset + 1), r.GetString(offset + 2), r.GetString(offset + 3), r.GetString(offset + 4), r.GetString(offset + 5));
+        r.GetHit(r.GetGuid(offset), r.GetText(offset + 1), r.GetString(offset + 2), r.GetString(offset + 3), r.GetString(offset + 4), offset + 5);
 
     public async ValueTask<DocumentPage> QueryDocumentsAsync(DocumentQuery query, CancellationToken ct)
     {
@@ -539,7 +539,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                 var locale = reader.GetString(2);
                 var type = reader.GetString(3);
                 var visibility = reader.GetString(4);
-                var document = reader.GetString(5);
+                var hit = reader.GetHit(entry, site, locale, type, visibility, 5);
                 var values = sortValues == 0 ? Array.Empty<string?>() : new string?[sortValues];
                 for (var i = 0; i < values.Length; i++)
                 {
@@ -559,7 +559,7 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
                     snippetDocumentJson = reader.GetText(next + 2);
                     snippetSource = reader.GetText(next + 3) is { } outline ? SnippetSource.Stored(reader.GetText(next + 4) ?? "", outline) : null;
                 }
-                items.Add(new DocumentHit(entry, site, locale, type, visibility, document)
+                items.Add(hit with
                 {
                     SortValues = values,
                     Snippet = snippet,

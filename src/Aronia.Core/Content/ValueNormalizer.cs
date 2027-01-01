@@ -160,7 +160,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                         else
                         {
                             // What is left of the part's budget: the conversion stops as soon as its document passes it.
-                            converted = Markdown.ToRichText(source, (int)Math.Clamp(budget.Remaining, 0, int.MaxValue), MarkdownKeys);
+                            converted = Within(budget, room => Markdown.ToRichText(source, room, MarkdownKeys), ex => ex is MarkdownTooLargeException { TooManyNodes: true });
                         }
                     }
                     catch (MarkdownTooLargeException ex) when (ex.TooManyNodes)
@@ -195,7 +195,7 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
                     var allow = field.Manifest.Allow is { } declared ? new HtmlAllow(declared.Nodes, declared.Marks) : null;
                     try
                     {
-                        html = Html.ToRichText(source, (int)Math.Clamp(budget.Remaining, 0, int.MaxValue), allow);
+                        html = Within(budget, room => Html.ToRichText(source, room, allow), ex => ex is HtmlTooLargeException { TooManyNodes: true });
                     }
                     catch (HtmlTooLargeException ex) when (ex.TooManyNodes)
                     {
@@ -294,6 +294,22 @@ public sealed partial class ValueNormalizer(ContentSchema schema)
             }
             default:
                 return FieldValues.Normalize(field, value, pointer);
+        }
+    }
+
+    /// <summary>Converts within the nodes that surely remain, and again within all that do when that is too few and there are more.</summary>
+    private static T Within<T>(RichTextBudget budget, Func<int, T> convert, Func<Exception, bool> tooMany)
+    {
+        static int Room(long nodes) => (int)Math.Clamp(nodes, 0, int.MaxValue);
+
+        var certain = budget.Certain;
+        try
+        {
+            return convert(Room(certain));
+        }
+        catch (Exception ex) when (tooMany(ex) && budget.Remaining > certain)
+        {
+            return convert(Room(budget.Remaining));
         }
     }
 

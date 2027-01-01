@@ -21,6 +21,8 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
     <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- A command ends before the JIT's profiles pay off: collecting them only slows it. -->
+    <TieredPGO>false</TieredPGO>
   </PropertyGroup>
   <!--
     A native AOT publish (`dotnet publish -c Release -r <rid> -p:PublishAot=true`, the v1 distribution) restores

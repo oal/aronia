@@ -73,6 +73,27 @@ public sealed class SiteTests
         Assert.DoesNotContain("wide", home.Text, StringComparison.Ordinal);
     }
 
+    /// <summary>Pages are rendered into buffers used again: a shorter page after a longer one, and pages at once, hold nothing of another.</summary>
+    [Fact]
+    public async Task Pages_rendered_after_and_beside_each_other_are_each_their_own()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync(Page("story", "long", "home", "Long", $$"""
+            "rank": 9, "body": { "type": "doc", "attrs": { "schemaVersion": 1 }, "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "{{string.Concat(Enumerable.Repeat("long ", 20_000))}}" } ] } ] }
+            """));
+        string[] paths = ["/en/long", "/en/jam", "/en", "/en/nothing-here", "/en/chutney"];
+        var alone = new List<string>();
+        foreach (var path in paths)
+        {
+            alone.Add((await host.GetAsync(path)).Text);
+        }
+        Assert.True(alone[0].Length > 100_000);
+        for (var round = 0; round < 3; round++)
+        {
+            var beside = await Task.WhenAll(paths.Concat(paths).Select(async path => (await host.GetAsync(path)).Text));
+            Assert.Equal(alone.Concat(alone), beside);
+        }
+    }
+
     [Fact]
     public async Task Open_graph_tags_are_escaped()
     {

@@ -66,7 +66,9 @@ internal sealed partial class SqliteQueryStore(SqliteConnections connections, Fu
     }
 
     public static DocumentHit MapHit(SqliteDataReader r) =>
-        new(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetString(5));
+        r.IsDBNull(5)
+            ? new(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4))
+            : new(r.GetGuid(0), r.GetText(1), r.GetString(2), r.GetString(3), r.GetString(4), r.GetUtf8(5));
 
     private static SqliteParameter Seen(IReadOnlyCollection<string>? visibility) => visibility is null ? Sql.NullTextArray() : Sql.TextArray(visibility);
 

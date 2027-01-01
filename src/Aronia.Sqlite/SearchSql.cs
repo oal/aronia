@@ -90,11 +90,14 @@ internal static class SearchSql
         string?[] Key(int index) => [Sql.Id(pageHits[index].Entry), pageHits[index].Locale, pageHits[index].Site];
         var parameters = new Parameters();
         var keys = parameters.Add(Sql.TextRows(Enumerable.Range(0, pageHits.Count).Select(Key)));
+        // The hit past the page only says there is another: it needs no document, nor a snippet.
+        var shown = Math.Min(pageHits.Count, query.Limit);
+        var shownParameter = parameters.Add(Sql.Int(shown));
         var document = DocumentCutSql.Expression("d", "d.type", cut, p => parameters.Add(p));
         var found = new Dictionary<long, DocumentHit>();
         foreach (var (key, hit) in db.List(
             $"""
-            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, {document}, k.key
+            SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, CASE WHEN k.key < {shownParameter} THEN {document} END, k.key
             FROM json_each({keys}) k
             CROSS JOIN {documents} d ON d.entry_id = k.value ->> 0 AND d.locale = k.value ->> 1 AND d.site_id IS (k.value ->> 2)
             ORDER BY k.key
@@ -111,8 +114,6 @@ internal static class SearchSql
         {
             return new DocumentPage(ranked, total) { MoreThanTotal = moreThan };
         }
-        // The hit past the page only says there is another: it needs no snippet.
-        var shown = Math.Min(pageHits.Count, query.Limit);
         var stamp = SearchSections.Stamp(query.Fields);
         var sources = new SnippetSource?[shown];
         var keptIndexes = new List<int>();
