@@ -8,11 +8,13 @@
 // overlay is taken to compare (it says nothing itself), or with `parameters.previewSupport: "older"` to be an older one.
 // `parameters.thumbnails` are the media types besides images the host makes thumbnails of.
 // `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
+// `parameters.extensions` are `aronia-config`'s admin extensions (the host registered them).
 // `parameters.favicons` gives sites' favicons by origin (a data: URL each; testing/fixtures.ts has some): without it every
 // site shows its letters, and no story fetches a site's favicon from the network.
 import type { Decorator, Preview } from "@storybook/react-vite";
 import { useState, type ReactNode } from "react";
 import { isUiLanguage, type UiLanguage } from "../src/i18n/i18n.js";
+import type { AdminExtensionConfig } from "../src/config.js";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
 import type { AssistantConfig } from "../src/assistant/wire.js";
 import { PREVIEW_SUPPORT, supportKey, type FrameSupport } from "../src/editor/preview/support.js";
@@ -44,6 +46,7 @@ function StoryAdmin({
   assistant,
   favicons,
   thumbnails,
+  extensions,
   children,
 }: {
   language: UiLanguage;
@@ -55,6 +58,7 @@ function StoryAdmin({
   assistant: AssistantConfig | null;
   favicons: RenderOptions["favicons"];
   thumbnails: readonly string[];
+  extensions: readonly AdminExtensionConfig[];
   children: ReactNode;
 }) {
   const [admin] = useState(() => {
@@ -69,7 +73,7 @@ function StoryAdmin({
     } catch {
       // Without storage the story shows the shared draft.
     }
-    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant, thumbnails, ...(favicons ? { favicons } : {}) }), queries: testQueryClient() };
+    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant, thumbnails, extensions, ...(favicons ? { favicons } : {}) }), queries: testQueryClient() };
   });
   return (
     <FakeAdmin services={admin.services} queries={admin.queries}>
@@ -97,6 +101,7 @@ const withAdmin: Decorator = (Story, context) => {
   const previewSupport: FrameSupport = context.parameters["previewSupport"] === "older" ? "older" : "compares";
   const favicons = context.parameters["favicons"] as RenderOptions["favicons"];
   const thumbnails = (context.parameters["thumbnails"] as readonly string[] | undefined) ?? [];
+  const extensions = (context.parameters["extensions"] as readonly AdminExtensionConfig[] | undefined) ?? [];
   return (
     <StoryAdmin
       key={`${language}|${context.id}`}
@@ -109,6 +114,7 @@ const withAdmin: Decorator = (Story, context) => {
       assistant={assistant}
       favicons={favicons}
       thumbnails={thumbnails}
+      extensions={extensions}
     >
       <Story />
     </StoryAdmin>

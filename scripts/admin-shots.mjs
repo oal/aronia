@@ -67,6 +67,7 @@ export const E2E_FLOWS = {
   statistics: { fns: ["statisticsFlow"] },
   forms: { fns: ["formsFlow"] },
   redirects: { fns: ["redirectsFlow"] },
+  extensions: { fns: ["extensionsFlow"] },
   "cross-site": { fns: ["crossSiteFlow"], phase: "cross-site", only: ["m14a"] },
   "four-eyes": { fns: ["fourEyesFlow"], phase: "four-eyes", only: ["m15b"] },
   m22b: { fns: ["m22bFlow"], phase: "assistant", article: true },
@@ -89,7 +90,7 @@ export const E2E_PARTS = {
   content: ["m14a", "m14b", "cross-site", "m20d", "m21b", "multisite"],
   people: ["m15b", "four-eyes", "redirects"],
   changesets: ["m15a", "m24", "writemode", "review-again", "stage", "kept", "end-times"],
-  fields: ["m18c", "m23", "week", "statistics", "matched", "forms"],
+  fields: ["m18c", "m23", "week", "statistics", "matched", "forms", "extensions"],
 };
 
 /** Whether a run takes a flow: all of them, a part's own, or those E2E_ONLY names. */
@@ -10264,6 +10265,197 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
   ok("the same refusal and the notice after adding the language are shown in Norwegian");
 
   ok(`Forms works on a desktop and a phone; ${written.length} screenshots in ${out}`);
+  return written;
+}
+
+/**
+ * A field with an extension's editor (samples/Example.OpeningHoursEditor: the opening hours of a page of its own): edited by
+ * keyboard, copied to other days, saved and read again; the core's problem at its day; undone over the page; read-only;
+ * loading without moving the form; the built-in editor when the script is missing or throws; Norwegian, dark, a phone.
+ */
+export async function extensionsFlow({ browser, host, storageState, out, dev }) {
+  mkdirSync(out, { recursive: true });
+  const written = [];
+  const asDev = caller(host, dev);
+  const { open, check, shoot, until } = flowKit({ browser, host, out, asDev, written });
+  const home = (await asDev("GET", "sites/main/tree?limit=1")).items[0]?.id ?? fail("the site has no front page");
+  const entry = (await asDev("POST", "entries", { type: "landingPage", site: "main", parent: home, locale: "en", target: "shared", fields: { slug: "workshop-hours", heading: "The workshop", summary: "Repairs while you wait.", body: md("Bring what is torn or worn. We mend it at the counter.") } })).entry.id;
+  await asDev("PATCH", `entries/${entry}`, { locale: "nb", target: "shared", set: { slug: "verkstedet", heading: "Verkstedet", body: md("Ta med det som er revnet eller slitt. Vi reparerer det over disk.") } });
+  const hours = async () => (await asDev("GET", `entries/${entry}?locale=en`)).fields.openingHours;
+  const script = "**/admin/static/ext/opening-hours/*.js";
+  const field = (page) => page.getByTestId("editor-drawer").locator('[data-path="openingHours"]');
+  const day = (page, key) => page.locator(`[data-day="${key}"]`);
+  const show = async (v, locale = "en") => {
+    await v.page.goto(`${host}/admin/entries/${entry}?locale=${locale}&mode=edit`);
+    await openDrawer(v.page);
+    await field(v.page).waitFor({ timeout: 15_000 });
+    await field(v.page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  };
+  const fits = async (page, label) => {
+    const over = await field(page).evaluate((el) => [el, ...el.querySelectorAll("*")].filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "hidden" && e.clientWidth > 1).map((e) => e.className).slice(0, 5));
+    if (over.length > 0) fail(`the opening hours are wider than their place (${label}): ${over.join(", ")}`);
+  };
+
+  // 1. From nothing to a week, by keyboard: Monday until 6:30 PM, copied to the other weekdays in two presses.
+  const a = await open({ storageState });
+  await a.context.addInitScript(() =>
+    window.addEventListener("message", (e) => {
+      if (e.data?.type === "aronia:fields" && e.data.entry !== "-") setTimeout(() => document.documentElement.setAttribute("data-e2e-fields", ""), 0);
+    }),
+  );
+  await show(a);
+  const add = field(a.page).getByRole("button", { name: "Add opening hours" });
+  await add.waitFor({ timeout: 15_000 }).catch(async () => fail(`the extension's editor isn't there: ${await field(a.page).innerText()} ${a.errors.join(" | ")}`));
+  await check(a.page, a.errors, "no opening hours (en, light)", { strict: true });
+  await shoot(field(a.page), "empty-en-light");
+  await add.press("Enter");
+  await until("the focus didn't go to the first day", () => day(a.page, "monday").getByRole("checkbox").evaluate((el) => el === document.activeElement), 20);
+  await a.page.keyboard.press("Tab");
+  for (let i = 0; i < 3; i++) await a.page.keyboard.press("Tab");
+  await a.page.keyboard.type("630p", { delay: 30 });
+  await until(async () => `Monday's closing time typed isn't saved: ${JSON.stringify(await hours())}`, async () => (await hours())?.monday?.closes === "18:30:00");
+  const copy = day(a.page, "monday").getByRole("button", { name: "Copy to other days, Monday" });
+  await a.page.keyboard.press("Tab");
+  if (!(await copy.evaluate((el) => el === document.activeElement))) fail("Copy to… isn't the next stop after the closing time");
+  await a.page.keyboard.press("Enter");
+  await day(a.page, "monday").getByRole("button", { name: "Copy", exact: true }).waitFor({ timeout: 5_000 });
+  await field(a.page).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await check(a.page, a.errors, "opening hours, copying (en, light)", { strict: true });
+  await shoot(a.page, "copy-en-light-desktop");
+  await day(a.page, "monday").getByRole("button", { name: "Copy", exact: true }).press("Enter");
+  await until(async () => `Monday's hours weren't copied: ${JSON.stringify(await hours())}`, async () => {
+    const week = await hours();
+    return ["tuesday", "wednesday", "thursday", "friday"].every((d) => week?.[d]?.closes === "18:30:00") && week.saturday.opens === null;
+  });
+  await until("the focus didn't go back to Copy to…", () => copy.evaluate((el) => el === document.activeElement), 20);
+  await a.page.reload();
+  await openDrawer(a.page);
+  await day(a.page, "friday").getByRole("group", { name: "Friday, closes" }).filter({ hasText: /6:30.*PM/ }).waitFor({ timeout: 15_000 });
+  await field(a.page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await fits(a.page, "the drawer");
+  await check(a.page, a.errors, "opening hours (en, light)", { strict: true });
+  await shoot(a.page, "week-en-light-desktop");
+  ok("a week's hours are set by keyboard, copied to the other weekdays, saved and there after a reload");
+
+  // 2. The core's problem is at its day, and gone with it.
+  const closes = day(a.page, "friday").getByRole("group", { name: "Friday, closes" });
+  await closes.getByRole("spinbutton").first().click();
+  await a.page.keyboard.type("700a", { delay: 30 });
+  const problem = a.page.locator('[data-day="friday"] .field-problem');
+  await a.page.locator('[data-testid="save-state"][data-state="saved"]').waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("editor-more").click();
+  await a.page.getByRole("menuitem", { name: "Check for problems" }).click();
+  await a.page.getByTestId("problems-panel").locator(".problem-item").first().waitFor({ timeout: 15_000 });
+  await a.page.getByTestId("editor-inspector-tab-fields").click();
+  await problem.waitFor({ timeout: 20_000 }).catch(async () => fail(`the core's problem isn't at Friday: ${await field(a.page).innerText()}`));
+  if ((await field(a.page).locator(".field-problem").count()) !== 1) fail("the problem is shown more than once");
+  await check(a.page, a.errors, "opening hours with a problem (en, light)", { strict: true });
+  await shoot(field(a.page), "problem-en-light");
+  await closes.getByRole("spinbutton").first().click();
+  await a.page.keyboard.type("630p", { delay: 30 });
+  await problem.waitFor({ state: "detached", timeout: 20_000 }).catch(() => fail("the problem stays after Friday was mended"));
+  ok("a day that closes before it opens says so at that day");
+
+  // 3. Over the page: closing a day there, and Undo.
+  await a.page.getByTestId("editor-drawer-close").click();
+  const site = a.page.frameLocator('[data-testid="preview-frame"]');
+  await site.locator("html[data-e2e-fields]").waitFor({ state: "attached", timeout: 30_000 });
+  const surface = a.page.getByTestId("field-surface");
+  await site.locator(".hours dl").scrollIntoViewIfNeeded();
+  await a.page.waitForTimeout(400);
+  await site.locator(".hours dl").click();
+  await surface.locator('[data-day="monday"]').waitFor({ timeout: 15_000 }).catch(() => fail("the hours on the page didn't open their editor"));
+  await surface.locator('[data-day="monday"]').getByText("Monday", { exact: false }).first().click();
+  await until("closing Monday over the page was never saved", async () => (await hours()).monday.opens === null);
+  await shoot(a.page, "over-the-page-en-light-desktop");
+  await a.page.getByTestId("field-surface-undo").click();
+  await until(async () => `Undo didn't bring Monday back: ${JSON.stringify(await hours())}`, async () => (await hours()).monday.closes === "18:30:00");
+  await check(a.page, a.errors, "opening hours over the page (en, light)", { strict: true });
+  await a.page.getByTestId("field-surface-done").click();
+  await a.context.close();
+  ok("the hours are edited over the page, and Undo brings a day back");
+
+  // 4. While it loads, what is below it stays where it will be; nothing shows but a quiet box.
+  const b = await open({ storageState });
+  await show(b);
+  await day(b.page, "monday").waitFor({ timeout: 15_000 });
+  const height = async () => Math.round((await field(b.page).boundingBox()).height);
+  const full = await height();
+  let release;
+  const held = new Promise((resolve) => (release = resolve));
+  await b.page.route(script, async (route) => {
+    await held;
+    await route.continue();
+  });
+  await b.page.reload();
+  await openDrawer(b.page);
+  await field(b.page).getByTestId("extension-loading").waitFor({ timeout: 15_000 });
+  await field(b.page).evaluate((el) => el.scrollIntoView({ block: "center" }));
+  await b.page.waitForTimeout(800);
+  const loading = await height();
+  // Not check(): it waits for the script this holds back.
+  await axeCheck(b.page, "opening hours loading (en, light)", { strict: true });
+  await cspCheck(b.page, "opening hours loading (en, light)", b.errors);
+  await shoot(b.page, "loading-en-light-desktop");
+  release();
+  await day(b.page, "monday").waitFor({ timeout: 15_000 });
+  const after = await height();
+  if (Math.abs(loading - after) > 1 || Math.abs(full - after) > 1) fail(`the form moved as the editor loaded: ${full}, ${loading}, then ${after}`);
+  await b.page.unroute(script);
+  ok(`the form keeps its place while the editor loads (${loading} and ${after} px)`);
+
+  // 5. The script is missing, then throws while drawing: the built-in editor, which saves as well.
+  const broken = [
+    ["missing", (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "Not found" })],
+    ["throws", (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: 'export default { editors: { week: { labelling: "group", component() { throw new Error("broken on purpose"); } } } };' })],
+  ];
+  for (const [name, answer] of broken) {
+    b.errors.length = 0;
+    await b.page.route(script, answer);
+    await b.page.reload();
+    await openDrawer(b.page);
+    await field(b.page).getByTestId("extension-fallback").waitFor({ timeout: 20_000 }).catch(async () => fail(`no built-in editor when the script is ${name}: ${await field(b.page).innerText()}`));
+    if (!b.errors.some((e) => e.includes("Admin extension 'opening-hours'"))) fail(`the console doesn't say why (${name}): ${b.errors.join(" | ")}`);
+    const others = b.errors.filter((e) => !e.includes("Admin extension 'opening-hours'") && !e.includes("broken on purpose"));
+    await field(b.page).evaluate((el) => el.scrollIntoView({ block: "start" }));
+    await check(b.page, others, `opening hours, script ${name} (en, light)`, { strict: true });
+    await shoot(b.page, `fallback-${name}-en-light-desktop`);
+    await b.page.unroute(script);
+  }
+  ok("with its script missing or throwing, the field has the built-in editor, and the console says why");
+  await b.context.close();
+
+  // 6. Norwegian and dark, then a phone and 320 px.
+  const c = await open({ storageState, lang: "nb", theme: "dark" });
+  await show(c, "nb");
+  await day(c.page, "monday").getByRole("group", { name: "Mandag, stenger" }).filter({ hasText: "18:30" }).waitFor({ timeout: 15_000 });
+  await check(c.page, c.errors, "opening hours (nb, dark)", { strict: true });
+  await shoot(c.page, "week-nb-dark-desktop");
+  await c.context.close();
+  const d = await open({ storageState, device: "phone" });
+  await show(d);
+  await day(d.page, "monday").waitFor({ timeout: 15_000 });
+  await day(d.page, "monday").getByRole("button", { name: /^Copy to/ }).tap();
+  await field(d.page).evaluate((el) => el.scrollIntoView({ block: "start" }));
+  await fits(d.page, "a phone");
+  await check(d.page, d.errors, "opening hours (en, phone)", { strict: true });
+  await shoot(d.page, "week-en-light-phone");
+  await d.page.setViewportSize({ width: 320, height: 720 });
+  await fits(d.page, "320 px");
+  await shoot(d.page, "week-en-light-320");
+  await d.context.close();
+
+  // 7. Someone else has the page: the hours as text.
+  await asDev("POST", `entries/${entry}/leases`, { locale: "en", takeOver: true });
+  const e = await open({ storageState });
+  await show(e);
+  await day(e.page, "monday").getByText(/9:00\sAM to 6:30\sPM/).waitFor({ timeout: 15_000 }).catch(async () => fail(`the hours aren't read-only text: ${await field(e.page).innerText()}`));
+  if ((await field(e.page).getByRole("checkbox").count()) + (await field(e.page).getByRole("spinbutton").count()) > 0) fail("the read-only hours have controls");
+  await check(e.page, e.errors, "opening hours, read-only (en, light)", { strict: true });
+  await shoot(field(e.page), "read-only-en-light");
+  await e.context.close();
+  await asDev("POST", `entries/${entry}/leases/release`, { locale: "en" });
+  ok("the hours fit a phone, read in Norwegian and are plain text when someone else has the page");
   return written;
 }
 

@@ -1,8 +1,47 @@
 using System.IO.Compression;
+using System.Reflection;
+using System.Security.Cryptography;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Net.Http.Headers;
 
 namespace Aronia.AspNetCore;
+
+/// <summary>Reads embedded resources under a logical prefix and turns each into a served <see cref="EmbeddedFile"/>.</summary>
+internal static class EmbeddedFileLoader
+{
+    private static readonly FileExtensionContentTypeProvider ContentTypes = new();
+
+    /// <summary>The assembly's embedded resources whose logical name starts with <c>{prefix}/</c>, keyed by the path after the prefix, with '/' separators.</summary>
+    public static IEnumerable<(string Path, byte[] Content)> Read(Assembly assembly, string prefix)
+    {
+        var full = prefix.TrimEnd('/') + "/";
+        foreach (var name in assembly.GetManifestResourceNames())
+        {
+            if (!name.StartsWith(full, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            using var stream = assembly.GetManifestResourceStream(name)!;
+            using var buffer = new MemoryStream();
+            stream.CopyTo(buffer);
+            yield return (name[full.Length..].Replace('\\', '/'), buffer.ToArray());
+        }
+    }
+
+    /// <summary>The response content type for a file path, with a charset for text.</summary>
+    public static string ContentTypeOf(string path)
+    {
+        var type = ContentTypes.TryGetContentType(path, out var known) ? known : "application/octet-stream";
+        return type.StartsWith("text/", StringComparison.Ordinal) || type is "application/javascript" or "text/javascript"
+            ? type + "; charset=utf-8"
+            : type;
+    }
+
+    /// <summary>An in-memory file with its content type and 32-character content hash as its ETag.</summary>
+    public static EmbeddedFile Create(string path, byte[] content) =>
+        new(content, ContentTypeOf(path), Convert.ToHexStringLower(SHA256.HashData(content))[..32]);
+}
 
 /// <summary>
 /// A file a package embeds and serves (the admin's bundle, the Razor site's scripts), kept in memory. Text is compressed with

@@ -1828,6 +1828,7 @@ public sealed class SchemaPlannerTests
     [InlineData("""{ "requiresPermission": "SeoPermission" }""")]
     [InlineData("""{ "retired": true }""")]
     [InlineData("""{ "multiLine": true }""")]
+    [InlineData("""{ "editor": "opening-hours/week" }""")]
     [InlineData("""{ "hidden": true }""")]
     public void A_change_of_a_plain_objects_field_that_nothing_stored_can_break_has_no_step_of_its_own(string edit)
     {

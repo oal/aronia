@@ -203,6 +203,10 @@
 #      time it is taken off in one dialog, one is changed and the other cancelled, and brought near, it goes live and is gone. An end
 #      time refused by name on a live page, and newer changes taken into what is scheduled. Screenshots in
 #      artifacts/admin-shots/end-times/. E2E_ONLY=end-times.
+#  34. An extension's editor (scripts/admin-shots.mjs extensionsFlow): the opening hours of samples/Example.OpeningHoursEditor, set by
+#      keyboard, copied to other days, saved and there after a reload; the core's problem at its day; undone over the page; read-only;
+#      loading without moving the form; the built-in editor when the script is missing or throws. Screenshots in
+#      artifacts/admin-shots/extensions/. E2E_ONLY=extensions.
 #
 # ARONIA_E2E_ADMIN_SHARD=<part> runs one part of all that: the flows E2E_PARTS names in scripts/admin-shots.mjs (printed by
 # `node scripts/admin-shots.mjs --parts`), with a host, a database and a work folder (artifacts/e2e-admin/<part>) of its own.

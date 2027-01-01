@@ -1,5 +1,4 @@
 using System.Net;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -7,7 +6,6 @@ using System.Text.Json.Serialization;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
-using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -107,10 +105,15 @@ public static class AdminBuilderExtensions
         {
             options.Configure(configure);
         }
+        AdminExtensionDeclarations.For(builder.Services);
+        builder.Services.AddOptions<AdminExtensionValidationOptions>().ValidateOnStart();
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<AdminExtensionValidationOptions>, AdminExtensionRegistryValidator>());
+        builder.Services.TryAddSingleton<AdminExtensionRegistry>();
         builder.Services.TryAddSingleton(_ => AdminBundle.Load());
         builder.Services.Replace(ServiceDescriptor.Singleton<ICmsOrigin, AdminCmsOrigin>());
         builder.Services.TryAddSingleton<IPreviewAdminOrigin, AdminPreviewOrigin>();
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, AdminPreviewOriginCheck>());
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<Aronia.Webhooks.IAroniaStartupTask, AdminExtensionCheck>());
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaEndpoints, AdminEndpoints>());
         return builder;
     }
@@ -123,43 +126,64 @@ internal sealed class AdminBundle
 
     public required string Index { get; init; }
 
+    /// <summary>The base64 SHA-256 of the inline import map script's exact contents, for script-src, or null when the index has none.</summary>
+    public string? ImportMapHash { get; init; }
+
     public required IReadOnlyDictionary<string, EmbeddedFile> Assets { get; init; }
 
     public static AdminBundle Load()
     {
         var assembly = typeof(AdminBundle).Assembly;
-        var types = new FileExtensionContentTypeProvider();
         string? index = null;
         var assets = new Dictionary<string, EmbeddedFile>(StringComparer.Ordinal);
-        foreach (var name in assembly.GetManifestResourceNames().Where(n => n.StartsWith(Prefix, StringComparison.Ordinal)))
+        foreach (var (path, bytes) in EmbeddedFileLoader.Read(assembly, Prefix))
         {
-            var path = name[Prefix.Length..].Replace('\\', '/');
-            var bytes = Read(assembly, name);
             if (path == "index.html")
             {
                 index = Encoding.UTF8.GetString(bytes);
                 continue;
             }
-            var type = types.TryGetContentType(path, out var known) ? known : "application/octet-stream";
-            if (type.StartsWith("text/", StringComparison.Ordinal) || type is "application/javascript" or "text/javascript")
-            {
-                type += "; charset=utf-8";
-            }
-            assets[path] = new EmbeddedFile(bytes, type, Convert.ToHexStringLower(SHA256.HashData(bytes))[..32]);
+            assets[path] = EmbeddedFileLoader.Create(path, bytes);
         }
+        var page = index ?? throw new InvalidOperationException("Aronia.Admin has no embedded bundle: its build embeds packages/admin/dist (see AGENTS.md).");
         return new AdminBundle
         {
-            Index = index ?? throw new InvalidOperationException("Aronia.Admin has no embedded bundle: its build embeds packages/admin/dist (see AGENTS.md)."),
+            Index = page,
+            ImportMapHash = ImportMapHashOf(page),
             Assets = assets,
         };
     }
 
-    private static byte[] Read(Assembly assembly, string name)
+    /// <summary>
+    /// The base64 SHA-256 of the contents of the page's inline <c>&lt;script type="importmap"&gt;</c>, or null when it has none.
+    /// It comes from the embedded index only, never from configuration.
+    /// </summary>
+    public static string? ImportMapHashOf(string index)
     {
-        using var stream = assembly.GetManifestResourceStream(name)!;
-        using var buffer = new MemoryStream();
-        stream.CopyTo(buffer);
-        return buffer.ToArray();
+        const string script = "<script";
+        var position = 0;
+        while ((position = index.IndexOf(script, position, StringComparison.OrdinalIgnoreCase)) >= 0)
+        {
+            var tagEnd = index.IndexOf('>', position + script.Length);
+            if (tagEnd < 0)
+            {
+                return null;
+            }
+            var tag = index[position..(tagEnd + 1)];
+            if (tag.Contains("type=\"importmap\"", StringComparison.OrdinalIgnoreCase) || tag.Contains("type='importmap'", StringComparison.OrdinalIgnoreCase))
+            {
+                var contentStart = tagEnd + 1;
+                var contentEnd = index.IndexOf("</script>", contentStart, StringComparison.OrdinalIgnoreCase);
+                if (contentEnd < contentStart)
+                {
+                    return null;
+                }
+                var contents = index[contentStart..contentEnd];
+                return Convert.ToBase64String(SHA256.HashData(Encoding.UTF8.GetBytes(contents)));
+            }
+            position = tagEnd + 1;
+        }
+        return null;
     }
 }
 
@@ -178,7 +202,14 @@ internal sealed record AdminPageConfig(IReadOnlyList<string> Languages)
 
     /// <summary>The media types besides images that <c>uploads.file</c> gives a thumbnail of (<see cref="Aronia.Media.IThumbnailer"/>).</summary>
     public IReadOnlyCollection<string> Thumbnails { get; init; } = [];
+
+    /// <summary>The admin extensions by name, with their API version, base URL, script, styles and editors; absent when there are none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, AdminExtensionConfig>? Extensions { get; init; }
 }
+
+/// <summary>An admin extension as the page's config names it (docs/spec/13-admin.md#extensions).</summary>
+internal sealed record AdminExtensionConfig(int Api, string Base, string Script, IReadOnlyList<string> Styles, IReadOnlyList<string> Editors);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(AdminPageConfig))]
@@ -205,11 +236,15 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
     public const string ContentSecurityPolicy = PolicyToImages + PolicyAfterImages;
 
     /// <summary>
-    /// The policy with the sites' origins in <c>img-src</c> (their favicons), and <c>frame-src</c> for the sites' preview
-    /// origins when there are any.
+    /// The policy with the sites' origins in <c>img-src</c> (their favicons), <c>frame-src</c> for the sites' preview
+    /// origins when there are any, and the hash of the page's inline import map script when the embedded index has one.
+    /// Nothing else changes, and <c>'unsafe-inline'</c> is never added.
     /// </summary>
-    public static string ContentSecurityPolicyFor(IReadOnlyList<string> imageOrigins, IReadOnlyList<string> frameOrigins) =>
-        PolicyToImages + string.Concat(imageOrigins.Select(o => " " + o)) + PolicyAfterImages +
+    public static string ContentSecurityPolicyFor(IReadOnlyList<string> imageOrigins, IReadOnlyList<string> frameOrigins, string? importMapHash = null) =>
+        (string.IsNullOrEmpty(importMapHash)
+            ? PolicyToImages
+            : PolicyToImages.Replace("script-src 'self'", $"script-src 'self' 'sha256-{importMapHash}'", StringComparison.Ordinal))
+        + string.Concat(imageOrigins.Select(o => " " + o)) + PolicyAfterImages +
         (frameOrigins.Count == 0 ? "" : $"; frame-src {string.Join(' ', frameOrigins)}");
 
     private const string ConfigPlaceholder = "<meta name=\"aronia-config\" content=\"{}\" />";
@@ -251,10 +286,10 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
             .OfType<string>().Distinct(StringComparer.Ordinal)];
     }
 
-    private static void Harden(HttpContext context)
+    private static void Harden(HttpContext context, AdminBundle bundle)
     {
         var response = context.Response;
-        response.Headers.ContentSecurityPolicy = ContentSecurityPolicyFor(SiteOriginsOf(context), PreviewOriginsOf(context));
+        response.Headers.ContentSecurityPolicy = ContentSecurityPolicyFor(SiteOriginsOf(context), PreviewOriginsOf(context), bundle.ImportMapHash);
         response.Headers.XFrameOptions = "DENY";
         response.Headers.XContentTypeOptions = "nosniff";
         response.Headers["Referrer-Policy"] = "no-referrer";
@@ -265,7 +300,28 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
     {
         var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
         var file = context.Request.RouteValues["file"] as string ?? "";
-        Harden(context);
+        Harden(context, bundle);
+        if (file.StartsWith("ext/", StringComparison.Ordinal))
+        {
+            // Extension files are served from their embedded build, case-sensitively; extension.json isn't served.
+            var rest = file["ext/".Length..];
+            var slash = rest.IndexOf('/');
+            EmbeddedFile? extensionFile = null;
+            if (slash > 0 && slash < rest.Length - 1
+                && context.RequestServices.GetRequiredService<AdminExtensionRegistry>().TryGetFile(rest[..slash], rest[(slash + 1)..], out var found))
+            {
+                extensionFile = found;
+            }
+            if (extensionFile is null)
+            {
+                context.Response.StatusCode = StatusCodes.Status404NotFound;
+                context.Response.Headers.CacheControl = "no-store";
+                return;
+            }
+            context.Response.Headers.CacheControl = "public, max-age=31536000, immutable";
+            await extensionFile.WriteAsync(context).ConfigureAwait(false);
+            return;
+        }
         if (!bundle.Assets.TryGetValue("static/" + file, out var asset))
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
@@ -290,9 +346,16 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
         var live = context.RequestServices.GetRequiredService<Aronia.Live.LiveOptions>().Enabled;
         var thumbnails = context.RequestServices.GetService<Aronia.Media.IImageProcessor>() is null ? []
             : context.RequestServices.GetService<Aronia.Media.IThumbnailer>()?.MediaTypes ?? [];
-        var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant, Live = live, Thumbnails = thumbnails }, AdminJsonContext.Default.AdminPageConfig);
+        var registry = context.RequestServices.GetRequiredService<AdminExtensionRegistry>();
+        var extensions = registry.Extensions.Count == 0
+            ? null
+            : registry.Extensions.ToDictionary(
+                extension => extension.Name,
+                extension => new AdminExtensionConfig(extension.Api, $"/admin/static/ext/{extension.Name}/", extension.Script, extension.Styles, extension.Editors),
+                StringComparer.Ordinal);
+        var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant, Live = live, Thumbnails = thumbnails, Extensions = extensions }, AdminJsonContext.Default.AdminPageConfig);
         var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);
-        Harden(context);
+        Harden(context, bundle);
         context.Response.Headers.CacheControl = "no-store";
         context.Response.ContentType = "text/html; charset=utf-8";
         var bytes = Encoding.UTF8.GetBytes(html);

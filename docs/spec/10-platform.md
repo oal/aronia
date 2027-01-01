@@ -1036,12 +1036,12 @@ public sealed class NewsletterModule : IAroniaModule
 | Event consumers ([event handlers](#event-handlers), M18-A) | Asynchronous, from the outbox | After commit |
 | Jobs | Scheduled | The worker |
 | Endpoints | Plain ASP.NET Core, beside the CMS | Requests |
-| Admin extensions | Later ([13](13-admin.md#later)) | – |
+| [Admin extensions](13-admin.md#extensions) | Scripts | The admin |
 
 The rules for modules:
 
 - **Modules never write core tables.** They change content through operations, like every other client. A module that
-  writes raw `UPDATE` statements duplicates core logic and ends up with its own parallel auth.
+  writes raw `UPDATE` statements duplicates core logic and its checks.
 - **Core gives modules real seams:** services through DI, identity abstractions and the event log, so a module
   never has to go around core to get something done.
 - Modules own their tables in their own Postgres schema, with their own migrations. On SQLite storage they keep theirs in a file of their own.

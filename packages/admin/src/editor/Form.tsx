@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import { memo, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -27,6 +27,8 @@ import { useChoice } from "./useChoice.js";
 import type { Choice } from "./session.js";
 import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
+import { useExtensionRevision } from "../extensions/loader.js";
+import { ExtensionDrawnContext } from "../extensions/ExtensionFieldEditor.js";
 import type { FieldName } from "../model/problems.js";
 import type { Appearance } from "./registry.js";
 
@@ -116,6 +118,9 @@ function sameFieldRow(a: MemoFieldRowProps, b: MemoFieldRowProps): boolean {
 const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, appearance, quiet, ctx, value: raw }: MemoFieldRowProps) {
   const i18n = useI18n();
   const { t } = i18n;
+  // An extension's editor is chosen asynchronously: re-read the registry when its load state changes (its labelling).
+  useExtensionRevision(field.editor !== null);
+  const [extensionDrawn, setExtensionDrawn] = useState(false);
   const registered = ctx.registry.find(field);
   const label = fieldLabel(ctx.model, owner, field, builtInLabel(t));
   const description = fieldDescription(ctx.model, owner, field);
@@ -147,7 +152,11 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   // (What waits for whoever has the field is the note's to say.)
   const held = ctx.heldAt(path).filter((h) => !claimed || h.refusal.reason !== LEASED);
   const marker = isTop ? ctx.markerAt(field.key) : undefined;
-  const beside = ctx.translation !== null && !CONTAINERS.has(field.kind) && ctx.isLocalized(path) && !field.computed;
+  const translated = ctx.translation !== null && ctx.isLocalized(path) && !field.computed;
+  const beside = translated && (!CONTAINERS.has(field.kind) || extensionDrawn);
+  // A field with an extension's editor always has the pair's elements, whether or not its aside shows: moved to another
+  // parent the editor would mount again and forget that it had failed.
+  const paired = beside || field.editor !== null;
   const hints = hintsFor(field, i18n);
   const id = idFor(path, useContext(RowIds));
   const labelId = `${id}-label`;
@@ -171,7 +180,8 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const Editor = registered?.component ?? JsonReadOnly;
   // The page follows the form back too: a value from elsewhere (a held change discarded) patches the page only where an
   // earlier patch left it showing another value (M17-B's finding: the page never keeps a value that wasn't saved).
-  const patchable = registered?.patches === true && !field.format;
+  // A field with its own editor is never patched onto the page: the extension's editor holds the value whole.
+  const patchable = registered?.patches === true && !field.format && field.editor === null;
   const shownText = typeof value === "string" ? value : "";
   const { syncPage } = ctx;
   useEffect(() => {
@@ -203,7 +213,11 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
       onBlur={() => ctx.flush()}
     />
   );
-  const editor = CONTAINERS.has(field.kind) ? <FormContext.Provider value={inside}>{control}</FormContext.Provider> : control;
+  const editor = (
+    <ExtensionDrawnContext.Provider value={setExtensionDrawn}>
+      {CONTAINERS.has(field.kind) ? <FormContext.Provider value={inside}>{control}</FormContext.Provider> : control}
+    </ExtensionDrawnContext.Provider>
+  );
   const row = (
     <div
       className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}${appearance ? ` form-field-${appearance}` : ""}${unlabelled ? " form-field-unlabelled" : ""}`}
@@ -267,8 +281,8 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
           {description}
         </p>
       ) : null}
-      {beside ? (
-        <div className="translation-pair">
+      {paired ? (
+        <div className="translation-pair" data-alone={beside ? undefined : ""}>
           <div className="translation-here">{group ? (
             <div role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="field-group">
               {editor}
@@ -276,7 +290,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
           ) : (
             editor
           )}</div>
-          <TranslationAside field={field} path={path} label={label} value={value} readOnly={readOnly} />
+          {beside ? <TranslationAside field={field} path={path} label={label} value={value} readOnly={readOnly} /> : null}
         </div>
       ) : group ? (
         <div role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="field-group">

@@ -70,12 +70,12 @@ internal sealed record FieldModel(
     bool TargetIsInterface = false);
 
 /// <summary>
-/// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>): what the admin
-/// shows, recorded in the manifest only when declared. A <c>[Format]</c> goes in the field's (or its items') format.
+/// A field's editor attributes (<c>[Display]</c>, <c>[Hidden]</c>, <c>[ReadOnly]</c>, <c>[MultiLine]</c>, <c>[Editor]</c>):
+/// what the admin shows, recorded in the manifest only when declared. A <c>[Format]</c> goes in the field's (or its items') format.
 /// </summary>
-internal sealed record EditorModel(string? Label, string? Description, string? Group, int? Order, bool Hidden, bool ReadOnly, bool MultiLine, string? Placeholder = null)
+internal sealed record EditorModel(string? Label, string? Description, string? Group, int? Order, bool Hidden, bool ReadOnly, bool MultiLine, string? Placeholder = null, string? EditorKey = null)
 {
-    public bool IsEmpty => Label is null && Description is null && Group is null && Order is null && !Hidden && !ReadOnly && !MultiLine && Placeholder is null;
+    public bool IsEmpty => Label is null && Description is null && Group is null && Order is null && !Hidden && !ReadOnly && !MultiLine && Placeholder is null && EditorKey is null;
 }
 
 /// <summary>
@@ -271,6 +271,13 @@ internal static class ModelParser
     private static readonly Regex KeyPattern = new(@"^[a-z][A-Za-z0-9]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly Regex SiteIdPattern = new(@"^[a-z][a-z0-9-]{0,63}\z", RegexOptions.CultureInvariant);
     private static readonly Regex LocalePattern = new(@"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*\z", RegexOptions.CultureInvariant);
+    private static readonly Regex EditorKeyPattern = new(@"^[a-z][a-z0-9-]{0,63}/[a-z][a-zA-Z0-9]{0,63}\z", RegexOptions.CultureInvariant);
+
+    /// <summary>The kinds a field with a custom admin editor may hold; an object is allowed when all its fields are.</summary>
+    private static readonly HashSet<string> EditorKinds = new(StringComparer.Ordinal)
+    {
+        "text", "slug", "number", "decimal", "boolean", "date", "time", "instant", "enum", "list", "geo", "json", "link", "object",
+    };
 
     private static readonly Dictionary<string, string> AssetInterfaces = new(StringComparer.Ordinal)
     {
@@ -895,8 +902,52 @@ internal static class ModelParser
     private static IEnumerable<string> EditorHints(IPropertySymbol property) =>
         FieldDeclarations.EffectiveAttributes(property)
             .Select(a => a.AttributeClass?.ToDisplayString())
-            .Where(n => n is "Aronia.HiddenAttribute" or "Aronia.ReadOnlyAttribute" or "Aronia.MultiLineAttribute" or "Aronia.FormatAttribute")
+            .Where(n => n is "Aronia.HiddenAttribute" or "Aronia.ReadOnlyAttribute" or "Aronia.MultiLineAttribute" or "Aronia.FormatAttribute" or "Aronia.EditorAttribute")
             .Select(n => n!.Substring("Aronia.".Length, n.Length - "Aronia.".Length - "Attribute".Length));
+
+    /// <summary>
+    /// Why <paramref name="kind"/> can't have a custom admin editor: a refused kind, or a plain object with a refused
+    /// field at any depth. Null when it can.
+    /// </summary>
+    private static string? EditorKindProblem(string kind, ObjectModel? objectModel, IReadOnlyDictionary<string, ObjectModel> objects)
+    {
+        if (kind != "object")
+        {
+            return EditorKinds.Contains(kind) ? null : $"its kind is '{kind}'";
+        }
+        if (objectModel is null)
+        {
+            return null;
+        }
+        var met = new HashSet<string>(StringComparer.Ordinal);
+        var open = new Stack<(ObjectModel Object, string Path)>();
+        open.Push((objectModel, ""));
+        while (open.Count > 0)
+        {
+            var next = open.Pop();
+            if (!met.Add(next.Object.FullName))
+            {
+                continue;
+            }
+            foreach (var field in next.Object.Fields)
+            {
+                var path = next.Path.Length == 0 ? field.Key : next.Path + "." + field.Key;
+                if (field.Kind == "object")
+                {
+                    if (field.ObjectName is { } name && objects.TryGetValue(name, out var inner))
+                    {
+                        open.Push((inner, path));
+                    }
+                    continue;
+                }
+                if (!EditorKinds.Contains(field.Kind))
+                {
+                    return $"its field '{path}' has kind '{field.Kind}'";
+                }
+            }
+        }
+        return null;
+    }
 
     private static List<string> GenericAttributeArguments(INamedTypeSymbol type, string prefix) =>
         [.. type.GetAttributes()
@@ -2218,6 +2269,11 @@ internal static class ModelParser
                 {
                     diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, hint, property.Name, "it is a list of objects, and the hint is for text"));
                 }
+                if (FieldDeclarations.HasAttribute(property, "Aronia.EditorAttribute"))
+                {
+                    diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Editor", property.Name,
+                        "it is an objects field; a custom editor is for text, slug, number, decimal, boolean, date, time, instant, enum, list, geo, json, link, or a plain object holding only those"));
+                }
                 var listEditor = new EditorModel(listDisplay?.Name, listDisplay?.Description, listDisplay?.Group, listDisplay?.Order,
                     FieldDeclarations.HasAttribute(property, "Aronia.HiddenAttribute"), FieldDeclarations.HasAttribute(property, "Aronia.ReadOnlyAttribute"), false, listDisplay?.Placeholder);
                 CheckStega(property, "objects", null, location, diagnostics);
@@ -2594,8 +2650,32 @@ internal static class ModelParser
         {
             diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "MultiLine", property.Name, $"it is a {kind} field; a textarea is for text"));
         }
+        string? editorKey = null;
+        if (FieldDeclarations.EffectiveAttributes(property).FirstOrDefault(a => a.AttributeClass?.ToDisplayString() == "Aronia.EditorAttribute") is { } editorAttribute)
+        {
+            var declared = editorAttribute.ConstructorArguments.Length == 1 ? editorAttribute.ConstructorArguments[0].Value as string : null;
+            if (declared is null || !EditorKeyPattern.IsMatch(declared))
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Editor", property.Name,
+                    $"'{declared}' isn't an editor key; write '{{extension}}/{{editor}}', such as 'opening-hours/week' (the extension starts with a lowercase letter and holds lowercase letters, digits and hyphens; the editor starts with a lowercase letter and holds letters and digits; each at most 64 characters)"));
+            }
+            else if (EditorKindProblem(kind, objectModel, context.Objects) is { } problem)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Editor", property.Name,
+                    $"{problem}; a custom editor is for text, slug, number, decimal, boolean, date, time, instant, enum, list, geo, json, link, or a plain object holding only those"));
+            }
+            else if (multiLine)
+            {
+                diagnostics.Add(DiagnosticInfo.Create(Diagnostics.EditorAttributeMisuse, location, "Editor", property.Name,
+                    "it is also [MultiLine]; use either the textarea or a custom editor"));
+            }
+            else
+            {
+                editorKey = declared;
+            }
+        }
         var editor = new EditorModel(fieldDisplay?.Name, fieldDisplay?.Description, fieldDisplay?.Group, fieldDisplay?.Order,
-            FieldDeclarations.HasAttribute(property, "Aronia.HiddenAttribute"), FieldDeclarations.HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine, fieldDisplay?.Placeholder);
+            FieldDeclarations.HasAttribute(property, "Aronia.HiddenAttribute"), FieldDeclarations.HasAttribute(property, "Aronia.ReadOnlyAttribute"), multiLine, fieldDisplay?.Placeholder, editorKey);
         var noStega = CheckStega(property, kind, itemKind, location, diagnostics);
         var visibility = ReadFieldVisibility(property, context.InComponent || context.ObjectPath.Any(), isList || clrNullable, location, diagnostics);
 

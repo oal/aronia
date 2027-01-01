@@ -200,6 +200,7 @@ export const SELECTION_ROWS = [
   [/^src\/Aronia\.(Identity|Mcp)\//, ["e2e-mcp", ...ADMIN_STEPS], "identity/MCP"],
   [/^src\/Aronia\.(Admin(?:\.Demo)?|Assistant)\//, [...ADMIN_STEPS], "admin/assistant"],
   [/^packages\/admin\//, [...ADMIN_STEPS], "admin package"],
+  [/^packages\/admin-extensions\//, [...ADMIN_STEPS], "admin extensions package"],
   [/^(packages\/admin\/demo|src\/Aronia\.Admin\.Demo)\//, ["admin-demo-shots"], "admin demonstration"],
   [/^packages\/(preview|client|react|richtext|tanstack-start)\//, [...ADMIN_STEPS, "e2e-razor", "e2e-testing"], "shared front-end packages"],
   [/^packages\/forms\//, ["e2e-razor", "e2e-testing"], "forms package"],
@@ -253,7 +254,7 @@ const DOCS_PROSE = /^(README|CONTRIBUTING|GLOSSARY)\.md$|(^|\/)AGENTS\.md$|^docs
 const NOT_PROSE = /^docs\/(reference|openapi)\//;
 const DOC_STEPS = new Set(["build", "pnpm-install", "pnpm-build", "dotnet-test-Aronia.Cli.IntegrationTests",
   "dotnet-test-Aronia.Razor.Tests", "dotnet-test-Aronia.Cli.IntegrationTests-sqlite", "dotnet-test-Aronia.Razor.Tests-sqlite"]);
-const ADMIN_USES = /^packages\/(admin|client|react|richtext|preview)\//;
+const ADMIN_USES = /^packages\/(admin|admin-extensions|client|react|richtext|preview)\//;
 /** What nightly adds to a step: longer property runs, and the parts a row keeps for it (`nightly`). Applying it twice gives the same. */
 export function effectiveStep(step, { nightly = false } = {}) {
   if (!nightly) return step;

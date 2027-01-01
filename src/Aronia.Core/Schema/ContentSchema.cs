@@ -296,6 +296,9 @@ public sealed class FieldSchema
     /// <summary>A text field's <c>[Format]</c> (<see cref="TextFormats"/>: <c>email</c>, <c>url</c>, <c>color</c>), or null.</summary>
     public string? TextFormat { get; }
 
+    /// <summary>The custom admin editor's key (<c>[Editor("extension/editor")]</c>), or null for the built-in editor.</summary>
+    public string? Editor => Manifest.Editor;
+
     /// <summary>An <c>enum</c> field's (or a list of enums' items') allowed keys.</summary>
     public IReadOnlyList<string> EnumValues { get; internal set; } = [];
 

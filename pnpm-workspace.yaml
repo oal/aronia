@@ -1,6 +1,7 @@
 packages:
   - packages/*
   - samples/web
+  - samples/Example.OpeningHoursEditor/admin
 allowBuilds:
   # esbuild finds its binary through its optional platform package; its install script only checks that.
   esbuild: false

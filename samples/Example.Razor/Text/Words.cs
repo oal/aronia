@@ -36,6 +36,9 @@ public sealed record Words
     public required string GoHome { get; init; }
     public required string UsefulLinks { get; init; }
     public required string InThisSection { get; init; }
+    public required string OpeningHours { get; init; }
+    public required string Closed { get; init; }
+    public required string Until { get; init; }
     public required string ErrorTitle { get; init; }
     public required string ErrorText { get; init; }
 
@@ -50,6 +53,18 @@ public sealed record Words
     };
 
     public string Date(DateOnly date) => date.ToString(DateFormat, CultureInfo.CurrentCulture);
+
+    /// <summary>A weekday's name as a label ("Monday", "Mandag"), in the page's culture.</summary>
+    public static string Weekday(DayOfWeek day)
+    {
+        var name = CultureInfo.CurrentCulture.DateTimeFormat.GetDayName(day);
+        return char.ToUpper(name[0], CultureInfo.CurrentCulture) + name[1..];
+    }
+
+    /// <summary>A day's opening hours ("09:00 to 17:00"), or that it is closed.</summary>
+    public string Hours(OpeningDay day) => day is { Opens: { } opens, Closes: { } closes }
+        ? string.Create(CultureInfo.InvariantCulture, $"{opens:HH:mm} {Until} {closes:HH:mm}")
+        : Closed;
 
     /// <summary>The words of a locale; the default locale's for one the site has none for.</summary>
     public static Words Of(string locale) => locale == "nb" ? s_norwegian : s_english;
@@ -81,6 +96,9 @@ public sealed record Words
         GoHome = "The front page",
         UsefulLinks = "Try one of these instead",
         InThisSection = "In this section",
+        OpeningHours = "Opening hours",
+        Closed = "Closed",
+        Until = "to",
         ErrorTitle = "Something went wrong",
         ErrorText = "The page couldn't be loaded. Please try again in a moment.",
         DateFormat = "d MMMM yyyy",
@@ -113,6 +131,9 @@ public sealed record Words
         GoHome = "Forsiden",
         UsefulLinks = "Prøv en av disse i stedet",
         InThisSection = "I denne delen",
+        OpeningHours = "Åpningstider",
+        Closed = "Stengt",
+        Until = "til",
         ErrorTitle = "Noe gikk galt",
         ErrorText = "Siden kunne ikke lastes. Prøv igjen om litt.",
         DateFormat = "d. MMMM yyyy",

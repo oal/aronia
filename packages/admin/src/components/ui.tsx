@@ -231,7 +231,11 @@ export function SelectField<T extends string>({
   value,
   onChange,
   options,
+  id,
   isDisabled,
+  isReadOnly,
+  isInvalid,
+  describedBy,
   hideLabel,
   className,
 }: {
@@ -239,19 +243,28 @@ export function SelectField<T extends string>({
   value: T;
   onChange: (value: T) => void;
   options: readonly Option<T>[];
+  id?: string | undefined;
   isDisabled?: boolean | undefined;
+  /** Shows the value but takes no change; Select has no read-only state, so it is disabled. */
+  isReadOnly?: boolean | undefined;
+  isInvalid?: boolean | undefined;
+  /** The ids of what describes it, such as its problems. */
+  describedBy?: string | undefined;
   hideLabel?: boolean | undefined;
   className?: string | undefined;
 }) {
   return (
     <Select
       className={`field select-field${className ? ` ${className}` : ""}`}
+      {...(id !== undefined ? { id } : {})}
       value={value}
       onChange={(key) => {
         const found = options.find((o) => o.id === key);
         if (found) onChange(found.id);
       }}
-      isDisabled={isDisabled ?? false}
+      isDisabled={(isDisabled ?? false) || (isReadOnly ?? false)}
+      isInvalid={isInvalid ?? false}
+      {...(describedBy !== undefined ? { "aria-describedby": describedBy } : {})}
     >
       <Label className={hideLabel ? "visually-hidden" : "field-label"}>{label}</Label>
       <AriaButton className="select-button">
@@ -312,7 +325,7 @@ export function TextAreaField({
       onChange={onChange}
       isRequired={isRequired ?? false}
       isDisabled={isDisabled ?? false}
-      isInvalid={isInvalid ?? errorMessage !== undefined}
+      isInvalid={(isInvalid ?? false) || errorMessage !== undefined}
       autoFocus={autoFocus ?? false}
       {...(maxLength !== undefined ? { maxLength } : {})}
     >
@@ -338,23 +351,47 @@ export function TextInputField({
   description,
   errorMessage,
   isDisabled,
+  isReadOnly,
+  isInvalid,
+  describedBy,
+  hideLabel,
+  id,
   autoFocus,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  placeholder?: string;
-  maxLength?: number;
-  description?: string;
+  placeholder?: string | undefined;
+  maxLength?: number | undefined;
+  description?: string | undefined;
   /** Marks the field invalid and says why. */
-  errorMessage?: string;
-  isDisabled?: boolean;
+  errorMessage?: string | undefined;
+  isDisabled?: boolean | undefined;
+  isReadOnly?: boolean | undefined;
+  isInvalid?: boolean | undefined;
+  /** The ids of what describes it, such as its problems. */
+  describedBy?: string | undefined;
+  /** Keeps the label for screen readers only. */
+  hideLabel?: boolean | undefined;
+  /** The id of the input, for a row's label to point at. */
+  id?: string | undefined;
   /** Takes the keyboard when it appears (the first field of a form somebody just opened). */
-  autoFocus?: boolean;
+  autoFocus?: boolean | undefined;
 }) {
   return (
-    <TextField className="field" value={value} onChange={onChange} isDisabled={isDisabled ?? false} autoFocus={autoFocus ?? false} isInvalid={errorMessage !== undefined} {...(maxLength !== undefined ? { maxLength } : {})}>
-      <Label className="field-label">{label}</Label>
+    <TextField
+      className="field"
+      {...(id !== undefined ? { id } : {})}
+      value={value}
+      onChange={onChange}
+      isDisabled={isDisabled ?? false}
+      isReadOnly={isReadOnly ?? false}
+      autoFocus={autoFocus ?? false}
+      isInvalid={(isInvalid ?? false) || errorMessage !== undefined}
+      {...(describedBy !== undefined ? { "aria-describedby": describedBy } : {})}
+      {...(maxLength !== undefined ? { maxLength } : {})}
+    >
+      <Label className={hideLabel ? "visually-hidden" : "field-label"}>{label}</Label>
       <Input className="input" {...(placeholder !== undefined ? { placeholder } : {})} />
       {description ? (
         <Text slot="description" className="field-description">

@@ -406,6 +406,12 @@
           "Aronia.Forms": "[0.1.0, )"
         }
       },
+      "example.openinghourseditor": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.AspNetCore": "[0.1.0, )"
+        }
+      },
       "AWSSDK.S3": {
         "type": "CentralTransitive",
         "requested": "[4.1.2.1, )",

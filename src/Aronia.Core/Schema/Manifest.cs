@@ -301,6 +301,9 @@ public sealed record ManifestField
     /// <summary>The hint an empty field shows (<c>[Display(Placeholder)]</c>), when declared; translations are in the manifest's labels.</summary>
     public string? Placeholder { get; init; }
 
+    /// <summary>The custom admin editor's key (<c>[Editor("extension/editor")]</c>), when declared. The admin uses its built-in editor when it doesn't have the extension's.</summary>
+    public string? Editor { get; init; }
+
     /// <summary>The admin shows the field read-only (<c>[ReadOnly]</c>): it takes no edits, and preview hints leave it out.</summary>
     public bool ReadOnly { get; init; }
 

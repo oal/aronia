@@ -1,5 +1,5 @@
 # The read-only GraphQL schema of the Query API (docs/spec/06-api.md#graphql), written from the content model's
-# manifest (sha256:86893e15fc3f49f6f2eb24ce829510397fd7b0233a0c45c71d4247a17c9c4d18). The model build writes it; don't edit it by hand.
+# manifest (sha256:6724c929ddbd8c3ad1bb3fd7afae47b6aaf0f8c195bb5ef9e80c7e958b130523). The model build writes it; don't edit it by hand.
 
 schema {
   query: Query
@@ -289,6 +289,27 @@ type MenuLink {
   key: String
   label: String
   target: Link
+}
+
+"The plain object OpeningDay."
+type OpeningDay {
+  "In a list of objects: the item's key."
+  key: String
+  opens: String
+  closes: String
+}
+
+"The plain object OpeningHours."
+type OpeningHours {
+  "In a list of objects: the item's key."
+  key: String
+  monday: OpeningDay
+  tuesday: OpeningDay
+  wednesday: OpeningDay
+  thursday: OpeningDay
+  friday: OpeningDay
+  saturday: OpeningDay
+  sunday: OpeningDay
 }
 
 "The plain object SeoMeta."
@@ -801,6 +822,7 @@ type LandingPage implements Entry & Page {
   summary: String
   body: RichText
   form: Form
+  openingHours: OpeningHours
 }
 
 input LandingPageWhere {

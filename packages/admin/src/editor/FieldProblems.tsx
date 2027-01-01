@@ -1,9 +1,8 @@
 // The core's problems at one place of the form: under a field, on a list item's card, or above an item's fields open over
 // the page. What they are about names the list's id in its aria-describedby.
-import type { Warning } from "./session.js";
 
 /** The problems, each as the core said it. Null when there are none. */
-export function FieldProblems({ id, problems }: { id?: string | undefined; problems: readonly Warning[] }) {
+export function FieldProblems({ id, problems }: { id?: string | undefined; problems: readonly { readonly code: string; readonly message: string }[] }) {
   if (problems.length === 0) return null;
   return (
     <ul className="field-problems" id={id}>

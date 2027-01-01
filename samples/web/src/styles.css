@@ -227,6 +227,12 @@ pre { overflow-x: auto; padding: 1rem; background: var(--surface); border: 1px s
 .search-results { max-width: var(--text); list-style: none; padding: 0; margin: 0; }
 .search-results li { border-top: 1px solid var(--line); padding: 0.75rem 0; font-size: 1.1rem; }
 
+/* Opening hours: a day per line, the times under each other. */
+.hours { max-width: var(--text); margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
+.hours dl { max-width: 22rem; margin: 0; }
+.hours dl > div { display: flex; justify-content: space-between; gap: 1rem; padding: 0.35rem 0; }
+.hours dd { margin: 0; font-variant-numeric: tabular-nums; }
+
 /* The contact form (@aronia-cms/forms' unstyled markup, dressed by the site). */
 .contact { max-width: var(--text); margin-top: 2.5rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
 .aronia-form-form { display: grid; gap: 1rem; }
