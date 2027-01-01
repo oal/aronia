@@ -48,6 +48,11 @@
   (`Invocation.Fix("login")`, `{Invocation.Prefix} login` in prose), never a literal `aronia …`: it prints `dotnet
   aronia` under the `dotnet` host, `npx aronia-cms` from the npm wrapper, `ARONIA_COMMAND` when set. Test contexts set
   `ProcessPath` to a native binary, so tests see `aronia …`.
+- The generated AGENTS.md block and skill are fixed text, never `Invocation`: the block says `dotnet aronia`, and the
+  skill says `aronia` plus one line naming `dotnet aronia` and `npx aronia-cms`, so files don't change with the launcher.
+- Agent files (AGENTS.md, CLAUDE.md, the skill) are read and written only through `Skill/AgentFiles.cs`: strict UTF-8
+  (a byte order mark is kept, other encodings refused), checks before the first write, and a temporary file in the
+  resolved target's folder renamed into place only when the target did not change.
 - The CLI keeps credentials in `$ARONIA_CONFIG_DIR` (else `$XDG_CONFIG_HOME/aronia`); tests and scripts set
   `ARONIA_CONFIG_DIR` so they never touch yours (a named config folder also keeps token secrets out of the OS
   keychain unless `ARONIA_KEYCHAIN=1`; tests replace `CliContext.OpenKeychain` with one in memory, never the machine's). Under Claude Code `CLAUDECODE` is set, so the CLI acts as an agent

@@ -196,7 +196,7 @@ public sealed class SkillCommandTests
         var editedBlock = edited.Single(f => (string?)f!["check"] == "agentsMdRoot")!;
         Assert.Equal("warning", (string?)editedBlock["severity"]);
         Assert.Contains("is edited", (string?)editedBlock["message"], StringComparison.Ordinal);
-        Assert.Contains("skill print --text", (string?)editedBlock["fix"]!["command"], StringComparison.Ordinal);
+        Assert.Contains("dotnet aronia skill print --agents", (string?)editedBlock["fix"]!["command"], StringComparison.Ordinal);
 
         // A project at the repository root has no subfolder warning.
         var root = Project(cli, "own", Local);

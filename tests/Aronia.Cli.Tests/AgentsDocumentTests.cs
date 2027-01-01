@@ -18,13 +18,13 @@ public sealed class AgentsDocumentTests
     public void The_block_is_short_and_has_the_documented_order_and_contents()
     {
         var generated = AgentsDocument.Generate();
-        Assert.InRange(Encoding.UTF8.GetByteCount(generated.Text), 2000, 7000);
+        Assert.InRange(Encoding.UTF8.GetByteCount(generated.Text), 2000, 5492);
         Assert.StartsWith(Begin, generated.Text, StringComparison.Ordinal);
         Assert.EndsWith(End, generated.Text, StringComparison.Ordinal);
         Assert.Contains($"version={CliOutput.Version}", generated.Text.Split('\n')[0], StringComparison.Ordinal);
         Assert.Contains($"hash={generated.Hash}", generated.Text.Split('\n')[0], StringComparison.Ordinal);
 
-        var intro = generated.Text.IndexOf("Aronia is a CMS for .NET", StringComparison.Ordinal);
+        var intro = generated.Text.IndexOf("Aronia is a .NET CMS", StringComparison.Ordinal);
         var docs = generated.Text.IndexOf("\n## Docs\n", StringComparison.Ordinal);
         var build = generated.Text.IndexOf("\n## Build order for a new site\n", StringComparison.Ordinal);
         var commands = generated.Text.IndexOf("\n## Commands\n", StringComparison.Ordinal);
@@ -32,17 +32,25 @@ public sealed class AgentsDocumentTests
         var index = generated.Text.IndexOf("\n## Docs index\n", StringComparison.Ordinal);
         Assert.True(intro >= 0 && intro < docs && docs < build && build < commands && commands < rules && rules < index);
 
-        Assert.Contains("docs search <words> --text", generated.Text, StringComparison.Ordinal);
-        Assert.Contains("docs read <page>#<section> --text", generated.Text, StringComparison.Ordinal);
-        Assert.Contains("docs read <page> --outline --text", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("`dotnet aronia docs search <words> --text`", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("`dotnet aronia docs read <page>#<section> --text`", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("`dotnet aronia docs read <page> --outline --text`", generated.Text, StringComparison.Ordinal);
         Assert.Contains("Without `--text`, output is JSON", generated.Text, StringComparison.Ordinal);
         foreach (System.Text.RegularExpressions.Match command in System.Text.RegularExpressions.Regex.Matches(generated.Text, "`[^`]*docs (?:read|search) [^`]*`"))
         {
             Assert.Contains("--text", command.Value, StringComparison.Ordinal);
         }
-        Assert.Contains("aronia dev", generated.Text, StringComparison.Ordinal);
-        Assert.Contains("aronia seed", generated.Text, StringComparison.Ordinal);
-        Assert.Contains("aronia doctor", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("`dotnet aronia dev`", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("`dotnet aronia seed`", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("`dotnet aronia doctor`", generated.Text, StringComparison.Ordinal);
+        Assert.Single(System.Linq.Enumerable.Cast<System.Text.RegularExpressions.Match>(System.Text.RegularExpressions.Regex.Matches(generated.Text, "dotnet aronia doctor")));
+        Assert.Contains("With a JavaScript front end", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("seeds an empty database", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("publishes the plan's content", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("PostgreSQL needs Podman or Docker.", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("http://localhost:5181", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("dev.webPort", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("environments.local.url", generated.Text, StringComparison.Ordinal);
         Assert.Contains("dotnet test", generated.Text, StringComparison.Ordinal);
         Assert.Contains("changeset", generated.Text, StringComparison.Ordinal);
         Assert.Contains("Never publish unless the user asked.", generated.Text, StringComparison.Ordinal);
@@ -54,6 +62,18 @@ public sealed class AgentsDocumentTests
         var rulesSection = generated.Text[(rules + "\n## Rules\n\n".Length)..index];
         var ruleLines = rulesSection.Split('\n').Where(line => line.Length > 2 && char.IsAsciiDigit(line[0]) && line[1] == '.').ToList();
         Assert.Equal(6, ruleLines.Count);
+    }
+
+    [Fact]
+    public void The_block_uses_fixed_dotnet_aronia_commands_whatever_the_invocation_is()
+    {
+        Invocation.Use(new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root, ProcessPath = "/usr/bin/dotnet" });
+        var dotnet = AgentsDocument.Generate();
+        Invocation.Use(new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root, ProcessPath = "/usr/local/bin/aronia" });
+        var native = AgentsDocument.Generate();
+        Assert.Equal(dotnet.Text, native.Text);
+        Assert.Contains("`dotnet aronia dev`", native.Text, StringComparison.Ordinal);
+        Assert.Contains("through `dotnet aronia`", native.Text, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -113,6 +133,41 @@ public sealed class AgentsDocumentTests
         var begin = $"<!-- aronia:begin version={CliOutput.Version} hash={AgentsDocument.HashOf(oldBody)} -->";
         return begin + "\n" + oldBody + "\n" + End;
     }
+
+    [Fact]
+    public void Markers_inside_code_fences_are_ignored()
+    {
+        var generated = AgentsDocument.Generate();
+        var stale = StaleBlock(generated, "Never publish unless the user asked.", "An older line.");
+        var fenced = "```markdown\n" + stale + "\n```\n";
+        var withExample = "# Notes\n\n" + fenced;
+        Assert.Equal(AgentsBlockState.Missing, AgentsDocument.State(withExample, generated).State);
+        var appended = AgentsDocument.Apply(withExample, generated);
+        Assert.StartsWith(withExample, appended, StringComparison.Ordinal);
+        Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(appended, generated).State);
+        Assert.Equal(AgentsBlockState.Missing, AgentsDocument.State("~~~\n" + generated.Text + "\n~~~\n", generated).State);
+
+        // A real stale block beside a fenced example is still found and replaced, keeping the example.
+        var both = "# Notes\n\n" + fenced + "\n" + stale + "\n";
+        Assert.Equal(AgentsBlockState.Stale, AgentsDocument.State(both, generated).State);
+        var replaced = AgentsDocument.Apply(both, generated);
+        Assert.Contains(fenced, replaced, StringComparison.Ordinal);
+        Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(replaced, generated).State);
+    }
+
+    [Theory]
+    [InlineData("@AGENTS.md\n")]
+    [InlineData("See @AGENTS.md before editing.")]
+    [InlineData("@./AGENTS.md\n")]
+    [InlineData("See @./AGENTS.md before editing.")]
+    public void Claude_imports_accepts_both_forms_anywhere(string text) => Assert.True(AgentsDocument.ClaudeImports(text));
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("# Notes\n")]
+    [InlineData("@AGENTS.mdx\n")]
+    [InlineData("No import here.\n")]
+    public void Claude_imports_rejects_missing_or_other_files(string text) => Assert.False(AgentsDocument.ClaudeImports(text));
 
     [Fact]
     public void State_reports_missing_current_stale_and_edited()

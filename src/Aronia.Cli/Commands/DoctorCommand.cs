@@ -443,30 +443,40 @@ internal static class DoctorCommand
             var userFolders = SkillCommands.UserFolders(context);
             var projectHasSkill = projectFolders.Any(folder => File.Exists(Path.Combine(folder, "SKILL.md")));
             var userHasSkill = userFolders.Any(folder => File.Exists(Path.Combine(folder, "SKILL.md")));
-
-            foreach (var folder in projectFolders)
+            var block = AgentsDocument.Generate();
+            var agentsPath = projectDirectory is null ? null : Path.Combine(projectDirectory, AgentsDocument.FileName);
+            AgentsBlockStatus? blockStatus = null;
+            if (agentsPath is not null)
             {
-                var skill = await GeneratedAsync().ConfigureAwait(false);
-                var state = SkillCommands.State(folder, skill);
-                add("skill", state == "current" ? "ok" : "warning", $"The skill in {context.Display(folder)} is {state}.",
-                    state == "current" ? null : Invocation.Command($"skill install{(state == "edited" ? " --force" : "")}"), name);
+                var agentsText = File.Exists(agentsPath) ? await File.ReadAllTextAsync(agentsPath, ct).ConfigureAwait(false) : null;
+                blockStatus = AgentsDocument.State(agentsText, block);
             }
-            if (projectDirectory is not null)
+            // Nothing at all means the project doesn't use the agent files: say nothing. A partial set is info, stale or
+            // edited files are warnings, and user copies alone never complain about missing project files.
+            var projectHasAgentFiles = projectHasSkill || blockStatus is { State: not AgentsBlockState.Missing };
+            if (projectHasAgentFiles)
             {
-                var agentsPath = Path.Combine(projectDirectory, AgentsDocument.FileName);
-                var block = AgentsDocument.Generate();
-                var text = File.Exists(agentsPath) ? await File.ReadAllTextAsync(agentsPath, ct).ConfigureAwait(false) : null;
-                var status = AgentsDocument.State(text, block);
-                var state = SkillCommands.BlockStateName(status.State);
+                foreach (var folder in projectFolders)
+                {
+                    var skill = await GeneratedAsync().ConfigureAwait(false);
+                    var state = SkillCommands.State(folder, skill);
+                    var severity = state == "current" ? "ok" : state == "missing" ? "info" : "warning";
+                    add("skill", severity, $"The skill in {context.Display(folder)} is {state}.",
+                        state == "current" ? null : Invocation.Command($"skill install{(state == "edited" ? " --force" : "")}"), name);
+                }
+                var currentAgentsPath = agentsPath!;
+                var status = blockStatus!;
+                var stateName = SkillCommands.BlockStateName(status.State);
                 var message = status.State == AgentsBlockState.Malformed
-                    ? $"{context.Display(agentsPath)} {status.Message}"
-                    : $"The Aronia block in {context.Display(agentsPath)} is {state}.";
-                add("agentsMd", status.State == AgentsBlockState.Current ? "ok" : "warning", message,
+                    ? $"{context.Display(currentAgentsPath)} {status.Message}"
+                    : $"The Aronia block in {context.Display(currentAgentsPath)} is {stateName}.";
+                var severityName = status.State == AgentsBlockState.Current ? "ok" : status.State == AgentsBlockState.Missing ? "info" : "warning";
+                add("agentsMd", severityName, message,
                     status.State switch
                     {
                         AgentsBlockState.Current => null,
                         AgentsBlockState.Edited => Invocation.Command("skill install --force"),
-                        AgentsBlockState.Malformed => $"fix the aronia markers in {context.Display(agentsPath)}, then run {Invocation.Command("skill install")}",
+                        AgentsBlockState.Malformed => $"fix the aronia markers in {context.Display(currentAgentsPath)}, then run {Invocation.Command("skill install")}",
                         _ => Invocation.Command("skill install"),
                     }, name);
             }
@@ -507,20 +517,19 @@ internal static class DoctorCommand
             if (SkillCommands.GitRootAgentsFile(connection.Config) is { } rootAgents && File.Exists(rootAgents))
             {
                 var text = await File.ReadAllTextAsync(rootAgents, ct).ConfigureAwait(false);
-                var block = AgentsDocument.Generate();
-                var status = AgentsDocument.State(text, block);
-                if (status.State != AgentsBlockState.Missing)
+                var rootBlockStatus = AgentsDocument.State(text, block);
+                if (rootBlockStatus.State != AgentsBlockState.Missing)
                 {
-                    var state = SkillCommands.BlockStateName(status.State);
-                    var message = status.State == AgentsBlockState.Malformed
-                        ? $"{context.Display(rootAgents)} {status.Message}"
+                    var state = SkillCommands.BlockStateName(rootBlockStatus.State);
+                    var message = rootBlockStatus.State == AgentsBlockState.Malformed
+                        ? $"{context.Display(rootAgents)} {rootBlockStatus.Message}"
                         : $"The Aronia block in {context.Display(rootAgents)} at the repository root is {state}.";
-                    add("agentsMdRoot", status.State == AgentsBlockState.Current ? "ok" : "warning", message,
-                        status.State switch
+                    add("agentsMdRoot", rootBlockStatus.State == AgentsBlockState.Current ? "ok" : "warning", message,
+                        rootBlockStatus.State switch
                         {
                             AgentsBlockState.Current => null,
                             AgentsBlockState.Malformed => $"fix the aronia markers in {context.Display(rootAgents)}",
-                            _ => $"write the current block into {context.Display(rootAgents)} with {Invocation.Command("skill print --text")}",
+                            _ => $"write the current block into {context.Display(rootAgents)} with {Invocation.Command("skill print --agents")}",
                         }, name);
                 }
             }

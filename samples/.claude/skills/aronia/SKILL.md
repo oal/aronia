@@ -2,11 +2,13 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:7b5f30c309dbc91f86c3161c0ea42b03
+aronia-skill-hash: sha256:405100db0d27ee323752210501f7f344
 ---
 # Aronia
 
 This project's content lives in an Aronia host. Change it only through `aronia` (or the `aronia mcp` tools), never in the database. Every rule is enforced by the host; the CLI shows its problems with a `reason`, a `hint` and a `fix`.
+
+The commands here use `aronia`: `dotnet aronia` for the .NET tool, `npx aronia-cms` for the npm package.
 
 ## Rules
 

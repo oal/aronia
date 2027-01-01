@@ -77,10 +77,9 @@ internal static class SkillCommands
                 folders.AddRange(UserFolders(context));
             }
 
-            var safetyRoot = userMode ? UserHome(context)
-                : projectDirectory is not null ? SkillFrontEnds.GitRoot(projectDirectory) ?? projectDirectory
-                : RealPath.Of(folders[0]);
-            var writes = new List<(string Path, string Content)>();
+            // Only project targets are held inside the project: --user and --out follow links as before.
+            var projectRoot = projectMode ? SkillFrontEnds.GitRoot(projectDirectory!) ?? projectDirectory! : null;
+            var writes = new List<(string Path, string Display, string Content, AgentFile? Original, JsonObject Result)>();
             var results = new JsonArray();
             var editedSkill = new List<string>();
             var editedBlock = false;
@@ -89,39 +88,57 @@ internal static class SkillCommands
             var agentsPath = projectMode ? Path.Combine(projectDirectory!, AgentsDocument.FileName) : null;
             var claudePath = projectMode ? Path.Combine(projectDirectory!, AgentsDocument.ClaudeFileName) : null;
 
-            // Check every folder, marker and link before writing anything, so a refusal leaves nothing half done.
+            // Check every folder, target, marker and link before writing anything, so a refusal leaves nothing half done.
             foreach (var folder in folders)
             {
                 var skillPath = Path.Combine(folder, "SKILL.md");
                 var referencePath = Path.Combine(folder, "reference.md");
-                CheckInsideProject(context, safetyRoot, skillPath);
-                CheckInsideProject(context, safetyRoot, referencePath);
-                var state = State(folder, skill);
+                if (projectMode)
+                {
+                    CheckInsideProject(context, projectRoot!, skillPath);
+                    CheckInsideProject(context, projectRoot!, referencePath);
+                }
+                var skillFile = AgentFiles.Read(skillPath, context.Display(skillPath));
+                var referenceFile = AgentFiles.Read(referencePath, context.Display(referencePath));
+                var state = skillFile is null ? "missing" : StateOf(skillFile.Text, referenceFile?.Text ?? "", skill);
+                var entry = new JsonObject
+                {
+                    ["kind"] = "skill",
+                    ["path"] = context.Display(folder),
+                    ["state"] = state,
+                    ["written"] = false,
+                };
+                results.Add((JsonNode)entry);
                 if (state == "edited" && !forceWanted)
                 {
                     editedSkill.Add(skillPath);
                 }
                 else if (state != "current")
                 {
-                    writes.Add((skillPath, skill.SkillMd));
-                    writes.Add((referencePath, skill.ReferenceMd));
+                    AgentFiles.CheckWritable(skillFile, skillPath, context.Display(skillPath));
+                    AgentFiles.CheckWritable(referenceFile, referencePath, context.Display(referencePath));
+                    writes.Add((skillPath, context.Display(skillPath), skill.SkillMd, skillFile, entry));
+                    writes.Add((referencePath, context.Display(referencePath), skill.ReferenceMd, referenceFile, entry));
                 }
-                results.Add((JsonNode)new JsonObject
-                {
-                    ["kind"] = "skill",
-                    ["path"] = context.Display(folder),
-                    ["state"] = state,
-                    ["written"] = state != "current" && !(state == "edited" && !forceWanted),
-                });
             }
 
             if (projectMode)
             {
                 var agentsFile = agentsPath!;
                 var claudeFile = claudePath!;
-                CheckInsideProject(context, safetyRoot, agentsFile);
-                string? existingAgents = File.Exists(agentsFile) ? File.ReadAllText(agentsFile) : null;
+                CheckInsideProject(context, projectRoot!, agentsFile);
+
+                var existingAgentsFile = AgentFiles.Read(agentsFile, context.Display(agentsFile));
+                var existingAgents = existingAgentsFile?.Text;
                 blockStatus = AgentsDocument.State(existingAgents, block);
+                var agentsEntry = new JsonObject
+                {
+                    ["kind"] = "agents",
+                    ["path"] = context.Display(agentsFile),
+                    ["state"] = BlockStateName(blockStatus.State),
+                    ["written"] = false,
+                };
+                results.Add((JsonNode)agentsEntry);
                 if (blockStatus.State == AgentsBlockState.Malformed)
                 {
                     malformedBlock = true;
@@ -132,28 +149,46 @@ internal static class SkillCommands
                 }
                 else if (blockStatus.State != AgentsBlockState.Current)
                 {
-                    writes.Add((agentsFile, AgentsDocument.Apply(existingAgents, block)));
+                    var desired = AgentsDocument.Apply(existingAgents, block);
+                    AgentFiles.CheckWritable(existingAgentsFile, agentsFile, context.Display(agentsFile));
+                    writes.Add((agentsFile, context.Display(agentsFile), desired, existingAgentsFile, agentsEntry));
                 }
-                results.Add((JsonNode)new JsonObject
-                {
-                    ["kind"] = "agents",
-                    ["path"] = context.Display(agentsFile),
-                    ["state"] = BlockStateName(blockStatus.State),
-                    ["written"] = blockStatus.State is AgentsBlockState.Missing or AgentsBlockState.Stale
-                        || (blockStatus.State == AgentsBlockState.Edited && forceWanted),
-                });
 
-                if (File.Exists(claudeFile))
+                var claudeEntry = new JsonObject
                 {
-                    var claudeText = File.ReadAllText(claudeFile);
-                    var imports = claudeText.Split('\n').Any(line => string.Equals(line.Trim(), AgentsDocument.ClaudeImport, StringComparison.Ordinal));
-                    results.Add((JsonNode)new JsonObject
-                    {
-                        ["kind"] = "claude",
-                        ["path"] = context.Display(claudeFile),
-                        ["state"] = imports ? "current" : "notImporting",
-                        ["written"] = false,
-                    });
+                    ["kind"] = "claude",
+                    ["path"] = context.Display(claudeFile),
+                    ["state"] = "current",
+                    ["written"] = false,
+                };
+                results.Add((JsonNode)claudeEntry);
+                string resolvedClaude, resolvedAgents;
+                try
+                {
+                    resolvedClaude = Path.TrimEndingDirectorySeparator(RealPath.Of(claudeFile));
+                    resolvedAgents = Path.TrimEndingDirectorySeparator(RealPath.Of(agentsFile));
+                }
+                catch (IOException e)
+                {
+                    throw new CliProblemException(new CliProblem("conflict", "symlinkLoop", $"Can't resolve {context.Display(claudeFile)}: {e.Message}"));
+                }
+                if (string.Equals(resolvedClaude, resolvedAgents, StringComparison.Ordinal))
+                {
+                    // CLAUDE.md and AGENTS.md are the same file (one links to the other): nothing to import.
+                    claudeEntry["state"] = "current";
+                }
+                else if (AgentFiles.DanglingLinkTarget(claudeFile) is { } danglingTarget)
+                {
+                    throw new CliProblemException(new CliProblem("conflict", "symlinkDangling",
+                        $"{context.Display(claudeFile)} is a symbolic link to {danglingTarget}, which doesn't exist, so nothing was written.",
+                        Hint: "Remove the link or point it at an existing file."));
+                }
+                else if (File.Exists(resolvedClaude))
+                {
+                    CheckInsideProject(context, projectRoot!, claudeFile);
+                    var claudeText = File.ReadAllText(resolvedClaude);
+                    var imports = AgentsDocument.ClaudeImports(claudeText);
+                    claudeEntry["state"] = imports ? "current" : "notImporting";
                     if (!imports)
                     {
                         output().Warnings.Add($"{context.Display(claudeFile)} exists and doesn't import AGENTS.md. Add the line {AgentsDocument.ClaudeImport} to it so agents read the project's rules.");
@@ -161,22 +196,16 @@ internal static class SkillCommands
                 }
                 else
                 {
-                    CheckInsideProject(context, safetyRoot, claudeFile);
-                    writes.Add((claudeFile, AgentsDocument.ClaudeImport + "\n"));
-                    results.Add((JsonNode)new JsonObject
-                    {
-                        ["kind"] = "claude",
-                        ["path"] = context.Display(claudeFile),
-                        ["state"] = "missing",
-                        ["written"] = true,
-                    });
+                    CheckInsideProject(context, projectRoot!, claudeFile);
+                    AgentFiles.CheckWritable(null, claudeFile, context.Display(claudeFile));
+                    claudeEntry["state"] = "missing";
+                    writes.Add((claudeFile, context.Display(claudeFile), AgentsDocument.ClaudeImport + "\n", null, claudeEntry));
                 }
             }
 
             if (editedSkill.Count > 0)
             {
                 var skillPath = editedSkill[0];
-                var folder = Path.GetDirectoryName(skillPath)!;
                 var reinstall = requested is { Length: > 0 } ? $" --out {QuoteArgument(requested)}"
                     : userMode ? " --user" : "";
                 throw new CliProblemException(new CliProblem("conflict", "skillEdited", $"{context.Display(skillPath)} has local edits, so it wasn't overwritten.",
@@ -194,10 +223,17 @@ internal static class SkillCommands
                     Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: Invocation.Fix("skill install --force")));
             }
 
-            foreach (var (path, content) in writes)
+            foreach (var (path, display, content, original, result) in writes)
             {
-                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-                await File.WriteAllTextAsync(path, content, ct).ConfigureAwait(false);
+                var outcome = await AgentFiles.WriteAsync(path, display, content, original).ConfigureAwait(false);
+                if (outcome == AgentWriteOutcome.Written)
+                {
+                    result["written"] = true;
+                }
+                else if (outcome == AgentWriteOutcome.Changed)
+                {
+                    output().Warnings.Add($"{display} changed while it was being written, so it was left as it is.");
+                }
             }
 
             if (!userMode && Overriding(context) is { } overriding)
@@ -224,11 +260,20 @@ internal static class SkillCommands
             return Exec.Print(output(), data, text: text.ToString().TrimEnd('\n'));
         });
 
-        var print = new Command("print", "Print the agent files (SKILL.md, reference.md, then the AGENTS.md block), for agents without skill support.");
+        var agentsOnly = new Option<bool>("--agents") { Description = "Print only the AGENTS.md block." };
+        var print = new Command("print", "Print the agent files (SKILL.md, reference.md, then the AGENTS.md block), for agents without skill support.") { agentsOnly };
         Verb.Connected(print, context, output, async (parse, connection, ct) =>
         {
-            var skill = await GenerateAsync(connection, root(), ct).ConfigureAwait(false);
             var block = AgentsDocument.Generate();
+            if (parse.GetValue(agentsOnly))
+            {
+                return Exec.Print(output(), new JsonObject
+                {
+                    ["agents"] = block.Text,
+                    ["hash"] = block.Hash,
+                }, full: true, text: block.Text);
+            }
+            var skill = await GenerateAsync(connection, root(), ct).ConfigureAwait(false);
             return Exec.Print(output(), new JsonObject
             {
                 ["skill"] = skill.SkillMd,
@@ -332,6 +377,7 @@ internal static class SkillCommands
     /// <summary>
     /// An installed copy's state against <paramref name="skill"/>: <c>missing</c>, <c>current</c>, <c>stale</c> (generated
     /// from another catalog, schema or CLI) or <c>edited</c> (its files aren't what its recorded hash was generated as).
+    /// Line endings are normalized, so a checkout with CRLF isn't reported as edited.
     /// </summary>
     public static string State(string folder, GeneratedSkill? skill)
     {
@@ -340,17 +386,27 @@ internal static class SkillCommands
         {
             return "missing";
         }
-        var installed = File.ReadAllText(skillPath);
-        var reference = File.Exists(Path.Combine(folder, "reference.md")) ? File.ReadAllText(Path.Combine(folder, "reference.md")) : "";
-        if (skill is not null && installed == skill.SkillMd && reference == skill.ReferenceMd)
+        var referencePath = Path.Combine(folder, "reference.md");
+        return StateOf(File.ReadAllText(skillPath), File.Exists(referencePath) ? File.ReadAllText(referencePath) : "", skill);
+    }
+
+    /// <summary>The state of already-read skill files against <paramref name="skill"/>; line endings are normalized.</summary>
+    public static string StateOf(string installed, string reference, GeneratedSkill? skill)
+    {
+        installed = NormalizeLineEndings(installed);
+        reference = NormalizeLineEndings(reference);
+        if (skill is not null && installed == NormalizeLineEndings(skill.SkillMd) && reference == NormalizeLineEndings(skill.ReferenceMd))
         {
             return "current";
         }
         var recorded = SkillGenerator.RecordedHash(installed);
         var body = installed.Split("\n---\n", 2) is { Length: 2 } parts ? parts[1].TrimStart('\n') : installed;
-        var actual = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(body + "\n\u0000\n" + reference)))[..32];
+        var actual = "sha256:" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(body + "\n\u0000\n" + reference)))[..32];
         return recorded != actual ? "edited" : "stale";
     }
+
+    private static string NormalizeLineEndings(string text) =>
+        text.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
 
     /// <summary>Refuses a write whose path goes through a symbolic link that leaves <paramref name="root"/>.</summary>
     internal static void CheckInsideProject(CliContext context, string root, string path)
@@ -370,7 +426,7 @@ internal static class SkillCommands
         {
             throw new CliProblemException(new CliProblem("conflict", "symlinkOutsideProject",
                 $"{context.Display(path)} goes through a symbolic link to {resolved}, outside {context.Display(root)}, so nothing was written.",
-                Hint: "Remove the link or point the skill files inside the project."));
+                Hint: "Remove the link or point the agent files inside the project."));
         }
     }
 }

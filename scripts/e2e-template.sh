@@ -926,16 +926,11 @@ check_skills() {
       done
     done
     node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data.agents))' <"$WORK/skill.json" >"$WORK/AGENTS.block"
-    block_of "$dir/AGENTS.md" >"$WORK/AGENTS.project"
-    if ! diff -q "$WORK/AGENTS.project" "$WORK/AGENTS.block" >/dev/null; then
-      diff "$WORK/AGENTS.project" "$WORK/AGENTS.block" | head -20 >&2
-      fail "the template's AGENTS.md block for $frontend doesn't match aronia skill print ($starter)"
-    fi
     block_of "$agents_template" | sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' >"$WORK/AGENTS.template"
-    sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' "$WORK/AGENTS.project" >"$WORK/AGENTS.expected"
+    sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' "$WORK/AGENTS.block" >"$WORK/AGENTS.expected"
     if ! diff -q "$WORK/AGENTS.template" "$WORK/AGENTS.expected" >/dev/null; then
       if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
-        update_agents_template "$agents_template" "$WORK/AGENTS.project"
+        update_agents_template "$agents_template" "$WORK/AGENTS.block"
         ok "wrote the AGENTS.md block ($frontend) into the template (it was stale)"
       else
         diff "$WORK/AGENTS.template" "$WORK/AGENTS.expected" | head -20 >&2

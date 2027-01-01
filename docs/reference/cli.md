@@ -834,6 +834,10 @@ Write the agent skill (SKILL.md and reference.md, from the host's catalog and th
 
 Print the agent files (SKILL.md, reference.md, then the AGENTS.md block), for agents without skill support.
 
+| Option | Description |
+|---|---|
+| `--agents` | Print only the AGENTS.md block. |
+
 ## `aronia sync`
 
 Environment sync: pull content from a source into this environment, or push this environment's changes to another as a changeset.

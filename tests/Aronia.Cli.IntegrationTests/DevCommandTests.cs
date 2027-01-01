@@ -205,7 +205,7 @@ public sealed class DevCommandTests
         var root = AroniaCli.Build(context, () => log);
         var connection = Connection.Open(context, log, "http://localhost", agent: false);
         connection.Client.Token = AroniaTestHost.DevelopmentToken;
-        Assert.Equal("stale", await DevCommand.RefreshSkillAsync(context, log, connection, folder, root, TestContext.Current.CancellationToken));
+        await DevCommand.RefreshProjectAsync(context, log, connection, cli.Home, root, TestContext.Current.CancellationToken);
 
         var warning = "warning: " + Connection.VersionWarning("999.999.999")!;
         Assert.Equal(1, stderr.ToString().Split(warning, StringSplitOptions.None).Length - 1);
@@ -274,13 +274,13 @@ public sealed class DevCommandTests
         var connection = Connection.Open(context, log, "http://localhost", agent: false);
         connection.Client.Token = AroniaTestHost.DevelopmentToken;
 
-        Assert.Equal("stale", await DevCommand.RefreshSkillAsync(context, log, connection, folder, root, TestContext.Current.CancellationToken));
+        await DevCommand.RefreshProjectAsync(context, log, connection, cli.Home, root, TestContext.Current.CancellationToken);
         Assert.Equal(current, File.ReadAllText(skillPath));
         Assert.Contains("was stale; rewrote it", stderr.ToString(), StringComparison.Ordinal);
 
         // Edited by hand: kept, with the command that would overwrite it.
         File.WriteAllText(skillPath, current + "\nMy own notes.\n");
-        Assert.Equal("edited", await DevCommand.RefreshSkillAsync(context, log, connection, folder, root, TestContext.Current.CancellationToken));
+        await DevCommand.RefreshProjectAsync(context, log, connection, cli.Home, root, TestContext.Current.CancellationToken);
         Assert.EndsWith("My own notes.\n", File.ReadAllText(skillPath), StringComparison.Ordinal);
         Assert.Contains("aronia skill install --force", stderr.ToString(), StringComparison.Ordinal);
         Assert.Equal("", stdout.ToString());

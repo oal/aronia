@@ -23,7 +23,7 @@ internal static class SkillGenerator
     public const string VersionKey = "aronia-skill-version";
 
     /// <summary>The command that reads a bundled docs page, for the skill's pointers at the long form of the guide.</summary>
-    private static string DocsRead(string page) => Invocation.Command($"docs read {page} --text");
+    private static string DocsRead(string page) => $"aronia docs read {page} --text";
 
     /// <summary>The rules agents are given (docs/spec/08-agents.md#rules-agents-are-given), word for word; a test keeps them in step with the spec.</summary>
     public static readonly string[] Rules =
@@ -172,6 +172,7 @@ internal static class SkillGenerator
         text.Append("# Aronia\n\n");
         text.Append("This project's content lives in an Aronia host. Change it only through `aronia` (or the `aronia mcp` tools), never in the database. ");
         text.Append("Every rule is enforced by the host; the CLI shows its problems with a `reason`, a `hint` and a `fix`.\n\n");
+        text.Append("The commands here use `aronia`: `dotnet aronia` for the .NET tool, `npx aronia-cms` for the npm package.\n\n");
         text.Append("## Rules\n\n");
         for (var i = 0; i < Rules.Length; i++)
         {

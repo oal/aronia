@@ -105,7 +105,7 @@ A field's value in a plan depends on its kind (plan apply resolves `$key`, `$ass
 - `@file` paths are relative to the plan's folder; `aronia apply --files <dir>` and `aronia seed --files <dir>` look up `$asset` and `$blob` paths in that folder instead (`$markdown` and `$html` stay relative to the plan's folder).
 - For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.
 
-Read `dotnet aronia docs read ref/field-types --text` and `dotnet aronia docs read topics/plans --text` for the whole story.
+Read `aronia docs read ref/field-types --text` and `aronia docs read topics/plans --text` for the whole story.
 
 ## Operations
 

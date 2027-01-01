@@ -3,18 +3,20 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:16d03f7eea55edb19dd84fa807165985
+aronia-skill-hash: sha256:3563dcb6740cdf203a3f2d718c7ab7c6
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:678c6eb05091542fb5c65a48c2e4d13d
+aronia-skill-hash: sha256:8d90c996dc0ad04f4ad95833079dc2c5
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:c775a70c2fe72d9b880926e8f69d814a
+aronia-skill-hash: sha256:991dba536642c33346f1898d5254ff0d
 <!--#else -->
-aronia-skill-hash: sha256:fa8d9cc825530462575b94c4d5bf197d
+aronia-skill-hash: sha256:2422a813225f1c26bbb0779ac09fc27a
 <!--#endif -->
 ---
 # Aronia
 
 This project's content lives in an Aronia host. Change it only through `aronia` (or the `aronia mcp` tools), never in the database. Every rule is enforced by the host; the CLI shows its problems with a `reason`, a `hint` and a `fix`.
+
+The commands here use `aronia`: `dotnet aronia` for the .NET tool, `npx aronia-cms` for the npm package.
 
 ## Rules
 
@@ -65,7 +67,7 @@ Field types (choose the C# type; a non-nullable field needs a default or `requir
 | plain record, `IReadOnlyList<PlainRecord>`, `JsonElement` | `object`, `objects`, `json` | lists of records get keys; declare list fields `= []`, never nullable; JSON warns `ARN0023`, prefer a plain record |
 | `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null |
 
-For the whole story run `dotnet aronia docs read topics/content-model --text`, `dotnet aronia docs read ref/field-types --text` and `dotnet aronia docs read topics/schema-migrations --text`.
+For the whole story run `aronia docs read topics/content-model --text`, `aronia docs read ref/field-types --text` and `aronia docs read topics/schema-migrations --text`.
 
 ## The front end
 
@@ -148,7 +150,7 @@ In this Razor project, for example (made-up types; `ComponentView<T>` registers 
 ```
 
 <!--#endif -->
-See `dotnet aronia docs read topics/front-ends --text`, `dotnet aronia docs read topics/headless --text`, `dotnet aronia docs read ref/js --text` and `dotnet aronia docs read topics/razor --text`.
+See `aronia docs read topics/front-ends --text`, `aronia docs read topics/headless --text`, `aronia docs read ref/js --text` and `aronia docs read topics/razor --text`.
 
 ## Output
 

@@ -130,6 +130,25 @@ public sealed class SkillGeneratorTests
     }
 
     [Fact]
+    public void The_skill_uses_plain_aronia_commands_whatever_the_invocation_is()
+    {
+        var manifest = ManifestLoader.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")), "sample");
+        var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root };
+        var root = AroniaCli.Build(context, () => null!);
+        Invocation.Use(new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root, ProcessPath = "/usr/bin/dotnet" });
+        var dotnet = SkillGenerator.Generate(root, [], manifest, hasModel: true, SkillFrontEnd.Unknown);
+        Invocation.Use(new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root, ProcessPath = "/usr/local/bin/aronia" });
+        var native = SkillGenerator.Generate(root, [], manifest, hasModel: true, SkillFrontEnd.Unknown);
+
+        Assert.Equal(dotnet.SkillMd, native.SkillMd);
+        Assert.Equal(dotnet.ReferenceMd, native.ReferenceMd);
+        Assert.Contains("The commands here use `aronia`: `dotnet aronia` for the .NET tool, `npx aronia-cms` for the npm package.", native.SkillMd, StringComparison.Ordinal);
+        Assert.Contains("`aronia docs read topics/content-model --text`", native.SkillMd, StringComparison.Ordinal);
+        Assert.Contains("`aronia docs read topics/plans --text`", native.ReferenceMd, StringComparison.Ordinal);
+        Assert.DoesNotContain("npx aronia-cms docs", native.SkillMd, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void The_reference_marks_an_operation_agents_cannot_run()
     {
         var manifest = ManifestLoader.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")), "sample");

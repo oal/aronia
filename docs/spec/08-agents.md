@@ -1761,53 +1761,51 @@ The browser flows in `e2e-admin.sh` run on the scripted model.
 
 ## Skills and agent documentation
 
-- Coding agents read `AGENTS.md` at the project root, and `CLAUDE.md` with the line `@AGENTS.md`.
-  `aronia skill install` writes the agent files for a project:
-  - the skill (`SKILL.md` has the rules agents are given, how to work, the model guide, the front end, the output
-    contract and every command; `reference.md` has this project's content types and fields, the Values table and every
-    operation) into `.claude/skills/aronia` and `.agents/skills/aronia` beside `aronia.json`. With `--user`, or where
-    there is no `aronia.json`, both go into the user's folders (`~/.claude/skills/aronia` and
-    `~/.agents/skills/aronia`), which every project reads, and no `AGENTS.md` or `CLAUDE.md` is touched.
-    `--out <dir>` writes only that folder.
-  - the generated block between `<!-- aronia:begin version=… hash=… -->` and `<!-- aronia:end -->` in `AGENTS.md`
-    (created when missing, appended when the file has no block, replaced in place when stale), and `CLAUDE.md` with
-    `@AGENTS.md` when there is no `CLAUDE.md`. A `CLAUDE.md` that exists without the import is left alone with a warning.
-    Everything outside the block belongs to the project and is never changed.
-  - The skill's front matter and the block's begin line record the version and a hash of what was generated. A copy or
-    block with local edits is kept unless `--force`. Every target, marker and link is checked before writing,
-    so a refusal leaves nothing half done. A missing end marker, a begin marker without `-->`, more than one block, an
-    orphan end marker or a symlink that leaves the project is refused instead of guessed.
-  - `aronia dev` keeps existing skill copies and an existing block current, creates nothing, and leaves current files
-    alone.
-  - `aronia doctor` reports both skill copies and the block as current, stale, edited, missing or malformed.
-    `aronia skill print` prints all of them for agents without skill support. The JSON result of `skill install` lists
-    every path with its state.
+- Coding agents read `AGENTS.md` at the project root and `CLAUDE.md` with `@AGENTS.md`. `aronia skill install` writes:
+  - the skill (`SKILL.md` and `reference.md`) into `.claude/skills/aronia` and
+    `.agents/skills/aronia` beside `aronia.json`, since it describes that project's model. `--user`, or no
+    `aronia.json`, writes the user's folders (`~/.claude/skills/aronia`, `~/.agents/skills/aronia`) and no `AGENTS.md`
+    or `CLAUDE.md`; `--out <dir>` writes only it.
+  - the block between `<!-- aronia:begin version=… hash=… -->` and `<!-- aronia:end -->` in `AGENTS.md` (created when
+    missing, appended when absent, replaced when stale), and `CLAUDE.md` with `@AGENTS.md` when missing. A `CLAUDE.md`
+    importing it (`@AGENTS.md` or `@./AGENTS.md` anywhere) or resolving to `AGENTS.md`'s file is current; without the
+    import it gets a warning; a dangling link is refused naming its target. Text outside the block stays the project's.
+  - Front matter and begin line record version and hash; local edits stay unless `--force`. Before the first write every
+    target is checked: strict UTF-8 (byte order mark kept, other encodings refused), writable targets, project links
+    inside the project, markers, edited copies. Writes use a temporary file in the resolved target's folder, keep its
+    mode, skip with a note if it changed before the rename, and remove it on failure. Malformed markers (missing end,
+    begin without `-->`, several blocks, orphan end) are refused; markers in code fences are ignored.
+  - `aronia dev` keeps existing skill copies and an existing block current with the same checks, creates nothing, leaves
+    current files alone, logs one note and skips on failure instead of failing startup, and never cancels a begun write.
+  - `aronia doctor` is silent when the project has no agent files, reports a partial set as `info`, stale or edited files
+    or blocks as warnings, and never complains about missing project files with only user copies. `aronia skill print`
+    prints the skill and block (`--agents` only the block); `skill install`'s JSON result lists every path and state.
 
 The block is the same for every project of a CLI version, with no schema or front-end branches, and stays short because
-every agent loads it: what Aronia is and that its APIs may differ from what the model remembers (so look them up with
-the bundled docs commands, which match the installed version and pass `--text` because output is JSON without it), the
-build order for a new site, the main commands, at most six rules, and an index of about 30 docs pages, each with what it
-holds. The skill keeps the content workflows, the field type table, the command list and the output contract. Every docs
-page and anchor the block or the skill names must exist in the bundled snapshot.
+every agent loads it: what Aronia is, that its APIs may differ (look them up with the bundled docs commands; pass
+`--text`), the build order, the main commands, at most six rules, and about 30 indexed docs pages. Its commands always
+use `dotnet aronia`; the skill uses plain `aronia` and says once that the .NET tool is `dotnet aronia` and npm is `npx
+aronia-cms`, so neither depends on how the CLI started. The skill keeps workflows, field types, commands and output.
+Every docs page and anchor named must exist in the snapshot.
 
-For a project whose front end it can tell from the files (TanStack Start/React or Astro from package.json
-dependencies read as JSON, Razor from the host csproj's PackageReference/ProjectReference items, staying inside the
-project's git root or aronia.json's folder) it prints one fixed short example for that front end with made-up types; a
-headless project, one with more than one front end or a malformed package.json gets the short pointer only. The
-reference's notes give what a slug and a list item's key may be.
+The model guide covers pages, entries, standalone components and plain records, lists, localization (`ARN0021`),
+abstract base records, dates and instants, `[RenamedFrom]`, `[Retired]`, schema plans and diagnostics; a missing page
+template or component view is a type error.
 
-The Values table is checked: a test applies every shape in it to the test model without a refusal, expects the "Not"
-shapes and a null list item to be refused, checks every `FieldKind` has a row, and compiles the field types table
-against the generator (`SkillGeneratorTests`). `SkillGeneratorTests` also checks the generated examples equal their
-committed fixtures. `SkillCommandTests` check the
-example chosen, the JSON/csproj detection, malformed and multiple front ends, `--out` refusals and the subfolder warning.
+For a front end it can tell from the files (TanStack Start/React or Astro from package.json dependencies read as JSON,
+Razor from the host csproj's PackageReference/ProjectReference items, inside the project's git root or aronia.json's
+folder) it prints one fixed short example with made-up types; a headless project, several front ends or malformed
+package.json gets the short pointer only.
 
-When `aronia.json` is in a subfolder of a git repository, installing beside it warns that an agent started at the
-repository root won't find the agent files (unless both skill copies and the block are already there), gives the exact
-`skill install --out` commands for both root skill folders through `Invocation`, and says where the root `AGENTS.md`
-block goes; it never writes there unasked. `aronia doctor` checks both root skill folders and the root `AGENTS.md`
-block when they exist. Agents prefer the user's skill copy over a project's, so installing beside `aronia.json` warns
-while one exists, and `aronia doctor` says to remove it when a project has both.
+Values table and examples are checked: every shape applies without refusal, "Not" shapes and a null list item are
+refused, every `FieldKind` has a row, the field types table compiles, and the examples equal their fixtures.
+
+In a git repository with `aronia.json` in a subfolder, installing beside it warns that an agent started at the root
+won't find the files (unless both skill copies and the block are there), gives the `skill install --out` commands for
+both root folders through `Invocation`, and names the root `AGENTS.md` block; it never writes there unasked.
+`aronia doctor` checks root skill folders and block when present, naming `skill print --agents` for a stale block.
+Agents prefer the user's skill copy, so installing warns while one exists, and `doctor` says to remove it when a project
+has both.
 
 - The host serves no `/llms.txt` (dropped in M19-C): the address belongs to the site, and the skill, MCP, OpenAPI
   (`/api/authoring/v1/openapi.json`, `/api/query/v1/openapi.json`) and `aronia ops` describe the APIs and the model. A site
