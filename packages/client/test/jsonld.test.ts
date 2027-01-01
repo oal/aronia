@@ -45,6 +45,18 @@ describe("jsonLd", () => {
     expect(graph?.["@graph"].at(-1)).toMatchObject({ "@type": "Article", publisher: { "@id": "https://example.org/#us" } });
     expect(jsonLd(page, { ...options, pieces: () => undefined })?.["@graph"]).toHaveLength(2);
   });
+
+  it("makes the organization's relative URLs absolute without changing the options", () => {
+    const { page, options } = fixtures.cases[0]!;
+    const organization = { "@type": "Organization", name: "Example AS", url: "/about", logo: "brand/logo.png", image: "/brand/image.jpg" } as const;
+    const graph = jsonLd(page, { ...options, organization });
+    expect(graph?.["@graph"][0]).toMatchObject({
+      url: "https://www.example.com/about",
+      logo: "https://www.example.com/brand/logo.png",
+      image: "https://www.example.com/brand/image.jpg",
+    });
+    expect(organization).toEqual({ "@type": "Organization", name: "Example AS", url: "/about", logo: "brand/logo.png", image: "/brand/image.jpg" });
+  });
 });
 
 describe("jsonLdText", () => {

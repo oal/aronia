@@ -66,7 +66,7 @@ export function seoHead(
     image?: ShareImage | null;
     /** The site's name, for the structured data's `WebSite` (docs/spec/07-frontend.md#structured-data). */
     siteName?: string | null;
-    /** Who publishes the site: the structured data's `Organization` (or `Person`). */
+    /** Who publishes the site: the structured data's `Organization` (or `Person`). Relative `url`, `logo` and `image` values are made absolute on the page's origin. */
     organization?: JsonLdInput | null;
     /** What the page is about, for the structured data (`pageHead` gives the template's); `false` writes none at all. */
     jsonLd?: JsonLdPieces | false;
