@@ -317,6 +317,26 @@ describe("when an extension cannot be used", () => {
     expect(said).toContain("week");
   });
 
+  it("tries again in the next form after a failed load, and not in the form that fell back", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    let asked = 0;
+    extensionLoader.importScript = async () => {
+      asked++;
+      if (asked === 1) throw new Error("network down");
+      return { default: editorWith(() => <div data-testid="ext-editor">week editor</div>) };
+    };
+    const first = show({ fields: [field()], values: { week: "2026-W01" } });
+    await expectFallback();
+    act(() => first.view().session.set("week", "2026-W02"));
+    expect(screen.getByTestId("extension-fallback")).toBeTruthy();
+    expect(asked).toBe(1);
+    first.result.unmount();
+
+    show({ fields: [field()], values: { week: "2026-W01" } });
+    expect(await screen.findByTestId("ext-editor")).toBeTruthy();
+    expect(asked).toBe(2);
+  });
+
   it("falls back to the built-in editor when the module exports no such editor", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     serves({ editors: { other: { component: () => <div data-testid="ext-editor">other</div> } } });

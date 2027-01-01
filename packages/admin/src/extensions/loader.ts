@@ -74,6 +74,8 @@ export function loadExtensionStyle(url: string): Promise<void> {
       "error",
       () => {
         console.error(`Admin extension stylesheet '${url}' failed to load.`);
+        link.remove();
+        styleLoads.delete(url);
         finish();
       },
       { once: true },
@@ -147,10 +149,14 @@ export function useExtension(config: AdminExtensionConfig): ExtensionLoadState {
       startTimer(entry, config);
       return () => {
         entry.listeners.delete(listener);
-        if (entry.listeners.size === 0 && entry.timer !== null) {
+        if (entry.listeners.size > 0) return;
+        if (entry.timer !== null) {
           clearTimeout(entry.timer);
           entry.timer = null;
         }
+        // A load that failed is over when nothing shows its fallback any more: the next form tries again.
+        const key = extensionKey(config);
+        if (entry.state.status === "failed" && entries.get(key) === entry) entries.delete(key);
       };
     },
     [config],

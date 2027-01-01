@@ -998,8 +998,8 @@ An admin extension is a package's, or the host's own, script in the admin ([ADR 
   A name registered twice, or files that are missing or unreadable, stop the host at startup.
 - **A model names an editor** with `[Editor("{extension}/{editor}")]` ([04](04-schema.md#editor-and-query-metadata)). The host warns at startup of one that no extension has.
 - **Its files load when a form first shows its editor**, from `/admin/static/ext/{name}/`, under the admin's own content security policy.
-- **The built-in editor takes over** when the extension is missing, was built for another version of the API, doesn't load within 10 seconds, or throws. It then stays for as
-  long as the form is open, the value is the form's latest, and a line over it says so; the reason is in the console. While it loads, a box of the editor's last height keeps its place and takes no typing.
+- **The built-in editor takes over** when the extension was built for another version of the API, doesn't load within 10 seconds, or throws. It then stays for as
+  long as the field is shown, with the form's latest value, and a line over it says so; the reason is in the console. The next form tries again. Without the extension on the host it is simply the field's editor. While it loads, a box of the editor's last height keeps its place and takes no typing.
 - **An editor holds no rules.** It gets the value, the core's problems with it and whether it is read-only, and gives back a whole value. Saving, claims,
   conflicts and Undo are the form's.
 - **It speaks the admin's language** with its own texts, English where it has no other.

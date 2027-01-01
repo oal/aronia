@@ -69,7 +69,7 @@ Options: `entry` (default `src/index.tsx`), `outDir` (default `dist`), `root` (d
 
 - Imports the extension on first show, once for every field that uses it, and waits for its stylesheets before showing the editor.
 - Keeps a box in the field's place while it loads, as high as the editor was last time in this browser.
-- Falls back to the built-in editor, with a short hint over it and a `console.error` with the reason, when the extension is built for another API version, fails to import, does not load within 10 seconds, has no such editor, or throws. The fallback stays for as long as the form is open and shows the form's latest value.
+- Falls back to the built-in editor, with a short hint over it and a `console.error` with the reason, when the extension is built for another API version, fails to import, does not load within 10 seconds, has no such editor, or throws. The fallback stays for as long as the field is shown, with the form's latest value, and the next form tries again.
 - Never patches an extension field onto the preview page or edits it in place.
 
 This package is experimental and its API may change between releases.
