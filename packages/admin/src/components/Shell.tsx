@@ -176,10 +176,10 @@ function useWarmLinks() {
       const base = router.basepath.replace(/\/$/, "");
       if (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return;
       const pathname = base ? url.pathname.slice(base.length) || "/" : url.pathname;
-      const [routes] = router.getMatchedRoutes(pathname);
+      const [routes, params] = router.getMatchedRoutes(pathname);
       for (const route of routes) {
         const component = route.options.component as unknown as PageLoads | undefined;
-        component?.warm?.();
+        component?.warm?.(params);
       }
     };
     const events = ["pointerover", "mouseover", "focusin", "touchstart"] as const;

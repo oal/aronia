@@ -5,6 +5,7 @@ import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PAGE_PENDING_MS } from "../src/lazyPage.js";
 import { formIds, formsHost } from "../testing/formsFixtures.js";
+import { redirectsHost } from "../testing/redirectFixtures.js";
 import { fakeHost, renderAt, sizeWindow } from "./harness.js";
 
 const slow = vi.hoisted(() => {
@@ -26,6 +27,15 @@ const fast = vi.hoisted(() => {
 });
 
 const direct = vi.hoisted(() => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const state = { imports: 0 };
+  return { gate, state, release: () => release() };
+});
+
+const redirects = vi.hoisted(() => {
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -59,6 +69,13 @@ vi.mock("../src/pages/assets/AssetLibrary.js", async () => {
   await direct.gate;
   const { createElement } = await import("react");
   return { AssetLibraryPage: () => createElement("h1", null, "Direct assets") };
+});
+
+vi.mock("../src/pages/content/Redirects.js", async () => {
+  redirects.state.imports++;
+  await redirects.gate;
+  const { createElement } = await import("react");
+  return { Redirects: () => createElement("h1", null, "Slow redirects") };
 });
 
 beforeEach(() => sizeWindow());
@@ -108,8 +125,10 @@ describe("opening a page that loads on first use", () => {
 
     slow.release();
     await flush(10);
-    expect(screen.getByRole("heading", { level: 1, name: "Slow forms" })).toBeTruthy();
+    const heading = screen.getByRole("heading", { level: 1, name: "Slow forms" });
+    expect(heading).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
+    expect(document.activeElement).toBe(heading);
   });
 
   it("shows a fast page on a programmatic navigation without waiting for timers, and focuses its heading", async () => {
@@ -143,5 +162,38 @@ describe("opening a page that loads on first use", () => {
     direct.release();
     await flush(10);
     expect(screen.getByRole("heading", { level: 1, name: "Direct assets" })).toBeTruthy();
+  });
+
+  it("warms and preloads the redirects view, keeps the page until its script is there, shows loading at the limit and focuses its heading", async () => {
+    renderAt("/admin/content", fakeHost(redirectsHost()));
+    const link = await screen.findByRole("link", { name: "Redirect" });
+    expect(redirects.state.imports).toBe(0);
+    vi.useFakeTimers();
+    fireEvent.pointerOver(link);
+    await flush();
+    expect(redirects.state.imports).toBe(1);
+    const before = screen.getByRole("heading", { level: 1 });
+    fireEvent.click(link);
+    await flush();
+    act(() => {
+      vi.advanceTimersByTime(PAGE_PENDING_MS - 1);
+    });
+    await flush();
+    // The page before stays while the redirects script is on its way and the limit isn't reached.
+    expect(screen.getByRole("heading", { level: 1 })).toBe(before);
+    expect(screen.queryByText("Loading…")).toBeNull();
+
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    await flush();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+
+    redirects.release();
+    await flush(10);
+    const heading = screen.getByRole("heading", { level: 1, name: "Slow redirects" });
+    expect(heading).toBeTruthy();
+    expect(screen.queryByText("Loading…")).toBeNull();
+    expect(document.activeElement).toBe(heading);
   });
 });

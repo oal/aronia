@@ -13,7 +13,7 @@ import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, typ
 import { readInboxSearch, type InboxSearch } from "./model/forms.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { readEventFilters, type EventFilters } from "./pages/system/eventFilters.js";
-import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
+import { ContentLayout, shownContentModel, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, focusHeadingIn, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
 import { readListSearch, type ListSearch } from "./pages/content/EntryList.js";
 import { hasTree } from "./pages/content/rules.js";
@@ -39,7 +39,7 @@ function loads(draw: () => ReactNode, ...pages: readonly PageLoads[]): (() => Re
   const component = () => draw();
   return Object.assign(component, {
     preload: () => Promise.all(pages.map((page) => page.preload())).then(() => {}),
-    warm: () => pages.forEach((page) => page.warm()),
+    warm: (params?: Record<string, string>) => pages.forEach((page) => page.warm(params)),
   });
 }
 
@@ -133,30 +133,51 @@ const contentTree = createRoute({
 /** The model's redirects have a view of their own, which loads when first opened (it makes entries, with the entry picker). */
 const RedirectsPage = lazyPage(() => import("./pages/content/Redirects.js").then((m) => ({ default: m.Redirects })), EditorLoading);
 
+/** The type the router is opening (set by the route's beforeLoad, before its component is preloaded). */
+let openingType: string | null = null;
+
+/** Whether a type opens the redirects view: until the model is shown it may, so its script is loaded too. */
+function opensRedirects(type: string | null): boolean {
+  const model = shownContentModel();
+  if (model === null) return true;
+  return type !== null && model.types.get(type)?.redirects === true;
+}
+
+function TypeListRoute() {
+  const { type: key } = typeList.useParams();
+  const search = typeList.useSearch();
+  const { model } = useContentModel();
+  const { site, allSites } = useSite();
+  const shared = useSharedTypes();
+  const { changeset } = useWorkingIn();
+  const type = model?.types.get(key);
+  if (!model) return null;
+  if (!type || type.kind === "component") return <NotFound />;
+  if (allSites && !shared.has(type.key)) return <Navigate to="/content" search={{}} replace />;
+  if (type.redirects && site !== null) {
+    return <RedirectsPage key={`${key}|${site}|${changeset ?? ""}`} model={model} type={type} site={site} search={search} />;
+  }
+  return <TypeList key={`${key}|${site ?? ""}|${changeset ?? ""}`} model={model} type={type} search={search} />;
+}
+
 /**
  * A type's entries, the filters and sort in the URL. Under All sites only a type whose entries may be shared lists (its
- * entries of every site and the shared ones); a link to a site's own type goes to the sites to choose from.
+ * entries of every site and the shared ones); a link to a site's own type goes to the sites to choose from. A type's
+ * redirects page is a script of its own, so the route loads and warms it too when the type has redirects.
  */
 const typeList = createRoute({
   getParentRoute: () => content,
   path: "/types/$type",
   validateSearch: (search: Record<string, unknown>): ListSearch => readListSearch(search),
-  component: function TypeListRoute() {
-    const { type: key } = typeList.useParams();
-    const search = typeList.useSearch();
-    const { model } = useContentModel();
-    const { site, allSites } = useSite();
-    const shared = useSharedTypes();
-    const { changeset } = useWorkingIn();
-    const type = model?.types.get(key);
-    if (!model) return null;
-    if (!type || type.kind === "component") return <NotFound />;
-    if (allSites && !shared.has(type.key)) return <Navigate to="/content" search={{}} replace />;
-    if (type.redirects && site !== null) {
-      return <RedirectsPage key={`${key}|${site}|${changeset ?? ""}`} model={model} type={type} site={site} search={search} />;
-    }
-    return <TypeList key={`${key}|${site ?? ""}|${changeset ?? ""}`} model={model} type={type} search={search} />;
+  beforeLoad: ({ params }) => {
+    openingType = params.type;
   },
+  component: Object.assign(TypeListRoute, {
+    preload: () => (opensRedirects(openingType) ? RedirectsPage.preload() : Promise.resolve()),
+    warm: (params?: Record<string, string>) => {
+      if (opensRedirects(params?.["type"] ?? openingType)) RedirectsPage.warm();
+    },
+  }),
 });
 
 /** The entry editor loads when first opened (its own chunk). */

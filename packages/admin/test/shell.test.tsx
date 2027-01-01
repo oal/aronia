@@ -249,9 +249,72 @@ describe("focus", () => {
     const link = await screen.findByRole("link", { name: "People" });
     const component = router.routesById["/people/"]!.options.component as unknown as { warm?: () => void };
     const warm = vi.spyOn(component, "warm");
-    act(() => link.focus());
-    expect(warm).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("heading", { level: 1, name: "Hello, Ola" })).toBeTruthy();
+    try {
+      act(() => link.focus());
+      expect(warm).toHaveBeenCalledTimes(1);
+      expect(screen.getByRole("heading", { level: 1, name: "Hello, Ola" })).toBeTruthy();
+    } finally {
+      warm.mockRestore();
+    }
+  });
+
+  it("warms a page on pointerover, mouseover, focusin and touchstart, and stops after unmount", async () => {
+    const { router, unmount } = renderAt("/admin/", fakeHost(() => undefined));
+    await screen.findByRole("heading", { level: 1, name: "Hello, Ola" });
+    const link = await screen.findByRole("link", { name: "People" });
+    const component = router.routesById["/people/"]!.options.component as unknown as { warm?: () => void };
+    const warm = vi.spyOn(component, "warm");
+    try {
+      fireEvent.pointerOver(link);
+      fireEvent.mouseOver(link);
+      fireEvent.focusIn(link);
+      fireEvent.touchStart(link);
+      expect(warm).toHaveBeenCalledTimes(4);
+      unmount();
+      const after = document.createElement("a");
+      after.href = "/admin/people";
+      document.body.append(after);
+      fireEvent.pointerOver(after);
+      fireEvent.mouseOver(after);
+      fireEvent.focusIn(after);
+      fireEvent.touchStart(after);
+      expect(warm).toHaveBeenCalledTimes(4);
+      after.remove();
+    } finally {
+      warm.mockRestore();
+    }
+  });
+
+  it("doesn't warm for external links or links that open another tab", async () => {
+    const { router } = renderAt("/admin/", fakeHost(() => undefined));
+    await screen.findByRole("heading", { level: 1, name: "Hello, Ola" });
+    const component = router.routesById["/people/"]!.options.component as unknown as { warm?: () => void };
+    const warm = vi.spyOn(component, "warm");
+    const external = document.createElement("a");
+    external.href = "https://example.org/admin/people";
+    const otherTab = document.createElement("a");
+    otherTab.href = "/admin/people";
+    otherTab.target = "_blank";
+    const sameTab = document.createElement("a");
+    sameTab.href = "/admin/people";
+    sameTab.target = "_self";
+    document.body.append(external, otherTab, sameTab);
+    try {
+      for (const link of [external, otherTab]) {
+        fireEvent.pointerOver(link);
+        fireEvent.mouseOver(link);
+        fireEvent.focusIn(link);
+        fireEvent.touchStart(link);
+      }
+      expect(warm).not.toHaveBeenCalled();
+      fireEvent.pointerOver(sameTab);
+      expect(warm).toHaveBeenCalledTimes(1);
+    } finally {
+      external.remove();
+      otherTab.remove();
+      sameTab.remove();
+      warm.mockRestore();
+    }
   });
 
   it("goes between the panel, the page and the bar with F6, and back with Shift+F6, past a closed panel", async () => {

@@ -32,8 +32,8 @@ export function holdReload(): () => void {
 export interface PageLoads {
   /** Loads the page's script, and reloads the admin when an upgrade left it behind. */
   preload: () => Promise<void>;
-  /** Loads the page's script only, without the upgrade check: for a pointer or focus that may not lead to the page. */
-  warm: () => void;
+  /** Loads the page's script only, without the upgrade check: for a pointer or focus that may not lead to the page. `params` are the link's route params. */
+  warm: (params?: Record<string, string>) => void;
 }
 
 /** A page loaded on first use, with the loading hooks a route asks for. */
