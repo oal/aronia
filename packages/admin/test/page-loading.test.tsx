@@ -4,7 +4,7 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PAGE_PENDING_MS } from "../src/lazyPage.js";
-import { formIds, formsHost } from "../testing/formsFixtures.js";
+import { formsHost } from "../testing/formsFixtures.js";
 import { redirectsHost } from "../testing/redirectFixtures.js";
 import { fakeHost, renderAt, sizeWindow } from "./harness.js";
 
@@ -44,24 +44,18 @@ const redirects = vi.hoisted(() => {
   return { gate, state, release: () => release() };
 });
 
-vi.mock("../src/pages/forms/FormsList.js", async () => {
+vi.mock("../src/extensions/sections/FormsSectionHost.js", async () => {
   slow.state.imports++;
   await slow.gate;
   const { createElement } = await import("react");
-  return { FormsListPage: () => createElement("h1", null, "Slow forms") };
+  return { default: () => createElement("h1", null, "Slow forms") };
 });
 
-vi.mock("../src/pages/forms/FormPage.js", async () => {
+vi.mock("../src/pages/People.js", async () => {
   fast.state.imports++;
   await fast.gate;
   const { createElement } = await import("react");
-  const { Outlet } = await import("@tanstack/react-router");
-  return {
-    FormLayout: () => createElement(Outlet),
-    FormInboxTab: () => createElement("h1", null, "Fast form"),
-    FormSpamTab: () => null,
-    FormRecipientsTab: () => null,
-  };
+  return { PeopleSection: () => createElement("h1", null, "Fast people"), PeopleList: () => null };
 });
 
 vi.mock("../src/pages/assets/AssetLibrary.js", async () => {
@@ -136,7 +130,7 @@ describe("opening a page that loads on first use", () => {
     await screen.findByRole("heading", { level: 1, name: "Requests" });
     vi.useFakeTimers();
     act(() => {
-      void router.navigate({ to: "/forms/$form", params: { form: formIds.contact }, search: {} });
+      void router.navigate({ to: "/people", search: {} });
     });
     await flush();
     expect(fast.state.imports).toBe(1);
@@ -145,7 +139,7 @@ describe("opening a page that loads on first use", () => {
 
     fast.release();
     await flush(10);
-    const heading = screen.getByRole("heading", { level: 1, name: "Fast form" });
+    const heading = screen.getByRole("heading", { level: 1, name: "Fast people" });
     expect(heading).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
     // No timer ran: the page did not wait out Suspense's fallback delay.

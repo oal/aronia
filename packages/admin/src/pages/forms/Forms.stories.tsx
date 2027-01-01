@@ -1,13 +1,24 @@
-// Covers: FormsList.tsx, FormPage.tsx, SubmissionDetail.tsx, DeleteSubmissionDialog.tsx, FormDeleteNote.tsx
+// Covers: FormsList.tsx, FormPage.tsx, SubmissionDetail.tsx, DeleteSubmissionDialog.tsx, FormsSection.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { EntryActionDialog } from "../content/EntryActions.js";
-import { formIds, formsHost, submissionIds, type FormsOptions } from "../../../testing/formsFixtures.js";
+import { formsHost, formIds, submissionIds, type FormsOptions } from "../../../testing/formsFixtures.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
+import { SectionNameContext } from "../../extensions/sections/context.js";
+import { catalogs } from "../../i18n/i18n.js";
 import { DeleteSubmissionDialog } from "./DeleteSubmissionDialog.js";
-import { FormDeleteNote } from "./FormDeleteNote.js";
-import { FormInboxTab, FormLayout, FormRecipientsTab, FormSpamTab } from "./FormPage.js";
-import { FormsListPage } from "./FormsList.js";
+import { FormsSection } from "./FormsSection.js";
 import { SubmissionDetail } from "./SubmissionDetail.js";
+
+const FORMS_TITLES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(catalogs).map(([language, catalog]) => [language, catalog["nav.forms"]]));
+const FORMS_EXTENSION = {
+  name: "forms",
+  api: 1,
+  base: "/",
+  script: "",
+  styles: [],
+  editors: [],
+  section: { titles: FORMS_TITLES, icon: "inbox", operations: ["forms.list"] },
+};
 
 type View =
   | { kind: "list" }
@@ -18,13 +29,18 @@ type View =
   | { kind: "delete"; submission?: string }
   | { kind: "deleteForm" };
 
+function Section({ path, search = {} }: { path: string[]; search?: Record<string, string> }) {
+  return (
+    <StoryRouter path={`/forms${path.length > 0 ? `/${path.join("/")}` : ""}`}>
+      <SectionNameContext.Provider value="forms">
+        <FormsSection path={path} search={search} />
+      </SectionNameContext.Provider>
+    </StoryRouter>
+  );
+}
+
 function Show({ view }: { view: View }) {
-  if (view.kind === "list")
-    return (
-      <StoryRouter path="/forms">
-        <FormsListPage />
-      </StoryRouter>
-    );
+  if (view.kind === "list") return <Section path={[]} />;
   if (view.kind === "detail")
     return (
       <StoryRouter path={`/forms/${formIds.contact}`}>
@@ -54,14 +70,9 @@ function Show({ view }: { view: View }) {
       </StoryRouter>
     );
   const form = view.form ?? formIds.contact;
-  const tab = view.kind;
-  const path = `/forms/${form}${tab === "inbox" ? "" : `/${tab}`}`;
-  const outlet = tab === "inbox" ? <FormInboxTab formId={form} search={view.show ? { show: view.show } : {}} /> : tab === "spam" ? <FormSpamTab formId={form} /> : <FormRecipientsTab formId={form} />;
-  return (
-    <StoryRouter path={path} outlet={outlet}>
-      <FormLayout formId={form} />
-    </StoryRouter>
-  );
+  if (view.kind === "spam") return <Section path={[form, "spam"]} />;
+  if (view.kind === "recipients") return <Section path={[form, "recipients"]} />;
+  return <Section path={[form]} search={view.show ? { show: view.show } : {}} />;
 }
 
 /**
@@ -73,7 +84,7 @@ const meta = {
   title: "Forms/Forms",
   component: Show,
   args: { view: { kind: "list" } },
-  parameters: { fakeHost: formsHost() },
+  parameters: { fakeHost: formsHost(), extensions: [FORMS_EXTENSION] },
 } satisfies Meta<typeof Show>;
 
 export default meta;
@@ -122,14 +133,5 @@ export const RecipientsLimitedToLanguage: Story = { args: { view: { kind: "recip
 
 export const DeleteDialog: Story = { args: { view: { kind: "delete" } } };
 export const DeleteFormDialog: Story = { args: { view: { kind: "deleteForm" } } };
-
-/** The note alone, as the form's delete dialog draws it. */
-export const DeleteFormNote: Story = {
-  render: () => (
-    <StoryRouter path="/forms">
-      <FormDeleteNote entry={formIds.contact} />
-    </StoryRouter>
-  ),
-};
 
 export type { FormsOptions };

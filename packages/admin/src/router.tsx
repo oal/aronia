@@ -14,7 +14,6 @@ import { useI18n } from "./i18n/i18n.js";
 import { lazyPage, PAGE_PENDING_MS, type PageLoads } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
 import type { FormModel } from "./model/form.js";
-import { readInboxSearch, type InboxSearch } from "./model/forms.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { readEventFilters, type EventFilters } from "./pages/system/eventFilters.js";
 import { activeContentModel, cachedContentModel } from "./pages/content/activeModel.js";
@@ -257,57 +256,24 @@ const assets = createRoute({
   }, AssetLibraryPage),
 });
 
-/** The Forms section loads when first opened (its own chunks): the forms, a form's inbox, its spam and its recipients. */
-const FormsListPage = lazyPage(() => import("./pages/forms/FormsList.js").then((m) => ({ default: m.FormsListPage })));
-const FormLayout = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormLayout })));
-const FormInboxTab = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormInboxTab })));
-const FormSpamTab = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormSpamTab })));
-const FormRecipientsTab = lazyPage(() => import("./pages/forms/FormPage.js").then((m) => ({ default: m.FormRecipientsTab })));
+/** Forms stays in the admin until it moves to its own package, drawn as an extension's section through its route. */
+const FormsSectionHost = lazyPage(() => import("./extensions/sections/FormsSectionHost.js"));
+
+function FormsRoute({ splat }: { splat: string | undefined }) {
+  const search = useRouterState({ select: (state) => state.location.search as Record<string, unknown> });
+  const text = useMemo(() => searchAsText(search), [search]);
+  return <FormsSectionHost splat={splat} search={text} />;
+}
 
 const forms = createRoute({ getParentRoute: () => root, path: "/forms", component: () => <Outlet /> });
 
-const formsIndex = createRoute({
+const formsSection = createRoute({
   getParentRoute: () => forms,
-  path: "/",
-  component: loads(() => <FormsListPage />, FormsListPage),
-});
-
-const form = createRoute({
-  getParentRoute: () => forms,
-  path: "/$form",
+  path: "/$",
   component: loads(() => {
-    const { form: formId } = form.useParams();
-    return <FormLayout formId={formId} />;
-  }, FormLayout),
-});
-
-const formInbox = createRoute({
-  getParentRoute: () => form,
-  path: "/",
-  validateSearch: (search: Record<string, unknown>): InboxSearch => readInboxSearch(search),
-  component: loads(() => {
-    const { form: formId } = form.useParams();
-    const search = formInbox.useSearch();
-    return <FormInboxTab formId={formId} search={search} />;
-  }, FormInboxTab),
-});
-
-const formSpam = createRoute({
-  getParentRoute: () => form,
-  path: "/spam",
-  component: loads(() => {
-    const { form: formId } = form.useParams();
-    return <FormSpamTab formId={formId} />;
-  }, FormSpamTab),
-});
-
-const formRecipients = createRoute({
-  getParentRoute: () => form,
-  path: "/recipients",
-  component: loads(() => {
-    const { form: formId } = form.useParams();
-    return <FormRecipientsTab key={formId} formId={formId} />;
-  }, FormRecipientsTab),
+    const { _splat } = formsSection.useParams();
+    return <FormsRoute splat={_splat} />;
+  }, FormsSectionHost),
 });
 
 /** The Statistics section loads when first opened (its own chunk). Every tab keeps the period (`?days=`) in its address. */
@@ -539,7 +505,7 @@ const siteSettings = createRoute({
   },
 });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsIndex, form.addChildren([formInbox, formSpam, formRecipients])]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, extensionSection, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsSection]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, extensionSection, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

@@ -947,7 +947,7 @@ Only with the [forms package](10-platform.md#forms).
 - **Recipients** (`forms.getRecipients`, `forms.setRecipients`) are read and changed here, never in the form editor; an empty list says nobody gets an email. With recipients and no `emailSender`, a notice says no email is sent until the host can send.
 - **Access** from `forms.list`'s `access`: `none` closes the inbox once, says the count is visible but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads its languages only, with no export or recipients; `whole` reads all three. Export gives CSV.
 - **Answers are strangers' text**: never HTML or a link, lines wrap, and no answer goes in the address, storage, logs or the assistant's context.
-- **Deleting a form** with submissions says how many (`forms.list`) and that they stay readable until their time is out. Its page says recipients go after the last one, and a form restored after that needs them again.
+- **A deleted form's page** says submissions stay readable until their time is out, and that recipients go after the last one, so a form restored after that needs them again.
 
 ## Statistics
 

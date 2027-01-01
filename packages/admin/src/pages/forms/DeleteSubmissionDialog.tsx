@@ -2,13 +2,8 @@
 // dialog asking, then the real call with that token. If somebody changed it meanwhile the dry run runs again; if it is
 // already gone the page says so and refreshes, rather than showing an error.
 import { useEffect, useState } from "react";
-import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import type { AuthoringResult } from "@aronia-cms/client/authoring";
-import { useApp } from "../../app.js";
-import { confirmed, dryRun, dryRunOutdated, type DryRun } from "../../confirmation.js";
-import { Loading, ProblemNotice } from "../../components/Problem.js";
-import { Button, Notice } from "../../components/ui.js";
-import { useI18n } from "../../i18n/i18n.js";
+import { Button, confirmed, Dialog, dryRun, dryRunOutdated, Loading, Notice, ProblemNotice, useAuthoring, type AuthoringResult, type DryRun } from "@aronia-cms/admin-extensions";
+import { useFormsText } from "./messages.js";
 import { isGoneSubmission } from "./queries.js";
 
 export function DeleteSubmissionDialog({
@@ -28,8 +23,8 @@ export function DeleteSubmissionDialog({
   /** The real delete, so the inbox can hold the cache still around it. */
   deleteSubmission?: (submission: string, confirmToken: string | undefined) => Promise<AuthoringResult<"forms.deleteSubmissions">>;
 }) {
-  const { t } = useI18n();
-  const { api } = useApp();
+  const t = useFormsText();
+  const api = useAuthoring();
   const [dry, setDry] = useState<DryRun<AuthoringResult<"forms.deleteSubmissions">> | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
@@ -88,38 +83,34 @@ export function DeleteSubmissionDialog({
     }
   };
 
+  if (submission === null) return null;
   const count = dry?.result.changed ?? 0;
   return (
-    <ModalOverlay className="modal-overlay" isOpen={submission !== null} onOpenChange={(open) => (open ? undefined : onClose())} isDismissable={!busy}>
-      <Modal className="modal">
-        <Dialog role="alertdialog" className="dialog" data-testid="delete-submission-dialog">
-          {({ close }) => (
-            <>
-              <Heading slot="title" className="dialog-title">
-                {t("forms.delete.title")}
-              </Heading>
-              <div className="dialog-body">
-                {dry === null && error === null ? <Loading label={t("forms.delete.checking")} /> : null}
-                {dry !== null ? <p>{t("forms.delete.text", { count })}</p> : null}
-                {stale ? (
-                  <Notice tone="warning" testId="delete-submission-stale">
-                    <p>{t("forms.delete.stale")}</p>
-                  </Notice>
-                ) : null}
-                {error ? <ProblemNotice error={error} /> : null}
-              </div>
-              <div className="dialog-actions">
-                <Button onPress={close} isDisabled={busy}>
-                  {t("common.cancel")}
-                </Button>
-                <Button variant="danger" onPress={() => void confirm()} isDisabled={busy || dry === null} data-testid="delete-submission-confirm">
-                  {t("forms.delete.confirm")}
-                </Button>
-              </div>
-            </>
-          )}
-        </Dialog>
-      </Modal>
-    </ModalOverlay>
+    <Dialog
+      title={t("forms.delete.title")}
+      role="alertdialog"
+      testId="delete-submission-dialog"
+      onClose={onClose}
+      isDismissable={!busy}
+      actions={
+        <>
+          <Button onPress={onClose} isDisabled={busy}>
+            {t("forms.common.cancel")}
+          </Button>
+          <Button variant="danger" onPress={() => void confirm()} isDisabled={busy || dry === null} testId="delete-submission-confirm">
+            {t("forms.delete.confirm")}
+          </Button>
+        </>
+      }
+    >
+      {dry === null && error === null ? <Loading label={t("forms.delete.checking")} /> : null}
+      {dry !== null ? <p>{t("forms.delete.text", { count })}</p> : null}
+      {stale ? (
+        <Notice tone="warning" testId="delete-submission-stale">
+          <p>{t("forms.delete.stale")}</p>
+        </Notice>
+      ) : null}
+      {error ? <ProblemNotice error={error} /> : null}
+    </Dialog>
   );
 }

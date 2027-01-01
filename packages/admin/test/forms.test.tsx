@@ -1,18 +1,17 @@
 // The Forms section (docs/spec/13-admin.md#forms) against the fake host: when it is there at all, the forms and their
 // counts, who may open an inbox, export or change recipients, the inbox rows that say who and what, reading a
-// submission safely, handling with Undo and the next one opening, deleting through the dry run, spam, recipients and
-// the note on deleting a form.
+// submission safely, handling with Undo and the next one opening, deleting through the dry run, spam and recipients.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { QueryClient } from "@tanstack/react-query";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
-import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { libraryHost } from "../testing/fixtures.js";
 import { formIds, formsHost, submissionIds, type FormsOptions } from "../testing/formsFixtures.js";
-import { StoryRouter } from "../testing/StoryRouter.js";
-import { EntryActionDialog } from "../src/pages/content/EntryActions.js";
 import { createI18n } from "../src/i18n/i18n.js";
 import { deletesSoon, neighbourOf, recipientLines, shortTime, summaryOfRow, unhandledFirst } from "../src/model/forms.js";
+import { activeFormsQueryClient } from "../src/pages/forms/queryClient.js";
+import { formsText } from "./formsText.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type Call, type FakeHost, type Handler } from "./harness.js";
 
 const BASE = "/api/authoring/v1";
@@ -33,9 +32,19 @@ afterEach(() => {
 const calls = (host: FakeHost, part: string) => host.calls.filter((c) => c.path === `${BASE}${part}` || c.path.startsWith(`${BASE}${part}?`));
 const under = (host: FakeHost, part: string) => host.calls.filter((c) => c.path.startsWith(`${BASE}${part}`));
 const queryOf = (call: { path: string }) => Object.fromEntries(new URL(call.path, "https://cms.example.com").searchParams);
+const formsQueries = (): QueryClient =>
+  new Proxy({} as QueryClient, {
+    get(_target, prop: string | symbol) {
+      const client = activeFormsQueryClient();
+      if (client === null) throw new Error("Forms is not open.");
+      const value = (client as unknown as Record<string | symbol, unknown>)[prop];
+      return typeof value === "function" ? (value as (...args: unknown[]) => unknown).bind(client) : value;
+    },
+  });
 const openPage = (path: string, options: FormsOptions = {}, around: (inner: Handler) => Handler = (inner) => inner) => {
   const host = fakeHost(around(formsHost(options)));
-  return { host, ...renderAt(path, host) };
+  const rendered = renderAt(path, host);
+  return { host, ...rendered, queries: formsQueries() };
 };
 const rows = () => screen.queryAllByTestId("submission-row");
 const rowOf = (id: string) => screen.getByTestId(`open-${id}`).closest("li")!;
@@ -83,26 +92,28 @@ const internalFailure: Handler = (call) =>
 
 describe("the model", () => {
   it("says a list's received time shortly, and when a submission is soon deleted", () => {
-    const en = createI18n("en");
-    const nb = createI18n("nb");
     const now = Date.parse("2026-12-31T12:00:00Z");
     // A day's text has its year outside the clock's own.
     vi.useFakeTimers({ now, toFake: ["Date"] });
     onTestFinished(() => void vi.useRealTimers());
-    expect(shortTime("2026-12-31T11:59:40Z", en, now)).toBe("Just now");
-    expect(shortTime("2026-12-31T11:55:00Z", en, now)).toBe("5 min ago");
-    expect(shortTime("2026-12-31T09:00:00Z", en, now)).toBe("3 h ago");
-    expect(shortTime("2026-12-30T15:00:00Z", en, now)).toBe("Yesterday");
-    expect(shortTime("2026-12-29T15:00:00Z", en, now)).toBe("Dec 29");
-    expect(shortTime("2026-12-30T15:00:00Z", nb, now)).toBe("I går");
+    const enText = formsText("en");
+    const nbText = formsText("nb");
+    const dayEn = createI18n("en").day;
+    const dayNb = createI18n("nb").day;
+    expect(shortTime("2026-12-31T11:59:40Z", enText, dayEn, now)).toBe("Just now");
+    expect(shortTime("2026-12-31T11:55:00Z", enText, dayEn, now)).toBe("5 min ago");
+    expect(shortTime("2026-12-31T09:00:00Z", enText, dayEn, now)).toBe("3 h ago");
+    expect(shortTime("2026-12-30T15:00:00Z", enText, dayEn, now)).toBe("Yesterday");
+    expect(shortTime("2026-12-29T15:00:00Z", enText, dayEn, now)).toBe("Dec 29");
+    expect(shortTime("2026-12-30T15:00:00Z", nbText, dayNb, now)).toBe("I går");
     expect(deletesSoon("2027-01-03T12:00:00Z", now)).toBe(true);
     expect(deletesSoon("2027-01-04T12:00:01Z", now)).toBe(false);
-    expect(en.t("forms.export")).toBe("Export CSV");
-    expect(nb.t("forms.export")).toBe("Eksporter CSV");
-    expect(en.t("forms.state.unhandled")).toBe("Unhandled");
-    expect(nb.t("forms.state.unhandled")).toBe("Ubehandlet");
-    expect(nb.t("forms.recipients.text")).toBe("Nye innsendinger sendes på e-post til disse adressene.");
-    expect(nb.t("forms.answer.yes")).toBe("Ja");
+    expect(enText("forms.export")).toBe("Export CSV");
+    expect(nbText("forms.export")).toBe("Eksporter CSV");
+    expect(enText("forms.state.unhandled")).toBe("Unhandled");
+    expect(nbText("forms.state.unhandled")).toBe("Ubehandlet");
+    expect(nbText("forms.recipients.text")).toBe("Nye innsendinger sendes på e-post til disse adressene.");
+    expect(nbText("forms.answer.yes")).toBe("Ja");
   });
 
   it("finds the previous and next submission by position, even when it is not in the list", () => {
@@ -133,11 +144,11 @@ describe("the model", () => {
       { address: "first@example.com", line: 1 },
       { address: "second@example.com", line: 3 },
     ]);
-    const en = createI18n("en");
-    const nb = createI18n("nb");
-    expect(en.t("forms.unhandledLabel", { count: 26 })).toBe("unhandled");
-    expect(nb.t("forms.unhandledLabel", { count: 26 })).toBe("ubehandlede");
-    expect(nb.t("forms.unhandledLabel", { count: 1 })).toBe("ubehandlet");
+    const en = formsText("en");
+    const nb = formsText("nb");
+    expect(en("forms.unhandledLabel", { count: 26 })).toBe("unhandled");
+    expect(nb("forms.unhandledLabel", { count: 26 })).toBe("ubehandlede");
+    expect(nb("forms.unhandledLabel", { count: 1 })).toBe("ubehandlet");
   });
 
   it("summarises a row from its stored summary and puts forms with something unhandled first", () => {
@@ -838,7 +849,7 @@ describe("the inbox while people work", () => {
 
 describe("the submission's reading", () => {
   it("shows a checked checkbox's answer as Yes, once, and leaves the CSV alone", async () => {
-    expect(createI18n("nb").t("forms.answer.yes")).toBe("Ja");
+    expect(formsText("nb")("forms.answer.yes")).toBe("Ja");
     openPage(`/forms/${formIds.contact}`);
     await openInbox();
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
@@ -933,55 +944,6 @@ describe("the form page", () => {
     expect(screen.getByTestId("forms-tab-spam-count").textContent).toBe("1");
     expect(screen.getByTestId("forms-edit-form")).toBeTruthy();
     expect(screen.getByTestId("forms-filter-unhandled").textContent).toBe("Unhandled");
-  });
-
-  it("deleting a form with submissions says how many there are and that they stay readable", async () => {
-    const host = fakeHost((call) => {
-      const url = new URL(call.path, "https://cms.example.com");
-      if (url.pathname === `${BASE}/entries/${formIds.contact}/delete` && call.method === "POST") {
-        return {
-          status: 200,
-          headers: { "aronia-confirm-token": "ct_delete_form" },
-          body: {
-            entry: { id: formIds.contact, type: "form", locale: "en", sys: { site: "main", version: null, revision: 1, status: "published", title: "Contact us", url: null, locales: ["en"], createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z", publishedAt: "2026-01-01T00:00:00Z", firstPublishedAt: "2026-01-01T00:00:00Z", parent: null, leases: [] }, fields: {} },
-            draft: null,
-            changes: [],
-            sideEffects: [],
-            warnings: [],
-            links: { preview: null, admin: null, live: null },
-            undo: null,
-          },
-        };
-      }
-      return formsHost()(call);
-    });
-    render(
-      <FakeAdmin services={servicesFor(host)} queries={testQueryClient()}>
-        <StoryRouter path={`/entries/${formIds.contact}`}>
-          <EntryActionDialog action="delete" entry={formIds.contact} title="Contact us" changeset={null} type="form" onClose={() => {}} onDone={() => {}} />
-        </StoryRouter>
-      </FakeAdmin>,
-    );
-    const note = await screen.findByTestId("form-delete-submissions");
-    expect(note.textContent).toContain("This form has 8 submissions.");
-    expect(note.textContent).toContain("1 of them is in spam.");
-    expect(note.textContent).toContain("They remain readable in Forms until their retention period expires.");
-    expect(calls(host, "/forms")[0]?.path).toBe(`${BASE}/forms`);
-  });
-
-  it("does not read the forms for another kind of entry", async () => {
-    const host = fakeHost(formsHost());
-    render(
-      <FakeAdmin services={servicesFor(host)} queries={testQueryClient()}>
-        <StoryRouter path={`/entries/${formIds.contact}`}>
-          <EntryActionDialog action="delete" entry={formIds.contact} title="Contact us" changeset={null} type="landingPage" onClose={() => {}} onDone={() => {}} />
-        </StoryRouter>
-      </FakeAdmin>,
-    );
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-    expect(calls(host, "/forms")).toEqual([]);
   });
 });
 
@@ -1254,7 +1216,7 @@ describe("the review's blockers and faults", () => {
     const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "typed@example.com" } });
     act(() => {
-      void router.navigate({ to: "/forms/$form/recipients", params: { form: formIds.volunteer }, search: {} });
+      void router.navigate({ to: "/forms/$", params: { _splat: `${formIds.volunteer}/recipients` }, search: {} });
     });
     const dialog = await screen.findByTestId("recipients-leave-dialog");
     fireEvent.click(within(dialog).getByTestId("recipients-leave-go"));
@@ -1558,7 +1520,8 @@ describe("the inbox's state", () => {
       }
       return base(call);
     });
-    const { queries, router } = renderAt(`/forms/${formIds.contact}/recipients`, host);
+    const { router } = renderAt(`/forms/${formIds.contact}/recipients`, host);
+    const queries = formsQueries();
     const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "typed@example.com" } });
     deleted = true;
@@ -1857,7 +1820,7 @@ describe("the inbox's state", () => {
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     await screen.findByTestId("submission-detail");
     expect(rowOf(submissionIds.latest).className).toContain("forms-row-current");
-    const css = readFileSync(join(process.cwd(), "src/styles.css"), "utf8");
+    const css = readFileSync(join(process.cwd(), "src/pages/forms/Forms.module.css"), "utf8");
     expect(css).toMatch(/\.forms-inbox-list \.forms-row-current\s*\{[^}]*background:\s*var\(--accent-soft\)/);
     expect(css).toMatch(/\.forms-inbox-list \.forms-row-current \.forms-row-open[^{]*\{[^}]*background:\s*none/);
   });
@@ -1987,9 +1950,9 @@ describe("the email part of the inbox", () => {
       else expect(notice.textContent).not.toContain("may not have received it");
       cleanup();
     }
-    const nb = createI18n("nb");
-    expect(nb.t("forms.email.failed.noEmailSender")).toContain("Innsendingen er trygt lagret");
-    expect(nb.t("forms.row.emailFailed")).toBe("E-post feilet");
+    const nb = formsText("nb");
+    expect(nb("forms.email.failed.noEmailSender")).toContain("Innsendingen er trygt lagret");
+    expect(nb("forms.row.emailFailed")).toBe("E-post feilet");
   });
 
   it("shows a notice beside recipients when the host has no email sender, and no recipients to someone without whole-form access", async () => {
