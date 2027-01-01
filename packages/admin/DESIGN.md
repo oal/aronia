@@ -447,7 +447,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   **Use image**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
 
 ### A document (`DocumentPage`)
-- Documents: the section's tabs (`DocumentSection`, or an extension's `SectionTabs`, current by address, search ignored), then one `h1` with its state as a badge, a lede in `--text-2`, and parts as cards (`DocumentPart`, an `h2` in each, with its state and buttons) or a table card, no nesting, `--space-5` apart. Links are `--accent`; width `--document-width` (960 px).
+- Documents: the section's tabs (`DocumentSection`, or an extension's `SectionTabs`, current by address, search ignored), then one `h1` with its state as a badge, a lede in `--text-2`, and parts as cards (`DocumentPart`, an `h2` in each, with its state and buttons) or a table card, no nesting, `--space-5` apart. Links are `--accent`, underlined; width `--document-width` (960 px).
 - `DocumentPage` puts a section's title first in the trail, linked to its first page. The main action is a `BarAction` in the bar; page buttons are secondary, danger last.
 - `Read` shows what loads, failed or is there, and `SectionHost` the same for a section; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
 
