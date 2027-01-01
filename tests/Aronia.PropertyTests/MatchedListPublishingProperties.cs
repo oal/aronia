@@ -293,9 +293,7 @@ internal sealed class MatchedListPublishingModel
         Enumerable.Range(0, 3).ToDictionary(l => l, LiveBaseFor);
 
     private List<PubItem> ChangesetBaseFor(int locale) =>
-        _published[locale] is null && _lastPublished[locale] is null && _changeset[locale] is { Count: 0 }
-            ? []
-            : _changesetBase[locale] is { } own ? Copy(own) : LiveBaseFor(locale);
+        _changesetBase[locale] is { } own ? Copy(own) : LiveBaseFor(locale);
 
     private bool IsUntouched(int locale) =>
         _published[locale] is null && _lastPublished[locale] is null &&
@@ -1274,17 +1272,14 @@ internal sealed class MatchedListPublishingModel
         _unpublishedInChangeset.Clear();
     }
 
-    private List<PubItem> MergeBase(int locale) =>
-        _published[locale] ?? _lastPublished[locale] ?? _published.FirstOrDefault(p => p is not null) ?? [];
-
     /// <summary>A shared draft nobody edited: the language's base with what each later publish carried to it.</summary>
     private List<PubItem> UneditedShared(int locale)
     {
         var own = _publishedAt[locale] >= 0 ? locale : Array.FindIndex(_published, p => p is not null);
-        var list = Copy(MergeBase(locale));
+        var list = Copy(LiveBaseFor(locale));
         foreach (var l in Enumerable.Range(0, 3).Where(l => own >= 0 && l != locale && _publishedAt[l] > _publishedAt[own]).OrderBy(l => _publishedAt[l]))
         {
-            list = Carry(MergeBase(locale), (_published[l] ?? _lastPublished[l])!, list, out _);
+            list = Carry(LiveBaseFor(locale), (_published[l] ?? _lastPublished[l])!, list, out _);
         }
         return list;
     }
@@ -1517,7 +1512,7 @@ internal sealed class MatchedListPublishingModel
             }
             // A never-published language has no text to compare with: its base is a live language's items without texts.
             var neverLive = _published[l] is null && _lastPublished[l] is null;
-            merges[l] = MergeShared([.. MergeBase(l).Select(i => neverLive ? i with { Label = null } : i)], Copy(_shared[l]), _changeset[l]!, neverLive);
+            merges[l] = MergeShared([.. ChangesetBaseFor(l).Select(i => neverLive ? i with { Label = null } : i)], Copy(_shared[l]), _changeset[l]!, neverLive);
         }
         // Rule 1: a language in the changeset with a shared draft brings every shared draft in. One whose merge changes
         // nothing in the changeset isn't taken, and keeps its shared draft.
@@ -1530,7 +1525,7 @@ internal sealed class MatchedListPublishingModel
         var removed = new HashSet<string>(StringComparer.Ordinal);
         foreach (var l in drafted)
         {
-            foreach (var item in MergeBase(l))
+            foreach (var item in ChangesetBaseFor(l))
             {
                 if (!_changeset[l]!.Any(i => i.Key == item.Key))
                 {
@@ -1541,7 +1536,7 @@ internal sealed class MatchedListPublishingModel
         var brought = new Dictionary<string, (PubItem Item, List<PubItem> TemplateOrder)>(StringComparer.Ordinal);
         foreach (var l in InSiteOrder(taken))
         {
-            var baseList = MergeBase(l);
+            var baseList = ChangesetBaseFor(l);
             var unedited = UneditedShared(l);
             var neverPublished = _published[l] is null && _lastPublished[l] is null;
             foreach (var sharedItem in _shared[l])
@@ -1623,7 +1618,7 @@ internal sealed class MatchedListPublishingModel
         var existing = InSiteOrder(drafted.Where(l => !taken.Contains(l)));
         // An item the shared drafts removed goes in every language, also where the changeset changed a value in it.
         var sharedTakes = taken.Where(l => _shared[l].Count > 0 || _published[l] is not null || _lastPublished[l] is not null).ToList();
-        var gone = sharedTakes.SelectMany(l => MergeBase(l).Where(i => _shared[l].All(s => s.Key != i.Key))).Select(i => i.Key)
+        var gone = sharedTakes.SelectMany(l => ChangesetBaseFor(l).Where(i => _shared[l].All(s => s.Key != i.Key))).Select(i => i.Key)
             .Except(taken.SelectMany(l => candidate[l]!.Concat(_shared[l])).Select(i => i.Key)).ToHashSet(StringComparer.Ordinal);
         foreach (var l in existing.Where(l => candidate[l]!.Any(i => gone.Contains(i.Key))))
         {
@@ -2029,6 +2024,22 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.InsertFirst, "c", "Alpha"),
             new PubPublishChangeset(),
             new PubFork(MatchedListPublishingModel.Nb, Move: true),
+        ],
+    ];
+
+    /// <summary>Fixed program for issue 1166.</summary>
+    public static PubCommand[][] Issues() =>
+    [
+        // Issue 1166: de's changeset draft is edited before b is published in the live languages,
+        // then de's shared draft has b. updateScheduled merges from the stored base and keeps b.
+        [
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Label, "a", "Older de"),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "b", "B en"),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Label, "b", "B nb"),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "b", "B de"),
+            new PubPublish(MatchedListPublishingModel.En, OverChangeset: true),
+            new PubPublish(MatchedListPublishingModel.Nb, OverChangeset: true),
+            new PubUpdateScheduled(),
         ],
     ];
 
@@ -3012,6 +3023,10 @@ public sealed class MatchedListPublishingProperties(ITestOutputHelper output)
             await runner.RunAsync(program);
         }
         foreach (var program in MatchedListPublishingPrograms.Enterings())
+        {
+            await runner.RunAsync(program);
+        }
+        foreach (var program in MatchedListPublishingPrograms.Issues())
         {
             await runner.RunAsync(program);
         }
