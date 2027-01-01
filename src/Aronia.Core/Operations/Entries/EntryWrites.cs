@@ -4,6 +4,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
+using Aronia.Serialization;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -69,8 +70,8 @@ internal static class EntryWrites
 
     /// <summary>
     /// Checks each blob value against <c>blobs</c>: the blob was uploaded, and its media type fits the asset's kind (an
-    /// image asset holds an image). The value gets the blob's media type, size, dimensions and duration (and the
-    /// upload's name when it has none), so reads need no second lookup.
+    /// image asset holds an image). The value gets the blob's media type, size, dimensions, duration and upload time
+    /// (and the upload's name when it has none), so reads need no second lookup.
     /// </summary>
     private static async ValueTask ResolveBlobsAsync(OperationContext ctx, ContentTypeSchema type, IReadOnlyList<PendingBlob> blobs, CancellationToken ct)
     {
@@ -99,6 +100,7 @@ internal static class EntryWrites
             pending.Node["width"] = blob.Width;
             pending.Node["height"] = blob.Height;
             pending.Node["duration"] = blob.Duration;
+            pending.Node["createdAt"] = FieldJson.FormatInstant(blob.CreatedAt);
         }
     }
 

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
@@ -65,6 +66,61 @@ public sealed class SiteTests
         Assert.Contains("<a href=\"/en/jam\">Jam</a>", home.Text, StringComparison.Ordinal);
         Assert.Contains(home.Tags, t => t.StartsWith("l:main:story:en", StringComparison.Ordinal));
         Assert.DoesNotContain("wide", home.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_template_reads_an_assets_duration_and_upload_time()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        byte[] mp4 = [0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m', 0, 0, 0, 0];
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(mp4);
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(file, "file", "Tour.mp4");
+        var uploaded = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), form, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
+        var blob = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["blob"]!;
+        var sha = (string)blob["sha256"]!;
+        var uploadedAt = (string)blob["createdAt"]!;
+        await host.SqlAsync($"UPDATE aronia.blobs SET duration = 42.5 WHERE sha256 = '{sha}'");
+        await host.SeedAsync(
+            $$"""{ "create": "video", "key": "tour", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}" }, "title": "Tour" } }""",
+            SiteHost.Page("plain", "clip", "home", "Clip", """ "clip": { "$key": "tour" } """));
+
+        var page = await host.GetAsync("/en/clip");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains($"<p id=\"clip\">42.5 {uploadedAt[..19]}</p>", page.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_template_reads_an_old_asset_blob_without_upload_time()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        byte[] mp4 = [0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m', 0, 0, 0, 0];
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(mp4);
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(file, "file", "Tour.mp4");
+        var uploaded = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), form, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
+        var blob = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["blob"]!;
+        var sha = (string)blob["sha256"]!;
+        await host.SqlAsync($"UPDATE aronia.blobs SET duration = 42.5 WHERE sha256 = '{sha}'");
+        await host.SeedAsync(
+            $$"""{ "create": "video", "key": "tour", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}" }, "title": "Tour" } }""",
+            SiteHost.Page("plain", "clip", "home", "Clip", """ "clip": { "$key": "tour" } """));
+
+        // An asset saved before createdAt was stored has no createdAt in fields.blob.
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            var stored = JsonNode.Parse((string)(await db.ScalarAsync("SELECT doc::text FROM aronia.published_documents WHERE type = $1", "video"))!)!;
+            stored["fields"]!["blob"]!.AsObject().Remove("createdAt");
+            await db.ExecuteAsync("UPDATE aronia.published_documents SET doc = $1::jsonb WHERE type = $2", stored.ToJsonString(), "video");
+        }
+
+        var page = await host.GetAsync("/en/clip");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("<p id=\"clip\">42.5 </p>", page.Text, StringComparison.Ordinal);
     }
 
     [Fact]

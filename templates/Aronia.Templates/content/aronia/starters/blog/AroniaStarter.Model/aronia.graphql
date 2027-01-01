@@ -450,6 +450,10 @@ type Photo implements Entry {
   mediaType: String
   width: Int
   height: Int
+  "Seconds, for video and audio when the host could read it."
+  duration: Float
+  "When the file was uploaded."
+  createdAt: DateTime
   focalPoint: JSON
   "The image presets' URLs, by preset (each one asked for is returned)."
   presets: ImagePresets
