@@ -116,7 +116,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
             var selection = r.Selection.ForEntryType(r.Hit.Type);
             var document = r.Hit.Document.ValueKind == JsonValueKind.Undefined
                 ? ParseDocument(r.Hit.DocumentJson, type, selection, out _, out var plain)
-                : ReadDocument(r.Hit.Document, KeptKeys(type, selection), out plain);
+                : ReadDocument(r.Hit.Document, KeptKeys(type, selection), _richText, out plain);
             return new Node(r.Hit, type, document, plain, selection, r.RequestedLocale);
         }).ToList();
         await ShapeLevelAsync(nodes, 0).ConfigureAwait(false);
@@ -136,7 +136,7 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
         var kept = KeptKeys(type, selection);
         if (kept is null)
         {
-            return ReadDocument(StoredJson.ParseElement(json), null, out plain);
+            return ReadDocument(StoredJson.ParseElement(json), null, _richText, out plain);
         }
         plain = RichTextBlocks.HasNothingToExpand(json);
         var max = Encoding.UTF8.GetMaxByteCount(json.Length);
@@ -185,26 +185,46 @@ internal sealed class DocumentShaper(QueryEngine engine, ReadScope scope, Cancel
 
     /// <summary>
     /// A stored document as nodes, with only the <paramref name="kept"/> fields (null for every one), noting where its own rich
-    /// text has something to expand.
+    /// text has something to expand. No node is made for a field that isn't kept.
     /// </summary>
-    private JsonObject ReadDocument(JsonElement stored, IReadOnlySet<string>? kept, out bool plain)
+    internal static JsonObject ReadDocument(JsonElement stored, IReadOnlySet<string>? kept, RichTextBlocks richText, out bool plain)
     {
         plain = RichTextBlocks.HasNothingToExpand(stored);
-        var document = JsonObject.Create(stored) ?? throw new JsonException("The stored document isn't a JSON object.");
+        var document = kept is null || stored.ValueKind != JsonValueKind.Object
+            ? JsonObject.Create(stored) ?? throw new JsonException("The stored document isn't a JSON object.")
+            : KeepFields(stored, kept);
         if (!stored.TryGetProperty("fields", out var storedFields) || storedFields.ValueKind != JsonValueKind.Object)
         {
             return document;
         }
-        if (kept is not null && document["fields"] is JsonObject all)
-        {
-            foreach (var key in all.Select(p => p.Key).Where(k => !kept.Contains(k)).ToList())
-            {
-                all.Remove(key);
-            }
-        }
         if (!plain && document["fields"] is JsonObject fields)
         {
-            _richText.Find(storedFields, fields);
+            richText.Find(storedFields, fields);
+        }
+        return document;
+    }
+
+    /// <summary>A stored document with the kept ones of its fields, and its other keys whole, in the order they are stored in.</summary>
+    private static JsonObject KeepFields(JsonElement stored, IReadOnlySet<string> kept)
+    {
+        var document = new JsonObject();
+        foreach (var property in stored.EnumerateObject())
+        {
+            if (!property.NameEquals("fields"u8) || property.Value.ValueKind != JsonValueKind.Object)
+            {
+                document[property.Name] = StoredJson.NodeOf(property.Value);
+                continue;
+            }
+            var fields = new JsonObject();
+            foreach (var field in property.Value.EnumerateObject())
+            {
+                var key = field.Name;
+                if (kept.Contains(key))
+                {
+                    fields[key] = StoredJson.NodeOf(field.Value);
+                }
+            }
+            document["fields"] = fields;
         }
         return document;
     }

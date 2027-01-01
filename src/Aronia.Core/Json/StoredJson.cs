@@ -31,6 +31,14 @@ public static class StoredJson
     /// <summary>Reads stored JSON without making nodes of it, at <see cref="MaxDepth"/>.</summary>
     public static JsonElement ParseElement(string json) => JsonElement.Parse(json, Options);
 
+    /// <summary>A node of a parsed value, which makes those below it when they are asked for; null for JSON's null.</summary>
+    internal static JsonNode? NodeOf(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Object => JsonObject.Create(value),
+        JsonValueKind.Array => JsonArray.Create(value),
+        _ => JsonValue.Create(value),
+    };
+
     /// <summary>Deep equality of JSON where an object's properties compare by name whatever their order.</summary>
     public static bool Same(JsonNode? a, JsonNode? b)
     {

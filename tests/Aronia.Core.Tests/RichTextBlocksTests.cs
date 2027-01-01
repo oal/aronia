@@ -137,6 +137,49 @@ public sealed class RichTextBlocksTests
     }
 
     [Fact]
+    public void A_selection_keeps_its_fields_as_they_are_stored_and_the_other_keys_whole()
+    {
+        var link = $$$$"""{"type":"doc","content":[{"type":"paragraph"},{"type":"paragraph","content":[{"type":"text","text":"in","marks":[{"type":"link","attrs":{"kind":"internal","ref":{"id":"{{{{Id(1)}}}}"}}}]}]}]}""";
+        var kept = new HashSet<string>(["z", "body", "old", "nothing", "count", "missing"], StringComparer.Ordinal);
+        foreach (var (json, expected) in new[]
+        {
+            // The stored order stays, a null and a number too, and an unselected field goes even where it has a link or a selected field's key inside.
+            ($$$$"""{"id":"1","sys":{"title":"T","fields":{"a":1}},"fields":{"z":[1,{"a":2}],"a":{"z":1},"body":{{{{link}}}},"other":{{{{link}}}},"old":"o","nothing":null,"count":1.50},"type":"page","links":["x"],"none":null}""",
+                $$$$"""{"id":"1","sys":{"title":"T","fields":{"a":1}},"fields":{"z":[1,{"a":2}],"body":{{{{link}}}},"old":"o","nothing":null,"count":1.50},"type":"page","links":["x"],"none":null}"""),
+            ("""{"id":"1","fields":{"a":1}}""", """{"id":"1","fields":{}}"""),
+            ("""{"id":"1","fields":null}""", """{"id":"1","fields":null}"""),
+            ("""{"id":"1"}""", """{"id":"1"}"""),
+        })
+        {
+            var known = new RichTextBlocks();
+            var document = Query.DocumentShaper.ReadDocument(StoredJson.ParseElement(json), kept, known, out var plain);
+            Assert.Equal(expected, document.ToJsonString());
+            Assert.Equal(!json.Contains("internal", StringComparison.Ordinal), plain);
+            if (document["fields"]?["body"] is JsonObject body)
+            {
+                Assert.Same(body["content"]![1], Assert.Single(known.Of(body)!));
+            }
+            Assert.Equal(json, Query.DocumentShaper.ReadDocument(StoredJson.ParseElement(json), null, new RichTextBlocks(), out _).ToJsonString());
+        }
+    }
+
+    [Fact]
+    public void No_node_is_made_for_a_field_that_is_not_selected()
+    {
+        const int Unselected = 5000;
+        var stored = StoredJson.ParseElement("{\"id\":\"1\",\"fields\":{\"kept\":1," + string.Join(",", Enumerable.Range(0, Unselected).Select(i => $"\"f{i}\":{{\"a\":[1]}}")) + "}}");
+        var kept = new HashSet<string>(["kept"], StringComparer.Ordinal);
+        var blocks = new RichTextBlocks();
+        Query.DocumentShaper.ReadDocument(stored, kept, blocks, out _);
+        var before = GC.GetAllocatedBytesForCurrentThread();
+        var document = Query.DocumentShaper.ReadDocument(stored, kept, blocks, out _);
+        var each = (GC.GetAllocatedBytesForCurrentThread() - before) / (double)Unselected;
+        Assert.Equal("""{"id":"1","fields":{"kept":1}}""", document.ToJsonString());
+        // Its name is read as a text of some 32 bytes. A node and its place in an object take more than 100.
+        Assert.True(each < 50, $"{each:0.0} bytes for each field that isn't selected");
+    }
+
+    [Fact]
     public void A_hits_document_is_its_stored_json()
     {
         const string json = """{"id": "1", "sys": {"title": "Blå \u2028 \"x\""}, "fields": {}}""";
