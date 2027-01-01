@@ -166,6 +166,13 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
 
     /// <summary>The part's end time in this layer: the recorded change when it has one, else the stored time.</summary>
     public DateTimeOffset? PublishUntil => PublishUntilChanged ? PublishUntilChange : Part.PublishUntil;
+
+    /// <summary>
+    /// For a never-published part, the published version of the first live language its drafts start from, or null
+    /// when no language is live. Written as the base of a changed field, so a later publish of that language doesn't
+    /// look like a removal from the draft.
+    /// </summary>
+    public VersionRow? LiveBase { get; init; }
 }
 
 /// <summary>
@@ -599,8 +606,24 @@ internal static partial class EntryLoader
                 (draftFallback ??= [])[field.Key] = drafted?.DeepClone();
             }
         }
+        VersionRow? liveBase = null;
+        if (type.HasVariants)
+        {
+            foreach (var locale in EntryLocales(ctx.Schema, entry))
+            {
+                if (parts.FirstOrDefault(p => p.Locale == locale && p.PublishedVersionId is not null) is { PublishedVersionId: { } liveId })
+                {
+                    liveBase = versions.GetValueOrDefault(liveId);
+                    break;
+                }
+            }
+        }
         var variants = parts.Where(p => p.Locale != PartRow.Invariant)
-            .ToDictionary(p => p.Locale, p => State(p) with { Fallback = fallback, DraftFallback = draftFallback }, StringComparer.Ordinal);
+            .ToDictionary(p => p.Locale, p =>
+            {
+                var state = State(p) with { Fallback = fallback, DraftFallback = draftFallback };
+                return state.Published is null && state.LastPublished is null ? state with { LiveBase = liveBase } : state;
+            }, StringComparer.Ordinal);
         JsonObject? entryFallback = null;
         foreach (var (key, value) in (fallback ?? []).Concat(draftFallback ?? []))
         {

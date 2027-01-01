@@ -915,8 +915,8 @@ internal sealed class MatchedModel
             }
             var written = new HashSet<int>();
             // Differences carry in the site's order: each existing draft's, then each entering draft's. An untouched
-            // never-published draft carries nothing and only receives. Another never-published draft that is already
-            // there reaches only the entering ones, since the live list it was edited from may have changed.
+            // never-published draft carries nothing and only receives. A draft's difference is from its stored base
+            // version, so an item published elsewhere since the edit is not a removal there.
             void CarryFrom(int source)
             {
                 if (IsUntouched(source))
@@ -929,7 +929,7 @@ internal sealed class MatchedModel
                 {
                     return;
                 }
-                var targets = entering.Concat(existing.Contains(source) && !_published[source] ? [] : existing.Concat(liveUndrafted))
+                var targets = entering.Concat(existing).Concat(liveUndrafted)
                     .Where(l => l != source).Distinct().OrderBy(l => LocaleCodes[l], StringComparer.Ordinal).ToList();
                 foreach (var target in targets)
                 {

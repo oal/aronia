@@ -38,6 +38,16 @@ internal static class Forking
             {
                 bases.Remove(field);
             }
+            if (part.Published is null && part.LastPublished is null && part.LiveBase is { } live)
+            {
+                foreach (var field in changed)
+                {
+                    if (bases[field] is null)
+                    {
+                        bases[field] = live.Id.ToString();
+                    }
+                }
+            }
             draft = new DraftRow(part.Part.EntryId, part.Locale, changesetId, revision, (JsonObject)shared.Data.DeepClone(), shared.ParentId,
                 changed, bases, Conflicts.OnlyChanged(shared.Conflicts, changed), ctx.Actor.ToRef(), ctx.Now)
             {

@@ -719,14 +719,13 @@ internal static class MatchedWrites
     /// Plans how the languages of a changeset are kept alike when languages enter it. Every language with a
     /// difference is a source, in the site's order of languages: existing drafts' differences first, then entering
     /// drafts', each carried into every other entering draft, existing draft and live language without a changeset
-    /// draft. An existing draft whose base may have changed since its edit reaches only the entering drafts: an item
-    /// published meanwhile looks removed there, and would go from languages that nobody asked to change. That is a
-    /// draft with a conflict marker on the list, or of a never-published language. For a never-published language the
-    /// base is a live language's published list, or empty when none is live; an untouched never-published list
-    /// carries nothing and only receives. The changeset's own invariant values and order win, keeping the shared
-    /// value in a checkpoint and warning with textsLost naming the item. Texts that are lost are checkpointed and
-    /// warned the same way. The returned loaded entry has each changed draft's view updated in memory; nothing is
-    /// saved.
+    /// draft. A changed matched field is compared with the published version it was edited from (its stored base
+    /// version), not with what is published now, so an item published since the edit stays in languages that have it.
+    /// For a never-published language the base is the live list its draft started from, or empty when none was live;
+    /// an untouched never-published list carries nothing and only receives. The changeset's own invariant values and
+    /// order win, keeping the shared value in a checkpoint and warning with textsLost naming the item. Texts that are
+    /// lost are checkpointed and warned the same way. The returned loaded entry has each changed draft's view updated
+    /// in memory; nothing is saved.
     /// </summary>
     internal static async ValueTask<EnteringPlan> PlanEnteringAsync(OperationContext ctx, ResolvedTarget target, LoadedEntry loaded,
         IReadOnlyList<string> entering, IReadOnlyList<string> existing, CancellationToken ct, bool includeLiveTargets = true,
@@ -770,21 +769,65 @@ internal static class MatchedWrites
             .Distinct(StringComparer.Ordinal)
             .OrderBy(Order).ThenBy(l => l, StringComparer.Ordinal)
             .ToList();
+        var locales = enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal).ToList();
+        // The base of a changed matched field is the published version the draft's field was edited from, read
+        // once for all languages, so a publish since the edit doesn't look like a removal there.
+        var baseVersions = new Dictionary<string, Dictionary<string, Guid>>(StringComparer.Ordinal);
+        foreach (var locale in locales)
+        {
+            if (loaded.Variant(locale)?.Draft is not { } draft)
+            {
+                continue;
+            }
+            foreach (var field in fields)
+            {
+                if (draft.ChangedFields.Contains(field.Key, StringComparer.Ordinal) &&
+                    draft.Bases[field.Key] is JsonValue value && value.TryGetValue<string>(out var text) &&
+                    Guid.TryParse(text, out var baseVersion))
+                {
+                    if (!baseVersions.TryGetValue(locale, out var perLocale))
+                    {
+                        baseVersions[locale] = perLocale = [];
+                    }
+                    perLocale[field.Key] = baseVersion;
+                }
+            }
+        }
+        var versions = new Dictionary<Guid, VersionRow>();
+        if (baseVersions.Count > 0)
+        {
+            foreach (var version in await ctx.Content.GetVersionsAsync([.. baseVersions.Values.SelectMany(v => v.Values).Distinct()], ct).ConfigureAwait(false))
+            {
+                if (version.EntryId == loaded.Entry.Id)
+                {
+                    versions[version.Id] = version;
+                }
+            }
+        }
         var baseFields = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
         var current = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        foreach (var locale in enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal))
+        foreach (var locale in locales)
         {
             if (loaded.Variant(locale) is not { } part)
             {
                 continue;
             }
             baseFields[locale] = BaseFieldsFor(ctx, loaded, part);
+            foreach (var (fieldKey, versionId) in baseVersions.GetValueOrDefault(locale) ?? [])
+            {
+                if (versionId == part.Base?.Id || !versions.TryGetValue(versionId, out var version))
+                {
+                    continue;
+                }
+                var data = ctx.Schema.History.Rekey(type, version.Data, version.SchemaHash);
+                baseFields[locale][fieldKey] = part.Schema.Upgrade(data)[fieldKey]?.DeepClone();
+            }
             current[locale] = (JsonObject)part.CurrentFields.DeepClone();
         }
         // A never-published language's list that nobody changed: it has no difference and only receives.
         bool Untouched(string locale, FieldSchema field) => loaded.Variant(locale) is { Published: null, LastPublished: null } part &&
             part.Draft?.ChangedFields.Contains(field.Key, StringComparer.Ordinal) != true;
-        foreach (var locale in enteringSet.Concat(existingSet).Concat(targets).Distinct(StringComparer.Ordinal))
+        foreach (var locale in locales)
         {
             foreach (var field in fields.Where(f => Untouched(locale, f)))
             {
@@ -877,20 +920,12 @@ internal static class MatchedWrites
                 }
             }
         }
-        // Whether the list's base is still the one the draft was edited from. A publish that changed it since leaves a
-        // conflict marker, and a never-published language has a live language's list as it is now.
-        bool BaseIsCurrent(string locale, FieldSchema field) =>
-            loaded.Variant(locale) is { } part && (part.Published ?? part.LastPublished) is not null &&
-            !part.ConflictedFields.Contains(field.Key, StringComparer.Ordinal);
         void CarryFrom(string sourceLocale, IEnumerable<string> toLocales)
         {
             var sourceBase = baseFields[sourceLocale];
             var sourceCurrent = current[sourceLocale];
             var different = fields.Where(f => !Untouched(sourceLocale, f) &&
                 HasDifference(ctx.Schema, f, sourceBase[f.Key] as JsonArray, sourceCurrent[f.Key] as JsonArray)).ToList();
-            var onlyEntering = existingSet.Contains(sourceLocale)
-                ? different.Where(f => !BaseIsCurrent(sourceLocale, f)).ToHashSet()
-                : [];
             foreach (var locale in different.Count > 0 ? toLocales : [])
             {
                 var before = current[locale];
@@ -899,10 +934,6 @@ internal static class MatchedWrites
                 var lostFields = new List<string>();
                 foreach (var field in different)
                 {
-                    if (onlyEntering.Contains(field) && !enteringSet.Contains(locale))
-                    {
-                        continue;
-                    }
                     var oldList = sourceBase[field.Key] as JsonArray;
                     var newList = sourceCurrent[field.Key] as JsonArray;
                     var carried = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, oldList, newList, before[field.Key] as JsonArray);
