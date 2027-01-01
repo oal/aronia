@@ -684,6 +684,58 @@ public sealed class MatchedListPublishingTests
     }
 
     [Fact]
+    public async Task UpdateScheduled_takes_the_shared_item_of_a_language_whose_changeset_draft_removed_it()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"));
+        foreach (var (locale, label) in new[] { ("nb", "A nb"), ("de", "A de") })
+        {
+            (await AddLocaleAsync(host, id, locale, Fields("Form", Input("a", label)), "en")).Expect(HttpStatusCode.Created);
+        }
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en", "nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Shared item removed in the changeset");
+
+        // 0: fork en into the changeset.
+        (await AddEntryAsync(host, changeset, id, ["en"])).Expect(HttpStatusCode.OK);
+        // 1: remove a in de in the changeset. Matched carry removes it from the other changeset drafts too.
+        (await PatchAsync(host, id, "de", new JsonObject(), changeset, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        // 2: take en out of the changeset.
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("en") }))
+            .Expect(HttpStatusCode.OK);
+        // 3: writing a missing item in en, which is no longer in the changeset, is refused.
+        (await PatchAsync(host, id, "en", new JsonObject { ["inputs[k:c].label"] = "Beta" }, changeset))
+            .Problem(HttpStatusCode.BadRequest, "usage", "badPath");
+        // 4: take nb out, so the changeset holds only de with an empty list.
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("nb") }))
+            .Expect(HttpStatusCode.OK);
+        Assert.Empty(Keys(await EntryAsync(host, id, "de", changeset)));
+        Assert.Equal(["a"], Keys(await EntryAsync(host, id, "de")));
+
+        // 5: de's shared draft still has a with its own text. updateScheduled takes it in; the shared value wins.
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) }))
+            .Expect(HttpStatusCode.OK);
+        var updated = (await UpdateScheduledAsync(host, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.True((bool)updated["updated"]!);
+        Assert.Contains(updated["taken"]!.AsArray(), t =>
+            (string?)t!["locale"] == "de" && t["fields"]!.AsArray().Any(f => (string?)f == "inputs"));
+        var deInChangeset = await EntryAsync(host, id, "de", changeset);
+        Assert.Equal(["a"], Keys(deInChangeset));
+        Assert.Equal("A de", (string?)FieldsOf(InputAt(deInChangeset, "a"))["label"]);
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await RunDueAsync(host);
+        Assert.True(await LiveAsync(host, id, "de"));
+        foreach (var (locale, label) in new[] { ("en", "A en"), ("nb", "A nb"), ("de", "A de") })
+        {
+            var entry = await EntryAsync(host, id, locale);
+            Assert.Equal(["a"], Keys(entry));
+            Assert.Equal(label, (string?)FieldsOf(InputAt(entry, "a"))["label"]);
+        }
+    }
+
+    [Fact]
     public async Task UpdateScheduled_keeps_both_drafted_languages_alike()
     {
         await using var host = await Hosts.StartAsync();
