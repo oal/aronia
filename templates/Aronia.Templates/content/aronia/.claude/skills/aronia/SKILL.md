@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:3563dcb6740cdf203a3f2d718c7ab7c6
+aronia-skill-hash: sha256:68cd68c3faebee56d3350313a6dd8cb3
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:8d90c996dc0ad04f4ad95833079dc2c5
+aronia-skill-hash: sha256:0c8978aaa3093a5ec186d685f271dae6
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:991dba536642c33346f1898d5254ff0d
+aronia-skill-hash: sha256:6d795bc9ef62ead265346311d005f04c
 <!--#else -->
-aronia-skill-hash: sha256:2422a813225f1c26bbb0779ac09fc27a
+aronia-skill-hash: sha256:608c6edc8d93bef28e9ae82be71a58ca
 <!--#endif -->
 ---
 # Aronia
@@ -217,6 +217,7 @@ Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 
 - `aronia logout`: Sign out of an environment: revoke the stored tokens on the host (when it can be reached) and forget them.
 - `aronia mcp`: Serve the MCP tools over stdio for coding agents (find, read and update entries, changesets, preview links, schema status, codegen), calling the environment's Authoring API with the agent's token.
 - `aronia move`: Move a tree page (entries.move): to another parent, and/or among its siblings.
+- `aronia new`: Create a new Aronia project from the template.
 - `aronia op`: Run any operation in the host's catalog by name, with its input as JSON or property=value arguments.
 - `aronia ops`: List the host's operations (GET /operations) with their effect and summary, or describe one.
 - `aronia publish`: Publish an entry's shared draft (entries.publish), or some locales of it, alone or with other entries.

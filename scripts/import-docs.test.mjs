@@ -149,6 +149,20 @@ test("links resolve against https://getaronia.com whatever the base URL is", asy
   assert.match(alpha, /text http:\/\/127\.0\.0\.1:\d+ and http:\/\/localhost:5180/);
 });
 
+test("the website's note for agents without a CLI stays out of the snapshot", async (t) => {
+  const root = tempRoot(t);
+  const base = await serve(t, docsRoutes({
+    "/docs.md": "# Documentation\n\nThe intro.\n\nFor agents: run `dnx Aronia.Cli@1.0.0 -y -- new`.\n\nSee [Alpha](/docs/alpha.md).\n",
+  }));
+
+  const result = await run(root.script, [base]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    fs.readFileSync(path.join(root.pagesDir, "index.md"), "utf8"),
+    "# Documentation\n\nThe intro.\n\nSee [Alpha](/docs/alpha).\n",
+  );
+});
+
 test("links to a local site that aren't in the import go to getaronia.com", async (t) => {
   const root = tempRoot(t);
   let routes;
@@ -273,16 +287,16 @@ test("the NuGet version check requires the exact docs snapshot version", async (
   const version = "0.1.0-preview.2";
   const index = path.join(work, "src", "Aronia.Cli", "Docs", "pages", "index.md");
   fs.writeFileSync(path.join(work, "README.md"), `dotnet new install Aronia.Templates@${version}\n`);
-  fs.writeFileSync(index, "# Documentation\n\n> dotnet new install Aronia.Templates@0.1.0-preview.27\n");
+  fs.writeFileSync(index, "# Documentation\n\ndnx Aronia.Cli@0.1.0-preview.27 -y -- new\n");
   const env = { ...process.env, VERSION: version, WITHOUT_BENCHMARKS: "true" };
 
   const longer = await runProcess("bash", ["-eo", "pipefail", "-c", script], { cwd: work, env });
   assert.equal(longer.status, 1);
   const longerOutput = longer.stdout + longer.stderr;
-  assert.match(longerOutput, /src\/Aronia\.Cli\/Docs\/pages\/index\.md doesn't install version/);
+  assert.match(longerOutput, /src\/Aronia\.Cli\/Docs\/pages\/index\.md doesn't name version/);
   assert.match(longerOutput, /node scripts\/import-docs\.mjs http:\/\/localhost:<port>/);
 
-  fs.writeFileSync(index, `# Documentation\n\n> dotnet new install Aronia.Templates@${version}\n`);
+  fs.writeFileSync(index, `# Documentation\n\ndnx Aronia.Cli@${version} -y -- new\n`);
   const exact = await runProcess("bash", ["-eo", "pipefail", "-c", script], { cwd: work, env });
   assert.equal(exact.status, 0, exact.stderr);
 });

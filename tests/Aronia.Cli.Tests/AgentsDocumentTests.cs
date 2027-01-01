@@ -194,6 +194,7 @@ public sealed class AgentsDocumentTests
     [Theory]
     [InlineData("- ```sh\n  dotnet test\n  ```\n")]
     [InlineData("1. ```sh\n   dotnet test\n   ```\n")]
+    [InlineData("```text\n    ```\n```\n")]
     [InlineData("- Run:\n\n    ```sh\n    dotnet test\n    ```\n")]
     public void A_fence_in_a_list_does_not_hide_the_block_after_it(string list)
     {

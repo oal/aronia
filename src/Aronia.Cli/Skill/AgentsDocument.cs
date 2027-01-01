@@ -232,12 +232,12 @@ internal static partial class AgentsDocument
         var i = 0;
         while (i < lines.Count)
         {
-            if (FenceOpening(lines[i].Text, out var c, out var length))
+            if (FenceOpening(lines[i].Text, out var c, out var length, out var column))
             {
                 var close = -1;
                 for (var j = i + 1; j < lines.Count; j++)
                 {
-                    if (FenceClosing(lines[j].Text, c, length))
+                    if (FenceClosing(lines[j].Text, c, length, column))
                     {
                         close = j;
                         break;
@@ -264,18 +264,20 @@ internal static partial class AgentsDocument
         return (begins, ends);
     }
 
-    private static bool FenceOpening(string line, out char c, out int length)
+    private static bool FenceOpening(string line, out char c, out int length, out int column)
     {
         var run = FenceOpeningPattern().Match(line).Groups["run"];
         c = run.Success ? run.Value[0] : '\0';
         length = run.Length;
+        column = run.Index;
         return run.Success;
     }
 
-    private static bool FenceClosing(string line, char c, int minimumLength)
+    /// <summary>A closing fence is indented at most three columns more than the opening run, else it is text in the fence.</summary>
+    private static bool FenceClosing(string line, char c, int minimumLength, int openingColumn)
     {
         var run = line.Trim();
-        return run.Length >= minimumLength && run.All(other => other == c);
+        return line.Length - line.TrimStart().Length <= openingColumn + 3 && run.Length >= minimumLength && run.All(other => other == c);
     }
 
     /// <summary>

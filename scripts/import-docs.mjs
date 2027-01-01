@@ -425,7 +425,9 @@ async function main() {
   const final = new Map();
   for (const [relative] of entries) {
     const id = pageIdOf(relative);
-    const rewritten = rewriteLinks(fetched.get(relative), id, pageIds).replace(/\n*$/, "\n");
+    // The website's note for agents that have no CLI sends them to it: wrong in the CLI's own copy.
+    const text = id === "index" ? fetched.get(relative).replace(/^For agents: .*\r?\n(?:\r?\n)?/m, "") : fetched.get(relative);
+    const rewritten = rewriteLinks(text, id, pageIds).replace(/\n*$/, "\n");
     final.set(relative, rewritten);
   }
   checkPathConflicts([...final.keys()]);
