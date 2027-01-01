@@ -6,7 +6,7 @@ import { createAuthoringClient } from "@aronia-cms/client/authoring";
 import type { Translate } from "@aronia-cms/admin-extensions";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useRef, useState, type ReactNode } from "react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   Badge,
   Button,
@@ -451,6 +451,32 @@ describe("Focus while a Dialog or Drawer is open", () => {
     await settle();
     expect(screen.getByText("Chosen: m")).toBeTruthy();
     expect(document.activeElement).toBe(select);
+  });
+
+  it("waits for a closing list to give the focus back, however slow the frames are", async () => {
+    renderIn(
+      <Dialog title="Choose" onClose={() => undefined}>
+        <SelectField label="Size" value="s" onChange={() => undefined} options={[{ id: "s", label: "Small" }, { id: "m", label: "Medium" }]} />
+      </Dialog>,
+    );
+    const dialog = await screen.findByRole("dialog", { name: "Choose" });
+    const select = within(dialog).getByRole("button", { name: /Size/ });
+    act(() => select.focus());
+    fireEvent.keyDown(select, { key: "ArrowDown" });
+    fireEvent.keyUp(select, { key: "ArrowDown" });
+    const list = await screen.findByRole("listbox");
+    await settle();
+    const slow = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => window.setTimeout(() => callback(performance.now()), 150));
+    const cancel = vi.spyOn(window, "cancelAnimationFrame").mockImplementation((id) => window.clearTimeout(id));
+    try {
+      fireEvent.click(within(list).getByRole("option", { name: "Medium" }));
+      await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+      await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+      expect(document.activeElement).toBe(select);
+    } finally {
+      slow.mockRestore();
+      cancel.mockRestore();
+    }
   });
 
   it("leaves the focus on a pending button, which keeps it while it works", async () => {
