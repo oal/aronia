@@ -56,16 +56,16 @@ public static class BlogEndpoints
             {
                 continue;
             }
-            if (!mapped.Add((host ?? "") + " " + path))
+            if (!mapped.Add((host is { } own ? own.Host + ":" + own.Port : "") + " " + path))
             {
                 continue;
             }
             mappedAddresses.Add(path);
             var endpoint = app.MapMethods(path, ["GET", "HEAD"], (string? q) => new SitePageResult<SearchPage>(new { Query = q, Word = word }))
                 .RequireRateLimit(RateLimitPolicies.Query);
-            if (host is not null)
+            if (host is { } required)
             {
-                endpoint.RequireHost(host);
+                endpoint.RequireHostName(required.Host, required.Port);
             }
         }
         // Where every language has a prefix, /search sends to the default language's search, keeping its query.
@@ -111,14 +111,13 @@ public static class BlogEndpoints
 
     private static string SearchAddress(string prefix, string word) => prefix.TrimEnd('/') + "/" + word;
 
-    /// <summary>The host (and port, when it isn't the scheme's) of a configured origin, as a Host header carries it.</summary>
-    private static string? HostOf(string? origin)
+    /// <summary>The host (and port, when it isn't the scheme's) of a configured origin.</summary>
+    private static (string Host, int? Port)? HostOf(string? origin)
     {
         if (!Uri.TryCreate(origin, UriKind.Absolute, out var uri))
         {
             return null;
         }
-        var host = uri.HostNameType == UriHostNameType.IPv6 ? $"[{uri.IdnHost.Trim('[', ']')}]" : uri.IdnHost;
-        return uri.IsDefaultPort ? host : $"{host}:{uri.Port}";
+        return (uri.Host, uri.IsDefaultPort ? null : uri.Port);
     }
 }

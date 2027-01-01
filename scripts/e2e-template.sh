@@ -1152,7 +1152,9 @@ pass_blog() {
   if [[ "$frontend" != razor && "$frontend" != none ]]; then
     if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then cp "$blog/web-shared/src/aronia.gen.ts" "$project/web/src/"; fi
     (cd "$project" && dotnet aronia codegen --check) >"$WORK/codegen-blog.log" 2>&1 || { cat "$WORK/codegen-blog.log" >&2; fail "the blog's web/src/aronia.gen.ts isn't current"; }
-    (cd "$project/web" && npm install --no-audit --no-fund && npm run typecheck && npm run build) >"$WORK/web-blog.log" 2>&1 || { tail -40 "$WORK/web-blog.log" >&2; fail "the $frontend blog didn't typecheck and build"; }
+    # The Astro production server trusts the Host header only for its allowed domains (astro.config.mjs): allow the
+    # configured site origin and the production server's own port.
+    (cd "$project/web" && npm install --no-audit --no-fund && npm run typecheck && ARONIA_ALLOWED_HOSTS="localhost:$WEB_PORT,localhost:$ASTRO_PROD_PORT" npm run build) >"$WORK/web-blog.log" 2>&1 || { tail -40 "$WORK/web-blog.log" >&2; fail "the $frontend blog didn't typecheck and build"; }
     ok "the $frontend front end typechecks and builds, with current types"
   fi
   if [[ "${ARONIA_E2E_SKIP_TESTS:-}" != "1" ]]; then
@@ -1320,11 +1322,16 @@ fs.writeFileSync(out, yaml);
     for _ in $(seq 1 60); do curl -fsS --max-time 3 -o /dev/null "$prod/workshop" 2>/dev/null && break; kill -0 "$ASTRO_PROD_PID" 2>/dev/null || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server exited"; }; sleep 0.5; done
     curl -fsS -D "$WORK/blog-prod.headers" -o "$WORK/blog-prod.html" "$prod/workshop" || { tail -30 "$WORK/blog-production.log" >&2; fail "the blog's production server doesn't answer"; }
     grep -qi "^x-aronia-cache: hit" "$WORK/blog-prod.headers" || { cat "$WORK/blog-prod.headers" >&2; fail "the blog's production server doesn't cache a category"; }
-    curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
-    grep -qi '^cache-control:.*no-store' "$WORK/blog-prod-feed.headers" || { cat "$WORK/blog-prod-feed.headers" >&2; fail "the feed on a host outside the site's origins isn't no-store"; }
+    curl -fsS -D "$WORK/blog-prod-feed-forged.headers" -o "$WORK/blog-prod-feed-forged.xml" -H "Host: other.example" "$prod/feed.xml?z=1"
+    grep -qi '^cache-control:.*no-store' "$WORK/blog-prod-feed-forged.headers" || { cat "$WORK/blog-prod-feed-forged.headers" >&2; fail "the feed on a host outside the site's origins isn't no-store"; }
+    ! grep -q "other.example" "$WORK/blog-prod-feed-forged.xml" || fail "the feed on another host links that host"
     ok "the feed on a host outside the site's origins is no-store"
-    curl -fsS -o "$WORK/blog-prod-feed.xml" "$prod/feed.xml?z=1"
+    # The built server listens on its own port while the site's configured origin is the dev front end's: name the
+    # configured origin in Host, as a reverse proxy would, so this is a request to a known origin.
+    curl -fsS -D "$WORK/blog-prod-feed.headers" -o "$WORK/blog-prod-feed.xml" -H "Host: localhost:$WEB_PORT" "$prod/feed.xml?z=2"
+    grep -qi '^cache-control:.*public.*max-age' "$WORK/blog-prod-feed.headers" || { cat "$WORK/blog-prod-feed.headers" >&2; fail "the feed on the site's configured origin isn't cacheable"; }
     ! grep -q "other.example" "$WORK/blog-prod-feed.xml" || fail "the feed was cached with another request's host in its links"
+    ok "the feed on the site's configured origin is cacheable"
     in_browser '{"label":"the built '"$frontend"' blog","site":"'"$prod"'","react":'"$react"',"pages":'"$blog_pages"',"pager":"/","preview":'"$blog_preview"',"click":{"href":"/about","h1":"About","soft":'"$react"'}}'
     file="$(cd "$project" && dotnet aronia cs publish "$changeset" 2>/dev/null | json '$.error.details.confirmToken')" || true
     (cd "$project" && dotnet aronia cs publish "$changeset" --confirm "$file") >/dev/null
@@ -1450,51 +1457,67 @@ fs.writeFileSync(out, yaml);
   if [[ "$frontend" == tanstack ]]; then
     in_browser '{"label":"the tanstack blog moving between languages","site":"'"$site"'","strict":false,"react":true,"pages":{"/nb":"Helgeprosjekter, ferdige eller ikke"},"move":{"from":"/nb","to":"/","h1":"Weekend projects, finished or not","before":{"lang":"nb","brand":"/nb","search":"/nb/sok","feed":"/nb/feed.xml","headFeed":"/nb/feed.xml"},"expect":{"lang":"en","brand":"/","search":"/search","feed":"/feed.xml","headFeed":"/feed.xml"}}}'
   fi
+  # A host for each language: each language's search answers only on its own host, so /sok on the English host reaches
+  # the page there. de has words of its own and no front page: its search still answers, at /search on the web front
+  # ends (which don't redirect when there is no front page to put the search under) and at /suche on Razor.
+  step "The blog ($frontend) with a host for each language"
+  local hosts_port="$CMS_PORT"
+  [[ "$frontend" == razor ]] || hosts_port="$WEB_PORT"
+  stop_pid "the blog's dev server" "$DEV_PID"
+  DEV_PID=""
+  free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
+  sed -i 's/UrlStrategy = UrlStrategy.LocalePrefixExceptDefault/UrlStrategy = UrlStrategy.HostPerLocale/' "$project/Acme.Blog.Model/StarterModel.cs"
+  build_in "$project" "$WORK/build-blog-model-hosts.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model-hosts.log" >&2; fail "the blog's model with a host for each language didn't build"; }
+  if [[ "$frontend" != razor ]]; then
+    (cd "$project" && dotnet aronia codegen) >"$WORK/codegen-blog-hosts.log" 2>&1 || { cat "$WORK/codegen-blog-hosts.log" >&2; fail "codegen failed for the blog with a host for each language"; }
+  fi
+  build_in "$project" "$WORK/build-blog-hosts.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog-hosts.log" >&2; fail "the blog with a host for each language didn't build"; }
+  (cd "$project" && exec env "Aronia__Sites__main__Locales__nb__Origin=http://nb.localhost:$hosts_port" "Aronia__Sites__main__Locales__de__Origin=http://de.localhost:$hosts_port" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog-hosts.log" 2>&1 &
+  DEV_PID=$!
+  for _ in $(seq 1 1500); do
+    code=0
+    curl -fsS --max-time 60 -o "$WORK/blog-hosts.html" "$site/" 2>/dev/null || code=$?
+    [[ $code != 28 ]] || fail "the $frontend blog's per-host front page took more than a minute"
+    if [[ $code == 0 ]] && grep -q "The loaf that survives" "$WORK/blog-hosts.html"; then break; fi
+    kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog-hosts.log" >&2; fail "aronia dev exited (blog, host per language)"; }
+    sleep 0.2
+  done
+  expect_status 200 "$site/" "$WORK/blog-hosts.html"
+  expect_contains "$WORK/blog-hosts.html" "<h1>Weekend projects, finished or not</h1>" "the English front page answers on the English host"
+  expect_status 200 "$site/search" "$WORK/blog-hosts-en-search.html"
+  expect_contains "$WORK/blog-hosts-en-search.html" "<h1>Search</h1>" "the English search answers on the English host"
+  expect_status 200 "$site/sok" "$WORK/blog-hosts-en-sok.html"
+  expect_contains "$WORK/blog-hosts-en-sok.html" "<h1>Search landing</h1>" "a page at /sok is reachable on the English host"
+  code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$hosts_port" -o "$WORK/blog-hosts-nb-front.html" -w '%{http_code}' "$site/")"
+  [[ "$code" == "200" ]] || { head -c 2000 "$WORK/blog-hosts-nb-front.html" >&2; fail "the Norwegian front page on the Norwegian host answered $code, not 200"; }
+  sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$WORK/blog-hosts-nb-front.html"
+  expect_contains "$WORK/blog-hosts-nb-front.html" "<h1>Helgeprosjekter, ferdige eller ikke</h1>" "the Norwegian front page answers on the Norwegian host"
+  code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$hosts_port" -o "$WORK/blog-hosts-nb-search.html" -w '%{http_code}' "$site/sok")"
+  [[ "$code" == "200" ]] || { head -c 2000 "$WORK/blog-hosts-nb-search.html" >&2; fail "the Norwegian search on the Norwegian host answered $code, not 200"; }
+  sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$WORK/blog-hosts-nb-search.html"
+  expect_contains "$WORK/blog-hosts-nb-search.html" "<h1>Søk</h1>" "the Norwegian search answers on the Norwegian host"
   if [[ "$frontend" == razor ]]; then
-    # A host for each language (the Razor starter): each language's search answers only on its own host, so /sok on
-    # the English host reaches the page there.
-    step "The blog (razor) with a host for each language"
-    stop_pid "the blog's dev server" "$DEV_PID"
-    DEV_PID=""
-    free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
-    sed -i 's/UrlStrategy = UrlStrategy.LocalePrefixExceptDefault/UrlStrategy = UrlStrategy.HostPerLocale/' "$project/Acme.Blog.Model/StarterModel.cs"
-    build_in "$project" "$WORK/build-blog-model-hosts.log" Acme.Blog.Model -nologo || { tail -40 "$WORK/build-blog-model-hosts.log" >&2; fail "the blog's model with a host for each language didn't build"; }
-    build_in "$project" "$WORK/build-blog-hosts.log" Acme.Blog.slnx -nologo -p:AroniaVerifyManifest=true || { tail -40 "$WORK/build-blog-hosts.log" >&2; fail "the blog with a host for each language didn't build"; }
-    (cd "$project" && exec env "Aronia__Sites__main__Locales__nb__Origin=http://nb.localhost:$CMS_PORT" dotnet aronia dev --pg-port $((DASHBOARD_PORT + 10255)) --text) >"$WORK/dev-blog-hosts.log" 2>&1 &
-    DEV_PID=$!
-    for _ in $(seq 1 1500); do
-      code=0
-      curl -fsS --max-time 60 -o "$WORK/blog-hosts.html" "$site/" 2>/dev/null || code=$?
-      [[ $code != 28 ]] || fail "the razor blog's per-host front page took more than a minute"
-      if [[ $code == 0 ]] && grep -q "The loaf that survives" "$WORK/blog-hosts.html"; then break; fi
-      kill -0 "$DEV_PID" 2>/dev/null || { tail -30 "$WORK/dev-blog-hosts.log" >&2; fail "aronia dev exited (blog, host per language)"; }
-      sleep 0.2
-    done
-    expect_status 200 "$site/" "$WORK/blog-hosts.html"
-    expect_contains "$WORK/blog-hosts.html" "<h1>Weekend projects, finished or not</h1>" "the English front page answers on the English host"
-    expect_status 200 "$site/search" "$WORK/blog-hosts-en-search.html"
-    expect_contains "$WORK/blog-hosts-en-search.html" "<h1>Search</h1>" "the English search answers on the English host"
-    expect_status 200 "$site/sok" "$WORK/blog-hosts-en-sok.html"
-    expect_contains "$WORK/blog-hosts-en-sok.html" "<h1>Search landing</h1>" "a page at /sok is reachable on the English host"
-    code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$CMS_PORT" -o "$WORK/blog-hosts-nb-front.html" -w '%{http_code}' "$site/")"
-    [[ "$code" == "200" ]] || { head -c 2000 "$WORK/blog-hosts-nb-front.html" >&2; fail "the Norwegian front page on the Norwegian host answered $code, not 200"; }
-    expect_contains "$WORK/blog-hosts-nb-front.html" "<h1>Helgeprosjekter, ferdige eller ikke</h1>" "the Norwegian front page answers on the Norwegian host"
-    code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$CMS_PORT" -o "$WORK/blog-hosts-nb-search.html" -w '%{http_code}' "$site/sok")"
-    [[ "$code" == "200" ]] || { head -c 2000 "$WORK/blog-hosts-nb-search.html" >&2; fail "the Norwegian search on the Norwegian host answered $code, not 200"; }
-    expect_contains "$WORK/blog-hosts-nb-search.html" "<h1>Søk</h1>" "the Norwegian search answers on the Norwegian host"
-    code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$CMS_PORT" -o "$WORK/blog-hosts-nb-search-en.html" -w '%{http_code}' "$site/search")"
+    code="$(curl -sS --max-time 5 -H "Host: nb.localhost:$hosts_port" -o "$WORK/blog-hosts-nb-search-en.html" -w '%{http_code}' "$site/search")"
     [[ "$code" == "404" ]] || { head -c 2000 "$WORK/blog-hosts-nb-search-en.html" >&2; fail "the English search on the Norwegian host answered $code, not 404"; }
     ok "each language's search answers on its own host only"
   fi
+  code="$(curl -sS --max-time 5 -H "Host: de.localhost:$hosts_port" -o "$WORK/blog-hosts-de-front.html" -w '%{http_code}' "$site/")"
+  [[ "$code" == "404" ]] || { head -c 2000 "$WORK/blog-hosts-de-front.html" >&2; fail "the German front page on the German host answered $code, not 404"; }
+  sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$WORK/blog-hosts-de-front.html"
+  expect_contains "$WORK/blog-hosts-de-front.html" "<h1>Seite nicht gefunden</h1>" "the German host has no front page"
+  local de_search="/search"
+  [[ "$frontend" == razor ]] && de_search="/suche"
+  code="$(curl -sS --max-time 5 -H "Host: de.localhost:$hosts_port" -D "$WORK/blog-hosts-de-search.headers" -o "$WORK/blog-hosts-de-search.html" -w '%{http_code}' "$site$de_search")"
+  [[ "$code" == "200" ]] || { head -c 2000 "$WORK/blog-hosts-de-search.html" >&2; fail "the German search on the German host answered $code, not 200"; }
+  sed -i -E 's/ data-astro-source-(file|loc)="[^"]*"//g' "$WORK/blog-hosts-de-search.html"
+  expect_contains "$WORK/blog-hosts-de-search.html" "<h1>Suche</h1>" "a language with no front page still has its search page, without a redirect"
   if [[ -n "${ARONIA_E2E_TPL_HOLD:-}" ]]; then echo "  (holding the blog at $site until $ARONIA_E2E_TPL_HOLD is gone)"; while [[ -e "$ARONIA_E2E_TPL_HOLD" ]]; do sleep 1; done; fi
   stop_pid "the blog's dev server" "$DEV_PID"
   DEV_PID=""
   free_after "the blog's dev server" "$CMS_PORT" "$WEB_PORT"
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog.log" | head -40 >&2; fail "the host logged errors (blog)"; }
   ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog-nb.log" | head -40 >&2; fail "the host logged errors (blog, second language)"; }
-  if [[ "$frontend" == razor ]]; then
-    ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog-hosts.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog-hosts.log" | head -40 >&2; fail "the host logged errors (blog, host per language)"; }
-  fi
+  ! grep -qE "(^| )(fail|crit): " "$WORK/dev-blog-hosts.log" || { grep -E -A4 "(^| )(fail|crit): " "$WORK/dev-blog-hosts.log" | head -40 >&2; fail "the host logged errors (blog, host per language)"; }
   front_end_log_clean "at the end"
   ok "nothing failed in the host's log or the front end's"
   only_a_file "$project/Acme.Blog.Cms"

@@ -151,14 +151,7 @@ public sealed class SiteTests
     [Fact]
     public async Task Each_language_search_answers_on_its_own_host_only()
     {
-        var configuration = new Dictionary<string, string?>
-        {
-            ["Aronia:Sites:main:Locales:en:Origin"] = "http://en.example.com",
-            ["Aronia:Sites:main:Locales:nb:Origin"] = "http://nb.example.com",
-        };
-        await using var host = await StartBlogAsync(configuration, hostPerLocale: true);
-        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
-        await PublishAsync(host, new Page { Heading = "Search landing" }, "search", home);
+        await using var host = await StartHostsBlogAsync("http://en.example.com", "http://nb.example.com");
 
         var english = await GetOnAsync(host, "en.example.com", "/search");
         Assert.Contains("<h1>Search</h1>", english, StringComparison.Ordinal);
@@ -167,6 +160,48 @@ public sealed class SiteTests
         var other = await GetOnAsync(host, "other.example.com", "/search");
         Assert.Contains("<h1>Search landing</h1>", other, StringComparison.Ordinal);
         Assert.DoesNotContain("<h1>Search</h1>", other, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_search_route_on_an_ipv6_host_answers_only_to_that_host_and_port()
+    {
+        await using var host = await StartHostsBlogAsync("http://[::1]:5180", "http://[::1]:5181");
+
+        var english = await GetOnAsync(host, "[::1]:5180", "/search");
+        Assert.Contains("<h1>Search</h1>", english, StringComparison.Ordinal);
+        var norwegian = await GetOnAsync(host, "[::1]:5181", "/search");
+        Assert.Contains("<h1>Search</h1>", norwegian, StringComparison.Ordinal);
+        var other = await GetOnAsync(host, "[::1]:5182", "/search");
+        Assert.Contains("<h1>Search landing</h1>", other, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h1>Search</h1>", other, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_search_route_on_an_idn_host_answers_to_its_ascii_and_unicode_names()
+    {
+        await using var host = await StartHostsBlogAsync("http://münchen.example", "http://nürnberg.example");
+
+        var englishAscii = await GetOnAsync(host, "xn--mnchen-3ya.example", "/search");
+        Assert.Contains("<h1>Search</h1>", englishAscii, StringComparison.Ordinal);
+        var englishUnicode = await GetOnAsync(host, "münchen.example", "/search");
+        Assert.Contains("<h1>Search</h1>", englishUnicode, StringComparison.Ordinal);
+        var norwegianAscii = await GetOnAsync(host, "xn--nrnberg-n2a.example", "/search");
+        Assert.Contains("<h1>Search</h1>", norwegianAscii, StringComparison.Ordinal);
+        var other = await GetOnAsync(host, "xn--kln-sna.example", "/search");
+        Assert.Contains("<h1>Search landing</h1>", other, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h1>Search</h1>", other, StringComparison.Ordinal);
+    }
+
+    private static async Task<AroniaTestHost> StartHostsBlogAsync(string englishOrigin, string norwegianOrigin)
+    {
+        var host = await StartBlogAsync(new Dictionary<string, string?>
+        {
+            ["Aronia:Sites:main:Locales:en:Origin"] = englishOrigin,
+            ["Aronia:Sites:main:Locales:nb:Origin"] = norwegianOrigin,
+        }, hostPerLocale: true);
+        var home = await PublishAsync(host, new FrontPage { Name = "Test blog" }, "home");
+        await PublishAsync(host, new Page { Heading = "Search landing" }, "search", home);
+        return host;
     }
 
     private sealed class HostsSite : ISite

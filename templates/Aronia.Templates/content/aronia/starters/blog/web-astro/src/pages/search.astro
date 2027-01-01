@@ -8,8 +8,8 @@ import { endpointUrl, wordsOf } from "../words";
 const locale = await requestLocale(Astro, null);
 Astro.locals.aronia.cacheAtMost(0, "SearchPage");
 const words = wordsOf(locale);
-const searchUrl = endpointUrl(await frontPageUrl(Astro.locals.aronia.client, locale), words.searchPath) ?? "/" + words.searchPath;
-if (searchUrl !== Astro.url.pathname) {
+const searchUrl = endpointUrl(await frontPageUrl(Astro.locals.aronia.client, locale), words.searchPath);
+if (searchUrl !== null && searchUrl !== Astro.url.pathname) {
   return Astro.redirect(searchUrl + Astro.url.search, 307);
 }
 ---

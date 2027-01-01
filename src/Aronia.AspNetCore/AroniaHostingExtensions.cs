@@ -253,6 +253,7 @@ public static class AroniaHostingExtensions
         services.TryAddSingleton<Aronia.Operations.Entries.ISharedAddresses>(sp => sp.GetRequiredService<HostNames>());
         services.TryAddSingleton<IPreviewAdminOrigin, ConfiguredPreviewAdminOrigin>();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, HostNamesPolicy>());
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<MatcherPolicy, HostNamePolicy>());
         services.AddOptions<Aronia.RateLimits.RateLimitOptions>()
             .BindResumable("Aronia:RateLimits", static (configuration, options) => configuration.Bind(options))
             .ValidateOnStart();
