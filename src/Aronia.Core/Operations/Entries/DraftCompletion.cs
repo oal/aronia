@@ -54,6 +54,9 @@ internal static class DraftCompletion
         /// (AddLocale); false emits it before the draft is saved (UpdateEntry creating a variant).
         /// </summary>
         public bool VariantCreatedAfterSave { get; init; }
+
+        /// <summary>The base version ids to record for the changed fields, instead of the draft's or the part's (a discard takes another language's list and its base).</summary>
+        public IReadOnlyDictionary<string, JsonNode?>? Bases { get; init; }
     }
 
     /// <summary>What the handler hands to the completion: the entry after its in-memory changes, the parts to write, and its carry plan.</summary>
@@ -154,7 +157,8 @@ internal static class DraftCompletion
         var draft = await EntryWrites.SaveDraftAsync(ctx, part, write.View, parentId, revision, ct, write.ViewChanged,
             autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
             unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart,
-            carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks, onCheckpoint: write.OnCheckpoint).ConfigureAwait(false);
+            carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks, onCheckpoint: write.OnCheckpoint,
+            bases: write.Bases).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

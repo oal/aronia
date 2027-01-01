@@ -524,25 +524,6 @@ public sealed class MatchedListPublishedSinceTests
     }
 
     /// <summary>
-    /// Only a matched list has another language's version as its base. A title in conflict has no original value when its
-    /// language was never published before, rather than another language's title.
-    /// </summary>
-    [Fact]
-    public async Task A_never_published_languages_title_has_no_base_from_another_language()
-    {
-        await using var host = await StartThreeLocalesAsync();
-        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb"]);
-        var changeset = await CreateChangesetAsync(host, "Title before de is live");
-        (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Neues Formular" }, changeset)).Expect(HttpStatusCode.OK);
-        (await PublishAsync(host, id, "de")).Expect(HttpStatusCode.OK);
-
-        var conflicts = (await EntryAsync(host, id, "de", changeset))["sys"]!["conflicts"]!.AsArray();
-
-        var marker = Assert.Single(conflicts)!;
-        Assert.Equal("title", (string?)marker["field"]);
-        Assert.Null(marker["base"]);
-    }
-    /// <summary>
     /// Issue 1166: de's changeset draft is edited before c is published in the live languages and given a text in de's
     /// shared draft. changesets.updateScheduled merges de's shared draft into its changeset draft from the version the
     /// changeset draft was edited from, so c is kept in every language.
@@ -660,4 +641,163 @@ public sealed class MatchedListPublishedSinceTests
         Assert.Equal(expected, Keys(await EntryAsync(host, id, "en", changeset)));
     }
 
+    /// <summary>
+    /// Issue 1167: nb's changeset draft is discarded after en's older draft (without c) and after c was published in
+    /// every language. nb takes en's list and the version that list was edited from, so adding de from published keeps c.
+    /// </summary>
+    [Theory]
+    [InlineData("label", "a,b,c")]
+    [InlineData("insert", "a,b,c,x")]
+    [InlineData("remove", "a,c")]
+    [InlineData("move", "b,a,c")]
+    public async Task Discarding_a_changeset_draft_takes_the_base_of_the_list_it_takes(string action, string expected)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb", "de"]);
+        var changeset = await CreateChangesetAsync(host, "Older en draft");
+        await ApplyDraftActionAsync(host, id, "en", changeset, "label");
+
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("c", "C en"))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:c].label"] = "C nb" })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:c].label"] = "C de" })).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, id, "en", "nb", "de")).Expect(HttpStatusCode.OK);
+
+        await ApplyDraftActionAsync(host, id, "nb", changeset, action);
+        (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
+            new JsonObject { ["changeset"] = changeset, ["locale"] = "nb" })).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["de"], from: "published")).Expect(HttpStatusCode.OK);
+
+        var keys = expected.Split(',');
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(action == "label" && locale != "de" ? ["a", "b"] : keys, Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
+    /// <summary>
+    /// The source of a discard has its own changeset draft, edited before c was published. What it added, removed or
+    /// moved goes with its list, still based on the version it was edited from: c stays, and a real removal goes.
+    /// </summary>
+    [Theory]
+    [InlineData("label", "a,b,c")]
+    [InlineData("insert", "a,b,x,c")]
+    [InlineData("remove", "a,c")]
+    [InlineData("move", "b,a,c")]
+    public async Task Discarding_a_changeset_draft_takes_the_source_drafts_change_and_base(string action, string expected)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "Source edited before c was published");
+        await ApplyDraftActionAsync(host, id, "en", changeset, action);
+
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("c", "C en"))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:c].label"] = "C nb" })).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, id, "en", "nb")).Expect(HttpStatusCode.OK);
+        await ApplyDraftActionAsync(host, id, "nb", changeset, "label");
+
+        (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
+            new JsonObject { ["changeset"] = changeset, ["locale"] = "nb" })).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["de"], from: "shared")).Expect(HttpStatusCode.OK);
+
+        var keys = expected.Split(',');
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(action == "label" && locale != "de" ? ["a", "b"] : keys, Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
+    /// <summary>The source language of a discard was never published. Its draft's stored base is still what the list it gives was edited from.</summary>
+    [Fact]
+    public async Task Discarding_a_changeset_draft_with_a_never_published_source_takes_its_base()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "a", "b");
+        foreach (var locale in new[] { "nb", "de" })
+        {
+            (await AddLocaleAsync(host, id, locale, "a", "b")).Expect(HttpStatusCode.Created);
+        }
+        (await PublishAsync(host, id, "nb", "de")).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Never published source");
+        await ApplyDraftActionAsync(host, id, "en", changeset, "label");
+
+        (await PatchAsync(host, id, "nb", new JsonObject(), ops: Insert("c", "C nb"))).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:c].label"] = "C de" })).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, id, "nb", "de")).Expect(HttpStatusCode.OK);
+        await ApplyDraftActionAsync(host, id, "nb", changeset, "label");
+
+        (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
+            new JsonObject { ["changeset"] = changeset, ["locale"] = "nb" })).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["de"], from: "published")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(["a", "b", "c"], Keys(await EntryAsync(host, id, "de", changeset)));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "nb", changeset)));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "en", changeset)));
+    }
+
+    /// <summary>c was published in one live language only; the entering language still keeps it after the discard takes an older list.</summary>
+    [Fact]
+    public async Task Discarding_a_changeset_draft_keeps_an_item_published_in_one_language()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "Older en draft");
+        await ApplyDraftActionAsync(host, id, "en", changeset, "label");
+        (await PatchAsync(host, id, "nb", new JsonObject(), ops: Insert("c", "C nb"))).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, id, "nb")).Expect(HttpStatusCode.OK);
+        await ApplyDraftActionAsync(host, id, "nb", changeset, "label");
+
+        (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
+            new JsonObject { ["changeset"] = changeset, ["locale"] = "nb" })).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["de"], from: "shared")).Expect(HttpStatusCode.OK);
+
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["a", "b", "c"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
+    /// <summary>
+    /// A language added in the changeset from another language's changeset draft takes its list and the version that
+    /// list was edited from, so an item published since is not a removal there.
+    /// </summary>
+    [Fact]
+    public async Task A_language_added_from_an_older_changeset_draft_takes_its_base()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host, "a", "b");
+        (await AddLocaleAsync(host, id, "nb", "a", "b")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id, "en", "nb")).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Older nb draft");
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:a].label"] = "Edited nb" }, changeset)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("c", "C en"))).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, id, "en")).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "de",
+            ["changeset"] = changeset,
+            ["from"] = "nb",
+            ["fields"] = new JsonObject { ["title"] = "Formular" },
+        })).Expect(HttpStatusCode.Created);
+        (await AddEntryAsync(host, changeset, id, ["en"], from: "published")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(["a", "b", "c"], Keys(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "de", changeset)));
+    }
+
+    [Fact]
+    public async Task A_never_published_languages_title_has_no_base_from_another_language()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb"]);
+        var changeset = await CreateChangesetAsync(host, "Title before de is live");
+        (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Neues Formular" }, changeset)).Expect(HttpStatusCode.OK);
+        (await PublishAsync(host, id, "de")).Expect(HttpStatusCode.OK);
+
+        var conflicts = (await EntryAsync(host, id, "de", changeset))["sys"]!["conflicts"]!.AsArray();
+
+        var marker = Assert.Single(conflicts)!;
+        Assert.Equal("title", (string?)marker["field"]);
+        Assert.Null(marker["base"]);
+    }
 }
