@@ -336,11 +336,15 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
     /// <summary>
     /// Embedding a shared component in an entry that more readers can see than the shared entry lets read it makes its content
     /// more public, so it needs <c>content.visibility</c>, as any other widening does (docs/spec/09-security.md#visibility-m20).
-    /// The readers are the page's effective visibility in the layer joined with the visibility of the field holding it.
+    /// The readers are the page's effective visibility in the layer joined with the visibility of the field holding it. A page
+    /// that was never live could be moved under a public parent before its first publish without asking for anything, so only
+    /// its own, its type's and the field's visibility count for it.
     /// </summary>
     private static async ValueTask RequirePermissionToWidenAsync(OperationContext ctx, LoadedEntry loaded, string path, Guid shared, CancellationToken ct)
     {
-        var page = await LayerVisibility.EffectiveAsync(ctx, loaded, ct, includeLastLive: true).ConfigureAwait(false);
+        var page = loaded.WasEverLive
+            ? await LayerVisibility.EffectiveAsync(ctx, loaded, ct, includeLastLive: true).ConfigureAwait(false)
+            : Visibilities.Effective(loaded.Type, loaded.Visibility, null);
         page = page.And(loaded.Type.FindField(EntryWrites.TopField(path))?.Visibility ?? VisibilityRule.Public);
         var sharedValue = (await ctx.Content.GetEffectiveVisibilitiesAsync([shared], ct).ConfigureAwait(false)).GetValueOrDefault(shared);
         var component = VisibilityRule.Parse(sharedValue);

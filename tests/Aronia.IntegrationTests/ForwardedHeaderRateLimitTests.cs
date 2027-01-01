@@ -257,7 +257,8 @@ public sealed class ForwardedHeaderRateLimitTests
     public async Task Each_unapplied_forwarding_header_warns_once_and_a_known_proxy_is_silent(string header)
     {
         var logs = new CapturingLoggerProvider();
-        await using (var host = await StartAsync(logs: logs))
+        await using (var host = await StartAsync(logs: logs,
+            extra: header == "X-Forwarded-Host" ? new Dictionary<string, string?> { ["Aronia:ForwardedHeaders:ForwardHost"] = "true" } : null))
         {
             host.RemoteAddress = Attacker;
             for (var i = 0; i < 3; i++)
@@ -288,7 +289,7 @@ public sealed class ForwardedHeaderRateLimitTests
     }
 
     [Fact]
-    public async Task A_known_proxys_X_Forwarded_Host_is_not_applied_or_removed_without_ForwardHost()
+    public async Task A_known_proxys_X_Forwarded_Host_is_ignored_silently_without_ForwardHost()
     {
         var logs = new CapturingLoggerProvider();
         await using var host = await StartAsync(knownProxies: Proxy.ToString(), logs: logs);
@@ -297,9 +298,22 @@ public sealed class ForwardedHeaderRateLimitTests
         {
             Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedHost: "www.example.com")).StatusCode);
         }
-        // Nothing applied it, so it stays on the request and the one warning says how to turn it on.
-        var warning = Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("X-Forwarded-Host", StringComparison.Ordinal));
-        Assert.Contains("Aronia:ForwardedHeaders:ForwardHost", warning.Message, StringComparison.Ordinal);
+        // The proxy isn't misconfigured: the host simply doesn't apply X-Forwarded-Host unless ForwardHost is on,
+        // so no warning is logged.
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unknown_proxys_X_Forwarded_Host_without_ForwardHost_is_ignored_silently()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await StartAsync(logs: logs);
+        host.RemoteAddress = Attacker;
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedHost: "www.example.com")).StatusCode);
+        }
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
     }
 
     [Fact]

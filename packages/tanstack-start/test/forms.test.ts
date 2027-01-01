@@ -107,10 +107,11 @@ describe("aroniaHandler with forms", () => {
 
   it("passes publicOrigins to the form endpoint and the preview entry behind a proxy", async () => {
     const origin = "https://public.example.com";
+    const other = "https://other.example.org";
     const internal = "http://internal.example";
-    const formAt = () => post(`${internal}${FORM_ENDPOINT}`, jsonBody(), "application/json", { Origin: origin });
-    const previewAt = () =>
-      post(`${internal}/__aronia/preview`, new URLSearchParams({ token: PREVIEW_TOKEN, path: "/contact" }).toString(), "application/x-www-form-urlencoded", { Origin: origin });
+    const formAt = (sentBy = origin) => post(`${internal}${FORM_ENDPOINT}`, jsonBody(), "application/json", { Origin: sentBy });
+    const previewAt = (sentBy = origin) =>
+      post(`${internal}/__aronia/preview`, new URLSearchParams({ token: PREVIEW_TOKEN, path: "/contact" }).toString(), "application/x-www-form-urlencoded", { Origin: sentBy });
 
     const { fetchImpl } = cmsAnswer(sent);
     const without = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, forms: { visitorAddress: () => null, token: "ars_token" } });
@@ -120,6 +121,8 @@ describe("aroniaHandler with forms", () => {
     const withOrigins = aroniaHandler({ baseUrl: "https://cms.example.com", fetch: fetchImpl, forms: { visitorAddress: () => null, token: "ars_token" }, publicOrigins: [origin] });
     expect((await withOrigins(formAt(), async () => new Response("app"))).status).toBe(200);
     expect((await withOrigins(previewAt(), async () => new Response("app"))).status).toBe(303);
+    expect((await withOrigins(formAt(other), async () => new Response("app"))).status).toBe(403);
+    expect((await withOrigins(previewAt(other), async () => new Response("app"))).status).toBe(403);
   });
 
   it("sends the handler's site option, and forms.site wins over it", async () => {

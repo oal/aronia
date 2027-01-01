@@ -182,11 +182,12 @@ describe("POST /__aronia/form in the middleware", () => {
 
   it("passes publicOrigins to the form endpoint and the preview entry behind a proxy", async () => {
     const origin = "https://public.example.com";
+    const other = "https://other.example.org";
     const internal = "http://internal.example";
-    const formAt = (url: string) =>
+    const formAt = (url: string, sentBy = origin) =>
       new Request(url + FORM_ENDPOINT, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Origin: origin },
+        headers: { "Content-Type": "application/json", Origin: sentBy },
         body: JSON.stringify({
           id: "0195f0e0-0000-7000-8000-000000000002",
           form: FORM_ID,
@@ -197,10 +198,10 @@ describe("POST /__aronia/form in the middleware", () => {
           hidden: "",
         }),
       });
-    const previewAt = (url: string) =>
+    const previewAt = (url: string, sentBy = origin) =>
       new Request(url + "/__aronia/preview", {
         method: "POST",
-        headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: sentBy },
         body: new URLSearchParams({ token: PREVIEW_TOKEN, path: "/contact" }).toString(),
       });
 
@@ -211,6 +212,8 @@ describe("POST /__aronia/form in the middleware", () => {
     const withOrigins = make({ publicOrigins: [origin] });
     expect((await run(withOrigins, formAt(internal))).status).toBe(200);
     expect((await run(withOrigins, previewAt(internal))).status).toBe(303);
+    expect((await run(withOrigins, formAt(internal, other))).status).toBe(403);
+    expect((await run(withOrigins, previewAt(internal, other))).status).toBe(403);
   });
 
   it("answers 405, 403, 415, 400 and 413 with no-store, protective headers and nothing sent", async () => {

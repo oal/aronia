@@ -214,8 +214,8 @@ below). The principles below hold for all of these.
     network, and since M10-B a loopback request carrying forwarding headers is never exempt. A request whose forwarding
     headers nothing applied (its sender isn't a known proxy, or the header is `Forwarded`, which isn't read) counts as
     the sender's own network. Outside development the host logs one warning the first time it sees such a request (an
-    `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` or `Forwarded` header still on the request), on any endpoint and whether or
-    not rate limits are enabled, naming the address and the key to set: add it to `KnownProxies` (or `KnownNetworks`)
+    `X-Forwarded-For`, `X-Forwarded-Proto` or `Forwarded` header still on it, or `X-Forwarded-Host` with `ForwardHost` on), on any endpoint, rate limits or not,
+    naming the address and the key to set: add it to `KnownProxies` (or `KnownNetworks`)
     if it is the proxy; otherwise a client sent the header itself and it was ignored. The warning isn't repeated, so a
     visitor can't fill the log by sending the header.
   - **Upgrading from M7.** Built-in users are on by default (`Aronia:Identity:BuiltInUsers`), so an M7 deployment
@@ -1434,8 +1434,8 @@ Rules for purging:
   the pages under it that follow, a type's minimum) now tags `e:` of each entry whose published values reference it, and
   a changeset's publish carries its visibility tags (and its cascaded pages') on its own event, the one revalidation
   reads.
-- **A field's visibility step purges** (adding, changing or removing `[Visibility]` on a field), so no shared cache keeps
-  the field: its `purgeType` action names `s:{site}` and `x:{site}` for every site and the type's listings, on `schema.applied`.
+- **A field's visibility step purges** (a field's `[Visibility]` added, changed or removed), so no shared cache keeps it:
+  `purgeType` names `s:{site}` and `x:{site}` for every site and the type's listings, on `schema.applied`.
 - **Routed pages outside the tree** (pattern-routed, mounted) name their site's `r:` tags too when their visibility changes.
 - **A public webhook sends ids only.** With `visibility: public`, an event of an entry the public doesn't read (its
   effective visibility when dispatched; unknown counts as not public) has no document, `payload` `null` and empty `cacheTags`,
@@ -1450,11 +1450,11 @@ Rules for purging:
   never live has no earlier readers, so its first publish widens nothing. The widening entries are observed, so an
   agent's confirm token for a publish binds to them. A person's publish asks no confirm token: `changesets.diff`'s
   `visibility` shows the widening.
-- **A copy keeps its source's readers.** `entries.duplicate` gives the copy its source's effective visibility;
+- **A copy keeps its source's readers.** `entries.duplicate` copies its source's effective visibility;
   `components.extract` gives the shared entry the page's effective visibility joined with the field's. Both also count
-  the last live visibility while unpublished. Extract warns (`sharedRestricted`) when not public, refuses a component
-  under two requirements or in an authoring-only field (`usage`/`notSupported`). Neither needs `content.visibility`;
-  inlining a component with fewer readers than the page or field does.
+  stored published visibility. Extract warns (`sharedRestricted`) when not public and refuses an authoring-only field;
+  either refuses two requirements (`usage`/`notSupported`). Neither needs `content.visibility`; inlining a component
+  with fewer readers than the page or field does, and a never-live page counts only its own, type and field visibility.
 - **Sync needs `content.visibility` when a pull's or push's steps change any entry's visibility**, also to public.
 - **The required-reference rule covers the pages that narrow with a section:** the placed descendants that narrow with a
   page are checked too, as the cascade will compute them, referrers under the page included.

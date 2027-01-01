@@ -212,6 +212,43 @@ public sealed class RepublishedVisibilityTests
             .Expect(HttpStatusCode.OK);
     }
 
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("members", true)]
+    public async Task Inlining_a_restricted_shared_component_into_a_never_live_entry_counts_only_its_own_visibility(string? own, bool allowed)
+    {
+        await using var host = await Hosts.StartAsync(PublisherRole());
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var section = Entries.Article("section", "Section", author, parent: root);
+        section["visibility"] = new JsonArray("members");
+        var sectionId = await Entries.CreateAndPublishAsync(host, section);
+        var shared = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "hero", ["locale"] = "en", ["visibility"] = new JsonArray("members"),
+            ["fields"] = new JsonObject { ["headline"] = "For members", ["callToAction"] = null },
+        });
+        var body = Entries.Article("page", "Page", author, parent: sectionId,
+            extra: new JsonObject { ["feature"] = new JsonObject { ["key"] = "s1", ["type"] = "hero", ["ref"] = shared } });
+        if (own is not null)
+        {
+            body["visibility"] = new JsonArray(own);
+        }
+        var page = await Entries.CreateAsync(host, body);
+        using var publisher = await PublisherAsync(host);
+
+        // A never-live page can be moved to a public parent before its first publish without asking for anything, so
+        // the inherited members visibility doesn't make it narrower than the shared component.
+        var inline = await publisher.PostJson($"entries/{page}/components/s1/inline", new JsonObject { ["locale"] = "en" });
+        if (allowed)
+        {
+            inline.Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            inline.Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        }
+    }
+
     [Fact]
     public async Task Extracting_a_component_from_a_page_taken_down_and_moved_to_a_public_parent_keeps_its_readers()
     {

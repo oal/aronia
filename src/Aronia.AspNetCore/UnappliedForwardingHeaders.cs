@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 
 namespace Aronia.AspNetCore;
 
@@ -24,10 +25,10 @@ internal sealed class UnappliedForwardingHeaders
     /// <c>Forwarded</c>, which it doesn't read. A known proxy's are applied and removed, so only headers nothing
     /// applied remain.
     /// </summary>
-    public static bool Present(HttpRequest request) =>
+    public static bool Present(HttpRequest request, bool forwardHost) =>
         request.Headers.ContainsKey("X-Forwarded-For")
         || request.Headers.ContainsKey("X-Forwarded-Proto")
-        || request.Headers.ContainsKey("X-Forwarded-Host")
+        || (forwardHost && request.Headers.ContainsKey("X-Forwarded-Host"))
         || request.Headers.ContainsKey("Forwarded");
 }
 
@@ -50,12 +51,13 @@ internal sealed class UnappliedForwardingHeadersStartupFilter : IStartupFilter
                 }
                 finally
                 {
-                    if (UnappliedForwardingHeaders.Present(context.Request)
+                    var forwardHost = context.RequestServices.GetRequiredService<IOptions<ForwardedHeadersSettings>>().Value.ForwardHost;
+                    if (UnappliedForwardingHeaders.Present(context.Request, forwardHost)
                         && context.RequestServices.GetRequiredService<UnappliedForwardingHeaders>().ShouldWarn())
                     {
                         var address = context.Connection.RemoteIpAddress?.ToString() ?? "an unknown address";
                         context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Aronia.ForwardedHeaders").LogWarning(
-                            "A request from {Address} carries X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host or Forwarded that wasn't applied (the address isn't a known proxy, X-Forwarded-Host is not applied unless Aronia:ForwardedHeaders:ForwardHost is true, or the header is Forwarded, which isn't read). If it is your reverse proxy, add it to Aronia:ForwardedHeaders:KnownProxies (or KnownNetworks), such as 10.0.0.10 or 10.0.2.0/24; set Aronia:ForwardedHeaders:ForwardHost to true only if it overwrites X-Forwarded-Host; if not, a client sent the header itself and it was rightly ignored (docs/spec/09-security.md#identity).",
+                            "A request from {Address} carries X-Forwarded-For, X-Forwarded-Proto, X-Forwarded-Host or Forwarded that wasn't applied (the address isn't a known proxy, or the header is Forwarded, which isn't read; X-Forwarded-Host is only applied with Aronia:ForwardedHeaders:ForwardHost true, and is otherwise ignored silently). If it is your reverse proxy, add it to Aronia:ForwardedHeaders:KnownProxies (or KnownNetworks), such as 10.0.0.10 or 10.0.2.0/24; if not, a client sent the header itself and it was rightly ignored (docs/spec/09-security.md#identity).",
                             address);
                     }
                 }

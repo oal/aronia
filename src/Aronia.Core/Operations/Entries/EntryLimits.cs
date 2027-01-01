@@ -409,7 +409,10 @@ internal static class EntryLimits
         var matchedItems = await MatchedWrites.MayChangeItemsAsync(ctx, loaded, locale, ct).ConfigureAwait(false);
         // A copy hangs where the original does, and is the actor's own (DuplicateEntryHandler); the invariant part asks the most.
         var copy = new EntryPlace(Guid.Empty, loaded.Entry.SiteId, loaded.Type.Key, [null], ctx.Actor.Id, [Guid.Empty, .. chain.Skip(1)]);
-        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems) { Duplicate = !loaded.Type.IsSingleton && Allowed(copy).Contains(Permissions.ContentWrite) };
+        // A source two visibility requirements hold can't be duplicated: an entry's own visibility names only one requirement.
+        var duplicate = !loaded.Type.IsSingleton && Allowed(copy).Contains(Permissions.ContentWrite)
+            && (await LayerVisibility.EffectiveAsync(ctx, loaded, ct, includeLastLive: true).ConfigureAwait(false)).Requirements.Count <= 1;
+        return new EntryRights(Allowed(variant), Allowed(invariant), matchedItems) { Duplicate = duplicate };
     }
 
     /// <summary>
