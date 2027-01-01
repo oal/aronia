@@ -175,12 +175,9 @@ internal static class AdminSectionIcons
 {
     public static readonly IReadOnlyList<string> Names =
     [
-        "home", "changesets", "settings", "chart", "inbox", "content", "folder", "pencil", "trash", "restore",
-        "menu", "filter", "close", "chevronDown", "chevronUp", "chevronRight", "arrowLeft", "arrowRight", "check",
-        "plus", "copy", "more", "history", "arrowUp", "arrowDown", "upload", "alert", "review", "clock", "agent",
-        "mine", "system", "play", "bolt", "people", "signOut", "globe", "key", "link", "site", "preview",
-        "external", "reload", "desktop", "tablet", "phone", "collapse", "expand", "info", "image", "search",
-        "grid", "list", "video", "audio", "file", "focus", "lock", "point", "swap", "spark",
+        "home", "inbox", "folder", "pencil", "trash", "restore", "menu", "filter", "close", "chevronDown",
+        "chevronUp", "chevronRight", "arrowLeft", "arrowRight", "check", "plus", "copy", "more", "history", "arrowUp",
+        "arrowDown", "upload", "alert", "clock", "info", "search", "external", "reload", "link", "globe",
     ];
 }
 
@@ -264,11 +261,6 @@ internal static class AdminExtensionLoader
             if (!names.Add(name))
             {
                 failures.Add($"The admin extension '{name}' is registered twice. Register each admin extension once with AddAdminExtension().");
-                continue;
-            }
-            if (AdminExtensionRegistry.ReservedNames.Contains(name, StringComparer.OrdinalIgnoreCase))
-            {
-                failures.Add($"The admin extension '{name}' has the name of one of the admin's own addresses. Choose another name for it.");
                 continue;
             }
             if (!TryReadSection(name, declaration.Sections, catalog, failures, out var section))
@@ -402,6 +394,11 @@ internal static class AdminExtensionLoader
         if (calls.Count > 1)
         {
             failures.Add($"The admin extension '{name}' calls Section() more than once. An extension has one section.");
+            return false;
+        }
+        if (AdminExtensionRegistry.ReservedNames.Contains(name, StringComparer.OrdinalIgnoreCase))
+        {
+            failures.Add($"The admin extension '{name}' has the name of one of the admin's own addresses. Choose another name for it.");
             return false;
         }
         var declaration = calls[0];

@@ -8,7 +8,7 @@ import { useApp, useAccess } from "../../app.js";
 import { DocumentPage } from "../../components/DocumentPage.js";
 import { whenFocusIsLost } from "../../components/focus.js";
 import { LeaveQuestion } from "../../components/LeaveQuestion.js";
-import { Loading } from "../../components/Problem.js";
+import { ProblemNotice } from "../../components/Problem.js";
 import { NotFound } from "../../components/Shell.js";
 import { sectionShown, sectionTitle } from "../../components/sections.js";
 import { Button, Notice } from "../../components/ui.js";
@@ -16,15 +16,18 @@ import { useI18n } from "../../i18n/i18n.js";
 import { upgraded } from "../../lazyPage.js";
 import type { AdminExtensionConfig } from "../../config.js";
 import { useExtension } from "../loader.js";
-import { ADMIN_EXTENSIONS_API_VERSION } from "../runtime.js";
+import { ADMIN_EXTENSIONS_API_VERSION } from "../version.js";
 import { LeaveRequestContext, SectionNameContext, type LeaveRequest } from "./context.js";
+import { SectionLoading } from "./SectionLoading.js";
 
-/** A script that is there sooner shows no sign that it loads, or the sign would only flash by. */
-export const LOADING_SIGN_MS = 400;
+export { LOADING_SIGN_MS, SectionLoading } from "./SectionLoading.js";
 
 /** How long the extension's first page has to draw a heading that can take the focus. */
 const HEADING_TRIES = 40;
 const HEADING_MS = 50;
+
+const NO_LEAVE_TEXTS = { title: "", text: "", stay: "", leave: "" };
+const noop = () => undefined;
 
 /** The decoded path segments after the section's name. The router gives `_splat` decoded already. */
 export function sectionPath(splat: string | undefined): string[] {
@@ -53,31 +56,30 @@ export interface SectionPageProps {
 
 export function SectionPage({ name, splat, search }: SectionPageProps): ReactNode {
   const { config } = useApp();
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const access = useAccess();
   const extension = config.extensions.find((entry) => entry.name === name);
   const section = extension?.section;
   if (extension === undefined || section === undefined) return <NotFound />;
+  const title = sectionTitle(section, lang, extension.name);
+  if (access.isError && access.data === undefined) {
+    return (
+      <div data-testid="section-access-failed">
+        <DocumentPage title={title}>
+          <ProblemNotice error={access.error}>
+            <div className="buttons">
+              <Button onPress={() => void access.refetch()} data-testid="section-access-retry">
+                {t("common.retry")}
+              </Button>
+            </div>
+          </ProblemNotice>
+        </DocumentPage>
+      </div>
+    );
+  }
   const allowed = sectionShown(section, access.data);
   if (!allowed && !access.isPending) return <NotFound />;
-  return <SectionHost key={extension.name} config={extension} allowed={allowed} title={sectionTitle(section, lang, extension.name)} path={splat ?? ""} search={search} />;
-}
-
-/** The section's title while its script loads. The sign that it does comes under it after a moment, so nothing moves. */
-export function SectionLoading({ title }: { title: string }): ReactNode {
-  const { t } = useI18n();
-  const page = useRef<HTMLDivElement | null>(null);
-  const [signed, setSigned] = useState(false);
-  useEffect(() => {
-    if (focusIsFree()) headingIn(page.current)?.focus();
-    const timer = setTimeout(() => setSigned(true), LOADING_SIGN_MS);
-    return () => clearTimeout(timer);
-  }, []);
-  return (
-    <div ref={page} data-testid="section-loading">
-      <DocumentPage title={title}>{signed ? <Loading label={t("common.loading")} /> : null}</DocumentPage>
-    </div>
-  );
+  return <SectionHost key={extension.name} config={extension} allowed={allowed} title={title} path={splat ?? ""} search={search} />;
 }
 
 /** Why the section isn't there: `load` its script didn't come, `render` it threw, `version` it is for another API, `missing` its script has no section. */
@@ -168,6 +170,9 @@ function SectionHost({
   const [thrownAt, setThrownAt] = useState<string | null>(null);
   const [notLoaded, setNotLoaded] = useState(false);
   const [leaveRequest, setLeaveRequest] = useState<LeaveRequest | null>(null);
+  const lastLeave = useRef<LeaveRequest | null>(null);
+  if (leaveRequest !== null) lastLeave.current = leaveRequest;
+  const shownLeave = leaveRequest ?? lastLeave.current;
   const sectionRef = useRef<HTMLDivElement | null>(null);
   const userMoved = useRef(false);
   const Page = state.status === "ready" ? state.module.section?.component : undefined;
@@ -248,7 +253,13 @@ function SectionHost({
             <Page path={sectionPath(path)} search={search} />
           </div>
         </SectionErrorBoundary>
-        {leaveRequest === null ? null : <LeaveQuestion isOpen {...leaveRequest.texts} onStay={leaveRequest.stay} onLeave={leaveRequest.leave} testId="section-leave" />}
+        <LeaveQuestion
+          isOpen={leaveRequest !== null}
+          {...(shownLeave?.texts ?? NO_LEAVE_TEXTS)}
+          onStay={shownLeave?.stay ?? noop}
+          onLeave={shownLeave?.leave ?? noop}
+          testId="section-leave"
+        />
       </LeaveRequestContext.Provider>
     </SectionNameContext.Provider>
   );

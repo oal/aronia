@@ -9,7 +9,8 @@ import { StoryRouter } from "../../../testing/StoryRouter.js";
 import { SectionNameContext } from "./context.js";
 import { EntryLink, SectionLink } from "./runtime.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { SectionFailure, SectionLoading, SectionPage, type SectionFailureKind } from "./SectionHost.js";
+import { SectionFailure, SectionPage, type SectionFailureKind } from "./SectionHost.js";
+import { SectionLoading } from "./SectionLoading.js";
 
 const TITLES: Readonly<Record<string, string>> = { en: "Opening hours", nb: "Åpningstider", da: "Åbningstider", sv: "Öppettider", de: "Öffnungszeiten", fr: "Horaires d'ouverture" };
 const LONG = { en: "Opening hours and seasonal closures for every branch", nb: "Åpningstider og sesongstengte dager for alle avdelinger", de: "Öffnungszeiten und saisonale Schließtage aller Zweigstellen" };

@@ -2,6 +2,46 @@
 // extension's default export adds, what the admin gives its component, the links and the question before leaving.
 import type { ComponentType, ReactNode } from "react";
 
+/**
+ * The admin's icons an extension's section may use (the short list the extension API offers, checked by the host at
+ * startup). tests/fixtures/admin-sections/icons.json keeps this list, the host's and the admin's together.
+ */
+export const ADMIN_ICON_NAMES = [
+  "home",
+  "inbox",
+  "folder",
+  "pencil",
+  "trash",
+  "restore",
+  "menu",
+  "filter",
+  "close",
+  "chevronDown",
+  "chevronUp",
+  "chevronRight",
+  "arrowLeft",
+  "arrowRight",
+  "check",
+  "plus",
+  "copy",
+  "more",
+  "history",
+  "arrowUp",
+  "arrowDown",
+  "upload",
+  "alert",
+  "clock",
+  "info",
+  "search",
+  "external",
+  "reload",
+  "link",
+  "globe",
+] as const;
+
+/** One of the admin's icons, by name. */
+export type AdminIconName = (typeof ADMIN_ICON_NAMES)[number];
+
 /** What the admin gives a section's page. */
 export interface SectionProps {
   /** The rest of the address after the section's name, decoded: `["form-1", "spam"]`, or empty at its root. */

@@ -4,7 +4,8 @@ import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
 import { parseExactly, searchAsText } from "./extensions/sections/search.js";
-import { SectionPage } from "./extensions/sections/SectionHost.js";
+import { SectionLoading } from "./extensions/sections/SectionLoading.js";
+import { sectionTitle } from "./components/sections.js";
 import { readEditorSearch, type EditorSearch } from "./editor/search.js";
 import { readPreviewSearch, type PreviewSearch } from "./editor/preview/address.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
@@ -22,7 +23,7 @@ import { Section } from "./pages/content/Section.js";
 import { SitesOverview } from "./pages/content/SitesOverview.js";
 import { TypeList } from "./pages/content/TypeList.js";
 import { readAssetSearch, type AssetSearch } from "./pages/assets/search.js";
-import { useSite, useWorkingIn } from "./app.js";
+import { useApp, useSite, useWorkingIn } from "./app.js";
 import { EmptyState, PageHeader } from "./components/ui.js";
 import { Connections } from "./pages/Connections.js";
 import { Passkeys } from "./pages/Passkeys.js";
@@ -497,6 +498,9 @@ const events = createRoute({
 /** The sites as the host has them, for everybody: it asks for no permission. */
 const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: () => <Suspense fallback={<EditorLoading />}><SiteSettings /></Suspense> });
 
+/** The section host loads when first opened (its own chunk). */
+const SectionPage = lazyPage(() => import("./extensions/sections/SectionHost.js").then((m) => ({ default: m.SectionPage })));
+
 /**
  * One route for every section an admin extension adds (ADR 0047): `/$section/$`.
  * The extension's name is the first segment, the rest of the address is its own path, and the admin's own routes win.
@@ -508,7 +512,14 @@ const extensionSection = createRoute({
     const { section: name, _splat } = extensionSection.useParams();
     const search = extensionSection.useSearch();
     const text = useMemo(() => searchAsText(search), [search]);
-    return <SectionPage name={name} splat={_splat} search={text} />;
+    const { config } = useApp();
+    const { lang } = useI18n();
+    const section = config.extensions.find((entry) => entry.name === name)?.section;
+    return (
+      <Suspense fallback={section === undefined ? null : <SectionLoading title={sectionTitle(section, lang, name)} />}>
+        <SectionPage name={name} splat={_splat} search={text} />
+      </Suspense>
+    );
   },
 });
 

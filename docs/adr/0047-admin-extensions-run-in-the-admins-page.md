@@ -26,8 +26,8 @@ extension is a script the host serves and the admin loads into its own page, wit
   put there on purpose.
 - **An extension adds no field kinds.** A custom editor edits a value of a kind the core knows, so storage, validation, the APIs, generated types and comparison work
   without the extension. Rich text, references, files and lists with keyed items keep their editors, which carry rules the core depends on.
-- **A section is at `/admin/{extension}`.** An extension declares one section in C# with its titles, icon and the operations that show it, and the admin's own addresses
-  are refused at startup. The admin serves it at one route, gives its component the rest of the address, and offers its own links and hooks for moving inside it.
+- **A section is at `/admin/{extension}`.** An extension declares one section in C# with its titles, icon and the operations that show it, and a section named as one of the admin's own addresses
+  is refused at startup. The admin serves it at one route, gives its component the rest of the address, and offers its own links and hooks for moving inside it.
 
 ## Consequences
 

@@ -10574,6 +10574,94 @@ export async function extensionsFlow({ browser, host, storageState, out, dev }) 
     await v.context.close();
   }
   ok("the section's title stays in its place from loading to its own page, and a failure says what to do, in English and German, light and dark, and at 320 px");
+
+  // 10. Staying in a section's leave question by keyboard keeps the focus on its link: 20 times with Escape and 20 with Enter.
+  const unsavedScript = `
+import { createElement as h, useState } from "react";
+import { defineExtension, SectionLink, useLeaveQuestion } from "@aronia-cms/admin-extensions";
+function Unsaved() {
+  const [dirty, setDirty] = useState(true);
+  useLeaveQuestion(dirty, { title: "Leave opening hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+  return h("div", null,
+    h("h1", null, "Unsaved opening hours"),
+    h("button", { type: "button", onClick: () => setDirty(false) }, "Save"),
+    h(SectionLink, { path: ["other"], className: "text-link", "data-testid": "unsaved-link" }, "Other page"),
+  );
+}
+export default defineExtension({ section: { component: Unsaved } });
+`;
+  const k = await open({ storageState });
+  await k.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: unsavedScript }));
+  await k.page.goto(`${host}/admin/opening-hours`);
+  await k.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Unsaved opening hours" }).waitFor({ timeout: 15_000 });
+  const unsavedLink = k.page.getByTestId("unsaved-link");
+  for (const key of ["Escape", "Enter"]) {
+    for (let i = 0; i < 20; i++) {
+      await unsavedLink.focus();
+      await k.page.keyboard.press("Enter");
+      const dialog = k.page.getByTestId("section-leave-dialog");
+      await dialog.waitFor({ timeout: 10_000 });
+      await until(`the stay button isn't focused (${key}, ${i + 1} of 20)`, () => k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "section-leave-stay"), 20);
+      await k.page.keyboard.press(key);
+      await dialog.waitFor({ state: "detached", timeout: 10_000 });
+      await until(
+        async () => `after staying with ${key} (${i + 1} of 20), the focus is on ${JSON.stringify(await k.page.evaluate(() => ({ testid: document.activeElement?.getAttribute("data-testid"), body: document.activeElement === document.body })))}`,
+        async () => k.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "unsaved-link"),
+        20,
+      );
+    }
+  }
+  await k.context.close();
+  ok("staying in a section's leave question with Escape or Enter gives the focus back to its link, 20 times each");
+
+  // 11. At 320 px the panel's foot stays on one line in German and French without an extension, and wraps only with a fifth link.
+  const footLayout = async (page, label) => {
+    await page.locator(".panel-nav-foot .nav-list").waitFor({ timeout: 15_000 });
+    const layout = await page.locator(".panel-nav-foot .nav-list").evaluate((list) => {
+      const style = getComputedStyle(list);
+      return {
+        count: list.children.length,
+        wrap: style.flexWrap,
+        justify: style.justifyContent,
+        tops: [...list.children].map((item) => Math.round(item.getBoundingClientRect().top)),
+      };
+    });
+    const lines = new Set(layout.tops).size;
+    const expectedWrap = layout.count >= 5 ? "wrap" : "nowrap";
+    const expectedJustify = layout.count >= 5 ? ["flex-start", "flow-start"] : ["space-between"];
+    if (layout.wrap !== expectedWrap) fail(`${label}: ${layout.count} links have flex-wrap ${layout.wrap}, expected ${expectedWrap}`);
+    if (!expectedJustify.includes(layout.justify)) fail(`${label}: the foot has justify-content ${layout.justify}, expected ${expectedJustify.join(" or ")}`);
+    if (layout.count < 5 && lines !== 1) fail(`${label}: the foot takes ${lines} lines without a fifth link: ${layout.tops.join(", ")}`);
+    return layout;
+  };
+  for (const lang of ["de", "fr"]) {
+    const v = await open({ storageState, lang, viewport: phone });
+    await v.page.route(`${host}/admin/opening-hours`, async (route) => {
+      const response = await route.fetch();
+      const html = await response.text();
+      const meta = /<meta name="aronia-config" content="([^"]*)" \/>/.exec(html);
+      if (meta === null) fail("the admin page has no aronia-config meta");
+      const decoded = meta[1].replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+      const config = JSON.parse(decoded);
+      delete config.extensions;
+      const encoded = JSON.stringify(config).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+      await route.fulfill({ response, body: html.replace(meta[0], `<meta name="aronia-config" content="${encoded}" />`) });
+    });
+    await v.page.goto(`${host}/admin/opening-hours`);
+    await v.page.getByTestId("panel-toggle").click();
+    const without = await footLayout(v.page, `${lang} at 320 px without an extension`);
+    if (without.count >= 5) fail(`${lang} at 320 px without an extension has ${without.count} links`);
+    await v.context.close();
+
+    const w = await open({ storageState, lang, viewport: phone });
+    await w.page.goto(`${host}/admin/opening-hours`);
+    await w.page.getByTestId("panel-toggle").click();
+    const withExtension = await footLayout(w.page, `${lang} at 320 px with an extension`);
+    if (withExtension.count < 5) fail(`${lang} at 320 px with an extension has only ${withExtension.count} links`);
+    await w.context.close();
+  }
+  ok("at 320 px the panel's foot is one line in German and French without an extension, and wraps with its fifth link");
+
   return written;
 }
 

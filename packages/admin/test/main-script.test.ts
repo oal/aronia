@@ -26,3 +26,8 @@ it("leaves the field editors and the changeset page out of the main script", () 
   expect(files).toContain("pages/content/NewEntry.tsx");
   expect(files.filter((f) => ["editor/Form.tsx", "editor/builtins.ts", "pages/ChangesetReview.tsx"].includes(f))).toEqual([]);
 });
+
+it("leaves the extension runtime and the section host out of the main script", () => {
+  const files = mainScript();
+  expect(files.filter((f) => ["extensions/runtime.tsx", "extensions/sections/runtime.tsx", "extensions/sections/SectionHost.tsx"].includes(f))).toEqual([]);
+});

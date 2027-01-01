@@ -5,8 +5,9 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import { RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminExtension } from "@aronia-cms/admin-extensions";
 import type { AdminExtensionConfig } from "../src/config.js";
@@ -16,13 +17,17 @@ import { en } from "../src/i18n/en.js";
 import { fr } from "../src/i18n/fr.js";
 import { nb } from "../src/i18n/nb.js";
 import { sv } from "../src/i18n/sv.js";
+import { ICON_NAMES } from "../src/components/icons.js";
 import { ADMIN_OWN_ADDRESSES } from "../src/components/sections.js";
+import { SectionNameContext } from "../src/extensions/sections/context.js";
 import { EXTENSION_LOAD_TIMEOUT_MS, extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
 import { DocumentPage, EntryLink, SectionLink, SectionTabs, useLeaveQuestion, useSectionNavigate } from "../src/extensions/runtime.js";
 import { sectionSplat } from "../src/extensions/sections/runtime.js";
-import { LOADING_SIGN_MS } from "../src/extensions/sections/SectionHost.js";
+import { LOADING_SIGN_MS } from "../src/extensions/sections/SectionLoading.js";
+import { memoryRouter } from "../src/router.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import type { SectionProps } from "@aronia-cms/admin-extensions";
-import { accessOf, fakeHost, renderAt, sizeWindow } from "./harness.js";
+import { accessOf, fakeHost, problem, renderAt, servicesFor, sizeWindow } from "./harness.js";
 
 const HOURS: AdminExtensionConfig = {
   name: "hours",
@@ -603,6 +608,240 @@ describe("leaving unsaved work", () => {
       expect(keys.map((key) => catalog[key]).join(" ")).not.toMatch(/API/);
     }
   });
+
+  it("keeps the focus on the link that opened the leave question after staying, twenty times", async () => {
+    for (let i = 0; i < 20; i++) {
+      serves(sectionOf(function Unsaved() {
+        useLeaveQuestion(true, { title: "Leave hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+        return (
+          <div>
+            <h1>Unsaved page</h1>
+            <SectionLink path={["other"]}>Other page</SectionLink>
+          </div>
+        );
+      }));
+      renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+      const link = await screen.findByRole("link", { name: "Other page" });
+      link.focus();
+      expect(document.activeElement).toBe(link);
+      fireEvent.click(link);
+      const dialog = await screen.findByTestId("section-leave-dialog");
+      const stay = within(dialog).getByTestId("section-leave-stay");
+      await waitFor(() => expect(document.activeElement).toBe(stay));
+      fireEvent.click(stay);
+      await waitFor(() => expect(screen.queryByTestId("section-leave-dialog")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(link));
+      cleanup();
+      resetExtensionsForTests();
+    }
+  });
+});
+
+describe("going with useSectionNavigate", () => {
+  function SaveThenGo({ after }: { after: "sync" | "await" }) {
+    const [dirty, setDirty] = useState(true);
+    const go = useSectionNavigate();
+    useLeaveQuestion(dirty, { title: "Leave hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+    return (
+      <div>
+        <h1>Unsaved page</h1>
+        <button
+          type="button"
+          onClick={() => {
+            if (after === "sync") {
+              setDirty(false);
+              go(["saved"]);
+              return;
+            }
+            void (async () => {
+              await Promise.resolve();
+              setDirty(false);
+              go(["saved"]);
+            })();
+          }}
+        >
+          Save
+        </button>
+      </div>
+    );
+  }
+
+  it("goes after saving without the leave question, six times each for a synchronous handler and one after an await", async () => {
+    for (const after of ["sync", "await"] as const) {
+      for (let i = 0; i < 6; i++) {
+        serves(sectionOf(() => <SaveThenGo after={after} />));
+        const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+        await screen.findByRole("heading", { level: 1, name: "Unsaved page" });
+        fireEvent.click(screen.getByRole("button", { name: "Save" }));
+        await waitFor(() => expect(router.state.location.pathname).toBe("/hours/saved"));
+        expect(screen.queryByTestId("section-leave-dialog")).toBeNull();
+        cleanup();
+        resetExtensionsForTests();
+      }
+    }
+  });
+
+  it("still asks when the page is unsaved, six times over", async () => {
+    for (let i = 0; i < 6; i++) {
+      serves(sectionOf(function Unsaved() {
+        useLeaveQuestion(true, { title: "Leave hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+        const go = useSectionNavigate();
+        return (
+          <div>
+            <h1>Unsaved page</h1>
+            <button type="button" onClick={() => go(["saved"])}>
+              Go
+            </button>
+          </div>
+        );
+      }));
+      const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+      await screen.findByRole("heading", { level: 1, name: "Unsaved page" });
+      fireEvent.click(screen.getByRole("button", { name: "Go" }));
+      const dialog = await screen.findByTestId("section-leave-dialog");
+      expect(router.state.location.pathname).toBe("/hours");
+      fireEvent.click(within(dialog).getByTestId("section-leave-stay"));
+      await waitFor(() => expect(screen.queryByTestId("section-leave-dialog")).toBeNull());
+      cleanup();
+      resetExtensionsForTests();
+    }
+  });
+
+  it("goes to the last target when called twice in a row", async () => {
+    const seen: string[] = [];
+    serves(sectionOf(function Twice({ path }: SectionProps) {
+      useEffect(() => {
+        if (path[0] !== undefined) seen.push(path[0]);
+      }, [path]);
+      const go = useSectionNavigate();
+      return (
+        <div>
+          <h1>Root</h1>
+          <button
+            type="button"
+            onClick={() => {
+              go(["first"]);
+              go(["second"]);
+            }}
+          >
+            Twice
+          </button>
+        </div>
+      );
+    }));
+    const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Root" });
+    fireEvent.click(screen.getByRole("button", { name: "Twice" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/second"));
+    expect(seen).toEqual(["second"]);
+  });
+
+  it("doesn't navigate when the section unmounts before the navigation runs", async () => {
+    serves(sectionOf(function Leaving() {
+      const go = useSectionNavigate();
+      return (
+        <div>
+          <h1>Root</h1>
+          <button type="button" onClick={() => go(["gone"])}>
+            Go
+          </button>
+        </div>
+      );
+    }));
+    const { router, unmount } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Root" });
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    unmount();
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(router.state.location.pathname).toBe("/hours");
+  });
+
+  it("goes once per call, also in StrictMode and for the same target twice in a row", async () => {
+    serves(sectionOf(function Same() {
+      const go = useSectionNavigate();
+      return (
+        <div>
+          <h1>Root</h1>
+          <button type="button" onClick={() => go(["same"])}>
+            Same
+          </button>
+        </div>
+      );
+    }));
+    const services = servicesFor(fakeHost(() => undefined), { extensions: [HOURS] });
+    const router = memoryRouter("/admin/hours");
+    render(
+      <StrictMode>
+        <FakeAdmin services={services} queries={testQueryClient()}>
+          <RouterProvider router={router} />
+        </FakeAdmin>
+      </StrictMode>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Root" });
+    const navigate = vi.spyOn(router, "navigate");
+    fireEvent.click(screen.getByRole("button", { name: "Same" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/same"));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Same" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2));
+  });
+
+  it("doesn't go again when the section changes after it went", async () => {
+    function Go() {
+      const go = useSectionNavigate();
+      return (
+        <button type="button" onClick={() => go(["same"])}>
+          Go
+        </button>
+      );
+    }
+    serves(sectionOf(function Switching() {
+      const [name, setName] = useState("hours");
+      return (
+        <SectionNameContext.Provider value={name}>
+          <h1>Root</h1>
+          <Go />
+          <button type="button" onClick={() => setName("payroll")}>
+            Switch
+          </button>
+        </SectionNameContext.Provider>
+      );
+    }));
+    const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Root" });
+    const navigate = vi.spyOn(router, "navigate");
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/same"));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Switch" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe("/hours/same");
+  });
+});
+
+describe("access that can't be read", () => {
+  it("shows the problem with a way to try again instead of the not found page", async () => {
+    let down = true;
+    const host = fakeHost((call) => {
+      if (down && call.path === "/api/authoring/v1/access") {
+        return problem(503, "unavailable", "unavailable", "The CMS isn't available.", "Try again in a moment.");
+      }
+      return undefined;
+    });
+    serves(sectionOf(() => <h1>Inside the section</h1>));
+    renderAt("/admin/hours", host, { extensions: [HOURS] });
+    const failed = await screen.findByTestId("section-access-failed");
+    expect(within(failed).queryByRole("heading", { level: 1, name: "Page not found" })).toBeNull();
+    expect(within(failed).getByRole("alert")).toBeTruthy();
+    down = false;
+    fireEvent.click(within(failed).getByTestId("section-access-retry"));
+    await screen.findByRole("heading", { level: 1, name: "Inside the section" });
+  });
 });
 
 describe("a section's tabs and trail", () => {
@@ -714,5 +953,11 @@ describe("the admin's own addresses", () => {
     const rootRoutes = [...router.matchAll(/getParentRoute: \(\) => root,\s*path: "\/([^"/$]+)/g)].map((match) => match[1]);
     expect(new Set(rootRoutes)).toEqual(new Set(ADMIN_OWN_ADDRESSES.filter((name) => name !== "static")));
     expect(readFileSync(join(here, "../vite.config.ts"), "utf8")).toContain('assetsDir: "static"');
+  });
+
+  it("has every shared section icon in the admin's icons", () => {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const fixture = JSON.parse(readFileSync(join(here, "../../../tests/fixtures/admin-sections/icons.json"), "utf8")) as { icons: string[] };
+    expect(fixture.icons.filter((name) => !(ICON_NAMES as readonly string[]).includes(name))).toEqual([]);
   });
 });

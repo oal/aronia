@@ -1,7 +1,7 @@
 // The section parts of the admin extension runtime (ADR 0047, docs/spec/13-admin.md#extensions): SectionLink,
 // useSectionNavigate, EntryLink and useLeaveQuestion. They live in their own file and are re-exported by
 // extensions/runtime.tsx.
-import { useCallback, useContext, useEffect, useRef, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useBlocker, useNavigate, useRouterState } from "@tanstack/react-router";
 import type { EntryLinkProps, LeaveQuestionTexts, SectionLinkProps, SectionNavigate } from "@aronia-cms/admin-extensions";
 import { LeaveRequestContext, SectionNameContext } from "./context.js";
@@ -58,12 +58,24 @@ export function SectionLink({ path, search, children, ...rest }: SectionLinkProp
 export function useSectionNavigate(): SectionNavigate {
   const section = useSectionName("useSectionNavigate");
   const navigate = useNavigate();
-  return useCallback(
-    (path, search) => {
-      void navigate({ to: "/$section/$", params: { section, _splat: sectionSplat(path) }, search: searchFromText(search) as never });
-    },
-    [navigate, section],
-  );
+  const [target, setTarget] = useState<{ splat: string; search: Record<string, unknown> } | null>(null);
+  // The blocker reads `unsaved` from the last render. Navigating after this render lets a handler that saved (and
+  // cleared its unsaved flag) go without the leave question, while a page that is still unsaved still asks.
+  useEffect(() => {
+    if (target === null) return;
+    let live = true;
+    queueMicrotask(() => {
+      if (!live) return;
+      setTarget((current) => (current === target ? null : current));
+      void navigate({ to: "/$section/$", params: { section, _splat: target.splat }, search: target.search as never });
+    });
+    return () => {
+      live = false;
+    };
+  }, [navigate, section, target]);
+  return useCallback((path, search) => {
+    setTarget({ splat: sectionSplat(path), search: searchFromText(search) });
+  }, []);
 }
 
 /** A link to an entry's page in the admin, in the shared draft or a changeset and in a language. */

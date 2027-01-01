@@ -145,10 +145,28 @@ public sealed class AdminExtensionsTests
         Assert.Equal(AdminExtensionRegistry.ReservedNames, reserved);
         foreach (var name in reserved)
         {
-            var message = await RefusedAsync(cms => cms.AddAdminExtension(name, x => x.Files(Files, "ext-ok")));
+            var message = await RefusedAsync(cms => cms.AddAdminExtension(name, x => x.Files(Files, "ext-ok").Section(s => s.Title("en", "Hours").Icon("inbox").ShownFor("entries.find"))));
             Assert.Contains($"The admin extension '{name}' has the name of one of the admin's own addresses", message, StringComparison.Ordinal);
             Assert.Contains("Choose another name", message, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task A_reserved_name_is_allowed_for_an_extension_without_a_section()
+    {
+        await using var host = await StartAsync(cms => cms.AddAdminExtension("settings", x => x.Files(Files, "ext-ok").Editor("week")).AddAdmin());
+        var config = await AdminConfigAsync(host);
+        var extension = config["extensions"]!["settings"]!;
+        Assert.Equal("week", (string)extension["editors"]![0]!);
+        Assert.False(extension.AsObject().ContainsKey("section"));
+    }
+
+    [Fact]
+    public async Task Section_icon_names_match_the_shared_fixture()
+    {
+        var fixture = JsonNode.Parse(await File.ReadAllTextAsync(Path.Combine(CompleteModelTests.RepositoryRoot(), "tests", "fixtures", "admin-sections", "icons.json"), Ct))!;
+        var icons = fixture["icons"]!.AsArray().Select(n => (string)n!).ToArray();
+        Assert.Equal(AdminSectionIcons.Names, icons);
     }
 
     [Fact]

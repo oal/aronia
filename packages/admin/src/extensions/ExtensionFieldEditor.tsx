@@ -13,7 +13,7 @@ import { Loading } from "../components/Problem.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { FieldEditor, FieldEditorProps } from "../editor/registry.js";
 import { useForm } from "../editor/context.js";
-import { ADMIN_EXTENSIONS_API_VERSION } from "./runtime.js";
+import { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 import { heightOf, rememberHeight } from "./heights.js";
 import { extensionLabelling, useExtension } from "./loader.js";
 
