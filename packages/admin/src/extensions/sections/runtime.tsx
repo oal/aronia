@@ -51,6 +51,7 @@ export function useSectionNavigate(): SectionNavigate {
     let live = true;
     queueMicrotask(() => {
       if (!live) return;
+      setTarget((current) => (current === target ? null : current));
       void navigate({ to: "/$section/$", params: { section, _splat: target.splat }, search: target.search as never });
     });
     return () => {

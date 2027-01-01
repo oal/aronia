@@ -5,8 +5,9 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { useEffect, useState, type ReactNode } from "react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { StrictMode, useEffect, useState, type ReactNode } from "react";
+import { RouterProvider } from "@tanstack/react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminExtension } from "@aronia-cms/admin-extensions";
 import type { AdminExtensionConfig } from "../src/config.js";
@@ -18,12 +19,15 @@ import { nb } from "../src/i18n/nb.js";
 import { sv } from "../src/i18n/sv.js";
 import { ICON_NAMES } from "../src/components/icons.js";
 import { ADMIN_OWN_ADDRESSES } from "../src/components/sections.js";
+import { SectionNameContext } from "../src/extensions/sections/context.js";
 import { EXTENSION_LOAD_TIMEOUT_MS, extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
 import { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "../src/extensions/runtime.js";
 import { sectionSplat } from "../src/extensions/sections/runtime.js";
 import { LOADING_SIGN_MS } from "../src/extensions/sections/SectionLoading.js";
+import { memoryRouter } from "../src/router.js";
+import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import type { SectionProps } from "@aronia-cms/admin-extensions";
-import { accessOf, fakeHost, problem, renderAt, sizeWindow } from "./harness.js";
+import { accessOf, fakeHost, problem, renderAt, servicesFor, sizeWindow } from "./harness.js";
 
 const HOURS: AdminExtensionConfig = {
   name: "hours",
@@ -752,6 +756,71 @@ describe("going with useSectionNavigate", () => {
       await Promise.resolve();
     });
     expect(router.state.location.pathname).toBe("/hours");
+  });
+
+  it("goes once per call, also in StrictMode and for the same target twice in a row", async () => {
+    serves(sectionOf(function Same() {
+      const go = useSectionNavigate();
+      return (
+        <div>
+          <h1>Root</h1>
+          <button type="button" onClick={() => go(["same"])}>
+            Same
+          </button>
+        </div>
+      );
+    }));
+    const services = servicesFor(fakeHost(() => undefined), { extensions: [HOURS] });
+    const router = memoryRouter("/admin/hours");
+    render(
+      <StrictMode>
+        <FakeAdmin services={services} queries={testQueryClient()}>
+          <RouterProvider router={router} />
+        </FakeAdmin>
+      </StrictMode>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Root" });
+    const navigate = vi.spyOn(router, "navigate");
+    fireEvent.click(screen.getByRole("button", { name: "Same" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/same"));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Same" }));
+    await waitFor(() => expect(navigate).toHaveBeenCalledTimes(2));
+  });
+
+  it("doesn't go again when the section changes after it went", async () => {
+    function Go() {
+      const go = useSectionNavigate();
+      return (
+        <button type="button" onClick={() => go(["same"])}>
+          Go
+        </button>
+      );
+    }
+    serves(sectionOf(function Switching() {
+      const [name, setName] = useState("hours");
+      return (
+        <SectionNameContext.Provider value={name}>
+          <h1>Root</h1>
+          <Go />
+          <button type="button" onClick={() => setName("payroll")}>
+            Switch
+          </button>
+        </SectionNameContext.Provider>
+      );
+    }));
+    const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Root" });
+    const navigate = vi.spyOn(router, "navigate");
+    fireEvent.click(screen.getByRole("button", { name: "Go" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/same"));
+    expect(navigate).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "Switch" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(navigate).toHaveBeenCalledTimes(1);
+    expect(router.state.location.pathname).toBe("/hours/same");
   });
 });
 
