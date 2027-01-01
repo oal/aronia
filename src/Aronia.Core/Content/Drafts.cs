@@ -751,6 +751,33 @@ public static partial class Drafts
         }
     }
 
+    /// <summary>
+    /// The field a patch path sets, its segments, the value it holds now and the matched context at it, or false when
+    /// the path doesn't resolve in <paramref name="fields"/>.
+    /// </summary>
+    internal static bool TryResolvePath(ContentTypeSchema type, JsonObject fields, string path,
+        out FieldSchema field, out IReadOnlyList<PathSegment> segments, out JsonNode? value, out MatchedContext context)
+    {
+        try
+        {
+            var canonical = CanonicalPath(type, path);
+            var resolved = Resolve(type, fields, canonical, type.Schema, new ItemPositions());
+            field = resolved.Field;
+            segments = resolved.Segments;
+            value = resolved.Current;
+            context = resolved.Context;
+            return true;
+        }
+        catch (ProblemException)
+        {
+            field = null!;
+            segments = [];
+            value = null;
+            context = MatchedContext.Entry;
+            return false;
+        }
+    }
+
     /// <summary>Whether the path resolved by <see cref="Resolve"/> is actually in <paramref name="fields"/>, not merely readable as null.</summary>
     private static bool IsPresent(JsonObject fields, IReadOnlyList<PathSegment> segments)
     {

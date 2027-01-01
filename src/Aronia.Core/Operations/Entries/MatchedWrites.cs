@@ -347,18 +347,40 @@ internal static class MatchedWrites
     /// </summary>
     public static JsonObject KeepUnseenItems(ContentSchema schema, ContentTypeSchema type, JsonObject set, JsonObject start)
     {
-        if (!set.Any(p => MatchedList(type, p.Key) is not null))
+        if (!set.Any(p => UpdateEntryHandler.FieldOf(type, p.Key) is { } top && top.IsMatchedList(MatchedContext.Entry)))
         {
             return set;
         }
         var kept = (JsonObject)set.DeepClone();
         foreach (var path in set.Select(p => p.Key))
         {
-            if (MatchedList(type, path) is not { } field || (kept[path] is not null && kept[path] is not JsonArray))
+            if (UpdateEntryHandler.FieldOf(type, path) is not { } top || !top.IsMatchedList(MatchedContext.Entry))
             {
                 continue;
             }
-            kept[path] = MatchedLists.KeepUnseen(schema, field, MatchedContext.Entry, start[field.Key] as JsonArray, kept[path] as JsonArray);
+            if (!Drafts.TryResolvePath(type, start, path, out var field, out var segments, out var startValue, out var context))
+            {
+                continue;
+            }
+            var givenValue = kept[path];
+            if (segments[^1].Key is not null || field.Kind == FieldKind.Component)
+            {
+                if (givenValue is JsonObject givenItem)
+                {
+                    kept[path] = MatchedLists.KeepUnseenItem(schema, field, context, startValue as JsonObject, givenItem);
+                }
+            }
+            else if (field.Kind == FieldKind.Object)
+            {
+                if (givenValue is JsonObject givenPlain)
+                {
+                    kept[path] = MatchedLists.KeepUnseenObject(schema, field, context, startValue as JsonObject, givenPlain);
+                }
+            }
+            else if (field.IsMatchedList(context) && (givenValue is null or JsonArray))
+            {
+                kept[path] = MatchedLists.KeepUnseen(schema, field, context, startValue as JsonArray, givenValue as JsonArray);
+            }
         }
         return kept;
     }

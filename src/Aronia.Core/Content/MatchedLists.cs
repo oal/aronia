@@ -113,6 +113,54 @@ public static class MatchedLists
     /// <summary>What the fresh language starts with, by key, and whether the given list names a key anywhere.</summary>
     private sealed record UnseenState(ContentSchema Schema, Dictionary<string, JsonObject> Start, Func<string, bool> Named);
 
+    /// <summary>
+    /// The item or single component a language starting fresh keeps when it gives one whole by its path: fields it
+    /// leaves out stay as they start, and nested lists keep what they name nowhere before what they give.
+    /// </summary>
+    internal static JsonObject KeepUnseenItem(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? start, JsonObject? given)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(field);
+        if (given is null)
+        {
+            return start is null ? [] : (JsonObject)start.DeepClone();
+        }
+        if (start is null)
+        {
+            return (JsonObject)given.DeepClone();
+        }
+        if (field.Kind == FieldKind.Component)
+        {
+            var state = new UnseenState(schema, IndexItems(schema, field, context, start), IndexItems(schema, field, context, given).ContainsKey);
+            return KeepUnseenNode(state, field, context, start, given);
+        }
+        var startList = new JsonArray(start.DeepClone());
+        var givenList = new JsonArray(given.DeepClone());
+        var listState = new UnseenState(schema, IndexItems(schema, field, context, startList), IndexItems(schema, field, context, givenList).ContainsKey);
+        var result = KeepUnseenList(listState, field, context, startList, givenList);
+        return result.Count > 0 && result[^1] is JsonObject kept ? (JsonObject)kept.DeepClone() : (JsonObject)given.DeepClone();
+    }
+
+    /// <summary>
+    /// The plain object a language starting fresh keeps when it gives one whole by its path: fields it leaves out stay
+    /// as they start, and nested lists keep what they name nowhere before what they give.
+    /// </summary>
+    internal static JsonObject KeepUnseenObject(ContentSchema schema, FieldSchema field, MatchedContext context, JsonObject? start, JsonObject? given)
+    {
+        ArgumentNullException.ThrowIfNull(schema);
+        ArgumentNullException.ThrowIfNull(field);
+        if (given is null)
+        {
+            return start is null ? [] : (JsonObject)start.DeepClone();
+        }
+        if (start is null || field.Object is not { } objectSchema)
+        {
+            return (JsonObject)given.DeepClone();
+        }
+        var state = new UnseenState(schema, IndexItems(schema, field, context, start), IndexItems(schema, field, context, given).ContainsKey);
+        return KeepUnseenFields(state, objectSchema, field.ChildContext(context), start, given);
+    }
+
     private static JsonArray KeepUnseenList(UnseenState state, FieldSchema field, MatchedContext context, JsonArray start, JsonArray given)
     {
         var positional = PairsByPosition(state, field, start, given);

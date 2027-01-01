@@ -978,6 +978,216 @@ public sealed class MatchedListPartTests
         Assert.Equal("[a:A de:inv-a]opt(o1:v1:<o1x:v1x:>)choice(c1:cv1:)[b:B de:inv-b]", NestedSignature(await EntryAsync(host, id, "de")));
     }
 
+    private static async Task<string> WithNestedGermanStartingAgainAsync(AroniaTestHost host)
+    {
+        var id = await WithNestedItemsAsync(host);
+        (await AddLocaleAsync(host, id, "de", FieldsJson("Formular"))).Expect(HttpStatusCode.Created);
+        var changeset = await CreateChangesetAsync(host, "Move German in and out for nested path");
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject
+        {
+            ["entry"] = id, ["from"] = "shared", ["parts"] = new JsonArray("de"), ["move"] = true,
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("de") }))
+            .Expect(HttpStatusCode.OK);
+        Assert.Empty(Keys(await EntryAsync(host, id, "de")));
+        return id;
+    }
+
+    private static async Task<string> NestedFreshAsync(AroniaTestHost host, bool startsAgain) =>
+        startsAgain ? await WithNestedGermanStartingAgainAsync(host) : await WithNestedItemsAsync(host);
+
+    private static readonly string NestedInitialEn = "[a:A en:inv-a]opt(o1:v1:O1 en<o1x:v1x:O1x en>)choice(c1:cv1:C1 en)[b:B en:inv-b]";
+    private static readonly string NestedInitialNb = "[a:A nb:inv-a]opt(o1:v1:O1 nb<o1x:v1x:O1x nb>)choice(c1:cv1:C1 nb)[b:B nb:inv-b]";
+    private static readonly string NestedWithO9En = "[a:A en:inv-a]opt(o1:v1:O1 en<o1x:v1x:O1x en>)opt(o9:v9:)choice(c1:cv1:C1 en)[b:B en:inv-b]";
+    private static readonly string NestedWithO9Nb = "[a:A nb:inv-a]opt(o1:v1:O1 nb<o1x:v1x:O1x nb>)opt(o9:v9:)choice(c1:cv1:C1 nb)[b:B nb:inv-b]";
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task A_nested_list_given_by_its_path_in_a_language_that_starts_fresh_keeps_unseen_items(bool inChangeset, bool startsAgain)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await NestedFreshAsync(host, startsAgain);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "German nested path") : null;
+        var written = (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["title"] = "Formular",
+            ["inputs[k:a].options"] = new JsonArray(Option("o9", "v9", "O9 de")),
+        }, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        Assert.Equal(inChangeset ? NestedInitialEn : NestedWithO9En, NestedSignature(await EntryAsync(host, id, "en")));
+        Assert.Equal(inChangeset ? NestedInitialNb : NestedWithO9Nb, NestedSignature(await EntryAsync(host, id, "nb")));
+        Assert.Equal(NestedWithO9En, NestedSignature(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(NestedWithO9Nb, NestedSignature(await EntryAsync(host, id, "nb", changeset)));
+        Assert.Equal("[a::inv-a]opt(o1:v1:<o1x:v1x:>)opt(o9:v9:O9 de)choice(c1:cv1:)[b::inv-b]",
+            NestedSignature(await EntryAsync(host, id, "de", changeset)));
+        if (!inChangeset)
+        {
+            Assert.Equal("[a::inv-a]opt(o1:v1:<o1x:v1x:>)opt(o9:v9:O9 de)choice(c1:cv1:)[b::inv-b]",
+                NestedSignature(await EntryAsync(host, id, "de")));
+        }
+
+        // Once German has the list, a nested list without o1 removes it everywhere.
+        (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["title"] = "Formular",
+            ["inputs[k:a].options"] = new JsonArray(Option("o9", "v9", "O9 de")),
+        }, changeset)).Expect(HttpStatusCode.OK);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(["o9"], OptionKeys(await EntryAsync(host, id, locale, changeset), "a"));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(false, true, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    public async Task A_whole_item_given_by_its_path_in_a_language_that_starts_fresh_keeps_unseen_lists(bool inChangeset, bool startsAgain, bool namesOptions)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await NestedFreshAsync(host, startsAgain);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "German whole item") : null;
+        var fields = new JsonObject { ["label"] = "A de", ["name"] = "inv-a" };
+        if (namesOptions)
+        {
+            fields["options"] = new JsonArray(Option("o9", "v9", "O9 de"));
+        }
+        var written = (await PatchAsync(host, id, "de", new JsonObject
+        {
+            ["title"] = "Formular",
+            ["inputs[k:a]"] = new JsonObject { ["key"] = "a", ["type"] = "formInput", ["fields"] = fields },
+        }, changeset)).Expect(HttpStatusCode.OK).Json;
+        Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        var sharedEn = inChangeset || !namesOptions ? NestedInitialEn : NestedWithO9En;
+        var sharedNb = inChangeset || !namesOptions ? NestedInitialNb : NestedWithO9Nb;
+        Assert.Equal(sharedEn, NestedSignature(await EntryAsync(host, id, "en")));
+        Assert.Equal(sharedNb, NestedSignature(await EntryAsync(host, id, "nb")));
+        Assert.Equal(namesOptions ? NestedWithO9En : NestedInitialEn, NestedSignature(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(namesOptions ? NestedWithO9Nb : NestedInitialNb, NestedSignature(await EntryAsync(host, id, "nb", changeset)));
+        var expectedDe = namesOptions
+            ? "[a:A de:inv-a]opt(o1:v1:<o1x:v1x:>)opt(o9:v9:O9 de)choice(c1:cv1:)[b::inv-b]"
+            : "[a:A de:inv-a]opt(o1:v1:<o1x:v1x:>)choice(c1:cv1:)[b::inv-b]";
+        Assert.Equal(expectedDe, NestedSignature(await EntryAsync(host, id, "de", changeset)));
+        if (!inChangeset)
+        {
+            Assert.Equal(expectedDe, NestedSignature(await EntryAsync(host, id, "de")));
+        }
+    }
+
+    [Theory]
+    [InlineData("insert", false)]
+    [InlineData("move", false)]
+    [InlineData("remove", false)]
+    [InlineData("insert", true)]
+    [InlineData("move", true)]
+    [InlineData("remove", true)]
+    public async Task List_operations_on_a_nested_list_in_a_language_that_starts_fresh_keep_unseen_items_and_remove_named_ones(string kind, bool inChangeset)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        var changeset = inChangeset ? await CreateChangesetAsync(host, "German nested ops") : null;
+        var ops = kind switch
+        {
+            "insert" => new JsonArray(new JsonObject { ["op"] = "insert", ["path"] = "inputs[k:a].options", ["value"] = Option("o9", "v9", "O9 de") }),
+            "move" => new JsonArray(
+                new JsonObject { ["op"] = "insert", ["path"] = "inputs[k:a].options", ["value"] = Option("o9", "v9", "O9 de") },
+                new JsonObject { ["op"] = "move", ["path"] = "inputs[k:a].options", ["key"] = "o9", ["before"] = "o1" }),
+            _ => new JsonArray(new JsonObject { ["op"] = "remove", ["path"] = "inputs[k:a].options", ["key"] = "o1" }),
+        };
+        var written = (await PatchAsync(host, id, "de", new JsonObject { ["title"] = "Formular" }, changeset, ops))
+            .Expect(HttpStatusCode.OK).Json;
+        if (kind != "remove")
+        {
+            Assert.DoesNotContain(written["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        }
+        List<string?> expectedKeys = kind switch
+        {
+            "insert" => ["o1", "o9"],
+            "move" => ["o9", "o1"],
+            _ => [],
+        };
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(["a", "b"], Keys(entry));
+            Assert.Equal(expectedKeys, OptionKeys(entry, "a"));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Adding_a_language_with_a_nested_list_path_keeps_unseen_items(bool fromEnglish)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        var added = (await AddLocaleAsync(host, id, "de", new JsonObject
+        {
+            ["title"] = "Formular",
+            ["inputs[k:a].options"] = new JsonArray(Option("o9", "v9", "O9 de")),
+        }, fromEnglish ? "en" : null)).Expect(HttpStatusCode.Created).Json;
+        Assert.DoesNotContain(added["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        Assert.Equal(NestedWithO9En, NestedSignature(await EntryAsync(host, id, "en")));
+        Assert.Equal(NestedWithO9Nb, NestedSignature(await EntryAsync(host, id, "nb")));
+        Assert.Equal(fromEnglish
+            ? "[a:A en:inv-a]opt(o1:v1:O1 en<o1x:v1x:O1x en>)opt(o9:v9:O9 de)choice(c1:cv1:C1 en)[b:B en:inv-b]"
+            : "[a::inv-a]opt(o1:v1:<o1x:v1x:>)opt(o9:v9:O9 de)choice(c1:cv1:)[b::inv-b]",
+            NestedSignature(await EntryAsync(host, id, "de")));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_plan_step_with_a_nested_path_in_a_language_without_a_variant_keeps_unseen_items(bool wholeItem)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await WithNestedItemsAsync(host);
+        var plan = new JsonObject
+        {
+            ["version"] = 1,
+            ["changeset"] = new JsonObject { ["title"] = "German nested plan" },
+            ["steps"] = new JsonArray(new JsonObject
+            {
+                ["set"] = id,
+                ["locale"] = "de",
+                ["fields"] = new JsonObject
+                {
+                    ["title"] = "Formular",
+                    [wholeItem ? "inputs[k:a]" : "inputs[k:a].options"] = wholeItem
+                        ? new JsonObject
+                        {
+                            ["key"] = "a", ["type"] = "formInput",
+                            ["fields"] = new JsonObject { ["label"] = "A de", ["name"] = "inv-a" },
+                        }
+                        : new JsonArray(Option("o9", "v9", "O9 de")),
+                },
+            }),
+        };
+        var applied = (await host.Authoring.PostJson("plans/apply", new JsonObject { ["plan"] = plan }))
+            .Expect(HttpStatusCode.OK).Json;
+        var changeset = (string)applied["changeset"]!;
+        Assert.Equal(wholeItem ? NestedInitialEn : NestedWithO9En, NestedSignature(await EntryAsync(host, id, "en", changeset)));
+        Assert.Equal(wholeItem ? NestedInitialNb : NestedWithO9Nb, NestedSignature(await EntryAsync(host, id, "nb", changeset)));
+        Assert.Equal(wholeItem
+            ? "[a:A de:inv-a]opt(o1:v1:<o1x:v1x:>)choice(c1:cv1:)[b::inv-b]"
+            : "[a::inv-a]opt(o1:v1:<o1x:v1x:>)opt(o9:v9:O9 de)choice(c1:cv1:)[b::inv-b]",
+            NestedSignature(await EntryAsync(host, id, "de", changeset)));
+        Assert.Equal("A en", (string?)ItemFields(await EntryAsync(host, id, "en"), "a")["label"]);
+    }
+
     [Theory]
     [InlineData("update")]
     [InlineData("addLocale")]
