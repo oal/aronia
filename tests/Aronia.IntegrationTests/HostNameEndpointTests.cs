@@ -44,6 +44,16 @@ public sealed class HostNameEndpointTests
     }
 
     [Fact]
+    public async Task A_later_require_host_name_replaces_an_earlier_one()
+    {
+        await using var app = await StartAsync();
+        using var client = app.GetTestClient();
+
+        Assert.Equal("second", await GetAsync(client, "/replaced", "second.example"));
+        Assert.Equal("other:/replaced", await GetAsync(client, "/replaced", "first.example"));
+    }
+
+    [Fact]
     public async Task A_host_name_with_a_port_wins_over_the_same_host_without_one()
     {
         await using var app = await StartAsync();
@@ -102,6 +112,7 @@ public sealed class HostNameEndpointTests
         app.MapGet("/v6", () => "v6").RequireHostName("[::1]", 8080);
         app.MapGet("/port", () => "port").RequireHostName("example.com", 8443);
         app.MapGet("/any", () => "any").RequireHostName("example.com");
+        app.MapGet("/replaced", () => "second").RequireHostName("first.example").RequireHostName("second.example");
         app.MapGet("/specific", () => "portless").RequireHostName("specific.example");
         app.MapGet("/specific", () => "port").RequireHostName("specific.example", 8443);
         app.MapGet("/specific80", () => "portless").RequireHostName("specific80.example");

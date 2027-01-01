@@ -8,10 +8,11 @@ using Microsoft.AspNetCore.Routing.Matching;
 namespace Aronia.AspNetCore;
 
 /// <summary>
-/// The host name an endpoint answers on (<see cref="EndpointHostNameExtensions.RequireHostName{TBuilder}"/>). A name
-/// without a port matches any port; a name with a port matches that port, or the request scheme's default port when the
-/// request's Host header names none. Names are compared case-insensitively in their Unicode form, so an IDN name matches
-/// a request in either its ASCII or its Unicode form; IPv6 addresses keep their brackets.
+/// The host name an endpoint answers on (<see cref="EndpointHostNameExtensions.RequireHostName{TBuilder}"/>). An endpoint
+/// answers on its last <c>HostNameMetadata</c> only. A name without a port matches any port; a name with a port matches
+/// that port, or the request scheme's default port when the request's Host header names none. Names are compared
+/// case-insensitively in their Unicode form, so an IDN name matches a request in either its ASCII or its Unicode form;
+/// IPv6 addresses keep their brackets.
 /// </summary>
 internal sealed record HostNameMetadata(string Host, int? Port = null)
 {
@@ -119,12 +120,13 @@ internal sealed class HostNamePolicy : MatcherPolicy, IEndpointSelectorPolicy
     }
 }
 
-/// <summary>Restricts an endpoint to a host name.</summary>
+/// <summary>Restricts an endpoint to one host name.</summary>
 public static class EndpointHostNameExtensions
 {
     /// <summary>
     /// Makes an endpoint answer on <paramref name="host"/> only (and <paramref name="port"/>, when given): a request on
-    /// another host falls through to the next matching endpoint, such as the site's page route. A host without a port
+    /// another host falls through to the next matching endpoint, such as the site's page route. It names one host per
+    /// endpoint: a later call replaces an earlier one, as with ASP.NET Core's <c>RequireHost</c>. A host without a port
     /// matches any port; a host with one matches that port, or the request scheme's default port (80 for http, 443 for
     /// https) when the Host header names none, and wins over the same host without a port. IDN names match in their
     /// Unicode or their ASCII form; IPv6 addresses keep their brackets.
