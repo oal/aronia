@@ -10,10 +10,12 @@ import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js
 import { useI18n } from "./i18n/i18n.js";
 import { lazyPage, PAGE_PENDING_MS, type PageLoads } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
+import type { FormModel } from "./model/form.js";
 import { readInboxSearch, type InboxSearch } from "./model/forms.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { readEventFilters, type EventFilters } from "./pages/system/eventFilters.js";
-import { ContentLayout, shownContentModel, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
+import { activeContentModel, cachedContentModel } from "./pages/content/activeModel.js";
+import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, focusHeadingIn, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
 import { readListSearch, type ListSearch } from "./pages/content/EntryList.js";
 import { hasTree } from "./pages/content/rules.js";
@@ -136,11 +138,9 @@ const RedirectsPage = lazyPage(() => import("./pages/content/Redirects.js").then
 /** The type the router is opening (set by the route's beforeLoad, before its component is preloaded). */
 let openingType: string | null = null;
 
-/** Whether a type opens the redirects view: until the model is shown it may, so its script is loaded too. */
-function opensRedirects(type: string | null): boolean {
-  const model = shownContentModel();
-  if (model === null) return true;
-  return type !== null && model.types.get(type)?.redirects === true;
+/** Whether the type is known to open the redirects view. */
+function opensRedirects(type: string | null, model: FormModel | null): boolean {
+  return type !== null && model !== null && model.types.get(type)?.redirects === true;
 }
 
 function TypeListRoute() {
@@ -173,9 +173,27 @@ const typeList = createRoute({
     openingType = params.type;
   },
   component: Object.assign(TypeListRoute, {
-    preload: () => (opensRedirects(openingType) ? RedirectsPage.preload() : Promise.resolve()),
+    preload: async () => {
+      const type = openingType;
+      if (type === null) return;
+      // The schema is what decides; when it can't be read, the page still opens and its own view handles the failure.
+      const model = await activeContentModel().catch(() => null);
+      if (opensRedirects(type, model)) await RedirectsPage.preload();
+    },
     warm: (params?: Record<string, string>) => {
-      if (opensRedirects(params?.["type"] ?? openingType)) RedirectsPage.warm();
+      const type = params?.["type"] ?? openingType;
+      if (type === null) return;
+      if (opensRedirects(type, cachedContentModel())) {
+        RedirectsPage.warm();
+        return;
+      }
+      // The cached model may be behind a change: read the active one in the background and warm then.
+      void activeContentModel().then(
+        (model) => {
+          if (opensRedirects(type, model)) RedirectsPage.warm();
+        },
+        () => {},
+      );
     },
   }),
 });

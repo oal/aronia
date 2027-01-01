@@ -164,6 +164,22 @@ describe("opening a page that loads on first use", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Direct assets" })).toBeTruthy();
   });
 
+  it("doesn't load the redirects view for a non-redirect type opened at its address", async () => {
+    renderAt("/admin/content/types/article", fakeHost(redirectsHost()));
+    await screen.findByRole("heading", { level: 1, name: "Article" });
+    expect(redirects.state.imports).toBe(0);
+  });
+
+  it("doesn't load the redirects view when a known model opens a non-redirect type", async () => {
+    const { router } = renderAt("/admin/content", fakeHost(redirectsHost()));
+    await screen.findByRole("link", { name: "Redirect" });
+    act(() => {
+      void router.navigate({ to: "/content/types/$type", params: { type: "article" }, search: {} });
+    });
+    await screen.findByRole("heading", { level: 1, name: "Article" });
+    expect(redirects.state.imports).toBe(0);
+  });
+
   it("warms and preloads the redirects view, keeps the page until its script is there, shows loading at the limit and focuses its heading", async () => {
     renderAt("/admin/content", fakeHost(redirectsHost()));
     const link = await screen.findByRole("link", { name: "Redirect" });

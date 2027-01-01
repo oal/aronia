@@ -13,6 +13,7 @@ import type { Favicons } from "./model/favicons.js";
 import { FINISHED_STATES, readWorkingIn, writeWorkingIn } from "./model/workingIn.js";
 import { isPerson, sameId, type ActorRef, type ChosenChangeset } from "./model/review.js";
 import { previewTemplateOf, previewsAnywhere, readLastSite, writeLastSite } from "./model/site.js";
+import { releaseContentModelSource, setContentModelSource } from "./pages/content/activeModel.js";
 
 export { throughAgent } from "./model/review.js";
 import type { Session, SessionToken } from "./session.js";
@@ -493,6 +494,15 @@ export function useWorkingIn(): WorkingIn {
 /** Everything the pages share below the query client: the UI language, the chosen site, live updates, where edits go and the assistant. */
 export function AppRoot({ children }: { children: ReactNode }) {
   const lang = useUiLanguage();
+  const { api } = useApp();
+  const queries = useQueryClient();
+  const source = useMemo(() => ({ queries, api, language: lang }), [queries, api, lang]);
+  // Available to route preloads and link warming before their effects run; the query cache stays the one source of truth.
+  setContentModelSource(source);
+  useEffect(() => {
+    setContentModelSource(source);
+    return () => releaseContentModelSource(source);
+  }, [source]);
   return (
     <I18nProvider lang={lang}>
       <SiteProvider>

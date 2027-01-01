@@ -8,21 +8,14 @@ import { useAccess, useApp, useSite } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { readForm, type FormModel } from "../../model/form.js";
-
-let shownModel: FormModel | null = null;
-
-/** The content model last shown, for a route's preload or warm (router.tsx) that runs outside React. */
-export function shownContentModel(): FormModel | null {
-  return shownModel;
-}
+import { contentModelQuery } from "./activeModel.js";
 
 /** The content model, read once (schema.get) and shared with the editor's cache. */
 export function useContentModel(): { model: FormModel | null; error: unknown } {
   const { api } = useApp();
   const i18n = useI18n();
-  const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
+  const schema = useQuery(contentModelQuery(api));
   const model = useMemo(() => (schema.data ? readForm(schema.data.manifest, i18n.lang) : null), [schema.data, i18n.lang]);
-  if (model !== null) shownModel = model;
   return { model, error: schema.error };
 }
 
