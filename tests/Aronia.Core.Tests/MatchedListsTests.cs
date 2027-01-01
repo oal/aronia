@@ -225,6 +225,27 @@ public sealed partial class MatchedListsTests
     }
 
     [Fact]
+    public void An_item_only_the_other_language_has_keeps_its_place_and_a_move_still_carries()
+    {
+        var other = List(FieldSet("a", "input", "A nb", "inv-a"), FieldSet("b", "input", "B nb", "inv-b"));
+        var added = List(FieldSet("b", "input", "B en", "inv-b"));
+
+        var kept = Carry(null, added, other);
+
+        Assert.False(kept.Changed);
+        Assert.Equal(["a", "b"], kept.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("A nb", (string?)Nested(Item(kept.List, "a")!, "label"));
+        Assert.Equal("B nb", (string?)Nested(Item(kept.List, "b")!, "label"));
+
+        var moved = List(FieldSet("b", "input", "B en", "inv-b"), FieldSet("a", "input", "A en", "inv-a"));
+        var result = Carry(null, moved, other);
+        Assert.True(result.Changed);
+        Assert.Equal(["b", "a"], result.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("A nb", (string?)Nested(Item(result.List, "a")!, "label"));
+        Assert.Equal("B nb", (string?)Nested(Item(result.List, "b")!, "label"));
+    }
+
+    [Fact]
     public void Text_edited_only_in_one_language_changes_nothing_in_the_other()
     {
         var before = List(FieldSet("a", "input", "old", "code"));

@@ -281,15 +281,42 @@ internal sealed class MatchedListPublishingModel
                 : item.Name;
             result.Add(new PubItem(item.Key, theirItem?.Label, name));
         }
-        foreach (var item in other)
+        for (var i = 0; i < other.Count; i++)
         {
+            var item = other[i];
             if (!afterKeys.Contains(item.Key) && !beforeKeys.Contains(item.Key))
             {
-                result.Add(item.Copy());
+                var at = LeftoverPosition(result, other, i);
+                if (at < 0)
+                {
+                    result.Add(item.Copy());
+                }
+                else
+                {
+                    result.Insert(at, item.Copy());
+                }
             }
         }
         lost = LostTexts(other, result);
         return result;
+    }
+
+    /// <summary>
+    /// Where an item of the other language that the writer neither has nor had belongs: before the next of its
+    /// neighbours in that language that is already in <paramref name="result"/>, else last.
+    /// </summary>
+    private static int LeftoverPosition(List<PubItem> result, List<PubItem> other, int index)
+    {
+        static int IndexOf(List<PubItem> list, string key) => list.FindIndex(item => item.Key == key);
+        for (var i = index + 1; i < other.Count; i++)
+        {
+            var at = IndexOf(result, other[i].Key);
+            if (at >= 0)
+            {
+                return at;
+            }
+        }
+        return -1;
     }
 
     private static List<string> LostTexts(List<PubItem> before, List<PubItem> after)
@@ -1774,6 +1801,17 @@ internal static class MatchedListPublishingPrograms
             new PubFork(MatchedListPublishingModel.En),
             new PubFork(MatchedListPublishingModel.En, Published: true),
             new PubUnpublishInChangeset(MatchedListPublishingModel.De),
+            new PubPublishChangeset(),
+        ],
+        // Issue 1157: de's first publish removes a in its changeset while en and nb, left out with shared
+        // drafts holding a, b, are carried only additions. Their item order stays a, b.
+        [
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "b", "B en"),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "b", "B de"),
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Remove, "a", null),
+            new PubRemove(MatchedListPublishingModel.En),
+            new PubRemove(MatchedListPublishingModel.Nb),
             new PubPublishChangeset(),
         ],
     ];

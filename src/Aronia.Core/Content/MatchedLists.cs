@@ -79,17 +79,18 @@ public static class MatchedLists
     /// <summary>
     /// As above, with <paramref name="restored"/>: what the other language held before, of which the texts of
     /// items that the carry adds or replaces are taken (an undo puts back every language's own texts). An item the
-    /// other language has now keeps its current texts.
+    /// other language has now keeps its current texts. With <paramref name="appendLeftovers"/>, items only the
+    /// other language has go after the writer's items instead of keeping their place among them.
     /// </summary>
     internal static MatchedListCarry Carry(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? before, JsonArray? after,
-        JsonArray? other, Action? step, JsonArray? restored = null)
+        JsonArray? other, Action? step, JsonArray? restored = null, bool appendLeftovers = false)
     {
         ArgumentNullException.ThrowIfNull(schema);
         ArgumentNullException.ThrowIfNull(field);
         JsonArray beforeList = before ?? [];
         JsonArray afterList = after ?? [];
         JsonArray otherList = other ?? [];
-        var state = new CarryState(schema, field, context, beforeList, afterList, otherList, step);
+        var state = new CarryState(schema, field, context, beforeList, afterList, otherList, step, appendLeftovers);
         var result = CarryList(state, field, context, afterList, otherList, restored);
         var writerLost = FindLostTexts(schema, field, context, beforeList, afterList);
         var otherLost = FindLostTexts(schema, field, context, otherList, result.List);
@@ -1058,7 +1059,7 @@ public static class MatchedLists
     /// <summary>The list a new language starts with: keys, types, shared references and invariant values, other fields default.</summary>
     internal static JsonArray EmptyCopy(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray? source)
     {
-        var state = new CarryState(schema, field, context, [], [], [], null);
+        var state = new CarryState(schema, field, context, [], [], [], null, false);
         var result = new JsonArray();
         foreach (var node in source ?? [])
         {
@@ -1366,14 +1367,17 @@ public static class MatchedLists
     private sealed class CarryState
     {
         private readonly Action? _step;
-        public CarryState(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray before, JsonArray after, JsonArray other, Action? step)
+        public CarryState(ContentSchema schema, FieldSchema field, MatchedContext context, JsonArray before, JsonArray after, JsonArray other, Action? step,
+            bool appendLeftovers)
         {
             Schema = schema;
             BeforeIndex = IndexItems(schema, field, context, before);
             AfterIndex = IndexItems(schema, field, context, after);
             OtherIndex = IndexItems(schema, field, context, other);
             _step = step;
+            AppendLeftovers = appendLeftovers;
         }
+        public bool AppendLeftovers { get; }
         public ContentSchema Schema { get; }
         public Dictionary<string, JsonObject> BeforeIndex { get; }
         public Dictionary<string, JsonObject> AfterIndex { get; }
@@ -1398,9 +1402,10 @@ public static class MatchedLists
             }
             result.Add((JsonNode?)CarryListItem(state, field, context, current, restoreIndex));
         }
-        foreach (var node in other)
+        for (var i = 0; i < other.Count; i++)
         {
             state.Step();
+            var node = other[i];
             if (node is not JsonObject theirs)
             {
                 result.Add(node?.DeepClone());
@@ -1413,9 +1418,47 @@ public static class MatchedLists
                 continue;
             }
             if (state.AfterHas(key) || state.BeforeHas(key)) continue;
-            result.Add((JsonNode?)PruneItem(state.Schema, field, context, theirs, state.DropsLeftoverKey));
+            var item = PruneItem(state.Schema, field, context, theirs, state.DropsLeftoverKey);
+            // An item only the other language has keeps its place among its neighbours unless the caller wants
+            // the writer's items first (aligning builds its union that way).
+            var at = state.AppendLeftovers ? -1 : LeftoverPosition(result, other, i);
+            if (at < 0)
+            {
+                result.Add((JsonNode?)item);
+            }
+            else
+            {
+                result.Insert(at, (JsonNode?)item);
+            }
         }
         return (result, !SameNode(other, result));
+    }
+    /// <summary>
+    /// Where an item of <paramref name="other"/> that the writer neither has nor had belongs in
+    /// <paramref name="result"/>: before the next of its neighbours in other that is already there, else at the end
+    /// (after the writer's items, so a new item keeps its place ahead of others' trailing items).
+    /// </summary>
+    private static int LeftoverPosition(JsonArray result, JsonArray other, int index)
+    {
+        static int IndexOf(JsonArray list, string key)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (list[i] is JsonObject item && Text(item["key"]) == key)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+        for (var i = index + 1; i < other.Count; i++)
+        {
+            if (other[i] is JsonObject next && Text(next["key"]) is { } key && IndexOf(result, key) is var at and >= 0)
+            {
+                return at;
+            }
+        }
+        return -1;
     }
     private static JsonObject CarryListItem(CarryState state, FieldSchema field, MatchedContext context, JsonObject current,
         Dictionary<string, JsonObject>? restoreIndex = null)
@@ -2052,7 +2095,7 @@ public static class MatchedLists
             {
                 if (i != first)
                 {
-                    union = Carry(schema, field, context, null, union, current[i]).List;
+                    union = Carry(schema, field, context, null, union, current[i], null, null, appendLeftovers: true).List;
                 }
             }
             var next = current.Select(list => Carry(schema, field, context, null, union, list)).ToList();
