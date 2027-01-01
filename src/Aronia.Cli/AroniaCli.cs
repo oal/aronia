@@ -88,6 +88,7 @@ internal static class AroniaCli
         var root = new Command("aronia", Description) { json, jsonl, text, Commands.Common.Env, new HelpOption(), new VersionOption() };
         Command Root() => root;
         root.Subcommands.Add(CodegenCommand.Create(context, output));
+        root.Subcommands.Add(Commands.NewCommand.Create(context, output));
         foreach (var command in Commands.AccessCommands.Create(context, output)
             .Concat(Commands.ContentCommands.Create(context, output))
             .Concat(Commands.HistoryCommands.Create(context, output))

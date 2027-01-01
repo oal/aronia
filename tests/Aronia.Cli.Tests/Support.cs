@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Net;
+using Aronia.Cli.Output;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.CSharp;
@@ -200,6 +201,18 @@ internal sealed class CliHarness : IDisposable
     /// <summary>How long a file download may go without a byte.</summary>
     public TimeSpan DownloadIdleTimeout { get; set; } = TimeSpan.FromMinutes(1);
 
+    /// <summary>Scripted keys for interactive prompts. Null makes prompts use their numbered-list fallback.</summary>
+    public Func<CancellationToken, Task<KeyStroke?>>? ReadKey { get; set; }
+
+    /// <summary>The terminal width prompts see (default 80).</summary>
+    public Func<int>? TerminalWidth { get; set; }
+
+    /// <summary>Runs the commands <c>aronia new</c> starts (dotnet --version, new install, new aronia, tool restore). Default: success with no output.</summary>
+    public Func<ProcessCommand, CancellationToken, Task<ProcessResult>>? RunProcess { get; set; }
+
+    /// <summary>Runs the long-running child <c>aronia new</c> hands the terminal to (dotnet aronia dev). Default: exit 0.</summary>
+    public Func<ProcessCommand, CancellationToken, Task<int>>? RunInheritedProcess { get; set; }
+
     public CliContext Context(TextWriter output, TextWriter error, bool terminal = false, TimeSpan? devHostNotOursWait = null, TextReader? input = null, Func<Stream>? openOutput = null) => new()
     {
         Out = output,
@@ -208,6 +221,11 @@ internal sealed class CliHarness : IDisposable
         IsTerminal = terminal,
         In = input ?? TextReader.Null,
         IsInteractive = input is not null,
+        ReadKey = ReadKey,
+        EnterKeyMode = () => null,
+        TerminalWidth = TerminalWidth ?? (() => 80),
+        RunProcess = RunProcess ?? ((_, _) => Task.FromResult(new ProcessResult(0, "", ""))),
+        RunInheritedProcess = RunInheritedProcess ?? ((_, _) => Task.FromResult(0)),
         WorkingDirectory = Directory,
         ProcessPath = ProcessPath,
         CreateHttpHandler = () => new StubHandler(Http),
@@ -238,6 +256,18 @@ internal sealed class CliHarness : IDisposable
         using var raw = new MemoryStream();
         var exit = await AroniaCli.RunAsync(args, Context(output, error, terminal, openOutput: () => raw), cancellationToken);
         return new Result(exit, output.ToString(), error.ToString(), raw.ToArray());
+    }
+
+    /// <summary>Runs the CLI with interactive streams; <paramref name="input"/> answers prompts that use the typed-line fallback.</summary>
+    public async Task<Result> RunInteractiveAsync(TextReader input, params string[] args) =>
+        await RunInteractiveAsync(TestContext.Current.CancellationToken, input, args);
+
+    public async Task<Result> RunInteractiveAsync(CancellationToken cancellationToken, TextReader input, params string[] args)
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var exit = await AroniaCli.RunAsync(args, Context(output, error, terminal: true, input: input), cancellationToken);
+        return new Result(exit, output.ToString(), error.ToString());
     }
 
     public void Dispose()
