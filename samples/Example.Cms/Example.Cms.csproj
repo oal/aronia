@@ -59,6 +59,7 @@
     <ProjectReference Include="../../src/Aronia.Forms/Aronia.Forms.csproj" />
     <ProjectReference Include="../../src/Aronia.Search.Vector/Aronia.Search.Vector.csproj" />
     <ProjectReference Include="../../src/Aronia.Assistant/Aronia.Assistant.csproj" />
+    <ProjectReference Include="../../src/Aronia.Media.Thumbnails/Aronia.Media.Thumbnails.csproj" />
     <ProjectReference Include="../../src/Aronia.Blobs.S3/Aronia.Blobs.S3.csproj" />
   </ItemGroup>
 </Project>

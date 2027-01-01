@@ -703,7 +703,7 @@ left. What an address does, what may be made and what may be published are the c
 
 The library is **Media** (Filer) wherever a person reads its name, at `/admin/assets`.
 
-- **The library** is a grid or list of asset entries on the stage, newest edit first. Its search and filters are in the address, as every [list](#lists). Unpublished files have thumbnails (`uploads.file`).
+- **The library** is a grid or list of asset entries on the stage, newest edit first. Its search and filters are in the address, as every [list](#lists). Unpublished files have thumbnails (`uploads.file`); PDFs and videos have them where the [host makes them](10-platform.md#media), else an icon.
 - **Upload** files or drop them in, several at once (`uploads.create`, then an asset entry for each file where the tab's edits go). The type is the first whose
   `assetKind` matches. A refusal shows on its file with its reason; the rest go on. A cancelled upload makes no
   asset. Leaving meanwhile asks first.

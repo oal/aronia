@@ -43,6 +43,24 @@ public interface IImageProcessor
     byte[] Render(string path, RenderRequest request);
 }
 
+/// <summary>
+/// Makes a picture of a file that isn't an image (a PDF's first page, a frame of a video), which the admin shows as its
+/// thumbnail (docs/spec/10-platform.md#media): implemented by <c>Aronia.Media.Thumbnails</c> (<c>UseThumbnails()</c>), or by a
+/// site's own code. Without one the admin shows an icon.
+/// </summary>
+public interface IThumbnailer
+{
+    /// <summary>The media types it can make a picture of here. The admin asks for no others.</summary>
+    IReadOnlyCollection<string> MediaTypes { get; }
+
+    /// <summary>
+    /// Writes a picture of the file at <paramref name="path"/> to <paramref name="outputPath"/>, as PNG, JPEG or WebP. The core
+    /// checks it as it does an upload, resizes it and keeps the result. The file comes from whoever may upload: bound the time it takes.
+    /// </summary>
+    /// <exception cref="InvalidImageException">The file has no picture to give (it is damaged or encrypted, or has no video).</exception>
+    Task MakeAsync(string path, string mediaType, string outputPath, CancellationToken cancellationToken);
+}
+
 /// <summary>A blob store whose files are on the local disk: transforms read them in place instead of copying them out first.</summary>
 public interface ILocalBlobStore
 {

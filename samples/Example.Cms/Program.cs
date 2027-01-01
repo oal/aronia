@@ -6,6 +6,7 @@ using Aronia.Blobs.S3;
 using Aronia.Forms;
 using Aronia.Mcp;
 using Aronia.Media.NetVips;
+using Aronia.Media.Thumbnails;
 using Aronia.Postgres;
 using Aronia.Search.Vector;
 using Aronia.Sqlite;
@@ -54,6 +55,8 @@ builder.AddAronia(cms =>
         .AddSite<MainSite>()
         .AddSite<DocsSite>()
         .UseNetVips()
+        // Thumbnails of PDFs and videos in the media library, where pdftoppm and ffmpeg are installed.
+        .UseThumbnails()
         .AddMcp()
         .AddAdmin();
     // Blobs in S3 or an S3-compatible store when configured (Aronia:Blobs:S3: Bucket, ServiceUrl, Region, ...; credentials

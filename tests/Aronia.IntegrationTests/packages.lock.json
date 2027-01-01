@@ -843,6 +843,13 @@
           "NetVips.Native": "[8.17.1, )"
         }
       },
+      "aronia.media.thumbnails": {
+        "type": "Project",
+        "dependencies": {
+          "Aronia.Core": "[0.1.0, )",
+          "Microsoft.Extensions.Options.ConfigurationExtensions": "[10.0.14, )"
+        }
+      },
       "aronia.packagemodel": {
         "type": "Project",
         "dependencies": {

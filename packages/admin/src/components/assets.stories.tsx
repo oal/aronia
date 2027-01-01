@@ -19,7 +19,7 @@ function Thumbs({ file }: { file: keyof typeof files }) {
 
 /**
  * An asset's thumbnail: an image read through the Authoring API (so drafts' files show), cropped around its focal
- * point; any other file as its kind's icon and its extension.
+ * point; any other file as its kind's icon and its extension, or as the picture the host makes of it, marked with its kind.
  */
 const meta = {
   title: "Assets/Thumbnail",
@@ -35,4 +35,6 @@ type Story = StoryObj<typeof meta>;
 export const Image: Story = {};
 export const Pdf: Story = { args: { file: "pdf" } };
 export const Video: Story = { args: { file: "video" } };
+/** The host makes thumbnails of PDFs (a thumbnailer): the document's first page, from its top. */
+export const PdfWithThumbnail: Story = { args: { file: "pdf" }, parameters: { thumbnails: ["application/pdf"] } };
 export const NoFile: Story = { args: { file: "missing" } };

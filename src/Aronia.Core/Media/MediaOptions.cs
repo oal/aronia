@@ -55,6 +55,12 @@ public sealed class MediaOptions
     /// </summary>
     public int MaxConcurrentAvifEncodes { get; set; } = Math.Max(1, Environment.ProcessorCount / 4);
 
+    /// <summary>
+    /// Thumbnails of files that aren't images made at once per process (default a quarter of the processors, at least one): each
+    /// runs a renderer over a file that may be large, outside the slots that images use.
+    /// </summary>
+    public int MaxConcurrentThumbnails { get; set; } = Math.Max(1, Environment.ProcessorCount / 4);
+
     /// <summary>How hard the AVIF encoder works, 0 (fastest) to 9 (smallest files); default 4.</summary>
     public int AvifEffort { get; set; } = 4;
 

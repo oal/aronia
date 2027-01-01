@@ -26,7 +26,7 @@ public sealed record AssetResponse(Stream Content, string MediaType, long? Lengt
 /// </summary>
 public sealed partial class AssetServer(IStorage storage, SchemaRegistry registry, MediaOptions options, TimeProvider clock, IBlobStore? store = null, IImageProcessor? images = null,
     ImageGate? gate = null, AvifBudget? avif = null, JobScheduler? jobs = null, IBlobFallthrough? fallthrough = null, ILogger<AssetServer>? logger = null,
-    Operations.HostInfo? host = null)
+    Operations.HostInfo? host = null, IThumbnailer? thumbnailer = null)
 {
     /// <summary>A site-only host's renders; null in a host that writes the transform cache.</summary>
     private readonly RenderMemory? _memory = host?.SiteOnly == true ? new RenderMemory(64 * 1024 * 1024) : null;
@@ -45,6 +45,8 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
 
     private readonly ImageGate _gate = gate ?? new ImageGate(options);
     private readonly AvifBudget _avif = avif ?? new AvifBudget(options);
+    private readonly SemaphoreSlim _thumbnailSlots = new(Math.Max(1, options.MaxConcurrentThumbnails));
+    private readonly FailedThumbnails _failedThumbnails = new();
 
     /// <summary>How often a queued background render is tried before it is dropped.</summary>
     public const int MaxRenderAttempts = 3;
@@ -219,7 +221,8 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
     /// <summary>
     /// An uploaded blob's file, or a transform within the unsigned policy (a preset or a width bucket), for the Authoring
     /// API's <c>uploads.file</c>: what the admin shows for an asset that isn't published. Private to the caller, and
-    /// immutable (the bytes are content-addressed); never signed, so nothing outside the policy renders through it.
+    /// immutable (the bytes are content-addressed); never signed, so nothing outside the policy renders through it. A file the
+    /// host's <see cref="IThumbnailer"/> makes a picture of has transforms here, and only here: no public request starts one.
     /// </summary>
     public async Task<AssetResponse> ServeUploadAsync(BlobRow row, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken)
     {
@@ -229,14 +232,17 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             throw BlobUploads.NoStore();
         }
         var name = MediaTypes.SafeName((string?)row.Metadata["name"], row.MediaType);
-        return await ServeBlobAsync(row, null, name, "private, max-age=31536000, immutable", [], query, signed: false, $"The blob {row.Sha256}'s", cancellationToken)
+        return await ServeBlobAsync(row, null, name, "private, max-age=31536000, immutable", [], query, signed: false, $"The blob {row.Sha256}'s", cancellationToken, thumbnails: true)
             .ConfigureAwait(false);
     }
 
     private async Task<AssetResponse> ServeBlobAsync(BlobRow row, FocalPoint? focal, string name, string cache, string[] tags, IReadOnlyDictionary<string, string> query, bool signed,
-        string what, CancellationToken cancellationToken)
+        string what, CancellationToken cancellationToken, bool thumbnails = false)
     {
-        await EnsureBytesAsync(row, cancellationToken).ConfigureAwait(false);
+        if (!ImageTransform.Requested(query) || MediaTypes.IsTransformable(row.MediaType))
+        {
+            await EnsureBytesAsync(row, cancellationToken).ConfigureAwait(false);
+        }
 
         if (!ImageTransform.Requested(query))
         {
@@ -257,7 +263,7 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             throw Fail.Refused(RefusedReason.SignatureRequired, "This transform is outside the transform policy and has no valid signature.",
                 "Use a preset or a width bucket (GET /media/policy); other transforms (h, fit, q, fp, png, dpr 3, enlarging) are signed on the server.");
         }
-        if (!MediaTypes.IsTransformable(row.MediaType) || images is null)
+        if (images is null || (!MediaTypes.IsTransformable(row.MediaType) && !(thumbnails && HasThumbnail(row))))
         {
             throw Fail.Usage(UsageReason.BadTransform, images is null ? "This host renders no transforms (no image processor; UseNetVips())." : $"A {row.MediaType} file has no transforms.",
                 "Serve the file itself (without transform parameters).");
@@ -293,6 +299,8 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         var webp = await ServeRenderAsync(row, render with { Format = "webp" }, name, cache, tags, cancellationToken).ConfigureAwait(false);
         return webp with { CacheControl = "no-store", FormatFallback = "webp" };
     }
+
+    private bool HasThumbnail(BlobRow row) => thumbnailer?.MediaTypes.Contains(row.MediaType) == true;
 
     private static FocalPoint? FocalOf(JsonObject blob) =>
         blob["focalPoint"] is JsonObject fp ? new FocalPoint((double?)fp["x"] ?? 0.5, (double?)fp["y"] ?? 0.5) : null;
@@ -350,7 +358,9 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
     private async Task<byte[]> RenderAndKeepAsync(BlobRow row, RenderRequest render, string canonical, string hash, CancellationToken cancellationToken, bool pregenerated = false)
     {
         var started = Stopwatch.GetTimestamp();
-        var bytes = await _gate.RunAsync(() => RenderAsync(row, render, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var bytes = MediaTypes.IsTransformable(row.MediaType)
+            ? await _gate.RunAsync(() => RenderAsync(row, render, cancellationToken), cancellationToken).ConfigureAwait(false)
+            : await RenderThumbnailAsync(row, render, cancellationToken).ConfigureAwait(false);
         WorkerTelemetry.TransformDuration.Record(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         WorkerTelemetry.Transforms.Add(1, new KeyValuePair<string, object?>("outcome", "rendered"));
         if (_memory is not null)
@@ -650,38 +660,118 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
     private async Task<byte[]> RenderAsync(BlobRow row, RenderRequest render, CancellationToken cancellationToken)
     {
         await EnsureBytesAsync(row, cancellationToken).ConfigureAwait(false);
-        string path;
-        string? temp = null;
-        if (store is ILocalBlobStore local)
-        {
-            path = local.LocalPath(row.StorageKey);
-        }
-        else
-        {
-            temp = path = Path.Combine(options.ReadyStaging(), Guid.NewGuid().ToString("N") + ".source");
-            await using var source = await store!.OpenReadAsync(row.StorageKey, cancellationToken).ConfigureAwait(false)
-                ?? throw Missing();
-            await using var file = PrivateFiles.Create(temp);
-            await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
-        }
         try
         {
-            // The decompression-bomb checks hold for every decode, not only at upload (a blob may predate a lower limit):
-            // its parts are counted before anything opens it, and its header is read again and checked before anything is decoded.
-            return await Task.Run(() =>
-            {
-                ImageParts.Check(path, row.MediaType, cancellationToken);
-                ImageLimits.Check(images!.Probe(path), options);
-                return images.Render(path, render);
-            }, cancellationToken).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
-        {
-            throw Missing();
+            return await WithLocalFileAsync(row, path => RenderFileAsync(path, row.MediaType, render, cancellationToken), cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidImageException ex)
         {
             throw Fail.Usage(UsageReason.BadTransform, $"The image can't be rendered: {ex.Message}", "Upload the image again.");
+        }
+    }
+
+    /// <summary>
+    /// A render of the picture the host's thumbnailer makes of a file that isn't an image. The thumbnailer runs in slots of its
+    /// own, so a library of videos doesn't hold up the site's images, and a file it can't read isn't tried again for a while.
+    /// </summary>
+    private async Task<byte[]> RenderThumbnailAsync(BlobRow row, RenderRequest render, CancellationToken cancellationToken)
+    {
+        if (!HasThumbnail(row))
+        {
+            throw NoThumbnail(row, "this host makes none");
+        }
+        if (_failedThumbnails.Find(row.Sha256, clock.GetUtcNow()) is { } before)
+        {
+            throw NoThumbnail(row, before);
+        }
+        if (row.Metadata.ContainsKey("fallthrough") && !await store!.ExistsAsync(row.StorageKey, cancellationToken).ConfigureAwait(false))
+        {
+            // Opening the library would otherwise fetch every video from the sync source.
+            throw NoThumbnail(row, "its file hasn't been fetched from its sync source yet");
+        }
+        await _thumbnailSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        var picture = Path.Combine(options.ReadyStaging(), Guid.NewGuid().ToString("N") + ".source");
+        try
+        {
+            await WithLocalFileAsync(row, async path =>
+            {
+                await thumbnailer!.MakeAsync(path, row.MediaType, picture, cancellationToken).ConfigureAwait(false);
+                return true;
+            }, cancellationToken).ConfigureAwait(false);
+            var mediaType = await SniffAsync(picture, cancellationToken).ConfigureAwait(false);
+            return await _gate.RunAsync(() => RenderFileAsync(picture, mediaType, render, cancellationToken), cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidImageException ex)
+        {
+            _failedThumbnails.Add(row.Sha256, ex.Message, clock.GetUtcNow());
+            if (logger is not null)
+            {
+                LogNoThumbnail(logger, row.Sha256, row.MediaType, ex.Message);
+            }
+            throw NoThumbnail(row, ex.Message);
+        }
+        finally
+        {
+            _thumbnailSlots.Release();
+            File.Delete(picture);
+        }
+    }
+
+    private static ProblemException NoThumbnail(BlobRow row, string why) =>
+        Fail.Usage(UsageReason.BadTransform, $"There is no thumbnail of this {row.MediaType} file: {why}.", "Serve the file itself (without transform parameters).");
+
+    /// <summary>What a thumbnailer wrote, by its first bytes: an image the renders take, or nothing usable.</summary>
+    private static async Task<string> SniffAsync(string path, CancellationToken cancellationToken)
+    {
+        if (!File.Exists(path))
+        {
+            throw new InvalidImageException("the thumbnailer wrote no picture");
+        }
+        var head = new byte[MediaTypes.SniffLength];
+        await using var file = File.OpenRead(path);
+        var mediaType = MediaTypes.Sniff(head.AsSpan(0, await file.ReadAtLeastAsync(head, head.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false)));
+        return MediaTypes.IsTransformable(mediaType) ? mediaType : throw new InvalidImageException("the thumbnailer wrote something that isn't a picture");
+    }
+
+    /// <summary>
+    /// Renders an image file. The decompression-bomb checks hold for every decode, not only at upload (a blob may predate a
+    /// lower limit): its parts are counted before anything opens it, and its header is read again and checked before anything is decoded.
+    /// </summary>
+    private Task<byte[]> RenderFileAsync(string path, string mediaType, RenderRequest render, CancellationToken cancellationToken) => Task.Run(() =>
+    {
+        ImageParts.Check(path, mediaType, cancellationToken);
+        ImageLimits.Check(images!.Probe(path), options);
+        return images.Render(path, render);
+    }, cancellationToken);
+
+    /// <summary>Runs <paramref name="work"/> on a blob's file on the local disk: in place, or a copy that goes afterwards.</summary>
+    private async Task<T> WithLocalFileAsync<T>(BlobRow row, Func<string, Task<T>> work, CancellationToken cancellationToken)
+    {
+        string? temp = null;
+        try
+        {
+            string path;
+            if (store is ILocalBlobStore local)
+            {
+                path = local.LocalPath(row.StorageKey);
+                if (!File.Exists(path))
+                {
+                    throw Missing();
+                }
+            }
+            else
+            {
+                await using var source = await store!.OpenReadAsync(row.StorageKey, cancellationToken).ConfigureAwait(false)
+                    ?? throw Missing();
+                temp = path = Path.Combine(options.ReadyStaging(), Guid.NewGuid().ToString("N") + ".source");
+                await using var file = PrivateFiles.Create(temp);
+                await source.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
+            }
+            return await work(path).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            throw Missing();
         }
         finally
         {
@@ -692,6 +782,38 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
         }
 
         static ProblemException Missing() => Fail.NotFound(NotFoundReason.Asset, "The asset's file is missing from the blob store.", "Upload the file again.");
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "No thumbnail of the blob {Sha256} ({MediaType}): {Why}")]
+    private static partial void LogNoThumbnail(ILogger logger, string sha256, string mediaType, string why);
+}
+
+/// <summary>The files a thumbnail couldn't be made of, for an hour, so a page that shows one doesn't run the thumbnailer every time.</summary>
+internal sealed class FailedThumbnails
+{
+    private static readonly TimeSpan Kept = TimeSpan.FromHours(1);
+    private const int Most = 1000;
+    private readonly Dictionary<string, (string Why, DateTimeOffset Until)> _failed = new(StringComparer.Ordinal);
+    private readonly Lock _lock = new();
+
+    public string? Find(string sha256, DateTimeOffset now)
+    {
+        lock (_lock)
+        {
+            return _failed.TryGetValue(sha256, out var found) && found.Until > now ? found.Why : null;
+        }
+    }
+
+    public void Add(string sha256, string why, DateTimeOffset now)
+    {
+        lock (_lock)
+        {
+            if (_failed.Count >= Most)
+            {
+                _failed.Clear();
+            }
+            _failed[sha256] = (why, now + Kept);
+        }
     }
 }
 

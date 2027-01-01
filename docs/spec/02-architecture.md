@@ -406,6 +406,7 @@ A small computer with a slow disk or an SD card hasn't been tried. Each commit w
 | `Aronia.Admin` | The review and approval web UI at `/admin` (`AddAdmin()`, M8-C): the built `packages/admin` bundle, embedded; from v2 the admin ([13](13-admin.md)) | AspNetCore, Identity |
 | `Aronia.Assistant` | *M22, designed:* the admin assistant ([08](08-agents.md#the-admin-assistant-m22)): `AddAssistant()`, the loop, the `anthropic` and `openai` chat clients over HTTP, the turn endpoint, budgets and `assistant_usage`; its UI is the admin's own. Not in the `Aronia` metapackage | Core, AspNetCore, Postgres, Microsoft.Extensions.AI.Abstractions |
 | `Aronia.Media.NetVips` | Image transforms (WebP, AVIF since M10-A within its budget, focal-point crops), the header checks against decompression bombs | Core |
+| `Aronia.Media.Thumbnails` | Thumbnails of PDFs and videos in the media library, by the system's `pdftoppm` and `ffmpeg` | Core |
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores (the file system store is built in): S3 and S3-compatible stores on `AWSSDK.S3`, Azure Blob on `Azure.Storage.Blobs` with `Azure.Identity` ([10](10-platform.md#media); the v0 gap phase) | Core |
 | `Aronia.Search.Vector` | pgvector embeddings, hybrid search, embedding-provider interface. As built (M10-A): `AddVectorSearch()`; embeddings from a Microsoft.Extensions.AI `IEmbeddingGenerator` (an OpenAI-compatible endpoint and Ollama built in over HTTP), chunked per entry and locale by an event consumer, `mode=semantic` and `mode=hybrid` on the Query API's search ([10](10-platform.md#search)); packed | Core, Postgres, Microsoft.Extensions.AI.Abstractions |
 | `Aronia.Assistant` | The admin assistant (M22-B, [08](08-agents.md#the-admin-assistant-m22)): `AddAssistant()`, the turn endpoint and loop, the `anthropic` and `openai` clients over HTTP (or the host's own `IChatClient`), `assistant_usage` and budgets. Not in the `Aronia` metapackage | Core, AspNetCore, Postgres, Microsoft.Extensions.AI.Abstractions |
@@ -740,7 +741,7 @@ from source, a source generator included, which can't take it.
 
 | | |
 |---|---|
-| Supported | What `Aronia` brings (Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp), `Aronia.Assistant`, `Aronia.Statistics`, `Aronia.Media.NetVips`, `Aronia.Search.Vector`, `Aronia.Sqlite`, `Aronia.Blobs.S3` and `Aronia.Blobs.Azure`. They build with `IsAotCompatible`, so a trim or AOT warning in one fails its build |
+| Supported | What `Aronia` brings (Core, Postgres, AspNetCore, GraphQL, Identity, Admin, Mcp), `Aronia.Assistant`, `Aronia.Statistics`, `Aronia.Media.NetVips`, `Aronia.Media.Thumbnails`, `Aronia.Search.Vector`, `Aronia.Sqlite`, `Aronia.Blobs.S3` and `Aronia.Blobs.Azure`. They build with `IsAotCompatible`, so a trim or AOT warning in one fails its build |
 | Not supported | The Razor front end (`Aronia.Razor` finds templates by reflection) and the EF Core bridge (`Aronia.EntityFrameworkCore` and its two storage packages build types at runtime). `AddRazorSite` and `UseAronia` say so as a warning in a project with `PublishAot` |
 
 The host's own code has to be AOT-safe as well, and so do the packages it adds: JSON through source-generated contexts (as a

@@ -40,6 +40,7 @@ A host references `Aronia` and the optional packages it uses; a content-model pr
 | `Aronia.Forms` | Forms: a form as content, its submissions kept for a limited time, the submit endpoint, spam checks and labels in English and Norwegian |
 | `Aronia.Forms.Razor` | Forms on Razor sites: the component views for a form and its inputs, the `/__aronia/form` address, sending in process or from a site-only host, and the script that sends without reloading the page |
 | `Aronia.Media.NetVips` | Image probing and transforms |
+| `Aronia.Media.Thumbnails` | Thumbnails of PDFs and videos in the media library, with the system's `pdftoppm` and `ffmpeg` |
 | `Aronia.Blobs.S3`, `Aronia.Blobs.Azure` | Blob stores |
 | `Aronia.Search.Vector` | Vector and hybrid search on pgvector |
 | `Aronia.EntityFrameworkCore.Postgres`, `Aronia.EntityFrameworkCore.Sqlite` | Your own EF Core tables beside Aronia, on either storage: `Ref<T>` columns and published content in the same queries (both bring `Aronia.EntityFrameworkCore`) |

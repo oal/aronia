@@ -9,6 +9,8 @@ export interface AdminConfig {
   assistant: AssistantConfig | null;
   /** Presence and the live stream are on (Aronia:Live:Enabled); field claims still work when false. */
   live: boolean;
+  /** The media types besides images that uploads.file gives a thumbnail of (the host's thumbnailer); none without one. */
+  thumbnails: readonly string[];
 }
 
 /** The languages both the host and this bundle have; every bundled one when the host names none (the Vite dev server). */
@@ -27,8 +29,9 @@ export function readConfig(doc: Document = document): AdminConfig {
       languages: shippedLanguages(o["languages"]),
       assistant: readAssistantConfig(o["assistant"]),
       live: o["live"] !== false,
+      thumbnails: Array.isArray(o["thumbnails"]) ? o["thumbnails"].filter((type) => typeof type === "string") : [],
     };
   } catch {
-    return { languages: BUNDLED_LANGUAGES, assistant: null, live: true };
+    return { languages: BUNDLED_LANGUAGES, assistant: null, live: true, thumbnails: [] };
   }
 }

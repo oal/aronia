@@ -175,6 +175,9 @@ internal sealed record AdminPageConfig(IReadOnlyList<string> Languages)
 
     /// <summary>Whether presence and the live stream are on (<c>Aronia:Live:Enabled</c>).</summary>
     public bool Live { get; init; } = true;
+
+    /// <summary>The media types besides images that <c>uploads.file</c> gives a thumbnail of (<see cref="Aronia.Media.IThumbnailer"/>).</summary>
+    public IReadOnlyCollection<string> Thumbnails { get; init; } = [];
 }
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
@@ -285,7 +288,9 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
         var bundle = context.RequestServices.GetRequiredService<AdminBundle>();
         var assistant = context.RequestServices.GetService<IAdminAssistantInfo>() is { } info ? await info.ForAdminAsync(context.RequestAborted).ConfigureAwait(false) : null;
         var live = context.RequestServices.GetRequiredService<Aronia.Live.LiveOptions>().Enabled;
-        var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant, Live = live }, AdminJsonContext.Default.AdminPageConfig);
+        var thumbnails = context.RequestServices.GetService<Aronia.Media.IImageProcessor>() is null ? []
+            : context.RequestServices.GetService<Aronia.Media.IThumbnailer>()?.MediaTypes ?? [];
+        var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant, Live = live, Thumbnails = thumbnails }, AdminJsonContext.Default.AdminPageConfig);
         var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);
         Harden(context);
         context.Response.Headers.CacheControl = "no-store";

@@ -186,6 +186,27 @@ describe("the media library", () => {
     expect(await axeViolations()).toEqual([]);
   });
 
+  it("shows a PDF by the picture the host makes of it, from its top, where the host makes them", async () => {
+    const h = host();
+    renderAt("/admin/assets", h, { thumbnails: ["application/pdf"] });
+    const cards = within(await screen.findByTestId("asset-grid")).getAllByTestId("asset-card");
+    const pdf = cards[2]!.querySelector<HTMLElement>(".asset-thumb")!;
+    await waitFor(() => expect(pdf.querySelector("img")).toBeTruthy());
+    expect(h.calls.some((c) => pathOf(c) === `${BASE}/uploads/${"cc".repeat(32)}/file` && url(c).searchParams.get("w") === "384")).toBe(true);
+    expect(pdf.style.getPropertyValue("--fy")).toBe("0%");
+    expect(pdf.querySelector(".asset-thumb-kind")).toBeTruthy();
+    expect(cards[0]!.querySelector(".asset-thumb-kind")).toBeNull();
+    expect(await axeViolations()).toEqual([]);
+  });
+
+  it("keeps the icon of a file the host can't make a picture of", async () => {
+    const h = host((call) => (pathOf(call) === `${BASE}/uploads/${"cc".repeat(32)}/file` ? problem(400, "usage", "badTransform", "There is no thumbnail of this application/pdf file.", "Serve the file itself.") : undefined));
+    renderAt("/admin/assets", h, { thumbnails: ["application/pdf"] });
+    const cards = within(await screen.findByTestId("asset-grid")).getAllByTestId("asset-card");
+    await waitFor(() => expect(cards[2]!.querySelector(".asset-thumb-ext")?.textContent).toBe("PDF"));
+    expect(cards[2]!.querySelector("img")).toBeNull();
+  });
+
   it("filters and searches through the address, and lists in a table", async () => {
     const h = host();
     await openLibrary(h, "/admin/assets?media=image&status=draft&mine=1");

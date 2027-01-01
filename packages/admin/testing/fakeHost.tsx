@@ -223,6 +223,8 @@ export interface RenderOptions {
   assistant?: AssistantConfig | null;
   /** Whether presence and the live stream are on in `aronia-config` (default true). */
   live?: boolean;
+  /** The media types besides images the host makes thumbnails of (default none: it has no thumbnailer). */
+  thumbnails?: readonly string[];
   /**
    * Sites' favicons: by origin, the one URL its favicon loads from (a data: URL or one served beside the stories), or the
    * page's favicons as a test controls them. Default none: every site shows its letters, and nothing is fetched.
@@ -254,7 +256,7 @@ export function servicesFor(host: FakeHost, options: RenderOptions = {}): AppSer
   return {
     session,
     api: authoringFor(session, fetchImpl),
-    config: { languages: options.languages ?? BUNDLED_LANGUAGES, assistant: options.assistant ?? null, live: options.live ?? true },
+    config: { languages: options.languages ?? BUNDLED_LANGUAGES, assistant: options.assistant ?? null, live: options.live ?? true, thumbnails: options.thumbnails ?? [] },
     navigate: host.env.navigate,
     browserLanguages: options.browserLanguages ?? ["en-US"],
     upload: uploaderFor(session, host.fetch),
