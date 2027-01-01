@@ -206,6 +206,7 @@ function currentTab(tabs: readonly SectionTab[], path: readonly string[]): numbe
   tabs.forEach((tab, index) => {
     const tabPath = tab.path ?? [];
     if (tabPath.length > path.length || !tabPath.every((segment, at) => segment === path[at])) return;
+    if (tab.exact === true && tabPath.length !== path.length) return;
     if (tabPath.length > length) {
       found = index;
       length = tabPath.length;

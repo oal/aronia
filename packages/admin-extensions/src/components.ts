@@ -108,6 +108,8 @@ export interface EmptyDocumentProps {
 /** One tab of a section's page. Its `path` and `search` are inside the extension's own section. */
 export interface SectionTab extends SectionTarget {
   label: string;
+  /** When true, only the tab whose path is the address itself is current, not one the address is below. */
+  exact?: boolean | undefined;
   /** A number beside the label, zero included, or null for none. */
   count?: number | null | undefined;
   /** The test id of the tab. Its count has the same with `-count` after it. */
