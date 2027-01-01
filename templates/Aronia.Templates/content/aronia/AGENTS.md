@@ -38,7 +38,7 @@ dotnet tool restore
 
 The commands to run and check the site are in the Aronia block below.
 
-<!-- aronia:begin version=0.0.0-aronia hash=sha256:955ba628d81204c9b07ff8c687737846 -->
+<!-- aronia:begin version=0.0.0-aronia hash=sha256:113eb48e462308277be64c6d35b69767 -->
 Aronia is a .NET CMS: a C# content model, a host with Authoring and Query APIs, an admin, a CLI and front ends. Its APIs may differ from what you remember; look them up with the docs commands before writing code.
 
 ## Docs
@@ -60,7 +60,7 @@ Bundled docs, offline, no host or sign-in. Without `--text`, output is JSON:
 
 ## Commands
 
-- Start the dev loop: `dotnet aronia dev` (run it in the background). It prints the host's address (and the site's with a front end), starts the host under `dotnet watch`, the database container for PostgreSQL, seeds an empty database, and runs codegen and the JavaScript front end when there is one. `dev.webPort` and `environments.local.url` in `aronia.json` set them.
+- Start the dev loop: `dotnet aronia dev` (run it in the background). It starts the host under `dotnet watch`, a database container for PostgreSQL, and a JavaScript front end with codegen. It seeds an empty database and prints the addresses, which `dev.webPort` and `environments.local.url` in `aronia.json` set.
 - Seed the database: `dotnet aronia seed` publishes the plan's content, so ask the user first.
 - Run the tests: `dotnet test` in the project (read `how-to/testing`). PostgreSQL needs Podman or Docker.
 - As a coding agent: writes go to a changeset, not straight to published content.

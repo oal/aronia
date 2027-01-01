@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Aronia.Cli.Output;
 
 namespace Aronia.Cli.Skill;
@@ -24,7 +25,7 @@ internal sealed record AgentsBlockStatus(AgentsBlockState State, string? Reason 
 /// <c>&lt;!-- aronia:end --&gt;</c>; everything outside it belongs to the project. The same block is written by the CLI
 /// in one place here, and carries no schema or front-end branches.
 /// </summary>
-internal static class AgentsDocument
+internal static partial class AgentsDocument
 {
     public const string FileName = "AGENTS.md";
     public const string ClaudeFileName = "CLAUDE.md";
@@ -138,7 +139,7 @@ internal static class AgentsDocument
         text.Append("5. Check the host's log; with a front end, each page type on the site at phone width too (read `topics/preview`).\n");
         text.Append("6. Check the setup with `dotnet aronia doctor` (read `ref/cli#aronia-doctor`).\n\n");
         text.Append("## Commands\n\n");
-        text.Append("- Start the dev loop: `dotnet aronia dev` (run it in the background). It prints the host's address (and the site's with a front end), starts the host under `dotnet watch`, the database container for PostgreSQL, seeds an empty database, and runs codegen and the JavaScript front end when there is one. `dev.webPort` and `environments.local.url` in `aronia.json` set them.\n");
+        text.Append("- Start the dev loop: `dotnet aronia dev` (run it in the background). It starts the host under `dotnet watch`, a database container for PostgreSQL, and a JavaScript front end with codegen. It seeds an empty database and prints the addresses, which `dev.webPort` and `environments.local.url` in `aronia.json` set.\n");
         text.Append("- Seed the database: `dotnet aronia seed` publishes the plan's content, so ask the user first.\n");
         text.Append("- Run the tests: `dotnet test` in the project (read `how-to/testing`). PostgreSQL needs Podman or Docker.\n");
         text.Append("- As a coding agent: writes go to a changeset, not straight to published content.\n\n");
@@ -223,7 +224,7 @@ internal static class AgentsDocument
         return null;
     }
 
-    /// <summary>The indices of the begin and end marker lines outside fenced code blocks (CommonMark fences).</summary>
+    /// <summary>The indices of the begin and end marker lines outside fenced code blocks.</summary>
     private static (List<int> Begins, List<int> Ends) Markers(List<LineRange> lines)
     {
         var begins = new List<int>();
@@ -265,61 +266,24 @@ internal static class AgentsDocument
 
     private static bool FenceOpening(string line, out char c, out int length)
     {
-        c = '\0';
-        length = 0;
-        var spaces = 0;
-        while (spaces < line.Length && line[spaces] == ' ' && spaces <= 3)
-        {
-            spaces++;
-        }
-        if (spaces > 3 || spaces >= line.Length || line[spaces] is not ('`' or '~'))
-        {
-            return false;
-        }
-        c = line[spaces];
-        var run = spaces;
-        while (run < line.Length && line[run] == c)
-        {
-            run++;
-        }
-        length = run - spaces;
-        if (length < 3)
-        {
-            return false;
-        }
-        // A backtick fence's opening line has no other backtick after the run; a tilde fence's may.
-        return c != '`' || !line.AsSpan(run).Contains('`');
+        var run = FenceOpeningPattern().Match(line).Groups["run"];
+        c = run.Success ? run.Value[0] : '\0';
+        length = run.Length;
+        return run.Success;
     }
 
     private static bool FenceClosing(string line, char c, int minimumLength)
     {
-        var spaces = 0;
-        while (spaces < line.Length && line[spaces] == ' ' && spaces <= 3)
-        {
-            spaces++;
-        }
-        if (spaces > 3)
-        {
-            return false;
-        }
-        var run = spaces;
-        while (run < line.Length && line[run] == c)
-        {
-            run++;
-        }
-        if (run - spaces < minimumLength)
-        {
-            return false;
-        }
-        for (var k = run; k < line.Length; k++)
-        {
-            if (line[k] is not (' ' or '\t'))
-            {
-                return false;
-            }
-        }
-        return true;
+        var run = line.Trim();
+        return run.Length >= minimumLength && run.All(other => other == c);
     }
+
+    /// <summary>
+    /// A fence's opening line, also on a list item's own line and at any indent, because the fences of nested lists are
+    /// indented. A backtick fence's line has no other backtick after the run; a tilde fence's may.
+    /// </summary>
+    [GeneratedRegex(@"^\s*(?:(?:[-*+]|[0-9]{1,9}[.)])\s+)*(?:(?<run>`{3,})[^`]*|(?<run>~{3,}).*)$", RegexOptions.Singleline)]
+    private static partial Regex FenceOpeningPattern();
 
     /// <summary>The block's state in <paramref name="text"/>, or Missing when there is none.</summary>
     public static AgentsBlockStatus State(string? text, GeneratedBlock generated)

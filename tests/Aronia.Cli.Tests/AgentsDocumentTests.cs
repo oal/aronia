@@ -48,8 +48,8 @@ public sealed class AgentsDocumentTests
         Assert.Contains("With a JavaScript front end", generated.Text, StringComparison.Ordinal);
         Assert.Contains("With a front end", generated.Text, StringComparison.Ordinal);
         Assert.Contains("seeds an empty database", generated.Text, StringComparison.Ordinal);
-        Assert.Contains("the database container for PostgreSQL", generated.Text, StringComparison.Ordinal);
-        Assert.Contains("prints the host's address", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("a database container for PostgreSQL", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("prints the addresses", generated.Text, StringComparison.Ordinal);
         Assert.Contains("publishes the plan's content", generated.Text, StringComparison.Ordinal);
         Assert.Contains("PostgreSQL needs Podman or Docker.", generated.Text, StringComparison.Ordinal);
         Assert.DoesNotContain("http://localhost:5181", generated.Text, StringComparison.Ordinal);
@@ -160,7 +160,7 @@ public sealed class AgentsDocumentTests
     }
 
     [Fact]
-    public void Markers_follow_commonmark_fence_rules_and_unclosed_fences_do_not_hide_them()
+    public void Markers_follow_fence_rules_and_unclosed_fences_do_not_hide_them()
     {
         var generated = AgentsDocument.Generate();
         var stale = StaleBlock(generated, "Never publish unless the user asked.", "An older line.");
@@ -180,15 +180,27 @@ public sealed class AgentsDocumentTests
         Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(appended, generated).State);
         Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(AgentsDocument.Apply(appended, generated), generated).State);
 
-        // Only up to three spaces of indent open a fence; a closing fence needs the same character, at least its length, and only spaces after.
+        // A fence may be indented, as in a list; a closing fence needs the same character, at least its length, and only spaces after.
         var fourSpaces = "    ```\n" + stale + "\n    ```\n";
-        Assert.Equal(AgentsBlockState.Stale, AgentsDocument.State(fourSpaces, generated).State);
+        Assert.Equal(AgentsBlockState.Missing, AgentsDocument.State(fourSpaces, generated).State);
         var indented = "   ```markdown\n" + stale + "\n   ```   \n";
         Assert.Equal(AgentsBlockState.Missing, AgentsDocument.State(indented, generated).State);
         var tildeInfo = "~~~ markdown `code`\n" + stale + "\n~~~\n";
         Assert.Equal(AgentsBlockState.Missing, AgentsDocument.State(tildeInfo, generated).State);
         var shortClose = "````markdown\n" + stale + "\n```\n";
         Assert.Equal(AgentsBlockState.Stale, AgentsDocument.State(shortClose, generated).State);
+    }
+
+    [Theory]
+    [InlineData("- ```sh\n  dotnet test\n  ```\n")]
+    [InlineData("1. ```sh\n   dotnet test\n   ```\n")]
+    [InlineData("- Run:\n\n    ```sh\n    dotnet test\n    ```\n")]
+    public void A_fence_in_a_list_does_not_hide_the_block_after_it(string list)
+    {
+        var generated = AgentsDocument.Generate();
+        var text = list + "\n" + generated.Text + "\n\n```sh\nls\n```\n";
+        Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(text, generated).State);
+        Assert.Equal(text, AgentsDocument.Apply(text, generated));
     }
 
     [Fact]
