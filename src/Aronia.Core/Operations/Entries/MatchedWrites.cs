@@ -1113,8 +1113,9 @@ internal static class MatchedWrites
 
     /// <summary>
     /// The matched lists each part's draft was edited from, by locale: a changed field's stored base version when
-    /// it differs from the part's own base, else <see cref="BaseFieldsFor"/>. The stored versions that aren't loaded
-    /// already are read once, in one call.
+    /// it differs from the part's own base, else <see cref="BaseFieldsFor"/>. A published language whose list was taken
+    /// from another language has that version's items with its own texts. The stored versions that aren't loaded already
+    /// are read once, in one call.
     /// </summary>
     internal static async ValueTask<Dictionary<string, JsonObject>> BaseFieldsAsync(OperationContext ctx, LoadedEntry loaded,
         IReadOnlyCollection<PartState> parts, IReadOnlyCollection<FieldSchema> fields, CancellationToken ct)
@@ -1149,9 +1150,15 @@ internal static class MatchedWrites
                 if (stored.TryGetValue((part.Locale, field.Key), out var id) && (part.Base is null || id != part.Base.Id))
                 {
                     // Without a version nothing was live when the list was edited, so it took nothing out.
-                    baseFields[field.Key] = id is { } known && versions.TryGetValue(known, out var version)
-                        ? part.Schema.Upgrade(version.Data)[field.Key]?.DeepClone()
-                        : new JsonArray();
+                    var version = id is { } known ? versions.GetValueOrDefault(known) : null;
+                    var list = version is null ? [] : part.Schema.Upgrade(version.Data)[field.Key]?.DeepClone() as JsonArray;
+                    if (version is not null && version.Locale != part.Locale && part.Base is not null)
+                    {
+                        // The list was taken from another language: the base has its items, with this language's own texts.
+                        var own = baseFields[field.Key] as JsonArray;
+                        list = MatchedLists.Carry(ctx.Schema, field, MatchedContext.Entry, own, list, own).List;
+                    }
+                    baseFields[field.Key] = list;
                 }
             }
             result[part.Locale] = baseFields;

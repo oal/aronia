@@ -524,38 +524,9 @@ public sealed class MatchedListPublishedSinceTests
     }
 
     /// <summary>
-    /// Issue 1166: de's changeset draft is edited before c is published in the live languages and given a text in de's
-    /// shared draft. changesets.updateScheduled merges de's shared draft into its changeset draft from the version the
-    /// changeset draft was edited from, so c is kept in every language.
-    /// </summary>
-    [Fact]
-    public async Task UpdateScheduled_keeps_an_item_published_since_a_never_published_changeset_draft_was_edited()
-    {
-        await using var host = await StartThreeLocalesAsync();
-        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb"]);
-        var changeset = await CreateChangesetAsync(host, "Edited before c was published");
-        await ApplyDraftActionAsync(host, id, "de", changeset, "label");
-        (await RemoveEntryAsync(host, changeset, id, "en", "nb")).Expect(HttpStatusCode.OK);
-
-        (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("c", "C en"))).Expect(HttpStatusCode.OK);
-        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:c].label"] = "C nb" })).Expect(HttpStatusCode.OK);
-        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:c].label"] = "C de" })).Expect(HttpStatusCode.OK);
-        (await PublishAsync(host, id, "en", "nb")).Expect(HttpStatusCode.OK);
-
-        (await host.Authoring.PostJson($"changesets/{changeset}/schedule",
-            new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
-        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
-
-        Assert.DoesNotContain(updated["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
-        foreach (var locale in new[] { "en", "nb", "de" })
-        {
-            Assert.Equal(["a", "b", "c"], Keys(await EntryAsync(host, id, locale, changeset)));
-        }
-    }
-
-    /// <summary>
-    /// Issue 1166 with each draft edit in a never-published language, whether c is published in one live language or both.
-    /// changesets.updateScheduled keeps c and takes the draft's edit.
+    /// Issue 1166: de's changeset draft is edited before c is published, in one live language or both, and c gets a text in every
+    /// shared draft. changesets.updateScheduled compares de's list with the version it was edited from, so c and its texts stay
+    /// in every language, with the draft's edit.
     /// </summary>
     [Theory]
     [InlineData("label", false)]
@@ -597,48 +568,10 @@ public sealed class MatchedListPublishedSinceTests
         var expected = ActionKeys(action).Concat(["c"]).ToArray();
         foreach (var locale in new[] { "en", "nb", "de" })
         {
-            Assert.Equal(expected, Keys(await EntryAsync(host, id, locale, changeset)));
+            var entry = await EntryAsync(host, id, locale, changeset);
+            Assert.Equal(expected, Keys(entry));
+            Assert.Equal("C " + locale, (string?)FieldsOf(InputAt(entry, "c"))["label"]);
         }
-    }
-
-    /// <summary>
-    /// Issue 1166 in a published language. nb's changeset draft is edited before c is published in en; en's publish
-    /// carries c to nb's shared draft. changesets.updateScheduled merges it in from nb's stored base and keeps c.
-    /// </summary>
-    [Theory]
-    [InlineData("label")]
-    [InlineData("insert")]
-    [InlineData("remove")]
-    [InlineData("move")]
-    public async Task UpdateScheduled_keeps_a_new_item_for_a_published_changeset_draft(string action)
-    {
-        await using var host = await StartThreeLocalesAsync();
-        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb"]);
-        var changeset = await CreateChangesetAsync(host, "Edited before c was published");
-        await ApplyDraftActionAsync(host, id, "nb", changeset, action);
-        if (action == "insert")
-        {
-            (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("x", "X en"))).Expect(HttpStatusCode.OK);
-            (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:x].label"] = "X de" })).Expect(HttpStatusCode.OK);
-        }
-        (await RemoveEntryAsync(host, changeset, id, "en")).Expect(HttpStatusCode.OK);
-
-        (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("c", "C en"))).Expect(HttpStatusCode.OK);
-        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:c].label"] = "C nb" })).Expect(HttpStatusCode.OK);
-        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:c].label"] = "C de" })).Expect(HttpStatusCode.OK);
-        (await PublishAsync(host, id, "en")).Expect(HttpStatusCode.OK);
-
-        (await host.Authoring.PostJson($"changesets/{changeset}/schedule",
-            new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
-        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
-
-        if (action != "remove")
-        {
-            Assert.DoesNotContain(updated["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
-        }
-        var expected = ActionKeys(action).Concat(["c"]).ToArray();
-        Assert.Equal(expected, Keys(await EntryAsync(host, id, "nb", changeset)));
-        Assert.Equal(expected, Keys(await EntryAsync(host, id, "en", changeset)));
     }
 
     /// <summary>
@@ -757,6 +690,73 @@ public sealed class MatchedListPublishedSinceTests
     }
 
     /// <summary>
+    /// After a discard, nb's list has en's items and nb's own published texts. A text written in nb afterwards is a change of
+    /// nb's text, so changesets.updateScheduled keeps it beside a text that only the shared draft changed.
+    /// </summary>
+    [Fact]
+    public async Task UpdateScheduled_keeps_a_text_written_after_a_discard()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb", "de"]);
+        var changeset = await CreateChangesetAsync(host, "Written after a discard");
+        await ApplyDraftActionAsync(host, id, "en", changeset, "insert");
+        await ApplyDraftActionAsync(host, id, "nb", changeset, "label");
+        (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
+            new JsonObject { ["changeset"] = changeset, ["locale"] = "nb" })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:a].label"] = "Written nb", ["inputs[k:x].label"] = "X nb" }, changeset)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:x].label"] = "X de" }, changeset)).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:b].label"] = "Shared nb" })).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule",
+            new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(1).ToString("O") })).Expect(HttpStatusCode.OK);
+        var updated = (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK).Json;
+
+        Assert.DoesNotContain(updated["warnings"]!.AsArray(), w => (string?)w!["code"] == "textsLost");
+        Assert.Equal(["a: Written nb", "b: Shared nb", "x: X nb"],
+            Inputs(await EntryAsync(host, id, "nb", changeset)).Select(i => $"{i!["key"]}: {i["fields"]!["label"]}"));
+    }
+
+    /// <summary>
+    /// Every publish is carried into the shared drafts, so a shared list that a discard takes is a change of the language's own
+    /// published version. What was added or removed there reaches a language that is in a changeset already.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "a,b,c")]
+    [InlineData(true, "a,b")]
+    public async Task Discarding_a_shared_draft_keeps_the_languages_own_base(bool remove, string expected)
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb", "de"]);
+        if (remove)
+        {
+            (await PatchAsync(host, id, "nb", new JsonObject(), ops: Insert("c", "C nb"))).Expect(HttpStatusCode.OK);
+            (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:c].label"] = "C de" })).Expect(HttpStatusCode.OK);
+            (await PublishAsync(host, id, "nb", "de")).Expect(HttpStatusCode.OK);
+        }
+        var changeset = await CreateChangesetAsync(host, "Has de already");
+        await ApplyDraftActionAsync(host, id, "de", changeset, "label");
+        if (remove)
+        {
+            (await PatchAsync(host, id, "nb", new JsonObject(), ops: Remove("c"))).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("c", "C en"))).Expect(HttpStatusCode.OK);
+            (await PublishAsync(host, id, "en")).Expect(HttpStatusCode.OK);
+        }
+        (await PatchAsync(host, id, "nb", new JsonObject { ["inputs[k:a].label"] = "Discarded nb" })).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
+            new JsonObject { ["target"] = "shared", ["locale"] = "nb" })).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["nb"])).Expect(HttpStatusCode.OK);
+
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.Equal(expected.Split(','), Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
+    /// <summary>
     /// A language added in the changeset from another language's changeset draft takes its list and the version that
     /// list was edited from, so an item published since is not a removal there.
     /// </summary>
@@ -785,6 +785,10 @@ public sealed class MatchedListPublishedSinceTests
         Assert.Equal(["a", "b"], Keys(await EntryAsync(host, id, "de", changeset)));
     }
 
+    /// <summary>
+    /// Only a matched list has another language's version as its base. A title in conflict has no original value when its
+    /// language was never published before, rather than another language's title.
+    /// </summary>
     [Fact]
     public async Task A_never_published_languages_title_has_no_base_from_another_language()
     {
