@@ -10523,12 +10523,23 @@ export async function extensionsFlow({ browser, host, storageState, out, dev }) 
       await held;
       await route.continue();
     });
+    // The section host is a chunk of its own too: while both are held, the section's title is the loading page.
+    let releaseHost = () => {};
+    const hostHeld = new Promise((resolve) => (releaseHost = resolve));
+    let askedHost = false;
+    await v.page.route("**/admin/static/SectionHost-*.js", async (route) => {
+      askedHost = true;
+      await hostHeld;
+      await route.continue();
+    });
     await v.page.goto(`${host}/admin/opening-hours`);
+    await until("the section host chunk wasn't asked", () => askedHost);
     const loading = v.page.getByTestId("section-loading");
     await loading.locator(".loading").waitFor({ timeout: 15_000 });
     await headingFocused(v.page, title);
     await picture("section-loading");
     const before = await loading.locator("h1").boundingBox();
+    releaseHost();
     release();
     await heading(v.page, title);
     await headingFocused(v.page, title);
