@@ -550,17 +550,18 @@ public static class ValueWalker
         }
         while (stack.TryPop(out var content))
         {
-            foreach (var item in content)
+            // By index: a foreach over a JsonArray boxes its enumerator.
+            for (var i = 0; i < content.Count; i++)
             {
-                if (item is not JsonObject node)
+                if (content[i] is not JsonObject node)
                 {
                     continue;
                 }
                 if (node["marks"] is JsonArray marks)
                 {
-                    foreach (var mark in marks)
+                    for (var j = 0; j < marks.Count; j++)
                     {
-                        if (mark is JsonObject m && (string?)m["type"] == "link" &&
+                        if (marks[j] is JsonObject m && (string?)m["type"] == "link" &&
                             m["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
                         {
                             found.Add((attrs, reference));

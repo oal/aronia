@@ -180,6 +180,30 @@ public sealed class SearchTests(ITestOutputHelper output)
         Assert.InRange(watch.Elapsed.TotalSeconds, 0, 5);
     }
 
+    /// <summary>A prefix search over a long text reads it once, not from each word to the end of its line.</summary>
+    [Fact]
+    public void A_long_prefix_search_is_read_once_and_quickly()
+    {
+        var vector = SearchText.Vector(new JsonObject { ["sys"] = new JsonObject { ["title"] = string.Concat(Enumerable.Repeat("a b c d e ", 30_000)) } }, [], "simple");
+        var watch = Stopwatch.StartNew();
+        var rank = new SearchTerms("simple", "", "a").Rank(vector, null);
+        Assert.Equal(256f, rank);
+        Assert.InRange(watch.Elapsed.TotalSeconds, 0, 5);
+    }
+
+    /// <summary>A prefix search ranks each matching word by its weight, with marks, stop marks, newlines, non-ASCII text and prefixes inside other words.</summary>
+    [Fact]
+    public void A_prefix_search_ranks_words_by_weight_and_ignores_prefixes_inside_words()
+    {
+        var vector = Encoding.UTF8.GetBytes("*alpha beta \n+alpha alpine \n-the xalpha \n.åäö alpha· \n");
+        Assert.Equal(1.9f, new SearchTerms("simple", "", "alp").Rank(vector));
+        Assert.Equal(0.2f, new SearchTerms("simple", "", "x").Rank(vector));
+        Assert.Equal(3.4f, new SearchTerms("simple", "", "").Rank(vector));
+        Assert.Equal(0.1f, new SearchTerms("simple", "", "å").Rank(vector));
+        Assert.Null(new SearchTerms("simple", "", "ph").Rank(vector));
+        Assert.Null(new SearchTerms("simple", "", "alp ").Rank(vector));
+    }
+
     /// <summary>One search's scratch is reused from document to document, and ranks them as fresh searches do.</summary>
     [Fact]
     public void Ranking_reuses_its_scratch_between_documents()

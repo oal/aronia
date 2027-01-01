@@ -2078,6 +2078,7 @@ internal sealed partial class PlanNames
 {
     private readonly PlanDocument _plan;
     private readonly Dictionary<Guid, string> _keys = [];
+    private readonly Dictionary<string, Guid> _ids = new(StringComparer.Ordinal);
 
     /// <summary>The first create step of each entry the plan creates, once it is worked out (<c>PlanExecutor.CreateSteps</c>).</summary>
     public Dictionary<Guid, int>? Creates { get; set; }
@@ -2189,9 +2190,15 @@ internal sealed partial class PlanNames
 
     public Guid IdOf(string key)
     {
+        if (_ids.TryGetValue(key, out var known))
+        {
+            _keys[known] = key;
+            return known;
+        }
         var id = _explicit.TryGetValue(key, out var given) ? given
             : _plan.Namespace is { } ns ? DeterministicId.Create(ns, key)
             : throw Fail.Usage(UsageReason.BadInput, $"The plan refers to '{key}' by key but has no namespace.", "Give the plan a namespace (a UUID); ids are derived from it.");
+        _ids[key] = id;
         _keys[id] = key;
         return id;
     }

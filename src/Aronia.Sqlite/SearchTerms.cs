@@ -32,6 +32,8 @@ internal sealed class SearchTerms
     private readonly List<Group> _groups = [];
     private readonly Term? _beginning;
     private readonly Dictionary<byte[], Asked> _asked = new(StoredWords.Comparer);
+    /// <summary>The asked words in a list, for a search with few of them: comparing a word is then cheaper than hashing it.</summary>
+    private readonly (byte[] Word, Asked Asked)[]? _few;
     private Dictionary<byte[], int> _begun = new(StoredWords.Comparer);
     private List<Place> _places = [];
     private List<(int Term, int Position)> _begins = [];
@@ -70,6 +72,7 @@ internal sealed class SearchTerms
         {
             _asked[Encoding.UTF8.GetBytes(word)] = new Asked([.. of.Where(t => _terms[t].Words.Length == 1)], [.. of.Where(t => _terms[t].Words.Length > 1)]);
         }
+        _few = _asked.Count <= 4 ? [.. _asked.Select(p => (p.Key, p.Value))] : null;
         _present = new bool[_terms.Count];
         _sides = [.. _terms.Select(_ => new List<(int, bool)>())];
         for (var g = 0; g < _groups.Count; g++)
@@ -330,25 +333,42 @@ internal sealed class SearchTerms
 
         public bool Read()
         {
-            for (; _at < _vector.Length; _at++)
+            while (_at < _vector.Length)
             {
-                if (_vector[_at] == ' ')
+                switch (_vector[_at])
                 {
-                    continue;
+                    case (byte)' ':
+                        _at++;
+                        continue;
+                    case (byte)'\n':
+                        // Postgres counts the next text's positions from the last word it kept of this one.
+                        Position = _kept;
+                        _at++;
+                        continue;
+                    case (byte)'*':
+                        Weight = 0;
+                        _at++;
+                        continue;
+                    case (byte)'+':
+                        Weight = 1;
+                        _at++;
+                        continue;
+                    case (byte)'-':
+                        Weight = 2;
+                        _at++;
+                        continue;
+                    case (byte)'.':
+                        Weight = 3;
+                        _at++;
+                        continue;
                 }
-                if (_vector[_at] == '\n')
+                var length = _vector[_at..].IndexOf((byte)' ');
+                if (length < 0)
                 {
-                    // Postgres counts the next text's positions from the last word it kept of this one.
-                    Position = _kept;
-                    continue;
+                    length = _vector.Length - _at;
                 }
-                if (Marks.IndexOf(_vector[_at]) is >= 0 and var mark)
-                {
-                    Weight = mark;
-                    continue;
-                }
-                Word = _vector.Slice(_at, _vector[_at..].IndexOf((byte)' '));
-                _at += Word.Length;
+                Word = _vector.Slice(_at, length);
+                _at += length;
                 Position++;
                 if (!Word.EndsWith("·"u8))
                 {
@@ -376,7 +396,23 @@ internal sealed class SearchTerms
         var reader = new Reader(vector);
         while (reader.Read())
         {
-            if (!lookup.TryGetValue(reader.Word, out var word))
+            Asked? word = null;
+            if (_few is { } few)
+            {
+                foreach (var (candidate, asked) in few)
+                {
+                    if (reader.Word.SequenceEqual(candidate))
+                    {
+                        word = asked;
+                        break;
+                    }
+                }
+            }
+            else if (lookup.TryGetValue(reader.Word, out var found))
+            {
+                word = found;
+            }
+            if (word is null)
             {
                 continue;
             }
@@ -478,20 +514,72 @@ internal sealed class SearchTerms
         var (rank, found) = (0.0, false);
         _begun.Clear();
         var counts = _begun.GetAlternateLookup<ReadOnlySpan<byte>>();
-        var reader = new Reader(vector);
-        while (reader.Read())
+        if (beginning.Length == 0)
         {
-            if (!reader.Word.StartsWith(beginning))
+            var all = new Reader(vector);
+            while (all.Read())
             {
-                continue;
+                found = true;
+                var count = counts.TryGetValue(all.Word, out var seen) ? seen : 0;
+                if (count < MaxPlaces)
+                {
+                    counts[all.Word] = count + 1;
+                    rank += 1 / Costs[all.Weight];
+                }
             }
-            found = true;
-            var count = counts.TryGetValue(reader.Word, out var before) ? before : 0;
-            if (count < MaxPlaces)
+            return found ? (float)rank : null;
+        }
+        foreach (var b in beginning)
+        {
+            // A word holds no separator: a prefix with one is a word no word begins with.
+            if (b is (byte)' ' or (byte)'\n' || Marks.Contains(b))
             {
-                counts[reader.Word] = count + 1;
-                rank += 1 / Costs[reader.Weight];
+                return null;
             }
+        }
+        // Find the prefix's bytes where they are, instead of reading every word.
+        var scan = 0;
+        var weight = 0;
+        for (var at = vector.IndexOf(beginning); at >= 0;)
+        {
+            if (at == 0 || vector[at - 1] is ((byte)' ' or (byte)'\n' or (byte)'*' or (byte)'+' or (byte)'-' or (byte)'.'))
+            {
+                // The weight is the last mark before the word, as Reader reads it.
+                while (scan < at)
+                {
+                    var b = vector[scan];
+                    if (b is (byte)' ' or (byte)'\n')
+                    {
+                        scan++;
+                    }
+                    else if (b is (byte)'*' or (byte)'+' or (byte)'-' or (byte)'.')
+                    {
+                        weight = b switch { (byte)'*' => 0, (byte)'+' => 1, (byte)'-' => 2, _ => 3 };
+                        scan++;
+                    }
+                    else
+                    {
+                        var space = vector[scan..].IndexOf((byte)' ');
+                        scan += space < 0 ? vector.Length - scan : space;
+                    }
+                }
+                found = true;
+                var length = vector[at..].IndexOf((byte)' ');
+                var word = length < 0 ? vector[at..] : vector.Slice(at, length);
+                var count = counts.TryGetValue(word, out var seen) ? seen : 0;
+                if (count < MaxPlaces)
+                {
+                    counts[word] = count + 1;
+                    rank += 1 / Costs[weight];
+                }
+            }
+            var next = at + beginning.Length;
+            if (next >= vector.Length)
+            {
+                break;
+            }
+            var offset = vector[next..].IndexOf(beginning);
+            at = offset < 0 ? -1 : next + offset;
         }
         return found ? (float)rank : null;
     }
@@ -614,24 +702,22 @@ internal sealed class SearchTerms
     /// </summary>
     public string Excerpt(string text, int maxWords, int minWords)
     {
+        var rented = System.Buffers.ArrayPool<(int Start, int End)>.Shared.Rent(64);
         var count = 0;
-        foreach (var _ in SearchText.Words(text))
-        {
-            count++;
-        }
-        if (count == 0)
-        {
-            return text;
-        }
-        var rented = System.Buffers.ArrayPool<(int Start, int End)>.Shared.Rent(count);
         try
         {
-            var index = 0;
             foreach (var word in SearchText.Words(text))
             {
-                rented[index++] = word;
+                if (count == rented.Length)
+                {
+                    var larger = System.Buffers.ArrayPool<(int Start, int End)>.Shared.Rent(rented.Length * 2);
+                    Array.Copy(rented, larger, count);
+                    System.Buffers.ArrayPool<(int Start, int End)>.Shared.Return(rented);
+                    rented = larger;
+                }
+                rented[count++] = word;
             }
-            return Excerpt(text, rented.AsSpan(0, count), maxWords, minWords);
+            return count == 0 ? text : Excerpt(text, rented.AsSpan(0, count), maxWords, minWords);
         }
         finally
         {

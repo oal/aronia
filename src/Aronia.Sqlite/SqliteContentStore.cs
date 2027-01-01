@@ -52,9 +52,9 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
         return rows.ToDictionary(r => r.Id, r => r.Site);
     }
 
-    /// <summary>An object with only the values under some keys (a JSON array) of a JSON column, in the order it has them.</summary>
+    /// <summary>An object with only the values under some keys (a JSON array) of a JSON column, read by the keys asked for.</summary>
     private static string OnlyKeys(string column, string keys) =>
-        $"(SELECT json_group_object(o.key, json({column} -> o.key)) FROM json_each({column}) o WHERE o.key IN (SELECT value FROM json_each({keys})))";
+        $"(SELECT json_group_object(k.value, json({column} -> k.value)) FROM (SELECT DISTINCT value FROM json_each({keys})) k WHERE {column} -> k.value IS NOT NULL)";
 
     public async ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken ct)
     {

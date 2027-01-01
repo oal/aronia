@@ -284,6 +284,7 @@ internal static class DevCommand
 
             async Task WaitForHostReadyAsync(CancellationToken ct)
             {
+                const int HostPollDelay = 100;
                 using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
                 var deadline = DateTime.UtcNow + TimeSpan.FromMinutes(10);
                 Stopwatch? notOursSince = null;
@@ -326,7 +327,7 @@ internal static class DevCommand
                         {
                             throw new CliProblemException(new CliProblem("internal", "processFailed", $"The host exited (exit code {exitCode}) before it was ready.", Hint: "Its output is above."));
                         }
-                        await Task.Delay(1000, ct).ConfigureAwait(false);
+                        await Task.Delay(HostPollDelay, ct).ConfigureAwait(false);
                         continue;
                     }
                     try
@@ -360,7 +361,7 @@ internal static class DevCommand
                         // Timed out; try again.
                         notOursSince = null;
                     }
-                    await Task.Delay(1000, ct).ConfigureAwait(false);
+                    await Task.Delay(HostPollDelay, ct).ConfigureAwait(false);
                 }
             }
 

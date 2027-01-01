@@ -296,7 +296,9 @@ public static class ReferenceExpander
             {
                 fields[i] = [.. ValueWalker.Values(schema, targets[i].Set, targets[i].Values)];
             }
-            foreach (var (id, all) in fields.SelectMany((f, i) => Unexpanded(f, options.Whole, options.PlainRichText, left[i].Components)))
+            // What each rich text's marks are, found once for the round: listing them and replacing them look at the same ones.
+            var marks = new Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>(ReferenceEqualityComparer.Instance);
+            foreach (var (id, all) in fields.SelectMany((f, i) => Unexpanded(f, options.Whole, options.PlainRichText, left[i].Components, marks)))
             {
                 // An entry a stub named in an earlier round is loaded again when a component needs its fields.
                 if (!known.TryGetValue(id, out var have) || (all && !have.Whole))
@@ -320,7 +322,7 @@ public static class ReferenceExpander
             var more = false;
             for (var i = 0; i < targets.Count; i++)
             {
-                more |= Replace(schema, fields[i], known, options, ref left[i]);
+                more |= Replace(schema, fields[i], known, options, ref left[i], marks);
             }
             if (!more)
             {
@@ -336,7 +338,8 @@ public static class ReferenceExpander
     internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left) =>
         Unexpanded(ValueWalker.Values(schema, set, values), expanded, plain, left);
 
-    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(IEnumerable<(FieldSchema Field, JsonObject Parent)> fields, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left)
+    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(IEnumerable<(FieldSchema Field, JsonObject Parent)> fields, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left,
+        Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>? marks = null)
     {
         foreach (var (field, parent) in fields)
         {
@@ -348,16 +351,19 @@ public static class ReferenceExpander
                     yield return (Id(value!), whole);
                     break;
                 case FieldKind.Refs when value is JsonArray items:
-                    foreach (var item in items.Where(IsStored))
+                    for (var i = 0; i < items.Count; i++)
                     {
-                        yield return (Id(item!), whole);
+                        if (IsStored(items[i]))
+                        {
+                            yield return (Id(items[i]!), whole);
+                        }
                     }
                     break;
                 case FieldKind.Link when value is JsonObject { } link && (string?)link["kind"] == "internal" && IsStored(link["ref"]):
                     yield return (Id(link["ref"]!), whole);
                     break;
                 case FieldKind.RichText when value is JsonObject doc && plain?.Invoke(doc) != true:
-                    foreach (var (_, node) in ValueWalker.RichTextLinkMarks(doc))
+                    foreach (var (_, node) in MarksOf(doc, marks))
                     {
                         if (IsStored(node))
                         {
@@ -388,8 +394,23 @@ public static class ReferenceExpander
         }
     }
 
+    /// <summary>A rich text document's link marks, found once for the round when <paramref name="marks"/> is given.</summary>
+    private static List<(JsonObject Attrs, JsonObject Ref)> MarksOf(JsonObject doc, Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>? marks)
+    {
+        if (marks is null)
+        {
+            return ValueWalker.RichTextLinkMarks(doc);
+        }
+        if (!marks.TryGetValue(doc, out var found))
+        {
+            marks[doc] = found = ValueWalker.RichTextLinkMarks(doc);
+        }
+        return found;
+    }
+
     /// <summary>Replaces what can be replaced with what is known. Returns whether that brought in a shared component's fields, which may hold references of their own.</summary>
-    private static bool Replace(ContentSchema schema, List<(FieldSchema Field, JsonObject Parent)> fields, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options, ref Room left)
+    private static bool Replace(ContentSchema schema, List<(FieldSchema Field, JsonObject Parent)> fields, Dictionary<Guid, ReferencedEntry> known, ExpandOptions options, ref Room left,
+        Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>? marks = null)
     {
         var more = false;
         foreach (var (field, parent) in fields)
@@ -448,7 +469,7 @@ public static class ReferenceExpander
                     }
                     break;
                 case FieldKind.RichText when value is JsonObject doc && options.PlainRichText?.Invoke(doc) != true:
-                    foreach (var (attrs, node) in ValueWalker.RichTextLinkMarks(doc))
+                    foreach (var (attrs, node) in MarksOf(doc, marks))
                     {
                         if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
                         {
@@ -497,30 +518,40 @@ public static class ReferenceExpander
                     }
                     parent[key] = expandedComponent;
                     break;
-                case FieldKind.Components when value is JsonArray items && items.OfType<JsonObject>().Any(NeedsExpansion):
+                case FieldKind.Components when value is JsonArray items:
                 {
-                    var result = new JsonArray();
-                    var stored = items.OfType<JsonObject>().ToList();
-                    items.Clear();
-                    foreach (var item in stored)
+                    var expanding = false;
+                    for (var i = 0; i < items.Count && !expanding; i++)
                     {
+                        expanding = items[i] is JsonObject item && NeedsExpansion(item);
+                    }
+                    if (!expanding)
+                    {
+                        break;
+                    }
+                    for (var i = 0; i < items.Count;)
+                    {
+                        if (items[i] is not JsonObject item)
+                        {
+                            items.RemoveAt(i);
+                            continue;
+                        }
                         if (!NeedsExpansion(item) || (item["ref"] is JsonValue && !left.Take()))
                         {
-                            result.Add((JsonNode)item);
+                            i++;
+                            continue;
                         }
-                        else
+                        var expandedItem = ExpandComponent(schema, item, known, options, ref left);
+                        if (expandedItem is null)
                         {
-                            var expandedItem = ExpandComponent(schema, item, known, options, ref left);
-                            if (expandedItem is null)
-                            {
-                                options.Removed?.Invoke(parent, key);
-                                continue;
-                            }
-                            more |= item.ContainsKey("ref");
-                            result.Add((JsonNode)expandedItem);
+                            options.Removed?.Invoke(parent, key);
+                            items.RemoveAt(i);
+                            continue;
                         }
+                        more |= item.ContainsKey("ref");
+                        items[i] = expandedItem;
+                        i++;
                     }
-                    parent[key] = result;
                     break;
                 }
             }
