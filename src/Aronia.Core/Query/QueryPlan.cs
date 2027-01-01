@@ -429,6 +429,17 @@ public sealed record DocumentHit(Guid EntryId, string? SiteId, string Locale, st
     /// <summary>The document's JSON as text, made when it is asked for; empty for a hit without one.</summary>
     public string DocumentJson => _json ??= Document.ValueKind == JsonValueKind.Undefined ? "" : Document.GetRawText();
 
+    /// <summary>
+    /// Two hits are equal when they are the same entry's document and their documents are the same. The text made from the document
+    /// is kept as it is read, so it stays out of the hash code, which is the same before and after it is read.
+    /// </summary>
+    public bool Equals(DocumentHit? other) =>
+        other is not null && EntryId == other.EntryId && SiteId == other.SiteId && Locale == other.Locale && Type == other.Type
+        && Visibility == other.Visibility && DocumentJson == other.DocumentJson;
+
+    /// <inheritdoc/>
+    public override int GetHashCode() => HashCode.Combine(EntryId, SiteId, Locale, Type, Visibility);
+
     public IReadOnlyList<string?> SortValues { get; init; } = [];
 
     /// <summary>A search hit's excerpt when <see cref="SearchQuery.Snippet"/> asked for one: matches between <see cref="SearchSnippets.Start"/> and <see cref="SearchSnippets.Stop"/>.</summary>

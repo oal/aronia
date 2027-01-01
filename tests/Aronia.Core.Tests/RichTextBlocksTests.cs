@@ -224,4 +224,19 @@ public sealed class RichTextBlocksTests
         var unread = new Query.DocumentHit(Guid.Empty, "main", "en", "page", "public", System.Text.Encoding.UTF8.GetBytes(deep));
         Assert.Equal((JsonValueKind.Undefined, deep), (unread.Document.ValueKind, unread.DocumentJson));
     }
+
+    [Fact]
+    public void A_hits_equality_and_hash_code_do_not_change_when_its_document_is_read()
+    {
+        const string json = """{"id":"1","sys":{"title":"T"},"fields":{}}""";
+        var fromText = new Query.DocumentHit(Guid.Empty, "main", "en", "page", "public", json);
+        var fromBytes = new Query.DocumentHit(Guid.Empty, "main", "en", "page", "public", System.Text.Encoding.UTF8.GetBytes(json));
+        var before = fromBytes.GetHashCode();
+        Assert.Equal(fromText, fromBytes);
+        Assert.Equal(fromText.GetHashCode(), fromBytes.GetHashCode());
+        Assert.Equal(json, fromBytes.DocumentJson);
+        Assert.Equal(before, fromBytes.GetHashCode());
+        Assert.Equal(fromText, fromBytes);
+        Assert.NotEqual(fromText, new Query.DocumentHit(Guid.Empty, "main", "en", "page", "public", json.Replace("T", "U")));
+    }
 }
