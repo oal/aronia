@@ -533,9 +533,10 @@ internal sealed class MatchedListPublishingModel
             _sharedEdited[locale] = false;
         }
         else if (!_live[locale] && SameItems(_lastPublished[locale] ?? [], _shared[locale])
-            && (_lastPublished[locale] is not null || _sharedDefault[locale]))
+            && (_lastPublished[locale] is not null || (_sharedDefault[locale] && !_sharedEdited[locale])))
         {
-            // An unpublished language keeps an empty shell, which has no shared changes of its own.
+            // An unpublished language keeps an empty shell, which has no shared changes of its own. A list an
+            // edit emptied stays an edit, even when it was a default shell before.
             _sharedDraft[locale] = true;
             _sharedCarried[locale] = false;
             _sharedShell[locale] = true;
@@ -2016,6 +2017,16 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Alpha"),
             new PubFork(MatchedListPublishingModel.Nb, Published: true),
             new PubFork(MatchedListPublishingModel.Nb, Published: true),
+            new PubUpdateScheduled(),
+        ],
+        // Seed 95svMMY9RIQ1: de's discarded shell receives a carried item and de removes it again. The emptied list is
+        // de's edit, so updateScheduled takes de as well as the shared removals of en and nb, warning textsLost for de.
+        [
+            new PubFork(MatchedListPublishingModel.De, Move: true, All: true),
+            new PubFork(MatchedListPublishingModel.En, Published: true),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Name, "a", "Gamma"),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", "Gamma"),
+            new PubDiscard(MatchedListPublishingModel.En),
             new PubUpdateScheduled(),
         ],
     ];
