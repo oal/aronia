@@ -1004,16 +1004,16 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     language left out; dry run agrees.
   - **Publishing.** Each language publishes alone; a new item's required text is empty elsewhere, so it can't publish
     until written; live content stays. After a publish, the old-to-new change (a never-published language's old list is
-    empty) applies by key to shared drafts of languages left out or with an unchanged list; other changesets' drafts stay. It asks no grant of a carried-to
-    language: the change was allowed when made. An edit lease on a carried-to language never refuses it, warning
-    `leasedBy` naming it; its holder saving an older base gets `conflict`/`fieldConflict`. A language taken down by the
-    same publish gets the carry as carried-only and stays down; a skipped carried-only draft gives nothing to shared
-    drafts. `changesets.updateScheduled` keeps a merged draft carried only if both are. Sync writes every language as
-    the source has it and does not carry. A changeset with an untranslated language stops with `requiredMissing`, naming
-    item and language; a scheduled one is unscheduled first, then `changesets.removeEntry` with `parts` takes it out. A
-    carried-only draft publishes its language only while it is live at publish (a scheduled one's time); else it is kept
-    and left out, and `languageNotLive` warns only for the target, never another scheduled changeset. A written draft
-    publishes; a never-live one may come in on first publish.
+    empty) applies by key to shared drafts of languages left out or with an unchanged list; other changesets' drafts
+    stay. It asks no grant of a carried-to language: the change was allowed when made. An edit lease on a carried-to
+    language never refuses it, warning `leasedBy` naming it; its holder saving an older base gets
+    `conflict`/`fieldConflict`. A language taken down by the same publish gets the carry as carried-only and stays down;
+    a skipped carried-only draft gives nothing to shared drafts. `changesets.updateScheduled` keeps a merged draft
+    carried only if both are. Sync writes every language as the source has it and does not carry. A changeset with an
+    untranslated language stops with `requiredMissing`, naming item and language; a scheduled one is unscheduled first,
+    then `changesets.removeEntry` with `parts` takes it out. A carried-only draft publishes its language only while it
+    is live at publish (a scheduled one's time); else it is kept and left out, and `languageNotLive` warns only for the
+    target, never another scheduled changeset. A written draft publishes; a never-live one may come in on first publish.
   - **Restore and discard.** Restoring a version returns its tree, then every node added since (key absent anywhere in
     the part) with current values, keys matched over the whole field, singles and plain objects too. An added node goes
     into its current container by its key; if gone or a single place is taken by the version's component, it is lost,
