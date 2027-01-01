@@ -1022,9 +1022,9 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     into its current container by its key; if gone or a single place is taken by the version's component, it is lost,
     with a checkpoint and warning. A gone restored item carries like an added one; added items stay everywhere.
     Resolving a conflict carries like any write, other markers staying. Discarding one language restores its published
-    texts (defaults if never published) with other languages' items, keeping shared references, invariants, old items'
-    published texts and defaults for new ones; a key also in an ordinary list keeps its published text. Discarding all
-    parts discards to published.
+    texts (defaults if never published) with other languages' items (first those in the changeset), keeping shared
+    references, invariants, old items' published texts and defaults for new ones; a key also in an ordinary list keeps
+    its published text. Discarding all parts discards to published.
   - **Extracting and inlining.** A shared component is one entry in every language, so `components.extract` and
     `components.inline` act in every language of the layer; one only in shared drafts forks from it in a changeset.
     Extracting makes one shared entry with each language's fields in its variant (or invariant fields when unlocalized),

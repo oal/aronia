@@ -1384,7 +1384,8 @@ internal static class MatchedWrites
 
     /// <summary>
     /// The language a new language without <c>from</c> starts its matched items from: the entry's default language when
-    /// it has one, else the first language it has (in its site's order). Null when the entry has no other language yet.
+    /// it has one, else the first language it has (in its site's order). In a changeset the languages with a draft there
+    /// come first, since the others show what is published. Null when the entry has no other language yet.
     /// </summary>
     private static string? SourceLocale(ContentSchema schema, LoadedEntry loaded, ContentTypeSchema type, ResolvedTarget target,
         IReadOnlyList<ChangeRow>? changes, string? excluding = null)
@@ -1397,6 +1398,10 @@ internal static class MatchedWrites
         if (visible.Count == 0)
         {
             return null;
+        }
+        if (target.Layer is not null && visible.Any(l => loaded.Variant(l)?.Draft is not null))
+        {
+            visible.RemoveWhere(l => loaded.Variant(l)?.Draft is null);
         }
         var defaultLocale = EntryLoader.DefaultLocale(schema, loaded.Entry.SiteId);
         if (visible.Contains(defaultLocale))

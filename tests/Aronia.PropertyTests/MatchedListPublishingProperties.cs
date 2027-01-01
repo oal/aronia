@@ -900,9 +900,10 @@ internal sealed class MatchedListPublishingModel
             return;
         }
         // The source is the site's default language when the changeset shows it, else the first in site order. The changeset
-        // shows a language it has a draft of or that is published, unless it takes it down.
+        // shows a language it has a draft of or that is published, unless it takes it down. Those it has a draft of come first.
         var available = InSiteOrder(Enumerable.Range(0, 3).Where(l => l != locale && !_unpublishedInChangeset.Contains(l) &&
-            (_changeset[l] is not null || _published[l] is not null)));
+            (_changeset[l] is not null || _published[l] is not null)))
+            .OrderBy(l => _changeset[l] is null).ToList();
         var result = available.Count == 0 ? [] : ChangesetViewOf(available[0])
             .Select(item => published?.FirstOrDefault(i => i.Key == item.Key) is { } own ? item with { Label = own.Label } : item with { Label = null }).ToList();
         _changesetCarried[locale] = false;
@@ -2073,7 +2074,7 @@ internal static class MatchedListPublishingPrograms
         ],
     ];
 
-    /// <summary>Fixed programs for issues 1166 and 1167, and for a text written after a discard.</summary>
+    /// <summary>Fixed programs for issues 1166 and 1167, and for other discards.</summary>
     public static PubCommand[][] Issues() =>
     [
         // Issue 1166: de's changeset draft is edited before b is published in the live languages,
@@ -2112,6 +2113,13 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "b", "B en"),
             new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "b", "B de"),
             new PubUpdateScheduled(),
+        ],
+        // en is taken out of the changeset, so a discard of de takes the items of nb, which is still there.
+        [
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "b", "Alpha"),
+            new PubFork(MatchedListPublishingModel.De),
+            new PubRemove(MatchedListPublishingModel.En),
+            new PubDiscard(MatchedListPublishingModel.De),
         ],
     ];
 

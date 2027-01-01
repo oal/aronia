@@ -689,6 +689,26 @@ public sealed class MatchedListPublishedSinceTests
         }
     }
 
+    /// <summary>A discard takes the items of a language in the changeset, not of the default language that was taken out of it.</summary>
+    [Fact]
+    public async Task Discarding_a_changeset_draft_takes_the_items_of_a_language_in_the_changeset()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateWithLocalesAsync(host, ["a", "b"], ["en", "nb", "de"]);
+        var changeset = await CreateChangesetAsync(host, "Without en");
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: Insert("c", "C en"))).Expect(HttpStatusCode.OK);
+        (await AddEntryAsync(host, changeset, id, ["en"], from: "shared")).Expect(HttpStatusCode.OK);
+        (await RemoveEntryAsync(host, changeset, id, "en")).Expect(HttpStatusCode.OK);
+
+        (await host.Authoring.PostJson($"entries/{id}/drafts/discard",
+            new JsonObject { ["changeset"] = changeset, ["locale"] = "nb" })).Expect(HttpStatusCode.OK);
+
+        foreach (var locale in new[] { "nb", "de" })
+        {
+            Assert.Equal(["a", "b", "c"], Keys(await EntryAsync(host, id, locale, changeset)));
+        }
+    }
+
     /// <summary>
     /// After a discard, nb's list has en's items and nb's own published texts. A text written in nb afterwards is a change of
     /// nb's text, so changesets.updateScheduled keeps it beside a text that only the shared draft changed.
