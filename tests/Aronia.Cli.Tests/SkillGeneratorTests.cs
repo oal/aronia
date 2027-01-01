@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using Aronia.Cli;
+using Aronia.Cli.Docs;
 using Aronia.Cli.Host;
 using Aronia.Cli.Manifest;
 using Aronia.Cli.Output;
@@ -95,6 +96,56 @@ public sealed class SkillGeneratorTests
                 Assert.Equal(files[i].Fixture, blocksFound[i].Groups["code"].Value.TrimEnd('\n'));
             }
         }
+    }
+
+    [Fact]
+    public void Every_docs_page_the_skill_names_exists_in_the_snapshot()
+    {
+        var manifest = ManifestLoader.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")), "sample");
+        var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root };
+        var root = AroniaCli.Build(context, () => null!);
+        var library = DocLibrary.Embedded;
+        var catalog = new[] { new CatalogOperation { Name = "entries.create", Effect = "write", Summary = "Create an entry." } };
+        var names = 0;
+        foreach (var frontend in new[] { SkillFrontEnd.TanStack, SkillFrontEnd.Astro, SkillFrontEnd.Razor, SkillFrontEnd.Unknown })
+        {
+            var skill = SkillGenerator.Generate(root, catalog, manifest, hasModel: true, frontend);
+            foreach (var text in new[] { skill.SkillMd, skill.ReferenceMd })
+            {
+                foreach (Match mention in Regex.Matches(text, @"docs read ([a-z0-9][a-z0-9/.-]*)(?:#([a-z0-9-]+))?"))
+                {
+                    names++;
+                    var page = library.Find(mention.Groups[1].Value.TrimEnd('.'));
+                    Assert.True(page is not null, $"The skill names docs page '{mention.Groups[1].Value}', which isn't in the snapshot.");
+                    if (mention.Groups[2].Success)
+                    {
+                        Assert.True(DocMarkdown.FindHeading(page!.Parsed, mention.Groups[2].Value) >= 0,
+                            $"The skill names #{mention.Groups[2].Value}, which isn't a heading in {mention.Groups[1].Value}.");
+                    }
+                }
+            }
+        }
+        Assert.True(names > 0);
+        Assert.DoesNotContain("razor-sites", SkillGenerator.Generate(root, catalog, manifest, hasModel: true, SkillFrontEnd.TanStack).SkillMd, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_skill_uses_plain_aronia_commands_whatever_the_invocation_is()
+    {
+        var manifest = ManifestLoader.Parse(File.ReadAllText(Repo.PathOf("samples", "Example.Model", "aronia.schema.json")), "sample");
+        var context = new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root };
+        var root = AroniaCli.Build(context, () => null!);
+        Invocation.Use(new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root, ProcessPath = "/usr/bin/dotnet" });
+        var dotnet = SkillGenerator.Generate(root, [], manifest, hasModel: true, SkillFrontEnd.Unknown);
+        Invocation.Use(new CliContext { Out = TextWriter.Null, Error = TextWriter.Null, IsTerminal = false, WorkingDirectory = Repo.Root, ProcessPath = "/usr/local/bin/aronia" });
+        var native = SkillGenerator.Generate(root, [], manifest, hasModel: true, SkillFrontEnd.Unknown);
+
+        Assert.Equal(dotnet.SkillMd, native.SkillMd);
+        Assert.Equal(dotnet.ReferenceMd, native.ReferenceMd);
+        Assert.Contains("The commands here use `aronia`: `dotnet aronia` for the .NET tool, `npx aronia-cms` for the npm package.", native.SkillMd, StringComparison.Ordinal);
+        Assert.Contains("`aronia docs read topics/content-model --text`", native.SkillMd, StringComparison.Ordinal);
+        Assert.Contains("`aronia docs read topics/plans --text`", native.ReferenceMd, StringComparison.Ordinal);
+        Assert.DoesNotContain("npx aronia-cms docs", native.SkillMd, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -1,3 +1,5 @@
+using Aronia.Cli.Output;
+
 namespace Aronia.Cli;
 
 /// <summary>
@@ -36,6 +38,30 @@ internal sealed class CliContext
 
     /// <summary>True when a person can answer a prompt: stdin and stdout are terminals.</summary>
     public bool IsInteractive { get; init; }
+
+    /// <summary>
+    /// Reads one key for an interactive prompt (arrow keys, j/k, digits, Enter, Backspace, Ctrl+C). Null when keys
+    /// can't be read, and the prompt falls back to a numbered list and a typed line. Tests replace it.
+    /// </summary>
+    public Func<CancellationToken, Task<KeyStroke?>>? ReadKey { get; init; } = Output.TerminalConfig.ReadKeyAsync;
+
+    /// <summary>
+    /// Puts the terminal in key mode while a prompt reads keys, so Ctrl+C arrives as a key instead of ending the
+    /// process before the prompt can restore the cursor. Null when there is no terminal to change. Tests replace it.
+    /// </summary>
+    public Func<IDisposable?> EnterKeyMode { get; init; } = Output.TerminalConfig.EnterKeyMode;
+
+    /// <summary>The terminal's width in columns for prompts (the console's, 80 when it can't be read). Tests replace it.</summary>
+    public Func<int> TerminalWidth { get; init; } = Output.TerminalConfig.DefaultWidth;
+
+    /// <summary>Runs a child process to its end (<c>dotnet new</c>, <c>dotnet tool restore</c>) and returns its exit code and output. Tests replace it.</summary>
+    public Func<ProcessCommand, CancellationToken, Task<ProcessResult>> RunProcess { get; init; } = ChildProcess.RunAsync;
+
+    /// <summary>
+    /// Runs a long-running child with this process's own streams (<c>dotnet aronia dev</c>), returning its exit code.
+    /// Tests replace it.
+    /// </summary>
+    public Func<ProcessCommand, CancellationToken, Task<int>> RunInheritedProcess { get; init; } = ChildProcess.RunInheritedAsync;
 
     /// <summary>Reads an environment variable. Tests replace it, so the machine's own variables don't leak in.</summary>
     public Func<string, string?> GetEnvironmentVariable { get; init; } = Environment.GetEnvironmentVariable;

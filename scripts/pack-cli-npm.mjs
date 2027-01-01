@@ -18,7 +18,8 @@ if (!version || !binaries || !out || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-
 }
 const root = resolve(import.meta.dirname, "..");
 const { PLATFORMS } = await import(join(root, "packages/aronia-cms/dist/platform.js"));
-// The licence (MPL-2.0, its text beside the binary) and repository are the wrapper's.
+// The licence (MPL-2.0, its text beside the binary) and repository are the wrapper's; the bundled docs' CC BY-SA
+// 4.0 notice ships as LICENSE-docs.md.
 const wrapper = JSON.parse(readFileSync(join(root, "packages/aronia-cms/package.json"), "utf8"));
 mkdirSync(resolve(out), { recursive: true });
 let packed = 0;
@@ -32,6 +33,7 @@ for (const [key, { rid, executable }] of Object.entries(PLATFORMS)) {
     copyFileSync(binary, join(dir, "bin", executable));
     chmodSync(join(dir, "bin", executable), 0o755);
     copyFileSync(join(root, "LICENSE"), join(dir, "LICENSE"));
+    copyFileSync(join(root, "src", "Aronia.Cli", "Docs", "LICENSE.md"), join(dir, "LICENSE-docs.md"));
     writeFileSync(join(dir, "package.json"), JSON.stringify({
       name: `@aronia-cms/cli-${key}`,
       version,
@@ -40,7 +42,7 @@ for (const [key, { rid, executable }] of Object.entries(PLATFORMS)) {
       repository: wrapper.repository,
       os: [os],
       cpu: [cpu],
-      files: ["bin", "LICENSE"],
+      files: ["bin", "LICENSE", "LICENSE-docs.md"],
       preferUnplugged: true,
     }, null, 2) + "\n");
     execFileSync("npm", ["pack", "--pack-destination", resolve(out)], { cwd: dir, stdio: ["ignore", "ignore", "inherit"] });

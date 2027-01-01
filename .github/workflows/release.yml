@@ -7,6 +7,10 @@ name: Release
 # checksums, all attached to a draft GitHub release. Nothing is published to a registry: a person reviews the draft,
 # publishes it, and pushes the npm tarballs, the tap formula and the winget submission by hand.
 #
+# Before a release, refresh the CLI's bundled docs snapshot before measuring on benchy: run the website locally on
+# its docs branch for this version, `node scripts/import-docs.mjs http://localhost:<port>`, and commit
+# src/Aronia.Cli/Docs/pages (src/Aronia.Cli/AGENTS.md). The live site can lag behind the branch.
+#
 # Manual only (Actions minutes are limited): Actions tab → Release → Run workflow, or
 #   gh workflow run release.yml -f version=1.0.0
 # then watch it with `gh run watch` and find the draft under Releases.
@@ -96,17 +100,17 @@ jobs:
           exe="out/$RID/aronia"; [[ "$RID" == win-* ]] && exe="$exe.exe"
           [[ "$("$exe" --version)" == "$VERSION"* ]] || { "$exe" --version; exit 1; }
 
-      - name: Archive (tar.gz, zip on Windows; the binary and LICENSE, no debug symbols)
+      - name: Archive (tar.gz, zip on Windows; the binary, LICENSE and LICENSE-docs.md, no debug symbols)
         shell: bash
         run: |
           mkdir -p dist
           name="aronia-$VERSION-$RID"
+          cp LICENSE "out/$RID/LICENSE"
+          cp src/Aronia.Cli/Docs/LICENSE.md "out/$RID/LICENSE-docs.md"
           if [[ "$RID" == win-* ]]; then
-            cp LICENSE "out/$RID/LICENSE"
-            (cd "out/$RID" && 7z a -tzip "$GITHUB_WORKSPACE/dist/$name.zip" aronia.exe LICENSE >/dev/null)
+            (cd "out/$RID" && 7z a -tzip "$GITHUB_WORKSPACE/dist/$name.zip" aronia.exe LICENSE LICENSE-docs.md >/dev/null)
           else
-            cp LICENSE "out/$RID/LICENSE"
-            tar -C "out/$RID" -czf "dist/$name.tar.gz" aronia LICENSE
+            tar -C "out/$RID" -czf "dist/$name.tar.gz" aronia LICENSE LICENSE-docs.md
           fi
           # The executable alone for the npm platform package (no .dbg, .pdb or .dSYM beside it).
           exe=aronia; [[ "$RID" == win-* ]] && exe=aronia.exe

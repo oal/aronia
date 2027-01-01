@@ -60,8 +60,8 @@
     "skill": {
       "type": "parameter",
       "datatype": "bool",
-      "defaultValue": "false",
-      "description": "Add the Aronia skill for coding agents (.claude/skills/aronia)."
+      "defaultValue": "true",
+      "description": "Add the files for coding agents: AGENTS.md, CLAUDE.md and the Aronia skill in .claude/skills/aronia and .agents/skills/aronia."
     },
     "cmsPort": {
       "type": "parameter",
@@ -149,7 +149,7 @@
         { "condition": "(!astro)", "exclude": ["web-astro/**"] },
         { "condition": "(astro)", "rename": { "web-astro/": "web/" } },
         { "condition": "(!razor)", "exclude": ["AroniaStarter.Cms/**/*.razor", "AroniaStarter.Cms/wwwroot/**"] },
-        { "condition": "(!skill)", "exclude": [".claude/**"] }
+        { "condition": "(!skill)", "exclude": [".claude/**", ".agents/**", "AGENTS.md", "CLAUDE.md"] }
       ]
     },
     {
@@ -163,8 +163,18 @@
         { "condition": "(!web)", "exclude": ["web-shared/**"] },
         { "condition": "(web)", "rename": { "web-shared/": "web/" } },
         { "condition": "(!razor)", "exclude": ["AroniaStarter.Cms/**"] },
-        { "condition": "(!skill)", "exclude": [".claude/**"] }
+        { "condition": "(!skill)", "exclude": [".claude/**", ".agents/**"] }
       ]
+    },
+    {
+      "condition": "(skill && !blog)",
+      "source": "./.claude/skills/aronia/",
+      "target": "./.agents/skills/aronia/"
+    },
+    {
+      "condition": "(skill && blog)",
+      "source": "./starters/blog/.claude/skills/aronia/",
+      "target": "./.agents/skills/aronia/"
     },
     {
       "condition": "(blog && web)",
