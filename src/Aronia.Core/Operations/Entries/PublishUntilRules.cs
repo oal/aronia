@@ -226,6 +226,7 @@ internal static class PublishUntilRules
         var after = outcome.After;
         var entry = after.Entry;
         var sites = entry.SiteId is { } s ? [s] : (IReadOnlyList<string>)ctx.Schema.Sites.Select(x => x.Id).ToList();
+        var live = Publishing.LiveKeys(ctx.Schema, after);
         foreach (var (locale, until) in changes)
         {
             if (until is not { } at)
@@ -233,6 +234,12 @@ internal static class PublishUntilRules
                 continue;
             }
             var invariant = locale == PartRow.Invariant;
+            // A time on a part that isn't live is kept for its next publish (Plan): it takes nothing down at its
+            // time, so there is no unpublish for rule 7 to refuse.
+            if (invariant ? live.Count == 0 : !live.Any(k => k.Locale == locale))
+            {
+                continue;
+            }
             // Ask the takedown's own checks at the time: the state's horizon ends content that ends no later, so only
             // what would still be live then counts, in the fallback chain each reader actually looks through.
             var atState = state.Clone();

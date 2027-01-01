@@ -610,6 +610,78 @@ public sealed class PublishUntilTests
         Assert.False(await LiveAsync(host, other, "docs", "nb"));
     }
 
+    private static async Task<(AroniaTestHost Host, string TargetId, string ReferrerId)> LinkedNotesUnpublishedInEnAsync()
+    {
+        var host = await Hosts.StartAsync();
+        // Two linked notes: the second requires the first.
+        var targetId = Guid.CreateVersion7().ToString();
+        (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "linkedNote", ["id"] = targetId, ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["heading"] = "Target" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PatchJson($"entries/{targetId}", new JsonObject
+        {
+            ["target"] = "shared", ["set"] = new JsonObject { ["target"] = targetId },
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{targetId}/publish")).Expect(HttpStatusCode.OK);
+
+        var referrerId = Guid.CreateVersion7().ToString();
+        (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "linkedNote", ["id"] = referrerId, ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["heading"] = "Referrer" },
+        })).Expect(HttpStatusCode.Created);
+        (await host.Authoring.PatchJson($"entries/{referrerId}", new JsonObject
+        {
+            ["target"] = "shared", ["set"] = new JsonObject { ["target"] = targetId },
+        })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{referrerId}/publish")).Expect(HttpStatusCode.OK);
+
+        // Both stop being live in en: first the referrer, then the target.
+        (await UnpublishLocaleAsync(host, referrerId, "en")).Expect(HttpStatusCode.OK);
+        (await UnpublishLocaleAsync(host, targetId, "en")).Expect(HttpStatusCode.OK);
+        Assert.False(await LiveAsync(host, targetId, "main", "en"));
+        Assert.False(await LiveAsync(host, referrerId, "main", "en"));
+        return (host, targetId, referrerId);
+    }
+
+    [Fact]
+    public async Task An_end_time_set_on_an_unpublished_part_does_not_hide_a_new_referrers_required_reference()
+    {
+        var (host, targetId, referrerId) = await LinkedNotesUnpublishedInEnAsync();
+        await using var _ = host;
+
+        // One changeset publishes a new referrer draft and sets an end time on the target's unpublished en part.
+        var changeset = await Cs.CreateAsync(host, "End time on an unpublished part");
+        (await Cs.PatchAsync(host, referrerId, changeset, new JsonObject { ["heading"] = "Beta" }, "en")).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, targetId, At(host, TimeSpan.FromHours(1)), ["en"], changeset: changeset)).Expect(HttpStatusCode.OK);
+
+        // The target wasn't live in en, so the end time takes nothing down at its time; the publish fails because the
+        // new referrer's required reference has no live target.
+        var problem = (await host.Authoring.PostJson($"changesets/{changeset}/publish"))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+        Assert.Contains(referrerId, (string?)problem["detail"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_invariant_end_time_on_an_entry_with_no_live_language_does_not_hide_a_new_referrers_required_reference()
+    {
+        var (host, targetId, referrerId) = await LinkedNotesUnpublishedInEnAsync();
+        await using var _ = host;
+
+        // The whole-entry end time is recorded on the invariant part while no language is live.
+        var changeset = await Cs.CreateAsync(host, "Whole-entry end time on an unpublished entry");
+        (await Cs.PatchAsync(host, referrerId, changeset, new JsonObject { ["heading"] = "Beta" }, "en")).Expect(HttpStatusCode.OK);
+        (await SetUntilAsync(host, targetId, At(host, TimeSpan.FromHours(1)), changeset: changeset)).Expect(HttpStatusCode.OK);
+
+        // The target has no live language, so the time takes nothing down at its time; the publish fails because the
+        // new referrer's required reference has no live target.
+        var problem = (await host.Authoring.PostJson($"changesets/{changeset}/publish"))
+            .Problem(HttpStatusCode.UnprocessableEntity, "validation", "requiredRefNotLive");
+        Assert.Contains(referrerId, (string?)problem["detail"], StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task Rule7_mounts_in_a_changeset_see_pages_unpublished_and_newly_published_under_them()
     {

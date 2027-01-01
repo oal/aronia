@@ -517,36 +517,33 @@ changeset.
 - **Setting it.** `entries.publish` takes `publishUntil`; `entries.setPublishUntil` sets or cancels it for the whole
   entry or chosen languages, now or in a changeset as a structural change applied when the changeset publishes.
   Changing or cancelling it needs `content.publish` and the approval a publish needs, and makes no version.
-- **Approval and confirmation.** An entry's end time is part of a changeset's content hash and of a confirm token's
-  state only when it is set, so changing it drops an approval or makes a token stale and entries without one keep their
-  hashes.
-- **Both times before the first publish.** A draft, its publish time and its end time are one scheduled changeset: the
-  end must be after `publishAt` (`usage`/`badInput`), and one approval covers the drafts, the end-time change and their
-  hash.
+- **Approval and confirmation.** An entry's end time is part of a changeset's content hash and a confirm token's
+  state only when set, so changing it drops an approval or makes a token stale; entries without one keep their hashes.
+- **Both times before the first publish.** A draft, its publish time and its end time are one scheduled changeset:
+  the end must be after `publishAt` (`usage`/`badInput`), and one approval covers all three.
 - **One timeline.** Scheduled changesets and end times form one future timeline: an end time goes first, except that a
   scheduled changeset at or before a part's old end time that sets or clears that time is the later will. The part stays
   up until that changeset publishes or fails, including while it waits to retry after an unexpected fault. An end-time
   change due after the old end doesn't hold the part and doesn't bring it back. Where approval is required, a
   changeset can't be scheduled at or after the end time of an entry it holds, because its approval would be stale by
-  then, unless it is scheduled at that exact end time and sets or clears the end time that ends the entry; setting a
-  time that would make a scheduled changeset stale is refused with `breaksScheduled`, naming the changeset, with
-  `approvalStale` as the cause. Change the time or unschedule it.
+  then, unless scheduled at that exact end time to set or clear the end time that ends it; a time that would make a
+  scheduled changeset stale is refused with `breaksScheduled`, naming the changeset, with `approvalStale` as the cause.
 - **A passed end time.** Content whose effective end time would already have passed at the moment it is published is
   refused (`publishUntilPassed`): a direct publish fails at now, an open changeset's publish and `changesets.validate`
   report it, and a failed changeset is validated at now rather than its old `publishAt`. It is reported before the
   refusals of the unpublish it would cause (`referenced`, `liveChildren`, `mountInUse`). A scheduled changeset is judged
   at its own `publishAt`, so one that runs late after downtime still publishes and its end time then falls due in the
-  same run. Sync carries a time through its own path and is not refused.
-- **Refused when set.** A time is refused if the unpublish would be refused then: live content requires the entry (a
-  required reference; optional references don't count), through each reader's locale fallback chain, it has live pages
-  below it, or something is mounted on it (a mount's page, or its settings singleton). Content that ends no later
-  doesn't count. The refusal names what is in the way (`referenced`, `liveChildren`, `mountInUse`).
+  same run. Sync carries a time and is not refused.
+- **Refused when set.** A time is refused if its unpublish would be: live content requires the entry (a required
+  reference; optional ones don't count) through each reader's fallback chain, it has live pages below it, or it is
+  mounted (a mount's page or settings singleton). Content ending no later doesn't count. A time on a part that isn't
+  live takes nothing down: while another part stays live it is kept for its next publish, and a changeset publish
+  with nothing live after it stores no time. The refusal names it (`referenced`, `liveChildren`, `mountInUse`).
 - **Later publishes.** A publish is refused (`publishUntilConflict`) if it would make an end time impossible: a new
   required reference to an entry that ends sooner, a required reference, parent, child or mount relation whose times
   leave something needing an entry after it ends (a mounted page can't outlive its mount page or the settings singleton
-  that makes its mount). An unpublish of one language, direct or recorded in a changeset, that leaves the entry live in
-  another language is refused too when something that requires the entry would then outlive the language that stays
-  live, through its fallback chain.
+  that makes its mount). An unpublish of one language, direct or in a changeset, that leaves the entry live in another
+  is refused when something requiring it would outlive the live language, through its fallback chain.
 - **At its time.** One due-work loop processes scheduled changesets and end times together, in time order. After
   downtime it goes through the moments one by one, each as it would have been then. At a moment T everything whose end
   time is at or before T comes down together, judged on the state after all of it is down. Each changeset due at T
@@ -735,9 +732,9 @@ relations.
   from its shared draft, else its published version, else empty. Carried changes and a never-published language's
   texts don't count, and an item the changeset replaced stays so (`textsLost`). A field put back to its published
   value stays changed. An unresolved conflict in either refuses. It takes the parts the changeset drafts, or `locales`
-  names. A differing part left out warns; an unpublished part is skipped with a warning, refused when asked for. The
-  actor becomes the scheduler and needs scheduling's rights and confirmation for all of it. A later scheduled
-  changeset blocks it only if the new content breaks it. With approval required, it validates at its time, leaves the
+  names. A left-out part warns; a taken-down part is skipped with a warning, refused when `locales` names it (or
+  `entries` its whole entry). The actor becomes the scheduler and needs scheduling's rights and confirmation. A later
+  scheduled changeset blocks it only if the new content breaks it. With approval required, it validates at its time, leaves the
   schedule (refused if a later one breaks) and goes to `in_review` with `wantedPublishAt`. The worker never publishes
   at a wanted time; edits and approvals keep it, scheduling, publishing, unscheduling or abandoning clears it.
 - **Scheduled changesets.** `publishAt` must be in the future. Scheduling validates the changeset against the state
