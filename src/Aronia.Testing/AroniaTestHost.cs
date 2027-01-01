@@ -110,7 +110,8 @@ public sealed class AroniaTestHost : IAsyncDisposable
 
     /// <summary>
     /// Starts a host for a content model. <paramref name="configure"/> adds the sites (and anything else); it runs
-    /// for the template database too, so keep it deterministic. The host runs the <c>web</c> role only, so nothing
+    /// for the template database too, so keep it deterministic. Logger providers it adds reach only the host, not the
+    /// template's startup. The host runs the <c>web</c> role only, so nothing
     /// happens in the background: run scheduled publishing with <c>ScheduledPublisher.RunDueAsync</c>, or pass
     /// <c>Aronia:Roles = web,worker</c> in <paramref name="configuration"/> to run the worker loop on the fake clock.
     /// </summary>

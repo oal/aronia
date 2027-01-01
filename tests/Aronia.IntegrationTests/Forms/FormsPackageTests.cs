@@ -1,4 +1,6 @@
 using System.Net;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using Aronia.Forms;
 using Aronia.FormsModel;
@@ -677,7 +679,14 @@ public sealed class FormsPackageTests
     public async Task The_host_warns_at_startup_for_site_locales_without_messages()
     {
         var logs = new Logs();
-        await using var host = await StartAsync(more: cms => cms.AddSite<SwedishSite>(), logs: logs);
+        // A model with a manifest hash of its own, so this test makes the template itself: the template's startup
+        // must not reach the test's logger, or the warning would be found once for it and once for the host.
+        await using var host = await AroniaTestHost.StartAsync<OwnTemplateFormsModel>(cms =>
+        {
+            cms.AddSite<MainSite>().AddSite<SwedishSite>();
+            cms.Services.AddSingleton<ILoggerProvider>(logs);
+            cms.AddForms();
+        });
         var warning = Assert.Single(logs.Lines, line => line.Level == LogLevel.Warning && line.Message.Contains("site locale 'sv'", StringComparison.Ordinal));
         Assert.Contains("English", warning.Message, StringComparison.Ordinal);
         Assert.DoesNotContain(logs.Lines, line => line.Level == LogLevel.Warning
@@ -785,6 +794,21 @@ public sealed class FormsPackageTests
         Assert.Contains("SiteCodeInput", error.Message, StringComparison.Ordinal);
         Assert.Contains("Name", error.Message, StringComparison.Ordinal);
         Assert.Contains("[Invariant]", error.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>FormsTestModel under a manifest hash of its own, so a test that uses it makes the template itself.</summary>
+    private sealed class OwnTemplateFormsModel : IContentModel
+    {
+        public static ContentModel Model { get; } = Build();
+
+        private static ContentModel Build()
+        {
+            var source = FormsTestModel.Model;
+            var manifest = JsonNode.Parse(source.ManifestJson)!.AsObject();
+            var hash = "sha256:" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(manifest.ToJsonString() + "own-template")));
+            manifest["hash"] = hash;
+            return new ContentModel(manifest.ToJsonString(), hash, source.Types, source.Sites);
+        }
     }
 
     private sealed class MissingInvariantFormsModel : IContentModel
