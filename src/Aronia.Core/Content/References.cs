@@ -173,11 +173,10 @@ public sealed record ExpandOptions(bool DropNotLive, Media.IAssetUrls? Assets = 
     public Func<FieldSchema, bool>? Whole { get; init; }
 
     /// <summary>
-    /// Rich text values (the document objects themselves) the caller knows hold no internal link and no component: they aren't
-    /// walked. Only values that were there before expanding can be known so: a shared component brings in rich text of its own,
-    /// which is always walked. Null walks every value.
+    /// Where the rich text values that were there before expanding may hold an internal link or a component: only there are they
+    /// walked. A shared component brings in rich text of its own, which is always walked whole. Null walks every value.
     /// </summary>
-    public Func<JsonObject, bool>? PlainRichText { get; init; }
+    internal RichTextBlocks? RichText { get; init; }
 
     /// <summary>
     /// Called when <see cref="DropNotLive"/> leaves a stored reference or component out (null or dropped), with the
@@ -294,11 +293,11 @@ public static class ReferenceExpander
             var fields = new List<(FieldSchema Field, JsonObject Parent)>[targets.Count];
             for (var i = 0; i < fields.Length; i++)
             {
-                fields[i] = [.. ValueWalker.Values(schema, targets[i].Set, targets[i].Values)];
+                fields[i] = [.. ValueWalker.Values(schema, targets[i].Set, targets[i].Values, options.RichText)];
             }
             // What each rich text's marks are, found once for the round: listing them and replacing them look at the same ones.
             var marks = new Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>(ReferenceEqualityComparer.Instance);
-            foreach (var (id, all) in fields.SelectMany((f, i) => Unexpanded(f, options.Whole, options.PlainRichText, left[i].Components, marks)))
+            foreach (var (id, all) in fields.SelectMany((f, i) => Unexpanded(f, options.Whole, options.RichText, left[i].Components, marks)))
             {
                 // An entry a stub named in an earlier round is loaded again when a component needs its fields.
                 if (!known.TryGetValue(id, out var have) || (all && !have.Whole))
@@ -335,10 +334,10 @@ public static class ReferenceExpander
     /// The ids of references not yet expanded, and whether the whole entry is needed (a shared component, a field the caller expands). Of the
     /// shared components only the first <paramref name="left"/>, which are those <see cref="Replace"/> takes: it goes through them in the same order.
     /// </summary>
-    internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left) =>
-        Unexpanded(ValueWalker.Values(schema, set, values), expanded, plain, left);
+    internal static IEnumerable<(Guid Id, bool Whole)> Unexpanded(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool>? expanded, int left) =>
+        Unexpanded(ValueWalker.Values(schema, set, values), expanded, null, left);
 
-    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(IEnumerable<(FieldSchema Field, JsonObject Parent)> fields, Func<FieldSchema, bool>? expanded, Func<JsonObject, bool>? plain, int left,
+    private static IEnumerable<(Guid Id, bool Whole)> Unexpanded(IEnumerable<(FieldSchema Field, JsonObject Parent)> fields, Func<FieldSchema, bool>? expanded, RichTextBlocks? known, int left,
         Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>? marks = null)
     {
         foreach (var (field, parent) in fields)
@@ -362,15 +361,15 @@ public static class ReferenceExpander
                 case FieldKind.Link when value is JsonObject { } link && (string?)link["kind"] == "internal" && IsStored(link["ref"]):
                     yield return (Id(link["ref"]!), whole);
                     break;
-                case FieldKind.RichText when value is JsonObject doc && plain?.Invoke(doc) != true:
-                    foreach (var (_, node) in MarksOf(doc, marks))
+                case FieldKind.RichText when value is JsonObject doc:
+                    foreach (var (_, node) in MarksOf(doc, known, marks))
                     {
                         if (IsStored(node))
                         {
                             yield return (Id(node), false);
                         }
                     }
-                    foreach (var (attrs, _, _) in ValueWalker.RichTextComponents(doc, ""))
+                    foreach (var attrs in ValueWalker.RichTextComponents(doc, known))
                     {
                         if (attrs["ref"] is JsonValue sharedNode && !attrs.ContainsKey("sys") && left-- > 0)
                         {
@@ -395,15 +394,15 @@ public static class ReferenceExpander
     }
 
     /// <summary>A rich text document's link marks, found once for the round when <paramref name="marks"/> is given.</summary>
-    private static List<(JsonObject Attrs, JsonObject Ref)> MarksOf(JsonObject doc, Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>? marks)
+    private static List<(JsonObject Attrs, JsonObject Ref)> MarksOf(JsonObject doc, RichTextBlocks? known, Dictionary<JsonObject, List<(JsonObject Attrs, JsonObject Ref)>>? marks)
     {
         if (marks is null)
         {
-            return ValueWalker.RichTextLinkMarks(doc);
+            return ValueWalker.RichTextLinkMarks(doc, known);
         }
         if (!marks.TryGetValue(doc, out var found))
         {
-            marks[doc] = found = ValueWalker.RichTextLinkMarks(doc);
+            marks[doc] = found = ValueWalker.RichTextLinkMarks(doc, known);
         }
         return found;
     }
@@ -468,8 +467,8 @@ public static class ReferenceExpander
                         };
                     }
                     break;
-                case FieldKind.RichText when value is JsonObject doc && options.PlainRichText?.Invoke(doc) != true:
-                    foreach (var (attrs, node) in MarksOf(doc, marks))
+                case FieldKind.RichText when value is JsonObject doc:
+                    foreach (var (attrs, node) in MarksOf(doc, options.RichText, marks))
                     {
                         if (IsStored(node) && known.TryGetValue(Id(node), out var richTarget))
                         {
@@ -479,7 +478,7 @@ public static class ReferenceExpander
                         }
                     }
                     // A shared component node gets its entry's fields (or leaves the document when it isn't live).
-                    if (doc["content"] is JsonArray blocks)
+                    if (ValueWalker.RichTextComponents(doc, options.RichText).Any() && doc["content"] is JsonArray blocks)
                     {
                         for (var i = 0; i < blocks.Count; i++)
                         {

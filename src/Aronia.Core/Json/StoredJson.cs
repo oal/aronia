@@ -22,6 +22,15 @@ public static class StoredJson
     /// <summary>Parses stored JSON, at <see cref="MaxDepth"/>.</summary>
     public static JsonNode? Parse(ReadOnlySpan<byte> utf8Json) => JsonNode.Parse(utf8Json, documentOptions: Options);
 
+    /// <summary>
+    /// Reads stored JSON without making nodes of it, at <see cref="MaxDepth"/>. The element keeps a copy of the bytes, so they can be
+    /// a buffer that is used again.
+    /// </summary>
+    public static JsonElement ParseElement(ReadOnlySpan<byte> utf8Json) => JsonElement.Parse(utf8Json, Options);
+
+    /// <summary>Reads stored JSON without making nodes of it, at <see cref="MaxDepth"/>.</summary>
+    public static JsonElement ParseElement(string json) => JsonElement.Parse(json, Options);
+
     /// <summary>Deep equality of JSON where an object's properties compare by name whatever their order.</summary>
     public static bool Same(JsonNode? a, JsonNode? b)
     {

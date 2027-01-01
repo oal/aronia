@@ -110,9 +110,10 @@ public static class ValueWalker
 
     /// <summary>
     /// Every field and the object holding it, without the sites and path strings <see cref="Fields"/> builds: for
-    /// callers that only read field kinds and values.
+    /// callers that only read field kinds and values. Of a rich text that <paramref name="known"/> knows only its blocks are
+    /// looked at.
     /// </summary>
-    internal static IEnumerable<(FieldSchema Field, JsonObject Parent)> Values(ContentSchema schema, IFieldSet set, JsonObject values)
+    internal static IEnumerable<(FieldSchema Field, JsonObject Parent)> Values(ContentSchema schema, IFieldSet set, JsonObject values, RichTextBlocks? known = null)
     {
         foreach (var field in set.Fields)
         {
@@ -124,7 +125,7 @@ public static class ValueWalker
                     {
                         if (objects[i] is JsonObject item && item["fields"] is JsonObject itemFields)
                         {
-                            foreach (var pair in Values(schema, itemSchema, itemFields))
+                            foreach (var pair in Values(schema, itemSchema, itemFields, known))
                             {
                                 yield return pair;
                             }
@@ -132,13 +133,13 @@ public static class ValueWalker
                     }
                     break;
                 case FieldKind.Object when values[field.Key] is JsonObject obj && field.Object is { } objectSchema:
-                    foreach (var pair in Values(schema, objectSchema, obj))
+                    foreach (var pair in Values(schema, objectSchema, obj, known))
                     {
                         yield return pair;
                     }
                     break;
                 case FieldKind.Component when values[field.Key] is JsonObject item:
-                    foreach (var pair in ComponentValues(schema, item))
+                    foreach (var pair in ComponentValues(schema, item, known))
                     {
                         yield return pair;
                     }
@@ -148,7 +149,7 @@ public static class ValueWalker
                     {
                         if (items[i] is JsonObject item)
                         {
-                            foreach (var pair in ComponentValues(schema, item))
+                            foreach (var pair in ComponentValues(schema, item, known))
                             {
                                 yield return pair;
                             }
@@ -156,9 +157,9 @@ public static class ValueWalker
                     }
                     break;
                 case FieldKind.RichText when field.Components.Count > 0 && values[field.Key] is JsonObject doc:
-                    foreach (var (attrs, _, _) in RichTextComponents(doc, ""))
+                    foreach (var attrs in RichTextComponents(doc, known))
                     {
-                        foreach (var pair in ComponentValues(schema, attrs))
+                        foreach (var pair in ComponentValues(schema, attrs, known))
                         {
                             yield return pair;
                         }
@@ -168,9 +169,9 @@ public static class ValueWalker
         }
     }
 
-    private static IEnumerable<(FieldSchema Field, JsonObject Parent)> ComponentValues(ContentSchema schema, JsonObject item) =>
+    private static IEnumerable<(FieldSchema Field, JsonObject Parent)> ComponentValues(ContentSchema schema, JsonObject item, RichTextBlocks? known) =>
         item["fields"] is JsonObject fields && (string?)(item["componentType"] ?? item["type"]) is { } typeKey && schema.FindType(typeKey) is { } type
-            ? Values(schema, type, fields)
+            ? Values(schema, type, fields, known)
             : [];
 
     /// <summary>
@@ -190,6 +191,13 @@ public static class ValueWalker
             }
         }
     }
+
+    /// <summary>The <c>attrs</c> of the component nodes at the top level of a rich text, which is looked at in its blocks alone where <paramref name="known"/> knows them.</summary>
+    internal static IEnumerable<JsonObject> RichTextComponents(JsonObject doc, RichTextBlocks? known) =>
+        known?.Of(doc) is { } blocks
+            // A block without a parent was taken out of the text: a component that isn't live.
+            ? blocks.Where(b => b.Parent is not null && (string?)b["type"] == "component").Select(b => b["attrs"]).OfType<JsonObject>()
+            : RichTextComponents(doc, "").Select(c => c.Attrs);
 
     /// <summary>One field as a field set, to walk its value alone.</summary>
     internal sealed class OneField(FieldSchema field) : IFieldSet
@@ -539,12 +547,25 @@ public static class ValueWalker
     /// Every internal rich-text link's attrs and its <c>ref</c> in a rich-text document, in no particular order and without
     /// where it is: one list, no path strings and no nested iterators, for callers that rewrite the link's address.
     /// </summary>
-    public static List<(JsonObject Attrs, JsonObject Ref)> RichTextLinkMarks(JsonObject doc)
+    public static List<(JsonObject Attrs, JsonObject Ref)> RichTextLinkMarks(JsonObject doc) => RichTextLinkMarks(doc, null);
+
+    /// <summary>The same, looked for in the document's blocks alone where <paramref name="known"/> knows them.</summary>
+    internal static List<(JsonObject Attrs, JsonObject Ref)> RichTextLinkMarks(JsonObject doc, RichTextBlocks? known)
     {
         ArgumentNullException.ThrowIfNull(doc);
         var found = new List<(JsonObject Attrs, JsonObject Ref)>();
         var stack = new Stack<JsonArray>();
-        if (doc["content"] is JsonArray top)
+        if (known?.Of(doc) is { } blocks)
+        {
+            foreach (var block in blocks)
+            {
+                if (block.Parent is not null)
+                {
+                    Look(block);
+                }
+            }
+        }
+        else if (doc["content"] is JsonArray top)
         {
             stack.Push(top);
         }
@@ -553,28 +574,32 @@ public static class ValueWalker
             // By index: a foreach over a JsonArray boxes its enumerator.
             for (var i = 0; i < content.Count; i++)
             {
-                if (content[i] is not JsonObject node)
+                if (content[i] is JsonObject node)
                 {
-                    continue;
-                }
-                if (node["marks"] is JsonArray marks)
-                {
-                    for (var j = 0; j < marks.Count; j++)
-                    {
-                        if (marks[j] is JsonObject m && (string?)m["type"] == "link" &&
-                            m["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
-                        {
-                            found.Add((attrs, reference));
-                        }
-                    }
-                }
-                if (node["content"] is JsonArray inner)
-                {
-                    stack.Push(inner);
+                    Look(node);
                 }
             }
         }
         return found;
+
+        void Look(JsonObject node)
+        {
+            if (node["marks"] is JsonArray marks)
+            {
+                for (var j = 0; j < marks.Count; j++)
+                {
+                    if (marks[j] is JsonObject m && (string?)m["type"] == "link" &&
+                        m["attrs"] is JsonObject attrs && (string?)attrs["kind"] == "internal" && attrs["ref"] is JsonObject reference)
+                    {
+                        found.Add((attrs, reference));
+                    }
+                }
+            }
+            if (node["content"] is JsonArray inner)
+            {
+                stack.Push(inner);
+            }
+        }
     }
 
     /// <summary>The path of a list item: by key (<c>sections[k:7Hq2]</c>), or by position for a component without one yet.</summary>
