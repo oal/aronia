@@ -13,7 +13,7 @@ namespace Aronia.Reading;
 /// <param name="Breadcrumbs">The page's breadcrumbs'.</param>
 public sealed record JsonLdIds(string Page, string Website, string Organization, string Breadcrumbs);
 
-/// <summary>What a template's structured data is written with, beside its entry.</summary>
+/// <summary>What a template's or component view's structured data is written with, beside its entry.</summary>
 public sealed class JsonLdContext
 {
     private readonly string _base;
@@ -52,8 +52,11 @@ public sealed record JsonLdOptions
     /// <summary>The absolute canonical URL the page gives in place of its own, such as a paged list's with its query; null for its own.</summary>
     public string? CanonicalUrl { get; init; }
 
-    /// <summary>What the page is about: the nodes it adds to its graph, the main one first.</summary>
+    /// <summary>What the page is about: the nodes its template adds to its graph, the main one first.</summary>
     public Func<JsonLdContext, IEnumerable<JsonObject?>>? Nodes { get; init; }
+
+    /// <summary>What the page's component views add to its graph, in the order they rendered. None of them is what the page is about.</summary>
+    public IEnumerable<Func<JsonLdContext, IEnumerable<JsonObject?>>>? ComponentNodes { get; init; }
 }
 
 /// <summary>
@@ -64,9 +67,10 @@ public sealed record JsonLdOptions
 public static class JsonLdGraph
 {
     /// <summary>
-    /// A graph of the site, who publishes it, the page, its breadcrumbs and its template's own nodes, joined by <c>@id</c>.
-    /// Empty values are left out at any depth, and so are stega marks. The first of the template's nodes is what the page is
-    /// about (<c>mainEntityOfPage</c>); a node with the <c>@id</c> of another is merged into it, its properties winning.
+    /// A graph of the site, who publishes it, the page, its breadcrumbs, its template's own nodes and its component views',
+    /// joined by <c>@id</c>. Empty values are left out at any depth, and so are stega marks. The first of the template's nodes
+    /// is what the page is about (<c>mainEntityOfPage</c>); a node with the <c>@id</c> of another is merged into it, its
+    /// properties winning. A component view's nodes come after the template's and never become the page's main entity.
     /// </summary>
     /// <param name="page">The page, as it was resolved.</param>
     /// <param name="canonicalUrl">The page's own canonical URL, which says where the site is. There is no graph unless it is absolute.</param>
@@ -150,6 +154,14 @@ public static class JsonLdGraph
             {
                 main = added;
                 main.TryAdd("mainEntityOfPage", Reference(url));
+            }
+        }
+        // Component views' nodes follow the template's in render order, and are never what the page is about.
+        foreach (var component in options.ComponentNodes ?? [])
+        {
+            foreach (var node in component(context) ?? [])
+            {
+                graph.Add(node, graph.UniqueId(url));
             }
         }
         return new JsonObject { ["@context"] = "https://schema.org", ["@graph"] = new JsonArray([.. graph.Nodes]) };

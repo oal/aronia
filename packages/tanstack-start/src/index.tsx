@@ -11,8 +11,8 @@ import { stegaClean, type PreviewSession } from "@aronia-cms/preview";
 export { Form } from "@aronia-cms/forms/react";
 export type { FormContext, FormInputComponentProps, FormInputComponents, FormProps } from "@aronia-cms/forms/react";
 export type { FormEntry, FormField, FormInput, FormMessages, FormState } from "@aronia-cms/forms";
-export { ComponentItem, ComponentList, defineTemplates, FieldHint, Image, PageProvider, PageTemplate, pageHead, PreviewProvider, RichText, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePage, usePreview } from "@aronia-cms/react";
-export type { ComponentItemProps, ComponentListProps, ComponentViewExtras, ComponentViewProps, ComponentViewPropsOption, ComponentViews, Edit, Editable, FieldHintProps, ImageProps, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
+export { ComponentItem, ComponentList, componentJsonLd, defineComponentView, defineRichTextComponentView, defineTemplates, FieldHint, Image, PageProvider, PageTemplate, pageHead, PreviewProvider, RichText, richTextComponentJsonLd, stegaClean, stegaDecode, stegaEncode, stegaSplit, useEditable, usePage, usePreview } from "@aronia-cms/react";
+export type { ComponentItemProps, ComponentJsonLd, ComponentJsonLdRegistry, ComponentListProps, ComponentView, ComponentViewExtras, ComponentViewProps, ComponentViewPropsOption, ComponentViews, Edit, Editable, FieldHintProps, ImageProps, RichTextComponent, RichTextComponentJsonLd, RichTextComponentProps, RichTextComponents, RichTextProps, PageHead, StegaSegment, Template, TemplateHead, TemplateProps, Templates } from "@aronia-cms/react";
 export { routerNonce } from "./nonce.js";
 export type { PreviewSession } from "@aronia-cms/preview";
 
@@ -153,6 +153,8 @@ export function seoHead(
     organization?: JsonLdInput | null;
     /** What the page is about, for the structured data (`pageHead` gives the template's); `false` writes none at all. */
     jsonLd?: JsonLdPieces | false;
+    /** What the page's component views add, after the template's nodes in the order they render (`pageHead` gives the template's). */
+    componentJsonLd?: JsonLdPieces;
   } = {},
 ): AroniaHead {
   const meta: AroniaHead["meta"] = [];
@@ -195,6 +197,7 @@ export function seoHead(
     ...(options.siteName !== undefined ? { siteName: options.siteName } : {}),
     ...(options.organization !== undefined ? { organization: options.organization } : {}),
     ...(options.jsonLd ? { pieces: options.jsonLd } : {}),
+    ...(options.componentJsonLd ? { componentPieces: [options.componentJsonLd] } : {}),
   });
   if (graph) meta.push({ "script:ld+json": graph });
   return { meta, links };

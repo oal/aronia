@@ -24,7 +24,7 @@ Effective permissions for any operation are the intersection of three layers: th
 
 By default (`Aronia:Identity:BuiltInUsers: true`), Aronia maintains a minimal built-in user store centered on passkeys (WebAuthn discoverable credentials with user verification).
 
-Administrators invite users via `/admin` → People or `dotnet aronia users invite <email> --role editor`. With SMTP configured, Aronia emails a single-use passkey registration link (valid 7 days). Pass `--link` to print a single-use 24-hour link instead of emailing it, or `--open` to open it in your browser to register your own passkey; both work whether or not SMTP is configured.
+Administrators invite users via `/admin` → [People](/docs/editor-guide/people) or `dotnet aronia users invite <email> --role editor`. With SMTP configured, Aronia emails a single-use passkey registration link (valid 7 days). Pass `--link` to print a single-use 24-hour link instead of emailing it, or `--open` to open it in your browser to register your own passkey; both work whether or not SMTP is configured.
 
 Users who lose access can request an emailed recovery link at `/auth/recover` (valid 1 hour, or until they next sign in), or an administrator can issue one via `dotnet aronia users recover <user>`. For the first administrator on a host without email, run `dotnet MySite.Cms.dll recovery-link <email>` directly on the server.
 

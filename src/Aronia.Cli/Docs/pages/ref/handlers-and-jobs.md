@@ -181,7 +181,7 @@ The input is checked against the job's contract first and throws an `ArgumentExc
 | `ConcurrencyKey` | Allows one running run per key for this run. Overrides the definition's key. |
 | `NotBefore` | Prevents the run from starting before this time. |
 
-Pick `Key` when only the latest request matters (such as rebuilding an index once after several changes). Pick `ConcurrencyKey` when every run must execute in order, one at a time per resource.
+Pick `Key` when one run with the first request's input is enough (such as rebuilding an index once after several changes). When the latest input matters, queue without a key. Pick `ConcurrencyKey` when every run must execute in order, one at a time per resource.
 
 ## What a run gets
 
@@ -199,7 +199,7 @@ Pick `Key` when only the latest request matters (such as rebuilding an index onc
 
 ## Retries, timeouts and leases
 
-An attempt fails if it throws an exception or runs past `Timeout`. When attempts remain, the run is queued again with the same ID and input after a 30-second delay that doubles with each attempt (30 s, 60 s, 120 s, and so on). After `MaxAttempts` attempts, the run fails permanently and records the last error.
+An attempt fails if it throws an exception or runs past `Timeout`. When attempts remain, the run is queued again with the same ID and input after a 30-second delay that doubles with each attempt (30 s, 60 s, 120 s, and so on, with no cap). After `MaxAttempts` attempts, the run fails permanently and records the last error.
 
 An [operation](/docs/ref/authoring-api) that waits too long for another operation (`changesetBusy`, `entriesBusy`, or `writeBusy`) does not fail the attempt. The job waits and runs it again until `Timeout`, and the error then names what it waited for. An operation that may already have acted outside Aronia, such as `webhooks.test`, is not run again.
 

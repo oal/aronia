@@ -51,7 +51,7 @@ This part renders the `post` page type you modeled. Each front end resolves the 
 
 ## Register a template per page type
 
-Templates are mapped to page types in `web/src/templates/index.ts`. Once codegen has regenerated `web/src/aronia.gen.ts` (automatic under `aronia dev`; otherwise run `dotnet aronia codegen`), adding a page type to the C# model makes TypeScript flag the template registry with a compile error until you provide a template for it. Run typecheck to see the error:
+Templates are mapped to page types in `web/src/templates/index.ts`. `aronia dev` regenerates `web/src/aronia.gen.ts` automatically; otherwise run `dotnet aronia codegen`. Once regenerated, adding a page type to the C# model makes TypeScript fail compilation until you provide a template for it or add a `fallback`. Run typecheck to see the error:
 
 ```sh
 cd web && npm run typecheck
@@ -89,7 +89,7 @@ Now add `post` to the registry.
 
 In a headless front end, `entry.fields` is fully typed from your C# model. A `DateOnly` arrives as an ISO date string, rich text arrives as a typed document, and references arrive as stubs carrying `sys.title` and `sys.url` (either may be `null`). In Razor, `Entry` is your C# record itself: `Entry.PublishedOn` is a `DateOnly` and `Entry.Body` is `RichText`, with no codegen step.
 
-To make clicking a field in the admin's preview open it in the editor, mark it as editable.
+To make clicking a field in the admin's preview open it in the editor, [mark it as editable](/docs/how-to/set-up-preview#mark-what-an-editor-can-click).
 
 > **TanStack Start**
 >
@@ -189,7 +189,7 @@ To make clicking a field in the admin's preview open it in the editor, mark it a
 
 > **TanStack Start and Astro**
 >
-> In `aronia dev`, the default page cache is off, so every request renders the page again. In production, once `ARONIA_REVALIDATE_SECRET` is set and a `revalidate` webhook is registered, a publish purges only the pages affected by that publish, and purged pages re-render on their next request. [Caching](/docs/topics/caching) explains how that works.
+> In `aronia dev`, the default page cache is off, so every request renders the page again. In production, once `ARONIA_REVALIDATE_SECRET` is set and a [`revalidate` webhook](/docs/how-to/receive-webhooks#receive-revalidation-deliveries) is registered, a publish purges only the pages affected by that publish, and purged pages re-render on their next request. [Caching](/docs/topics/caching) explains how that works.
 
 > **Razor**
 >

@@ -35,7 +35,7 @@ You need the Aronia CLI (`dotnet aronia`). Every command is listed in the [CLI r
    dotnet aronia get <id>
    ```
 
-   `get` reads the current changeset for an entry it has changed or created, and the shared draft for any other. An agent with no target set reads its own changeset the same way. Pass `--shared` to read the shared draft, or `--changeset <id>` to read another changeset. `meta.changeset` in the JSON output names the changeset that was read.
+   `get` reads the current changeset for an entry it has changed or created, and the shared draft for any other. An agent with no target set reads its own changeset the same way. Pass `--shared` to read the shared draft, or `--changeset <id>` to read another changeset. `meta.changeset` in the JSON output holds the ID of the changeset that was read.
 
 ## Preview and publish a changeset
 
@@ -45,7 +45,7 @@ You need the Aronia CLI (`dotnet aronia`). Every command is listed in the [CLI r
    dotnet aronia cs preview          # generate a link showing the site with this changeset applied
    ```
 
-   On a host serving more than one site, pass `--site <site>`. If the site has no preview address (`Aronia:Sites:{site}:PreviewUrl`) or origin, the command prints a preview token instead of a link, unless the host renders the site itself with `AddRazorSite` alongside the CMS, in which case the preview link is on the CMS's address. For a host-per-locale site, the preview address and origin are per locale (`Aronia:Sites:{site}:Locales:{locale}:PreviewUrl` / `:Origin`, falling back to the site-level `PreviewUrl`), and the `cs preview` link uses the default locale's.
+   On a host serving more than one site, pass `--site <site>`. If the site has no preview address ([`Aronia:Sites:{site}:PreviewUrl`](/docs/how-to/set-up-preview)) or origin, the command prints a preview token instead of a link, unless the host renders the site itself with `AddRazorSite` alongside the CMS, in which case the preview link is on the CMS's address. For a host-per-locale site, the preview address and origin are per locale (`Aronia:Sites:{site}:Locales:{locale}:PreviewUrl` / `:Origin`, falling back to the site-level `PreviewUrl`), and the `cs preview` link uses the default locale's.
 2. Open the preview link to review the site with the changeset applied.
 3. Publish every change in one transaction:
 
@@ -140,7 +140,7 @@ Drafts also capture checkpoints as you edit, protecting work in progress from ac
 
 > **Note: Autosave is not a timer**
 >
-> When a draft already exists with pending changes, the first write in a new `Aronia:History:AutosaveInterval` bucket (default 10 minutes) first checkpoints the draft as it last stood, unless a checkpoint already covers its last write. An interval of zero or less turns autosave off.
+> When a draft already exists with pending changes, the first write in a new [`Aronia:History:AutosaveInterval`](/docs/ref/configuration#platform-surfaces) bucket (default 10 minutes) first checkpoints the draft as it last stood, unless a checkpoint already covers its last write. An interval of zero or less turns autosave off.
 
 Checkpoints are also written on explicit saves and review requests, and on discards of parts with changed fields.
 

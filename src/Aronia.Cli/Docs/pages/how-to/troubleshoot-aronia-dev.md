@@ -67,7 +67,7 @@ Run `dotnet aronia dev --reset` to start from an empty database and seed again.
 
 > **Warning: Resetting deletes more than the starter seed**
 >
-> Resetting removes all content, local users, passkeys, and API tokens. By contrast, `dotnet aronia reset` keeps users, passkeys, and tokens. Uploaded files stay on disk.
+> Resetting removes all content, local users, passkeys, and API tokens. By contrast, [`dotnet aronia reset`](/docs/ref/cli#aronia-reset) keeps users, passkeys, and tokens. Uploaded files stay on disk.
 
 ### What --reset deletes
 

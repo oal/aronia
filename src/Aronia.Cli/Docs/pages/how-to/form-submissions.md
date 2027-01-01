@@ -117,7 +117,7 @@ A retried job may deliver the same submission more than once. Include the submis
 
 ## With a webhook
 
-If the receiving service runs outside the host, create a [webhook](/docs/topics/webhooks) subscribed to `form.submitted`. When the webhook fires, the receiver fetches the answers from the Authoring API:
+If the receiving service runs outside the host, create a [webhook](/docs/how-to/receive-webhooks) subscribed to `form.submitted`. When the webhook fires, the receiver fetches the answers from the Authoring API:
 
 ```sh
 curl https://cms.example.com/api/authoring/v1/forms/{form}/submissions/{submission} \

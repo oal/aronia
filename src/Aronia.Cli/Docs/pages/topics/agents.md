@@ -27,7 +27,7 @@ A host that calls `AddMcp()` exposes a remote MCP server at `/mcp`. Assistants a
 
 For local coding agents, `dotnet aronia mcp` provides a stdio MCP server backed by the CLI's agent token. Both serve the `[McpTool]` operations projected from the operation catalog, excluding `NoAgents` operations, plus hand-written `whoami`, `describe_schema`, and `preview_link` tools; the stdio server also adds `upload_asset`, `schema_status`, `schema_plan`, and `codegen`. [MCP tools](/docs/ref/mcp-tools) lists every tool, its arguments, and the permission it needs.
 
-When remote assistants finish staging edits, they return clickable preview links using each site's preview address. That address is the site's origin, or `Aronia:Sites:{site}:PreviewUrl` when previews run elsewhere (see [Live preview](/docs/topics/preview)). When the agent finishes, it returns a preview link so you can inspect the result on the live site and either publish it or request another pass.
+When remote assistants finish staging edits, they return clickable preview links using each site's preview address. That address is the site's origin, or `Aronia:Sites:{site}:PreviewUrl` when previews run elsewhere (see [Live preview](/docs/topics/preview)). Open the link to inspect the result on the live site, then publish it or ask for another pass.
 
 To set up a client, see [Connect an MCP client](/docs/how-to/connect-an-mcp-client).
 
@@ -39,7 +39,7 @@ A host that calls `AddAssistant()` provides an agent directly in the admin for e
 
 By default, agent edits land in the agent's own [changeset](/docs/topics/changesets). They do not touch the shared draft or live content.
 
-An agent's successful write shows it as present on the entry for a minute, with the person's name, the client's name, and the changeset, for up to the first 50 entries an operation writes. `presence.report` and `presence.leave` refuse agents (`agentNotAllowed`). When an agent changes a field someone has claimed, the result carries a `leasedBy` warning, or is refused with `draftLeased` when `Aronia:Leases:Blocking` is enabled. See [Editing together](/docs/editor-guide/together) and [Presence and live stream](/docs/ref/authoring-api#presence-and-live-stream).
+After a successful agent write, the entry shows the agent as present for one minute, with the person's name, the client's name, and the changeset, for up to the first 50 entries the operation writes. `presence.report` and `presence.leave` refuse agents (`agentNotAllowed`). When an agent changes a field someone has claimed, the result carries a `leasedBy` warning, or is refused with `draftLeased` when `Aronia:Leases:Blocking` is enabled. See [Editing together](/docs/editor-guide/together) and [Presence and live stream](/docs/ref/authoring-api#presence-and-live-stream).
 
 In a piped, JSON, or agent run whose dry run issues a confirm token, publishing and destructive commands exit with code `6` instead of running immediately. The response includes the dry-run result and a `fix` command with `--confirm <token>`. A dry run issuing no token runs the command instead, and an interactive human is prompted instead of getting exit code `6`. An agent shows the dry run to the user and passes `--confirm` only after they agree. See [CLI output contract and exit codes](/docs/ref/problems#cli-output-contract-and-exit-codes).
 

@@ -1,0 +1,15 @@
+@inherits ComponentView<Direct>
+@using Aronia.Razor.Tests.Site
+<div class="direct">
+    <span>@Value.Label</span>
+    <BadgeView Value="Inner" />
+</div>
+
+@code {
+    private Badge Inner => new() { Label = $"{Value.Label} inside" };
+
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+    [
+        new() { ["@type"] = "ItemList", ["name"] = Value.Label },
+    ];
+}

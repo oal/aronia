@@ -77,7 +77,7 @@ When a handler queues a job, the job insert commits in the same database transac
 >
 > A handler itself runs **at least once** per event. Side effects performed directly inside a handler have no transactional guarantee, so an HTTP call could fire twice.
 
-Keep handlers fast. A handler running longer than 5 seconds logs a warning, and one that reaches its timeout fails with a message telling you to move the work into a job.
+Keep handlers fast. A handler running longer than 5 seconds logs a warning, and one that reaches its timeout fails with a message telling you to move the work into a job. The default timeout is 30 seconds.
 
 ## Writing content from handlers
 

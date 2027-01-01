@@ -105,7 +105,7 @@ The catalog documents each reason under its problem code. Some reasons belong on
 | `missingScope` | The token's scopes do not cover the operation. | Use a token with the scope. Do not work around the refusal. |
 | `environmentPolicy` | The environment's policy does not allow this here (such as a reset in production). | Run it in an environment that allows it, or change the policy. |
 | `configuredInCode` | The resource comes from code or configuration, so the API cannot change or delete it. | Change it where it is declared (appsettings, `Aronia:Webhooks:Endpoints`). |
-| `signatureRequired` | An image transform outside the transform policy needs a valid signature. | Use a preset or the policy's widths, formats, and qualities, or sign the URL on the server. |
+| `signatureRequired` | An image transform outside the transform policy needs a valid signature. | Use a preset or the policy's widths, formats, and qualities, or [sign the URL](/docs/how-to/signed-image-urls) on the server. |
 | `destructiveNotAllowed` | The change removes data, and this environment does not allow that as requested. | Keep the data (retire instead of removing), or apply with `allowDestructive` and a confirm token. |
 | `ownUser` | An administrator cannot disable or delete their own user, or remove `roles.manage` from themselves (nobody could undo it). | Ask another administrator. |
 | `lastRoleManager` | The change (new roles, disabling, or deleting) would remove `roles.manage` from the last active user who can grant roles. No other signed-in user holds it via stored roles, and no configuration grant gives it to an active user. | Give another signed-in person a role with `roles.manage` first, or grant one in configuration (`Aronia:Access:Grants`). |
@@ -115,7 +115,7 @@ The catalog documents each reason under its problem code. Some reasons belong on
 | `syncPushNotAccepted` | The target environment does not list the sender in `Aronia:Sync:PushFrom`. | Add the sender's name to `Aronia:Sync:PushFrom` on the target and restart it. |
 | `stepUpRequired` | Privileged session actions (approving, changing passkeys, inviting, recovering, enabling or deleting a person, changing roles, running a destructive job, or minting a token or client secret) require a recent step-up via a passkey with user verification or the identity provider's multi-factor sign-in. | Confirm it is you on the step-up page (the problem's `stepUp` link), then try again. |
 | `authorCannotApprove` | Four-eyes approval is on. Anyone who wrote to the changeset (directly or through an agent) cannot approve it. | Ask a colleague who did not write to it to approve. |
-| `adHocDocumentsOff` | Ad-hoc GraphQL documents are accepted in development. Elsewhere they require a read or preview token on a site that enables them (trusted documents come with M9-B2). | Send a read token for a site with `Aronia:GraphQL:Sites:{site}:AdHoc` on, or use the REST endpoints. |
+| `adHocDocumentsOff` | Ad-hoc GraphQL documents are accepted in development. Elsewhere they require a read or preview token on a site that enables them. Otherwise, use trusted documents. | Send a read token for a site with `Aronia:GraphQL:Sites:{site}:AdHoc` on, or use the REST endpoints. |
 | `introspectionOff` | GraphQL introspection is only enabled in development. | Read the committed `aronia.graphql` next to `aronia.schema.json` (or `GET /api/query/v1/graphql/schema`). |
 | `lastSignInMethod` | Removing the passkey would leave the user with no other passkey, password, or identity provider to sign in. | Add another passkey first, or pass `allowLastSignInMethod` and sign in again through a recovery link (sent by email where configured, from an administrator, or with the host's `recovery-link` command). |
 | `serviceClient` | A service client acting with its own access token cannot create tokens or clients, because they would outlive its secret rotation and deletion. | Sign in as a person, or use a service token. |
@@ -151,6 +151,7 @@ The catalog documents each reason under its problem code. Some reasons belong on
 | `handler` | No event handler of the name is declared here, and none has a cursor. | List the event handlers with `handlers.list` (`aronia handlers ls`). |
 | `handlerFailure` | The event handler has no parked event (or failing one) with the ID. | List its parked events with `handlers.failures` (`aronia handlers failures`). |
 | `finding` | No active finding with that ID exists for the site. | List current findings with `statistics.findings`. Findings clear automatically once resolved. |
+| `submission` | No form submission has that ID, the submission has expired, or the actor's grant for `forms.readSubmissions` does not cover its site or form. | List a form's submissions with `forms.listSubmissions`. Submissions outside your grant return the same error as missing ones. |
 | `delivery` | There is no webhook delivery with the ID (deliveries are kept 30 days). | List a webhook's deliveries with `webhooks.deliveries`. |
 | `blob` | No uploaded file has the SHA-256. | Upload the file first (`POST /uploads`, `aronia upload`). |
 | `asset` | The asset is not published, has no file, or its file changed since the URL was made. | Read the asset again for its current URL, and publish it to serve it. |
@@ -207,6 +208,8 @@ The catalog documents each reason under its problem code. Some reasons belong on
 | `referenced` | Published content requires the entry, so it cannot be unpublished or deleted. | Remove the references first (`entries.whereUsed` lists them). |
 | `liveChildren` | A page with live children cannot stop being live in their locale. | Unpublish or move the children first. |
 | `draftedChildren` | Pages created in the changeset are drafted under the page being removed from it. | Remove those pages from the changeset first, or move them elsewhere. |
+| `createdInChangeset` | An entry being moved out of the changeset references, or sits under, entries that exist only in that changeset. | Move the entries listed in `entries` out first using `changesets.removeEntry` with `move`. |
+| `visibilityLeftOut` | The entry has narrower visibility in the changeset, which cannot be moved into the shared draft. | Set the visibility outside the changeset first with `entries.setVisibility`, then move the entry out. |
 | `notUnique` | Another live entry of the type has the value (`[Unique]`). | Choose another value. |
 | `breaksScheduled` | The change would make a scheduled changeset fail when it comes due. | Unschedule that changeset (the fix does), or change it. A scheduled changeset whose sites the caller cannot read is named only by its due time and the kind of failure. |
 | `entryDeleted` | The entry is deleted, so its drafts cannot be published. | Restore it first. |
@@ -218,7 +221,7 @@ The catalog documents each reason under its problem code. Some reasons belong on
 | `mountInUse` | The mount would disappear while routes below it are live. | Move or unpublish the pages below it first. |
 | `treeCycle` | The move would make a page its own ancestor, either directly or when a changeset's moves combine with the published tree. `pages` lists the pages in the loop. | Move the page under one outside its subtree. For a changeset that cannot publish, move one of the pages out of the loop in the changeset. |
 | `redirectLoop` | The redirect would lead back to itself. | Point it at a page, not a redirect chain back to it. |
-| `addressReserved` | The address belongs to the CMS, which shares its hostname with the site (`/admin`, `/api`, and the rest), or to the site's front end (`/__aronia`). | Choose another address, or give the CMS its own hostname. |
+| `addressReserved` | The address belongs to the CMS, which shares its hostname with the site (`/admin`, `/api`, and the rest), or to the site's front end (`/__aronia`). | Choose another address, or [give the CMS its own hostname](/docs/how-to/cms-hostname). |
 | `pathTooLong` | The change would put the page, or one below it, at a path longer than 2,048 bytes. A draft of such a page has no URL. | Give the page, or one above it, a shorter slug, or move it up. |
 | `treeTooDeep` | The change would put the page, or one below it, more than 64 levels below its site's root page. | Put the page further up. |
 | `singleton` | Singletons cannot be deleted. | Change its fields instead. |

@@ -848,6 +848,34 @@ describe("templates, the head and rich text", () => {
     expect(seoHead(home, { baseUrl: "https://www.example.com", jsonLd: false }).jsonLd).toBeNull();
   });
 
+  it("adds the component views' nodes after the template's, and none of them is the main entity", () => {
+    const templates = defineTemplates<Schema>()({
+      landingPage: {
+        component: () => null,
+        jsonLd: () => ({ "@type": "Place", name: "Home" }),
+        componentJsonLd: () => [
+          { "@type": "VideoObject", name: "Video" },
+          { "@type": "Dataset", name: "Benchmarks" },
+        ],
+      },
+    });
+    const graph = seoHead(home, { ...pageHead<Schema>(templates, home), baseUrl: "https://www.example.com" }).jsonLd?.["@graph"];
+    expect(graph).toMatchObject([
+      { "@type": "WebSite" },
+      { "@type": "WebPage" },
+      { "@type": "Place", "@id": "https://www.example.com/#place", mainEntityOfPage: { "@id": "https://www.example.com/" } },
+      { "@type": "VideoObject", "@id": "https://www.example.com/#videoobject" },
+      { "@type": "Dataset", "@id": "https://www.example.com/#dataset" },
+    ]);
+    const componentOnly = seoHead(home, { baseUrl: "https://www.example.com", componentJsonLd: () => ({ "@type": "VideoObject", name: "Video" }) }).jsonLd?.["@graph"];
+    expect(componentOnly).toMatchObject([
+      { "@type": "WebSite" },
+      { "@type": "WebPage" },
+      { "@type": "VideoObject", "@id": "https://www.example.com/#videoobject" },
+    ]);
+    expect(componentOnly?.[2]).not.toHaveProperty("mainEntityOfPage");
+  });
+
   it("takes absolute URLs from the site's origin and marks a site that isn't indexable noindex", () => {
     const site = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" }, indexable: false };
     const head = seoHead(home, { site });

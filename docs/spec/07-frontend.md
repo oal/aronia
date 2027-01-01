@@ -513,21 +513,19 @@ A CDN that caches pages hides the bots it answers. A site with no server counts 
 
 ## Structured data
 
-Every page has its schema.org data as one JSON-LD graph in the head, from read and template. **The content model says nothing about schema.org**: a mapping in the CMS drifts from what the page shows.
+One JSON-LD graph per page; the model says nothing of schema.org.
 
-- `WebSite`, `WebPage`, breadcrumbs, `organization` if given (string `url`/`logo`/`image` made absolute on origin), template nodes; see `tests/fixtures/jsonld/cases.json`.
-- **The template's first node is what the page is about**, and gets `mainEntityOfPage`. A node with another's `@id` is merged into it, its properties winning.
-- **Breadcrumbs**: the root is `siteName` when set, and the last item is the entry's title; `WebPage.name` is the page's title.
-- **Empty values are left out** at any depth.
-- Only what the page shows belongs in it, so a date comes from content, not `sys`.
-- No graph without an absolute URL. It has no stega marks and no value can end its script.
+- Order: `organization` if given (`url`/`logo`/`image` absolute), `WebSite`, `WebPage`, breadcrumbs (root `siteName` when set, last entry title; `WebPage.name` page title), template then component nodes.
+- **Component view nodes follow document order**: a view's nodes, its nested views in render order, then siblings; unrendered views add nothing. Razor does this; React, Astro and TanStack Start require `componentJsonLd`/`richTextComponentJsonLd` in the template for each field and conditional view.
+- The template's first node gets `mainEntityOfPage`; component views' never. Nodes with the same `@id` merge, later wins.
+- **Empty values are left out** at any depth; fields need no conditions. Only the page's content, not `sys`, gives dates. No graph without an absolute URL; no stega marks or script-ending values.
 
 ## SEO and i18n helpers
 
 - **Absolute URLs come from the site's origin**, which the host's configuration gives per environment ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)).
 - **A site that isn't indexable** has `noindex` on every page and a `robots.txt` that refuses everything. A template can add `noindex` and never take it away. A preview always has it.
 - **A URL in another locale** goes to that locale's origin: `hreflang`, canonical URLs, redirects, references and links in rich text. The stub names the locale its URL is in. References resolve in the reading chain ([03](03-content-model.md#invariant-part-and-variants)), so their URLs are the reading locale's wherever it has a route.
-- **Open Graph tags**: `og:title` (share title, else title), `og:description`, `og:type` (`website` default), `og:url` (canonical), `og:site_name`; an image adds `og:image`, alt and size, and `twitter:card`. Empty values are left out; a page's image wins; image URLs need an origin.
+- **Open Graph tags**: `og:title` (share title, else title), `og:description`, `og:type` (`website` default), `og:url` (canonical), `og:site_name`; an image adds `og:image`, alt and size, and `twitter:card`. Empty values omitted; a page's image wins; image URLs need an origin.
 
 ### The canonical URL of a paged list
 
