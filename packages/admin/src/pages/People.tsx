@@ -12,6 +12,7 @@ import { Badge, Button, RelativeTime, type Tone } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { useResume } from "../stepUp.js";
+import { useAutoNavigate } from "../navigation.js";
 import { GrantLimitsText, isLimited, useLimitNames } from "./Grants.js";
 import { AccessDialog, InviteDialog, LinkDialog, RolesDialog, roleLabel, signInText, sourceLabel, userName, type Action, type User } from "./PeopleDialogs.js";
 import { takePeopleIntent, type PeopleIntent } from "./peopleIntent.js";
@@ -59,6 +60,7 @@ export function PeopleSection({ resume = null, children = <Outlet /> }: { resume
   const { api } = useApp();
   const access = useAccess();
   const navigate = useNavigate();
+  const autoNavigate = useAutoNavigate();
   const [inviting, setInviting] = useState(false);
   const [action, setAction] = useState<Action | null>(null);
   const [said, setSaid] = useState<PeopleActions["said"]>(null);
@@ -67,13 +69,13 @@ export function PeopleSection({ resume = null, children = <Outlet /> }: { resume
   useResume(resume, true, (nonce, me) => {
     const intent = takePeopleIntent(me, nonce);
     if (intent === null || intent.kind === "invite") {
-      void navigate({ to: "/people", search: {}, replace: true });
+      void autoNavigate({ to: "/people", search: {}, replace: true });
       if (intent === null) return false;
       setResumed(intent);
       setInviting(true);
       return true;
     }
-    void navigate({ to: "/people/$id", params: { id: intent.user }, search: {}, replace: true });
+    void autoNavigate({ to: "/people/$id", params: { id: intent.user }, search: {}, replace: true });
     // The person as they are now, not as they were when the form was left.
     api
       .call("users.get", { user: intent.user })

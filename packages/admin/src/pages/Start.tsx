@@ -1,7 +1,6 @@
 // `/admin` (docs/spec/13-admin.md#today): the site's first page on the stage. Where there is none, or none the person may
 // open, a plain welcome says how to begin.
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
 import { useEffect } from "react";
 import { mayRun, useAccessIn, useApp, useSessionInfo, useSite, useWorkingIn } from "../app.js";
 import { Loading, ProblemNotice } from "../components/Problem.js";
@@ -10,6 +9,7 @@ import type { FormModel, TypeDef } from "../model/form.js";
 import { wellKnownName } from "../model/review.js";
 import { mayRead, ownPlace, rightsFor, writes } from "../model/rights.js";
 import { siteLabelOf } from "../model/site.js";
+import { useAutoNavigate } from "../navigation.js";
 import { useContentModel, useSiteLocale } from "./content/ContentLayout.js";
 import { NewPage, useNewPage } from "./content/NewPage.js";
 import { hasTree, newTypesFor } from "./content/rules.js";
@@ -23,7 +23,7 @@ function startTypes(model: FormModel, site: string): TypeDef[] {
 export function Start() {
   const { t } = useI18n();
   const { api } = useApp();
-  const navigate = useNavigate();
+  const navigate = useAutoNavigate();
   const { site, ready } = useSite();
   const { changeset, checking } = useWorkingIn();
   const access = useAccessIn(changeset);

@@ -26,6 +26,9 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   kind in `Form.tsx`. Editors hold no content rules: they send values as patches through the editor session (`set`,
   `unset`, `ops` by item key, never `replacePart`) and show the core's warnings and refusals. `editorFlow` in
   `scripts/admin-shots.mjs` is its browser proof (two browsers, leases, uploads), run by `e2e-admin.sh`.
+  A page being left stays mounted while the next page loads ([13](../../docs/spec/13-admin.md#pages-that-load-when-opened)):
+  a navigation an effect, timer or message makes by itself uses `useAutoNavigate` (`src/navigation.ts`), which does
+  nothing while the router is pending on another path. What the person clicks keeps plain `useNavigate`.
 - Admin extensions (`src/extensions`, [ADR 0047](../../docs/adr/0047-admin-extensions-run-in-the-admins-page.md)): the host's `AdminConfig.extensions` knows each extension before code loads; `EditorRegistry.find(field)` resolves a field's `{extension}/{editor}` to `ExtensionFieldEditor`, which imports once on first show, waits for stylesheets, keeps its last height meanwhile (`heights.ts`), and falls back to the built-in editor with `form.extensionFallback` on any failure. Extension fields are never patched to the page or edited in place (`pageFields.ts`). The public API and Vite helper live in `packages/admin-extensions` (README there); `src/extensions/runtime.tsx` is what the admin's import map serves as `@aronia-cms/admin-extensions`. What it takes from `components/` is public API: a changed prop is a new `ADMIN_EXTENSIONS_API_VERSION`. See one at work: `samples/Example.OpeningHoursEditor`, `E2E_ONLY=extensions`.
 - The editor's saving (`packages/admin/src/model/patch.ts`'s `EditBuffer`, `src/editor/session.ts`) has a fast-check
   model test, `test/session.properties.test.ts`: a simulated host with the core's patch semantics and a second writer,

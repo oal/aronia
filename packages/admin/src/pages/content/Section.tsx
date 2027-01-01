@@ -3,6 +3,7 @@
 // the bar. The order of the pages is the tree's, one link away (`&order=1`, ContentTree.tsx).
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useAutoNavigate } from "../../navigation.js";
 import type { AuthoringInput } from "@aronia-cms/client/authoring";
 import { mayRun, useAccessIn, useApp, useWorkingIn } from "../../app.js";
 import { BarSlot, useBreadcrumbs } from "../../components/frame.js";
@@ -99,7 +100,7 @@ export function useSectionPage(scope: TreeScope, under: string | null): TreeNode
 
 /** A section belongs to one site: another site chosen shows that one's tree. */
 export function useSectionOfSite(site: string, under: string | null) {
-  const navigate = useNavigate();
+  const navigate = useAutoNavigate();
   const of = useRef(site);
   useEffect(() => {
     if (of.current === site) return;

@@ -1,6 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { useNavigate } from "@tanstack/react-router";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { showsSystem, useAccess, useApp } from "../app.js";
 import { BarAction, DocumentPage, Read } from "../components/DocumentPage.js";
@@ -8,6 +7,7 @@ import { Badge, Notice, type Tone } from "../components/ui.js";
 import { useI18n } from "../i18n/i18n.js";
 import type { PlainKey } from "../i18n/types.js";
 import { keepIntent, takeKept } from "../model/intents.js";
+import { useAutoNavigate } from "../navigation.js";
 import { stepUpLink, stepUpWithResume, useResume } from "../stepUp.js";
 
 type Step = AuthoringResult<"schema.plan">["plan"]["steps"][number];
@@ -27,7 +27,7 @@ export function SchemaPlan({ hash, resume = null }: { hash: string; resume?: str
   const i18n = useI18n();
   const { t } = i18n;
   const { api, session, navigate: go } = useApp();
-  const navigate = useNavigate();
+  const navigate = useAutoNavigate();
   const client = useQueryClient();
   const access = useAccess();
   const plan = useQuery({ queryKey: ["schema", "plan"], queryFn: () => api.call("schema.plan") });

@@ -4,7 +4,7 @@
 // its own: the bar says it is no entry, and a link to a page that has one leads there. Holds no rule: what the token may show,
 // and what the site renders, are the core's and the site's.
 import { useQuery } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PreviewPlace } from "../../api.js";
 import { mayRun, useAccess, useApp, usePreviewTemplate, useSite, useWorkingIn } from "../../app.js";
@@ -21,6 +21,7 @@ import { PreviewStage, usePageWidth } from "../../editor/preview/PreviewPane.js"
 import { ViewMenu } from "../../editor/preview/ViewMenu.js";
 import { useDocumentTitle, useI18n } from "../../i18n/i18n.js";
 import { siteLabel } from "../../model/site.js";
+import { useAutoNavigate } from "../../navigation.js";
 
 export function AddressPage({ search }: { search: PreviewSearch }) {
   const { t, lang } = useI18n();
@@ -69,7 +70,7 @@ function Address({ site, template, search }: { site: string; template: string; s
   const { resolvePreview } = useApp();
   const { sites } = useSite();
   const { follow } = useWorkingIn();
-  const navigate = useNavigate();
+  const autoNavigate = useAutoNavigate();
   const changeset = layerOf(search);
   const path = search.path ?? "/";
   const locale = search.locale ?? null;
@@ -80,7 +81,7 @@ function Address({ site, template, search }: { site: string; template: string; s
   const open = (place: PreviewPlace, replace: boolean) => {
     if (changeset === null) follow(null);
     const at = place.locale ?? locale;
-    void navigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(at ? { locale: at } : {}), ...(changeset ? { changeset } : {}), mode: "browse" }, replace });
+    void autoNavigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(at ? { locale: at } : {}), ...(changeset ? { changeset } : {}), mode: "browse" }, replace });
   };
   const pointRef = useRef<(focus: FocusRequest | null) => void>(() => undefined);
   const frame = usePreviewFrame({
@@ -93,7 +94,7 @@ function Address({ site, template, search }: { site: string; template: string; s
     // Nothing here is this page's to edit.
     onFocus: () => undefined,
     onFollow: (place) => open(place, false),
-    onNowhere: (at) => void navigate({ to: "/preview", search: previewSearch({ site, changeset, path: at, locale }), replace: true }),
+    onNowhere: (at) => void autoNavigate({ to: "/preview", search: previewSearch({ site, changeset, path: at, locale }), replace: true }),
     onPoint: (focus) => pointRef.current(focus),
   });
   const { token, secret, src, ready, showing } = frame;

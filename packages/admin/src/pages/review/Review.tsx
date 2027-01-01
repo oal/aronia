@@ -46,6 +46,7 @@ import { REVIEW_TITLE_ID, ReviewPanel } from "./ReviewPanel.js";
 import { conflictSearch, isStopped, PROBLEMS_ID, ReviewProblems } from "./ReviewProblems.js";
 import { sinceDiff, sinceMarks, useSinceReview } from "./since.js";
 import { SinceNote } from "./SinceNote.js";
+import { useAutoNavigate } from "../../navigation.js";
 import { useLetterKeys, useStepScroll, useStepState } from "./steps.js";
 import { changeTargets, useOutlines } from "./targets.js";
 
@@ -109,6 +110,7 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
   const access = useAccess();
   const { sites } = useSite();
   const navigate = useNavigate();
+  const autoNavigate = useAutoNavigate();
   const hasPreview = useHasPreview();
   const anyPreview = useAnyPreview();
   const id = view.id;
@@ -130,6 +132,14 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
       onSearch(rest);
     },
     [onSearch],
+  );
+  // A change of the address that the page makes by itself (a frame's message): not while the router is on its way to another path.
+  const autoReplace = useCallback(
+    (next: CompareSearch) => {
+      const { change: _change, ...rest } = next;
+      void autoNavigate({ to: "/changesets/$id", params: { id }, search: rest, replace: true });
+    },
+    [autoNavigate, id],
   );
 
   // The entries, the selected one and its changes.
@@ -269,17 +279,17 @@ export function Review({ view, published, loaded, complete, fetching, error, onR
     (from: CompareSide, path: string, own: boolean) => {
       const now = page?.[from] ?? null;
       if (own || (now !== null && samePath(now, path))) return;
-      replace({ ...searchRef.current, path, ...(page?.site ? { site: page.site } : {}) });
+      autoReplace({ ...searchRef.current, path, ...(page?.site ? { site: page.site } : {}) });
     },
-    [page, replace],
+    [page, autoReplace],
   );
   // A region of another of the changeset's entries pressed in a frame selects it, on the same page.
   const onFocus = useCallback(
     (focus: FocusRequest) => {
       if (focus.entry === selected || !rows.some((r) => r.id === focus.entry)) return;
-      replace({ ...searchRef.current, entry: focus.entry, path: searchRef.current.path ?? page?.after ?? page?.before ?? undefined, ...(page?.site ? { site: page.site } : {}) });
+      autoReplace({ ...searchRef.current, entry: focus.entry, path: searchRef.current.path ?? page?.after ?? page?.before ?? undefined, ...(page?.site ? { site: page.site } : {}) });
     },
-    [selected, rows, replace, page],
+    [selected, rows, autoReplace, page],
   );
   // Until a frame said that its site's overlay compares, one loads; for an older one, the side shown.
   const first: CompareSide = page !== null && page.before === null ? "after" : "before";

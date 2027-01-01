@@ -306,6 +306,35 @@ async function formReady(page) {
 /** Waits for the bar of an entry that has opened. */
 const barReady = (page) => page.getByTestId("editor-drawer-toggle").or(page.getByTestId("editor-more")).filter({ visible: true }).first().waitFor({ timeout: 15_000 });
 
+/**
+ * Waits until the bar has laid itself out for the window it is in: Bar.tsx sets `data-size` from its width in a
+ * ResizeObserver and on resize, and the bar folds its controls by that. A measurement taken before it settles reads the
+ * bar as it was at the previous width.
+ */
+async function barLaidOut(page, limit = 2000) {
+  await page.evaluate(
+    (limit) =>
+      new Promise((resolve) => {
+        const start = performance.now();
+        let last = null;
+        let still = 0;
+        const check = () => {
+          const bar = document.querySelector(".bar");
+          const now = bar && bar.dataset.size ? `${bar.dataset.size}|${bar.scrollWidth}|${bar.clientWidth}|${Math.round(bar.getBoundingClientRect().height)}` : null;
+          if (now !== null && now === last) still += 1;
+          else {
+            still = 0;
+            last = now;
+          }
+          if (still >= 2 || performance.now() - start > limit) resolve();
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }),
+    limit,
+  );
+}
+
 /** Presses what the entry's bar offers. On a phone the "…" menu holds all but Edit and the main action. */
 async function pressInBar(page, id) {
   const button = page.getByTestId(id);
@@ -8021,6 +8050,7 @@ export async function m22bFlow({ browser, host, storageState, out, dev, article,
         document.querySelector(".bar-action .button").style.width = phone ? "90px" : "130px";
       }, width < 600);
       await low.page.waitForTimeout(150);
+      await barLaidOut(low.page);
       const bar = await low.page.evaluate(() => {
         const parts = Object.fromEntries(Object.entries({ panel: ".bar-panel", name: ".crumb-current", modes: ".bar-modes", save: ".bar-save", layer: ".working-button", action: ".bar-action" }).map(([k, q]) => [k, document.querySelector(q).getBoundingClientRect().toJSON()]));
         const whole = document.querySelector(".bar").getBoundingClientRect();
@@ -8330,6 +8360,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   const checkToolbarRow = async (page, width, words) => {
     await page.setViewportSize({ width, height: 900 });
     await page.waitForTimeout(350);
+    await barLaidOut(page);
     const info = await page.locator(".bar").evaluate((bar) => {
       const boxes = [...bar.querySelectorAll("button, a")].map((el) => ({ name: (el.getAttribute("aria-label") ?? el.textContent ?? "").trim(), box: el.getBoundingClientRect(), radio: el.getAttribute("role") === "radio" })).filter((x) => x.box.width > 0);
       const over = [];
@@ -8349,6 +8380,7 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   };
   /** At 320 and 360 px nothing around a review may scroll sideways, in either language or state. */
   const checkNarrowCompare = async (page, label, width) => {
+    await barLaidOut(page);
     const info = await page.evaluate(() => {
       const boxes = [".review-stage", ".review-strip", ".review-text", ".review-side", ".bar", ".bar-modes", ".bar-end"]
         .map((selector) => {
@@ -11468,6 +11500,7 @@ export async function weekFlow({ browser, host, out, dev, mailDir }) {
   for (const width of [1920, 1600, 1440, 1410, 1280, 1140, 1024, 900]) {
     await a.setViewportSize({ width, height: 900 });
     await a.waitForTimeout(250);
+    await barLaidOut(a);
     const wrong = await a.evaluate(() => {
       const bar = document.querySelector('[data-testid="bar"]');
       const shown = [...bar.querySelectorAll(".bar-panel, .crumb-current, .review-bar > *, .working-button, .review-says, .bar-action > button, .bar-action > .button")].map((el) => ({ name: el.className, box: el.getBoundingClientRect(), cut: [el, ...el.querySelectorAll("*")].some((x) => getComputedStyle(x).textOverflow === "ellipsis" && x.scrollWidth > x.clientWidth) })).filter(({ box }) => box.width > 1);

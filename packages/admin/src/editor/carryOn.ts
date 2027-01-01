@@ -150,10 +150,13 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     };
     // The words are those of the language the form opened in.
   }, [reason, changeset, readShared, api, saving, queries, noteClosed, onCarried]);
-  // Another layer has the entry now: the form goes on there, with what isn't saved.
+  // Another layer has the entry now: the form goes on there, with what isn't saved. Not while the form is being handed over to
+  // another page (`handing`): the page that scheduled or published it is leaving for its changeset.
+  const handingRef = useRef(handing);
+  handingRef.current = handing;
   const { foundIn } = session;
   useEffect(() => {
-    if (foundIn === null) return;
+    if (foundIn === null || handing) return;
     const to = foundIn.changeset;
     let wanted = true;
     void (async () => {
@@ -174,7 +177,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       if (!wanted || now === null) return;
       setFrom(came);
       await session.moveTo(to, now);
-      if (!here.current) return;
+      if (!here.current || handingRef.current) return;
       setCarried({ from: came, fresh: false });
       onCarried(now, to);
       void saving.flush();
@@ -182,7 +185,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     return () => {
       wanted = false;
     };
-  }, [foundIn, session, saving, api, readChangeset, onCarried]);
+  }, [foundIn, handing, session, saving, api, readChangeset, onCarried]);
   const strays = saving.pictureForms.some((p) => p.session.foundIn !== null);
   useEffect(() => {
     if (strays) void saving.followPictures();

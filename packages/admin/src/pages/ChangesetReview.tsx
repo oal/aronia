@@ -16,6 +16,7 @@ import { changesetTitle } from "../model/review.js";
 import { useChangesetDecision, useChangesetDiff } from "./changeset/decision.js";
 import { useChangesetComparison } from "./compare/published.js";
 import { compareHref, type CompareSearch } from "./compare/search.js";
+import { useAutoNavigate } from "../navigation.js";
 import { Review } from "./review/Review.js";
 
 /** How often the page reads the changeset again. */
@@ -29,6 +30,7 @@ export function ChangesetReview({ id, search }: { id: string; search: CompareSea
   const { api } = useApp();
   const client = useQueryClient();
   const navigate = useNavigate();
+  const autoNavigate = useAutoNavigate();
   const searchRef = useRef(search);
   searchRef.current = search;
   const replace = useCallback((next: CompareSearch) => void navigate({ to: "/changesets/$id", params: { id }, search: next, replace: true }), [navigate, id]);
@@ -53,7 +55,7 @@ export function ChangesetReview({ id, search }: { id: string; search: CompareSea
     resume: resume ?? null,
     onResumed: () => {
       const { resume: _done, ...rest } = searchRef.current;
-      replace(rest);
+      void autoNavigate({ to: "/changesets/$id", params: { id }, search: rest, replace: true });
     },
     back: compareHref(id, stay),
   });

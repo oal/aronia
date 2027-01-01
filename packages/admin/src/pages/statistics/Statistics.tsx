@@ -1,8 +1,9 @@
 // The Statistics section's frame (docs/spec/13-admin.md#statistics): a tab for each list, which keeps the period, and one
 // site at a time. Only on a host with the module (`showsStatistics`). The tabs about the whole site are for whoever sees
 // all of it; the core says whether that is so (`limited`) and refuses the rest.
-import { Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Outlet, useRouterState } from "@tanstack/react-router";
 import { Fragment, useEffect, useRef, type ReactNode } from "react";
+import { useAutoNavigate } from "../../navigation.js";
 import { showsStatistics, useAccess, useSite } from "../../app.js";
 import { DocumentPage, DocumentSection } from "../../components/DocumentPage.js";
 import { Loading } from "../../components/Problem.js";
@@ -35,7 +36,7 @@ function Section({ children = <Outlet /> }: { children?: ReactNode }) {
   const { t } = useI18n();
   const { allSites, ready } = useSite();
   const { site, findings } = useStatisticsSite();
-  const navigate = useNavigate();
+  const navigate = useAutoNavigate();
   const path = useRouterState({ select: (s) => s.location.pathname.replace(/\/$/, "") });
   const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
   const tab = TABS.find((entry) => path.endsWith(entry.to)) ?? TABS[0];

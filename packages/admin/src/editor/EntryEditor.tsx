@@ -104,6 +104,7 @@ import { PublishChangesetDialog } from "../pages/changeset/PublishChangeset.js";
 import { dropRecent, rememberRecent } from "../model/recent.js";
 import { useAssistantLink, useAssistantPage } from "../assistant/AssistantProvider.js";
 import type { PointedSession } from "../assistant/pointing.js";
+import { useAutoNavigate } from "../navigation.js";
 
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
 export function EntryEditorPage({ id, search }: { id: string; search: EditorSearch }) {
@@ -112,14 +113,15 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const { api } = useApp();
   const queries = useQueryClient();
   const navigate = useNavigate();
+  const autoNavigate = useAutoNavigate();
   const working = useWorkingIn();
   const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
   const model = useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
   const changeset = search.changeset ?? null;
   // Made just now: it opens in Edit, whichever page made it.
   useLayoutEffect(() => {
-    if (takeCreated(id)) void navigate({ to: "/entries/$id", params: { id }, search: { ...search, mode: "edit" }, replace: true });
-  }, [id, search, navigate]);
+    if (takeCreated(id)) void autoNavigate({ to: "/entries/$id", params: { id }, search: { ...search, mode: "edit" }, replace: true });
+  }, [id, search, autoNavigate]);
   // Another mode is a step of its own in the browser's history: Back goes to the mode before.
   const setMode = useCallback(
     (mode: EditorMode) => void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(changeset ? { changeset } : {}), mode } }),
@@ -138,7 +140,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     seen.current = { url: changeset, working: working.changeset };
     // (A form that went on in another layer by itself stays as it is, in its mode.)
     const go = (to: string | null, kept: { field?: string | undefined; mode?: EditorMode | undefined } = carried !== null ? { mode: search.mode } : {}) =>
-      void navigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}), ...(kept.mode ? { mode: kept.mode } : {}), ...(kept.field ? { field: kept.field } : {}) }, replace: true });
+      void autoNavigate({ to: "/entries/$id", params: { id }, search: { ...(search.locale ? { locale: search.locale } : {}), ...(to ? { changeset: to } : {}), ...(kept.mode ? { mode: kept.mode } : {}), ...(kept.field ? { field: kept.field } : {}) }, replace: true });
     // The address leading: the open form already let it go (navigating asks it first), so the tab follows unasked. The
     // switch leading: it asked the open form before it switched (`useWorkingIn().guard`), so the form follows.
     if (before === null) {
@@ -153,7 +155,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       go(working.changeset, opening ? search : undefined);
     }
     else if (before.url !== changeset && changeset !== working.changeset) working.follow(changeset);
-  }, [changeset, working, navigate, id, search.locale, search.field, search.mode, carried]);
+  }, [changeset, working, autoNavigate, id, search.locale, search.field, search.mode, carried]);
   // A changeset the tab came to without choosing it here (restored, or this address) is read before the form opens in
   // it: a finished one sends the tab back to the shared draft (`useWorkingIn().checking`).
   const settled = changeset === working.changeset && !working.checking;
@@ -213,8 +215,8 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
     if (changeset !== null) arrival.current = { id, at: elsewhere.at, from: { id: elsewhere.at ?? "", title: elsewhere.title, by: elsewhere.at === null ? "onlyShared" : "only" } };
     const { changeset: _, ...rest } = search;
     const to = elsewhere.at === null ? rest : { ...rest, changeset: elsewhere.at };
-    void navigate({ to: "/entries/$id", params: { id }, search: to, replace: true });
-  }, [elsewhere]);
+    void autoNavigate({ to: "/entries/$id", params: { id }, search: to, replace: true });
+  }, [elsewhere, autoNavigate, id, search]);
   const [, setRead] = useState(0);
   useEffect(() => {
     if (openedId === null || changeset === null || !isHere) return;
@@ -246,12 +248,12 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       await api.call("entries.get", { entry: id, locale: search.locale ?? null, changeset });
     } catch {
       // The variant went with its draft: open the entry in the language it has.
-      void navigate({ to: "/entries/$id", params: { id }, search: changeset ? { changeset } : {}, replace: true });
+      void autoNavigate({ to: "/entries/$id", params: { id }, search: changeset ? { changeset } : {}, replace: true });
       return;
     }
     await queries.invalidateQueries({ queryKey: ["editor", id] });
     setGeneration((g) => g + 1);
-  }, [api, queries, navigate, id, search.locale, changeset]);
+  }, [api, queries, autoNavigate, id, search.locale, changeset]);
   // After the publish dialog: an entry that waits for approval stays open where its edits are, in its changeset, and what goes
   // live later leaves the person in the shared draft. A line over the bar says what waits for approval, and a toast the rest.
   const toast = useReleasedToast();
@@ -543,6 +545,7 @@ function Editor({
   const me = useSessionInfo();
   const adminClient = useAdminClient();
   const navigate = useNavigate();
+  const autoNavigate = useAutoNavigate();
   const working = useWorkingIn();
   const readChangeset = useReadChangeset();
   const frame = useEditorFrame();
@@ -983,13 +986,13 @@ function Editor({
   const decisions = [...new Set([...decisionsOf(session, type), ...pictures.filter((p) => p.session.conflictList().length > 0).flatMap(picturePaths)])];
   const decisionKey = decisions.join("\n");
   /** Goes to a field that waits for a decision, in Edit: Browse opens no field. */
-  const decide = useLatest((path: string) => {
+  const decide = useLatest((path: string, byPerson = false) => {
     if (!mayLeaveField()) return;
     led.current = path;
     session.decided.delete(path);
     setDeciding(path);
     if (mode === "browse" && modes.includes("edit"))
-      void navigate({ to: "/entries/$id", params: { id: target.entry }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit" } });
+      void (byPerson ? navigate : autoNavigate)({ to: "/entries/$id", params: { id: target.entry }, search: { ...(target.locale ? { locale: target.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit" } });
   });
   useEffect(() => {
     if (!focusField) return;
@@ -1122,7 +1125,7 @@ function Editor({
   /** The entry a region belongs to, in Edit, with the region's field open over the page. */
   const editThere = (focus: FocusRequest) => {
     arriving.current = focus;
-    void navigate({ to: "/entries/$id", params: { id: focus.entry }, search: { ...(focus.locale ? { locale: focus.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit", field: focus.path } });
+    void autoNavigate({ to: "/entries/$id", params: { id: focus.entry }, search: { ...(focus.locale ? { locale: focus.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}), mode: "edit", field: focus.path } });
   };
   // Text double-clicked in Browse: what it takes to edit it is offered beside it, and nothing changes until that is pressed.
   const [offer, setOffer] = useState<EditOffer | null>(null);
@@ -1238,7 +1241,7 @@ function Editor({
   const follow = useLatest((place: PreviewPlace, back: () => void) => {
     if (place.entry === target.entry && (!type.localized || place.locale === null || place.locale === target.locale)) return;
     walkedOff.current = back;
-    void navigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(place.locale ? { locale: place.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) } });
+    void autoNavigate({ to: "/entries/$id", params: { id: place.entry }, search: { ...(place.locale ? { locale: place.locale } : {}), ...(target.changeset ? { changeset: target.changeset } : {}) } });
   });
 
   // Something typed isn't saved, or waits for the person, until all of it is saved (trying again doesn't end it): the bar
@@ -1515,7 +1518,7 @@ function Editor({
   };
   const onMain = () => (main?.kind === "retry" ? retry() : leaveField(goMain));
   const goMain = () => {
-    if (main?.kind === "decide") decide(decisions[0]!);
+    if (main?.kind === "decide") decide(decisions[0]!, true);
     else if (main?.kind === "publish" && asks) void askNow();
     else if (main?.kind === "publish") {
       void saving.flush();

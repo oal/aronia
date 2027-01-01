@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Dialog, Heading, Modal, ModalOverlay } from "react-aria-components";
-import { useNavigate } from "@tanstack/react-router";
 import { isAroniaError } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp } from "../app.js";
@@ -13,6 +12,7 @@ import { Badge, Button, ConfirmDialog, Notice, TextInputField } from "../compone
 import { useI18n } from "../i18n/i18n.js";
 import { keepIntent, takeKept } from "../model/intents.js";
 import { signInUrl } from "../session.js";
+import { useAutoNavigate } from "../navigation.js";
 import { stepUpLink, stepUpWithResume, useResume } from "../stepUp.js";
 import { ceremonyMessage, createPasskey, passkeysSupported } from "../webauthn.js";
 
@@ -42,7 +42,7 @@ export function Passkeys({ resume = null }: { resume?: string | null }) {
   const i18n = useI18n();
   const { t } = i18n;
   const { api, session, navigate: go } = useApp();
-  const navigate = useNavigate();
+  const navigate = useAutoNavigate();
   const client = useQueryClient();
   const list = useQuery({ queryKey: ["passkeys"], queryFn: () => api.call("passkeys.list") });
   const [name, setName] = useState("");

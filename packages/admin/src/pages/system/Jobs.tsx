@@ -2,7 +2,7 @@
 // written as JSON and checked by the core's dry run, and a destructive job's run behind a confirmation and the step-up
 // the core asks a session for (as approving does). A job's page lists its runs and follows the newest while it runs.
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { isAroniaError, type JsonValue } from "@aronia-cms/client";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
@@ -13,6 +13,7 @@ import { Badge, Button, Notice, RelativeTime, TextAreaField, type Tone } from ".
 import { useI18n, type I18n } from "../../i18n/i18n.js";
 import { keepIntent, takeKept } from "../../model/intents.js";
 import { actorName } from "../../model/review.js";
+import { useAutoNavigate } from "../../navigation.js";
 import { stepUpLink, stepUpWithResume, useResume } from "../../stepUp.js";
 import { JsonText, NoTabAccess, useSystemTrail } from "./System.js";
 import { SystemDialog } from "./Webhooks.js";
@@ -86,7 +87,7 @@ export function JobsPage({ resume }: { resume: string | null }) {
   const [running, setRunning] = useState<Job | null>(null);
   const [queued, setQueued] = useState<JobRun | null>(null);
   const [problem, setProblem] = useState<unknown>(null);
-  const navigate = useNavigate();
+  const navigate = useAutoNavigate();
   const client = useQueryClient();
   // Back from the step-up page: run once what this tab asked to run.
   const [resumed, setResumed] = useState<RunIntent | null>(null);
