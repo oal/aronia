@@ -1188,7 +1188,13 @@ async function run(commands: readonly Command[], limits?: EditBuffer["limits"], 
       const { buffer } = session;
       if (alone && buffer.pending.length === 0 && buffer.held.length === 0 && buffer.conflicts.size === 0) {
         const [shows, has] = [ordersOf(session.values), ordersOf(host.fields)];
-        for (const [list, keys] of shows) if (has.get(list)?.join() !== keys.join()) host.violations.push({ kind: "savedOrder", detail: `${list}: shown ${keys.join()}, saved ${has.get(list)?.join()}` });
+        for (const [list, keys] of shows) {
+          // A field still kept as it was shown (someone else's claim, or its words waiting to be saved) may be
+          // behind the draft on purpose: its list is compared once the form has taken the draft there.
+          const top = topOf(list.split(" ")[0]!);
+          if (claimed.has(top) || !sameStored(buffer.server[top], host.fields[top])) continue;
+          if (has.get(list)?.join() !== keys.join()) host.violations.push({ kind: "savedOrder", detail: `${list}: shown ${keys.join()}, saved ${has.get(list)?.join()}` });
+        }
       }
     } catch (error) {
       next.reject(error);

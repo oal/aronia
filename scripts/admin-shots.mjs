@@ -1123,12 +1123,25 @@ export async function editorFlow({ browser, host, storageState, out, ola, kari, 
   await b.context.close();
   ok("two browsers changing one field: the second showed both values, and Keep mine wrote it");
 
-  // 7. A conflict with Kari's change (the screenshot): she rewrites the summary; Ola, not having seen it, does too.
-  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's summary: prune apples and pears from November to March." } });
+  // 7. A conflict with Kari's change (the screenshot): Ola types while her save waits at the network, and Kari rewrites the summary.
+  let releaseSummary = () => {};
+  const summaryHeld = new Promise((resolve) => (releaseSummary = resolve));
+  let holdingSummary = true;
+  await a.page.route(`**/api/authoring/v1/entries/${article}*`, async (route) => {
+    if (holdingSummary && route.request().method() === "PATCH") {
+      holdingSummary = false;
+      await summaryHeld;
+    }
+    await route.continue();
+  });
   await a.page.locator('[data-path="summary"] textarea').fill("Ola's summary: prune while the trees rest.");
   await a.page.locator('[data-path="heading"] input').focus();
+  await a.page.waitForFunction(() => document.querySelector('[data-testid="save-state"]')?.getAttribute("data-state") === "saving", null, { timeout: 5_000 });
+  await asKari("PATCH", `entries/${article}`, { locale: "en", set: { summary: "Kari's summary: prune apples and pears from November to March." } });
+  releaseSummary();
   const conflictSummary = a.page.locator('[data-path="summary"] [data-testid="field-conflict"]');
   await conflictSummary.waitFor({ timeout: 15_000 });
+  await a.page.unroute(`**/api/authoring/v1/entries/${article}*`);
   await a.page.locator('[data-path="summary"]').scrollIntoViewIfNeeded();
   await check(a.page, a.errors, "conflict (en, light, desktop)");
   await shoot(a.page, "conflict-en-light-desktop", a.page.locator('[data-path="summary"]'));
@@ -11784,11 +11797,15 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       await until(async () => `words typed after a pause are gone: ${(await read()).heading}`, async () => (await read()).heading === `Ladles ${tag} one two`);
       // Somewhat down the page, with the wheel: it is there again once the page has moved.
       await page.keyboard.press("Enter");
-      const box = await frame.boundingBox();
-      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
-      await page.mouse.wheel(0, 250);
       const scrolled = () => h1.evaluate((el) => Math.round(el.ownerDocument.defaultView.scrollY));
-      await until("the page didn't scroll", async () => (await scrolled()) > 100);
+      await until("the page didn't scroll", async () => {
+        const box = await frame.boundingBox();
+        if (box !== null) {
+          await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+          await page.mouse.wheel(0, 250);
+        }
+        return (await scrolled()) > 100;
+      });
       const down = await scrolled();
       await follows(`ladles-${tag}-one-two`, "done in the heading");
       let now;

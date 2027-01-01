@@ -812,9 +812,13 @@ internal sealed class MatchedModel
         foreach (var locale in companions.Where(l => carried.All(c => c.Locale != l)))
         {
             var view = enteredViews.TryGetValue(locale, out var entered) ? entered : SharedView(locale);
+            var previous = Changeset[locale] ?? Published[locale];
             Store(true, locale, view);
             UpdateDraft(true, locale, view);
-            Stamps(true, locale)["inputs"] = stamp;
+            foreach (var field in ChangedFieldsOf(previous, view))
+            {
+                Stamps(true, locale)[field] = stamp;
+            }
             outcome.OtherLocales.Add(LocaleCodes[locale]);
         }
         outcome.OtherLocales.Sort(StringComparer.Ordinal);
@@ -1148,9 +1152,15 @@ internal sealed class MatchedModel
         foreach (var (target, before, after, lost) in carried)
         {
             var hadDraft = Pending(true, target);
+            // A language entering from its shared draft brings more than its inputs (its summary, say):
+            // every field whose view changed takes this step's stamp.
+            var previous = Changeset[target] ?? Published[target];
             Store(true, target, after);
             UpdateDraft(true, target, after);
-            Stamps(true, target)["inputs"] = stamp;
+            foreach (var field in ChangedFieldsOf(previous, after))
+            {
+                Stamps(true, target)[field] = stamp;
+            }
             var allLost = hadDraft ? [.. lost.Union(ChangedTexts(before, after))] : lost;
             if (allLost.Count > 0 && hadDraft)
             {
