@@ -20,16 +20,21 @@ function tempRoot(t) {
   return { dir, script: path.join(dir, "scripts", "import-docs.mjs"), pagesDir };
 }
 
-async function serve(t, pages) {
+async function serve(t, routes) {
   const server = http.createServer((req, res) => {
-    const body = pages[req.url];
-    if (body === undefined) {
+    const route = typeof routes === "function" ? routes(req.url) : routes[req.url];
+    if (route === undefined) {
       res.writeHead(404);
       res.end("not found");
       return;
     }
-    res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
-    res.end(body);
+    if (typeof route === "string") {
+      res.writeHead(200, { "content-type": "text/markdown; charset=utf-8" });
+      res.end(route);
+      return;
+    }
+    res.writeHead(route.status ?? 200, route.headers ?? { "content-type": "text/markdown; charset=utf-8" });
+    res.end(route.body ?? "");
   });
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => {
@@ -39,9 +44,13 @@ async function serve(t, pages) {
   return `http://127.0.0.1:${server.address().port}`;
 }
 
-function run(script, args) {
+function runProcess(command, args, options = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [script, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(command, args, {
+      cwd: options.cwd,
+      env: options.env ?? process.env,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
@@ -51,15 +60,22 @@ function run(script, args) {
   });
 }
 
-const pages = {
-  "/llms.txt": [
-    "# Aronia",
-    "- [Documentation](https://getaronia.com/docs.md)",
-    "- [Alpha](https://getaronia.com/docs/alpha.md)",
-  ].join("\n"),
-  "/docs.md": "# Documentation\n\nSee [Alpha](/docs/alpha.md).\n",
-  "/docs/alpha.md": "# Alpha\n\nAlpha body.\n",
-};
+function run(script, args, options) {
+  return runProcess(process.execPath, [script, ...args], options);
+}
+
+function docsRoutes(overrides = {}) {
+  return {
+    "/llms.txt": [
+      "# Aronia",
+      "- [Documentation](https://getaronia.com/docs.md)",
+      "- [Alpha](https://getaronia.com/docs/alpha.md)",
+    ].join("\n"),
+    "/docs.md": "# Documentation\n\nSee [Alpha](/docs/alpha.md).\n",
+    "/docs/alpha.md": "# Alpha\n\nAlpha body.\n",
+    ...overrides,
+  };
+}
 
 test("the importer refuses to replace a snapshot with fewer than 80% of its pages unless allowed", async (t) => {
   const root = tempRoot(t);
@@ -67,7 +83,7 @@ test("the importer refuses to replace a snapshot with fewer than 80% of its page
     fs.writeFileSync(path.join(root.pagesDir, `old-${i}.md`), `# Old ${i}\n`);
   }
   fs.writeFileSync(path.join(root.pagesDir, "index.md"), "# Old index\n");
-  const base = await serve(t, pages);
+  const base = await serve(t, docsRoutes());
 
   const refused = await run(root.script, [base]);
   assert.equal(refused.status, 1);
@@ -86,7 +102,7 @@ test("the importer refuses to replace a snapshot with fewer than 80% of its page
 
 test("an empty target folder needs no flag and a second run makes no diff", async (t) => {
   const root = tempRoot(t);
-  const base = await serve(t, pages);
+  const base = await serve(t, docsRoutes());
 
   const first = await run(root.script, [base]);
   assert.equal(first.status, 0, first.stderr);
@@ -96,4 +112,175 @@ test("an empty target folder needs no flag and a second run makes no diff", asyn
   const second = await run(root.script, [base]);
   assert.equal(second.status, 0, second.stderr);
   assert.match(second.stdout, /2 docs page\(s\).*\(0 written\)/);
+});
+
+test("links resolve against https://getaronia.com whatever the base URL is", async (t) => {
+  const root = tempRoot(t);
+  let routes;
+  const base = await serve(t, (url) => routes[url]);
+  routes = {
+    "/llms.txt": [
+      "- [Documentation](https://getaronia.com/docs.md)",
+      "- [Alpha](https://getaronia.com/docs/alpha.md)",
+      "- [Beta](https://getaronia.com/docs/beta.md)",
+    ].join("\n"),
+    "/docs.md": "# Documentation\n\nSee [Alpha](/docs/alpha.md).\n",
+    "/docs/alpha.md": [
+      "# Alpha",
+      "",
+      `See [Beta](/docs/beta.md), [Beta again](beta.md), [Local](${base}/docs/beta.md), [Release](/release-notes), [Other](https://example.com/docs/beta), and text ${base} and http://localhost:5180.`,
+      "",
+    ].join("\n"),
+    "/docs/beta.md": "# Beta\n\nBeta body.\n",
+  };
+
+  const result = await run(root.script, [base]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    fs.readFileSync(path.join(root.pagesDir, "index.md"), "utf8"),
+    "# Documentation\n\nSee [Alpha](/docs/alpha).\n",
+  );
+  const alpha = fs.readFileSync(path.join(root.pagesDir, "alpha.md"), "utf8");
+  assert.match(alpha, /\[Beta\]\(\/docs\/beta\)/);
+  assert.match(alpha, /\[Beta again\]\(\/docs\/beta\)/);
+  assert.match(alpha, /\[Local\]\(\/docs\/beta\)/);
+  assert.match(alpha, /\[Release\]\(https:\/\/getaronia\.com\/release-notes\)/);
+  assert.match(alpha, /\[Other\]\(https:\/\/example\.com\/docs\/beta\)/);
+  assert.match(alpha, /text http:\/\/127\.0\.0\.1:\d+ and http:\/\/localhost:5180/);
+});
+
+test("the importer fails when a stored page links to a non-getaronia base host", async (t) => {
+  const root = tempRoot(t);
+  fs.writeFileSync(path.join(root.pagesDir, "old.md"), "# Old\n");
+  let routes;
+  const base = await serve(t, (url) => routes[url]);
+  routes = docsRoutes({
+    "/docs/alpha.md": `# Alpha\n\nSee [Local](${base}/not-a-docs-page) and text ${base}.\n`,
+  });
+
+  const result = await run(root.script, [base]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /import host/);
+  assert.equal(fs.readFileSync(path.join(root.pagesDir, "old.md"), "utf8"), "# Old\n");
+  assert.deepEqual(fs.readdirSync(root.pagesDir), ["old.md"]);
+});
+
+test("the importer refuses non-Markdown pages, pages not starting with # and control characters", async (t) => {
+  const cases = [
+    {
+      name: "content type",
+      override: { status: 200, headers: { "content-type": "text/html; charset=utf-8" }, body: "# Alpha\n" },
+      error: /content type 'text\/html; charset=utf-8'.*not text\/markdown/,
+    },
+    {
+      name: "heading",
+      override: "## Alpha\n\nBody.\n",
+      error: /must start with '# '/,
+    },
+    {
+      name: "control character",
+      override: "# Alpha\n\nBad \u001b[31mred\u001b[0m.\n",
+      error: /control character \(U\+001B\)/,
+    },
+  ];
+  for (const item of cases) {
+    await t.test(item.name, async (t) => {
+      const root = tempRoot(t);
+      fs.writeFileSync(path.join(root.pagesDir, "old.md"), "# Old\n");
+      const base = await serve(t, docsRoutes({ "/docs/alpha.md": item.override }));
+      const result = await run(root.script, [base]);
+      assert.equal(result.status, 1);
+      assert.match(result.stderr, item.error);
+      assert.deepEqual(fs.readdirSync(root.pagesDir), ["old.md"]);
+    });
+  }
+
+  await t.test("tab and CRLF are accepted", async (t) => {
+    const root = tempRoot(t);
+    const base = await serve(t, docsRoutes({ "/docs/alpha.md": "# Alpha\r\n\r\ncol\tcol\r\n" }));
+    const result = await run(root.script, [base]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(fs.readFileSync(path.join(root.pagesDir, "alpha.md"), "utf8"), "# Alpha\n\ncol\tcol\n");
+  });
+});
+
+test("the importer checks file and folder path conflicts before changing the snapshot", async (t) => {
+  const root = tempRoot(t);
+  fs.writeFileSync(path.join(root.pagesDir, "old.md"), "# Old\n");
+  const base = await serve(t, {
+    "/llms.txt": [
+      "- [Documentation](https://getaronia.com/docs.md)",
+      "- [A](https://getaronia.com/docs/a.md)",
+      "- [B](https://getaronia.com/docs/a.md/b.md)",
+    ].join("\n"),
+    "/docs.md": "# Documentation\n\nBody.\n",
+    "/docs/a.md": "# A\n\nA body.\n",
+    "/docs/a.md/b.md": "# B\n\nB body.\n",
+  });
+
+  const result = await run(root.script, [base]);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /path conflict/);
+  assert.deepEqual(fs.readdirSync(root.pagesDir), ["old.md"]);
+  assert.equal(fs.readFileSync(path.join(root.pagesDir, "old.md"), "utf8"), "# Old\n");
+});
+
+test("the importer keeps page name case and rewrites links to those pages", async (t) => {
+  const root = tempRoot(t);
+  const base = await serve(t, {
+    "/llms.txt": [
+      "- [Documentation](https://getaronia.com/docs.md)",
+      "- [Foo](https://getaronia.com/docs/Foo/Bar.md)",
+    ].join("\n"),
+    "/docs.md": "# Documentation\n\nSee [Foo](/docs/Foo/Bar.md).\n",
+    "/docs/Foo/Bar.md": "# Foo\n\nFoo body.\n",
+  });
+
+  const result = await run(root.script, [base]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(root.pagesDir, "Foo", "Bar.md"), "utf8"), "# Foo\n\nFoo body.\n");
+  assert.match(fs.readFileSync(path.join(root.pagesDir, "index.md"), "utf8"), /\[Foo\]\(\/docs\/Foo\/Bar\)/);
+});
+
+test("the release notes refresh the docs snapshot from a local docs branch before benchy", () => {
+  const repoRoot = path.resolve(here, "..");
+  for (const file of [".github/workflows/nuget.yml", ".github/workflows/release.yml", "CONTRIBUTING.md", ".claude/skills/benchy/SKILL.md"]) {
+    const text = fs.readFileSync(path.join(repoRoot, file), "utf8");
+    assert.match(text, /node scripts\/import-docs\.mjs http:\/\/localhost:<port>/, file);
+    assert.match(text, /docs branch/i, file);
+  }
+  const benchy = fs.readFileSync(path.join(repoRoot, ".claude/skills/benchy/SKILL.md"), "utf8");
+  assert.ok(
+    benchy.indexOf("Refresh the CLI's bundled docs snapshot") < benchy.indexOf("2. On the commit to release"),
+    "the docs snapshot refresh must come before the benchy measurement",
+  );
+});
+
+test("the NuGet version check requires the exact docs snapshot version", async (t) => {
+  const repoRoot = path.resolve(here, "..");
+  const workflow = fs.readFileSync(path.join(repoRoot, ".github/workflows/nuget.yml"), "utf8");
+  const step = workflow.slice(workflow.indexOf("      - name: Check the version"));
+  const runStart = step.indexOf("        run: |\n") + "        run: |\n".length;
+  const runEnd = step.indexOf("\n      - ", runStart);
+  const script = step.slice(runStart, runEnd).split("\n").map((line) => line.replace(/^ {10}/, "")).join("\n");
+  assert.match(script, /Docs\/pages\/index\.md/);
+
+  const work = fs.mkdtempSync(path.join(os.tmpdir(), "aronia-version-check-"));
+  t.after(() => fs.rmSync(work, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(work, "src", "Aronia.Cli", "Docs", "pages"), { recursive: true });
+  const version = "0.1.0-preview.2";
+  const index = path.join(work, "src", "Aronia.Cli", "Docs", "pages", "index.md");
+  fs.writeFileSync(path.join(work, "README.md"), `dotnet new install Aronia.Templates@${version}\n`);
+  fs.writeFileSync(index, "# Documentation\n\n> dotnet new install Aronia.Templates@0.1.0-preview.27\n");
+  const env = { ...process.env, VERSION: version, WITHOUT_BENCHMARKS: "true" };
+
+  const longer = await runProcess("bash", ["-eo", "pipefail", "-c", script], { cwd: work, env });
+  assert.equal(longer.status, 1);
+  const longerOutput = longer.stdout + longer.stderr;
+  assert.match(longerOutput, /src\/Aronia\.Cli\/Docs\/pages\/index\.md doesn't install version/);
+  assert.match(longerOutput, /node scripts\/import-docs\.mjs http:\/\/localhost:<port>/);
+
+  fs.writeFileSync(index, `# Documentation\n\n> dotnet new install Aronia.Templates@${version}\n`);
+  const exact = await runProcess("bash", ["-eo", "pipefail", "-c", script], { cwd: work, env });
+  assert.equal(exact.status, 0, exact.stderr);
 });

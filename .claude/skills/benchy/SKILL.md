@@ -14,14 +14,16 @@ the build is done.
 
 ## Before a release
 
-1. On the commit to release, with nothing uncommitted: `scripts/perf/release.sh <version>`, the version without a `v`. While the version has no
+1. Refresh the CLI's bundled docs snapshot BEFORE measuring: run the website locally on its docs branch for this version, then
+   `node scripts/import-docs.mjs http://localhost:<port>` and commit `src/Aronia.Cli/Docs/pages/`. The live site lags behind `main`, and the
+   snapshot must describe the version being measured (a later change under `src/` would need `--again`).
+2. On the commit to release, with nothing uncommitted: `scripts/perf/release.sh <version>`, the version without a `v`. While the version has no
    tag, this measures HEAD.
-2. Read the "Worse than" list at the end of its output, one per profile, by the rules below. **If something is worse for real, stop and show the user before
+3. Read the "Worse than" list at the end of its output, one per profile, by the rules below. **If something is worse for real, stop and show the user before
    publishing**: what, by how much, and the change that likely did it (`git log v<previous>..HEAD`). Shipping it anyway is the user's decision.
-3. Commit `docs/perf/releases/<version>/` and `docs/perf/releases.md`, with the README's install command set to the version.
-4. Publish with `nuget.yml` (its header says how). It tags the commit `v<version>` when both registries have it.
-5. When the website moves to the version, run `scripts/import-performance.py` in the website's repository: its performance page shows these results.
-6. Refresh the CLI's bundled docs snapshot with `node scripts/import-docs.mjs` and commit `src/Aronia.Cli/Docs/pages/`, so `aronia docs` ships this version's documentation.
+4. Commit `docs/perf/releases/<version>/` and `docs/perf/releases.md`, with the README's install command set to the version.
+5. Publish with `nuget.yml` (its header says how). It tags the commit `v<version>` when both registries have it.
+6. When the website moves to the version, run `scripts/import-performance.py` in the website's repository: its performance page shows these results.
 
 A commit after the measurement that changes only docs needs no new run. One that changes `src/` or `packages/` does: `--again`.
 

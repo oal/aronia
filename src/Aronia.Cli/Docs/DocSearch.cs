@@ -4,18 +4,16 @@ using System.Text.RegularExpressions;
 namespace Aronia.Cli.Docs;
 
 /// <summary>One search result: where it is, how well it ranked and what to run to read it.</summary>
-internal sealed record DocSearchHit(string Page, string Title, string Section, string Anchor, string Snippet, bool AllWords);
+internal sealed record DocSearchHit(string Page, string Title, string Section, string Anchor, string Snippet);
 
 /// <summary>A section of a page, as search indexes it: its context and the body under it.</summary>
 internal sealed class DocSection
 {
     public required DocPage Page { get; init; }
-    public required int HeadingIndex { get; init; }
     public required DocHeading Heading { get; init; }
     public required string Body { get; init; }
     public required IReadOnlyList<string> TitleTokens { get; init; }
     public required IReadOnlyList<string> SummaryTokens { get; init; }
-    public required IReadOnlyList<string> TagTokens { get; init; }
     public required IReadOnlyList<string> HeadingTokens { get; init; }
     public required IReadOnlyList<string> AncestorTokens { get; init; }
     public required IReadOnlyList<string> BodyTokens { get; init; }
@@ -27,9 +25,10 @@ internal sealed class DocSection
 
 /// <summary>
 /// A small in-memory BM25-like search over the docs snapshot's sections. A section's context (page title,
-/// summary, tags, its heading and ancestor headings) counts toward which words it matches; body matches rank
-/// within that. Identifiers are exact, plurals fold, question words are dropped when something else remains,
-/// and pages that are mostly link lists rank below the pages they point to.
+/// summary, its heading and ancestor headings) counts toward which words it matches; body matches rank within
+/// that. Identifiers are exact when they match, falling back to their word parts when they match nothing;
+/// plurals fold, question words are dropped when something else remains, and pages that are mostly link lists
+/// rank below the pages they point to.
 /// </summary>
 internal static partial class DocSearch
 {
@@ -37,7 +36,6 @@ internal static partial class DocSearch
     private const double B = 0.75;
     private const double TitleWeight = 10.0;
     private const double SummaryWeight = 6.0;
-    private const double TagWeight = 5.0;
     private const double HeadingWeight = 8.0;
     private const double AncestorWeight = 4.0;
     private const double IdentifierBoost = 2.0;
@@ -83,7 +81,6 @@ internal static partial class DocSearch
             var pageIsLinkList = pageStats.MostlyLinks(PageLinkListBullets, PageLinkListPercent);
             var titleTokens = IndexTokens(page.Title);
             var summaryTokens = IndexTokens(page.Summary);
-            var tagTokens = IndexTokens(string.Join(" ", page.Tags));
             var title = page.Title;
             var ancestors = new List<DocHeading>();
             for (var i = 0; i < headings.Count; i++)
@@ -105,12 +102,10 @@ internal static partial class DocSearch
                 sections.Add(new DocSection
                 {
                     Page = page,
-                    HeadingIndex = i,
                     Heading = heading,
                     Body = body,
                     TitleTokens = titleTokens,
                     SummaryTokens = summaryTokens,
-                    TagTokens = tagTokens,
                     HeadingTokens = IndexTokens(heading.Text),
                     AncestorTokens = ancestorTokens,
                     BodyTokens = IndexTokens(DocMarkdown.LinkLabels(prose)),
@@ -153,18 +148,38 @@ internal static partial class DocSearch
         }
         var index = IndexOf(library);
         var sections = index.Sections;
-        var documentFrequency = terms.ToDictionary(term => term.Key, _ => 0, StringComparer.Ordinal);
-        foreach (var section in sections)
+        var frequencies = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var term in terms)
         {
+            frequencies[term.Key] = DocumentFrequency(sections, term);
+        }
+        if (terms.Any(term => term.Identifier && frequencies[term.Key] == 0))
+        {
+            // An identifier that matches nothing falls back to its word parts, including the joined form, so
+            // ordinary hyphenated words and configuration sections still find their pages. Exact identifiers stay exact.
+            var expanded = new List<Term>();
             foreach (var term in terms)
             {
-                if (Count(section.TitleTokens, term.Key) + Count(section.SummaryTokens, term.Key) + Count(section.TagTokens, term.Key)
-                    + Count(section.HeadingTokens, term.Key) + Count(section.AncestorTokens, term.Key) + Count(section.BodyTokens, term.Key)
-                    + (term.Identifier ? Count(section.CodeTokens, term.Key) : 0) > 0)
+                if (term.Identifier && frequencies[term.Key] == 0)
                 {
-                    documentFrequency[term.Key]++;
+                    foreach (var part in FallbackTerms(term.Key))
+                    {
+                        if (expanded.Any(existing => string.Equals(existing.Key, part, StringComparison.Ordinal)))
+                        {
+                            continue;
+                        }
+                        var fallback = new Term(part, false);
+                        expanded.Add(fallback);
+                        frequencies.TryAdd(part, DocumentFrequency(sections, fallback));
+                    }
+                    continue;
+                }
+                if (!expanded.Any(existing => string.Equals(existing.Key, term.Key, StringComparison.Ordinal)))
+                {
+                    expanded.Add(term);
                 }
             }
+            terms = expanded;
         }
         var scored = new List<Scored>();
         foreach (var section in sections)
@@ -175,19 +190,18 @@ internal static partial class DocSearch
             {
                 var title = Count(section.TitleTokens, term.Key);
                 var summary = Count(section.SummaryTokens, term.Key);
-                var tags = Count(section.TagTokens, term.Key);
                 var heading = Count(section.HeadingTokens, term.Key);
                 var ancestor = Count(section.AncestorTokens, term.Key);
                 var body = Count(section.BodyTokens, term.Key) + (term.Identifier ? Count(section.CodeTokens, term.Key) : 0);
-                if (title + summary + tags + heading + ancestor + body == 0)
+                if (title + summary + heading + ancestor + body == 0)
                 {
                     continue;
                 }
                 matched++;
-                var df = documentFrequency[term.Key];
+                var df = frequencies[term.Key];
                 var idf = Math.Log(1.0 + (sections.Count - df + 0.5) / (df + 0.5));
                 double termScore = 0;
-                var contextFrequency = TitleWeight * title + SummaryWeight * summary + TagWeight * tags + HeadingWeight * heading + AncestorWeight * ancestor;
+                var contextFrequency = TitleWeight * title + SummaryWeight * summary + HeadingWeight * heading + AncestorWeight * ancestor;
                 if (contextFrequency > 0)
                 {
                     // Context is short and deliberate: it scores without being diluted by a long section body.
@@ -236,7 +250,7 @@ internal static partial class DocSearch
                 if (PageContextMatchesAtLeastHalf(page, terms))
                 {
                     var top = ordered.FirstOrDefault(item => item.Section.IsPageTop);
-                    if (top is not null)
+                    if (top is not null && top.Matched == ordered[0].Matched)
                     {
                         ordered.Remove(top);
                         ordered.Insert(0, top);
@@ -267,15 +281,13 @@ internal static partial class DocSearch
                 {
                     continue;
                 }
-                var item = page.Sections[round];
-                var section = item.Section;
+                var section = page.Sections[round].Section;
                 hits.Add(new DocSearchHit(
                     section.Page.Id,
                     section.Page.Title,
                     section.Heading.Text,
                     section.Heading.Anchor,
-                    Snippet(section, termKeys),
-                    item.Matched == terms.Count));
+                    Snippet(section, termKeys)));
                 if (hits.Count >= limit)
                 {
                     break;
@@ -285,12 +297,49 @@ internal static partial class DocSearch
         return hits;
     }
 
+    private static int DocumentFrequency(IReadOnlyList<DocSection> sections, Term term)
+    {
+        var frequency = 0;
+        foreach (var section in sections)
+        {
+            if (Count(section.TitleTokens, term.Key) + Count(section.SummaryTokens, term.Key)
+                + Count(section.HeadingTokens, term.Key) + Count(section.AncestorTokens, term.Key)
+                + Count(section.BodyTokens, term.Key) + (term.Identifier ? Count(section.CodeTokens, term.Key) : 0) > 0)
+            {
+                frequency++;
+            }
+        }
+        return frequency;
+    }
+
+    /// <summary>The word parts of an identifier that matched nothing, with question words dropped when others remain.</summary>
+    private static IEnumerable<string> FallbackTerms(string key)
+    {
+        var parts = Word().Matches(key).Select(match => match.Value).Where(part => part.Length > 0).ToList();
+        if (parts.Count == 0)
+        {
+            yield break;
+        }
+        var ordinary = parts.Where(part => !QuestionWords.Contains(part)).ToList();
+        if (ordinary.Count == 0)
+        {
+            ordinary = parts;
+        }
+        foreach (var part in ordinary)
+        {
+            yield return Normalize(part, identifier: false);
+        }
+        if (parts.Count > 1)
+        {
+            yield return Normalize(string.Concat(parts), identifier: false);
+        }
+    }
+
     private static bool PhraseMatches(DocSection section, IReadOnlyList<Term> terms)
     {
         var sequence = terms.Select(term => term.Key).ToArray();
         return ContainsSequence(section.TitleTokens, sequence)
             || ContainsSequence(section.SummaryTokens, sequence)
-            || ContainsSequence(section.TagTokens, sequence)
             || ContainsSequence(section.HeadingTokens, sequence)
             || ContainsSequence(section.AncestorTokens, sequence)
             || ContainsSequence(section.BodyTokens, sequence);
@@ -329,8 +378,7 @@ internal static partial class DocSearch
         }
         var title = IndexTokens(page.Title);
         var summary = IndexTokens(page.Summary);
-        var tags = IndexTokens(string.Join(" ", page.Tags));
-        var matched = terms.Count(term => Count(title, term.Key) + Count(summary, term.Key) + Count(tags, term.Key) > 0);
+        var matched = terms.Count(term => Count(title, term.Key) + Count(summary, term.Key) > 0);
         return matched * 2 >= terms.Count;
     }
 
