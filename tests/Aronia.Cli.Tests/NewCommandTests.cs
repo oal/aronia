@@ -1733,10 +1733,7 @@ public sealed class NewCommandTests : IDisposable
         Assert.Equal(NewCommand.DefaultCmsPort, int.Parse((string)templateJson["cmsPort"]!["defaultValue"]!, CultureInfo.InvariantCulture));
         Assert.Equal(NewCommand.DefaultWebPort, int.Parse((string)templateJson["webPort"]!["defaultValue"]!, CultureInfo.InvariantCulture));
 
-        // The one intended difference: the template's skill default is false until a later branch turns it true;
-        // aronia new defaults to true.
-        Assert.Equal("false", (string?)templateJson["skill"]!["defaultValue"]);
-        Assert.True(NewCommand.DefaultSkill);
+        Assert.Equal(NewCommand.DefaultSkill, bool.Parse((string)templateJson["skill"]!["defaultValue"]!));
     }
 
     /// <summary>Answers the given lines, then blocks in ReadLine until released (or the CLI cancels its read).</summary>

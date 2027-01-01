@@ -632,7 +632,7 @@ Create a new Aronia project from the template. Installs the template into a priv
 | `--frontend` `<name>` | The front end: tanstack, astro, razor, none. Default: tanstack. |
 | `--storage` `<name>` | Where the content is kept: postgres, sqlite. Default: postgres. |
 | `--starter` `<name>` | What the project starts with: minimal, blog. Default: minimal. |
-| `--skill` `<true\|false>` | Add the Aronia skill for coding agents (.claude/skills/aronia): true or false. Default: true. |
+| `--skill` `<true\|false>` | Add files for coding agents (AGENTS.md, CLAUDE.md and the Aronia skill): true or false. Default: true. |
 | `--cms-port` `<port>` | The CMS host's local port, 1 to 65535. Default: 5180. |
 | `--web-port` `<port>` | The front end's local port, 1 to 65535. Default: 5181. Unused with razor or none. |
 | `--output`, `-o` `<dir>` | The folder to create the project in. Default: a folder named after the project, in the working directory. |

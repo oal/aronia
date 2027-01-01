@@ -58,7 +58,7 @@ internal static class NewCommand
     internal const string FrontEndQuestion = "Which front end?";
     internal const string StorageQuestion = "Where is the content kept?";
     internal const string StarterQuestion = "What does the project start with?";
-    internal const string SkillQuestion = "Add the Aronia skill for coding agents?";
+    internal const string SkillQuestion = "Add files for coding agents?";
     internal const string StartDevQuestion = "Start dotnet aronia dev now?";
 
     /// <summary>The template's front end choices and descriptions (templates/Aronia.Templates/content/aronia/.template.config/template.json).</summary>
@@ -91,8 +91,8 @@ internal static class NewCommand
 
     private static readonly IReadOnlyList<PromptChoice> SkillPromptChoices =
     [
-        new("true", "yes", "Adds the Aronia skill for coding agents (.claude/skills/aronia), generated from this project's model."),
-        new("false", "no", "Writes no skill files."),
+        new("true", "yes", "Adds AGENTS.md, CLAUDE.md and the Aronia skill (.claude/skills and .agents/skills)."),
+        new("false", "no", "Writes none of these files."),
     ];
 
     private static readonly IReadOnlyList<PromptChoice> StartDevPromptChoices =
@@ -188,7 +188,7 @@ internal static class NewCommand
         };
         var skill = new Option<string?>("--skill")
         {
-            Description = "Add the Aronia skill for coding agents (.claude/skills/aronia): true or false. Default: true.",
+            Description = "Add files for coding agents (AGENTS.md, CLAUDE.md and the Aronia skill): true or false. Default: true.",
             HelpName = "true|false",
         };
         var cmsPort = new Option<int?>("--cms-port")

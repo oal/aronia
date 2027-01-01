@@ -330,11 +330,8 @@ As built (M6-B):
   - A seed that fails is printed (`Seed: … failed: …`, with the problem's hint) and the rest keeps running, so the
     plan can be fixed and applied with `aronia seed`; the warnings collected while seeding and writing the skill are
     printed once each.
-  - It keeps the skill copies (`.claude/skills/aronia` and `.agents/skills/aronia` beside `aronia.json`) and the
-    `AGENTS.md` block in step with the host: at start and when the host's catalog or schema hash changes, it rewrites
-    stale, unedited files, keeps edited ones with doctor's warning, creates nothing, and logs one note and skips on a
-    refused link, encoding or write instead of failing startup. A begun write isn't cancelled, and a file that changed
-    meanwhile is left alone. User copies are left to `aronia skill install --user`.
+  - It keeps existing skill copies and the `AGENTS.md` block in step with the host, at start and when the host's catalog
+    or schema hash changes ([08](08-agents.md#skills-and-agent-documentation)).
 
 ## `aronia doctor`
 

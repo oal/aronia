@@ -1784,9 +1784,8 @@ The browser flows in `e2e-admin.sh` run on the scripted model.
 
 The block is the same for every project of a CLI version, with no schema or front-end branches, and stays short because
 every agent loads it: what Aronia is, that its APIs may differ (look them up with the bundled docs commands; pass
-`--text`), the build order, the main commands, at most six rules, and about 30 indexed docs pages. Its commands always
-use `dotnet aronia`; the skill uses plain `aronia` and says once that the .NET tool is `dotnet aronia` and npm is `npx
-aronia-cms`, so neither depends on how the CLI started. The skill keeps workflows, field types, commands and output.
+`--text`), the build order, the main commands, at most six rules, and about 30 indexed docs pages. Its commands use
+`dotnet aronia` and the skill's plain `aronia`, however the CLI was started. The skill keeps workflows, field types, commands and output.
 Every docs page and anchor named must exist in the snapshot.
 
 The model guide covers pages, entries, standalone components and plain records, lists, localization (`ARN0021`),
@@ -1817,8 +1816,8 @@ exist.
   without the website or a host; the commands need no sign-in or aronia.json. Search matches a section's page context
   (title, summary, heading, ancestors) as well as its body, ranks context and headings above body mentions, falls back
   to an identifier's word parts only when the exact identifier matches nothing, and gives a page at most two results
-  unless fewer pages match the limit. The snapshot keeps the website's anchors and is CC BY-SA 4.0 (notice beside the
-  pages and in the NuGet package, release archives and npm platform packages).
+  unless fewer pages match the limit. The snapshot keeps the website's anchors and is CC BY-SA 4.0
+  (every package has the notice).
 - The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current; the template's starter
   and blog starter commit theirs too (`check_skills` in `scripts/e2e-template.sh`).
 
