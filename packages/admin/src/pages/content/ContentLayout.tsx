@@ -8,12 +8,13 @@ import { useAccess, useApp, useSite } from "../../app.js";
 import { Loading, ProblemNotice } from "../../components/Problem.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { readForm, type FormModel } from "../../model/form.js";
+import { contentModelQuery } from "./activeModel.js";
 
 /** The content model, read once (schema.get) and shared with the editor's cache. */
 export function useContentModel(): { model: FormModel | null; error: unknown } {
   const { api } = useApp();
   const i18n = useI18n();
-  const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
+  const schema = useQuery(contentModelQuery(api));
   const model = useMemo(() => (schema.data ? readForm(schema.data.manifest, i18n.lang) : null), [schema.data, i18n.lang]);
   return { model, error: schema.error };
 }

@@ -1,10 +1,11 @@
-import { Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { Link, Outlet, useRouter, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref, type RefObject } from "react";
 import { useAccess, useSite, useWorkingIn } from "../app.js";
 import { refusedProvider } from "../api.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
 import { useWaitsWords } from "../assistant/Waits.js";
 import { useI18n } from "../i18n/i18n.js";
+import type { PageLoads } from "../lazyPage.js";
 import type { PanelTab } from "../model/panel.js";
 import { Bar } from "./Bar.js";
 import { useFindKey } from "./CommandPalette.js";
@@ -78,6 +79,7 @@ export function Frame({ children }: { children: ReactNode }) {
   const firstPath = useRef(pathname);
   useMainHeadingFocus(settled ? pathname : null, firstPath, mainRef, namesField);
   usePartKeys(panelRef, mainRef, barRef);
+  useWarmLinks();
   useNarrowedPanel(panel, panelRef, toggleRef);
   const section = sectionOf(pathname);
   const trail: readonly Crumb[] = crumbs ?? (section ? [{ label: t(section.label) }] : []);
@@ -155,6 +157,37 @@ export function Frame({ children }: { children: ReactNode }) {
       </div>
     </ShellContext.Provider>
   );
+}
+
+/**
+ * Warms a page's script when a pointer, focus or touch reaches a link to it, so it is usually there before the press.
+ * Only the script is loaded: the upgrade check stays with the navigation itself.
+ */
+function useWarmLinks() {
+  const router = useRouter();
+  useEffect(() => {
+    const warm = (event: Event) => {
+      if (!(event.target instanceof Element)) return;
+      const anchor = event.target.closest("a[href]");
+      if (!(anchor instanceof HTMLAnchorElement)) return;
+      if (anchor.target && anchor.target !== "_self") return;
+      const url = new URL(anchor.href, window.location.href);
+      if (url.origin !== window.location.origin) return;
+      const base = router.basepath.replace(/\/$/, "");
+      if (base && url.pathname !== base && !url.pathname.startsWith(`${base}/`)) return;
+      const pathname = base ? url.pathname.slice(base.length) || "/" : url.pathname;
+      const [routes, params] = router.getMatchedRoutes(pathname);
+      for (const route of routes) {
+        const component = route.options.component as unknown as PageLoads | undefined;
+        component?.warm?.(params);
+      }
+    };
+    const events = ["pointerover", "mouseover", "focusin", "touchstart"] as const;
+    for (const name of events) document.addEventListener(name, warm, { passive: name !== "focusin" });
+    return () => {
+      for (const name of events) document.removeEventListener(name, warm);
+    };
+  }, [router]);
 }
 
 /** The elements a page fills (BarSlot, PanelSlot), and the ref that takes each of them. */
