@@ -5,7 +5,7 @@
 // patches, leases, conflicts), decides what has the stage in each mode, and wires the page's regions, the problems and the
 // links to fields. This page holds no rule.
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
@@ -73,7 +73,7 @@ import { ViewItems } from "./preview/ViewMenu.js";
 import { ProblemsPanel } from "./ProblemsPanel.js";
 import { ToolsInField } from "./richtext/toolsSlot.js";
 import { revealPath } from "./reveal.js";
-import type { EditorMode, EditorSearch } from "./search.js";
+import { entryInPath, type EditorMode, type EditorSearch } from "./search.js";
 import { FormSaving } from "./saving.js";
 import { EditorSession, REFRESH_MS, type Entry, type EditorTarget, type PlacedProblem } from "./session.js";
 import { fieldWords, placeField } from "./surface/fieldPlace.js";
@@ -105,6 +105,14 @@ import { dropRecent, rememberRecent } from "../model/recent.js";
 import { useAssistantLink, useAssistantPage } from "../assistant/AssistantProvider.js";
 import type { PointedSession } from "../assistant/pointing.js";
 
+/**
+ * Whether the router is still on this entry's page. While it is on its way to another page, whose script loads first
+ * (lazyPage.ts), the editor stays drawn: it must not then take the address back to an entry.
+ */
+function useOnEntryPage(id: string): boolean {
+  return useRouterState({ select: (s) => sameId(entryInPath(s.location.pathname), id) });
+}
+
 /** The page: reads the model and the entry, then opens the form for its locale and layer. */
 export function EntryEditorPage({ id, search }: { id: string; search: EditorSearch }) {
   const i18n = useI18n();
@@ -113,6 +121,8 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const queries = useQueryClient();
   const navigate = useNavigate();
   const working = useWorkingIn();
+  const onEntryPage = useOnEntryPage(id);
+  const leaving = !onEntryPage;
   const schema = useQuery({ queryKey: ["schema"], queryFn: () => api.call("schema.get"), staleTime: 5 * 60_000 });
   const model = useMemo(() => readForm(schema.data?.manifest, i18n.lang), [schema.data, i18n.lang]);
   const changeset = search.changeset ?? null;
@@ -134,6 +144,8 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   const seen = useRef<{ url: string | null; working: string | null } | null>(null);
   const openId = useRef<string | null>(null);
   useEffect(() => {
+    // The page is being left: what this editor would do then is not wanted.
+    if (leaving) return;
     const before = seen.current;
     seen.current = { url: changeset, working: working.changeset };
     // (A form that went on in another layer by itself stays as it is, in its mode.)
@@ -153,7 +165,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
       go(working.changeset, opening ? search : undefined);
     }
     else if (before.url !== changeset && changeset !== working.changeset) working.follow(changeset);
-  }, [changeset, working, navigate, id, search.locale, search.field, search.mode, carried]);
+  }, [changeset, working, navigate, id, search.locale, search.field, search.mode, carried, leaving]);
   // A changeset the tab came to without choosing it here (restored, or this address) is read before the form opens in
   // it: a finished one sends the tab back to the shared draft (`useWorkingIn().checking`).
   const settled = changeset === working.changeset && !working.checking;
@@ -208,13 +220,13 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   /** What the form says as it opens, where the entry brought the tab to another layer than the one it was in. */
   const arrival = useRef<{ id: string; at: Layer; from: CameFrom } | null>(null);
   useEffect(() => {
-    if (elsewhere === null) return;
+    if (elsewhere === null || leaving) return;
     dropRecent(userId, openedId ?? id, changeset);
     if (changeset !== null) arrival.current = { id, at: elsewhere.at, from: { id: elsewhere.at ?? "", title: elsewhere.title, by: elsewhere.at === null ? "onlyShared" : "only" } };
     const { changeset: _, ...rest } = search;
     const to = elsewhere.at === null ? rest : { ...rest, changeset: elsewhere.at };
     void navigate({ to: "/entries/$id", params: { id }, search: to, replace: true });
-  }, [elsewhere]);
+  }, [elsewhere, leaving]);
   const [, setRead] = useState(0);
   useEffect(() => {
     if (openedId === null || changeset === null || !isHere) return;
@@ -424,7 +436,7 @@ export function EntryEditorPage({ id, search }: { id: string; search: EditorSear
   return (
     <>
       <EditorLayout pending={!loaded || handed.busy} editorKey={shown.key} onMode={setMode}>
-        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} handing={handed.form === shown.key && (handed.busy || !loaded)} onReload={reload} onReleased={onReleased} onTakeBack={onTakeBack} onChangesetPublished={onChangesetPublished} onCarried={onCarried} arrival={arrival} />
+        <EditorForEntry key={shown.key} initial={shown.initial} type={shown.type} model={model} target={shown.target} focusField={shown.focusField} asked={search.mode ?? null} openedIn={shown.locale} handing={handed.form === shown.key && (handed.busy || !loaded)} leavingPage={leaving} onReload={reload} onReleased={onReleased} onTakeBack={onTakeBack} onChangesetPublished={onChangesetPublished} onCarried={onCarried} arrival={arrival} />
       </EditorLayout>
       {takingBack !== null ? (
         <TakeBackDialog
@@ -506,6 +518,7 @@ function Editor({
   asked,
   openedIn,
   handing,
+  leavingPage,
   onReload,
   onReleased,
   onTakeBack,
@@ -524,6 +537,8 @@ function Editor({
   openedIn: string | null;
   /** Another form of this entry is on its way: this one takes no more text. */
   handing: boolean;
+  /** The router is on its way to another page, whose script loads: this form must not carry itself anywhere. */
+  leavingPage: boolean;
   onReload: () => Promise<void>;
   /** Told what the publish dialog did. */
   onReleased: (released: Released, pictures: boolean) => Promise<void>;
@@ -670,7 +685,7 @@ function Editor({
   }, [tookOver, lease.status, reread]);
 
   // A write refused because the changeset no longer takes edits: the form goes on in the shared draft with what isn't saved.
-  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, handing, onCarried);
+  const { carried, carrying, dismiss: dismissCarried } = useCarryOn(saving, session, target, initial, handing, leavingPage, onCarried);
   const [came, setCame] = useState(() => (arrival.current !== null && arrival.current.at === target.changeset ? { from: arrival.current.from, fresh: false } : null));
   useEffect(() => {
     arrival.current = null;
@@ -1835,6 +1850,7 @@ const EditorForEntry = memo(Editor, function sameEditor(a, b) {
     a.asked === b.asked &&
     a.openedIn === b.openedIn &&
     a.handing === b.handing &&
+    a.leavingPage === b.leavingPage &&
     a.onReload === b.onReload &&
     a.onReleased === b.onReleased &&
     a.onTakeBack === b.onTakeBack &&

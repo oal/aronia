@@ -63,9 +63,10 @@ async function cameFrom(api: AuthoringClient, i18n: Parameters<typeof changesetT
 /**
  * Moves the open form to the shared draft when a write is refused because its changeset takes no more of the entry's edits,
  * and to the layer that has the entry when its own has nothing of it any more. It tells the page (`onCarried`). Where the
- * entry can't be read there, the text stays held, and the alert or the notice says why.
+ * entry can't be read there, the text stays held, and the alert or the notice says why. While `leaving` (the router is on
+ * its way to another page, whose script loads first), it carries nothing anywhere.
  */
-export function useCarryOn(saving: FormSaving, session: EditorSession, target: EditorTarget, initial: Entry, handing: boolean, onCarried: (now: Entry, to: Layer) => void): { carried: Carried | null; carrying: boolean; dismiss: () => void } {
+export function useCarryOn(saving: FormSaving, session: EditorSession, target: EditorTarget, initial: Entry, handing: boolean, leaving: boolean, onCarried: (now: Entry, to: Layer) => void): { carried: Carried | null; carrying: boolean; dismiss: () => void } {
   const { api } = useApp();
   const i18n = useI18n();
   const queries = useQueryClient();
@@ -122,7 +123,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     [api, entry, locale],
   );
   useEffect(() => {
-    if (reason === null || changeset === null) return;
+    if (reason === null || changeset === null || leaving) return;
     let wanted = true;
     void (async () => {
       setFrom({ id: changeset, title: null, by: "closed" });
@@ -149,11 +150,11 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
       wanted = false;
     };
     // The words are those of the language the form opened in.
-  }, [reason, changeset, readShared, api, saving, queries, noteClosed, onCarried]);
+  }, [reason, changeset, leaving, readShared, api, saving, queries, noteClosed, onCarried]);
   // Another layer has the entry now: the form goes on there, with what isn't saved.
   const { foundIn } = session;
   useEffect(() => {
-    if (foundIn === null) return;
+    if (foundIn === null || leaving) return;
     const to = foundIn.changeset;
     let wanted = true;
     void (async () => {
@@ -182,11 +183,11 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     return () => {
       wanted = false;
     };
-  }, [foundIn, session, saving, api, readChangeset, onCarried]);
+  }, [foundIn, leaving, session, saving, api, readChangeset, onCarried]);
   const strays = saving.pictureForms.some((p) => p.session.foundIn !== null);
   useEffect(() => {
-    if (strays) void saving.followPictures();
-  }, [strays, saving]);
+    if (strays && !leaving) void saving.followPictures();
+  }, [strays, leaving, saving]);
   // One message about a changeset: the form's, which says where the last words are.
   const twice = carried !== null && left !== null && sameId(carried.from.id, left.id);
   useEffect(() => {
@@ -197,7 +198,7 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
   const { data: working } = useWorkingChangeset();
   const sent = changeset !== null && foundIn === null && working !== undefined && sameId(working.id, changeset) && WRITABLE.includes(working.state) && !takesEntry(working, entry, chosen.current) ? working : null;
   useEffect(() => {
-    if (sent === null || reason !== null || session.joined) return;
+    if (sent === null || reason !== null || leaving || session.joined) return;
     if (session.dirty) return void session.flush();
     let wanted = true;
     void (async () => {
@@ -214,11 +215,11 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     return () => {
       wanted = false;
     };
-  }, [sent, reason, session, saving, readShared, onCarried, stepOut]);
+  }, [sent, reason, leaving, session, saving, readShared, onCarried, stepOut]);
   // Its changeset was published: the form goes back to the shared draft by itself, and says that the entry is live. (`handing`:
   // the person published it here, and another form comes.) Words that wait for a choice go along, as when a write was refused.
   const [unmoved, setUnmoved] = useState(false);
-  const out = !handing && !unmoved && changeset !== null && foundIn === null && reason === null && working !== undefined && sameId(working.id, changeset) && (working.state === "published" || working.state === "publishing") ? working : null;
+  const out = !handing && !leaving && !unmoved && changeset !== null && foundIn === null && reason === null && working !== undefined && sameId(working.id, changeset) && (working.state === "published" || working.state === "publishing") ? working : null;
   const leaves = out === null ? null : changeset;
   useLayoutEffect(() => {
     if (leaves === null) return;
@@ -260,13 +261,13 @@ export function useCarryOn(saving: FormSaving, session: EditorSession, target: E
     };
   }, [out?.id, out?.state, unsent, session, saving, readShared, readChangeset, onCarried, stepOut]);
   useEffect(() => {
-    if (own !== null || changeset === null || (pictures !== "takenOut" && pictures !== "changesetSent")) return;
+    if (leaving || own !== null || changeset === null || (pictures !== "takenOut" && pictures !== "changesetSent")) return;
     void saving.movePictures("takenOut", "changesetSent");
     if (pictures === "takenOut") return;
     void cameFrom(api, i18n, changeset, pictures, () => here.current).then((came) => {
       if (here.current) setCarried({ from: { ...came, by: "picture" }, fresh: false });
     });
-  }, [pictures, own, saving, api, changeset]);
+  }, [pictures, own, leaving, saving, api, changeset, i18n]);
 
   useEffect(() => {
     if (from === null) return;
