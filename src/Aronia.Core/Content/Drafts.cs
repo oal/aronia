@@ -1,7 +1,8 @@
-using System.Buffers;
+using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
 
@@ -112,16 +113,23 @@ public static partial class Drafts
         var view = nested ? (JsonObject)snapshot.DeepClone() : snapshot;
         var positions = new ItemPositions();
 
+        // The fields the patch gives whole, each once: what they hold now is nothing the write keeps.
+        var whole = new HashSet<string>(StringComparer.Ordinal);
+        if (!nested && paths.Count == given.Count)
+        {
+            whole.UnionWith(given.Where(g => !g.Unset && type.FindField(g.Path) is not null).Select(g => g.Path));
+        }
+
         var targets = new List<(string Path, JsonNode? Value, bool Unset, FieldSchema Field, List<PathSegment> Segments, string Pointer, MatchedContext Context)>();
         foreach (var (path, value, isUnset) in given)
         {
             var (field, segments, pointer, current, context) = ResolveIn(path);
             targets.Add((path, value, isUnset, field, segments, pointer, context));
-            if (normalizer is not null && !isUnset && !inside.Contains(path) && RichTextBudget.CanHold(field))
+            if (normalizer is not null && !isUnset && !inside.Contains(path) && !whole.Contains(path) && RichTextBudget.CanHold(field))
             {
                 // What the write replaces doesn't count against its part's rich-text budget (a value inside another the
                 // patch writes is part of what that one replaces).
-                Budget(segments).Remaining += RichTextBudget.CountValue(normalizer.Schema, field, current, item: segments[^1].Key is not null);
+                Budget(segments).Release(RichTextBudget.CountValue(normalizer.Schema, field, current, item: segments[^1].Key is not null));
             }
             if (around.Contains(path))
             {
@@ -310,7 +318,7 @@ public static partial class Drafts
         return changes;
 
         // The rich-text node budget of the part a path's top-level field is in (06): the limit, less what the part's
-        // values the write keeps hold.
+        // values the write keeps hold. Those it gives whole are counted only when what it gives may not fit without.
         RichTextBudget Budget(List<PathSegment> segments)
         {
             var part = type is ContentTypeSchema content
@@ -318,7 +326,9 @@ public static partial class Drafts
                 : type;
             if (!normalizer!.PartBudgets.TryGetValue(part, out var budget))
             {
-                budget = new RichTextBudget(normalizer.MaxRichTextNodes, RichTextBudget.Count(normalizer.Schema, part, snapshot).Nodes);
+                budget = new RichTextBudget(normalizer.MaxRichTextNodes,
+                    RichTextBudget.CountFields(normalizer.Schema, part, snapshot, f => !whole.Contains(f.Key)),
+                    () => RichTextBudget.CountFields(normalizer.Schema, part, snapshot, f => whole.Contains(f.Key)));
                 normalizer.PartBudgets[part] = budget;
             }
             return budget;
@@ -532,7 +542,7 @@ public static partial class Drafts
                 var list = (JsonArray)container!;
                 var index = IndexOf(list, key, positions, change.Path);
                 before = list[index];
-                if (JsonNode.DeepEquals(before, change.Value))
+                if (Holds(before, change.Value))
                 {
                     continue;
                 }
@@ -548,7 +558,7 @@ public static partial class Drafts
             {
                 var obj = (JsonObject)container!;
                 before = obj[leaf.Field!];
-                if (JsonNode.DeepEquals(before, change.Value))
+                if (Holds(before, change.Value))
                 {
                     continue;
                 }
@@ -637,10 +647,10 @@ public static partial class Drafts
         {
             return JsonNode.DeepEquals(a, b);
         }
-        using (var first = new Written(a!))
-        using (var second = new Written(b!))
+        using (var first = Written(a!))
+        using (var second = Written(b!))
         {
-            if (first.Bytes.SequenceEqual(second.Bytes))
+            if (first.Written.SequenceEqual(second.Written))
             {
                 return true;
             }
@@ -648,38 +658,106 @@ public static partial class Drafts
         return JsonNode.DeepEquals(a, b);
     }
 
-    /// <summary>A value as it is written, in a rented buffer.</summary>
-    private sealed class Written : IBufferWriter<byte>, IDisposable
+    /// <summary>
+    /// <see cref="JsonNode.DeepEquals"/> of a stored value, which nobody may have looked inside, and one just made: the stored one is read as
+    /// it is written along the other, so no node is made of it while they are alike, whatever the order of its properties (jsonb has its own).
+    /// </summary>
+    internal static bool Holds(JsonNode? stored, JsonNode? value)
     {
-        private byte[] _buffer = ArrayPool<byte>.Shared.Rent(4096);
-        private int _length;
-
-        public Written(JsonNode value)
+        if (ReferenceEquals(stored, value))
         {
-            using var writer = new Utf8JsonWriter(this, new JsonWriterOptions { SkipValidation = true });
-            value.WriteTo(writer);
+            return true;
         }
-
-        public ReadOnlySpan<byte> Bytes => _buffer.AsSpan(0, _length);
-
-        public void Advance(int count) => _length += count;
-
-        public Memory<byte> GetMemory(int sizeHint = 0)
+        if ((stored, value) is (JsonObject, JsonObject) or (JsonArray, JsonArray))
         {
-            var needed = _length + Math.Max(sizeHint, 1);
-            if (needed > _buffer.Length)
+            using var written = Written(stored!);
+            var reader = new Utf8JsonReader(written.Written, new JsonReaderOptions { MaxDepth = StoredJson.MaxDepth });
+            if (reader.Read() && Reads(ref reader, value))
             {
-                var larger = ArrayPool<byte>.Shared.Rent(Math.Max(needed, _buffer.Length * 2));
-                Bytes.CopyTo(larger);
-                ArrayPool<byte>.Shared.Return(_buffer);
-                _buffer = larger;
+                return true;
             }
-            return _buffer.AsMemory(_length);
         }
+        return JsonNode.DeepEquals(stored, value);
+    }
 
-        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+    /// <summary>
+    /// Whether the value the reader is at is surely <paramref name="value"/>, leaving the reader at its end. False says nothing: numbers that
+    /// aren't plain integers, and objects of more properties than are looked through here, are for <see cref="JsonNode.DeepEquals"/>.
+    /// </summary>
+    private static bool Reads(ref Utf8JsonReader reader, JsonNode? value)
+    {
+        switch (reader.TokenType)
+        {
+            case JsonTokenType.StartObject:
+            {
+                if (value is not JsonObject { Count: <= 64 } obj)
+                {
+                    return false;
+                }
+                // Which of the properties were met: each once, so as many as there are is all of them.
+                ulong met = 0;
+                var next = 0;
+                var count = 0;
+                while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+                {
+                    var at = -1;
+                    for (var i = 0; i < obj.Count; i++)
+                    {
+                        // Most often in the same order.
+                        var candidate = (next + i) % obj.Count;
+                        if (reader.ValueTextEquals(obj.GetAt(candidate).Key))
+                        {
+                            at = candidate;
+                            break;
+                        }
+                    }
+                    if (at < 0 || (met & (1UL << at)) != 0 || !reader.Read() || !Reads(ref reader, obj.GetAt(at).Value))
+                    {
+                        return false;
+                    }
+                    met |= 1UL << at;
+                    next = at + 1;
+                    count++;
+                }
+                return count == obj.Count;
+            }
+            case JsonTokenType.StartArray:
+            {
+                if (value is not JsonArray list)
+                {
+                    return false;
+                }
+                var i = 0;
+                while (reader.Read() && reader.TokenType != JsonTokenType.EndArray)
+                {
+                    if (i >= list.Count || !Reads(ref reader, list[i++]))
+                    {
+                        return false;
+                    }
+                }
+                return i == list.Count;
+            }
+            case JsonTokenType.String:
+                return value is JsonValue text && text.GetValueKind() == JsonValueKind.String && text.TryGetValue<string>(out var expected) && reader.ValueTextEquals(expected);
+            case JsonTokenType.Number:
+                return value is JsonValue number && number.GetValueKind() == JsonValueKind.Number && reader.TryGetInt64(out var integer) &&
+                    (number.TryGetValue<long>(out var l) ? l == integer : number.TryGetValue<int>(out var n) && n == integer);
+            case JsonTokenType.True:
+                return value?.GetValueKind() == JsonValueKind.True;
+            case JsonTokenType.False:
+                return value?.GetValueKind() == JsonValueKind.False;
+            default:
+                return value is null;
+        }
+    }
 
-        public void Dispose() => ArrayPool<byte>.Shared.Return(_buffer);
+    /// <summary>A value as it is written, in a rented buffer.</summary>
+    private static RentedBuffer Written(JsonNode value)
+    {
+        var buffer = new RentedBuffer();
+        using var writer = new Utf8JsonWriter(buffer, new JsonWriterOptions { SkipValidation = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        value.WriteTo(writer);
+        return buffer;
     }
 
     /// <summary>A patch path with a renamed field's earlier key replaced by its current key (input may still name the old one).</summary>

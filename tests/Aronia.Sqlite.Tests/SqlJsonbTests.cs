@@ -68,6 +68,9 @@ public sealed class SqlJsonbTests(ITestOutputHelper output)
         "{\"z\":true,\"a\":false,\"m\":null,\"arr\":[1,\"x\",null,{\"b\":2,\"a\":1},[true,false]]}",
         "[{\"b\":1,\"a\":2},\"é\",null,3.5e2]",
         "\"top-level string with <&> and é\"",
+        // More properties than are sorted in place.
+        $"{{{string.Join(',', Enumerable.Range(0, 40).Select(n => $"\"{new string((char)('a' + n * 7 % 26), 1 + n * 5 % 4)}{n}\":{n}"))}}}",
+        $"{{{string.Join(',', Enumerable.Range(0, 16).Select(n => $"\"k{n * 11 % 16}\":{n}"))}}}",
         "123.4500e+2",
         "true",
         "false",
