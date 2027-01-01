@@ -35,9 +35,15 @@ export default defineExtension({
 });
 ```
 
-`EditorProps<V>` has `id`, `label`, `describedBy`, `value`, `onChange`, `readOnly`, `invalid`, `placeholder`, `problems` (the core's messages at or inside the field with paths relative to it) and `field` (`key`, `kind`, `required`). `onChange` gives back the field's whole value; the form writes, saves, claims, conflicts and undoes it.
+`EditorProps<V>` has `id`, `label`, `describedBy`, `value`, `onChange`, `readOnly`, `invalid`, `placeholder`, `problems` (the core's messages at or inside the field with paths relative to it) and `field` (`key`, `kind`, `required`). `value` is `V | null`, never `undefined`. `onChange` gives back the field's whole value; the form writes, saves, claims, conflicts and undoes it. `null` clears a field that may be empty; the core refuses it for one that may not.
+
+An editor for an object draws the whole object. Problems inside it show only if the editor draws them with `FieldProblems`. `[ReadOnly]` and `[Hidden]` on an object's inner fields are not passed on: the editor decides.
+
+`useAuthoring()` is the whole Authoring API client, and it follows the Authoring API's version, not this package's. The extension's script can do everything the signed-in person may.
 
 The admin also provides: `useAdminLanguage()`, `useMessages({ en: {...}, nb: {...} })` (English where the language has no text), `useAuthoring()` (the `@aronia-cms/client/authoring` client), and `Button`, `TextInputField`, `TimeField` (a time of day as the admin's language writes it), `SelectField`, `CheckboxField`, `FieldProblems` (the core's messages, for the place inside your editor they are about) and `Notice`.
+
+`TextInputField`, `SelectField` and `TimeField` take `id`, `hideLabel`, `describedBy`, `isReadOnly` and `isInvalid`. With `labelling: "input"`, pass `id` and `hideLabel` so the row's own label points at the one control.
 
 Style the rest with CSS modules and the admin's own custom properties, which follow dark mode: `--text`, `--text-2`, `--surface`, `--surface-2`, `--border`, `--control-border`, `--accent`, `--focus`, `--danger`, `--radius`, `--text-sm` and `--space-1` to `--space-4`. The admin's content security policy allows no `style` attributes. An editor is as wide as its form, which can be 320 px: use container queries.
 
@@ -63,7 +69,9 @@ export default defineConfig(adminExtensionViteConfig());
 }
 ```
 
-Options: `entry` (default `src/index.tsx`), `outDir` (default `dist`), `root` (default `process.cwd()`), `sourcemap` (default `false`). `extensionViteConfig` is the same helper under a shorter name, and `extensionManifest(script, styles)` makes the manifest object.
+Options: `entry` (default `src/index.tsx`), `outDir` (default `dist`), `root` (default `process.cwd()`), `sourcemap` (default `false`). `extensionManifest(script, styles)` makes the manifest object.
+
+Build against the oldest Aronia you support. A name added in a later Aronia does not exist in an older admin, and the extension then falls back to the built-in editor.
 
 ## What the admin does
 

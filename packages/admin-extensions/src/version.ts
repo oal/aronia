@@ -4,7 +4,4 @@
  */
 export const ADMIN_EXTENSIONS_API_VERSION = 1 as const;
 
-/** The same version under the shorter name some builds import. */
-export const ADMIN_EXTENSIONS_API = ADMIN_EXTENSIONS_API_VERSION;
-
 export type AdminExtensionsApiVersion = typeof ADMIN_EXTENSIONS_API_VERSION;

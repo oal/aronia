@@ -14,7 +14,7 @@ import { useI18n } from "../src/i18n/i18n.js";
 import type { JsonValue } from "@aronia-cms/client";
 import { type JsonObject } from "../src/model/diff.js";
 import { readForm, type FormModel, type TypeDef } from "../src/model/form.js";
-import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
+import { applyAsPatch, getAt, type Change, type ListOp } from "../src/model/patch.js";
 import { leaseAnswer } from "./live.js";
 import type { Answer, Call, Handler, Json } from "./fakeHost.js";
 import { libraryHost } from "./fixtures.js";
@@ -58,6 +58,8 @@ export interface Scratch {
   /** Other languages of the entry, in the site's order, and what they hold (for matched lists' hints and questions). */
   otherLanguages?: string[];
   otherValues?: { [locale: string]: JsonObject };
+  /** Translation mode's other locale and what it holds. */
+  translation?: { locale: string; fields: JsonObject; loading?: boolean };
 }
 
 /** What a story inside the scratch form gets: the open form's parts. */
@@ -115,6 +117,18 @@ export function ScratchForm({ scratch, children }: { scratch: Scratch; children?
   useSyncExternalStore(session.subscribe, session.getVersion, session.getVersion);
   const checked: PlacedProblem[] = (scratch.checked ?? []).map((c) => ({ path: c.field, warning: { code: "invalid", path: `/fields/${c.field}`, message: c.message } }));
   const otherValues = useMemo(() => new Map(Object.entries(scratch.otherValues ?? {})), [scratch]);
+  const translation = useMemo(
+    () =>
+      scratch.translation
+        ? {
+            locale: scratch.translation.locale,
+            language: i18n.languageName(scratch.translation.locale),
+            loading: scratch.translation.loading ?? false,
+            valueAt: (path: string) => getAt(scratch.translation!.fields, path, session.buffer.shape),
+          }
+        : null,
+    [scratch.translation, session, i18n],
+  );
   const ctx = useFormValue({
     session,
     saving,
@@ -124,6 +138,7 @@ export function ScratchForm({ scratch, children }: { scratch: Scratch; children?
     readOnly: scratch.readOnly ?? false,
     hold: scratch.claims ? { claims: scratch.claims, takeOver: async () => undefined, withWhole: atOnce } : null,
     announce: () => undefined,
+    translation,
     checked,
     otherLanguages: scratch.otherLanguages ?? [],
     otherValues,

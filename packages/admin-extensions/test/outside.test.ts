@@ -1,7 +1,6 @@
 // Outside the admin, the package gives types and constants; using anything the admin provides throws a clear error.
 import { describe, expect, it } from "vitest";
 import {
-  ADMIN_EXTENSIONS_API,
   ADMIN_EXTENSIONS_API_VERSION,
   Button,
   CheckboxField,
@@ -21,7 +20,6 @@ const outside = /@aronia-cms\/admin-extensions can only be used inside the Aroni
 describe("the public package outside the admin", () => {
   it("names the API version", () => {
     expect(ADMIN_EXTENSIONS_API_VERSION).toBe(1);
-    expect(ADMIN_EXTENSIONS_API).toBe(ADMIN_EXTENSIONS_API_VERSION);
   });
 
   it("throws a clear error from every function the admin provides", () => {

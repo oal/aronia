@@ -4,7 +4,7 @@
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import type { AdminExtension, ButtonProps, CheckboxFieldProps, FieldProblemsProps, MessageCatalogs, NoticeProps, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate } from "./types.js";
 
-export { ADMIN_EXTENSIONS_API, ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
+export { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 export type { AdminExtensionsApiVersion } from "./version.js";
 export type {
   AdminExtension,
@@ -72,7 +72,7 @@ export function TimeField(_props: TimeFieldProps): never {
 }
 
 /** The admin's select. */
-export function SelectField(_props: SelectFieldProps): never {
+export function SelectField<T extends string = string>(_props: SelectFieldProps<T>): never {
   outside("SelectField");
 }
 

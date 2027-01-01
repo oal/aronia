@@ -29,10 +29,16 @@ export interface EditorProps<V = JsonValue> {
   label: string;
   /** The ids of the description, hints and problems that describe the control. */
   describedBy: string | undefined;
-  /** The field's value, or undefined where it has none. */
-  value: V | undefined;
-  /** Gives back the field's whole value. The form writes, saves, claims and undoes it. */
-  onChange: (value: V) => void;
+  /**
+   * The field's value, or null where it has none (never undefined). Null clears a field that may be empty;
+   * the core refuses it for one that may not.
+   */
+  value: V | null;
+  /**
+   * Gives back the field's whole value. Null clears a field that may be empty; the core refuses it for one that
+   * may not. The form writes, saves, claims and undoes it.
+   */
+  onChange: (value: V | null) => void;
   readOnly: boolean;
   /** The core has a problem with the field or with something inside it. */
   invalid: boolean;
@@ -104,12 +110,20 @@ export interface TextInputFieldProps {
   label: string;
   value: string;
   onChange: (value: string) => void;
-  placeholder?: string;
-  maxLength?: number;
-  description?: string;
-  errorMessage?: string;
-  isDisabled?: boolean;
-  autoFocus?: boolean;
+  placeholder?: string | undefined;
+  maxLength?: number | undefined;
+  description?: string | undefined;
+  errorMessage?: string | undefined;
+  isDisabled?: boolean | undefined;
+  autoFocus?: boolean | undefined;
+  /** The id of the control, for the row's label to point at. */
+  id?: string | undefined;
+  /** Keeps the label for screen readers only. */
+  hideLabel?: boolean | undefined;
+  /** The ids of what describes it, such as its problems. */
+  describedBy?: string | undefined;
+  isReadOnly?: boolean | undefined;
+  isInvalid?: boolean | undefined;
 }
 
 export interface SelectOption<T extends string = string> {
@@ -122,8 +136,15 @@ export interface SelectFieldProps<T extends string = string> {
   value: T;
   onChange: (value: T) => void;
   options: readonly SelectOption<T>[];
-  isDisabled?: boolean;
-  hideLabel?: boolean;
+  isDisabled?: boolean | undefined;
+  /** Keeps the label for screen readers only. */
+  hideLabel?: boolean | undefined;
+  /** The id of the control, for the row's label to point at. */
+  id?: string | undefined;
+  /** The ids of what describes it, such as its problems. */
+  describedBy?: string | undefined;
+  isReadOnly?: boolean | undefined;
+  isInvalid?: boolean | undefined;
 }
 
 export interface TimeFieldProps {
@@ -132,13 +153,15 @@ export interface TimeFieldProps {
   value: string | null;
   /** Gets a whole time, or null once it is cleared. A time half filled in is never given. */
   onChange: (value: string | null) => void;
+  /** The id of the control, for the row's label to point at. */
+  id?: string | undefined;
   /** Keeps the label for screen readers only. */
-  hideLabel?: boolean;
-  isDisabled?: boolean;
-  isReadOnly?: boolean;
-  isInvalid?: boolean;
+  hideLabel?: boolean | undefined;
+  isDisabled?: boolean | undefined;
+  isReadOnly?: boolean | undefined;
+  isInvalid?: boolean | undefined;
   /** The ids of what describes it, such as its problems. */
-  describedBy?: string;
+  describedBy?: string | undefined;
 }
 
 export interface FieldProblemsProps {

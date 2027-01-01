@@ -3,7 +3,7 @@
 // time keeps its place and nothing is typeable. On a wrong API version, a failed import, a missing editor export, a
 // 10-second timeout or a render throw, the built-in editor takes over with the form's latest value and a line over it that
 // says so, and stays for as long as the form is open.
-import { Component, useCallback, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
+import { Component, createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, type ComponentType, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import type { AdminExtension, EditorProps } from "@aronia-cms/admin-extensions";
 import type { FieldDef } from "../model/form.js";
@@ -21,6 +21,17 @@ export interface ExtensionFieldEditorProps extends FieldEditorProps {
   config: AdminExtensionConfig;
   editorName: string;
   fallback: FieldEditor;
+}
+
+/** Tells the row whether the extension, rather than its built-in fallback, is drawing this field. */
+export const ExtensionDrawnContext = createContext<((drawn: boolean) => void) | null>(null);
+
+/** Reports whether this part draws the extension or the built-in fallback. */
+function useReportExtensionDrawn(drawn: boolean): void {
+  const report = useContext(ExtensionDrawnContext);
+  useLayoutEffect(() => {
+    report?.(drawn);
+  }, [report, drawn]);
 }
 
 const reported = new Set<string>();
@@ -50,6 +61,7 @@ function staticReason(config: AdminExtensionConfig, editorName: string): string 
  * labelled for the extension's editor, so the built-in one brings the label it needs where the two differ.
  */
 function ExtensionFallback(props: ExtensionFieldEditorProps): ReactNode {
+  useReportExtensionDrawn(false);
   const { t } = useI18n();
   const { config, editorName, fallback, ...fieldProps } = props;
   const hintId = `${props.id}-extension-fallback`;
@@ -85,6 +97,7 @@ function ExtensionFallback(props: ExtensionFieldEditorProps): ReactNode {
 
 /** The editor's place while it loads: as high as it was last time with a value, or without one. */
 function ExtensionLoading({ config, editorName, fallback, value }: ExtensionFieldEditorProps): ReactNode {
+  useReportExtensionDrawn(false);
   const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const height = heightOf(heightKey(config, editorName, value)) ?? ((fallback.labelling ?? "input") === "input" ? 40 : 160);
@@ -121,6 +134,12 @@ class ExtensionRenderBoundary extends Component<BoundaryProps, { failed: boolean
   override render(): ReactNode {
     return this.state.failed ? this.props.fallback : this.props.children;
   }
+}
+
+/** Draws the extension's component and reports that it, not the fallback, is drawing the field. */
+function DrawnExtension({ component: ExtensionComponent, props }: { component: ComponentType<EditorProps<JsonValue>>; props: EditorProps<JsonValue> }): ReactNode {
+  useReportExtensionDrawn(true);
+  return <ExtensionComponent {...props} />;
 }
 
 function ExtensionEditorBody(props: ExtensionFieldEditorProps & { component: ComponentType<EditorProps<JsonValue>> }): ReactNode {
@@ -165,7 +184,7 @@ function ExtensionEditorBody(props: ExtensionFieldEditorProps & { component: Com
     id: fieldProps.id,
     label: fieldProps.label,
     describedBy: fieldProps.describedBy,
-    value: fieldProps.value,
+    value: fieldProps.value ?? null,
     onChange,
     readOnly: fieldProps.readOnly,
     invalid: fieldProps.invalid || problems.length > 0,
@@ -176,7 +195,7 @@ function ExtensionEditorBody(props: ExtensionFieldEditorProps & { component: Com
   return (
     <ExtensionRenderBoundary fallback={fallbackElement} onError={onRenderError}>
       <div className="extension-editor" ref={box}>
-        <ExtensionComponent {...extensionProps} />
+        <DrawnExtension component={ExtensionComponent} props={extensionProps} />
       </div>
     </ExtensionRenderBoundary>
   );

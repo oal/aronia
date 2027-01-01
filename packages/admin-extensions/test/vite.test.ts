@@ -1,14 +1,15 @@
 // The Vite helper: shared modules stay external, files are hashed, CSS is one file, and extension.json names the
 // entry script, the stylesheets and the API version the package was built with.
+import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { build } from "vite";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   adminExtensionViteConfig,
   extensionManifest,
-  extensionViteConfig,
   EXTENSION_MANIFEST_FILE,
   EXTENSION_SHARED_MODULES,
 } from "../src/vite.js";
@@ -53,6 +54,37 @@ export { createPortal };
   return root;
 }
 
+async function moduleFile(root: string, path: string, text: string): Promise<void> {
+  const file = join(root, "node_modules", path);
+  await mkdir(dirname(file), { recursive: true });
+  await writeFile(file, text);
+}
+
+/** The shared modules as the admin's import map supplies them. */
+async function sharedModules(root: string): Promise<void> {
+  await moduleFile(root, "react/package.json", JSON.stringify({ name: "react", version: "19.0.0", type: "module", exports: { ".": "./index.js", "./jsx-runtime": "./jsx-runtime.js" } }));
+  await moduleFile(root, "react/index.js", "export function useSyncExternalStore(store) { return store; }\nexport function useState(value) { return [value, () => undefined]; }\n");
+  await moduleFile(root, "react/jsx-runtime.js", "export function jsx(type, props) { return { type, props }; }\nexport const jsxs = jsx;\nexport const Fragment = Symbol.for('react.fragment');\n");
+  await moduleFile(root, "react-dom/package.json", JSON.stringify({ name: "react-dom", version: "19.0.0", type: "module", exports: { ".": "./index.js" } }));
+  await moduleFile(root, "react-dom/index.js", "export function createPortal(node) { return node; }\n");
+  await moduleFile(root, "@aronia-cms/admin-extensions/package.json", JSON.stringify({ name: "@aronia-cms/admin-extensions", version: "0.1.0", type: "module", exports: { ".": "./index.js" } }));
+  await moduleFile(root, "@aronia-cms/admin-extensions/index.js", "export function defineExtension(extension) { return extension; }\n");
+}
+
+/** A CommonJS dependency that reads NODE_ENV and requires React, as many published packages do. */
+async function commonJsReactDependency(root: string): Promise<void> {
+  await moduleFile(root, "react-user/package.json", JSON.stringify({ name: "react-user", version: "1.0.0", main: "index.js" }));
+  await moduleFile(
+    root,
+    "react-user/index.js",
+    `"use strict";
+if (process.env.NODE_ENV !== "production") throw new Error("NODE_ENV is " + process.env.NODE_ENV);
+var React = require("react");
+module.exports = { useSyncExternalStore: React.useSyncExternalStore };
+`,
+  );
+}
+
 describe("the Vite helper", () => {
   it("names the API version the package was built with", () => {
     expect(extensionManifest("index-abc123.js", ["index-def456.css"])).toEqual({ api: ADMIN_EXTENSIONS_API_VERSION, script: "index-abc123.js", styles: ["index-def456.css"] });
@@ -64,11 +96,12 @@ describe("the Vite helper", () => {
     expect(config.base).toBe("./");
     expect(config.build?.outDir).toBe("build");
     expect(config.build?.cssCodeSplit).toBe(false);
-    expect(config.build?.rollupOptions?.external).toEqual([...EXTENSION_SHARED_MODULES]);
+    expect(config.build?.rollupOptions?.external).toBeUndefined();
+    expect(config.define).toEqual({ "process.env.NODE_ENV": JSON.stringify("production") });
+    expect(config.oxc).toEqual({ jsx: { development: false } });
     expect(EXTENSION_SHARED_MODULES).toEqual(["react", "react-dom", "react/jsx-runtime", "@aronia-cms/admin-extensions"]);
     expect(config.build?.rollupOptions?.output).toMatchObject({ entryFileNames: "index-[hash].js", chunkFileNames: "chunk-[hash].js" });
     expect(config.build?.lib).toMatchObject({ entry: "src/entry.tsx", formats: ["es"] });
-    expect(extensionViteConfig).toBe(adminExtensionViteConfig);
   });
 
   it("builds a real extension to hashed files, one stylesheet and extension.json", async () => {
@@ -101,5 +134,57 @@ describe("the Vite helper", () => {
     const styles = await readFile(join(outDir, manifest.styles[0]!), "utf8");
     expect(styles).toContain(".week{display:grid}");
     expect(styles).toContain(".other{color:#639}");
+  });
+
+  it("runs an extension that uses a CommonJS dependency requiring React, built in development mode", async () => {
+    const root = await fixture();
+    await commonJsReactDependency(root);
+    await sharedModules(root);
+    await writeFile(
+      join(root, "src/index.tsx"),
+      `import { defineExtension } from "@aronia-cms/admin-extensions";
+import { useSyncExternalStore } from "react-user";
+
+function Week() {
+  const available = useSyncExternalStore;
+  return <div>{typeof available}</div>;
+}
+
+export default defineExtension({ editors: { week: { component: Week } } });
+`,
+    );
+    const before = process.env["NODE_ENV"];
+    process.env["NODE_ENV"] = "development";
+    try {
+      await build({ ...adminExtensionViteConfig({ root }), logLevel: "silent" });
+    } finally {
+      if (before === undefined) delete process.env["NODE_ENV"];
+      else process.env["NODE_ENV"] = before;
+    }
+    const outDir = join(root, "dist");
+    const manifest = JSON.parse(await readFile(join(outDir, EXTENSION_MANIFEST_FILE), "utf8")) as { script: string };
+    const scriptPath = join(outDir, manifest.script);
+    const script = await readFile(scriptPath, "utf8");
+    expect(script).toMatch(/from\s*["']react\/jsx-runtime["']/);
+    expect(script).not.toMatch(/jsx-dev-runtime/);
+    expect(script).not.toMatch(/process\.env\.NODE_ENV/);
+    // Run it as a browser would: without process, and with the shared modules supplied.
+    const run = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `delete globalThis.process;
+const loaded = await import(${JSON.stringify(pathToFileURL(scriptPath).href)});
+const Week = loaded.default.editors.week.component;
+const element = Week();
+console.log(element.type + ":" + element.props.children);
+`,
+      ],
+      { encoding: "utf8" },
+    );
+    expect(run.stderr).toBe("");
+    expect(run.status).toBe(0);
+    expect(run.stdout.trim()).toBe("div:function");
   });
 });

@@ -25,7 +25,7 @@ function useWords() {
 }
 
 /** A week's opening hours: a row per day, checked when it is open, with a day's hours copied to others in two presses. */
-export function WeekEditor({ value, onChange, readOnly, problems }: EditorProps<Week | null>) {
+export function WeekEditor({ value, onChange, readOnly, problems }: EditorProps<Week>) {
   const t = useMessages(messages);
   const words = useWords();
   const ids = useId();
@@ -49,7 +49,7 @@ export function WeekEditor({ value, onChange, readOnly, problems }: EditorProps<
     setCopying(null);
   };
 
-  if (value === null || value === undefined) {
+  if (value === null) {
     return (
       <div className={styles.empty} ref={root}>
         <span className={styles.quiet}>{t("empty")}</span>

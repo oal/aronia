@@ -1,7 +1,7 @@
 // The generated form (docs/spec/13-admin.md#the-form): a type's fields in sections by group, each field a row with its
 // label and description from the manifest in the UI language, its hints (required, constraints, shared by every
 // locale), the core's problems on it, a conflict when someone else changed it, and its editor from the registry.
-import { memo, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { memo, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { JsonValue } from "@aronia-cms/client";
 import { Button } from "../components/ui.js";
 import { Icon } from "../components/icons.js";
@@ -28,6 +28,7 @@ import type { Choice } from "./session.js";
 import { errorText } from "../api.js";
 import { builtInLabel } from "../components/fieldLabels.js";
 import { useExtensionRevision } from "../extensions/loader.js";
+import { ExtensionDrawnContext } from "../extensions/ExtensionFieldEditor.js";
 import type { FieldName } from "../model/problems.js";
 import type { Appearance } from "./registry.js";
 
@@ -119,6 +120,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   const { t } = i18n;
   // An extension's editor is chosen asynchronously: re-read the registry when its load state changes (its labelling).
   useExtensionRevision(field.editor !== null);
+  const [extensionDrawn, setExtensionDrawn] = useState(false);
   const registered = ctx.registry.find(field);
   const label = fieldLabel(ctx.model, owner, field, builtInLabel(t));
   const description = fieldDescription(ctx.model, owner, field);
@@ -150,7 +152,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   // (What waits for whoever has the field is the note's to say.)
   const held = ctx.heldAt(path).filter((h) => !claimed || h.refusal.reason !== LEASED);
   const marker = isTop ? ctx.markerAt(field.key) : undefined;
-  const beside = ctx.translation !== null && !CONTAINERS.has(field.kind) && ctx.isLocalized(path) && !field.computed;
+  const beside = ctx.translation !== null && ctx.isLocalized(path) && !field.computed && (!CONTAINERS.has(field.kind) || extensionDrawn);
   const hints = hintsFor(field, i18n);
   const id = idFor(path, useContext(RowIds));
   const labelId = `${id}-label`;
@@ -207,7 +209,11 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
       onBlur={() => ctx.flush()}
     />
   );
-  const editor = CONTAINERS.has(field.kind) ? <FormContext.Provider value={inside}>{control}</FormContext.Provider> : control;
+  const editor = (
+    <ExtensionDrawnContext.Provider value={setExtensionDrawn}>
+      {CONTAINERS.has(field.kind) ? <FormContext.Provider value={inside}>{control}</FormContext.Provider> : control}
+    </ExtensionDrawnContext.Provider>
+  );
   const row = (
     <div
       className={`form-field${warnings.length > 0 || held.length > 0 ? " form-field-invalid" : ""}${conflict ? " form-field-conflict" : ""}${appearance ? ` form-field-${appearance}` : ""}${unlabelled ? " form-field-unlabelled" : ""}`}

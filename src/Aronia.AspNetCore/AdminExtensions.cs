@@ -88,7 +88,7 @@ public static class AdminExtensionBuilderExtensions
     /// <summary>
     /// Registers an admin extension (docs/spec/13-admin.md#extensions, ADR 0046): its embedded files are served under
     /// <c>/admin/static/ext/{name}/</c> and named in the admin's <c>aronia-config</c> before any of its code loads.
-    /// Without <c>AddAdmin()</c> the registration does nothing.
+    /// Without <c>AddAdmin()</c> the registration does nothing. Its script can do everything the signed-in person may.
     /// </summary>
     public static AroniaBuilder AddAdminExtension(this AroniaBuilder builder, string name, Action<AdminExtensionBuilder> configure)
     {

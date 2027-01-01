@@ -1,7 +1,7 @@
 // @aronia-cms/admin-extensions/vite: the Vite library config of an admin extension. The shared modules
 // stay external and resolve through the admin's import map; files are hashed; CSS is one file; and
 // extension.json names the built files and the API version the package was built with.
-import type { Plugin, UserConfig } from "vite";
+import { esmExternalRequirePlugin, type Plugin, type UserConfig } from "vite";
 import { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
 
 /** Bare module names the admin's import map provides. Everything else an extension uses, it bundles. */
@@ -83,7 +83,15 @@ export function adminExtensionViteConfig(options: AdminExtensionViteOptions = {}
   return {
     root,
     base: "./",
-    plugins: [extensionManifestPlugin()],
+    define: {
+      "process.env.NODE_ENV": JSON.stringify("production"),
+    },
+    oxc: {
+      jsx: {
+        development: false,
+      },
+    },
+    plugins: [esmExternalRequirePlugin({ external: [...EXTENSION_SHARED_MODULES] }), extensionManifestPlugin()],
     build: {
       outDir,
       emptyOutDir: true,
@@ -96,7 +104,6 @@ export function adminExtensionViteConfig(options: AdminExtensionViteOptions = {}
         formats: ["es"],
       },
       rollupOptions: {
-        external: [...EXTENSION_SHARED_MODULES],
         output: {
           entryFileNames: "index-[hash].js",
           chunkFileNames: "chunk-[hash].js",
@@ -106,6 +113,3 @@ export function adminExtensionViteConfig(options: AdminExtensionViteOptions = {}
     },
   };
 }
-
-/** The same helper under a shorter name. */
-export const extensionViteConfig = adminExtensionViteConfig;

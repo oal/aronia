@@ -24,9 +24,6 @@ import { useI18n } from "../i18n/i18n.js";
 /** The version of the admin extension API this admin provides. */
 export const ADMIN_EXTENSIONS_API_VERSION = 1 as const;
 
-/** The same version under the shorter name. */
-export const ADMIN_EXTENSIONS_API = ADMIN_EXTENSIONS_API_VERSION;
-
 export type AdminExtensionsApiVersion = typeof ADMIN_EXTENSIONS_API_VERSION;
 
 /** Names an extension's default export; the admin checks its shape when it loads. */

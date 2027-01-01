@@ -33,7 +33,7 @@
   },
   "peerDependencies": {
     "react": ">=19",
-    "vite": ">=7"
+    "vite": ">=8"
   },
   "peerDependenciesMeta": {
     "vite": {

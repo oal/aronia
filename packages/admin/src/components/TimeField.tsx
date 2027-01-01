@@ -12,13 +12,15 @@ export interface TimeFieldProps {
   /** The time as the core stores it (`09:00:00`), or null for none. */
   value: string | null;
   onChange: (value: string | null) => void;
+  /** The id of the group, for a row's label to point at. */
+  id?: string | undefined;
   /** Keeps the label for screen readers only. */
-  hideLabel?: boolean;
-  isDisabled?: boolean;
-  isReadOnly?: boolean;
-  isInvalid?: boolean;
+  hideLabel?: boolean | undefined;
+  isDisabled?: boolean | undefined;
+  isReadOnly?: boolean | undefined;
+  isInvalid?: boolean | undefined;
   /** The ids of what describes it, such as its problems. */
-  describedBy?: string;
+  describedBy?: string | undefined;
 }
 
 function timeOf(value: string | null): Time | null {
@@ -43,7 +45,7 @@ function HalfTyped({ half }: { half: RefObject<boolean> }) {
 }
 
 /** A time of day. Left half filled in, it goes back to the time it had, or says what is missing where it had none. */
-export function TimeField({ label, value, onChange, hideLabel = false, isDisabled = false, isReadOnly = false, isInvalid = false, describedBy }: TimeFieldProps) {
+export function TimeField({ label, value, onChange, id, hideLabel = false, isDisabled = false, isReadOnly = false, isInvalid = false, describedBy }: TimeFieldProps) {
   const { t, lang } = useI18n();
   const time = useMemo(() => timeOf(value), [value]);
   const half = useRef(false);
@@ -57,6 +59,7 @@ export function TimeField({ label, value, onChange, hideLabel = false, isDisable
       <AriaTimeField
         key={starts}
         className="field"
+        {...(id !== undefined ? { id } : {})}
         value={time}
         onChange={(next) => onChange(next === null ? null : next.toString())}
         validationBehavior="aria"

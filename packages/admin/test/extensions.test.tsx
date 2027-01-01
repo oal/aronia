@@ -1,6 +1,6 @@
 // Admin extensions in a form (ADR 0046, docs/spec/13-admin.md#extensions): the extension's editor is chosen for a
 // field that names it, loaded once, and replaced by the built-in editor, with a hint, when it cannot be used.
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect, useState, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { AdminExtension, EditorProps } from "@aronia-cms/admin-extensions";
@@ -17,7 +17,7 @@ import { sv } from "../src/i18n/sv.js";
 import { de } from "../src/i18n/de.js";
 import { fr } from "../src/i18n/fr.js";
 import { rememberHeight, resetExtensionHeightsForTests } from "../src/extensions/heights.js";
-import { resetExtensionEditorsForTests, resetExtensionReportsForTests } from "../src/extensions/ExtensionFieldEditor.js";
+import { ExtensionFieldEditor, resetExtensionEditorsForTests, resetExtensionReportsForTests } from "../src/extensions/ExtensionFieldEditor.js";
 import { EXTENSION_LOAD_TIMEOUT_MS, extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
 import {
   Button,
@@ -528,6 +528,77 @@ describe("when an extension cannot be used", () => {
     expect(writable.view().session.valueAt("week")).toBe("2026-W08");
   });
 
+  it("gives null, never undefined, for an empty field and accepts null to clear it", async () => {
+    let latest: EditorProps | undefined;
+    serves(
+      editorWith((props) => {
+        latest = props;
+        return <button type="button" data-testid="clear" onClick={() => props.onChange?.(null)}>clear</button>;
+      }),
+    );
+    const shown = show({ fields: [field({ nullable: true })], values: { week: "2026-W01" } });
+    const clear = await screen.findByTestId("clear");
+    expect(latest!.value).toBe("2026-W01");
+    fireEvent.click(clear);
+    await waitFor(() => expect(shown.view().session.valueAt("week")).toBeNull());
+    cleanup();
+    resetExtensionsForTests();
+    resetExtensionEditorsForTests();
+    resetExtensionReportsForTests();
+    serves(
+      editorWith((props) => {
+        latest = props;
+        return <div data-testid="ext-empty">empty</div>;
+      }),
+    );
+    show({ fields: [field({ nullable: true })], values: {} });
+    await screen.findByTestId("ext-empty");
+    expect(latest!.value).toBeNull();
+  });
+
+  it("turns an undefined value from outside into null", async () => {
+    let latest: EditorProps | undefined;
+    serves(
+      editorWith((props) => {
+        latest = props;
+        return <div data-testid="ext-direct">direct</div>;
+      }),
+    );
+    const scratch: Scratch = { fields: [field({ nullable: true })], values: {} };
+    const host = fakeHost(formHost(scratch));
+    render(
+      <FakeAdmin services={servicesFor(host, { extensions: [WEEK] })} queries={testQueryClient()}>
+        <StoryRouter path="/entries/sample">
+          <ScratchForm scratch={scratch}>
+            {(view) => {
+              const def = view.type.fields[0]!;
+              return (
+                <ExtensionFieldEditor
+                  config={WEEK}
+                  editorName="week"
+                  fallback={builtInEditors().find(def)!}
+                  field={def}
+                  owner={{ type: "sample" }}
+                  path={def.key}
+                  value={undefined}
+                  id="direct"
+                  describedBy={undefined}
+                  label="Week"
+                  readOnly={false}
+                  invalid={false}
+                  onChange={() => undefined}
+                  onBlur={() => undefined}
+                />
+              );
+            }}
+          </ScratchForm>
+        </StoryRouter>
+      </FakeAdmin>,
+    );
+    await screen.findByTestId("ext-direct");
+    expect(latest!.value).toBeNull();
+  });
+
   it("keeps a whole object value and its nested problems, and leaves the form's other fields alone", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
     let captured: EditorProps | undefined;
@@ -620,6 +691,53 @@ describe("the admin's extension runtime", () => {
     expect(screen.getByRole("textbox", { name: "Week" })).toBeTruthy();
   });
 
+  it("lets an input editor draw one labelled control with TextInputField, SelectField and TimeField", async () => {
+    serves(
+      editorWith((props) => {
+        const describedBy = `hint-${props.field.key}`;
+        if (props.field.key === "title") {
+          return (
+            <>
+              <TextInputField id={props.id} label={props.label} hideLabel describedBy={describedBy} isReadOnly={false} isInvalid={false} value={String(props.value ?? "")} onChange={(next) => props.onChange(next)} />
+              <span id={describedBy}>Title help</span>
+            </>
+          );
+        }
+        if (props.field.key === "size") {
+          return (
+            <>
+              <SelectField id={props.id} label={props.label} hideLabel describedBy={describedBy} isReadOnly={false} isInvalid={false} value={String(props.value ?? "s")} onChange={(next) => props.onChange(next)} options={[{ id: "s", label: "Small" }, { id: "m", label: "Medium" }]} />
+              <span id={describedBy}>Size help</span>
+            </>
+          );
+        }
+        return (
+          <>
+            <TimeField id={props.id} label={props.label} hideLabel describedBy={describedBy} isReadOnly={false} isInvalid={false} value={typeof props.value === "string" ? props.value : null} onChange={(next) => props.onChange(next)} />
+            <span id={describedBy}>Opens help</span>
+          </>
+        );
+      }, "input"),
+    );
+    show({
+      fields: [
+        field({ key: "title", label: "Title" }),
+        field({ key: "size", label: "Size" }),
+        field({ key: "opens", label: "Opens" }),
+      ],
+      values: { title: "Hello", size: "s", opens: "09:00:00" },
+    });
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    expect(title.getAttribute("aria-describedby")).toContain("hint-title");
+    expect((document.querySelector('[data-path="title"] .form-field-head label') as HTMLLabelElement).htmlFor).toBe(title.id);
+    const size = screen.getByRole("button", { name: /Size/ });
+    expect(size.getAttribute("aria-describedby")).toContain("hint-size");
+    expect((document.querySelector('[data-path="size"] .form-field-head label') as HTMLLabelElement).htmlFor).toBe(size.id);
+    const opens = screen.getByRole("group", { name: "Opens" });
+    expect(opens.getAttribute("aria-describedby")).toContain("hint-opens");
+    expect((document.querySelector('[data-path="opens"] .form-field-head label') as HTMLLabelElement).htmlFor).toBe(opens.id);
+  });
+
   it("keeps independent state for each field in the same extension", async () => {
     serves(
       editorWith((props) => {
@@ -636,6 +754,71 @@ describe("the admin's extension runtime", () => {
     expect(buttons.map((button) => button.textContent)).toEqual(["0", "0"]);
     fireEvent.click(buttons[0]!);
     await waitFor(() => expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["1", "0"]));
+  });
+});
+
+describe("extension fields in translation mode", () => {
+  const objects = [
+    {
+      name: "WeekMeta",
+      fields: [
+        { key: "title", kind: "text", label: "Title" },
+        { key: "note", kind: "text", label: "Note" },
+      ],
+    },
+  ];
+  const metaField = field({ key: "meta", kind: "object", object: "WeekMeta", label: "Meta", localized: true });
+  const scratch: Scratch = {
+    fields: [metaField],
+    objects,
+    values: { meta: { title: "Hei", note: "Notat" } },
+    translation: { locale: "nb", fields: { meta: { title: "Title in Norwegian", note: "Note in Norwegian" } } },
+  };
+
+  it("shows the other language's object with its labels and Copy when an extension draws it", async () => {
+    serves(editorWith(() => <div data-testid="week-editor">editor</div>, "group"));
+    const shown = show(scratch);
+    await screen.findByTestId("week-editor");
+    const aside = await waitFor(() => {
+      const found = screen.getAllByTestId("translation-aside").find((a) => a.dataset["path"] === "meta");
+      expect(found).toBeDefined();
+      return found!;
+    });
+    expect(aside.getAttribute("lang")).toBe("nb");
+    expect(within(aside).getByText("Title")).toBeTruthy();
+    expect(within(aside).getByText("Title in Norwegian")).toBeTruthy();
+    expect(within(aside).getByText("Note")).toBeTruthy();
+    expect(within(aside).getByText("Note in Norwegian")).toBeTruthy();
+    expect(aside.querySelector(".json")).toBeNull();
+    fireEvent.click(within(aside).getByRole("button", { name: /Copy/ }));
+    await waitFor(() => expect(shown.view().session.valueAt("meta")).toEqual({ title: "Title in Norwegian", note: "Note in Norwegian" }));
+  });
+
+  it("hides the object row's aside when the built-in fallback draws its inner rows", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves(editorWith(() => <div data-testid="week-editor">editor</div>, "group"));
+    show(scratch, [{ ...WEEK, api: 2 }]);
+    await screen.findByTestId("extension-fallback");
+    await waitFor(() => expect(screen.getAllByTestId("translation-aside").some((a) => a.dataset["path"] === "meta.title")).toBe(true));
+    const paths = screen.getAllByTestId("translation-aside").map((a) => a.dataset["path"]);
+    expect(paths).not.toContain("meta");
+    expect(paths).toContain("meta.title");
+    expect(paths).toContain("meta.note");
+    expect(errors).toHaveBeenCalled();
+  });
+
+  it("hides the object row's aside when the extension throws and the built-in fallback draws its inner rows", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves(
+      editorWith(() => {
+        throw new Error("boom");
+      }, "group"),
+    );
+    show(scratch);
+    await screen.findByTestId("extension-fallback");
+    await waitFor(() => expect(screen.getAllByTestId("translation-aside").some((a) => a.dataset["path"] === "meta.title")).toBe(true));
+    expect(screen.getAllByTestId("translation-aside").map((a) => a.dataset["path"])).not.toContain("meta");
+    expect(errors).toHaveBeenCalled();
   });
 });
 
