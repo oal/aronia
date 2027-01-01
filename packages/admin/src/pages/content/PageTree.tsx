@@ -1027,7 +1027,8 @@ function useWholeTitle(): { show: (row: HTMLElement) => void; hide: () => void; 
   }, [title]);
   const drawn = (
     // A Tooltip reads its state from a TooltipTrigger and throws without one, also when it is given isOpen itself.
-    <TooltipTrigger isOpen={title !== null} onOpenChange={(open) => (open ? undefined : setTitle(null))}>
+    // The closing wait is hide's: the trigger's own would still be running when the next title shows, and close that.
+    <TooltipTrigger closeDelay={0} isOpen={title !== null} onOpenChange={(open) => (open ? undefined : setTitle(null))}>
       <Tooltip triggerRef={row} placement="right" offset={8} className="tree-tip" {...{ onPointerEnter: () => clearTimeout(timer.current), onPointerLeave: hide }}>
         {title}
       </Tooltip>

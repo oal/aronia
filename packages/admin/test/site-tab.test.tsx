@@ -85,6 +85,18 @@ describe("the panel's page tree", () => {
     await screen.findByRole("tooltip");
     fireEvent.pointerOut(at, { pointerType: "mouse" });
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    // Onto the tooltip and back to the row: no closing left over from the first takes the next one away.
+    fireEvent.pointerOver(at, { pointerType: "mouse" });
+    const first = await screen.findByRole("tooltip");
+    fireEvent.pointerOut(at, { pointerType: "mouse", relatedTarget: first });
+    fireEvent.pointerOver(first, { pointerType: "mouse", relatedTarget: at });
+    await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
+    expect(screen.getByRole("tooltip")).toBe(first);
+    fireEvent.pointerOut(first, { pointerType: "mouse", relatedTarget: at });
+    fireEvent.pointerOver(at, { pointerType: "mouse", relatedTarget: first });
+    await screen.findByRole("tooltip");
+    await act(() => new Promise((resolve) => setTimeout(resolve, 600)));
+    expect(screen.getByRole("tooltip").textContent).toBe("Volunteer with us");
   });
 
   it("opens the front page, and says in words what each mark says", async () => {
