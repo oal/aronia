@@ -114,7 +114,7 @@ export const STEPS = [
   row("cli-aot-publish", `rm -rf ${NATIVE_CLI} && dotnet publish src/Aronia.Cli -c Release -r linux-x64 -p:PublishAot=true -warnaserror --artifacts-path ${CLI_AOT}`, { retryClr: true }),
   row("codegen-check", "cd samples && dotnet run --no-build --project ../src/Aronia.Cli -- codegen --check --text"),
   // Vitest's timing tests have [timing] in their names; pnpm hands the pattern to each project's vitest, and goes on past a project that fails.
-  row("pnpm-test", "pnpm -r --no-bail test -t '^(?!.*\\[timing\\])'"),
+  row("pnpm-test", "pnpm -r --no-bail test -t '^(?!.*\\[timing\\])'", { deps: ["pnpm-build", "playwright"] }),
   row("storybook", "pnpm --filter @aronia-cms/admin build-storybook"),
   row("admin-demo-shots", "pnpm --filter @aronia-cms/admin build:demo && scripts/admin-demo-shots.sh", { deps: ["pnpm-build", "playwright"] }),
   row("gate-tests", "node --test scripts/gate.test.mjs scripts/coverage.test.mjs", { deps: [] }),
