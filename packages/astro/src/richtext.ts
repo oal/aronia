@@ -1,5 +1,6 @@
 import { toHtml, type BlockNode, type ComponentLike, type ComponentNode, type LinkOrigins, type RichText } from "@aronia-cms/richtext";
-import type { ComponentViewProps } from "@aronia-cms/preview";
+import type { JsonLdContext, JsonLdInput, JsonLdPieces } from "@aronia-cms/client";
+import { viewFor, type ComponentViewProps, type EditableComponent } from "@aronia-cms/preview";
 
 /**
  * A rich-text field cut where Astro renders: runs of blocks as HTML, each embedded component as itself, and each
@@ -52,13 +53,58 @@ export interface RichTextComponentProps<C extends ComponentLike> extends Compone
   node: ComponentNode<C>;
 }
 
+/** What a rich-text component view's `jsonLd` gets: its fields, the page's JSON-LD context, and the component it is for (with its key, type, sys and fields, as in a list). */
+export type RichTextComponentJsonLd<C extends ComponentLike> = (fields: C["fields"], context: JsonLdContext, component: C & EditableComponent) => ReturnType<JsonLdPieces>;
+
+/** A rich-text component view: an Astro component for one component type embedded in rich text, which may add nodes to the page's structured data with `jsonLd`. */
+export type RichTextComponent<C extends ComponentLike> = ((props: RichTextComponentProps<C>) => unknown) & { jsonLd?: RichTextComponentJsonLd<C> };
+
 /**
  * One Astro component per component type a field allows, for `RichText.astro`'s `components`: a missing one is a type error,
  * null leaves the type out on purpose.
  */
 export type RichTextComponents<C extends ComponentLike> = {
-  [K in C["type"]]: ((props: RichTextComponentProps<Extract<C, { type: K }>>) => unknown) | null;
+  [K in C["type"]]: RichTextComponent<Extract<C, { type: K }>> | null;
 };
+
+/**
+ * Gives a rich-text component view its `jsonLd`, for the template's `componentJsonLd` to collect with
+ * `richTextComponentJsonLd()`. Astro components have no class to override, so the component is returned with `jsonLd` attached.
+ */
+export function defineRichTextComponentView<C extends ComponentLike>(
+  component: (props: RichTextComponentProps<C>) => unknown,
+  jsonLd: RichTextComponentJsonLd<C>,
+): RichTextComponent<C> {
+  return Object.assign(component, { jsonLd });
+}
+
+/**
+ * The nodes the embedded component views in a rich-text value add to the page's structured data, in document order:
+ * each top-level component's view's `jsonLd(fields, context, component)` is called like a component view's in a list,
+ * with the node's key, type, sys and fields as the component. Components without fields, without a view or without
+ * `jsonLd` add nothing.
+ */
+export function richTextComponentJsonLd<C extends ComponentLike>(
+  value: RichText<C> | null | undefined,
+  components: Readonly<Record<string, { readonly jsonLd?: RichTextComponentJsonLd<any> } | ((...args: never[]) => unknown) | null | undefined>>,
+  context: JsonLdContext,
+): JsonLdInput[] {
+  const nodes: JsonLdInput[] = [];
+  for (const block of value?.content ?? []) {
+    if (block.type !== "component" || !block.attrs.fields) continue;
+    const attrs = block.attrs;
+    const view = viewFor(components as Record<string, { readonly jsonLd?: RichTextComponentJsonLd<any> } | null | undefined>, attrs.componentType) as
+      | { readonly jsonLd?: RichTextComponentJsonLd<any> }
+      | null;
+    const component = { key: attrs.key, type: attrs.componentType, sys: attrs.sys ?? { ref: attrs.ref ?? null }, fields: attrs.fields } as C & EditableComponent;
+    const given = view?.jsonLd?.(attrs.fields, context, component);
+    const pieces = (Array.isArray(given) ? given : [given]) as readonly (JsonLdInput | null | undefined)[];
+    for (const piece of pieces) {
+      if (piece) nodes.push(piece);
+    }
+  }
+  return nodes;
+}
 
 /**
  * Overrides for top-level block nodes, for `RichText.astro`'s `nodes` (a code block highlighted with Astro's `<Code>`,

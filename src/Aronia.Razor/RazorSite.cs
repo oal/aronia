@@ -69,8 +69,16 @@ public sealed class RazorSiteOptions
     /// </summary>
     public Func<SiteReader, CancellationToken, Task<IReadOnlyCollection<Guid>>>? HiddenFromSearch { get; set; }
 
-    /// <summary>The site's name in the pages' structured data, as search results may show it.</summary>
+    /// <summary>The site's name in the pages' structured data and in <c>og:site_name</c>, as search results and link previews may show it.</summary>
     public string? SiteName { get; set; }
+
+    /// <summary>
+    /// The share image for pages whose <see cref="PageHead.Image"/> is null or has no URL: <c>og:image</c> with its
+    /// text alternative and size, and a large Twitter card. It follows the same URL rules as <see cref="PageHead.Image"/>:
+    /// a relative URL is made absolute on the content locale's origin, an absolute one is kept, and a site with no origin
+    /// writes no image tags.
+    /// </summary>
+    public ShareImage? DefaultShareImage { get; set; }
 
     /// <summary>
     /// Who publishes the site, in the pages' structured data, as schema.org describes an <c>Organization</c>:
@@ -82,7 +90,8 @@ public sealed class RazorSiteOptions
 
     /// <summary>
     /// Whether pages have structured data (docs/spec/07-frontend.md#structured-data): a graph of the site and the page, with what
-    /// a template's <see cref="PageTemplate{T}.JsonLd"/> adds. False for a site that writes its own.
+    /// a template's <see cref="PageTemplate{T}.JsonLd"/> and its component views' <see cref="ComponentView{T}.JsonLd"/> add.
+    /// False for a site that writes its own.
     /// </summary>
     public bool StructuredData { get; set; } = true;
 

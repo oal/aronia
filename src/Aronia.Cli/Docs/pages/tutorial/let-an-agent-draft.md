@@ -38,7 +38,7 @@ dotnet aronia set <id> body=@draft.md
 
 `get` reads the agent's own changeset for a post it has changed, so reading again shows the new text. `--shared` shows the shared draft instead.
 
-In JSON output (piped, or with `--json`), check `meta.changeset` in the output to see which changeset holds the edit; on a terminal, the text line ends with `→ changeset <name> (<id>)`. Reload the front end. The live post has not changed, because nothing has been published yet.
+In JSON output (piped, or with `--json`), `meta.changeset` holds the changeset ID. On a terminal, the first line ends with `→ changeset <name> (<id>)`, followed by one line per changed field. Reload the front end. The live post has not changed, because nothing has been published yet.
 
 If you don't have an agent handy, you can simulate one yourself:
 
@@ -51,7 +51,9 @@ ARONIA_AGENT=1 dotnet aronia set <id> heading="Hello again"
 The changeset default and the approval gate live in the domain core, so they apply the same way across the CLI, MCP, and admin UI:
 
 - Agents write to an isolated changeset by default, not the shared draft or the live site, unless a changeset or `--shared` is named or `aronia cs use` has set a write target.
-- Publish, destructive, and external calls go through a dry run first. The core refuses an agent call that changes published state, destroys, or reaches outside without the dry run's confirmation token; a publish-effect call recorded in a changeset or that changes nothing issues no confirm token and runs without one. A few unconditional operations, such as abandoning a changeset, need a token from everyone. Ordinary draft writes need no token.
+- Publish, destructive, and external calls go through a dry run first. The core refuses an agent call that changes published state, destroys, or reaches outside without the dry run's confirmation token.
+- A publish-effect call recorded in a changeset or that changes nothing issues no confirm token and runs without one.
+- Abandoning a changeset needs a token from everyone. Ordinary draft writes need no token.
 - Whenever publishing requires human approval (the default in production for agent clients), the agent must first request a review and wait for a person's approval before it can publish.
 
 In the [final part](/docs/tutorial/review-and-publish), you will inspect the agent's changeset, preview it on the site, and publish it.

@@ -1,0 +1,9 @@
+@inherits ComponentView<Badge>
+<span class="badge">@Value.Label</span>
+
+@code {
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+    [
+        new() { ["@type"] = "Thing", ["@id"] = Value.Anchor, ["name"] = Value.Label },
+    ];
+}

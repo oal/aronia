@@ -4,20 +4,20 @@ Install the template, start the dev loop, and tour the generated solution.
 
 > **At a glance**
 >
-> Aronia runs inside your ASP.NET Core app with Postgres as its only external dependency, or a SQLite file for a small site.
+> Aronia runs inside your ASP.NET Core app and stores content in Postgres, or in a SQLite file for a small site. Local development with Postgres requires Podman or Docker, and a headless front end requires Node.js.
 >
 > - Pick `--frontend` (`tanstack`, `astro`, `razor`, or `none`) and pass `--skill` when you [install the template](/docs/tutorial/create-a-project#install-the-template) so coding agents get the project skill.
 > - Run `dotnet aronia dev` (or `aspire run`) to [start the dev loop](/docs/tutorial/create-a-project#start-the-dev-loop) on `http://localhost:5180` (and `5181` for a headless front end), with no local sign-in required.
 > - Run `git init` and commit everything, including `aronia.schema.json` and `aronia.graphql` and, for headless sites, `web/src/aronia.gen.ts`, from the [project layout](/docs/tutorial/create-a-project#project-layout), and add `dotnet aronia codegen --check` to CI, since committing alone does not check `aronia.gen.ts`.
 > - If a port is busy or the host refuses to start after editing the starter model, see [Fix a local host that does not start](/docs/how-to/troubleshoot-aronia-dev) for custom port flags and `dotnet aronia dev --reset`.
 
-Aronia runs as a library inside your own ASP.NET Core app. Its only external dependency is Postgres, though a small site can use [a SQLite file](/docs/how-to/sqlite) instead. The project template sets up the content model, the host, the front end, and starter content.
+Aronia runs as a library inside your own ASP.NET Core app. It stores content in Postgres, or in [a SQLite file](/docs/how-to/sqlite) for a small site. Local development with Postgres requires Podman or Docker, and a headless front end requires Node.js. The project template sets up the content model, the host, the front end, and starter content.
 
 ## Install the template
 
 Install the template package and scaffold a new project. Choose a front end with `--frontend`: `tanstack` (the default), `astro`, `razor`, or `none`. With `none`, you get the host, the model, and the tests, and no front end. Razor renders inside the host and does not need Node.js.
 
-Every project includes `.mcp.json` to connect coding agents to the host's MCP server. Add `--skill` to include the agent skill in `.claude/skills/aronia`, which this tutorial uses.
+Every project includes [`.mcp.json` to connect coding agents to the host's MCP server](/docs/how-to/connect-an-mcp-client). Add `--skill` to include the agent skill in `.claude/skills/aronia`, which this tutorial uses.
 
 The project starts with one page type and two pages. Pass `--starter blog` for a full starter blog to explore instead, or `--storage sqlite` to store content in [a SQLite file](/docs/how-to/sqlite) instead of Postgres. This tutorial uses neither:
 
@@ -52,7 +52,7 @@ The project starts with one page type and two pages. Pass `--starter blog` for a
 
 > **TanStack Start and Astro**
 >
-> One command starts the local stack: Postgres in a container with a persistent volume, the CMS host under `dotnet watch`, the starter seed when the database is empty, TypeScript codegen in watch mode, and the front-end dev server.
+> One command starts the local stack: Postgres in a container with a persistent volume, the CMS host under `dotnet watch`, the starter seed when the database is empty, TypeScript codegen in watch mode, and the front-end dev server (running `npm install` on the first start).
 >
 > ```sh
 > dotnet aronia dev        # or: aspire run
@@ -140,7 +140,7 @@ Every Aronia project has four main pieces:
 
 > **Tip: Commit the generated files**
 >
-> The template does not initialize a Git repository, so run `git init` first. Commit everything, including `aronia.schema.json` and, with a headless front end, the generated `web/src/aronia.gen.ts`. The template ships no CI workflow. With `ContinuousIntegrationBuild=true` in CI, a stale `aronia.schema.json` or `aronia.graphql` fails the build. Add `dotnet aronia codegen --check` to CI to fail on a stale `web/src/aronia.gen.ts`.
+> The template does not initialize a Git repository, so run `git init` first. Commit everything, including `aronia.schema.json`, `aronia.graphql`, and, with a headless front end, the generated `web/src/aronia.gen.ts`. The template ships no CI workflow. With `ContinuousIntegrationBuild=true` in CI, a stale `aronia.schema.json` or `aronia.graphql` fails the build. Add `dotnet aronia codegen --check` to CI to fail on a stale `web/src/aronia.gen.ts`.
 
 If `dotnet aronia dev` reports a conflict or a busy port, or the host will not start after a model change, see [Fix a local host that does not start](/docs/how-to/troubleshoot-aronia-dev).
 

@@ -1,5 +1,9 @@
 @using Aronia.Content
-@if ((Title ?? (IsDefault ? Request.Page?.Page.Title : null)) is { } title)
+@{
+    var documentTitle = Title ?? (IsDefault ? Request.Page?.Page.Title : null);
+    var shareTitle = Title is { Length: > 0 } ? Title : Request.Page?.Page.Title;
+}
+@if (documentTitle is { } title)
 {
     <PageTitle>@title</PageTitle>
 }
@@ -23,22 +27,16 @@
     {
         <link rel="alternate" hreflang="@alternate.HrefLang" href="@alternate.Href" />
     }
-    @if (Image is { Url.Length: > 0 } image && Request.EntryOrigin is { } origin)
+    @foreach (var tag in SeoRules.OpenGraph(new SeoRules.OpenGraphHead(shareTitle, Description, Type, Request.CanonicalUrl, Options.SiteName, ShareTitle, Image, Options.DefaultShareImage, Request.Opened ? Request.EntryOrigin : null)))
     {
-        <meta property="og:image" content="@SiteAddress.Absolute(image.Url, origin)" />
-        @if (!string.IsNullOrEmpty(image.Alt))
+        if (tag.IsProperty)
         {
-            <meta property="og:image:alt" content="@image.Alt" />
+            <meta property="@tag.Name" content="@tag.Content" />
         }
-        @if (image.Width is { } width)
+        else
         {
-            <meta property="og:image:width" content="@width" />
+            <meta name="@tag.Name" content="@tag.Content" />
         }
-        @if (image.Height is { } height)
-        {
-            <meta property="og:image:height" content="@height" />
-        }
-        <meta name="twitter:card" content="summary_large_image" />
     }
     @ChildContent
 </SectionContent>

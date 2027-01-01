@@ -13,7 +13,7 @@ Request edits in plain language, point to elements on the page, and review the a
 
 The **assistant** is a built-in AI agent in the admin. Describe a change in plain language, let it draft the edits in a request, and then review and publish the result. (The CLI and MCP call a request a [changeset](/docs/topics/changesets).) It is designed for editors who do not connect an external AI client over [MCP](/docs/topics/agents).
 
-The assistant is optional. Its tab appears in the panel when configured on the host and permitted by your role. On non-production hosts running a database restored from another environment, the assistant stays hidden until the database is adopted; production hosts keep calling the provider. To enable it, see [Add the admin assistant](/docs/how-to/assistant).
+The assistant is optional. Its tab appears in the panel when configured on the host and permitted by your role. On non-production hosts running a [database restored from another environment](/docs/how-to/backups#what-restored-mode-holds-back), the assistant stays hidden until the database is adopted; production hosts keep calling the provider. To enable it, see [Add the admin assistant](/docs/how-to/assistant).
 
 ## Ask for a change
 
@@ -23,7 +23,7 @@ Open the **Assistant** tab, or type a prompt in quick search (`Ctrl+K`, or `⌘K
 
 The assistant knows your current context: the open page or entry, its language, where your edits go, and today's date. Requests like "translate this page to Norwegian" work without naming the page. Each action appears inline in the conversation (for example, "Updated *Garden talk in April*") with a link to the entry. External links in answers display their hostname beside the link.
 
-Click **Stop** to cancel a response early. Edits already written remain in the request and are listed in the panel, but the assistant does not remember the interrupted turn. Check the request before sending your next prompt.
+Click **Stop** to cancel a response early. The conversation stays open in the tab, and any edits already written remain in the request. The stopped turn lists the actions it finished, so review them before sending your next prompt.
 
 You can keep working in the admin while the assistant responds. A badge on the tab signals when it finishes, needs confirmation, or fails.
 
@@ -68,7 +68,7 @@ Deleting an entry or moving a page into a more public section requires explicit 
 | Read entry and site statistics, search terms, and findings |  |
 | List redirects and trace URLs |  |
 
-The assistant inherits your permissions and never exceeds them. If you cannot edit an entry, it explains why the action was refused. If a colleague holds a claim or lease on an entry, host lease settings decide whether the assistant warns or is blocked; your own open form does not block it. A successful write shows the assistant as present on the entry for a minute.
+The assistant inherits your permissions and never exceeds them. If you cannot edit an entry, it explains why the action was refused. If a colleague has [claimed a field](/docs/editor-guide/together), the assistant warns you only when its edit changes that field. A claim never blocks the write. If a colleague holds a lease on the entry, the assistant warns you, or refuses the write if your site is configured to block on leases. Your own open form never blocks the assistant. A successful write shows the assistant as present on the entry for a minute.
 
 ## Point at something on the page
 

@@ -1,0 +1,14 @@
+@inherits ComponentView<Stack>
+<div class="stack">
+    @if (Value.Expanded)
+    {
+        <ComponentList Items="Value.Items" Field="items" />
+    }
+</div>
+
+@code {
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+    [
+        new() { ["@type"] = "ItemList", ["name"] = "Stack" },
+    ];
+}

@@ -115,8 +115,8 @@ Aronia__Media__LibvipsThreads=1
 
 Then combine one or more of the following safeguards:
 
-- Lower `Aronia:Media:MaxPixels` (64 megapixels by default) so the host rejects uploads larger than you can afford to decode. The limit is checked from image headers before decoding begins.
-- Restrict `Aronia:Media:Widths`, the list of widths allowed in unsigned image URLs. Removing `2560` and `3840` prevents visitors from requesting the heaviest transforms.
+- Lower [`Aronia:Media:MaxPixels`](/docs/ref/configuration#media-and-blob-storage) (64 megapixels by default) so the host rejects uploads larger than you can afford to decode. The limit is checked from image headers before decoding begins.
+- Restrict [`Aronia:Media:Widths`](/docs/ref/configuration#media-and-blob-storage), the list of widths allowed in [unsigned image URLs](/docs/how-to/signed-image-urls). Removing `2560` and `3840` prevents visitors from requesting the heaviest transforms.
 - Add a small swap file so an occasional peak slows down briefly instead of crashing the container.
 
 Rendered variants are cached, so each image size incurs this cost only once.

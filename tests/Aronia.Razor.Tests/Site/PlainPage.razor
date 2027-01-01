@@ -7,6 +7,11 @@
 {
     <p id="clip">@clip.Duration @clip.CreatedAt?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture)</p>
 }
+@if (Entry is Plain plain)
+{
+    <ComponentList Items="plain.Sections" Field="@nameof(Plain.Sections)" />
+    <ComponentItem Value="plain.Feature" Field="@nameof(Plain.Feature)" />
+}
 @if (Entry.Heading == "Form")
 {
     <form method="post" action="/contact"><AntiforgeryToken /></form>

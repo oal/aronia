@@ -50,7 +50,7 @@ See [Starting content](/docs/ref/field-types#starting-content) for the builder, 
 
 ### Singletons, taxonomies, and plain objects
 
-A **singleton** (`[Singleton]`) allows one entry per site, such as `SiteSettings`. Passing `Key` (`[Singleton(Key = "key")]`) creates a keyed singleton with one entry per site and key value, such as navigation menus. The key must be a required, invariant text field of at most 2,048 bytes. An unkeyed singleton cannot be deleted; a keyed singleton can be deleted, freeing its key for a new entry.
+A **singleton** (`[Singleton]`) allows one entry per site, such as `SiteSettings`. Passing `Key` (`[Singleton(Key = "key")]`) creates a keyed singleton with one entry per site and key value, such as navigation menus. The key must be a required, invariant text field. An unkeyed singleton cannot be deleted. A keyed singleton can be deleted, freeing its key for a new entry.
 
 > **Note: A singleton key is fixed at creation**
 >
@@ -248,6 +248,8 @@ public sealed partial record ArticleTeaser : ISection
 
 References, links, assets, shared components, and breadcrumbs resolve in the requested locale's reading chain, even inside a document served from a fallback locale. Each target uses its first live document in that chain, while the served document's own fields stay in the locale it was served from. See [Localization](/docs/topics/localization).
 
+### Reference rules
+
 A required reference cannot target an entry that is not live. Aronia blocks unpublishing or deleting an entry referenced by published required fields unless the same publish updates those referring entries too. A reference in a [retired](/docs/topics/schema-migrations) field (or nested inside one) is not treated as required, except for a shared component, which is always required, and it can resolve to `null` even though its generated type is not nullable. Optional references pointing to unpublished entries resolve to `null`, and their generated TypeScript types reflect that.
 
 A shared entry is served on every site, so a required reference on it (`Ref<T>`, `Refs<T>` or an internal `Link`) must target a shared entry. Pointing a required reference from a shared entry to a site's entry is refused with `crossSite`. Create the entry in the target's site (set `site`), or make the reference optional. See [Site entries and shared entries](/docs/topics/sites#site-entries-and-shared-entries).
@@ -275,7 +277,7 @@ See [Field types and attributes](/docs/ref/field-types) for the model's other ru
 
 ## Schema changes
 
-Building your model project writes `aronia.schema.json`. On startup, the host compares that manifest with the last applied schema and generates a schema plan. Non-destructive steps, such as adding types or fields, renaming with `[RenamedFrom]`, or retiring with `[Retired]`, apply automatically at startup. A destructive step holds the whole plan until it is applied.
+Building your model project writes `aronia.schema.json`. On startup, the host compares that manifest with the last applied schema and generates a schema plan. Non-destructive steps, such as adding types or fields, renaming with `[RenamedFrom]`, or retiring with `[Retired]`, apply automatically at startup. A destructive step holds the whole plan until it is applied. Until it is applied, writes are refused with `unavailable`/`schemaPending`.
 
 See [Schema migrations](/docs/topics/schema-migrations) for the full rules and [Apply a schema change](/docs/how-to/apply-a-schema-change) for the rollout steps.
 

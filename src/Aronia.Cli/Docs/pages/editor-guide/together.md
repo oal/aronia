@@ -9,8 +9,7 @@ Presence, field claims, live updates, and edit leases for concurrent editing by 
 > - The [page tree, lists, and editor](/docs/editor-guide/together#presence) show who has an entry open for editing and which agents wrote to it in the last minute.
 > - Open screens [refresh automatically](/docs/editor-guide/together#live-updates) over one live stream shared across browser tabs, falling back to polling when unavailable.
 > - Fields you edit are [claimed for you](/docs/editor-guide/together#field-claims). Colleagues see them read-only with your name and **Take over**, while other fields remain editable.
-> - [Whole-part edit leases](/docs/editor-guide/together#edit-leases) cover structural actions, API clients, and agents, and are advisory unless `Aronia:Leases:Blocking` is `true`.
-> - [Settings](/docs/editor-guide/together#for-developers) for presence, live updates, field claims, and edit leases are in Configuration.
+> - [Whole-part edit leases](/docs/editor-guide/together#edit-leases) cover structural actions, API clients, and agents, and warn by default unless your site is configured to block on leases.
 
 Presence, field claims, and edit leases keep work apart when more than one person, or a person and an agent, edits an entry. None of them merges concurrent edits inside a single formatted text field: a formatted text field is claimed as one field.
 
@@ -50,9 +49,5 @@ Some actions need the whole entry for a moment: reordering components, restoring
 - Your browser tabs count as one editor. An agent acting for you counts as another, separate from your own open form.
 - If you write to an entry someone else holds, you get a warning that names them. Your site can be set to refuse the write instead.
 - Publishing isn't stopped by a lease, but the publish dialog names anyone who is still editing.
-
-## For developers
-
-Presence, live updates, and leases are set with `Aronia:Live` and `Aronia:Leases` (see [Configuration](/docs/ref/configuration#platform-surfaces)). [Authoring API](/docs/ref/authoring-api#presence-and-live-stream) has the live stream's events and the lease operations.
 
 Source: https://getaronia.com/docs/editor-guide/together

@@ -37,7 +37,7 @@ Every operation needs the permission its scope implies (`content:write` implies 
 | `assets.upload` | `uploads.create`. |
 | `assistant.use` | Using the [admin assistant](/docs/editor-guide/assistant), which spends the host's model budget. It grants no other permissions, so the assistant can change only what the user can. |
 | `statistics.read` | Reading a site's [statistics](/docs/topics/statistics): all `statistics.*` operations except `statistics.dismiss`, paired with `content.read`. `statistics.dismiss` also needs `content.read` and `content.write` (in addition to `statistics.read`). |
-| `schema.apply` | `schema.apply` and `schema.approve`. |
+| [`schema.apply`](/docs/how-to/apply-a-schema-change) | `schema.apply` and `schema.approve`. |
 | `users.manage` | `users.list`, `users.get`, `users.invite`, `users.recover`, `users.revokeInvitation`, `users.disable`, `users.enable`, and `users.delete`. Recovering, disabling, enabling, or deleting a user, or revoking their invitation, also needs every permission that user holds (except `assistant.use` and `statistics.read`, which never block acting on a user). |
 | `roles.manage` | `users.setRoles`, and `users.invite` with roles or grants. Giving or taking away a role also needs every permission the role grants (except `assistant.use` and `statistics.read`, which give no rights over content or people). |
 | `settings.manage` | `environment.adopt` (`aronia env adopt`), and with `content.delete`, `system.reset` (`aronia reset`). |

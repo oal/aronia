@@ -15,7 +15,7 @@ Image URLs accept transform parameters such as `?w=640&fmt=webp` to request a 64
 
 ## You may not need to sign anything
 
-Aronia's built-in image helpers do not sign URLs. Razor's `<Picture>`, the React and Astro `<Image>` components, and `pictureOf` from `@aronia-cms/client` build URLs using only presets and width buckets, so their output needs no signature. `imageUrl` takes `width` and `format` as given. `imageSrcSet` uses the `widths` list you pass, or the default buckets, and takes `format` as given. Pass a width bucket and, with a preset, one of the preset's formats to produce an unsigned URL.
+Aronia's built-in image helpers do not sign URLs. Razor's `<Picture>`, the React and Astro `<Image>` components, and [`pictureOf`](/docs/ref/js/client#images) from `@aronia-cms/client` build URLs using only presets and width buckets, so their output needs no signature. `imageUrl` takes `width` and `format` as given. `imageSrcSet` uses the `widths` list you pass, or the default buckets, and takes `format` as given. Pass a width bucket and, with a preset, one of the preset's formats to produce an unsigned URL.
 
 > **Tip: Use a preset for a fixed transform**
 >
@@ -45,9 +45,9 @@ A preset defines its own height, fit, and formats, and anyone can request it by 
 >
 > Without a preset, an unsigned URL requires a bucket `w`. Passing `fmt` or `dpr` on its own requires a signature.
 
-Unsigned transforms never enlarge an image past its original size, whereas signed transforms can. Neither renders more than `Aronia:Media:MaxDimension` (`8192`) pixels on a side.
+Unsigned transforms never enlarge an image past its original size, whereas signed transforms can. Neither renders more than [`Aronia:Media:MaxDimension`](/docs/ref/configuration#media-and-blob-storage) (`8192`) pixels on a side.
 
-A transform outside the unsigned set without a valid signature returns `403` (`refused`, reason `signatureRequired`). Duplicate query parameters return `400` before asset or signature checks run. Once a request passes asset, `v`, and any `access` or `preview` checks and reaches transform parsing, an invalid or unknown parameter such as `fit=stretch` returns `400` (`usage`, reason `badTransform`), whether signed or not.
+A transform outside the unsigned set without a valid signature returns `403` (`refused`, reason [`signatureRequired`](/docs/ref/problems)). Duplicate query parameters return `400` before asset or signature checks run. An invalid parameter such as `fit=stretch` returns `400` (`usage`, reason `badTransform`) once the asset, `v`, and `access` or `preview` checks pass. This applies to signed and unsigned URLs.
 
 ### Read the policy
 
@@ -109,7 +109,7 @@ Parameter order in the final URL does not matter because the host sorts them bef
 >
 > Because `v` is part of the signature, uploading a new file changes the asset's `url` and invalidates old signed URLs. Build signed URLs from the asset's current `url` each time you render.
 
-For a public asset on a host that writes the transform cache, a signed transform with `v` is served as immutable for one year and kept in that cache. A site-only host keeps these renders in memory instead. If writing to the cache store fails, the host serves the image without caching and renders it again on the next request. For AVIF encoding limits, see [Media and image transforms](/docs/topics/media#image-presets-and-transforms).
+For a public asset on a host that writes the transform cache, a signed transform with `v` is served as immutable for one year and kept in that cache. A [site-only host](/docs/how-to/site-only-hosts) keeps these renders in memory instead. If writing to the cache store fails, the host serves the image without caching and renders it again on the next request. For AVIF encoding limits, see [Media and image transforms](/docs/topics/media#image-presets-and-transforms).
 
 ## Sign in C#
 
