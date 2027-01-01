@@ -11,6 +11,9 @@ internal sealed class RentedBuffer(int capacity = 4096) : IBufferWriter<byte>, I
     /// <summary>What was written, until the buffer is written to again or disposed.</summary>
     public ReadOnlySpan<byte> Written => _buffer.AsSpan(0, _length);
 
+    /// <summary>Forgets what was written and keeps the array.</summary>
+    public void Clear() => _length = 0;
+
     public void Advance(int count) => _length += count;
 
     public Memory<byte> GetMemory(int sizeHint = 0)
