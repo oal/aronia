@@ -1857,11 +1857,36 @@ internal sealed class MatchedModel
         }
     }
 
+    /// <summary>
+    /// For each item of the other language's list, the index in the writer's list of the next of its neighbours that the
+    /// writer has, or null after the last of them. An item only the other language has goes before that one, as
+    /// <c>MatchedLists.PlacesAmong</c> does.
+    /// </summary>
+    private static int?[] PlacesAmong<T>(IReadOnlyList<T> writer, IReadOnlyList<T> other, Func<T, string> keyOf)
+    {
+        var writerIndex = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var i = 0; i < writer.Count; i++)
+        {
+            writerIndex.TryAdd(keyOf(writer[i]), i);
+        }
+        var places = new int?[other.Count];
+        int? next = null;
+        for (var i = other.Count - 1; i >= 0; i--)
+        {
+            places[i] = next;
+            if (writerIndex.TryGetValue(keyOf(other[i]), out var at))
+            {
+                next = at;
+            }
+        }
+        return places;
+    }
+
     /// <summary>The other language's inputs after carrying the writer's change: keys, types and invariant values follow, while its own texts stay.</summary>
     public static List<InputModel> CarryInputs(List<InputModel> beforeW, List<InputModel> afterW, List<InputModel> other)
     {
         var state = new CarryState(beforeW, afterW, other);
-        var result = new List<InputModel>();
+        var carried = new List<InputModel>();
         foreach (var item in afterW)
         {
             state.Consumed.Add(item.Key);
@@ -1875,10 +1900,14 @@ internal sealed class MatchedModel
             {
                 theirs = null;
             }
-            result.Add(CarryInput(state, item, old, theirs));
+            carried.Add(CarryInput(state, item, old, theirs));
         }
-        foreach (var theirsItem in other)
+        var places = PlacesAmong(afterW, other, item => item.Key);
+        var leading = new Dictionary<int, List<InputModel>>();
+        var trailing = new List<InputModel>();
+        for (var i = 0; i < other.Count; i++)
         {
+            var theirsItem = other[i];
             if (state.Consumed.Contains(theirsItem.Key) || state.AfterHas(theirsItem.Key) || state.BeforeHas(theirsItem.Key))
             {
                 continue;
@@ -1886,9 +1915,30 @@ internal sealed class MatchedModel
             var leftover = theirsItem.Clone();
             leftover.Options = KeepLeftoverOptions(theirsItem.Options, state);
             leftover.Choices = KeepLeftoverChoices(theirsItem.Choices, state);
-            result.Add(leftover);
+            if (places[i] is { } place)
+            {
+                if (!leading.TryGetValue(place, out var items))
+                {
+                    leading[place] = items = [];
+                }
+                items.Add(leftover);
+            }
+            else
+            {
+                trailing.Add(leftover);
+            }
             state.Consumed.Add(theirsItem.Key);
         }
+        var result = new List<InputModel>();
+        for (var i = 0; i < carried.Count; i++)
+        {
+            if (leading.TryGetValue(i, out var items))
+            {
+                result.AddRange(items);
+            }
+            result.Add(carried[i]);
+        }
+        result.AddRange(trailing);
         return result;
     }
 
@@ -1979,20 +2029,46 @@ internal sealed class MatchedModel
 
     private static List<OptionModel> CarryOptions(List<OptionModel> writer, List<OptionModel> otherParent, CarryState state)
     {
-        var result = new List<OptionModel>();
+        var carried = new List<OptionModel>();
         foreach (var item in writer)
         {
             state.Consumed.Add(item.Key);
-            result.Add(CarryOption(state, item));
+            carried.Add(CarryOption(state, item));
         }
-        foreach (var theirsItem in otherParent)
+        var places = PlacesAmong(writer, otherParent, item => item.Key);
+        var leading = new Dictionary<int, List<OptionModel>>();
+        var trailing = new List<OptionModel>();
+        for (var i = 0; i < otherParent.Count; i++)
         {
+            var theirsItem = otherParent[i];
             if (state.Consumed.Contains(theirsItem.Key) || state.AfterHas(theirsItem.Key) || state.BeforeHas(theirsItem.Key))
             {
                 continue;
             }
-            result.Add(KeepLeftoverOption(theirsItem, state));
+            var leftover = KeepLeftoverOption(theirsItem, state);
+            if (places[i] is { } place)
+            {
+                if (!leading.TryGetValue(place, out var items))
+                {
+                    leading[place] = items = [];
+                }
+                items.Add(leftover);
+            }
+            else
+            {
+                trailing.Add(leftover);
+            }
         }
+        var result = new List<OptionModel>();
+        for (var i = 0; i < carried.Count; i++)
+        {
+            if (leading.TryGetValue(i, out var items))
+            {
+                result.AddRange(items);
+            }
+            result.Add(carried[i]);
+        }
+        result.AddRange(trailing);
         return result;
     }
 
@@ -2013,25 +2089,51 @@ internal sealed class MatchedModel
 
     private static List<ChoiceModel> CarryChoices(List<ChoiceModel> writer, List<ChoiceModel> otherParent, CarryState state)
     {
-        var result = new List<ChoiceModel>();
+        var carried = new List<ChoiceModel>();
         foreach (var item in writer)
         {
             state.Consumed.Add(item.Key);
             var old = state.PriorChoices.GetValueOrDefault(item.Key);
             var theirs = state.OtherChoices.GetValueOrDefault(item.Key);
-            result.Add(new ChoiceModel(item.Key,
+            carried.Add(new ChoiceModel(item.Key,
                 theirs is null || old is null || old.Value != item.Value ? item.Value : theirs.Value,
                 theirs?.Text));
         }
-        foreach (var theirsItem in otherParent)
+        var places = PlacesAmong(writer, otherParent, item => item.Key);
+        var leading = new Dictionary<int, List<ChoiceModel>>();
+        var trailing = new List<ChoiceModel>();
+        for (var i = 0; i < otherParent.Count; i++)
         {
+            var theirsItem = otherParent[i];
             if (state.Consumed.Contains(theirsItem.Key) || state.AfterHas(theirsItem.Key) || state.BeforeHas(theirsItem.Key))
             {
                 continue;
             }
-            result.Add(theirsItem with { });
+            var leftover = theirsItem with { };
+            if (places[i] is { } place)
+            {
+                if (!leading.TryGetValue(place, out var items))
+                {
+                    leading[place] = items = [];
+                }
+                items.Add(leftover);
+            }
+            else
+            {
+                trailing.Add(leftover);
+            }
             state.Consumed.Add(theirsItem.Key);
         }
+        var result = new List<ChoiceModel>();
+        for (var i = 0; i < carried.Count; i++)
+        {
+            if (leading.TryGetValue(i, out var items))
+            {
+                result.AddRange(items);
+            }
+            result.Add(carried[i]);
+        }
+        result.AddRange(trailing);
         return result;
     }
 
