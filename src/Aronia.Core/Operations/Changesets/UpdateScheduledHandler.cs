@@ -477,7 +477,7 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                 foreach (var field in knownChanged.Concat(unknownChanged))
                 {
                     JsonNode? b = mergedLists.TryGetValue(field, out var merge)
-                        ? (merge.Replaced ? shared.Bases[field] : draft?.Bases[field] ?? (JsonNode?)part.Base?.Id.ToString())
+                        ? (merge.Replaced ? part.SharedBaseOf(field) : draft?.Bases[field] ?? (JsonNode?)part.Base?.Id.ToString())
                         : shared.ChangedFields.Contains(field, StringComparer.Ordinal)
                             ? shared.Bases[field]
                             : draft?.Bases[field];

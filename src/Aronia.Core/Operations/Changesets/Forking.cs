@@ -38,6 +38,10 @@ internal static class Forking
             {
                 bases.Remove(field);
             }
+            foreach (var field in changed)
+            {
+                bases[field] = part.SharedBaseOf(field);
+            }
             draft = new DraftRow(part.Part.EntryId, part.Locale, changesetId, revision, (JsonObject)shared.Data.DeepClone(), shared.ParentId,
                 changed, bases, Conflicts.OnlyChanged(shared.Conflicts, changed), ctx.Actor.ToRef(), ctx.Now)
             {

@@ -131,7 +131,8 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
                 }
                 Forking.EnsureNotTakenDown(existing ?? new PartState(type.Variant, row, null, null), changesetChanges);
             }
-            var part = new PartState(type.Variant, row, null, null) { Layer = target.Layer, SharedInChangeset = target.Layer is null ? null : existing?.SharedDraft };
+            var part = new PartState(type.Variant, row, null, null) { Layer = target.Layer, SharedInChangeset = target.Layer is null ? null : existing?.SharedDraft,
+                LiveLanguage = EntryLoader.LiveLanguage(ctx.Schema, loaded.Entry, loaded.Variants) };
             return new DraftCompletion.Plan(loaded, null,
                 [new DraftCompletion.PartWrite(part, outcome.Snapshot, variantFields, variantFields)
                 {

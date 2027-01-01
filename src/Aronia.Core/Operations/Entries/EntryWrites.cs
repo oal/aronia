@@ -528,7 +528,10 @@ internal static class EntryWrites
         var bases = new JsonObject();
         foreach (var field in changed)
         {
-            bases[field] = part.Draft?.Bases[field]?.DeepClone() ?? (JsonNode?)part.Base?.Id.ToString();
+            // A field keeps the base it was first changed from, also when that is none: nothing was live then.
+            bases[field] = part.Draft is { } old && old.ChangedFields.Contains(field) && old.Bases.TryGetPropertyValue(field, out var kept)
+                ? kept?.DeepClone()
+                : part.BaseOf(field);
         }
         JsonObject? fieldRevisions = null;
         if (layer is not null)

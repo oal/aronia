@@ -79,9 +79,9 @@ internal sealed class ResolveConflictsHandler : IOperationHandler<ResolveConflic
             foreach (var r in resolutions)
             {
                 conflicts = Conflicts.Decided(conflicts, r.Field, set.TryGetPropertyValue(r.Field, out var value) ? value : part.CurrentFields[r.Field]);
-                if (!Conflicts.Fields(conflicts).Contains(r.Field))
+                if (!Conflicts.Fields(conflicts).Contains(r.Field) && part.Base is { } own)
                 {
-                    bases[r.Field] = part.Published?.Id.ToString();
+                    bases[r.Field] = own.Id.ToString();
                 }
             }
             working = working.WithPart(part with { Draft = draft with { Conflicts = conflicts, Bases = bases } });

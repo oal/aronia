@@ -978,15 +978,14 @@ exactly two: **components**, embedded in an entry, and **references**, to other 
     published. A language entering a changeset (`changesets.addEntry` with `move`/`discardShared`,
     `changesets.updateScheduled` or a write) reconciles: from a shared draft it brings every shared draft, whatever
     parts named; from published it only receives. A write neither changing nor giving it anything leaves it out. Rights
-    and leases are checked first and named. A language's difference is its draft's base to its list (never-published: a
-    live language's published list or empty; untouched ones only receive). Differences carry in site language order:
-    existing drafts into entering ones, then into the rest (not a list in conflict or of a never-published language,
-    whose base may have changed), leaving the changeset's languages with the same items, order and invariant values
-    except where only published versions differ, until shared drafts publish the pending item; a live-only item goes
-    only when removed. In `changesets.addEntry` or a write the changeset wins a conflict (shared value checkpointed,
-    `textsLost` naming the item); in `changesets.updateScheduled` the shared value wins. A write carries as usual; live
-    languages outside get a difference as from one. A carry is one revision and one approval drop; shared ones drop
-    none.
+    and leases are checked first and named. A language's difference is its draft's stored base version to its list
+    (never-published: the live list it started from or entered with, or empty; untouched ones only receive).
+    Differences carry in site language order: existing drafts into entering ones, then into the rest, leaving the
+    changeset's languages with the same items, order and invariant values except where only published versions differ,
+    until shared drafts publish the pending item; a live-only item goes only when removed. In `changesets.addEntry` or
+    a write the changeset wins a conflict (shared value checkpointed, `textsLost` naming the item); in
+    `changesets.updateScheduled` the shared value wins. A write carries as usual; live languages outside get a
+    difference as from one. A carry is one revision and one approval drop; shared ones drop none.
   - **Parts and results.** Each changed part is a draft edit emitting `entry.draftSaved`, named in `otherLocales` with
     revision and fields. A carry leaves conflict markers; a stale edit gets `conflict`/`fieldConflict`. An undo puts
     back items, order, shared values and every language's texts in one write and revision, carrying no texts:
