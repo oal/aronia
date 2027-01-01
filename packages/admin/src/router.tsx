@@ -490,17 +490,19 @@ const SectionPage = lazyPage(() => import("./extensions/sections/SectionHost.js"
 /**
  * One route for every section an admin extension adds (ADR 0047): `/$section/$`.
  * The extension's name is the first segment, the rest of the address is its own path, and the admin's own routes win.
+ * It has no `preload`: the router would stay pending, and the shell would move the focus to the title only once the
+ * script is there, away from where the person had put it meanwhile.
  */
 const extensionSection = createRoute({
   getParentRoute: () => root,
   path: "/$section/$",
   pendingComponent: SectionPending,
-  component: loads(() => {
+  component: Object.assign(() => {
     const { section: name, _splat } = extensionSection.useParams();
     const search = extensionSection.useSearch();
     const text = useMemo(() => searchAsText(search), [search]);
     return <SectionPage name={name} splat={_splat} search={text} />;
-  }, SectionPage),
+  }, { warm: SectionPage.warm }),
 });
 
 /** The section's title while its script loads, from the address the route matched. */
