@@ -18,7 +18,7 @@ Example/
 ├── Example.Tests/              # integration tests on Aronia.Testing
 ├── web/                        # front-end starter: aronia.gen.ts, catch-all route, templates, preview, revalidate
 ├── seed/plan.yaml              # starter content (seeded on an empty database)
-└── .claude/skills/aronia/      # with --skill
+└── AGENTS.md, CLAUDE.md, .claude/skills/aronia/   # agent files (--skill, default true; also .agents/skills/aronia/)
 ```
 
 - The project owns its host, model, tests and front end. Aronia ships as versioned NuGet and npm packages.
@@ -27,16 +27,14 @@ Example/
 - Starters are minimal by default. `--starter blog` (as built, below) writes a finished site instead: a model, templates, styles and
   example content. `docs` and `marketing` are later ([12](12-roadmap.md#after-v1)).
 - As built (M6-B): `dotnet new install Aronia.Templates` then `dotnet new aronia -n Example [--frontend tanstack|astro|razor|none]
-  [--skill]` writes the layout above: `Example.slnx`; `Directory.Build.props` and `Directory.Packages.props` with the
-  repository's baseline (net10.0, Nullable, TreatWarningsAsErrors, central package management, lock files, locked
-  restore in CI) and every Aronia package pinned to the template's own version; `.config/dotnet-tools.json` with the
-  `aronia` CLI at that version (`dotnet tool restore`, then `dotnet aronia …`); `Example.Model` (a site and one page
+  [--skill true|false]` writes the layout above: `Example.slnx`; `Directory.Build.props` and `Directory.Packages.props` with the
+  repository's baseline and every Aronia package pinned to the template's own version; `.config/dotnet-tools.json` with the
+  `aronia` CLI at that version; `Example.Model` (a site and one page
   type, `page`, with its committed `aronia.schema.json`); `Example.Cms` (Postgres, the model, file-system blobs,
   NetVips; port 5180); `Example.Tests` (xUnit v3 on `Aronia.Testing`: a published page resolves on a real Postgres);
-  `Example.AppHost` (below); `seed/plan.yaml` (the front page and an about page); with `--frontend tanstack` (the
+  `Example.AppHost` (below); `seed/plan.yaml`; with `--frontend tanstack` (the
   default) `web/`, the TanStack Start starter (`aronia.gen.ts`, the catch-all route, a template registry, preview and
-  revalidation through `@aronia-cms/tanstack-start`; port 5181); and with `--skill` the Aronia skill for this model
-  (`.claude/skills/aronia/`). `aronia upgrade` comes after v1
+  revalidation through `@aronia-cms/tanstack-start`; port 5181); and the agent files for this model. `aronia upgrade` comes after v1
   ([12](12-roadmap.md#after-v1)).
   A dotted name works (`-n Acme.Site`: the AppHost names Aspire's `Projects.Acme_Site_Cms`, through a derived symbol
   that turns non-identifier characters into `_`), and `--frontend none` leaves out `web/` and everything in
@@ -68,9 +66,7 @@ Example/
   agent, which Aspire and `aronia dev` would take for a crash; `--ignore-lock` keeps it in the foreground. Both start
   it with `ASTRO_TELEMETRY_DISABLED=1`, so Astro's anonymous telemetry stays off, and its `astro.config.mjs` sets the
   same for `astro` commands run by hand (the npm scripts, CI), on every platform, and sets `security.allowedDomains` from
-  `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default; 07 "Per framework"). The template
-  E2E builds and type-checks it and runs it under `aronia dev` (the seeded page, a 404, preview and revalidation), and
-  then under its AppHost (the seeded page; M10-C2).
+  `ARONIA_ALLOWED_HOSTS` (comma-separated public host names, empty by default; 07 "Per framework").
   As built (M7): the host calls `AddMcp()` (the remote MCP server at `/mcp` with its OAuth flow), and the project has a
   `.mcp.json` pointing Claude Code at `http://localhost:5180/mcp`; in development the local developer signs in, and
   `aronia.WithOidc(authority, clientId, secret)` in the AppHost names an identity provider instead. With `site:` (the
@@ -82,11 +78,12 @@ Example/
   per locale both set the default locale's (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:PreviewUrl`; `WithAronia` takes
   `locale:`), since one front end on one port is one host: the other locales resolve by path with their locale, and
   get an origin of their own in configuration (another port, or a name such as `nb.localhost` that resolves to the
-  same machine). The template E2E checks `.mcp.json` and the
-  401 challenge and metadata of `/mcp`.
-
-  As built, `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
+  same machine). `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
   `aronia dev` starts.
+- **Agent files.** `--skill` (default true) covers `AGENTS.md`, `CLAUDE.md` and both skill folders; `--skill false` leaves them out.
+  `AGENTS.md` is a short handwritten part for the front end, storage and starter (template conditionals), then the CLI's
+  generated block. `CLAUDE.md` is `@AGENTS.md`. The template stores the skill once in `.claude/skills/aronia/`; a second
+  source copies it to `.agents/skills/aronia/`, and packing stamps the version into every copy and the block.
 - **Storage.** `--storage sqlite` (default `postgres`), with any `--frontend` and `--starter`, makes a project that keeps its content in
   `Example.Cms/data/aronia.db`, uploads beside it, ignored by git ([02](02-architecture.md#sqlite-storage)). Nothing in it names or needs Postgres: the host references
   `Aronia.Sqlite` and the packages it uses instead of the metapackage, `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`
@@ -107,9 +104,8 @@ Example/
   `appsettings.Development.json` names no site: `aronia dev` gives the model's single site the host's own address as
   its origin and preview address when the model is renamed, and the AppHost serves the site on the host's address with
   the CMS preview fallback. `aronia dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host;
-  `Example.Tests` also asks for a published page. The project sets
-  `RequiresAspNetWebAssets` to false, as the SDK would otherwise add Blazor's script package. A content type without a template
-  is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
+  `Example.Tests` also asks for a published page. `RequiresAspNetWebAssets` is false, as the SDK would otherwise add
+  Blazor's script package. A content type without a template is `ARN0034`. `tanstack` stays the default.
 
 ### `aronia.json`
 

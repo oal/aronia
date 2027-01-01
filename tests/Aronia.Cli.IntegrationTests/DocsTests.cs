@@ -60,11 +60,28 @@ public sealed partial class DocsTests
         await using var host = await SampleHost.StartAsync(module: false);
         using var cli = new CliSession(host, Repo.PathOf("samples"));
         await cli.LoginAsync();
+        if (Update)
+        {
+            // The sample gets the agent files by running the command, like a project made from the template.
+            (await cli.RunAsync("skill", "install")).Ok();
+        }
         var printed = (await cli.RunAsync("skill", "print")).Ok().Data!;
         Current("samples/.claude/skills/aronia/SKILL.md", (string)printed["skill"]!);
         Current("samples/.claude/skills/aronia/reference.md", (string)printed["reference"]!);
-        // Installed, the committed copy reads as current; doctor agrees.
-        Assert.Equal("current", SkillCommands.State(Repo.PathOf("samples", ".claude", "skills", "aronia"), new GeneratedSkill((string)printed["skill"]!, (string)printed["reference"]!, (string)printed["hash"]!)));
+        Current("samples/.agents/skills/aronia/SKILL.md", (string)printed["skill"]!);
+        Current("samples/.agents/skills/aronia/reference.md", (string)printed["reference"]!);
+        // Installed, both committed copies read as current; doctor agrees.
+        var generated = new GeneratedSkill((string)printed["skill"]!, (string)printed["reference"]!, (string)printed["hash"]!);
+        foreach (var folder in SkillCommands.ProjectFolders(Repo.PathOf("samples")))
+        {
+            Assert.Equal("current", SkillCommands.State(folder, generated));
+        }
+        var agentsText = File.ReadAllText(Repo.PathOf("samples", "AGENTS.md"));
+        var block = AgentsDocument.Generate();
+        Assert.Contains(block.Text, agentsText.Replace("\r\n", "\n", StringComparison.Ordinal), StringComparison.Ordinal);
+        Assert.Equal(AgentsBlockState.Current, AgentsDocument.State(agentsText, block).State);
+        Assert.Equal("@AGENTS.md\n", File.ReadAllText(Repo.PathOf("samples", "CLAUDE.md")).Replace("\r\n", "\n", StringComparison.Ordinal));
+        Assert.Equal((string)printed["agents"]!, block.Text);
 
         var root = Root();
         foreach (var (source, text) in new[] { ("SKILL.md", (string)printed["skill"]!), ("reference.md", (string)printed["reference"]!) })

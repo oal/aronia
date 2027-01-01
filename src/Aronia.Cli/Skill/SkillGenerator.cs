@@ -22,8 +22,8 @@ internal static class SkillGenerator
     public const string HashKey = "aronia-skill-hash";
     public const string VersionKey = "aronia-skill-version";
 
-    /// <summary>The website's documentation, which holds the long form of the guide; one place for every address the skill prints.</summary>
-    public const string DocsBase = "https://getaronia.com/docs";
+    /// <summary>The command that reads a bundled docs page, for the skill's pointers at the long form of the guide.</summary>
+    private static string DocsRead(string page) => Invocation.Command($"docs read {page}");
 
     /// <summary>The rules agents are given (docs/spec/08-agents.md#rules-agents-are-given), word for word; a test keeps them in step with the spec.</summary>
     public static readonly string[] Rules =
@@ -207,7 +207,7 @@ internal static class SkillGenerator
                 text.Append($"| {row.CSharp} | {string.Join(", ", row.Kinds.Select(k => $"`{k}`"))} | {row.Notes} |\n");
             }
             text.Append('\n');
-            text.Append($"For the whole story read [The content model]({DocsBase}/topics/content-model.md), [Field types and attributes]({DocsBase}/ref/field-types.md) and [Schema migrations]({DocsBase}/topics/schema-migrations.md).\n\n");
+            text.Append($"For the whole story run `{DocsRead("topics/content-model")}`, `{DocsRead("ref/field-types")}` and `{DocsRead("topics/schema-migrations")}`.\n\n");
         }
         text.Append("## The front end\n\n");
         text.Append("Front-end types are generated from the schema into the path `codegen.output` names in `aronia.json` (run `aronia codegen` after a model change). ");
@@ -217,7 +217,7 @@ internal static class SkillGenerator
         {
             text.Append(example).Append('\n');
         }
-        text.Append($"See [Front ends]({DocsBase}/topics/front-ends.md), [Headless front ends]({DocsBase}/topics/headless.md), the [JavaScript packages reference]({DocsBase}/ref/js.md) and [Razor sites]({DocsBase}/topics/razor-sites.md).\n\n");
+        text.Append($"See `{DocsRead("topics/front-ends")}`, `{DocsRead("topics/headless")}`, `{DocsRead("ref/js")}` and `{DocsRead("topics/razor")}`.\n\n");
         text.Append("## Output\n\n");
         text.Append("When piped, every command prints one line of JSON: `{\"ok\":true,\"data\":…,\"meta\":…}` or `{\"ok\":false,\"error\":{\"code\",\"reason\",\"message\",\"hint\",\"fix\",\"details\"},\"meta\":…}`. ");
         text.Append("`data` is exactly the API's result; `meta.next` pages lists; `meta.changeset` names the changeset a write went to.\n\n");
@@ -294,7 +294,7 @@ internal static class SkillGenerator
         text.Append("- `$key` works forward and backward within one plan.\n");
         text.Append("- `@file` paths are relative to the plan's folder; `aronia apply --files <dir>` and `aronia seed --files <dir>` look up `$asset` and `$blob` paths in that folder instead (`$markdown` and `$html` stay relative to the plan's folder).\n");
         text.Append("- For a real example of any type, run `aronia export --type <type> --out <dir>` and read the plan.\n\n");
-        text.Append($"Read [Field types and attributes]({DocsBase}/ref/field-types.md) and [Plans]({DocsBase}/topics/plans.md) for the whole story.\n\n");
+        text.Append($"Read `{DocsRead("ref/field-types")}` and `{DocsRead("topics/plans")}` for the whole story.\n\n");
         text.Append("## Operations\n\nRun any of them with `aronia op <name> --input '{…}'`; `aronia ops <name>` shows the full input schema.\n\n");
         foreach (var operation in catalog.OrderBy(o => o.Name, StringComparer.Ordinal))
         {

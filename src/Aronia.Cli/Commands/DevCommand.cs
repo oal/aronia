@@ -435,7 +435,7 @@ internal static class DevCommand
                 }
                 WakeChildren();
             }
-            var skill = KeepSkillAsync(context, log, baseUrl, token, Path.Combine(config.Directory, ".claude", "skills", "aronia"), root, stop.Token);
+            var skill = KeepSkillAsync(context, log, baseUrl, token, config.Directory, root, stop.Token);
             if (manifestWatcher is not null)
             {
                 watcherTask = Task.Run(async () =>
@@ -994,10 +994,11 @@ internal static class DevCommand
     }
 
     /// <summary>
-    /// Keeps the repository's skill (<c>.claude/skills/aronia</c>, when there is one) in step with the host: it is
-    /// checked at start and whenever the host's catalog or schema changes (a model change rebuilds and restarts it).
+    /// Keeps what exists of the repository's agent files (<c>.claude/skills/aronia</c>, <c>.agents/skills/aronia</c> and the
+    /// block in <c>AGENTS.md</c>) in step with the host: it is checked at start and whenever the host's catalog or schema
+    /// changes (a model change rebuilds and restarts it). It creates nothing and rewrites nothing that is current.
     /// </summary>
-    private static async Task KeepSkillAsync(CliContext context, CliOutput log, string baseUrl, string token, string folder, Func<Command> root, CancellationToken cancellationToken)
+    private static async Task KeepSkillAsync(CliContext context, CliOutput log, string baseUrl, string token, string projectDirectory, Func<Command> root, CancellationToken cancellationToken)
     {
         using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
         http.DefaultRequestHeaders.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", token);
@@ -1006,7 +1007,7 @@ internal static class DevCommand
         {
             try
             {
-                if (File.Exists(Path.Combine(folder, "SKILL.md")))
+                if (HasAgentFiles(projectDirectory))
                 {
                     var meta = JsonNode.Parse(await http.GetStringAsync(new Uri(baseUrl + "/api/authoring/v1/meta"), cancellationToken).ConfigureAwait(false));
                     var hashes = $"{(string?)meta?["catalogHash"]} {(string?)meta?["schemaHash"]}";
@@ -1014,7 +1015,7 @@ internal static class DevCommand
                     {
                         var connection = Connection.Open(context, log, baseUrl, agent: false);
                         connection.Client.Token = token;
-                        await RefreshSkillAsync(context, log, connection, folder, root(), cancellationToken).ConfigureAwait(false);
+                        await RefreshProjectAsync(context, log, connection, projectDirectory, root(), cancellationToken).ConfigureAwait(false);
                         seen = hashes;
                     }
                 }
@@ -1028,6 +1029,86 @@ internal static class DevCommand
         }
     }
 
+    /// <summary>Whether the project has either skill copy or an AGENTS.md block to keep in step.</summary>
+    internal static bool HasAgentFiles(string projectDirectory)
+    {
+        if (Skill.SkillCommands.ProjectFolders(projectDirectory).Any(folder => File.Exists(Path.Combine(folder, "SKILL.md"))))
+        {
+            return true;
+        }
+        var agents = Path.Combine(projectDirectory, Skill.AgentsDocument.FileName);
+        if (!File.Exists(agents))
+        {
+            return false;
+        }
+        try
+        {
+            return File.ReadLines(agents).Any(line =>
+                line.Contains(Skill.AgentsDocument.BeginPrefix, StringComparison.Ordinal) || line.Trim() == Skill.AgentsDocument.EndMarker);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Rewrites the existing skill copies and the AGENTS.md block of <paramref name="projectDirectory"/> when they are stale
+    /// (generated from another catalog or schema) and unedited. It creates nothing, and leaves edited files alone with the
+    /// warning doctor gives. Returns the state of the first existing skill copy, or <c>missing</c>.
+    /// </summary>
+    internal static async Task<string> RefreshProjectAsync(CliContext context, CliOutput log, Connection connection, string projectDirectory, Command root, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
+            var block = Skill.AgentsDocument.Generate();
+            var firstState = "missing";
+            var found = false;
+            foreach (var folder in Skill.SkillCommands.ProjectFolders(projectDirectory))
+            {
+                if (!File.Exists(Path.Combine(folder, "SKILL.md")))
+                {
+                    continue;
+                }
+                var state = await RefreshSkillFolderAsync(context, log, skill, folder, cancellationToken).ConfigureAwait(false);
+                if (!found)
+                {
+                    firstState = state;
+                    found = true;
+                }
+            }
+            var agents = Path.Combine(projectDirectory, Skill.AgentsDocument.FileName);
+            if (File.Exists(agents))
+            {
+                var text = await File.ReadAllTextAsync(agents, cancellationToken).ConfigureAwait(false);
+                var status = Skill.AgentsDocument.State(text, block);
+                switch (status.State)
+                {
+                    case Skill.AgentsBlockState.Stale:
+                        await File.WriteAllTextAsync(agents, Skill.AgentsDocument.Apply(text, block), cancellationToken).ConfigureAwait(false);
+                        log.Note($"Agents: {context.Display(agents)} was stale; rewrote its aronia block for the current model and catalog.");
+                        break;
+                    case Skill.AgentsBlockState.Edited:
+                        log.Note($"Agents: {context.Display(agents)} has local edits in its aronia block. Overwrite it with {Invocation.Prefix} skill install --force.");
+                        break;
+                    case Skill.AgentsBlockState.Malformed:
+                        log.Note($"Agents: {context.Display(agents)} {status.Message} Fix the markers by hand.");
+                        break;
+                }
+                if (!found && status.State == Skill.AgentsBlockState.Current)
+                {
+                    firstState = "current";
+                }
+            }
+            return firstState;
+        }
+        finally
+        {
+            log.PrintNewWarnings();
+        }
+    }
+
     /// <summary>
     /// Rewrites the skill in <paramref name="folder"/> when it is stale (generated from another catalog or schema) and
     /// unedited; an edited one is left alone with doctor's warning. Returns the state it found.
@@ -1037,23 +1118,28 @@ internal static class DevCommand
         try
         {
             var skill = await Skill.SkillCommands.GenerateAsync(connection, root, cancellationToken).ConfigureAwait(false);
-            var state = Skill.SkillCommands.State(folder, skill);
-            if (state == "stale")
-            {
-                await File.WriteAllTextAsync(Path.Combine(folder, "SKILL.md"), skill.SkillMd, cancellationToken).ConfigureAwait(false);
-                await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, cancellationToken).ConfigureAwait(false);
-                log.Note($"Skill: {context.Display(folder)} was stale; rewrote it for the current model and catalog.");
-            }
-            else if (state == "edited")
-            {
-                log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --force.");
-            }
-            return state;
+            return await RefreshSkillFolderAsync(context, log, skill, folder, cancellationToken).ConfigureAwait(false);
         }
         finally
         {
             log.PrintNewWarnings();
         }
+    }
+
+    private static async Task<string> RefreshSkillFolderAsync(CliContext context, CliOutput log, Skill.GeneratedSkill skill, string folder, CancellationToken cancellationToken)
+    {
+        var state = Skill.SkillCommands.State(folder, skill);
+        if (state == "stale")
+        {
+            await File.WriteAllTextAsync(Path.Combine(folder, "SKILL.md"), skill.SkillMd, cancellationToken).ConfigureAwait(false);
+            await File.WriteAllTextAsync(Path.Combine(folder, "reference.md"), skill.ReferenceMd, cancellationToken).ConfigureAwait(false);
+            log.Note($"Skill: {context.Display(folder)} was stale; rewrote it for the current model and catalog.");
+        }
+        else if (state == "edited")
+        {
+            log.Note($"Skill: {context.Display(folder)} has local edits, so it may describe an old model. Overwrite it with {Invocation.Prefix} skill install --force.");
+        }
+        return state;
     }
 
     /// <summary>

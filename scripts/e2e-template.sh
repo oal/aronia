@@ -821,7 +821,7 @@ const head = generated.slice(0, hashLine.index);
 const rest = generated.slice(hashLine.index + hashLine[0].length);
 const anchor = "selecting its fields.\n\n";
 const afterAnchor = rest.indexOf(anchor);
-const suffixAt = rest.indexOf("See [Front ends]");
+const suffixAt = rest.indexOf("See `", afterAnchor);
 if (afterAnchor < 0 || suffixAt < afterAnchor) throw new Error("the generated skill has no front-end section");
 const tailhead = rest.slice(0, afterAnchor + anchor.length);
 const example = rest.slice(afterAnchor + anchor.length, suffixAt);
@@ -849,11 +849,41 @@ fs.writeFileSync(file, out);
 NODE
 }
 
+# update_agents_template FILE GENERATED_BLOCK: replace the aronia block in FILE (keeping the handwritten part) with
+# GENERATED_BLOCK, with the version placeholder the template stamps.
+update_agents_template() {
+  node - "$1" "$2" <<'NODE'
+const fs = require("fs");
+const [file, generatedFile] = process.argv.slice(2);
+const original = fs.readFileSync(file, "utf8");
+const generated = fs.readFileSync(generatedFile, "utf8").replace(/^<!-- aronia:begin version=[^ ]*/, "<!-- aronia:begin version=0.0.0-aronia");
+const begin = original.indexOf("<!-- aronia:begin");
+const endMarker = "<!-- aronia:end -->";
+const end = original.indexOf(endMarker, begin);
+if (begin < 0 || end < 0) throw new Error(`${file} has no aronia block markers`);
+fs.writeFileSync(file, original.slice(0, begin) + generated + original.slice(end + endMarker.length));
+NODE
+}
+
+# block_of FILE: the aronia block between its markers.
+block_of() {
+  node - "$1" <<'NODE'
+const fs = require("fs");
+const text = fs.readFileSync(process.argv[2], "utf8");
+const begin = text.indexOf("<!-- aronia:begin");
+const endMarker = "<!-- aronia:end -->";
+const end = text.indexOf(endMarker, begin);
+if (begin < 0 || end < 0) throw new Error("no aronia block in " + process.argv[2]);
+process.stdout.write(text.slice(begin, end + endMarker.length));
+NODE
+}
+
 # check_skills STARTER PROJECT_NAME TEMPLATE_DIR HOST: for all four front ends, generate a project with --skill,
-# copy its SKILL.md and reference.md right after dotnet new, and compare those whole files with aronia skill print
-# against HOST. ARONIA_E2E_UPDATE=1 refreshes all four branches (and both reference.md files, which are shared).
+# copy its AGENTS.md block and both skill copies right after dotnet new, and compare them with aronia skill print
+# against HOST. ARONIA_E2E_UPDATE=1 refreshes all four branches, both reference.md files and the template's block.
 check_skills() {
-  local starter="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" host="$4" frontend dir copy file key
+  local starter="$1" name="$2" target="$ROOT/templates/Aronia.Templates/content/aronia/$3" host="$4" frontend dir copy file key folder
+  local agents_template="$ROOT/templates/Aronia.Templates/content/aronia/AGENTS.md"
   for frontend in tanstack astro razor none; do
     dir="$WORK/skill-$starter-$frontend"
     copy="$WORK/skill-$starter-$frontend-copied"
@@ -863,6 +893,13 @@ check_skills() {
     [[ "$frontend" != razor && "$frontend" != none ]] && args+=(--web-port "$WEB_PORT")
     [[ "$starter" == blog ]] && args+=(--starter blog)
     dotnet new aronia "${args[@]}" >"$WORK/new-skill.log" 2>&1 || { cat "$WORK/new-skill.log" >&2; fail "dotnet new aronia --frontend $frontend --skill failed"; }
+    for folder in .claude .agents; do
+      for file in SKILL.md reference.md; do
+        [[ -f "$dir/$folder/skills/aronia/$file" ]] || fail "the template wrote no $folder/skills/aronia/$file ($starter, $frontend)"
+      done
+    done
+    [[ -f "$dir/AGENTS.md" ]] || fail "the template wrote no AGENTS.md ($starter, $frontend)"
+    [[ "$(cat "$dir/CLAUDE.md" 2>/dev/null)" == "@AGENTS.md" ]] || fail "the template's CLAUDE.md doesn't import AGENTS.md ($starter, $frontend)"
     cp "$dir/.claude/skills/aronia/SKILL.md" "$dir/.claude/skills/aronia/reference.md" "$copy/"
     cp "$WORK/nuget.config" "$dir/nuget.config"
     (cd "$dir" && dotnet tool restore) >"$WORK/tool-skill.log" 2>&1 || { cat "$WORK/tool-skill.log" >&2; fail "dotnet tool restore failed ($starter, $frontend)"; }
@@ -871,22 +908,41 @@ check_skills() {
       key="$( [[ $file == SKILL.md ]] && echo skill || echo reference )"
       node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data[process.argv[1]]))' "$key" <"$WORK/skill.json" \
         | sed 's/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/' >"$WORK/$file"
-      sed 's/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/' "$copy/$file" >"$copy/$file.expected"
-      if ! diff -q "$copy/$file.expected" "$WORK/$file" >/dev/null; then
-        if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
-          if [[ "$file" == SKILL.md ]]; then
-            update_skill_template "$target/$file" "$frontend" "$WORK/$file"
+      for folder in .claude .agents; do
+        sed 's/^aronia-skill-version: .*/aronia-skill-version: 0.0.0-aronia/' "$dir/$folder/skills/aronia/$file" >"$WORK/installed-$file"
+        if ! diff -q "$WORK/installed-$file" "$WORK/$file" >/dev/null; then
+          if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
+            if [[ "$file" == SKILL.md ]]; then
+              update_skill_template "$target/$file" "$frontend" "$WORK/$file"
+            else
+              cp "$WORK/$file" "$target/$file"
+            fi
+            ok "wrote $3/$file ($frontend) into the template (it was stale)"
           else
-            cp "$WORK/$file" "$target/$file"
+            diff "$WORK/installed-$file" "$WORK/$file" | head -20 >&2
+            fail "the template's $folder/skills/aronia/$file for $frontend is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
           fi
-          ok "wrote $3/$file ($frontend) into the template (it was stale)"
-        else
-          diff "$copy/$file.expected" "$WORK/$file" | head -20 >&2
-          fail "the template's $3/$file for $frontend is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
         fi
-      fi
+      done
     done
-    ok "the template's skill for $frontend is current"
+    node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).data.agents))' <"$WORK/skill.json" >"$WORK/AGENTS.block"
+    block_of "$dir/AGENTS.md" >"$WORK/AGENTS.project"
+    if ! diff -q "$WORK/AGENTS.project" "$WORK/AGENTS.block" >/dev/null; then
+      diff "$WORK/AGENTS.project" "$WORK/AGENTS.block" | head -20 >&2
+      fail "the template's AGENTS.md block for $frontend doesn't match aronia skill print ($starter)"
+    fi
+    block_of "$agents_template" | sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' >"$WORK/AGENTS.template"
+    sed 's/^<!-- aronia:begin version=[^ ]*/<!-- aronia:begin version=0.0.0-aronia/' "$WORK/AGENTS.project" >"$WORK/AGENTS.expected"
+    if ! diff -q "$WORK/AGENTS.template" "$WORK/AGENTS.expected" >/dev/null; then
+      if [[ "${ARONIA_E2E_UPDATE:-}" == "1" ]]; then
+        update_agents_template "$agents_template" "$WORK/AGENTS.project"
+        ok "wrote the AGENTS.md block ($frontend) into the template (it was stale)"
+      else
+        diff "$WORK/AGENTS.template" "$WORK/AGENTS.expected" | head -20 >&2
+        fail "the template's AGENTS.md block for $frontend is stale (ARONIA_E2E_UPDATE=1 rewrites it)"
+      fi
+    fi
+    ok "the template's skill, AGENTS.md block and both skill copies for $frontend are current"
   done
 }
 

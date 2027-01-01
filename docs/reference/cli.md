@@ -815,24 +815,24 @@ Change an entry's fields (entries.update) in the current write target.
 
 ## `aronia skill`
 
-The agent skill for coding agents: install or print it.
+The agent skill and AGENTS.md block for coding agents: install or print them.
 
 Subcommands: `install`, `print`.
 
 ## `aronia skill install`
 
-Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into the project's .claude/skills/aronia, beside aronia.json (without one, into your user skills). An installed copy with local edits is kept unless --force.
+Write the agent skill (SKILL.md and reference.md, from the host's catalog and this project's schema) into .claude/skills/aronia and .agents/skills/aronia beside aronia.json, and its block into AGENTS.md there (creating CLAUDE.md with @AGENTS.md when there is none). Without aronia.json, writes the skill into your user folders. Local edits are kept unless --force.
 
 | Option | Description |
 |---|---|
-| `--user` | Install into your user skills (~/.claude/skills/aronia), for every project, instead of .claude/skills/aronia beside aronia.json. |
+| `--user` | Install into your user folders (~/.claude/skills/aronia and ~/.agents/skills/aronia), for every project, and touch no AGENTS.md or CLAUDE.md. |
 | `--repo` | Install beside aronia.json, as without it, but fail when there is none. |
-| `--out`, `-o` `<dir>` | Write SKILL.md and reference.md into this folder instead of .claude/skills/aronia beside aronia.json. |
-| `--force` | Overwrite an installed copy that has local edits. |
+| `--out`, `-o` `<dir>` | Write SKILL.md and reference.md into this folder only, instead of the project's skill folders and AGENTS.md. |
+| `--force` | Overwrite an installed copy or AGENTS.md block that has local edits. |
 
 ## `aronia skill print`
 
-Print the agent skill (SKILL.md, then reference.md), for agents without skill support.
+Print the agent files (SKILL.md, reference.md, then the AGENTS.md block), for agents without skill support.
 
 ## `aronia sync`
 
