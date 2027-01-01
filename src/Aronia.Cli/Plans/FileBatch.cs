@@ -77,6 +77,13 @@ internal sealed class FileBatch : IDisposable
         await File.WriteAllTextAsync(temporary, text, new UTF8Encoding(false), ct).ConfigureAwait(false);
     }
 
+    /// <summary>As <see cref="WriteTextAsync"/>, the text written as it is made, which a large one is never held whole for.</summary>
+    public void WriteText(string final, Action<TextWriter> write)
+    {
+        using var file = new StreamWriter(StagePath(final), append: false, new UTF8Encoding(false), bufferSize: 64 * 1024);
+        write(file);
+    }
+
     /// <summary>
     /// Moves every staged file to its final path. A failure puts every file that was there before back and removes the
     /// files this run put there. Once every move has succeeded the batch is committed, even if a backup cannot be deleted.

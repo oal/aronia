@@ -211,6 +211,34 @@ public sealed class YamlTests
         Assert.Equal(json.ToJsonString(), Yaml.Parse(yaml, "export.yaml")!.ToJsonString());
     }
 
+    [Theory]
+    // { k: … } takes 7 characters around its value, [ … ] takes 2, and a mapping in a list both.
+    [InlineData("""{"v":{"k":"*"}}""", 53)]
+    [InlineData("""{"v":{"k":"*","n":null}}""", 44)]
+    [InlineData("""{"v":["*"]}""", 58)]
+    [InlineData("""{"v":["a",1,"*"]}""", 52)]
+    [InlineData("""{"v":[{"k":"*"}]}""", 51)]
+    public void A_collection_goes_on_one_line_up_to_sixty_characters(string json, int longest)
+    {
+        string Write(string text) => YamlWriter.Write(JsonNode.Parse(json.Replace("*", text, StringComparison.Ordinal)));
+        var fits = Write(new string('x', longest));
+        Assert.Equal("v: ".Length + 60 + 1, fits.Length);
+        Assert.Equal(1, fits.Count(c => c == '\n'));
+        Assert.True(Write(new string('x', longest + 1)).Count(c => c == '\n') > 1);
+        // Quoted, a value is two characters longer.
+        Assert.Equal(1, Write("," + new string('x', longest - 3)).Count(c => c == '\n'));
+        Assert.True(Write("," + new string('x', longest - 2)).Count(c => c == '\n') > 1);
+    }
+
+    [Theory]
+    [InlineData("""{"v":{"a":1,"b":2,"c":3}}""", "v: { a: 1, b: 2, c: 3 }\n")]
+    [InlineData("""{"v":{"a":1,"b":2,"c":3,"d":4}}""", "v:\n  a: 1\n  b: 2\n  c: 3\n  d: 4\n")]
+    [InlineData("""{"v":{"a":{}}}""", "v:\n  a: {}\n")]
+    [InlineData("""{"v":[{}]}""", "v:\n  - {}\n")]
+    [InlineData("""{"v":[[1]]}""", "v:\n  - [1]\n")]
+    [InlineData("""{"v":["a\nb"]}""", "v:\n  - |-\n    a\n    b\n")]
+    public void What_isnt_short_scalars_goes_on_lines_of_its_own(string json, string yaml) => Assert.Equal(yaml, YamlWriter.Write(JsonNode.Parse(json)));
+
     [Fact]
     public void Control_characters_and_unicode_round_trip_through_export()
     {

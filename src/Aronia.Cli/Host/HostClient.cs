@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Unicode;
 
 namespace Aronia.Cli.Host;
 
@@ -121,17 +122,17 @@ internal sealed class HostClient : IDisposable
         }
         using (response)
         {
-            var text = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
             {
-                throw new CliProblemException(FromServerProblem((int)response.StatusCode, text, method, url));
+                throw new CliProblemException(FromServerProblem((int)response.StatusCode, await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false), method, url));
             }
             JsonNode? json = null;
-            if (text.Length > 0)
+            var bytes = await response.Content.ReadAsByteArrayAsync(cancellationToken).ConfigureAwait(false);
+            if (bytes.Length > 0)
             {
                 try
                 {
-                    json = JsonNode.Parse(text, documentOptions: HostJson);
+                    json = await ParseAsync(response.Content, bytes, cancellationToken).ConfigureAwait(false);
                 }
                 catch (JsonException e)
                 {
@@ -141,6 +142,21 @@ internal sealed class HostClient : IDisposable
             }
             return new HostResponse((int)response.StatusCode, json, response.Headers);
         }
+    }
+
+    /// <summary>
+    /// A JSON answer, read from its bytes when they are the UTF-8 a host sends (an export's run to megabytes); another charset, a byte
+    /// order mark or bytes that aren't UTF-8 are read as text first. Null when that text is empty.
+    /// </summary>
+    private static async Task<JsonNode?> ParseAsync(HttpContent content, byte[] bytes, CancellationToken cancellationToken)
+    {
+        var utf8 = content.Headers.ContentType?.CharSet is not { } charset || charset.Trim('"').Equals("utf-8", StringComparison.OrdinalIgnoreCase);
+        if (utf8 && bytes[0] < 0x80 && Utf8.IsValid(bytes))
+        {
+            return JsonNode.Parse(bytes, documentOptions: HostJson);
+        }
+        var text = await content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+        return text.Length > 0 ? JsonNode.Parse(text, documentOptions: HostJson) : null;
     }
 
     /// <summary>

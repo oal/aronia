@@ -1,6 +1,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using Aronia.Cli.Config;
 using Aronia.Cli.Output;
 
@@ -22,6 +23,7 @@ internal sealed class Connection : IDisposable
     private MetaInfo? _meta;
     private Catalog? _catalog;
     private Catalog? _dispatchCatalog;
+    private readonly Lazy<HttpClient> _files;
 
     private Connection(CliContext context, CliOutput output, ProjectConfig? config, string name, Uri baseUrl, bool agent)
     {
@@ -33,6 +35,7 @@ internal sealed class Connection : IDisposable
         Agent = agent;
         Credentials = new CredentialStore(context);
         Client = new HostClient(context, baseUrl, null, agent ? AgentClient : CliClient, agent) { SignInAgain = SignInAgainAsync };
+        _files = new(() => new HttpClient(context.CreateHttpHandler(), disposeHandler: true) { BaseAddress = baseUrl, Timeout = TimeSpan.FromMinutes(5) });
         output.Environment = new EnvironmentInfo(name, null);
         // The token and everything read and written go to the host as they are, so say so where others could read them.
         if (baseUrl.Scheme == "http" && !IsLoopback && !baseUrl.Host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase))
@@ -58,6 +61,9 @@ internal sealed class Connection : IDisposable
     public CredentialStore Credentials { get; }
 
     public HostClient Client { get; }
+
+    /// <summary>For published assets' files, which need no token: one client, so an export's downloads share a connection.</summary>
+    public HttpClient Files => _files.Value;
 
     public CliContext Context => _context;
 
@@ -400,8 +406,8 @@ internal sealed class Connection : IDisposable
 
     /// <summary>
     /// The catalog as calling an operation needs it: everything but the input and result schemas, examples, reasons
-    /// and MCP tool that only <c>op</c>, <c>ops</c>, <c>mcp</c> and <c>skill</c> read. A cached catalog is read
-    /// without building those.
+    /// and MCP tool that only <c>op</c>, <c>ops</c>, <c>mcp</c> and <c>skill</c> read. It is cached in a file of its
+    /// own beside the whole catalog's, under the same checks.
     /// </summary>
     public async Task<Catalog> DispatchCatalogAsync(CancellationToken cancellationToken)
     {
@@ -428,76 +434,87 @@ internal sealed class Connection : IDisposable
     private async Task<Catalog> ReadCatalogAsync(MetaInfo meta, CancellationToken cancellationToken, bool detailed = true)
     {
         var host = CredentialStore.Key(BaseUrl);
-        var cache = Path.Combine(_context.ConfigDirectory, "cache", $"catalog-{CachedCatalog.KeyOf(host, meta.CatalogHash)}.json");
-        CatalogList? list = null;
-        if (meta.CatalogHash.Length > 0 && File.Exists(cache))
+        var key = CachedCatalog.KeyOf(host, meta.CatalogHash);
+        CatalogList list;
+        if (detailed)
         {
-            try
-            {
-                var cached = JsonSerializer.Deserialize(File.ReadAllText(cache), CliJsonContext.Default.CachedCatalog);
-                if (cached is not null && cached.Host == host && cached.CatalogHash == meta.CatalogHash && cached.Content is { } content
-                    && CachedCatalog.Sha256(content) == cached.ContentSha256)
-                {
-                    list = AsList(content, detailed);
-                }
-            }
-            catch (JsonException)
-            {
-                list = null;
-            }
+            list = await ReadContentAsync(CliJsonContext.Default.CatalogList).ConfigureAwait(false) ?? new CatalogList();
         }
-        if (list is null)
+        else
         {
-            var response = await Client.SendAsync(HttpMethod.Get, HostClient.AuthoringBase + "operations", null, null, cancellationToken).ConfigureAwait(false);
-            list = response.Json is { } json ? AsList(json, detailed) : null;
-            list ??= new CatalogList();
-            if (meta.CatalogHash.Length > 0)
+            // The whole catalog is megabytes and most commands need a few percent of it, so that part has a file of its own.
+            var name = $"catalog-{key}-{CatalogSummaryList.Shape}.json";
+            var summary = ReadCached(name, CliJsonContext.Default.CatalogSummaryList);
+            if (summary is null)
             {
-                try
-                {
-                    _context.EnsureConfigDirectory("cache");
-                    var content = response.Json!.ToJsonString();
-                    File.WriteAllText(cache, JsonSerializer.Serialize(new CachedCatalog
-                    {
-                        Host = host,
-                        CatalogHash = meta.CatalogHash,
-                        ContentSha256 = CachedCatalog.Sha256(content),
-                        Content = content,
-                    }, CliJsonContext.Default.CachedCatalog));
-                }
-                catch (IOException)
-                {
-                    // A cache that can't be written is only slower.
-                }
+                summary = await ReadContentAsync(CliJsonContext.Default.CatalogSummaryList).ConfigureAwait(false) ?? new CatalogSummaryList();
+                WriteCached(name, JsonSerializer.Serialize(summary, CliJsonContext.Default.CatalogSummaryList));
             }
+            list = new CatalogList { Items = [.. summary.Items.Select(o => o.ToOperation())] };
         }
         foreach (var operation in list.Items.Where(o => o.Http is not null))
         {
             CatalogPaths.Require(operation.Http!.Path, $"'{operation.Name}'");
         }
         return new Catalog(list.Items, meta.CatalogHash);
-    }
 
-    private static CatalogList? AsList(string content, bool detailed)
-    {
-        if (detailed)
+        // The catalog from its cached copy, else from the host, which is then cached.
+        async Task<T?> ReadContentAsync<T>(JsonTypeInfo<T> type) where T : class
         {
-            return JsonSerializer.Deserialize(content, CliJsonContext.Default.CatalogList);
+            var name = $"catalog-{key}.json";
+            if (ReadCached(name, type) is { } cached)
+            {
+                return cached;
+            }
+            var response = await Client.SendAsync(HttpMethod.Get, HostClient.AuthoringBase + "operations", null, null, cancellationToken).ConfigureAwait(false);
+            var read = response.Json is { } json ? json.Deserialize(type) : null;
+            if (meta.CatalogHash.Length > 0)
+            {
+                WriteCached(name, response.Json!.ToJsonString());
+            }
+            return read;
         }
-        return JsonSerializer.Deserialize(content, CliJsonContext.Default.CatalogSummaryList) is { } summary
-            ? new CatalogList { Items = [.. summary.Items.Select(o => o.ToOperation())] }
-            : null;
-    }
 
-    private static CatalogList? AsList(System.Text.Json.Nodes.JsonNode json, bool detailed)
-    {
-        if (detailed)
+        T? ReadCached<T>(string name, JsonTypeInfo<T> type) where T : class
         {
-            return json.Deserialize(CliJsonContext.Default.CatalogList);
+            var path = Path.Combine(_context.ConfigDirectory, "cache", name);
+            if (meta.CatalogHash.Length == 0 || !File.Exists(path))
+            {
+                return null;
+            }
+            try
+            {
+                var cached = JsonSerializer.Deserialize(File.ReadAllText(path), CliJsonContext.Default.CachedCatalog);
+                return cached is not null && cached.Host == host && cached.CatalogHash == meta.CatalogHash && cached.Content is { } content
+                    && CachedCatalog.Sha256(content) == cached.ContentSha256 ? JsonSerializer.Deserialize(content, type) : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
         }
-        return json.Deserialize(CliJsonContext.Default.CatalogSummaryList) is { } summary
-            ? new CatalogList { Items = [.. summary.Items.Select(o => o.ToOperation())] }
-            : null;
+
+        void WriteCached(string name, string content)
+        {
+            if (meta.CatalogHash.Length == 0)
+            {
+                return;
+            }
+            try
+            {
+                File.WriteAllText(Path.Combine(_context.EnsureConfigDirectory("cache"), name), JsonSerializer.Serialize(new CachedCatalog
+                {
+                    Host = host,
+                    CatalogHash = meta.CatalogHash,
+                    ContentSha256 = CachedCatalog.Sha256(content),
+                    Content = content,
+                }, CliJsonContext.Default.CachedCatalog));
+            }
+            catch (IOException)
+            {
+                // A cache that can't be written is only slower.
+            }
+        }
     }
 
     /// <summary>The project's write target in this environment (<c>aronia cs use</c>): a changeset id, <c>shared</c>, or null.</summary>
@@ -506,6 +523,10 @@ internal sealed class Connection : IDisposable
     public void Dispose()
     {
         Client.Dispose();
+        if (_files.IsValueCreated)
+        {
+            _files.Value.Dispose();
+        }
         _signIn.Dispose();
         _metaLock.Dispose();
         _catalogLock.Dispose();
