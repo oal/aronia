@@ -10,8 +10,8 @@ cd Example && aspire run                # or: aronia dev
 ```
 
 - `aronia new [name]` creates the project without a prior template install: it installs `Aronia.Templates` at the CLI's version in a private hive under its config folder (one per CLI version, reused once complete), runs `dotnet new aronia` with every choice explicit, then `dotnet tool restore` (a failure is a warning). Reads no `aronia.json`, talks to no host. Defaults are the template's, `--skill` true ([options](../reference/cli.md)).
-- On a terminal it asks only for missing choices, in order: name, front end, storage, starter, skill (never ports); Ctrl+U clears the name line, Ctrl+W deletes its last word. `--yes` defaults everything but the name. Elsewhere (piped, `--json`, an agent), a missing name, `--frontend` or `--storage` is `usage`/`choicesNeeded` with each option's question, choices, descriptions, default and an example in hint and `details.example` (given options kept, no starter or ports); `fix` is null; starter and skill default and are reported. `TERM=dumb` or unreadable keys fall back to a numbered list and a typed line.
-- The name is dot-separated C# identifiers (letters, digits, underscores; no keywords or Windows device names) and not a template type name (`Page`; blog `Post`; Razor `App`). An invalid name is refused with a derived valid suggestion (`my-site` → `MySite`, `Page` → `PageSite`): on a terminal it shows why and prefills the suggestion, so Enter accepts; elsewhere the hint names it and `fix` is the corrected command only when front end and storage were given. It checks the .NET 10 SDK first, and the folder must be missing or empty: it never deletes or overwrites files. Success prints the folder, choices, next steps and the equivalent command, omitting default starter, skill and ports and `--output` equal to the name (`dnx Aronia.Cli@<version> -y -- new …` under `dotnet aronia`), and on a terminal offers `dotnet aronia dev` (yes by default).
+- On a terminal it asks only for missing choices, in order: name, front end, storage, starter, skill (never ports). `--yes` defaults everything but the name. Elsewhere (piped, `--json`, an agent), a missing name, `--frontend` or `--storage` is `usage`/`choicesNeeded` with each option's question, choices, descriptions, default, optional starter and an example in hint and `details.example` (given options kept); `fix` is null; starter and skill default and are reported. `TERM=dumb`, unreadable keys or a terminal that can't turn on ANSI mode fall back to a numbered list and a typed line.
+- The name is dot-separated C# identifiers (letters A to Z, digits, underscores; no keywords or Windows device names) and not a template type name (`Page`; blog `Post`; Razor `App`, `_`, `Aronia`/`Microsoft` after the first part; blog Razor `System`). An invalid name is refused with a valid suggestion (`my-site` → `MySite`, `Page` → `PageSite`): on a terminal it shows why and prefills it, so Enter accepts; elsewhere the hint names it and `fix` is the command only when front end and storage were given. The name and the folder are checked before the .NET 10 SDK: the folder must be missing or empty, and it never deletes or overwrites files. `--cms-port` and `--web-port` must differ when the front end has its own port. Success prints the folder, choices, next steps and the equivalent command, omitting defaults and `--output` equal to the name (`dnx Aronia.Cli@<version> -y -- new …` under `dotnet aronia`), and on a terminal offers `dotnet aronia dev` (yes by default).
 
 ```
 Example/
@@ -25,7 +25,7 @@ Example/
 └── .claude/skills/aronia/      # with --skill
 ```
 
-- Aronia ships as versioned NuGet and npm packages.
+- The project owns its host, model, tests and front end. Aronia ships as versioned NuGet and npm packages.
   `aronia upgrade` moves every Aronia package (NuGet and npm) to one version together and shows the release notes.
   It never touches project code. It comes after v1 ([12](12-roadmap.md#after-v1)).
 - Starters are minimal by default. `--starter blog` (as built, below) writes a finished site instead: a model, templates, styles and
@@ -39,21 +39,21 @@ Example/
   `Example.AppHost` (below); `seed/plan.yaml` (the front page and an about page); with `--frontend tanstack` (the
   default) `web/`, the TanStack Start starter (`aronia.gen.ts`, the catch-all route, a template registry, preview and
   revalidation through `@aronia-cms/tanstack-start`; port 5181).
-  A dotted name works (`-n Acme.Site`; the AppHost's derived symbol turns non-identifier characters into `_`), and `--frontend none` leaves out `web/` and everything in
-  `aronia.json` and the AppHost that names it (`codegen`, `dev.web`; the AppHost runs no `codegen --watch`).
+  A dotted name works (`-n Acme.Site`), and `--frontend none` leaves out `web/` and everything in
+  `aronia.json` and the AppHost that names it (`codegen`, `dev.web`; no `codegen --watch`).
 - **The blog (`--starter blog`), as built:** the same project with another model, seed, site and tests: posts with a photo, a
   category, tags and an author, the front page, category and tag pages with numbered pages, a tag cloud with counts, search, an RSS feed
   and structured data. The menu is the site's tree.
   - `--frontend` works as for the minimal starter: the same blog, from one stylesheet, with TanStack Start, Astro or Razor; with `none`
-    the model, the seed and a test of the model.
-  - The photos are an asset type of the model's own, `Photo`, which adds a **credit** to the built-in image's fields. The seed fills it in, and a post shows it under its photo. The credit is read from the photo's entry beside the page (an asset reference carries only its file and alt text).
+    the model, the seed and a test of the model. The three are small projects to compare, each its framework's own way.
+  - The photos are an asset type of the model's own, `Photo`, which adds a **credit** to the built-in image's fields. The seed fills it in, and a post shows it under its photo. The credit is read from the photo's entry beside the page.
   - The tag cloud is one [count](06-api.md#counts) of the posts by tag, on the front page and the search page.
   - The seed's photos are CC0; `seed/files/CREDITS.md` names their sources. The font, Instrument Sans, is under the Open Font License, whose text is beside it.
   - A project whose name ends in one of the model's types (`Acme.Post`, `Acme.Tag`, `Category`, `Page`) doesn't compile, as its namespace
     hides the type. The front page is `FrontPage` so that `Acme.Blog` does.
 - As built (M10-C1): `--frontend astro` writes `web/` as the Astro starter instead: `output: "server"` on `@astrojs/node` (`npm run build && npm start`), `src/middleware.ts` exporting
   `aroniaMiddleware(cms)`, the catch-all `src/pages/[...path].astro` (`resolvePage`, the template registry,
-  `pageHead`/`seoHead`), `src/pages/404.astro` and `src/pages/500.astro` (the error page, on demand, which reads nothing as reading from the CMS may be what failed), and `astro check` on TypeScript 6 (`npm run typecheck`; `@astrojs/check` doesn't run on TypeScript 7 yet). `aronia.json` names it as for TanStack
+  `pageHead`/`seoHead`), `src/pages/404.astro` and `src/pages/500.astro` (the error page, on demand), and `astro check` on TypeScript 6 (`npm run typecheck`). `aronia.json` names it as for TanStack
   (codegen into `web/src/aronia.gen.ts`, preview on port 5181, `dev.web`); the AppHost runs
   `AddJavaScriptApp("web", "../web")` with `WithAronia`; `aronia dev` runs `npm run
   dev`, which is `astro dev --ignore-lock`: Astro 7 starts its dev server in the background when it detects a coding
@@ -65,16 +65,14 @@ Example/
   starter passes `"main"`), `WithAronia` also sets the site's origin and preview address (`Aronia:Sites:{site}:Origin`
   and `:PreviewUrl`) to the front end's address, so the head's canonical and `hreflang` links are absolute and the admin's preview, MCP's `preview_link` and `aronia cs preview` open the front end's preview route.
   `aronia dev` does the same for a model with one site, using the front end's address, or the host's own when there is no front end
-  (Razor, or `--no-web`; without a single site, it sets no address). For a site with a host per locale both set the default locale's (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:PreviewUrl`; `WithAronia` takes
-  `locale:`), since one front end on one port is one host: other locales resolve by path and need their own origin in configuration.
+  (Razor, or `--no-web`), since the host serves the site there (without a single site, it sets no address). For a site with a host per locale both set the default locale's (`Aronia:Sites:{site}:Locales:{locale}:Origin` and `:PreviewUrl`; `WithAronia` takes
+  `locale:`), since one front end on one port is one host: other locales resolve by path and need their own origin in configuration (another port, or a name such as `nb.localhost` that resolves to the same machine).
 
-  As built, `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
-  `aronia dev` starts.
 - **Storage.** `--storage sqlite` (default `postgres`), with any `--frontend` and `--starter`, keeps content in
   `Example.Cms/data/aronia.db` and uploads beside it, ignored by git ([02](02-architecture.md#sqlite-storage)). Nothing names or needs Postgres: the host references
   `Aronia.Sqlite` and the packages it uses instead of the metapackage, and `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`
   start no container, and its tests run on SQLite too. The host project excludes and `.gitignore` ignores only what Aronia writes under `data/`
-  (`data/blobs/**`, `data/backups/**`, `data/*.db`, `data/*.db-*`), so a `Data/` folder of C# code (a `DbContext`, say) stays in the build and in git, but for folders in it named as those two. What a host is told to write elsewhere under `data/` (`Aronia:Email:Directory`, say) needs a line of its own in both.
+  (`data/blobs/**`, `data/backups/**`, `data/*.db`, `data/*.db-*`), so a `Data/` folder of C# code (a `DbContext`) stays in the build and in git, but for folders in it named as those two. What a host is told to write elsewhere under `data/` (`Aronia:Email:Directory`, say) needs a line of its own in both.
 - **Ports.** `--cms-port` (default 5180) and `--web-port` (default 5181) set the local ports in
   `aronia.json` (the local environment's URL and `dev.webPort`), the host's launch profile,
   `.mcp.json` and the front end's `ARONIA_URL` in development. After that `aronia.json` is where they live: `aronia dev` and
@@ -88,7 +86,7 @@ Example/
   `appsettings.Development.json` names no site: `aronia dev` gives the model's single site the host's own address as
   its origin and preview address when the model is renamed, and the AppHost serves the site on the host's address with
   the CMS preview fallback. `aronia dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host;
-  `RequiresAspNetWebAssets` is false, as the SDK would otherwise add Blazor's script package. A content type without a template
+  `Example.Tests` also asks for a published page. `RequiresAspNetWebAssets` is false, as the SDK would otherwise add Blazor's script package. A content type without a template
   is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
 
 ### `aronia.json`

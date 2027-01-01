@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace Aronia.Cli.Output;
@@ -39,8 +40,20 @@ internal readonly record struct KeyStroke(PromptKey Key, char Character = '\0')
 }
 
 /// <summary>What a prompt reads from the terminal when CliContext leaves its default key reader and width in place.</summary>
-internal static class TerminalConfig
+internal static partial class TerminalConfig
 {
+    private const int StdOutputHandle = -11;
+    private const uint EnableVirtualTerminalProcessing = 0x0004;
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetStdHandle", SetLastError = true)]
+    private static partial IntPtr GetStdHandle(int nStdHandle);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "GetConsoleMode", SetLastError = true)]
+    private static partial int GetConsoleMode(IntPtr hConsoleHandle, out uint lpMode);
+
+    [LibraryImport("kernel32.dll", EntryPoint = "SetConsoleMode", SetLastError = true)]
+    private static partial int SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
+
     /// <summary>
     /// One key from the console, with echo turned off. Null when the input isn't a terminal or can't be read, so the
     /// prompt falls back to a numbered list and a typed line.
@@ -107,9 +120,9 @@ internal static class TerminalConfig
     }
 
     /// <summary>
-    /// Turns Ctrl+C into an ordinary key while a prompt runs: ReadKey then returns it as
-    /// <see cref="PromptKey.Cancel"/>, so the prompt clears itself, shows the cursor again and exits 130. Without
-    /// this the terminal's SIGINT ends the process with the cursor still hidden.
+    /// Puts the terminal in key mode while a prompt reads keys: Ctrl+C arrives as a key instead of ending the
+    /// process before the prompt can restore the cursor, and on Windows ANSI escape processing is turned on.
+    /// Null when the terminal can't be put in key mode, so the prompt falls back to a numbered list and a typed line.
     /// </summary>
     public static IDisposable? EnterKeyMode()
     {
@@ -117,19 +130,32 @@ internal static class TerminalConfig
         {
             return null;
         }
+        var outputMode = ConsoleOutputMode.TryEnableAnsi();
+        if (outputMode is null)
+        {
+            return null;
+        }
         try
         {
             var previous = Console.TreatControlCAsInput;
             Console.TreatControlCAsInput = true;
-            return new KeyMode(previous);
+            return new KeyMode(previous, outputMode);
         }
         catch (Exception e) when (e is IOException or PlatformNotSupportedException)
         {
+            outputMode.Dispose();
             return null;
         }
     }
 
-    private sealed class KeyMode(bool treatControlCAsInput) : IDisposable
+    /// <summary>
+    /// The key mode a prompt uses, or null when it must fall back to plain lines: a dumb terminal, or a terminal
+    /// that couldn't enter key mode (on Windows, one that wouldn't turn on ANSI escape processing).
+    /// </summary>
+    internal static IDisposable? BeginKeys(bool isDumb, Func<IDisposable?> enterKeyMode) =>
+        isDumb ? null : enterKeyMode();
+
+    private sealed class KeyMode(bool treatControlCAsInput, IDisposable outputMode) : IDisposable
     {
         public void Dispose()
         {
@@ -140,6 +166,49 @@ internal static class TerminalConfig
             catch (Exception e) when (e is IOException or PlatformNotSupportedException)
             {
                 // The terminal is gone; nothing left to restore.
+            }
+            outputMode.Dispose();
+        }
+    }
+
+    /// <summary>The console output mode changed for ANSI escape processing, put back on dispose.</summary>
+    private sealed class ConsoleOutputMode(IntPtr handle, uint previousMode, bool changed) : IDisposable
+    {
+        /// <summary>
+        /// Turns on ENABLE_VIRTUAL_TERMINAL_PROCESSING on Windows, where cursor movement and redrawing need it.
+        /// Null when it can't be turned on, so the prompt falls back to a numbered list.
+        /// </summary>
+        public static ConsoleOutputMode? TryEnableAnsi()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return new ConsoleOutputMode(IntPtr.Zero, 0, false);
+            }
+            var handle = GetStdHandle(StdOutputHandle);
+            if (handle == IntPtr.Zero || handle == new IntPtr(-1))
+            {
+                return null;
+            }
+            if (GetConsoleMode(handle, out var mode) == 0)
+            {
+                return null;
+            }
+            if ((mode & EnableVirtualTerminalProcessing) != 0)
+            {
+                return new ConsoleOutputMode(handle, mode, false);
+            }
+            if (SetConsoleMode(handle, mode | EnableVirtualTerminalProcessing) == 0)
+            {
+                return null;
+            }
+            return new ConsoleOutputMode(handle, mode, true);
+        }
+
+        public void Dispose()
+        {
+            if (changed)
+            {
+                _ = SetConsoleMode(handle, previousMode);
             }
         }
     }
@@ -157,8 +226,9 @@ internal sealed record PromptChoice(string Value, string Label, string Descripti
 internal sealed class Prompt(CliContext context)
 {
     private readonly CliContext _context = context;
-    private int _blockLines;
+    private List<string> _blockLines = [];
     private bool _cursorHidden;
+    private PosixSignalRegistration? _showCursorOnTerm;
 
     private TextWriter Error => _context.Error;
 
@@ -166,13 +236,11 @@ internal sealed class Prompt(CliContext context)
 
     private bool IsDumb => string.Equals(_context.GetEnvironmentVariable("TERM"), "dumb", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Cursor movement and redrawing need a terminal that understands ANSI sequences; a dumb one gets plain lines.</summary>
-    private bool Ansi => !IsDumb;
+    /// <summary>Color is used only when NO_COLOR is unset; the markers say the same without it.</summary>
+    private bool Color => string.IsNullOrEmpty(_context.GetEnvironmentVariable("NO_COLOR"));
 
-    private bool UsesKeys => Ansi && _context.ReadKey is not null;
-
-    /// <summary>Color is used only when NO_COLOR is unset and the terminal isn't dumb; the markers say the same without it.</summary>
-    private bool Color => Ansi && string.IsNullOrEmpty(_context.GetEnvironmentVariable("NO_COLOR"));
+    private IDisposable? BeginKeys() =>
+        _context.ReadKey is null ? null : TerminalConfig.BeginKeys(IsDumb, _context.EnterKeyMode);
 
     private int Width
     {
@@ -203,84 +271,89 @@ internal sealed class Prompt(CliContext context)
     public async Task<string> AskTextAsync(string question, string initial, Func<string, string?>? validate, CancellationToken cancellationToken,
         string? initialError = null, Func<string, string?>? suggest = null)
     {
-        if (!UsesKeys)
+        var keyMode = BeginKeys();
+        if (keyMode is null)
         {
             return await AskTextByLineAsync(question, initial, validate, cancellationToken, initialError, suggest).ConfigureAwait(false);
         }
-        using var keyMode = _context.EnterKeyMode();
-        try
+        using (keyMode)
         {
             HideCursor();
-            var text = new StringBuilder(initial);
-            string? error = initialError;
-            while (true)
+            try
             {
-                var lines = new List<Line> { new($"? {question} {text}█", "1;36") };
-                if (error is not null)
+                var text = new StringBuilder(initial);
+                string? error = initialError;
+                while (true)
                 {
-                    lines.Add(new Line("  " + error, "31"));
-                }
-                Update([.. lines]);
-                var key = await _context.ReadKey!(cancellationToken).ConfigureAwait(false);
-                if (key is null)
-                {
-                    ClearBlock();
-                    return await AskTextByLineAsync(question, text.ToString(), validate, cancellationToken, error, suggest).ConfigureAwait(false);
-                }
-                switch (key.Value.Key)
-                {
-                    case PromptKey.Cancel:
+                    var lines = new List<Line> { new($"? {TerminalText.Safe(question)} {TerminalText.Safe(text.ToString())}█", "1;36") };
+                    if (error is not null)
+                    {
+                        lines.Add(new Line("  " + TerminalText.Safe(error), "31"));
+                    }
+                    Draw(lines);
+                    var key = await _context.ReadKey!(cancellationToken).ConfigureAwait(false);
+                    if (key is null)
+                    {
                         ClearBlock();
-                        throw Canceled();
-                    case PromptKey.Backspace:
-                        if (text.Length > 0)
-                        {
-                            text.Length--;
-                        }
-                        error = null;
-                        break;
-                    case PromptKey.ClearLine:
-                        text.Clear();
-                        error = null;
-                        break;
-                    case PromptKey.DeleteWord:
-                        while (text.Length > 0 && char.IsWhiteSpace(text[^1]))
-                        {
-                            text.Length--;
-                        }
-                        while (text.Length > 0 && !char.IsWhiteSpace(text[^1]))
-                        {
-                            text.Length--;
-                        }
-                        error = null;
-                        break;
-                    case PromptKey.Enter:
-                        var value = text.ToString();
-                        if (validate?.Invoke(value) is { } problem)
-                        {
-                            error = problem;
-                            if (suggest?.Invoke(value) is { Length: > 0 } replacement)
+                        ShowCursor();
+                        return await AskTextByLineAsync(question, text.ToString(), validate, cancellationToken, error, suggest).ConfigureAwait(false);
+                    }
+                    switch (key.Value.Key)
+                    {
+                        case PromptKey.Cancel:
+                            ClearBlock();
+                            throw Canceled();
+                        case PromptKey.Backspace:
+                            if (text.Length > 0)
                             {
-                                text.Clear();
-                                text.Append(replacement);
+                                var pair = text.Length >= 2 && char.IsLowSurrogate(text[^1]) && char.IsHighSurrogate(text[^2]);
+                                text.Length -= pair ? 2 : 1;
+                            }
+                            error = null;
+                            break;
+                        case PromptKey.ClearLine:
+                            text.Clear();
+                            error = null;
+                            break;
+                        case PromptKey.DeleteWord:
+                            while (text.Length > 0 && char.IsWhiteSpace(text[^1]))
+                            {
+                                text.Length--;
+                            }
+                            while (text.Length > 0 && !char.IsWhiteSpace(text[^1]))
+                            {
+                                text.Length--;
+                            }
+                            error = null;
+                            break;
+                        case PromptKey.Enter:
+                            var value = text.ToString();
+                            if (validate?.Invoke(value) is { } problem)
+                            {
+                                error = problem;
+                                if (suggest?.Invoke(value) is { Length: > 0 } replacement)
+                                {
+                                    text.Clear();
+                                    text.Append(replacement);
+                                }
+                                break;
+                            }
+                            Collapse($"? {TerminalText.Safe(question)} {TerminalText.Safe(value)}");
+                            return value;
+                        case PromptKey.Character:
+                            if (!char.IsControl(key.Value.Character))
+                            {
+                                text.Append(key.Value.Character);
+                                error = null;
                             }
                             break;
-                        }
-                        Collapse($"? {question} {value}");
-                        return value;
-                    case PromptKey.Character:
-                        if (!char.IsControl(key.Value.Character))
-                        {
-                            text.Append(key.Value.Character);
-                            error = null;
-                        }
-                        break;
+                    }
                 }
             }
-        }
-        finally
-        {
-            ShowCursor();
+            finally
+            {
+                ShowCursor();
+            }
         }
     }
 
@@ -289,12 +362,12 @@ internal sealed class Prompt(CliContext context)
     {
         if (initialError is not null)
         {
-            Error.WriteLine("  " + initialError);
+            Error.WriteLine("  " + TerminalText.Safe(initialError));
             Error.Flush();
         }
         while (true)
         {
-            Error.Write($"? {question}{(initial.Length > 0 ? $" [{initial}]" : "")}: ");
+            Error.Write($"? {TerminalText.Safe(question)}{(initial.Length > 0 ? $" [{TerminalText.Safe(initial)}]" : "")}: ");
             Error.Flush();
             var line = await _context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false);
             if (line is null)
@@ -305,7 +378,7 @@ internal sealed class Prompt(CliContext context)
             if (validate?.Invoke(value) is { } problem)
             {
                 Error.WriteLine();
-                Error.WriteLine($"  {problem}");
+                Error.WriteLine($"  {TerminalText.Safe(problem)}");
                 if (suggest?.Invoke(value) is { Length: > 0 } replacement)
                 {
                     initial = replacement;
@@ -331,90 +404,97 @@ internal sealed class Prompt(CliContext context)
             throw new ArgumentException("A prompt needs at least one choice.", nameof(choices));
         }
         defaultIndex = Math.Clamp(defaultIndex, 0, choices.Count - 1);
-        if (!UsesKeys)
+        var keyMode = BeginKeys();
+        if (keyMode is null)
         {
             return await AskChoiceByLineAsync(question, choices, defaultIndex, cancellationToken).ConfigureAwait(false);
         }
-        using var keyMode = _context.EnterKeyMode();
-        try
+        using (keyMode)
         {
             HideCursor();
-            var selected = defaultIndex;
-            while (true)
+            try
             {
-                var lines = new List<Line> { new($"? {question}", "1;36") };
-                for (var i = 0; i < choices.Count; i++)
+                var selected = defaultIndex;
+                while (true)
                 {
-                    var marker = i == selected ? "> " : "  ";
-                    lines.Add(new Line($"{marker}{i + 1}) {choices[i].Label}", i == selected ? "1;36" : null));
-                }
-                if (choices[selected].Description is { Length: > 0 } description)
-                {
-                    lines.Add(new Line("    " + description, "2"));
-                }
-                lines.Add(new Line($"  Arrow keys or j/k move, 1-{choices.Count} picks, Enter chooses, Ctrl+C cancels.", "2"));
-                Update([.. lines]);
+                    var lines = new List<Line> { new($"? {TerminalText.Safe(question)}", "1;36") };
+                    for (var i = 0; i < choices.Count; i++)
+                    {
+                        var marker = i == selected ? "> " : "  ";
+                        lines.Add(new Line($"{marker}{i + 1}) {TerminalText.Safe(choices[i].Label)}", i == selected ? "1;36" : null));
+                    }
+                    if (choices[selected].Description is { Length: > 0 } description)
+                    {
+                        lines.Add(new Line("    " + TerminalText.Safe(description), "2"));
+                    }
+                    lines.Add(new Line($"  Arrow keys or j/k move, 1-{choices.Count} picks, Enter chooses, Ctrl+C cancels.", "2"));
+                    Draw(lines);
 
-                var key = await _context.ReadKey!(cancellationToken).ConfigureAwait(false);
-                if (key is null)
-                {
-                    ClearBlock();
-                    return await AskChoiceByLineAsync(question, choices, selected, cancellationToken).ConfigureAwait(false);
-                }
-                switch (key.Value.Key)
-                {
-                    case PromptKey.Cancel:
+                    var key = await _context.ReadKey!(cancellationToken).ConfigureAwait(false);
+                    if (key is null)
+                    {
                         ClearBlock();
-                        throw Canceled();
-                    case PromptKey.Up:
-                    case PromptKey.Left:
-                        selected = (selected + choices.Count - 1) % choices.Count;
-                        break;
-                    case PromptKey.Down:
-                    case PromptKey.Right:
-                        selected = (selected + 1) % choices.Count;
-                        break;
-                    case PromptKey.Enter:
-                        Collapse($"? {question} {choices[selected].Label}");
-                        return choices[selected];
-                    case PromptKey.Character:
-                        switch (key.Value.Character)
-                        {
-                            case 'j':
-                                selected = (selected + 1) % choices.Count;
-                                break;
-                            case 'k':
-                                selected = (selected + choices.Count - 1) % choices.Count;
-                                break;
-                            case >= '1' and <= '9' when key.Value.Character - '1' < choices.Count:
-                                selected = key.Value.Character - '1';
-                                break;
-                        }
-                        break;
+                        ShowCursor();
+                        return await AskChoiceByLineAsync(question, choices, selected, cancellationToken).ConfigureAwait(false);
+                    }
+                    switch (key.Value.Key)
+                    {
+                        case PromptKey.Cancel:
+                            ClearBlock();
+                            throw Canceled();
+                        case PromptKey.Up:
+                        case PromptKey.Left:
+                            selected = (selected + choices.Count - 1) % choices.Count;
+                            break;
+                        case PromptKey.Down:
+                        case PromptKey.Right:
+                            selected = (selected + 1) % choices.Count;
+                            break;
+                        case PromptKey.Enter:
+                            Collapse($"? {TerminalText.Safe(question)} {TerminalText.Safe(choices[selected].Label)}");
+                            return choices[selected];
+                        case PromptKey.Character:
+                            switch (key.Value.Character)
+                            {
+                                case 'j':
+                                    selected = (selected + 1) % choices.Count;
+                                    break;
+                                case 'k':
+                                    selected = (selected + choices.Count - 1) % choices.Count;
+                                    break;
+                                case >= '1' and <= '9' when key.Value.Character - '1' < choices.Count:
+                                    selected = key.Value.Character - '1';
+                                    break;
+                            }
+                            break;
+                    }
                 }
             }
-        }
-        finally
-        {
-            ShowCursor();
+            finally
+            {
+                ShowCursor();
+            }
         }
     }
 
     private async Task<PromptChoice> AskChoiceByLineAsync(string question, IReadOnlyList<PromptChoice> choices, int defaultIndex, CancellationToken cancellationToken)
     {
-        Error.WriteLine($"? {question}");
+        Error.WriteLine($"? {TerminalText.Safe(question)}");
         for (var i = 0; i < choices.Count; i++)
         {
-            var text = $"{i + 1}) {choices[i].Label}" + (choices[i].Description is { Length: > 0 } d ? $": {d}" : "");
-            foreach (var line in PromptText.Wrap("  " + text, Width))
+            Error.WriteLine($"  {i + 1}) {TerminalText.Safe(choices[i].Label)}");
+            if (choices[i].Description is { Length: > 0 } description)
             {
-                Error.WriteLine(line);
+                foreach (var line in PromptText.Wrap("    " + TerminalText.Safe(description), Width))
+                {
+                    Error.WriteLine(line);
+                }
             }
         }
         Error.Flush();
         while (true)
         {
-            Error.Write($"Choose 1-{choices.Count} or a name, default {choices[defaultIndex].Label}: ");
+            Error.Write($"Choose 1-{choices.Count} or a name, default {TerminalText.Safe(choices[defaultIndex].Label)}: ");
             Error.Flush();
             var line = await _context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false);
             if (line is null)
@@ -438,7 +518,7 @@ internal sealed class Prompt(CliContext context)
             {
                 return match;
             }
-            Error.WriteLine($"Please enter a number from 1 to {choices.Count} or one of: {string.Join(", ", choices.Select(c => c.Label))}.");
+            Error.WriteLine($"Please enter a number from 1 to {choices.Count} or one of: {string.Join(", ", choices.Select(c => TerminalText.Safe(c.Label)))}.");
             Error.Flush();
         }
     }
@@ -450,93 +530,74 @@ internal sealed class Prompt(CliContext context)
         _ => null,
     };
 
-    private void Update(IReadOnlyList<Line> lines)
+    /// <summary>
+    /// Replaces the prompt block drawn last time. The block is stored as the lines it wrote at the old width, so
+    /// after a resize it moves up by the rows those lines take at the new width before erasing.
+    /// </summary>
+    private void Draw(IReadOnlyList<Line> lines, bool keep = true)
     {
-        var rendered = new List<string>();
+        var width = Width;
+        if (_blockLines.Count > 0)
+        {
+            Error.Write($"\x1b[{RowsToMoveUp(width)}A");
+        }
+        Error.Write("\r\x1b[0J");
+        var drawn = new List<string>();
         foreach (var line in lines)
         {
-            foreach (var wrapped in PromptText.Wrap(line.Text, Width))
+            foreach (var wrapped in PromptText.Wrap(line.Text, width))
             {
-                rendered.Add(PromptText.Style(wrapped, Color ? line.Style : null));
+                drawn.Add(wrapped);
+                Error.Write(PromptText.Style(wrapped, Color ? line.Style : null));
+                Error.Write('\n');
             }
-        }
-        if (!Ansi)
-        {
-            foreach (var line in rendered)
-            {
-                Error.WriteLine(line);
-            }
-            Error.Flush();
-            _blockLines = rendered.Count;
-            return;
-        }
-        if (_blockLines > 0)
-        {
-            Error.Write($"\x1b[{_blockLines}A");
-        }
-        Error.Write("\r\x1b[0J");
-        foreach (var line in rendered)
-        {
-            Error.Write(line);
-            Error.Write('\n');
         }
         Error.Flush();
-        _blockLines = rendered.Count;
+        _blockLines = keep ? drawn : [];
     }
 
+    private int RowsToMoveUp(int width) =>
+        _blockLines.Sum(line => Math.Max(1, (line.Length + width - 1) / width));
+
     /// <summary>Replaces the prompt block with one line: the question and the answer.</summary>
-    private void Collapse(string line)
-    {
-        var rendered = PromptText.Wrap(line, Width).Select(l => PromptText.Style(l, Color ? "1" : null)).ToList();
-        if (!Ansi)
-        {
-            foreach (var l in rendered)
-            {
-                Error.WriteLine(l);
-            }
-            Error.Flush();
-            _blockLines = 0;
-            return;
-        }
-        if (_blockLines > 0)
-        {
-            Error.Write($"\x1b[{_blockLines}A");
-        }
-        Error.Write("\r\x1b[0J");
-        foreach (var l in rendered)
-        {
-            Error.Write(l);
-            Error.Write('\n');
-        }
-        Error.Flush();
-        _blockLines = 0;
-    }
+    private void Collapse(string line) => Draw([new Line(line, "1")], keep: false);
 
     /// <summary>Erases the prompt block, for a cancellation: nothing of the question stays.</summary>
     private void ClearBlock()
     {
-        if (_blockLines == 0)
+        if (_blockLines.Count == 0)
         {
             return;
         }
-        if (!Ansi)
-        {
-            _blockLines = 0;
-            return;
-        }
-        Error.Write($"\x1b[{_blockLines}A");
+        Error.Write($"\x1b[{RowsToMoveUp(Width)}A");
         Error.Write("\r\x1b[0J");
         Error.Flush();
-        _blockLines = 0;
+        _blockLines = [];
     }
 
     private void HideCursor()
     {
-        if (_cursorHidden || !Ansi)
+        if (_cursorHidden)
         {
             return;
         }
         _cursorHidden = true;
+        // SIGTERM would otherwise end the process with the cursor still hidden. It ends it here too: the prompt is
+        // waiting for a key that will never come, and System.CommandLine would otherwise wait forever.
+        _showCursorOnTerm ??= PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
+        {
+            signal.Cancel = true;
+            try
+            {
+                Error.Write("\x1b[?25h");
+                Error.Flush();
+            }
+            catch (ObjectDisposedException)
+            {
+                // The output is already gone.
+            }
+            Environment.Exit(Commands.DevTermination.SigTermExitCode);
+        });
         Error.Write("\x1b[?25l");
         Error.Flush();
     }
@@ -548,11 +609,10 @@ internal sealed class Prompt(CliContext context)
             return;
         }
         _cursorHidden = false;
-        if (Ansi)
-        {
-            Error.Write("\x1b[?25h");
-            Error.Flush();
-        }
+        _showCursorOnTerm?.Dispose();
+        _showCursorOnTerm = null;
+        Error.Write("\x1b[?25h");
+        Error.Flush();
     }
 }
 

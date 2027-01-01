@@ -301,6 +301,79 @@ public sealed class NewCommandTests : IDisposable
         Assert.DoesNotContain(person.Json["data"]!["nextSteps"]!.AsArray(), s => ((string?)s ?? "").Contains("AGENTS.md", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("tanstack", "5181", null)]
+    [InlineData("tanstack", null, "5180")]
+    [InlineData("astro", "6000", "6000")]
+    public async Task Equal_ports_are_refused_when_the_front_end_has_its_own_port(string frontEnd, string? cmsPort, string? webPort)
+    {
+        UseFakeDotNet();
+        var args = new List<string> { "new", "Example", "--frontend", frontEnd, "--storage", "sqlite" };
+        if (cmsPort is not null)
+        {
+            args.Add("--cms-port");
+            args.Add(cmsPort);
+        }
+        if (webPort is not null)
+        {
+            args.Add("--web-port");
+            args.Add(webPort);
+        }
+        var result = await _cli.RunAsync([.. args]);
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("usage", (string?)result.Json["error"]!["code"]);
+        Assert.Equal("badInput", (string?)result.Json["error"]!["reason"]);
+        Assert.Contains("own port", (string?)result.Json["error"]!["message"], StringComparison.Ordinal);
+        Assert.Empty(_calls);
+    }
+
+    [Theory]
+    [InlineData("razor")]
+    [InlineData("none")]
+    public async Task Equal_ports_are_allowed_when_the_host_serves_the_site(string frontEnd)
+    {
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "Example", "--frontend", frontEnd, "--storage", "sqlite", "--cms-port", "6000", "--web-port", "6000");
+
+        Assert.Equal(0, result.ExitCode);
+    }
+
+    [Fact]
+    public async Task Equal_ports_are_refused_with_yes_and_the_default_front_end()
+    {
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "Example", "--yes", "--cms-port", "5181", "--web-port", "5181");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Equal("badInput", (string?)result.Json["error"]!["reason"]);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public void Values_are_quoted_for_the_shell_a_printed_command_is_pasted_into()
+    {
+        Assert.Equal("Example", ShellText.Quote("Example"));
+        Assert.Equal("'my site'", ShellText.Quote("my site", windows: false, quoteLeadingDash: true));
+        Assert.Equal("\"my site\"", ShellText.Quote("my site", windows: true, quoteLeadingDash: true));
+        Assert.Equal("'-dash'", ShellText.Quote("-dash", windows: false, quoteLeadingDash: true));
+        Assert.Equal("\"-dash\"", ShellText.Quote("-dash", windows: true, quoteLeadingDash: true));
+        Assert.Equal("--frontend", ShellText.Quote("--frontend", windows: false, quoteLeadingDash: false));
+        Assert.Equal("'it'\\''s'", ShellText.Quote("it's", windows: false, quoteLeadingDash: true));
+        Assert.Equal("\"it's\"", ShellText.Quote("it's", windows: true, quoteLeadingDash: true));
+    }
+
+    [Fact]
+    public async Task The_change_directory_step_quotes_a_folder_that_starts_with_a_dash()
+    {
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--output", "-dash");
+
+        Assert.Equal(0, result.ExitCode);
+        var step = (string?)result.Json["data"]!["nextSteps"]!.AsArray()[0];
+        Assert.Equal(OperatingSystem.IsWindows() ? "cd \"-dash\"" : "cd -- '-dash'", step);
+    }
+
     // ----- choices without a terminal -----
 
     [Fact]
@@ -336,6 +409,12 @@ public sealed class NewCommandTests : IDisposable
         Assert.Equal("tanstack", (string?)missing[1]!["default"]);
         Assert.Equal(new[] { "postgres", "sqlite" }, missing[2]!["choices"]!.AsArray().Select(c => (string?)c));
         Assert.Equal("postgres", (string?)missing[2]!["default"]);
+        Assert.Contains("--yes", (string?)error["hint"], StringComparison.Ordinal);
+        var optional = Assert.Single(error["details"]!["optional"]!.AsArray());
+        Assert.Equal("--starter", (string?)optional!["option"]);
+        Assert.Equal(new[] { "minimal", "blog" }, optional["choices"]!.AsArray().Select(c => (string?)c));
+        Assert.Equal("minimal", (string?)optional["default"]);
+        Assert.Equal(NewCommand.Starters[1].Description, (string?)optional["descriptions"]!["blog"]);
         Assert.Empty(_calls);
     }
 
@@ -374,6 +453,33 @@ public sealed class NewCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task ChoicesNeeded_keeps_every_option_given()
+    {
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "Example", "--starter", "blog", "--skill", "false", "--cms-port", "6000", "--web-port", "6001", "--output", "App");
+
+        Assert.Equal(1, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("choicesNeeded", (string?)error["reason"]);
+        const string example = "aronia new Example --frontend <tanstack|astro|razor|none> --storage <postgres|sqlite> --starter blog --skill false --cms-port 6000 --web-port 6001 --output App";
+        Assert.Equal(example, (string?)error["details"]!["example"]);
+        Assert.Contains(example, (string?)error["hint"], StringComparison.Ordinal);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
+    public async Task ChoicesNeeded_under_the_dotnet_host_uses_the_dnx_form()
+    {
+        _cli.ProcessPath = "dotnet";
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "Example", "--starter", "blog");
+
+        Assert.Equal(1, result.ExitCode);
+        var example = (string?)result.Json["error"]!["details"]!["example"];
+        Assert.Equal($"dnx Aronia.Cli@{CliOutput.Version} -y -- new Example --frontend <tanstack|astro|razor|none> --storage <postgres|sqlite> --starter blog", example);
+    }
+
+    [Fact]
     public async Task An_agent_is_never_asked_and_gets_choicesNeeded()
     {
         _cli.EnvironmentVariables["ARONIA_AGENT"] = "1";
@@ -386,6 +492,7 @@ public sealed class NewCommandTests : IDisposable
         Assert.Contains("Ask the user", result.Error, StringComparison.Ordinal);
         Assert.Contains("aronia new <name> --frontend <tanstack|astro|razor|none> --storage <postgres|sqlite>",
             result.Error, StringComparison.Ordinal);
+        Assert.DoesNotContain("--yes", result.Error, StringComparison.Ordinal);
         Assert.DoesNotContain("fix:", result.Error, StringComparison.Ordinal);
         Assert.Equal("", result.Out);
         Assert.Equal(0, _keyReads);
@@ -511,7 +618,7 @@ public sealed class NewCommandTests : IDisposable
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("MySite", ChoiceOf(result, "name"));
         Assert.Contains("my-site", StripAnsi(result.Error), StringComparison.Ordinal);
-        Assert.Contains("can use only letters, digits and underscores", StripAnsi(result.Error), StringComparison.Ordinal);
+        Assert.Contains("can use only the letters A to Z, digits and underscores", StripAnsi(result.Error), StringComparison.Ordinal);
         Assert.Contains($"? {NewCommand.NameQuestion} MySite", StripAnsi(result.Error), StringComparison.Ordinal);
     }
 
@@ -528,6 +635,71 @@ public sealed class NewCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Equal("Demo", ChoiceOf(result, "name"));
+    }
+
+    [Fact]
+    public async Task Backspace_deletes_a_full_surrogate_pair()
+    {
+        UseFakeDotNet();
+        SetKeys(Keys(
+            Type("Demo😀"), [Backspace, Enter],
+            [Enter, Enter, Enter, Enter],
+            [KeyStroke.Ch('2'), Enter]));
+        var result = await _cli.RunInteractiveAsync(new StringReader(""), "new");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("Demo", ChoiceOf(result, "name"));
+    }
+
+    [Fact]
+    public async Task Terminal_control_characters_in_a_given_name_are_written_out()
+    {
+        UseFakeDotNet();
+        SetKeys(Keys(
+            [Enter],
+            [Enter, Enter],
+            [KeyStroke.Ch('2'), Enter]));
+        var result = await _cli.RunInteractiveAsync(new StringReader(""), "new", "Demo\x1b[2J", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("Demo2J", ChoiceOf(result, "name"));
+        Assert.DoesNotContain("\x1b[2J", result.Error, StringComparison.Ordinal);
+        Assert.Contains("\\u001b[2J", result.Error, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_terminal_that_cannot_enter_key_mode_falls_back_to_the_numbered_list()
+    {
+        UseFakeDotNet();
+        _cli.EnterKeyMode = () => null;
+        SetKeys(Type("ShouldNotBeRead"));
+        var result = await _cli.RunInteractiveAsync(new StringReader("Demo\n2\nsqlite\n\nno\nno\n"), "new");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Equal("astro", ChoiceOf(result, "frontend"));
+        Assert.Contains("1) tanstack", result.Error, StringComparison.Ordinal);
+        Assert.Equal(0, _keyReads);
+    }
+
+    [Fact]
+    public async Task An_existing_folder_is_refused_before_the_remaining_questions()
+    {
+        UseFakeDotNet();
+        _cli.Write("Taken/keep.txt", "keep");
+
+        var given = await _cli.RunInteractiveAsync(new StringReader(""), "new", "Taken");
+        Assert.Equal(5, given.ExitCode);
+        Assert.Contains("already exists and isn't empty", given.Error, StringComparison.Ordinal);
+        Assert.Equal(0, _keyReads);
+
+        SetKeys(Keys(Type("Taken"), [Enter]));
+        var typed = await _cli.RunInteractiveAsync(new StringReader(""), "new");
+        Assert.Equal(5, typed.ExitCode);
+        Assert.Equal("Taken".Length + 1, _keyReads);
+        Assert.DoesNotContain(NewCommand.FrontEndQuestion, StripAnsi(typed.Error), StringComparison.Ordinal);
+
+        Assert.Equal("keep", _cli.Read("Taken/keep.txt"));
+        Assert.Empty(_calls);
     }
 
     [Fact]
@@ -678,6 +850,10 @@ public sealed class NewCommandTests : IDisposable
     [InlineData("App", "razor", "minimal", "AppSite")]
     [InlineData("App.Page", "razor", "minimal", "AppSite.PageSite")]
     [InlineData("Layouts", "razor", "minimal", "LayoutsSite")]
+    [InlineData("Acme.Aronia", "razor", "minimal", "Acme.AroniaSite")]
+    [InlineData("Acme.Microsoft", "razor", "minimal", "Acme.MicrosoftSite")]
+    [InlineData("Acme.System", "razor", "blog", "Acme.SystemSite")]
+    [InlineData("_", "razor", "minimal", "Example")]
     [InlineData("con", "tanstack", "minimal", "ConSite")]
     public void Suggested_names_are_derived_from_the_input_and_pass_validation(string input, string frontEnd, string starter, string expected)
     {
@@ -691,7 +867,7 @@ public sealed class NewCommandTests : IDisposable
     [Fact]
     public void Every_suggested_name_passes_validation_for_every_front_end_and_starter()
     {
-        var inputs = new[] { "my-site", "My Site", "acme.my-site", "123go", "Page", "Acme.Page", "Post", "App", "App.Page", "Layouts", "con", "Ærø", "..." };
+        var inputs = new[] { "my-site", "My Site", "acme.my-site", "123go", "Page", "Acme.Page", "Post", "App", "App.Page", "Layouts", "Acme.Aronia", "Acme.Microsoft", "Acme.System", "_", "con", "Ærø", "..." };
         foreach (var input in inputs)
         {
             foreach (var frontEnd in NewCommand.FrontEnds.Select(c => c.Value))
@@ -741,6 +917,20 @@ public sealed class NewCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task A_name_with_letters_outside_A_to_Z_is_refused_with_that_reason()
+    {
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "æøå site", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(1, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("invalidName", (string?)error["reason"]);
+        Assert.Contains("only the letters A to Z work", (string?)error["message"], StringComparison.Ordinal);
+        Assert.DoesNotContain("must start with a letter or an underscore", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Empty(_calls);
+    }
+
+    [Fact]
     public async Task A_template_name_clash_suggests_a_site_suffixed_name_and_gives_a_fix_when_choices_were_given()
     {
         UseFakeDotNet();
@@ -751,6 +941,8 @@ public sealed class NewCommandTests : IDisposable
         Assert.Equal("invalidName", (string?)error["reason"]);
         Assert.Contains("PageSite", (string?)error["hint"], StringComparison.Ordinal);
         Assert.Equal("aronia new PageSite --frontend tanstack --storage postgres", (string?)error["fix"]!["command"]);
+        Assert.DoesNotContain("The name 'Page' includes 'Page'", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Contains("it includes 'Page'", (string?)error["message"], StringComparison.Ordinal);
 
         var yes = await _cli.RunAsync("new", "Page", "--yes");
 
@@ -814,6 +1006,9 @@ public sealed class NewCommandTests : IDisposable
     [InlineData("App")]
     [InlineData("Layouts")]
     [InlineData("Acme.App")]
+    [InlineData("Acme.Aronia")]
+    [InlineData("Acme.Microsoft")]
+    [InlineData("_")]
     public async Task Razor_names_are_refused_only_with_the_razor_front_end(string name)
     {
         UseFakeDotNet();
@@ -823,6 +1018,22 @@ public sealed class NewCommandTests : IDisposable
         var razor = await _cli.RunAsync("new", name, "--frontend", "razor", "--storage", "sqlite", "--output", "razor-" + name);
         Assert.Equal(1, razor.ExitCode);
         Assert.Equal("invalidName", (string?)razor.Json["error"]!["reason"]);
+    }
+
+    [Fact]
+    public async Task System_after_the_first_part_is_refused_only_for_the_blog_with_razor()
+    {
+        UseFakeDotNet();
+        var minimal = await _cli.RunAsync("new", "Acme.System", "--frontend", "razor", "--storage", "sqlite", "--starter", "minimal");
+        Assert.Equal(0, minimal.ExitCode);
+
+        var blog = await _cli.RunAsync("new", "Acme.System", "--frontend", "razor", "--storage", "sqlite", "--starter", "blog", "--output", "other");
+        Assert.Equal(1, blog.ExitCode);
+        Assert.Equal("invalidName", (string?)blog.Json["error"]!["reason"]);
+        Assert.Contains("Acme.SystemSite", (string?)blog.Json["error"]!["hint"], StringComparison.Ordinal);
+
+        var tanstack = await _cli.RunAsync("new", "Acme.System", "--frontend", "tanstack", "--storage", "sqlite", "--starter", "blog", "--output", "third");
+        Assert.Equal(0, tanstack.ExitCode);
     }
 
     [Theory]
@@ -837,7 +1048,7 @@ public sealed class NewCommandTests : IDisposable
     [InlineData("Microsoft")]
     [InlineData("page")]
     [InlineData("Acme.Program")]
-    public async Task A_name_that_builds_is_accepted(string name)
+    public async Task A_name_that_does_not_clash_is_accepted(string name)
     {
         UseFakeDotNet();
         var result = await _cli.RunAsync("new", name, "--frontend", "none", "--storage", "sqlite", "--output", "out/" + name.Replace('.', '_'));
@@ -972,6 +1183,8 @@ public sealed class NewCommandTests : IDisposable
         Assert.Equal("projectCreationFailed", (string?)error["reason"]);
         Assert.Contains("The template failed.", (string?)error["details"]!["output"], StringComparison.Ordinal);
         Assert.Equal("written by the failed run", _cli.Read("Example/partial.txt"));
+        Assert.True(Directory.Exists(HivePath), "The hive folder was removed while another run may use it.");
+        Assert.False(File.Exists(Path.Combine(HivePath, TemplateHive.MarkerFileName)), "The completed marker stayed after the failed creation.");
         Assert.DoesNotContain(_calls, c => c.Arguments is ["tool", "restore"]);
     }
 
@@ -995,6 +1208,93 @@ public sealed class NewCommandTests : IDisposable
         var warning = Assert.Single(second.Json["meta"]!["warnings"]!.AsArray());
         Assert.Contains("dotnet tool restore failed in", (string?)warning, StringComparison.Ordinal);
         Assert.Contains("Run `dotnet tool restore` there.", (string?)warning, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_old_dotnet_hint_names_global_json()
+    {
+        _versionOutput = "9.0.200";
+        UseFakeDotNet();
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(1, result.ExitCode);
+        Assert.Contains("global.json", (string?)result.Json["error"]!["hint"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_failed_dotnet_version_check_hint_names_global_json_and_shows_the_output()
+    {
+        UseFakeDotNet(command => command.Arguments is ["--version"]
+            ? new ProcessResult(1, "", "A compatible .NET SDK was not found. global.json pins 8.0.100.\n")
+            : null);
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(1, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("dotnetUnavailable", (string?)error["reason"]);
+        Assert.Contains("global.json", (string?)error["hint"], StringComparison.Ordinal);
+        Assert.Contains("global.json pins 8.0.100", (string?)error["details"]!["output"], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_sdk_check_runs_from_the_targets_nearest_existing_parent()
+    {
+        UseFakeDotNet();
+        Directory.CreateDirectory(Path.Combine(_cli.Directory, "pinned"));
+
+        var nested = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--output", "pinned/missing/Site");
+        Assert.Equal(0, nested.ExitCode);
+        Assert.Equal(Path.Combine(_cli.Directory, "pinned"), _calls[0].WorkingDirectory);
+
+        _calls.Clear();
+        Directory.CreateDirectory(Path.Combine(_cli.Directory, "empty"));
+        var existing = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--output", "empty");
+        Assert.Equal(0, existing.ExitCode);
+        Assert.Equal(Path.Combine(_cli.Directory, "empty"), _calls[0].WorkingDirectory);
+    }
+
+    [Fact]
+    public async Task Ctrl_C_while_the_template_creates_the_project_says_the_folder_is_incomplete()
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        UseFakeDotNet();
+        _cli.RunProcess = async (command, cancellationToken) =>
+        {
+            lock (_calls)
+            {
+                _calls.Add(command);
+            }
+            if (command.Arguments.Count >= 2 && command.Arguments[0] == "new" && command.Arguments[1] == "aronia")
+            {
+                var target = ArgumentAfter(command.Arguments, "--output")!;
+                Directory.CreateDirectory(target);
+                await File.WriteAllTextAsync(Path.Combine(target, "partial.txt"), "half written", cancellationToken);
+                started.TrySetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+            if (command.Arguments is ["--version"])
+            {
+                return new ProcessResult(0, "10.0.116\n", "");
+            }
+            if (command.Arguments.Count >= 2 && command.Arguments[0] == "new" && command.Arguments[1] == "install")
+            {
+                return new ProcessResult(0, "installed\n", "");
+            }
+            return new ProcessResult(0, "", "");
+        };
+        var run = _cli.RunAsync(stop.Token, "new", "Example", "--frontend", "none", "--storage", "sqlite");
+        await started.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        await stop.CancelAsync();
+
+        var result = await run;
+        Assert.Equal(130, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("cancelled", (string?)error["code"]);
+        Assert.Contains("Example", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Contains("incomplete", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Equal("half written", _cli.Read("Example/partial.txt"));
+        Assert.DoesNotContain(_calls, c => c.Arguments is ["tool", "restore"]);
     }
 
     // ----- the private hive -----
@@ -1123,6 +1423,51 @@ public sealed class NewCommandTests : IDisposable
         Assert.Empty(_calls);
     }
 
+    [Fact]
+    public async Task A_failed_generation_keeps_the_hive_and_the_next_run_reinstalls()
+    {
+        var fail = true;
+        UseFakeDotNet(command =>
+        {
+            if (fail && command.Arguments.Count >= 2 && command.Arguments[0] == "new" && command.Arguments[1] == "aronia")
+            {
+                File.WriteAllText(Path.Combine(HivePath, "kept-by-another-run.txt"), "keep");
+                return new ProcessResult(1, "", "The template failed.\n");
+            }
+            return null;
+        });
+        var failed = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(1, failed.ExitCode);
+        Assert.False(File.Exists(Path.Combine(HivePath, TemplateHive.MarkerFileName)));
+        Assert.Equal("keep", File.ReadAllText(Path.Combine(HivePath, "kept-by-another-run.txt")));
+
+        fail = false;
+        _calls.Clear();
+        var second = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(0, second.ExitCode);
+        Assert.Contains(_calls, c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "install");
+        Assert.True(File.Exists(Path.Combine(HivePath, TemplateHive.MarkerFileName)));
+    }
+
+    [Theory]
+    [InlineData("{\"version\":1}")]
+    [InlineData("{\"version\":\"<version>\",\"source\":\"nuget:<version>\",\"size\":\"not a number\"}")]
+    public async Task A_damaged_marker_is_an_incomplete_hive_and_is_reinstalled(string marker)
+    {
+        UseFakeDotNet();
+        Directory.CreateDirectory(HivePath);
+        File.WriteAllText(Path.Combine(HivePath, TemplateHive.MarkerFileName), marker.Replace("<version>", CliOutput.Version, StringComparison.Ordinal));
+
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.Single(_calls, c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "install");
+        var installed = JsonNode.Parse(File.ReadAllText(Path.Combine(HivePath, TemplateHive.MarkerFileName)))!;
+        Assert.Equal(CliOutput.Version, (string?)installed["version"]);
+    }
+
     // ----- starting aronia dev at the end -----
 
     [Fact]
@@ -1154,6 +1499,23 @@ public sealed class NewCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         Assert.Empty(_inheritedCalls);
+    }
+
+    [Fact]
+    public async Task Ctrl_C_at_the_start_dev_question_counts_as_no()
+    {
+        UseFakeDotNet();
+        _devExitCode = 7;
+        SetKeys(Keys(
+            Type("Demo"), [Enter],
+            [Enter, Enter, Enter, Enter],
+            [Cancel]));
+        var result = await _cli.RunInteractiveAsync(new StringReader(""), "new");
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.DoesNotContain("Canceled.", StripAnsi(result.Error), StringComparison.Ordinal);
+        Assert.Empty(_inheritedCalls);
+        Assert.True(Directory.Exists(Path.Combine(_cli.Directory, "Demo")));
     }
 
     [Fact]

@@ -48,7 +48,7 @@ internal static class SkillCommands
             if (state == "edited" && !parse.GetValue(force))
             {
                 var reinstall = parse.GetValue(user) ? " --user"
-                    : parse.GetValue(outDir) is { Length: > 0 } requested ? $" --out {QuoteArgument(requested)}" : "";
+                    : parse.GetValue(outDir) is { Length: > 0 } requested ? $" --out {ShellText.Quote(requested)}" : "";
                 throw new CliProblemException(new CliProblem("conflict", "skillEdited", $"{context.Display(skillPath)} has local edits, so it wasn't overwritten.",
                     Hint: "Keep your edits elsewhere and reinstall, or overwrite them.", Fix: Invocation.Fix($"skill install{reinstall} --force")));
             }
@@ -109,13 +109,8 @@ internal static class SkillCommands
         }
         var relative = Path.GetRelativePath(context.WorkingDirectory, rootSkill).Replace('\\', '/');
         var repository = Path.GetDirectoryName(Path.GetDirectoryName(rootSkill))!;
-        return $"aronia.json is in {context.Display(config.Directory)}, a subfolder of the git repository at {context.Display(Path.GetDirectoryName(repository)!)}: an agent started at the repository root won't find the skill in {context.Display(folder)}. Write it at the root too with: {Invocation.Command($"skill install --out {QuoteArgument(relative)}")}";
+        return $"aronia.json is in {context.Display(config.Directory)}, a subfolder of the git repository at {context.Display(Path.GetDirectoryName(repository)!)}: an agent started at the repository root won't find the skill in {context.Display(folder)}. Write it at the root too with: {Invocation.Command($"skill install --out {ShellText.Quote(relative)}")}";
     }
-
-    internal static string QuoteArgument(string value) =>
-        value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || "-_./".Contains(c, StringComparison.Ordinal))
-            ? value
-            : $"'{value.Replace("'", "'\\''", StringComparison.Ordinal)}'";
 
     /// <summary>The project's skill folder, beside aronia.json; null without one.</summary>
     public static string? ProjectFolder(Connection connection) =>

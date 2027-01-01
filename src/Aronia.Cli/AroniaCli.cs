@@ -48,7 +48,7 @@ internal static class AroniaCli
         var parse = root.Parse(args.Length == 0 ? ["--help"] : args, Parser);
         output = new CliOutput(context, CliOutput.Choose(parse.GetValue(json), parse.GetValue(jsonl), parse.GetValue(text), context.IsTerminal))
         {
-            CommandLine = string.Join(' ', args.Select(Quote)),
+            CommandLine = string.Join(' ', args.Select(ShellText.QuoteWords)),
             ExplicitFormat = parse.GetValue(json) || parse.GetValue(jsonl) || parse.GetValue(text),
         };
 
@@ -73,6 +73,12 @@ internal static class AroniaCli
             // print how to end it at once, and end it at once on a second signal.
             configuration.ProcessTerminationTimeout = null;
             return await Commands.DevTermination.RunAsync(parse, configuration, context, cancellationToken).ConfigureAwait(false);
+        }
+        if (parse.CommandResult.Command is { Name: "new" } newCommand && newCommand.Parents.Contains(root))
+        {
+            // `new` waits for an `aronia dev` it started: System.CommandLine's two-second termination timeout would
+            // return the shell first. Infinite still cancels the setup steps (install, create, restore) on Ctrl+C.
+            configuration.ProcessTerminationTimeout = Timeout.InfiniteTimeSpan;
         }
         return await parse.InvokeAsync(configuration, cancellationToken).ConfigureAwait(false);
     }
@@ -108,9 +114,6 @@ internal static class AroniaCli
         root.Subcommands.Add(Mcp.McpCommand.Create(context, Root));
         return root;
     }
-
-    private static string Quote(string arg) =>
-        arg.Length > 0 && arg.All(c => char.IsAsciiLetterOrDigit(c) || "-_./:=@,+".Contains(c, StringComparison.Ordinal)) ? arg : "'" + arg.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
 
     /// <summary>A parse error as a usage problem, with "did you mean" for an unknown command or option.</summary>
     private static CliProblem UsageProblem(ParseResult parse)

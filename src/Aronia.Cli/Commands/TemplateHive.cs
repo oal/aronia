@@ -25,8 +25,6 @@ internal static class TemplateHive
 
     private static readonly TimeSpan LockTimeout = TimeSpan.FromMinutes(5);
 
-    internal sealed record Installed(string HivePath, bool InstalledNow, string Source);
-
     /// <summary>A package source: NuGet at the CLI's version, or a local package file.</summary>
     internal sealed record TemplateSource(string InstallSpec, string Marker, string Display, long? Size, long? WriteTimeUtcTicks)
     {
@@ -37,7 +35,7 @@ internal static class TemplateHive
     /// The hive for this CLI's version, installed if it isn't complete yet. <paramref name="output"/> gets a progress
     /// note when an install runs.
     /// </summary>
-    public static async Task<Installed> EnsureAsync(CliContext context, CliOutput output, TemplateSource source, CancellationToken cancellationToken)
+    public static async Task<string> EnsureAsync(CliContext context, CliOutput output, TemplateSource source, CancellationToken cancellationToken)
     {
         var version = CliOutput.Version;
         var root = context.EnsureConfigDirectory("templates");
@@ -45,7 +43,7 @@ internal static class TemplateHive
         using var held = await AcquireLockAsync(Path.Combine(root, ".install.lock"), cancellationToken).ConfigureAwait(false);
         if (IsComplete(hive, version, source))
         {
-            return new Installed(hive, false, source.Display);
+            return hive;
         }
         if (Directory.Exists(hive))
         {
@@ -75,13 +73,29 @@ internal static class TemplateHive
                 ["writeTimeUtcTicks"] = source.WriteTimeUtcTicks,
             };
             File.WriteAllText(Path.Combine(hive, MarkerFileName), marker.ToJsonString());
-            return new Installed(hive, true, source.Display);
+            return hive;
         }
         catch
         {
             // A failed install leaves no hive to be mistaken for a good one; the next run installs again.
             TryDelete(hive);
             throw;
+        }
+    }
+
+    /// <summary>
+    /// Removes the completion marker, so the next run installs the template again. The folder itself stays: another
+    /// run may be using it now.
+    /// </summary>
+    internal static void Invalidate(string hive)
+    {
+        try
+        {
+            File.Delete(Path.Combine(hive, MarkerFileName));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The next run's install still replaces the hive.
         }
     }
 
@@ -147,7 +161,7 @@ internal static class TemplateHive
                 && (long?)marker["size"] == source.Size
                 && (long?)marker["writeTimeUtcTicks"] == source.WriteTimeUtcTicks;
         }
-        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException)
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException or FormatException)
         {
             return false;
         }
@@ -200,17 +214,8 @@ internal static class TemplateHive
     internal static string SafeName(string value) =>
         string.Concat(value.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '_'));
 
-    internal static async Task<ProcessResult> RunAsync(CliContext context, ProcessCommand command, CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await context.RunProcess(command, cancellationToken).ConfigureAwait(false);
-        }
-        catch (System.ComponentModel.Win32Exception e)
-        {
-            return new ProcessResult(ChildProcess.NotFound, "", e.Message);
-        }
-    }
+    internal static Task<ProcessResult> RunAsync(CliContext context, ProcessCommand command, CancellationToken cancellationToken) =>
+        context.RunProcess(command, cancellationToken);
 
     internal static JsonObject Details(ProcessCommand command, ProcessResult result) => new()
     {
@@ -224,10 +229,5 @@ internal static class TemplateHive
 internal static class ProcessText
 {
     public static string Display(ProcessCommand command) =>
-        string.Join(' ', new[] { command.FileName }.Concat(command.Arguments).Select(Quote));
-
-    public static string Quote(string argument) =>
-        argument.Length > 0 && argument.All(c => char.IsAsciiLetterOrDigit(c) || "-_./:=@+".Contains(c, StringComparison.Ordinal))
-            ? argument
-            : "'" + argument.Replace("'", "'\\''", StringComparison.Ordinal) + "'";
+        string.Join(' ', new[] { command.FileName }.Concat(command.Arguments).Select(ShellText.QuoteWords));
 }

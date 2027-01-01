@@ -52,6 +52,8 @@ internal static class NewCommand
 
     internal const string DotNetInstallHint = "Install the .NET 10 SDK from https://dotnet.microsoft.com/download/dotnet/10.0, then run this command again.";
 
+    internal const string DotNetVersionHint = "Check that the .NET 10 SDK is installed (https://dotnet.microsoft.com/download/dotnet/10.0) and that no global.json in this folder or a parent pins another SDK, then run this command again.";
+
     internal const string NameQuestion = "What is the project called?";
     internal const string FrontEndQuestion = "Which front end?";
     internal const string StorageQuestion = "Where is the content kept?";
@@ -146,6 +148,13 @@ internal static class NewCommand
         "PostPages", "TagCloud", "Paging", "Words", "BlogEndpoints",
     };
 
+    /// <summary>
+    /// Namespaces the Razor host's <c>_Imports.razor</c> uses. After the first part, a project namespace with one of
+    /// these names resolves <c>@using Aronia…</c> or <c>@using Microsoft…</c> to itself, so the project doesn't build.
+    /// The blog's imports also use <c>System</c>.
+    /// </summary>
+    private static readonly HashSet<string> RazorNamespaceNames = new(StringComparer.Ordinal) { "Aronia", "Microsoft" };
+
     /// <summary>Folder names under the Razor host: as the first part of the name, a using resolves to the project's own namespace.</summary>
     private static readonly HashSet<string> RazorFolderNames = new(StringComparer.Ordinal)
     {
@@ -216,6 +225,10 @@ internal static class NewCommand
 
     internal static async Task<int> RunAsync(CliContext context, CliOutput output, NewOptions options, CancellationToken cancellationToken)
     {
+        // System.CommandLine installs its signal handler only after this action first yields, and handlers run
+        // newest first: yielding here lets the prompt's cursor restore and the child's SIGTERM forwarding run before
+        // System.CommandLine's handler waits for the command to finish.
+        await Task.Yield();
         // Everything given is checked before a question or a process.
         var frontEndGiven = ValidateChoice(options.FrontEnd, "--frontend", FrontEnds);
         var storageGiven = ValidateChoice(options.Storage, "--storage", Storages);
@@ -223,6 +236,10 @@ internal static class NewCommand
         var skillGiven = ValidateSkill(options.Skill);
         var cmsPort = ValidatePort(options.CmsPort, "--cms-port") ?? DefaultCmsPort;
         var webPort = ValidatePort(options.WebPort, "--web-port") ?? DefaultWebPort;
+        if (frontEndGiven is not null)
+        {
+            ValidatePorts(frontEndGiven, cmsPort, webPort);
+        }
         if (options.Output is not null && string.IsNullOrWhiteSpace(options.Output))
         {
             throw new CliProblemException(new CliProblem("usage", "badInput", "--output needs a folder name.",
@@ -238,9 +255,9 @@ internal static class NewCommand
         {
             if (!interactive)
             {
-                throw InvalidName(context, options, name, syntaxProblem,
-                    frontEndGiven ?? DefaultFrontEnd, starterGiven ?? DefaultStarter,
-                    frontEndGiven, storageGiven, starterGiven ?? DefaultStarter, skillGiven, cmsPort, webPort);
+                var given = new NewChoices(name, frontEndGiven ?? DefaultFrontEnd, storageGiven ?? DefaultStorage,
+                    starterGiven ?? DefaultStarter, skillGiven ?? DefaultSkill, cmsPort, webPort);
+                throw InvalidName(context, options, name, syntaxProblem, given);
             }
             initialName = SuggestName(name, frontEndGiven ?? DefaultFrontEnd, starterGiven ?? DefaultStarter);
             nameError = $"'{name}' isn't a valid project name: {syntaxProblem}";
@@ -254,13 +271,16 @@ internal static class NewCommand
             var checkFrontEnd = frontEndGiven ?? DefaultFrontEnd;
             var checkStarter = starterGiven ?? DefaultStarter;
             string? ValidateName(string value) =>
-                ValidateNameSyntax(value) ?? NameProblem(value, checkFrontEnd, checkStarter)?.Problem.Message;
+                ValidateNameSyntax(value) ?? NameProblem(value, checkFrontEnd, checkStarter);
             string? Suggest(string value) => SuggestName(value, checkFrontEnd, checkStarter);
             if (name is null)
             {
                 name = await prompt.AskTextAsync(NameQuestion, initialName, ValidateName, cancellationToken, nameError, Suggest).ConfigureAwait(false);
             }
+            // The folder is checked as soon as the name is known, before the remaining questions.
+            CheckTarget(context, TargetPath(context, options, name));
             frontEnd = frontEndGiven ?? (await prompt.AskChoiceAsync(FrontEndQuestion, PromptChoices(FrontEnds), IndexOf(FrontEnds, DefaultFrontEnd), cancellationToken).ConfigureAwait(false)).Value;
+            ValidatePorts(frontEnd, cmsPort, webPort);
             storage = storageGiven ?? (await prompt.AskChoiceAsync(StorageQuestion, PromptChoices(Storages), IndexOf(Storages, DefaultStorage), cancellationToken).ConfigureAwait(false)).Value;
             starter = starterGiven ?? (await prompt.AskChoiceAsync(StarterQuestion, PromptChoices(Starters), IndexOf(Starters, DefaultStarter), cancellationToken).ConfigureAwait(false)).Value;
             skill = skillGiven ?? (await prompt.AskChoiceAsync(SkillQuestion, SkillPromptChoices, 0, cancellationToken).ConfigureAwait(false)).Value == "true";
@@ -269,7 +289,7 @@ internal static class NewCommand
         {
             if (name is null)
             {
-                throw ChoicesNeeded(options, [NameSpec]);
+                throw ChoicesNeeded(options, [NameSpec], context.IsAgent);
             }
             frontEnd = frontEndGiven ?? DefaultFrontEnd;
             storage = storageGiven ?? DefaultStorage;
@@ -293,7 +313,7 @@ internal static class NewCommand
             }
             if (missing.Count > 0)
             {
-                throw ChoicesNeeded(options, missing);
+                throw ChoicesNeeded(options, missing, context.IsAgent);
             }
             frontEnd = frontEndGiven!;
             storage = storageGiven!;
@@ -301,42 +321,42 @@ internal static class NewCommand
             skill = skillGiven ?? DefaultSkill;
         }
 
-        if (name is null)
+        var chosenName = name!;
+        if (NameProblem(chosenName, frontEnd, starter) is { } nameProblem)
         {
-            throw new CliProblemException(new CliProblem("usage", "invalidName",
-                "Enter a name, such as Example or Acme.Site.",
-                Hint: "Use letters, digits, underscores and dots, such as Example or Acme.Site."));
-        }
-        if (NameProblem(name, frontEnd, starter) is { } nameProblem)
-        {
+            var problemChoices = new NewChoices(chosenName, frontEnd, storage, starter, skill, cmsPort, webPort);
             if (!interactive)
             {
-                throw InvalidName(context, options, name, nameProblem.Problem.Message,
-                    frontEnd, starter, frontEndGiven, storageGiven, starter, skill, cmsPort, webPort);
+                throw InvalidName(context, options, chosenName, nameProblem, problemChoices);
             }
             var chosenFrontEnd = frontEnd;
             var chosenStarter = starter;
             string? ValidateChosenName(string value) =>
-                ValidateNameSyntax(value) ?? NameProblem(value, chosenFrontEnd, chosenStarter)?.Problem.Message;
-            name = await prompt.AskTextAsync(NameQuestion, SuggestName(name, chosenFrontEnd, chosenStarter),
-                ValidateChosenName, cancellationToken, nameProblem.Problem.Message,
+                ValidateNameSyntax(value) ?? NameProblem(value, chosenFrontEnd, chosenStarter);
+            chosenName = await prompt.AskTextAsync(NameQuestion, SuggestName(chosenName, chosenFrontEnd, chosenStarter),
+                ValidateChosenName, cancellationToken, nameProblem,
                 value => SuggestName(value, chosenFrontEnd, chosenStarter)).ConfigureAwait(false);
         }
-        var choices = new NewChoices(name, frontEnd, storage, starter, skill, cmsPort, webPort);
-        var target = Path.GetFullPath(options.Output is not null ? context.ResolvePath(options.Output) : Path.Combine(context.WorkingDirectory, name));
+        var choices = new NewChoices(chosenName, frontEnd, storage, starter, skill, cmsPort, webPort);
+        if (!interactive)
+        {
+            ValidatePorts(frontEnd, cmsPort, webPort);
+        }
+        var target = TargetPath(context, options, chosenName);
         CheckTarget(context, target);
         // Where the template comes from is checked before dotnet runs: a missing ARONIA_TEMPLATE_SOURCE fails at once.
         var templateSource = TemplateHive.ResolveSource(context, CliOutput.Version);
 
-        await CheckDotNetAsync(context, cancellationToken).ConfigureAwait(false);
+        await CheckDotNetAsync(context, target, cancellationToken).ConfigureAwait(false);
         var hive = await TemplateHive.EnsureAsync(context, output, templateSource, cancellationToken).ConfigureAwait(false);
         // Something may have appeared in the folder while the template installed.
         CheckTarget(context, target);
 
-        var generate = GenerateCommand(context, choices, target, hive.HivePath);
-        var generated = await TemplateHive.RunAsync(context, generate, cancellationToken).ConfigureAwait(false);
+        var generate = GenerateCommand(context, choices, target, hive);
+        var generated = await RunCreatingAsync(context, target, () => TemplateHive.RunAsync(context, generate, cancellationToken), cancellationToken).ConfigureAwait(false);
         if (generated.ExitCode != 0)
         {
+            TemplateHive.Invalidate(hive);
             throw new CliProblemException(new CliProblem("internal", "projectCreationFailed",
                 $"dotnet new aronia failed (exit code {generated.ExitCode}).",
                 Hint: "Its output is in details.output. Whatever it wrote stays in the folder: aronia new never deletes files.",
@@ -344,7 +364,7 @@ internal static class NewCommand
         }
 
         var restore = new ProcessCommand("dotnet", ["tool", "restore"], target);
-        var restored = await TemplateHive.RunAsync(context, restore, cancellationToken).ConfigureAwait(false);
+        var restored = await RunCreatingAsync(context, target, () => TemplateHive.RunAsync(context, restore, cancellationToken), cancellationToken).ConfigureAwait(false);
         var restoreFailed = restored.ExitCode != 0;
         if (restoreFailed)
         {
@@ -388,7 +408,16 @@ internal static class NewCommand
             output.Note("Not offering to start aronia dev: dotnet tool restore failed.");
             return ExitCodes.Ok;
         }
-        var start = await prompt.AskChoiceAsync(StartDevQuestion, StartDevPromptChoices, 0, cancellationToken).ConfigureAwait(false);
+        PromptChoice start;
+        try
+        {
+            start = await prompt.AskChoiceAsync(StartDevQuestion, StartDevPromptChoices, 0, cancellationToken).ConfigureAwait(false);
+        }
+        catch (CliProblemException e) when (e.Problem is { Code: "cancelled", Reason: "cancelled" })
+        {
+            // The project is already created: Ctrl+C here means don't start dev.
+            return ExitCodes.Ok;
+        }
         if (start.Value != "true")
         {
             return ExitCodes.Ok;
@@ -403,7 +432,7 @@ internal static class NewCommand
         {
             CommandPrefix(),
             "new",
-            ProcessText.Quote(choices.Name),
+            ShellText.Quote(choices.Name),
             "--frontend", choices.FrontEnd,
             "--storage", choices.Storage,
         };
@@ -430,7 +459,7 @@ internal static class NewCommand
         if (outputOption is not null)
         {
             parts.Add("--output");
-            parts.Add(ProcessText.Quote(outputOption));
+            parts.Add(ShellText.Quote(outputOption));
         }
         return string.Join(' ', parts);
     }
@@ -460,7 +489,7 @@ internal static class NewCommand
     {
         var steps = new List<string>
         {
-            $"cd {ProcessText.Quote(context.Display(target))}",
+            ShellText.ChangeDirectory(context.Display(target)),
             "dotnet aronia dev",
             $"CMS: http://localhost:{choices.CmsPort} (admin: http://localhost:{choices.CmsPort}/admin)",
         };
@@ -514,9 +543,16 @@ internal static class NewCommand
             "--debug:custom-hive", hive,
         ], context.WorkingDirectory);
 
-    internal static async Task CheckDotNetAsync(CliContext context, CancellationToken cancellationToken)
+    internal static async Task CheckDotNetAsync(CliContext context, string target, CancellationToken cancellationToken)
     {
-        var command = new ProcessCommand("dotnet", ["--version"], context.WorkingDirectory);
+        // dotnet reads global.json from its working folder upward, so ask from the folder the project will live in,
+        // or its nearest existing parent when the folder isn't there yet.
+        var directory = target;
+        while (!Directory.Exists(directory) && Path.GetDirectoryName(directory) is { } parent)
+        {
+            directory = parent;
+        }
+        var command = new ProcessCommand("dotnet", ["--version"], directory);
         var result = await TemplateHive.RunAsync(context, command, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode == ChildProcess.NotFound)
         {
@@ -528,7 +564,7 @@ internal static class NewCommand
         {
             throw new CliProblemException(new CliProblem("usage", "dotnetUnavailable",
                 $"dotnet --version failed (exit code {result.ExitCode}).",
-                Hint: DotNetInstallHint,
+                Hint: DotNetVersionHint,
                 Details: TemplateHive.Details(command, result)));
         }
         var first = result.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).FirstOrDefault() ?? "";
@@ -536,14 +572,40 @@ internal static class NewCommand
         {
             throw new CliProblemException(new CliProblem("usage", "dotnetTooOld",
                 $"Couldn't read the .NET SDK version from dotnet --version ('{first}').",
-                Hint: DotNetInstallHint,
+                Hint: DotNetVersionHint,
                 Details: TemplateHive.Details(command, result)));
         }
         if (version.Major < 10)
         {
             throw new CliProblemException(new CliProblem("usage", "dotnetTooOld",
                 $"The .NET SDK is {first}; Aronia needs the .NET 10 SDK or later.",
-                Hint: DotNetInstallHint));
+                Hint: DotNetVersionHint));
+        }
+    }
+
+    private static string TargetPath(CliContext context, NewOptions options, string name) =>
+        Path.GetFullPath(options.Output is not null ? context.ResolvePath(options.Output) : Path.Combine(context.WorkingDirectory, name));
+
+    private static async Task<ProcessResult> RunCreatingAsync(CliContext context, string target, Func<Task<ProcessResult>> run, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await run().ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw new CliProblemException(new CliProblem("cancelled", "cancelled",
+                $"Canceled. The project folder {context.Display(target)} is incomplete: aronia new was stopped before it finished. Its files are kept; delete the folder yourself or choose another."));
+        }
+    }
+
+    private static void ValidatePorts(string frontEnd, int cmsPort, int webPort)
+    {
+        if (frontEnd is "tanstack" or "astro" && cmsPort == webPort)
+        {
+            throw new CliProblemException(new CliProblem("usage", "badInput",
+                $"--cms-port and --web-port are both {cmsPort}, but {frontEnd} runs the front end on its own port.",
+                Hint: "Give the host and the front end different ports, or use --frontend razor or none."));
         }
     }
 
@@ -565,11 +627,11 @@ internal static class NewCommand
             }
             if (!(char.IsAsciiLetter(part[0]) || part[0] == '_'))
             {
-                return $"'{part}' must start with a letter or an underscore.";
+                return $"'{part}' must start with a letter A to Z or an underscore; only the letters A to Z work.";
             }
             if (!part.All(c => char.IsAsciiLetterOrDigit(c) || c == '_'))
             {
-                return $"'{part}' can use only letters, digits and underscores (and dots between parts).";
+                return $"'{part}' can use only the letters A to Z, digits and underscores (and dots between parts).";
             }
             if (Keywords.Contains(part))
             {
@@ -585,31 +647,36 @@ internal static class NewCommand
 
     /// <summary>
     /// Why a syntactically valid name would still make a project that doesn't build: a part of the name equals a
-    /// type the template's generated code uses, so the project's namespace shadows the type. Null when it builds.
+    /// type the template's generated code uses, so the project's namespace shadows the type, or a Razor namespace is
+    /// hidden by the project's own. Null when it builds.
     /// </summary>
-    internal static CliProblemException? NameProblem(string name, string frontEnd, string starter)
+    internal static string? NameProblem(string name, string frontEnd, string starter)
     {
         var parts = name.Split('.');
         for (var i = 0; i < parts.Length; i++)
         {
             var part = parts[i];
-            var used = ModelTypeNames.Contains(part)
+            if (ModelTypeNames.Contains(part)
                 || (starter == "blog" && BlogTypeNames.Contains(part))
                 || (i == 0 && part == ProgramName)
                 || (frontEnd == "razor" && RazorAnyPartNames.Contains(part))
-                || (frontEnd == "razor" && i == 0 && RazorFirstPartNames.Contains(part));
-            if (used)
+                || (frontEnd == "razor" && i == 0 && RazorFirstPartNames.Contains(part)))
             {
-                return new CliProblemException(new CliProblem("usage", "invalidName",
-                    $"The name '{name}' includes '{part}', which is a name the template's code uses, so the project wouldn't build.",
-                    Hint: "Choose another name, such as Example or Acme.Site."));
+                return $"it includes '{part}', which is a name the template's code uses, so the project wouldn't build.";
+            }
+            if (frontEnd == "razor" && i > 0
+                && (RazorNamespaceNames.Contains(part) || (starter == "blog" && part == "System")))
+            {
+                return $"it includes '{part}' after the first part, which hides the {part} namespace the Razor host uses, so the project wouldn't build.";
             }
         }
         if (frontEnd == "razor" && RazorFolderNames.Contains(parts[0]))
         {
-            return new CliProblemException(new CliProblem("usage", "invalidName",
-                $"The name '{name}' starts with '{parts[0]}', which is a folder of the Razor host, so the project wouldn't build.",
-                Hint: "Choose another name, such as Example or Acme.Site."));
+            return $"it starts with '{parts[0]}', which is a folder of the Razor host, so the project wouldn't build.";
+        }
+        if (frontEnd == "razor" && name == "_")
+        {
+            return "it is '_', which doesn't build with the Razor front end.";
         }
         return null;
     }
@@ -684,21 +751,18 @@ internal static class NewCommand
     private static bool IsValidName(string name, string frontEnd, string starter) =>
         ValidateNameSyntax(name) is null && NameProblem(name, frontEnd, starter) is null;
 
-    private static CliProblemException InvalidName(CliContext context, NewOptions options, string name, string problem,
-        string suggestFrontEnd, string suggestStarter, string? fixFrontEnd, string? fixStorage,
-        string starter, bool? skill, int cmsPort, int webPort)
+    private static CliProblemException InvalidName(CliContext context, NewOptions options, string name, string problem, NewChoices choices)
     {
-        var suggestion = SuggestName(name, suggestFrontEnd, suggestStarter);
+        var suggestion = SuggestName(name, choices.FrontEnd, choices.Starter);
         string? fix = null;
-        if (fixFrontEnd is not null && fixStorage is not null)
+        if (options.FrontEnd is not null && options.Storage is not null)
         {
-            var choices = new NewChoices(suggestion, fixFrontEnd, fixStorage, starter,
-                skill ?? DefaultSkill, cmsPort, webPort);
-            fix = EquivalentCommand(context, choices, NonDefaultOutput(context, choices, options.Output));
+            var fixedChoices = choices with { Name = suggestion };
+            fix = EquivalentCommand(context, fixedChoices, NonDefaultOutput(context, fixedChoices, options.Output));
         }
         return new CliProblemException(new CliProblem("usage", "invalidName",
             $"'{name}' isn't a valid project name: {problem}",
-            Hint: $"Use letters, digits, underscores and dots, such as Example or Acme.Site. Did you mean '{suggestion}'?",
+            Hint: $"Use letters A to Z, digits, underscores and dots, such as Example or Acme.Site. Did you mean '{suggestion}'?",
             Fix: fix is null ? null : CliProblem.Command(fix)));
     }
 
@@ -767,49 +831,87 @@ internal static class NewCommand
         }
     }
 
-    private static CliProblemException ChoicesNeeded(NewOptions options, IReadOnlyList<NewQuestion> missing)
+    private static CliProblemException ChoicesNeeded(NewOptions options, IReadOnlyList<NewQuestion> missing, bool isAgent)
     {
         var list = new JsonArray();
         foreach (var item in missing)
         {
-            var choices = new JsonArray();
-            var descriptions = new JsonObject();
-            foreach (var choice in item.Choices)
-            {
-                choices.Add((JsonNode)choice.Value);
-                descriptions[choice.Value] = choice.Description;
-            }
-            list.Add((JsonNode)new JsonObject
-            {
-                ["option"] = item.Option,
-                ["question"] = item.Question,
-                ["choices"] = choices,
-                ["descriptions"] = descriptions,
-                ["default"] = item.Default is null ? null : JsonValue.Create(item.Default),
-            });
+            list.Add((JsonNode)QuestionJson(item));
         }
         var example = ChoicesExample(options);
+        var hint = $"Ask the user for these choices, then pass them as options, for example: {example}.";
+        if (!isAgent)
+        {
+            hint += " --yes takes the template's defaults for everything but the name.";
+        }
         return new CliProblemException(new CliProblem("usage", "choicesNeeded",
             "The new project needs choices this command can't ask for here.",
-            Hint: $"Ask the user for these choices, then pass them as options, for example: {example}. --yes takes the template's defaults for everything but the name.",
-            Details: new JsonObject { ["missing"] = list, ["example"] = example }));
+            Hint: hint,
+            Details: new JsonObject
+            {
+                ["missing"] = list,
+                ["optional"] = new JsonArray((JsonNode)QuestionJson(StarterSpec)),
+                ["example"] = example,
+            }));
     }
 
-    /// <summary>The shape of a complete command for a choicesNeeded hint: missing choices are placeholders, given ones stay.</summary>
+    private static JsonObject QuestionJson(NewQuestion item)
+    {
+        var choices = new JsonArray();
+        var descriptions = new JsonObject();
+        foreach (var choice in item.Choices)
+        {
+            choices.Add((JsonNode)choice.Value);
+            descriptions[choice.Value] = choice.Description;
+        }
+        return new JsonObject
+        {
+            ["option"] = item.Option,
+            ["question"] = item.Question,
+            ["choices"] = choices,
+            ["descriptions"] = descriptions,
+            ["default"] = item.Default is null ? null : JsonValue.Create(item.Default),
+        };
+    }
+
+    /// <summary>
+    /// The shape of a complete command for a choicesNeeded hint: missing required choices are placeholders, and
+    /// every option that was given stays.
+    /// </summary>
     internal static string ChoicesExample(NewOptions options)
     {
         var parts = new List<string>
         {
-            Invocation.Prefix,
+            CommandPrefix(),
             "new",
             options.Name ?? "<name>",
             "--frontend", options.FrontEnd ?? $"<{string.Join('|', FrontEnds.Select(c => c.Value))}>",
             "--storage", options.Storage ?? $"<{string.Join('|', Storages.Select(c => c.Value))}>",
         };
+        if (options.Starter is not null)
+        {
+            parts.Add("--starter");
+            parts.Add(options.Starter);
+        }
+        if (options.Skill is not null)
+        {
+            parts.Add("--skill");
+            parts.Add(options.Skill);
+        }
+        if (options.CmsPort is not null)
+        {
+            parts.Add("--cms-port");
+            parts.Add(options.CmsPort.Value.ToString(CultureInfo.InvariantCulture));
+        }
+        if (options.WebPort is not null)
+        {
+            parts.Add("--web-port");
+            parts.Add(options.WebPort.Value.ToString(CultureInfo.InvariantCulture));
+        }
         if (options.Output is not null)
         {
             parts.Add("--output");
-            parts.Add(ProcessText.Quote(options.Output));
+            parts.Add(ShellText.Quote(options.Output));
         }
         return string.Join(' ', parts);
     }

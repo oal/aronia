@@ -4,15 +4,11 @@ using System.Runtime.InteropServices;
 
 namespace Aronia.Cli;
 
-/// <summary>
-/// A child process to run: an executable and an argument list (never a shell string), the folder it runs in and
-/// environment variables added to its own.
-/// </summary>
+/// <summary>A child process to run: an executable and an argument list (never a shell string), and the folder it runs in.</summary>
 internal sealed record ProcessCommand(
     string FileName,
     IReadOnlyList<string> Arguments,
-    string? WorkingDirectory = null,
-    IReadOnlyDictionary<string, string>? Environment = null);
+    string? WorkingDirectory = null);
 
 /// <summary>What a child process that ran to its end wrote and its exit code. <see cref="ChildProcess.NotFound"/> means it couldn't be started.</summary>
 internal sealed record ProcessResult(int ExitCode, string StandardOutput, string StandardError)
@@ -30,10 +26,15 @@ internal sealed record ProcessResult(int ExitCode, string StandardOutput, string
 }
 
 /// <summary>The default runner for child processes: argument lists only, no shell.</summary>
-internal static class ChildProcess
+internal static partial class ChildProcess
 {
     /// <summary>The exit code when the executable couldn't be started (as a shell reports a missing command).</summary>
     public const int NotFound = 127;
+
+    private const int SigTerm = 15;
+
+    [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static partial int KillUnix(int pid, int signal);
 
     public static async Task<ProcessResult> RunAsync(ProcessCommand command, CancellationToken cancellationToken)
     {
@@ -51,10 +52,6 @@ internal static class ChildProcess
         foreach (var argument in command.Arguments)
         {
             info.ArgumentList.Add(argument);
-        }
-        foreach (var (key, value) in command.Environment ?? new Dictionary<string, string>())
-        {
-            info.Environment[key] = value;
         }
         Process? process;
         try
@@ -104,8 +101,8 @@ internal static class ChildProcess
 
     /// <summary>
     /// Runs a long-running child with this process's own streams, so it owns the terminal: it asks its questions and
-    /// handles Ctrl+C itself. The parent ignores SIGINT and SIGTERM while the child runs and returns the child's exit
-    /// code, so Ctrl+C ends the child gracefully instead of the parent first.
+    /// handles Ctrl+C itself. The parent ignores SIGINT and passes SIGTERM on to the child, waits for it to stop and
+    /// returns the child's exit code, so the shell never returns while the child is still running.
     /// </summary>
     public static async Task<int> RunInheritedAsync(ProcessCommand command, CancellationToken cancellationToken)
     {
@@ -118,17 +115,23 @@ internal static class ChildProcess
         {
             info.ArgumentList.Add(argument);
         }
-        foreach (var (key, value) in command.Environment ?? new Dictionary<string, string>())
-        {
-            info.Environment[key] = value;
-        }
-        // The terminal sends Ctrl+C to the whole process group: keep the parent alive until the child has stopped.
+        Process? process = null;
+        // The terminal sends Ctrl+C to the whole process group: the parent stays alive until the child has stopped.
         using var ignoreInt = PosixSignalRegistration.Create(PosixSignal.SIGINT, signal => signal.Cancel = true);
-        using var ignoreTerm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal => signal.Cancel = true);
-        Process? process;
+        using var passTerm = OperatingSystem.IsWindows()
+            ? null
+            : PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
+            {
+                signal.Cancel = true;
+                if (Volatile.Read(ref process) is { } child)
+                {
+                    _ = KillUnix(child.Id, SigTerm);
+                }
+            });
+        Process? started;
         try
         {
-            process = Process.Start(info);
+            started = Process.Start(info);
         }
         catch (Win32Exception e)
         {
@@ -136,14 +139,15 @@ internal static class ChildProcess
                 $"Couldn't start {command.FileName}: {e.Message}",
                 Hint: "Install it and make sure it is on the PATH."));
         }
-        if (process is null)
+        if (started is null)
         {
             throw new CliProblemException(new CliProblem("not_found", "commandNotFound", $"Couldn't start {command.FileName}."));
         }
-        using (process)
+        Volatile.Write(ref process, started);
+        using (started)
         {
-            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            return process.ExitCode;
+            await started.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            return started.ExitCode;
         }
     }
 }

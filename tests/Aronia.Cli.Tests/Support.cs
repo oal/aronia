@@ -207,6 +207,9 @@ internal sealed class CliHarness : IDisposable
     /// <summary>The terminal width prompts see (default 80).</summary>
     public Func<int>? TerminalWidth { get; set; }
 
+    /// <summary>Puts the terminal in key mode. Default: a no-op, as a terminal that supports keys.</summary>
+    public Func<IDisposable?>? EnterKeyMode { get; set; }
+
     /// <summary>Runs the commands <c>aronia new</c> starts (dotnet --version, new install, new aronia, tool restore). Default: success with no output.</summary>
     public Func<ProcessCommand, CancellationToken, Task<ProcessResult>>? RunProcess { get; set; }
 
@@ -222,7 +225,7 @@ internal sealed class CliHarness : IDisposable
         In = input ?? TextReader.Null,
         IsInteractive = input is not null,
         ReadKey = ReadKey,
-        EnterKeyMode = () => null,
+        EnterKeyMode = EnterKeyMode ?? (() => NoopDisposable.Instance),
         TerminalWidth = TerminalWidth ?? (() => 80),
         RunProcess = RunProcess ?? ((_, _) => Task.FromResult(new ProcessResult(0, "", ""))),
         RunInheritedProcess = RunInheritedProcess ?? ((_, _) => Task.FromResult(0)),
@@ -277,6 +280,15 @@ internal sealed class CliHarness : IDisposable
             System.IO.Directory.Delete(Directory, recursive: true);
         }
         catch (IOException)
+        {
+        }
+    }
+
+    private sealed class NoopDisposable : IDisposable
+    {
+        public static readonly NoopDisposable Instance = new();
+
+        public void Dispose()
         {
         }
     }
