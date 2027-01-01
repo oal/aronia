@@ -44,7 +44,6 @@ if (searchLocale === null) {
     noIndex: result.preview !== null || own.noIndex === true,
   });
 }
-const post = page?.entry.type === "post" ? page.entry : null;
 ---
 {searchLocale !== null ? (
   <Layout head={{ title: wordsOf(searchLocale).search, noIndex: true }}>
@@ -52,13 +51,6 @@ const post = page?.entry.type === "post" ? page.entry : null;
   </Layout>
 ) : page !== null && (
   <Layout head={head} page={page.entry.id}>
-    {post && (
-      <Fragment slot="head">
-        <meta property="og:type" content="article" />
-        <meta property="og:title" content={head.title ?? undefined} />
-        <meta property="og:description" content={head.description ?? undefined} />
-      </Fragment>
-    )}
     <PageTemplate templates={templates} page={page} />
     <AroniaStatistics />
   </Layout>

@@ -2,6 +2,7 @@
 // returns (an entry's `sys.url` and `sys.alternates`, `resolve`'s route, the `routes` listing, the site from `sites`).
 
 import { withoutMarks } from "./marks.js";
+import type { ShareImage } from "./media.js";
 import type { ResolvedRedirect, RouteItem } from "./types.js";
 
 /**
@@ -118,6 +119,76 @@ function ownCanonical(page: PageLike | { entry: PageLike; route: { path: string;
   // Served at another locale's URL from its fallback's content: the canonical URL is its own, on its own origin.
   const own = page.sys.url !== null && urlLocaleOf(page) !== page.locale ? page.sys.alternates?.[page.locale] : undefined;
   return own !== undefined ? { path: own, locale: page.locale } : { path: page.sys.url, locale: urlLocaleOf(page) };
+}
+
+/** One tag in a page's head: a property (`og:title`) or a name (`twitter:card`), with its content. */
+export type MetaTag = { property: string; content: string } | { name: string; content: string };
+
+/** What a page's Open Graph tags are written from. */
+export interface OpenGraphOptions {
+  /** The document's title; `og:title` falls back to it when `shareTitle` is absent. */
+  title?: string | null | undefined;
+  description?: string | null | undefined;
+  /** `og:type`: `"website"` by default; an empty string leaves it out. */
+  type?: string | null | undefined;
+  /** The canonical URL, for `og:url`. */
+  url?: string | null | undefined;
+  /** The site's name, for `og:site_name`. */
+  siteName?: string | null | undefined;
+  /** The title link previews show, when it differs from the document's title; falls back to `title`. */
+  shareTitle?: string | null | undefined;
+  /** The page's share image. */
+  image?: ShareImage | null | undefined;
+  /** The site's share image, used when the page has none. */
+  defaultImage?: ShareImage | null | undefined;
+  /**
+   * The origin a relative image URL is made absolute on. Without one there are no image tags, rather than a path no
+   * reader of them can follow.
+   */
+  origin?: string | null | undefined;
+}
+
+/** A share image in the head: the page's, else `defaultImage`, made absolute on `origin`; null without an image or an origin. */
+export function headShareImage(
+  image: ShareImage | null | undefined,
+  defaultImage: ShareImage | null | undefined,
+  origin: string | null | undefined,
+): { url: string; alt: string | null; width: number | null; height: number | null } | null {
+  const chosen = image?.url ? image : defaultImage?.url ? defaultImage : null;
+  if (!chosen?.url || !origin) return null;
+  return {
+    url: absolute(chosen.url, origin),
+    alt: chosen.alt ?? null,
+    width: chosen.width ?? null,
+    height: chosen.height ?? null,
+  };
+}
+
+/**
+ * A page's Open Graph tags (docs/spec/07-frontend.md#seo-and-i18n-helpers): `og:title`, `og:description`, `og:type`,
+ * `og:url` and `og:site_name` from the head's values, then the share image's `og:image`, its alt text and size, and
+ * `twitter:card` (`summary_large_image`). Empty or null values are left out; `og:type` defaults to `website`. The image
+ * is the page's own, else `defaultImage`, and is only written with an origin. The cases are
+ * `tests/fixtures/seo/cases.json`.
+ */
+export function openGraph(options: OpenGraphOptions = {}): MetaTag[] {
+  const tags: MetaTag[] = [];
+  const title = options.shareTitle || options.title;
+  if (title) tags.push({ property: "og:title", content: title });
+  if (options.description) tags.push({ property: "og:description", content: options.description });
+  const type = options.type === undefined || options.type === null ? "website" : options.type;
+  if (type) tags.push({ property: "og:type", content: type });
+  if (options.url) tags.push({ property: "og:url", content: options.url });
+  if (options.siteName) tags.push({ property: "og:site_name", content: options.siteName });
+  const image = headShareImage(options.image, options.defaultImage, options.origin);
+  if (image) {
+    tags.push({ property: "og:image", content: image.url });
+    if (image.alt) tags.push({ property: "og:image:alt", content: image.alt });
+    if (image.width !== null) tags.push({ property: "og:image:width", content: String(image.width) });
+    if (image.height !== null) tags.push({ property: "og:image:height", content: String(image.height) });
+    tags.push({ name: "twitter:card", content: "summary_large_image" });
+  }
+  return tags;
 }
 
 /**

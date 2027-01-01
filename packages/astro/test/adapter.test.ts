@@ -830,6 +830,12 @@ describe("templates, the head and rich text", () => {
         { hreflang: "nb", href: "https://www.example.com/nb" },
         { hreflang: "x-default", href: "https://www.example.com/" },
       ],
+      openGraph: [
+        { property: "og:title", content: "Home" },
+        { property: "og:description", content: "About Home" },
+        { property: "og:type", content: "website" },
+        { property: "og:url", content: "https://www.example.com/" },
+      ],
       jsonLd: {
         "@context": "https://schema.org",
         "@graph": [
@@ -870,6 +876,8 @@ describe("templates, the head and rich text", () => {
           description: "About",
           noIndex: true,
           canonical: "?after=x",
+          type: "article",
+          shareTitle: "Titled for sharing",
           image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 },
         }),
       },
@@ -882,6 +890,8 @@ describe("templates, the head and rich text", () => {
       canonical: "https://www.example.com/?after=x",
       image: { url: "https://www.example.com/share.jpg", alt: "A lake", width: 1200, height: 800 },
     });
+    expect(head.openGraph).toContainEqual({ property: "og:title", content: "Titled for sharing" });
+    expect(head.openGraph).toContainEqual({ property: "og:type", content: "article" });
     // A template saying false never makes a preview or a non-indexable site indexable; a route's preview noindex wins.
     const indexable = defineTemplates<Schema>()({ landingPage: { component: () => null, head: () => ({ noIndex: false }) } });
     expect(seoHead(home, { ...pageHead<Schema>(indexable, home), site }).noIndex).toBe(false);
@@ -912,6 +922,44 @@ describe("templates, the head and rich text", () => {
       width: 10,
       height: null,
     });
+  });
+
+  it("writes the Open Graph tags with the site's name, a share title, a type and a default image", () => {
+    const origin = { origin: "https://www.example.com", origins: { en: "https://www.example.com", nb: "https://www.example.com" } };
+    const own = seoHead(home, {
+      site: origin,
+      description: "Boil it.",
+      siteName: "Jams",
+      type: "article",
+      shareTitle: "Jam on toast",
+      image: { url: "/share.jpg", alt: "A lake", width: 1200, height: 800 },
+      defaultImage: { url: "/default.jpg", alt: "Default" },
+      jsonLd: false,
+    });
+    expect(own.openGraph).toEqual([
+      { property: "og:title", content: "Jam on toast" },
+      { property: "og:description", content: "Boil it." },
+      { property: "og:type", content: "article" },
+      { property: "og:url", content: "https://www.example.com/" },
+      { property: "og:site_name", content: "Jams" },
+      { property: "og:image", content: "https://www.example.com/share.jpg" },
+      { property: "og:image:alt", content: "A lake" },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "800" },
+      { name: "twitter:card", content: "summary_large_image" },
+    ]);
+    expect(own.image).toEqual({ url: "https://www.example.com/share.jpg", alt: "A lake", width: 1200, height: 800 });
+    // Without a page image the site's default one is used, and without an origin there are no image tags at all.
+    const fallback = seoHead(home, { site: origin, defaultImage: { url: "/default.jpg", alt: "Default" }, jsonLd: false });
+    expect(fallback.image).toEqual({ url: "https://www.example.com/default.jpg", alt: "Default", width: null, height: null });
+    expect(fallback.openGraph).toContainEqual({ property: "og:image", content: "https://www.example.com/default.jpg" });
+    const nowhere = seoHead(home, { title: "Jam", defaultImage: { url: "/default.jpg" }, jsonLd: false });
+    expect(nowhere.image).toBeUndefined();
+    expect(nowhere.openGraph).toEqual([
+      { property: "og:title", content: "Jam" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "/" },
+    ]);
   });
 
   it("cuts rich text into toHtml's markup around embedded components", () => {

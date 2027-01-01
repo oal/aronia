@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using Aronia.Content;
 
@@ -40,6 +41,70 @@ internal static class SeoRules
             links.Add(new AlternateLink("x-default", SiteAddress.Absolute(fallback, address.OriginOf(xDefault))));
         }
         return links;
+    }
+
+    /// <summary>One tag in a page's head: a property (<c>og:title</c>) or a name (<c>twitter:card</c>), with its content.</summary>
+    public readonly record struct MetaTag(string Name, string Content, bool IsProperty = true);
+
+    /// <summary>
+    /// What a page's Open Graph tags are written from: the head's title, description, type, canonical URL and site
+    /// name; an optional share title; the page's share image and the site's default one; and the origin a relative
+    /// image URL goes on.
+    /// </summary>
+    public readonly record struct OpenGraphHead(string? Title, string? Description, string? Type, string? Url, string? SiteName,
+        string? ShareTitle, ShareImage? Image, ShareImage? DefaultImage, string? Origin);
+
+    /// <summary>
+    /// The page's Open Graph tags (docs/spec/07-frontend.md#seo-and-i18n-helpers): <c>og:title</c>,
+    /// <c>og:description</c>, <c>og:type</c>, <c>og:url</c> and <c>og:site_name</c> from the head's values, then the
+    /// share image's <c>og:image</c>, its alt text and size, and <c>twitter:card</c> (<c>summary_large_image</c>).
+    /// Empty or null values are left out; <c>og:type</c> defaults to <c>website</c>. The image is the page's own, else
+    /// the site's default, and is only written with an origin. The cases are <c>tests/fixtures/seo/cases.json</c>.
+    /// </summary>
+    public static IReadOnlyList<MetaTag> OpenGraph(OpenGraphHead head)
+    {
+        var tags = new List<MetaTag>();
+        var title = !string.IsNullOrEmpty(head.ShareTitle) ? head.ShareTitle : head.Title;
+        if (!string.IsNullOrEmpty(title))
+        {
+            tags.Add(new("og:title", title));
+        }
+        if (!string.IsNullOrEmpty(head.Description))
+        {
+            tags.Add(new("og:description", head.Description));
+        }
+        var type = head.Type ?? "website";
+        if (type.Length > 0)
+        {
+            tags.Add(new("og:type", type));
+        }
+        if (!string.IsNullOrEmpty(head.Url))
+        {
+            tags.Add(new("og:url", head.Url));
+        }
+        if (!string.IsNullOrEmpty(head.SiteName))
+        {
+            tags.Add(new("og:site_name", head.SiteName));
+        }
+        var image = head.Image is { Url.Length: > 0 } own ? own : head.DefaultImage is { Url.Length: > 0 } fallback ? fallback : null;
+        if (image is not null && !string.IsNullOrEmpty(head.Origin))
+        {
+            tags.Add(new("og:image", SiteAddress.Absolute(image.Url, head.Origin)));
+            if (!string.IsNullOrEmpty(image.Alt))
+            {
+                tags.Add(new("og:image:alt", image.Alt));
+            }
+            if (image.Width is { } width)
+            {
+                tags.Add(new("og:image:width", width.ToString(CultureInfo.InvariantCulture)));
+            }
+            if (image.Height is { } height)
+            {
+                tags.Add(new("og:image:height", height.ToString(CultureInfo.InvariantCulture)));
+            }
+            tags.Add(new("twitter:card", "summary_large_image", IsProperty: false));
+        }
+        return tags;
     }
 
     /// <summary>The canonical URL of a resolved page: the route's own canonical path (a fallback locale's content), else the page's URL.</summary>

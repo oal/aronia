@@ -787,5 +787,252 @@
   "robots": {
     "indexable": "User-agent: *\nAllow: /\nSitemap: https://example.com/sitemap.xml\n",
     "not": "User-agent: *\nDisallow: /\n"
-  }
+  },
+  "openGraph": [
+    {
+      "name": "every value, with the page's own image",
+      "head": {
+        "title": "Jam",
+        "description": "Boil it.",
+        "type": "article",
+        "url": "https://example.com/en/jam",
+        "siteName": "Jams",
+        "shareTitle": "Jam on toast",
+        "image": {
+          "url": "/share.jpg?w=1200&fmt=jpeg",
+          "alt": "A jar & a lid",
+          "width": 1200,
+          "height": 630
+        },
+        "defaultImage": {
+          "url": "https://cdn.example.net/default.jpg"
+        },
+        "origin": "https://example.com"
+      },
+      "expected": [
+        {
+          "property": "og:title",
+          "content": "Jam on toast"
+        },
+        {
+          "property": "og:description",
+          "content": "Boil it."
+        },
+        {
+          "property": "og:type",
+          "content": "article"
+        },
+        {
+          "property": "og:url",
+          "content": "https://example.com/en/jam"
+        },
+        {
+          "property": "og:site_name",
+          "content": "Jams"
+        },
+        {
+          "property": "og:image",
+          "content": "https://example.com/share.jpg?w=1200&fmt=jpeg"
+        },
+        {
+          "property": "og:image:alt",
+          "content": "A jar & a lid"
+        },
+        {
+          "property": "og:image:width",
+          "content": "1200"
+        },
+        {
+          "property": "og:image:height",
+          "content": "630"
+        },
+        {
+          "name": "twitter:card",
+          "content": "summary_large_image"
+        }
+      ]
+    },
+    {
+      "name": "the defaults: website, the title as the share title, and the site's image when the page has none",
+      "head": {
+        "title": "Jam",
+        "url": "/en/jam",
+        "defaultImage": {
+          "url": "/default.jpg",
+          "alt": "A jar",
+          "width": 1200,
+          "height": 630
+        },
+        "origin": "https://example.com"
+      },
+      "expected": [
+        {
+          "property": "og:title",
+          "content": "Jam"
+        },
+        {
+          "property": "og:type",
+          "content": "website"
+        },
+        {
+          "property": "og:url",
+          "content": "/en/jam"
+        },
+        {
+          "property": "og:image",
+          "content": "https://example.com/default.jpg"
+        },
+        {
+          "property": "og:image:alt",
+          "content": "A jar"
+        },
+        {
+          "property": "og:image:width",
+          "content": "1200"
+        },
+        {
+          "property": "og:image:height",
+          "content": "630"
+        },
+        {
+          "name": "twitter:card",
+          "content": "summary_large_image"
+        }
+      ]
+    },
+    {
+      "name": "an absolute image is kept, with only the size it has",
+      "head": {
+        "title": "Jam",
+        "image": {
+          "url": "https://media.example.com/a.jpg?v=ab12",
+          "width": 640
+        },
+        "origin": "https://example.com"
+      },
+      "expected": [
+        {
+          "property": "og:title",
+          "content": "Jam"
+        },
+        {
+          "property": "og:type",
+          "content": "website"
+        },
+        {
+          "property": "og:image",
+          "content": "https://media.example.com/a.jpg?v=ab12"
+        },
+        {
+          "property": "og:image:width",
+          "content": "640"
+        },
+        {
+          "name": "twitter:card",
+          "content": "summary_large_image"
+        }
+      ]
+    },
+    {
+      "name": "no origin: no image tags, the rest stay",
+      "head": {
+        "title": "Jam",
+        "description": "Boil it.",
+        "url": "/en/jam",
+        "image": {
+          "url": "/share.jpg",
+          "alt": "A jar"
+        },
+        "defaultImage": {
+          "url": "/default.jpg"
+        },
+        "origin": null
+      },
+      "expected": [
+        {
+          "property": "og:title",
+          "content": "Jam"
+        },
+        {
+          "property": "og:description",
+          "content": "Boil it."
+        },
+        {
+          "property": "og:type",
+          "content": "website"
+        },
+        {
+          "property": "og:url",
+          "content": "/en/jam"
+        }
+      ]
+    },
+    {
+      "name": "an empty page image's URL uses the default image",
+      "head": {
+        "title": "Jam",
+        "image": {
+          "url": ""
+        },
+        "defaultImage": {
+          "url": "/default.jpg",
+          "alt": "A jar"
+        },
+        "origin": "https://example.com"
+      },
+      "expected": [
+        {
+          "property": "og:title",
+          "content": "Jam"
+        },
+        {
+          "property": "og:type",
+          "content": "website"
+        },
+        {
+          "property": "og:image",
+          "content": "https://example.com/default.jpg"
+        },
+        {
+          "property": "og:image:alt",
+          "content": "A jar"
+        },
+        {
+          "name": "twitter:card",
+          "content": "summary_large_image"
+        }
+      ]
+    },
+    {
+      "name": "an empty share title falls back to the title",
+      "head": {
+        "title": "Jam",
+        "shareTitle": "",
+        "type": "website"
+      },
+      "expected": [
+        {
+          "property": "og:title",
+          "content": "Jam"
+        },
+        {
+          "property": "og:type",
+          "content": "website"
+        }
+      ]
+    },
+    {
+      "name": "empty values leave out every tag it can",
+      "head": {
+        "title": "",
+        "description": "",
+        "type": "",
+        "url": "",
+        "siteName": "",
+        "shareTitle": "",
+        "origin": "https://example.com"
+      },
+      "expected": []
+    }
+  ]
 }

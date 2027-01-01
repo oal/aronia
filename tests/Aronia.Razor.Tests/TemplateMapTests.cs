@@ -65,6 +65,36 @@ public sealed class TemplateMapTests
     }
 
     [Fact]
+    public async Task A_page_head_writes_open_graph_tags_and_falls_back_to_the_sites_default_image()
+    {
+        await using var host = await SiteHost.StartAsync(site =>
+        {
+            site.SiteName = "Jams";
+            site.DefaultShareImage = new ShareImage("/default.jpg", "A jar", 1200, 630);
+        }).SeededAsync();
+        var page = (await host.GetAsync("/en/jam")).Text;
+        var head = page[..page.IndexOf("</head>", StringComparison.Ordinal)];
+        Assert.Contains("<meta property=\"og:title\" content=\"Jam\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:description\" content=\"Boil it.\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:type\" content=\"article\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:url\" content=\"https://www.example.com/en/jam\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:site_name\" content=\"Jams\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:image\" content=\"https://www.example.com/default.jpg\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:image:alt\" content=\"A jar\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:image:width\" content=\"1200\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:image:height\" content=\"630\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta name=\"twitter:card\" content=\"summary_large_image\"", head, StringComparison.Ordinal);
+
+        // The page's own share image wins over the site's default one.
+        await host.PictureAsync("jam");
+        var withPicture = (await host.GetAsync("/en/jam")).Text;
+        var own = Regex.Match(withPicture, "property=\"og:image\" content=\"([^\"]+)\"").Groups[1].Value;
+        Assert.Matches("^https://www\\.example\\.com/.+&amp;preset=card&amp;fmt=jpeg$", own);
+        Assert.DoesNotContain("default.jpg", withPicture, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:image:alt\" content=\"A &quot;jar&quot;\"", withPicture, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_picture_asks_only_for_what_the_host_renders()
     {
         await using var host = await SiteHost.StartAsync().SeededAsync();

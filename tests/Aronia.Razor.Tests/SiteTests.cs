@@ -38,6 +38,11 @@ public sealed class SiteTests
         Assert.Contains("<link rel=\"alternate\" hreflang=\"nb\" href=\"https://www.example.com/nb/syltetoy\"", head, StringComparison.Ordinal);
         Assert.Contains("<link rel=\"alternate\" hreflang=\"x-default\" href=\"https://www.example.com/en/jam\"", head, StringComparison.Ordinal);
         Assert.Contains("<meta property=\"og:title\" content=\"Jam\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:description\" content=\"Boil it.\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:type\" content=\"article\"", head, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:url\" content=\"https://www.example.com/en/jam\"", head, StringComparison.Ordinal);
+        Assert.Single(Regex.Matches(head, "property=\"og:title\""));
+        Assert.Single(Regex.Matches(head, "property=\"og:url\""));
         Assert.DoesNotContain("noindex", head, StringComparison.Ordinal);
 
         // The body: its own layout, includes two references deep, rich text with a component whose view includes one, a link.
@@ -66,6 +71,15 @@ public sealed class SiteTests
         Assert.Contains("<a href=\"/en/jam\">Jam</a>", home.Text, StringComparison.Ordinal);
         Assert.Contains(home.Tags, t => t.StartsWith("l:main:story:en", StringComparison.Ordinal));
         Assert.DoesNotContain("wide", home.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Open_graph_tags_are_escaped()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync(Page("story", "evil", "home", "</script><script>alert(1)</script>", "\"rank\": 9, \"intro\": \"<!-- <script> & å\""));
+        var page = await host.GetAsync("/en/evil");
+        Assert.Contains("<meta property=\"og:title\" content=\"&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;\"", page.Text, StringComparison.Ordinal);
+        Assert.Contains("<meta property=\"og:description\" content=\"&lt;!-- &lt;script&gt; &amp; å\"", page.Text, StringComparison.Ordinal);
     }
 
     [Fact]
