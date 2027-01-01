@@ -351,11 +351,14 @@ public sealed class TestDatabase : IAsyncDisposable
     /// Gives a template's services what a host has and they lack: a configuration (empty), and in place of a blob store the host
     /// makes when it is first asked for (S3, Azure) one in a folder, since a template stores no files and the host's may be set up in its configuration only.
     /// It is development, as a test host is: elsewhere a module may ask for settings an empty configuration doesn't have.
+    /// The test's logger providers are removed: the template runs the startup code once to migrate and apply the schema, and
+    /// its logs belong to that preparation, not to the host the test starts and asserts on.
     /// </summary>
     internal static void PrepareTemplate(IServiceCollection services)
     {
         services.TryAddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
         services.Configure<Aronia.AspNetCore.AroniaHostOptions>(o => o.EnvironmentKind = Aronia.AspNetCore.EnvironmentKind.Development);
+        services.RemoveAll<ILoggerProvider>();
         // A store that was made already (a folder's) needs nothing.
         if (services.LastOrDefault(s => s.ServiceType == typeof(IBlobStore)) is { ImplementationInstance: null })
         {

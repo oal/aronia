@@ -8,6 +8,8 @@
   `.WithCreateParameterModifier(ContainerRuntime.KeepLog)`: journald, often Podman's default, drops log lines on a busy machine.
 - `AroniaTestHost.RestartAsync()` starts a new host over the same database (a deploy), and `RemoteAddress` sets the
   address requests come from (loopback by default; an unknown one isn't loopback).
+- A test's logger providers reach its host only, not the template database's startup (`TestDatabase.PrepareTemplate`
+  removes them): a warning logged once per startup appears once in the test's logs, even when the test makes the template.
 - `AroniaTestHost` runs the `web` role only: call `ScheduledPublisher.RunDueAsync` after advancing the fake clock (and
   `RunProcessor.RunPendingAsync` for runs), or pass `Aronia:Roles = web,worker` to run the worker loops.
 - The same goes for the job and webhook loops: tests call `JobScheduler.RunPendingAsync` (or `RunDueAsync` after advancing the
