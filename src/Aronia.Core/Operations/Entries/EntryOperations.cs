@@ -375,6 +375,47 @@ public sealed record AddLocale : IOperation<EntryWriteResult>, IValidatableOpera
     }
 }
 
+[Operation("entries.alignList", Effect = Effect.Write, Scope = Scopes.ContentWrite,
+    Summary = "Align the languages of one localized component list of an entry, with or without [Matched]: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Without [Matched] it aligns as if the attribute were on; to turn [Matched] on, ask the plan with the new model first (dotnet Site.dll schema check, or schema.plan on a host running it) to name the entries, run entries.alignList for each, publish them, then deploy the model with [Matched]. Every changed language is checkpointed first, and the result names each version (checkpoints) for entries.restoreVersion. Writes drafts only (the shared draft or a changeset's); publish them to make them live.")]
+[HttpEndpoint("POST", "entries/{entry}/align-list")]
+[OperationExample("Align a form's inputs from Norwegian", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "field": "inputs", "from": "nb" }""")]
+[OperationExample("Align in a changeset", """{ "entry": "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90", "field": "inputs", "from": "en", "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01" }""")]
+[OperationReasons(UsageReason.UnknownField, UsageReason.BadInput, UsageReason.NotSupported, UsageReason.BadRef, UsageReason.ReadOnlyField, ValidationReason.FieldInvalid,
+    ConflictReason.RevisionMismatch, ConflictReason.FieldConflict, ConflictReason.ChangesetNotOpen, NotFoundReason.Entry, NotFoundReason.Changeset,
+    RefusedReason.MissingPermission, RefusedReason.DraftLeased)]
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record AlignList : IOperation<EntryWriteResult>, IValidatableOperation
+{
+    public required EntryRef Entry { get; init; }
+
+    /// <summary>The field's key: a localized Components field, with or without [Matched].</summary>
+    public required string Field { get; init; }
+
+    /// <summary>The language whose items, order and invariant values come first; items only other languages have are put after them.</summary>
+    public required string From { get; init; }
+
+    [Description(BaseRevisions.Description)]
+    public long? BaseRevision { get; init; }
+
+    /// <summary>The changeset to write to; its languages are aligned in its drafts. Without one the shared drafts are aligned.</summary>
+    public Guid? Changeset { get; init; }
+
+    /// <summary><c>shared</c> for the shared draft. With neither this nor <c>changeset</c>, the policy chooses (agents write to their per-client changeset).</summary>
+    public string? Target { get; init; }
+
+    public IEnumerable<ProblemError> Validate()
+    {
+        foreach (var error in WriteTargets.Validate(Target))
+        {
+            yield return error;
+        }
+        if (BaseRevision is < 0)
+        {
+            yield return new ProblemError("/baseRevision", "badInput", "'baseRevision' can't be negative");
+        }
+    }
+}
+
 [McpTool("set_publish_until", Title = "Set when an entry stops being published",
     Description = "Set when an entry, or chosen languages, stops being published, or cancel it with null. It is kept with the published entry: later publishes keep it, and taking it down clears it. With a changeset (or for an agent) it is recorded there as a change of its own and applies when the changeset publishes; in the shared draft it applies now, through publishing, and needs the approval a publish does. A time is refused where the unpublish would be refused then.")]
 [Operation("entries.setPublishUntil", Effect = Effect.Publish, Scope = Scopes.ContentPublish,

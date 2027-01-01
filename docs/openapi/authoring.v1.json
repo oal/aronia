@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:46d33a8a9ee59d9ee0c2790325b057cf1ef5898ae5bd8d977042d2b347887d1f"
+    "x-aronia-catalog-hash": "sha256:16a47dbce3c734fb983c85516a2efe3ea82fde15d61333b5b1618d7d64d072bd"
   },
   "servers": [
     {
@@ -3732,6 +3732,143 @@
           "conflict/changesetNotOpen",
           "not_found/entry",
           "not_found/component",
+          "not_found/changeset",
+          "refused/missingPermission",
+          "refused/draftLeased"
+        ]
+      }
+    },
+    "/entries/{entry}/align-list": {
+      "post": {
+        "operationId": "entries.alignList",
+        "summary": "Align the languages of one localized component list of an entry, with or without [Matched]: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Without [Matched] it aligns as if the attribute were on; to turn [Matched] on, ask the plan with the new model first (dotnet Site.dll schema check, or schema.plan on a host running it) to name the entries, run entries.alignList for each, publish them, then deploy the model with [Matched]. Every changed language is checkpointed first, and the result names each version (checkpoints) for entries.restoreVersion. Writes drafts only (the shared draft or a changeset's); publish them to make them live.",
+        "tags": [
+          "entries"
+        ],
+        "parameters": [
+          {
+            "name": "entry",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+              "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+              "examples": [
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+                "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+                "/docs/routes"
+              ],
+              "x-aronia-reason": "badRef"
+            }
+          },
+          {
+            "name": "If-Match",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The draft revision the change is based on, as read where it is written: with the same changeset, or without one for the shared draft; fills baseRevision."
+          },
+          {
+            "name": "dryRun",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "Run for real in a transaction that is rolled back (or send Aronia-Dry-Run: true)."
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A retry with the same key and input returns the stored result for 24 hours; another input with the key is a conflict."
+          },
+          {
+            "name": "Aronia-Confirm-Token",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The confirm token from a dry run of the same call, where the policy asks for one."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntriesAlignListBody"
+              },
+              "examples": {
+                "example1": {
+                  "summary": "Align a form's inputs from Norwegian",
+                  "value": {
+                    "field": "inputs",
+                    "from": "nb"
+                  }
+                },
+                "example2": {
+                  "summary": "Align in a changeset",
+                  "value": {
+                    "field": "inputs",
+                    "from": "en",
+                    "changeset": "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e01"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The result (a dry run returns the same, with Aronia-Dry-Run: true and, for publishing and destructive operations, Aronia-Confirm-Token)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntriesAlignListResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "A problem (RFC 9457) with a typed reason",
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            }
+          }
+        },
+        "x-aronia-effect": "write",
+        "x-aronia-scope": "content:write",
+        "x-aronia-permissions": [
+          "content.write"
+        ],
+        "x-aronia-idempotent": false,
+        "x-aronia-dry-run": true,
+        "x-aronia-destructive": false,
+        "x-aronia-long-running": false,
+        "x-aronia-no-agents": false,
+        "x-aronia-reasons": [
+          "usage/unknownField",
+          "usage/badInput",
+          "usage/notSupported",
+          "usage/badRef",
+          "usage/readOnlyField",
+          "validation/fieldInvalid",
+          "conflict/revisionMismatch",
+          "conflict/fieldConflict",
+          "conflict/changesetNotOpen",
+          "not_found/entry",
           "not_found/changeset",
           "refused/missingPermission",
           "refused/draftLeased"
@@ -27811,6 +27948,16 @@
                   ]
                 }
               },
+              "checkpoints": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "uuid"
+                }
+              },
               "changes": {
                 "type": "array",
                 "items": {
@@ -28810,6 +28957,16 @@
                     "revision",
                     "changedFields"
                   ]
+                }
+              },
+              "checkpoints": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "additionalProperties": {
+                  "type": "string",
+                  "format": "uuid"
                 }
               },
               "changes": {
@@ -31419,6 +31576,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -32435,6 +32602,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -32943,6 +33120,1016 @@
         "additionalProperties": false,
         "required": [
           "locale"
+        ]
+      },
+      "EntriesAlignListInput": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "string",
+            "description": "An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page.",
+            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}(@[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|:[A-Za-z0-9-]+)?|/.*|[A-Za-z][A-Za-z0-9_-]*:/.*)$",
+            "examples": [
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90",
+              "0195f3a2-5b1c-7d2e-8f3a-4b5c6d7e8f90:nb",
+              "/docs/routes"
+            ],
+            "x-aronia-reason": "badRef"
+          },
+          "field": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "baseRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "entry",
+          "field",
+          "from"
+        ],
+        "additionalProperties": false
+      },
+      "EntriesAlignListResult": {
+        "type": "object",
+        "properties": {
+          "entry": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "type": {
+                "type": "string"
+              },
+              "locale": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "sys": {
+                "type": "object",
+                "properties": {
+                  "site": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "visibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "effectiveVisibility": {
+                    "type": "array",
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "publishUntil": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilEntry": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilLocale": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "publishUntilFailed": {
+                    "type": [
+                      "object",
+                      "null"
+                    ]
+                  },
+                  "publishUntilChanged": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "visibilityChanged": {
+                    "type": "boolean"
+                  },
+                  "version": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer"
+                  },
+                  "status": {
+                    "enum": [
+                      "unpublished",
+                      "published",
+                      "changed"
+                    ]
+                  },
+                  "title": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "url": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "address": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "addressNeeds": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "alternates": {
+                    "type": "object",
+                    "additionalProperties": {
+                      "type": "string"
+                    }
+                  },
+                  "locales": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "createdAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "updatedAt": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "publishedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "firstPublishedAt": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "date-time"
+                  },
+                  "parent": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "format": "uuid"
+                  },
+                  "leases": {
+                    "type": [
+                      "array",
+                      "null"
+                    ],
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "locale": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "layer": {
+                          "type": [
+                            "string",
+                            "null"
+                          ],
+                          "format": "uuid"
+                        },
+                        "field": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "actor": {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "enum": [
+                                "user",
+                                "service",
+                                "system"
+                              ]
+                            },
+                            "id": {
+                              "type": "string"
+                            },
+                            "client": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            },
+                            "origin": {
+                              "type": [
+                                "string",
+                                "null"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "id",
+                            "client"
+                          ]
+                        },
+                        "name": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
+                        "since": {
+                          "type": "string",
+                          "format": "date-time"
+                        },
+                        "expiresAt": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      },
+                      "required": [
+                        "locale",
+                        "layer",
+                        "field",
+                        "actor",
+                        "name",
+                        "since",
+                        "expiresAt"
+                      ]
+                    }
+                  },
+                  "conflicts": {
+                    "type": [
+                      "array",
+                      "null"
+                    ]
+                  },
+                  "rights": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "variant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "invariant": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "matchedItems": {
+                        "type": "boolean"
+                      },
+                      "duplicate": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "variant",
+                      "invariant",
+                      "matchedItems"
+                    ]
+                  }
+                },
+                "required": [
+                  "site",
+                  "version",
+                  "revision",
+                  "status",
+                  "title",
+                  "url",
+                  "createdAt",
+                  "updatedAt",
+                  "publishedAt",
+                  "firstPublishedAt",
+                  "parent"
+                ]
+              },
+              "fields": {
+                "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "type",
+              "locale",
+              "sys",
+              "fields"
+            ]
+          },
+          "target": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string"
+              },
+              "changeset": {
+                "type": [
+                  "object",
+                  "null"
+                ],
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "owner": {
+                    "type": [
+                      "object",
+                      "null"
+                    ],
+                    "properties": {
+                      "kind": {
+                        "enum": [
+                          "user",
+                          "service",
+                          "system"
+                        ]
+                      },
+                      "id": {
+                        "type": "string"
+                      },
+                      "client": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      },
+                      "origin": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "id",
+                      "client"
+                    ]
+                  }
+                },
+                "required": [
+                  "id",
+                  "title"
+                ]
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          "draft": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "revision": {
+                "type": "integer"
+              },
+              "changedFields": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "conflicts": {
+                "type": "array"
+              }
+            },
+            "required": [
+              "revision",
+              "changedFields",
+              "conflicts"
+            ]
+          },
+          "otherLocales": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "locale": {
+                  "type": "string"
+                },
+                "revision": {
+                  "type": "integer"
+                },
+                "changedFields": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "locale",
+                "revision",
+                "changedFields"
+              ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          "changes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "before": true,
+                "after": true,
+                "component": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "withheld": {
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "path",
+                "before",
+                "after"
+              ]
+            }
+          },
+          "sideEffects": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EntriesAlignListResult/properties/changes/items"
+            }
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "code": {
+                  "type": "string"
+                },
+                "path": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "message": {
+                  "type": "string"
+                },
+                "count": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "entries": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                },
+                "entry": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "target": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "format": "uuid"
+                },
+                "locales": {
+                  "type": [
+                    "array",
+                    "null"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "readers": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "in": {
+                      "type": "string"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesAlignListResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesAlignListResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "restrictedBy": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "entry": {
+                            "type": "string",
+                            "format": "uuid"
+                          },
+                          "title": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "entry",
+                          "title"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "in",
+                    "before",
+                    "after",
+                    "restrictedBy"
+                  ]
+                }
+              },
+              "required": [
+                "code",
+                "path",
+                "message"
+              ]
+            }
+          },
+          "links": {
+            "type": "object",
+            "properties": {
+              "preview": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "admin": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "live": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "preview",
+              "admin",
+              "live"
+            ]
+          },
+          "undo": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "operation": {
+                "type": "string"
+              },
+              "input": {
+                "type": "object"
+              },
+              "withheld": {
+                "type": [
+                  "array",
+                  "null"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "operation",
+              "input"
+            ]
+          },
+          "published": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "version": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "number": {
+                "type": "integer"
+              },
+              "routes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "site",
+                    "locale",
+                    "path"
+                  ]
+                }
+              },
+              "parts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "locale": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "locale",
+                    "version",
+                    "number"
+                  ]
+                }
+              },
+              "locales": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "version",
+              "number",
+              "routes"
+            ]
+          },
+          "with": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "entry": {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                "type": {
+                  "type": "string"
+                },
+                "published": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "number": {
+                      "type": "integer"
+                    },
+                    "routes": {
+                      "$ref": "#/components/schemas/EntriesAlignListResult/properties/published/properties/routes"
+                    },
+                    "parts": {
+                      "$ref": "#/components/schemas/EntriesAlignListResult/properties/published/properties/parts"
+                    },
+                    "locales": {
+                      "$ref": "#/components/schemas/EntriesAlignListResult/properties/published/properties/locales"
+                    }
+                  },
+                  "required": [
+                    "version",
+                    "number",
+                    "routes"
+                  ]
+                },
+                "changes": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/EntriesAlignListResult/properties/changes/items"
+                  }
+                },
+                "unchanged": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "entry",
+                "type",
+                "published",
+                "changes",
+                "unchanged"
+              ]
+            }
+          },
+          "moved": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "routes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "site": {
+                      "type": "string"
+                    },
+                    "locale": {
+                      "type": "string"
+                    },
+                    "from": {
+                      "type": "string"
+                    },
+                    "to": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "site",
+                    "locale",
+                    "from",
+                    "to"
+                  ]
+                }
+              },
+              "total": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "routes",
+              "total"
+            ]
+          },
+          "visibility": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "before": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "after": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "widens": {
+                "type": "boolean"
+              },
+              "pages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "entry": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "before": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesAlignListResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "after": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EntriesAlignListResult/properties/entry/properties/sys/properties/effectiveVisibility/items"
+                      }
+                    },
+                    "widens": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "entry",
+                    "before",
+                    "after",
+                    "widens"
+                  ]
+                }
+              },
+              "count": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "before",
+              "after",
+              "widens",
+              "pages",
+              "count"
+            ]
+          },
+          "unchanged": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "entry",
+          "draft",
+          "changes",
+          "warnings",
+          "links",
+          "undo",
+          "unchanged",
+          "dryRun"
+        ]
+      },
+      "EntriesAlignListBody": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string"
+          },
+          "from": {
+            "type": "string"
+          },
+          "baseRevision": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own."
+          },
+          "changeset": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid"
+          },
+          "target": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "field",
+          "from"
         ]
       },
       "EntriesApproversInput": {
@@ -33547,6 +34734,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -34496,6 +35693,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -35597,6 +36804,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -38200,6 +39417,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -39252,6 +40479,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -40269,6 +41506,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -41246,6 +42493,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -42242,6 +43499,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -43767,6 +45034,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -44757,6 +46034,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {
@@ -46102,6 +47389,16 @@
               ]
             }
           },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
           "changes": {
             "type": "array",
             "items": {
@@ -47188,6 +48485,16 @@
                 "revision",
                 "changedFields"
               ]
+            }
+          },
+          "checkpoints": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "additionalProperties": {
+              "type": "string",
+              "format": "uuid"
             }
           },
           "changes": {

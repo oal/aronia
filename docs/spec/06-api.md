@@ -135,6 +135,7 @@ The catalog today:
 | `redirects.list` | Read | `GET /redirects` (`site`, `q`, `origin` (`manual` or `moved`), `status`, `editedBy`, `changeset`, `limit`, `cursor`): the redirects people made, then those moved pages left ([below](#redirects)) |
 | `redirects.check` | Read | `GET /redirects/check` (`address`, `site`, `locale`, `changeset`): where an address leads on the published site, step by step ([below](#redirects)) |
 | `entries.update` | Write | `PATCH /entries/{entry}` |
+| `entries.alignList` | Write | `POST /entries/{entry}/align-list` (`field`, `from`, `baseRevision`, `changeset`, `target`): aligns a localized component list's languages from one in drafts, matched or not ([03](03-content-model.md#components)) |
 | `entries.validate` | Read | `POST /entries/{entry}/validate`: what stops the shared drafts from being published, `with` others too, and `locales`/`invariant` for the first entry (others keep all pending parts); not what only publishing has (approval, locks) |
 | `entries.publish` | Publish | `POST /entries/{entry}/publish` (`locales`, `invariant`; `publishUntil` sets the end time with the publish, [03](03-content-model.md#publish-until), on `locales` or `publishUntilLocales`: later publishes keep it, and one already past is refused with `publishUntilPassed`; `with`, up to 100 more entries in the same transaction, [below](#publishing-entries-together)) |
 | `entries.addLocale` | Write | `POST /entries/{entry}/locales` (201) |
@@ -683,29 +684,27 @@ A **refusal** (`refused`) is deliberate and final for that actor. Agents are tol
   moved on but none of the top-level fields it touches changed since that revision; otherwise it is
   `conflict`/`fieldConflict`, naming the fields and both values. (Patches address components by key, but in v1
   conflicts are detected per top-level field, so a component list counts as one field.) A full replace needs the exact revision (`revisionMismatch`). Responses carry `ETag`.
-- **A revision belongs to the view it was read in.** The shared draft and each changeset have their own for an entry, so
+- **A revision belongs to the view it was read in.** The shared draft and each changeset have their own, so
   `baseRevision` is the `sys.revision` of a read where the write goes: `entries.get` with the same `changeset`, or without
   one for the shared draft. A revision newer than that view's is refused (`revisionMismatch`), even when the changeset has
-  no draft of the entry: it shows what is published, not the shared draft the caller read, and a write forks that. A part
-  that was never published shows its default values there, at revision 0 (an unpublished one what it was last published
-  as), but a patch of it forks the shared draft: it takes the shared draft's values for the fields it doesn't set, and the
-  refusal says so. A refused
+  no draft of the entry: it shows what is published, not the shared draft the caller read (a write forks it). A
+  never-published part shows its default values there, at revision 0 (an unpublished one what it was last published
+  as); a patch of it forks the shared draft, taking its values for fields it doesn't set, and the refusal says so. A refused
   `baseRevision` (`revisionMismatch` or `fieldConflict`, on `entries.update`, `entries.replacePart`,
-  `entries.restoreVersion` and `drafts.resolveConflicts`) names that view, and its `fix` is the `entries.get` that reads it.
+  `entries.restoreVersion`, `drafts.resolveConflicts` and `entries.alignList`) names that view, and its `fix` is the `entries.get` that reads it.
   When an agent's untargeted write would have opened its per-client changeset, the refusal rolled that back, so it names
-  no id and the `fix` is `changesets.create`: create one changeset for the work, or use one already created for it, read
-  the entry there, and name that changeset in every later write (a named changeset doesn't become the per-client one).
-- **Which layer a revision was written in** is read from the event log, the one place that keeps it: `entry.draftSaved`
+  no id and the `fix` is `changesets.create`: create one changeset for the work (or use one already created), read the
+  entry there, and name it in every later write (a named changeset doesn't become the per-client one).
+- **Which layer a revision was written in** is read from the event log: `entry.draftSaved`
   and `changeset.entryAdded` carry the entry, the changeset (none for the shared draft) and the `revision`. A patch that
   changes something is refused (`revisionMismatch`) when its `baseRevision` was written in another layer than the one it
   goes to, even though that number is no newer than the view's own and no field changed since: it says nothing of what
-  this view showed. That holds when both views show the same values too, as right after a direct publish, when the shared
-  draft still shows its last save's number and a changeset without a draft of the entry shows the publish's. These are
-  never refused for that:
+  this view showed. That holds when both views show the same values, as after a direct publish, when the shared draft
+  shows its last save's number and a changeset without a draft shows the publish's. These are never refused for that:
   - a revision the view has shown, however old, whatever has changed in it since;
-  - a revision a publish took. A publish changes what every view without a draft of the part shows, and rebases the
-    drafts of the others, so its number may have been read in any of them. A base read after a publish in one view is
-    therefore not told from the same number read in another;
+  - a revision a publish took: it changes what every view without a draft of the part shows and rebases the others'
+    drafts, so its number may have been read in any of them, and a base read after a publish in one view isn't told
+    from the same number in another;
   - a revision with no such event: 0, a schema plan's, and one whose event `Aronia:Retention:DraftEvents` (90 days) has
     removed. Such a base is checked by the rules above alone.
 
@@ -780,8 +779,8 @@ the first one's id and number at the top for single-part entries, the locales th
   for all parts it changes), and its changed fields, empty when a carry returns it to its published version and
   deletes the draft. Every entry write carries it; creates, duplicates and `entries.addLocale`
   with `from` report it empty; dry runs match. A carry warns `matchedListKeys`, and `textsLost` naming each language
-  whose texts it removed or replaced ([03](03-content-model.md#components)). A non-live
-  carried-only language left out warns `languageNotLive`; its carry `textsLost`.
+  whose texts it removed or replaced. A non-live carried-only language left out warns `languageNotLive`; its carry
+  `textsLost`.
 - `changes` lists exactly what this write changed, per component by key, from the same differ as
   `changesets.diff`: list ops and a list set whole show the items inserted (`before` null), removed (`after` null)
   and changed inside, and the list's order (`sections#order`) unless it is the old list with removed items dropped
@@ -980,7 +979,7 @@ How large an operation's input may be is part of its definition (`MaxInputBytes`
 | Operations | Bytes of JSON |
 |---|---|
 | `plans.apply`, `plans.check`, `sync.push` | 30 000 000, or `Aronia:Plans:MaxRequestBytes` (both plan operations) and `Aronia:Sync:MaxRequestBytes` |
-| `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `drafts.resolveConflicts`, `graphql.registerDocuments` | 16 MiB |
+| `entries.create`, `entries.update`, `entries.replacePart`, `entries.addLocale`, `entries.alignList`, `drafts.resolveConflicts`, `graphql.registerDocuments` | 16 MiB |
 | Every other | 1 MiB |
 
 - A larger body is `usage`/`tooComplex`. An actor who may not run the operation whatever its input is refused before the body is read.
@@ -1033,16 +1032,15 @@ real call may give different new keys. A list that `set` or `unset` names, or on
 (`sections[k:7Hq2]` with an op on `sections[k:7Hq2].items`), can't also take ops (`usage`/`badPath`). Conflicts are
 detected per top-level field, so a component list counts as one field.
 
-A matched-list write changes the entry's other languages in the layer written, as [03](03-content-model.md#components)
-describes.
+A matched-list write changes the entry's other languages in that layer ([03](03-content-model.md#components)).
 
 `components.extract` turns an embedded component (found by key anywhere in the entry's component fields) into a
-shared component entry of its type (which must be standalone), and puts a reference to it in its place under the same
-key; `components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
+standalone shared entry of its type, replacing it with a reference under the same key;
+`components.inline` replaces a shared component reference with an embedded copy of its fields. Both write like
 `entries.update` (shared draft, changeset, or an agent's changeset) and return `{ entry, component, path }`. On a
-matched list both are done in every language the layer has, each language keeping its own texts, and `otherLocales`
-names the other languages changed; extracting is refused when an invariant field of the shared type differs between
-languages, as [03](03-content-model.md#components) says.
+matched list both act in every language of the layer, each keeping its texts, and `otherLocales` names the others
+changed; extracting is refused when an invariant field of the shared type differs between languages
+([03](03-content-model.md#components)).
 Rich text accepts the AST, or Markdown or HTML for agents and imports (`{ "$markdown": "## Intro\n…" }`, `{ "$html": "<h2>Intro</h2>" }`). Markdown is
 converted losslessly for its subset, and the result reports what it couldn't express. The domain core
 converts it (`Aronia.Content.Markdown`, the same parser as `fromMarkdown` in `@aronia-cms/richtext`, checked against the

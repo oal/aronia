@@ -2402,6 +2402,7 @@ export interface ComponentsExtractResult {
       revision: number;
       changedFields: string[];
     })[];
+    checkpoints?: { [key: string]: string } | null;
     changes: ({
       path: string;
       before: JsonValue;
@@ -2604,6 +2605,7 @@ export interface ComponentsInlineResult {
       revision: number;
       changedFields: string[];
     })[];
+    checkpoints?: { [key: string]: string } | null;
     changes: ({
       path: string;
       before: JsonValue;
@@ -3102,6 +3104,7 @@ export interface DraftsResolveConflictsResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3301,6 +3304,208 @@ export interface EntriesAddLocaleResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
+  changes: ({
+    path: string;
+    before: JsonValue;
+    after: JsonValue;
+    component?: string | null;
+    withheld?: boolean | null;
+  })[];
+  sideEffects?: ({
+    path: string;
+    before: JsonValue;
+    after: JsonValue;
+    component?: string | null;
+    withheld?: boolean | null;
+  })[];
+  warnings: ({
+    code: string;
+    path: string | null;
+    message: string;
+    count?: number | null;
+    entries?: string[] | null;
+    entry?: string | null;
+    target?: string | null;
+    locales?: string[] | null;
+    readers?: {
+      in: string;
+      before: (string[])[];
+      after: (string[])[];
+      restrictedBy: ({
+        entry: string;
+        title: string | null;
+      })[];
+    } | null;
+  })[];
+  links: {
+    preview: string | null;
+    admin: string | null;
+    live: string | null;
+  };
+  undo: {
+    operation: string;
+    input: { [key: string]: JsonValue };
+    withheld?: string[] | null;
+  } | null;
+  published?: {
+    version: string;
+    number: number;
+    routes: ({
+      site: string;
+      locale: string;
+      path: string;
+    })[];
+    parts?: ({
+      locale: string | null;
+      version: string;
+      number: number;
+    })[];
+    locales?: string[];
+  } | null;
+  with?: ({
+    entry: string;
+    type: string;
+    published: {
+      version: string;
+      number: number;
+      routes: ({
+        site: string;
+        locale: string;
+        path: string;
+      })[];
+      parts?: ({
+        locale: string | null;
+        version: string;
+        number: number;
+      })[];
+      locales?: string[];
+    } | null;
+    changes: ({
+      path: string;
+      before: JsonValue;
+      after: JsonValue;
+      component?: string | null;
+      withheld?: boolean | null;
+    })[];
+    unchanged: boolean;
+  })[] | null;
+  moved?: {
+    routes: ({
+      entry: string;
+      site: string;
+      locale: string;
+      from: string;
+      to: string;
+    })[];
+    total: number;
+  } | null;
+  visibility?: {
+    before: string[];
+    after: string[];
+    widens: boolean;
+    pages: ({
+      entry: string;
+      before: (string[])[];
+      after: (string[])[];
+      widens: boolean;
+    })[];
+    count: number;
+  } | null;
+  unchanged: boolean;
+  dryRun: boolean;
+}
+
+export interface EntriesAlignListInput {
+  /** An entry reference: an entry id (UUID), optionally followed by @version (a version id) or :locale; or the path or full URL of a published page. */
+  entry: string;
+  field: string;
+  from: string;
+  /** The sys.revision of the entry as last read where this write goes: from entries.get with the same changeset, or without one for the shared draft. Each has revisions of its own. */
+  baseRevision?: number | null;
+  changeset?: string | null;
+  target?: string | null;
+}
+
+export interface EntriesAlignListResult {
+  entry: {
+    id: string;
+    type: string;
+    locale: string | null;
+    sys: {
+      site: string | null;
+      visibility?: string[];
+      effectiveVisibility?: (string[])[];
+      publishUntil?: string | null;
+      publishUntilEntry?: string | null;
+      publishUntilLocale?: string | null;
+      publishUntilFailed?: { [key: string]: JsonValue } | null;
+      publishUntilChanged?: boolean | null;
+      visibilityChanged?: boolean;
+      version: string | null;
+      revision: number;
+      status: "unpublished" | "published" | "changed";
+      title: string | null;
+      url: string | null;
+      address?: string | null;
+      addressNeeds?: string[] | null;
+      alternates?: { [key: string]: string };
+      locales?: string[];
+      createdAt: string;
+      updatedAt: string;
+      publishedAt: string | null;
+      firstPublishedAt: string | null;
+      parent: string | null;
+      leases?: ({
+        locale: string | null;
+        layer: string | null;
+        field: string | null;
+        actor: {
+          kind: "user" | "service" | "system";
+          id: string;
+          client: string | null;
+          origin?: string | null;
+        };
+        name: string | null;
+        since: string;
+        expiresAt: string;
+      })[] | null;
+      conflicts?: JsonValue[] | null;
+      rights?: {
+        variant: string[];
+        invariant: string[];
+        matchedItems: boolean;
+        duplicate?: boolean;
+      } | null;
+    };
+    fields: { [key: string]: JsonValue };
+    withheld?: string[] | null;
+  };
+  target?: {
+    kind: string;
+    changeset?: {
+      id: string;
+      title: string;
+      kind?: string | null;
+      owner?: {
+        kind: "user" | "service" | "system";
+        id: string;
+        client: string | null;
+        origin?: string | null;
+      } | null;
+    } | null;
+  };
+  draft: {
+    revision: number;
+    changedFields: string[];
+    conflicts: JsonValue[];
+  } | null;
+  otherLocales?: ({
+    locale: string;
+    revision: number;
+    changedFields: string[];
+  })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3523,6 +3728,7 @@ export interface EntriesCreateResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3719,6 +3925,7 @@ export interface EntriesDeleteResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -3944,6 +4151,7 @@ export interface EntriesDuplicateResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -4427,6 +4635,7 @@ export interface EntriesMoveResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -4626,6 +4835,7 @@ export interface EntriesPublishResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -4826,6 +5036,7 @@ export interface EntriesReplacePartResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5022,6 +5233,7 @@ export interface EntriesRestoreResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5223,6 +5435,7 @@ export interface EntriesRestoreVersionResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5514,6 +5727,7 @@ export interface EntriesSetPublishUntilResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5712,6 +5926,7 @@ export interface EntriesSetVisibilityResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -5971,6 +6186,7 @@ export interface EntriesUnpublishResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -6192,6 +6408,7 @@ export interface EntriesUpdateResult {
     revision: number;
     changedFields: string[];
   })[];
+  checkpoints?: { [key: string]: string } | null;
   changes: ({
     path: string;
     before: JsonValue;
@@ -9526,6 +9743,8 @@ export interface AuthoringOperations {
   "drafts.resolveConflicts": { input: DraftsResolveConflictsInput; result: DraftsResolveConflictsResult };
   /** Add a variant to an entry with localized fields: a shared draft for a new locale, empty or copied from another locale's current values, with optional first values. */
   "entries.addLocale": { input: EntriesAddLocaleInput; result: EntriesAddLocaleResult };
+  /** Align the languages of one localized component list of an entry, with or without [Matched]: keep the items and order of the language named in 'from' first, then put items only other languages have after them, keeping each language's own texts. Invariant values follow 'from'. Without [Matched] it aligns as if the attribute were on; to turn [Matched] on, ask the plan with the new model first (dotnet Site.dll schema check, or schema.plan on a host running it) to name the entries, run entries.alignList for each, publish them, then deploy the model with [Matched]. Every changed language is checkpointed first, and the result names each version (checkpoints) for entries.restoreVersion. Writes drafts only (the shared draft or a changeset's); publish them to make them live. */
+  "entries.alignList": { input: EntriesAlignListInput; result: EntriesAlignListResult };
   /** Who could approve these entries' unpublished edits, before a changeset has them: the names of at most three people, how many there are besides you, and whether you can yourself. Null when none of them has an unpublished edit: there is nothing to approve. For entries you may change. For a changeset, changesets.get says it (review.approvers). */
   "entries.approvers": { input: EntriesApproversInput; result: EntriesApproversResult };
   /** Create an entry, with an optional first set of field values in its shared draft. Fields left out take the type's starting content, when it has one. Pages take a parent (none for the site's root), and a tree page a place among its siblings (after or before one; last when left out). */
@@ -9792,6 +10011,7 @@ export const AUTHORING_ROUTES = {
   "drafts.releaseLease": { method: "POST", path: "entries/{entry}/leases/release", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
   "drafts.resolveConflicts": { method: "POST", path: "entries/{entry}/conflicts", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
   "entries.addLocale": { method: "POST", path: "entries/{entry}/locales", params: ["entry"], status: 201, dryRun: true, file: false, stream: false },
+  "entries.alignList": { method: "POST", path: "entries/{entry}/align-list", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },
   "entries.approvers": { method: "POST", path: "entries/approvers", params: [], status: 200, dryRun: false, file: false, stream: false },
   "entries.create": { method: "POST", path: "entries", params: [], status: 201, dryRun: true, file: false, stream: false },
   "entries.delete": { method: "POST", path: "entries/{entry}/delete", params: ["entry"], status: 200, dryRun: true, file: false, stream: false },

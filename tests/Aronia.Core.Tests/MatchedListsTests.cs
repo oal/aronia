@@ -13,7 +13,7 @@ namespace Aronia.Core.Tests;
 /// components, recursive components, invariant values holding lists, shared components, moves and swaps), key settling
 /// for whole lists written without nested keys, and that its steps grow linearly with the list's size.
 /// </summary>
-public sealed class MatchedListsTests
+public sealed partial class MatchedListsTests
 {
     private static readonly ContentSchema Schema = ContentSchema.Parse("""
         {
@@ -1083,5 +1083,100 @@ public sealed class MatchedListsTests
         Assert.True(MatchedLists.FindLostTexts(Schema, Inputs, MatchedContext.Entry, other, after));
         var result = Carry(before, after, other);
         Assert.True(result.OtherLostTexts);
+    }
+
+    [Fact]
+    public void Align_keeps_the_chosen_languages_items_first_and_each_languages_texts()
+    {
+        var en = List(FieldSet("a", "input", "A en", "name-a-en"), FieldSet("b", "input", "B en", "name-b-en"));
+        var nb = List(FieldSet("b", "input", "B nb", "name-b-nb"), FieldSet("c", "input", "C nb", "name-c-nb"));
+
+        var result = MatchedLists.Align(Schema, Inputs, MatchedContext.Entry, "nb", [("en", en), ("nb", nb)]);
+
+        Assert.Equal(2, result.Count);
+        var enAligned = result.Single(a => a.Locale == "en");
+        var nbAligned = result.Single(a => a.Locale == "nb");
+        Assert.Equal(["b", "c", "a"], enAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal(["b", "c", "a"], nbAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("B en", (string?)Nested(Item(enAligned.List, "b")!, "label"));
+        Assert.Equal("A en", (string?)Nested(Item(enAligned.List, "a")!, "label"));
+        Assert.Null((string?)Nested(Item(enAligned.List, "c")!, "label"));
+        Assert.Equal("B nb", (string?)Nested(Item(nbAligned.List, "b")!, "label"));
+        Assert.Equal("C nb", (string?)Nested(Item(nbAligned.List, "c")!, "label"));
+        Assert.Null((string?)Nested(Item(nbAligned.List, "a")!, "label"));
+        // Invariant values follow the chosen language, or the first language holding an item only others have.
+        Assert.Equal("name-b-nb", (string?)Nested(Item(enAligned.List, "b")!, "name"));
+        Assert.Equal("name-c-nb", (string?)Nested(Item(enAligned.List, "c")!, "name"));
+        Assert.Equal("name-a-en", (string?)Nested(Item(nbAligned.List, "a")!, "name"));
+        Assert.False(enAligned.LostTexts);
+        Assert.False(nbAligned.LostTexts);
+        Assert.True(enAligned.LostInvariantValues);
+        Assert.False(nbAligned.LostInvariantValues);
+        Assert.True(enAligned.Changed);
+        Assert.True(nbAligned.Changed);
+    }
+
+    [Fact]
+    public void Align_with_no_shared_keys_puts_each_languages_items_after_the_chosen_languages()
+    {
+        var en = List(FieldSet("a", "input", "A en", "name-a-en"), FieldSet("b", "input", "B en", "name-b-en"));
+        var nb = List(FieldSet("c", "input", "C nb", "name-c-nb"), FieldSet("d", "input", "D nb", "name-d-nb"));
+
+        var result = MatchedLists.Align(Schema, Inputs, MatchedContext.Entry, "en", [("en", en), ("nb", nb)]);
+
+        var enAligned = result.Single(a => a.Locale == "en");
+        var nbAligned = result.Single(a => a.Locale == "nb");
+        Assert.Equal(["a", "b", "c", "d"], enAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal(["a", "b", "c", "d"], nbAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("A en", (string?)Nested(Item(enAligned.List, "a")!, "label"));
+        Assert.Equal("B en", (string?)Nested(Item(enAligned.List, "b")!, "label"));
+        Assert.Null((string?)Nested(Item(enAligned.List, "c")!, "label"));
+        Assert.Equal("C nb", (string?)Nested(Item(nbAligned.List, "c")!, "label"));
+        Assert.Equal("D nb", (string?)Nested(Item(nbAligned.List, "d")!, "label"));
+        Assert.Null((string?)Nested(Item(nbAligned.List, "a")!, "label"));
+        Assert.Equal("name-c-nb", (string?)Nested(Item(enAligned.List, "c")!, "name"));
+        Assert.Equal("name-a-en", (string?)Nested(Item(nbAligned.List, "a")!, "name"));
+        Assert.False(enAligned.LostTexts);
+        Assert.False(nbAligned.LostTexts);
+        Assert.False(enAligned.LostInvariantValues);
+        Assert.False(nbAligned.LostInvariantValues);
+    }
+
+    [Fact]
+    public void Align_treats_an_unmarked_localized_component_list_as_matched()
+    {
+        var ordinary = Schema.FindType("form")!.FindField("ordinary")!;
+        Assert.False(ordinary.IsMatchedList(MatchedContext.Entry));
+        var en = List(FieldSet("a", "input", "A en", "inv-en", options: List(Option("o1", "v", "Option en"))));
+        var nb = List(FieldSet("a", "input", "A nb", "inv-nb"), FieldSet("b", "input", "B nb", "inv-b-nb"));
+
+        var result = MatchedLists.Align(Schema, ordinary, MatchedContext.Entry, "en", [("en", en), ("nb", nb)]);
+
+        var enAligned = result.Single(a => a.Locale == "en");
+        var nbAligned = result.Single(a => a.Locale == "nb");
+        Assert.Equal(["a", "b"], enAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal(["a", "b"], nbAligned.List.Select(i => (string?)i!["key"]));
+        Assert.Equal("A en", (string?)Nested(Item(enAligned.List, "a")!, "label"));
+        Assert.Null((string?)Nested(Item(enAligned.List, "b")!, "label"));
+        Assert.Equal("inv-en", (string?)Nested(Item(enAligned.List, "a")!, "name"));
+        Assert.Equal("inv-b-nb", (string?)Nested(Item(enAligned.List, "b")!, "name"));
+        Assert.Equal("A nb", (string?)Nested(Item(nbAligned.List, "a")!, "label"));
+        Assert.Equal("inv-en", (string?)Nested(Item(nbAligned.List, "a")!, "name"));
+        Assert.Equal("B nb", (string?)Nested(Item(nbAligned.List, "b")!, "label"));
+        Assert.True(enAligned.Changed);
+        Assert.True(nbAligned.Changed);
+        Assert.False(enAligned.LostInvariantValues);
+        Assert.True(nbAligned.LostInvariantValues);
+        Assert.True(MatchedLists.Aligned(Schema, ordinary, MatchedContext.Entry, enAligned.List, nbAligned.List));
+    }
+
+    [Fact]
+    public void Aligned_reads_a_missing_invariant_field_as_its_default()
+    {
+        var written = List(FieldSet("a", "input", "A", null));
+        var older = (JsonObject)written[0]!.DeepClone();
+        FieldsOf(older).Remove("name");
+
+        Assert.True(MatchedLists.Aligned(Schema, Inputs, MatchedContext.Entry, written, List(older)));
     }
 }

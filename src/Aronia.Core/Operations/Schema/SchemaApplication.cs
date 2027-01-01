@@ -183,7 +183,14 @@ internal static class SchemaAnalysis
                 steps.Add(TooLong(step, entries.Fields, entries.Entries, entries.Advice));
                 continue;
             }
-            steps.Add(step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.FormerMember ? step : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false));
+            var analyzed = step.Check is SchemaCheck.None or SchemaCheck.FormerType or SchemaCheck.FormerMember
+                ? step
+                : await AnalyzeAsync(ctx, plan, step, refused.GetValueOrDefault(step), applied, code, ct).ConfigureAwait(false);
+            if (step.MatchedLists.Count > 0)
+            {
+                analyzed = await AnalyzeMatchedListsAsync(ctx, plan, analyzed, code, ct).ConfigureAwait(false);
+            }
+            steps.Add(analyzed);
         }
         return Refuse(plan with { Steps = steps }, uncomputed, code, reroutes: false);
     }
@@ -371,6 +378,10 @@ internal static class SchemaAnalysis
         {
             return await AnalyzeRemovalAsync(ctx, step, applied, code, ct).ConfigureAwait(false);
         }
+        if (step.Check == SchemaCheck.MatchedList)
+        {
+            return step;
+        }
         var typeKey = step.Type!;
         var stored = StoredKey(plan, typeKey);
         var type = code.FindType(typeKey);
@@ -446,6 +457,160 @@ internal static class SchemaAnalysis
             default:
                 return step;
         }
+    }
+
+    /// <summary>
+    /// The entries of a type whose languages differ in a matched list (items, order, types, shared references or
+    /// invariant values), in published state, in the shared drafts or in any unfinished changeset's drafts.
+    /// </summary>
+    private static async ValueTask<SchemaStep> AnalyzeMatchedListsAsync(OperationContext ctx, SchemaPlan plan, SchemaStep step, ContentSchema code, CancellationToken ct)
+    {
+        var changesets = await UnfinishedChangesetsAsync(ctx, ct).ConfigureAwait(false);
+        var mismatched = new Dictionary<Guid, List<string>>();
+        foreach (var (typeKey, fieldKey) in step.MatchedLists.Distinct())
+        {
+            var stored = StoredKey(plan, typeKey);
+            var type = code.FindType(typeKey);
+            var field = type?.FindField(fieldKey);
+            if (type is null || !type.HasVariants || field is null || !field.IsMatchedList(MatchedContext.Entry))
+            {
+                continue;
+            }
+            var running = ctx.Schema;
+            ctx.Schema = code;
+            try
+            {
+                for (Guid? after = null; ;)
+                {
+                    var ids = await ctx.Content.GetEntryIdsAsync(stored, EntryScope.All, after, Page, ct).ConfigureAwait(false);
+                    if (ids.Count == 0)
+                    {
+                        break;
+                    }
+                    var inputs = await ctx.Content.GetEntryInputsAsync(ids, ct).ConfigureAwait(false);
+                    foreach (var id in ids)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        if (!inputs.TryGetValue(id, out var input))
+                        {
+                            continue;
+                        }
+                        var changes = changesets.Count == 0 ? [] : await ctx.Content.GetEntryChangesAsync(id, ct).ConfigureAwait(false);
+                        var places = DifferingPlaces(ctx, code, input, typeKey, field, changesets, changes);
+                        if (places.Count > 0)
+                        {
+                            mismatched[id] = mismatched.TryGetValue(id, out var before) ? [.. before.Union(places, StringComparer.Ordinal)] : places;
+                        }
+                    }
+                    if (ids.Count < Page)
+                    {
+                        break;
+                    }
+                    after = ids[^1];
+                }
+            }
+            finally
+            {
+                ctx.Schema = running;
+            }
+        }
+        if (mismatched.Count == 0)
+        {
+            return step;
+        }
+        var known = step.Affected.ToHashSet();
+        var added = mismatched.Keys.Where(id => !known.Contains(id)).Order().ToList();
+        var entries = step.Affected.Concat(added).Order().ToList();
+        var count = Math.Max(step.AffectedCount.GetValueOrDefault(), step.Affected.Count) + added.Count;
+        var result = step with { Affected = [.. entries.Take(Sample)], AffectedCount = count };
+        var more = count > Named ? $" and {count - Named} more" : "";
+        var named = string.Join(", ", result.Affected.Take(Named).Select(id => mismatched.TryGetValue(id, out var places) ? $"{id} ({Places(places)})" : id.ToString()));
+        return Refused(result,
+            $"{count} {(count == 1 ? "entry has" : "entries have")} languages whose matched lists differ in their items, order or invariant values: {named}{more}; align them with entries.alignList first");
+    }
+
+    private static async ValueTask<List<ChangesetRow>> UnfinishedChangesetsAsync(OperationContext ctx, CancellationToken ct)
+    {
+        var all = new List<ChangesetRow>();
+        (DateTimeOffset UpdatedAt, Guid Id)? after = null;
+        while (true)
+        {
+            var page = await ctx.Content.ListChangesetsAsync(ChangesetStates.Unfinished, null, Page, ct, after).ConfigureAwait(false);
+            all.AddRange(page);
+            if (page.Count < Page)
+            {
+                return all;
+            }
+            after = (page[^1].UpdatedAt, page[^1].Id);
+        }
+    }
+
+    /// <summary>Where one entry's languages differ, at most <see cref="Named"/> places of it.</summary>
+    private static string Places(List<string> places) =>
+        string.Join(", ", places.Take(Named)) + (places.Count > Named ? $" and {places.Count - Named} more" : "");
+
+    /// <summary>
+    /// The places where an entry's languages differ in the matched list: <c>published</c>, <c>shared drafts</c> and each
+    /// unfinished changeset, or one for a deleted entry, which is aligned once it is restored. A changeset's languages it unpublishes or deletes are skipped, by the same rule
+    /// as <see cref="MatchedWrites.AvailableLocales"/>. Reads with <paramref name="code"/> (its history included).
+    /// </summary>
+    private static List<string> DifferingPlaces(OperationContext ctx, ContentSchema code, EntryInputs input, string typeKey,
+        FieldSchema field, IReadOnlyList<ChangesetRow> changesets, IReadOnlyList<ChangeRow> changes)
+    {
+        var places = new List<string>();
+        var entry = input with { Entry = input.Entry with { Type = typeKey } };
+        bool Differs(LoadedEntry loaded, ResolvedTarget target)
+        {
+            JsonArray? first = null;
+            var hasFirst = false;
+            foreach (var locale in MatchedWrites.AvailableLocales(loaded, target, changes))
+            {
+                if (loaded.Variant(locale) is not { Exists: true } part)
+                {
+                    continue;
+                }
+                var list = part.CurrentFields[field.Key] as JsonArray;
+                if (!hasFirst)
+                {
+                    hasFirst = true;
+                    first = list;
+                }
+                else if (!MatchedLists.Aligned(code, field, MatchedContext.Entry, first, list))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        var deleted = input.Entry.Lifecycle == "deleted";
+        if (input.Entry.CreatedIn is null)
+        {
+            // Published state alone: no drafts.
+            if (Differs(EntryLoader.Load(ctx, entry with { Drafts = [] }, null), ResolvedTarget.Shared))
+            {
+                places.Add("published");
+            }
+            if (input.Drafts.Any(d => d.ChangesetId is null) && Differs(EntryLoader.Load(ctx, entry, null), ResolvedTarget.Shared))
+            {
+                places.Add(deleted ? "deleted, restore it to align it" : "shared drafts");
+            }
+        }
+        foreach (var changeset in changesets)
+        {
+            if (input.Entry.CreatedIn is { } created && created != changeset.Id)
+            {
+                continue;
+            }
+            if (input.Entry.CreatedIn is null && !input.Drafts.Any(d => d.ChangesetId == changeset.Id))
+            {
+                continue;
+            }
+            if (Differs(EntryLoader.Load(ctx, entry, changeset.Id), new ResolvedTarget(changeset)))
+            {
+                places.Add($"changeset {changeset.Id}");
+            }
+        }
+        return places;
     }
 
     /// <summary>The steps of a plan that remove a field's values (a type's, a component's, a plain object's or a removed component type's) and weren't judged to remove any.</summary>
@@ -1149,8 +1314,30 @@ internal static class SchemaApplication
     /// decides by what is stored whether the plan may apply takes them first, so no draft is written between the two.
     /// </summary>
     /// <returns>The entries locked: those the plan can be judged by.</returns>
-    public static async ValueTask<IReadOnlySet<Guid>> LockAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct) =>
-        await LockAsync(ctx, InOrder(plan), ct).ConfigureAwait(false) ?? [];
+    public static async ValueTask<IReadOnlySet<Guid>> LockAsync(OperationContext ctx, SchemaPlan plan, CancellationToken ct)
+    {
+        var actions = InOrder(plan);
+        var matchedTypes = plan.Steps
+            .SelectMany(s => s.MatchedLists.Select(m => m.Type))
+            .Distinct(StringComparer.Ordinal)
+            .ToList();
+        if (actions.All(a => a.Kind is SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex) && matchedTypes.Count == 0)
+        {
+            return new HashSet<Guid>();
+        }
+        await ctx.Content.AcquirePublishLockAsync(ct).ConfigureAwait(false);
+        var ids = new SortedSet<Guid>();
+        if (actions.Any(a => a.Kind is not (SchemaActionKind.CreateIndex or SchemaActionKind.DropIndex)))
+        {
+            ids.UnionWith(await EntriesToLockAsync(ctx, actions, ct).ConfigureAwait(false));
+        }
+        foreach (var type in matchedTypes)
+        {
+            ids.UnionWith(await AllAsync(ctx, SchemaAnalysis.StoredKey(plan, type), EntryScope.All, ct).ConfigureAwait(false));
+        }
+        await ctx.Content.LockEntriesAsync([.. ids], ct).ConfigureAwait(false);
+        return ids;
+    }
 
     /// <summary>
     /// Rolls the plan back and has it judged again from the start: a step would remove something that wasn't there when it was judged. Then that counts too, so a

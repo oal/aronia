@@ -1,3 +1,4 @@
+using System.Net;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
@@ -163,6 +164,44 @@ public sealed class SchemaCheckTests
         Assert.Empty(check.Report.Plan!.Steps);
         Assert.True((bool)check.Json["ok"]!);
         Assert.Equal("ok", (string?)check.Json["data"]!["outcome"]);
+        Assert.Equal(before, await SnapshotAsync(host));
+    }
+
+    [Fact]
+    public async Task The_plan_with_a_new_model_that_turns_matched_on_names_the_entries_to_align_before_a_deploy()
+    {
+        EditedModel.Use(m => EditedModel.Field(m, "form", "inputs").Remove("matched"));
+        await using var host = await EditedModel.StartAsync();
+        static JsonObject Input(string key, string label) => new()
+        {
+            ["key"] = key,
+            ["type"] = "formInput",
+            ["fields"] = new JsonObject { ["label"] = label, ["name"] = "inv-" + key },
+        };
+        var created = (await host.Authoring.PostJson("entries", new JsonObject
+        {
+            ["type"] = "form", ["locale"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Form", ["inputs"] = new JsonArray(Input("a", "A en")) },
+        })).Expect(HttpStatusCode.Created);
+        var id = (string)created.Json["entry"]!["id"]!;
+        (await host.Authoring.PostJson($"entries/{id}/locales", new JsonObject
+        {
+            ["locale"] = "nb", ["from"] = "en", ["target"] = "shared",
+            ["fields"] = new JsonObject { ["title"] = "Skjema" },
+        })).Expect(HttpStatusCode.Created);
+        await Database.ExecuteAsync(host,
+            "UPDATE aronia.drafts SET data = jsonb_set(data, '{inputs}', $1::jsonb) WHERE entry_id = $2 AND locale = 'nb' AND changeset_id IS NULL",
+            new JsonArray(Input("a", "A nb"), Input("b", "B nb")).ToJsonString(), Guid.Parse(id));
+
+        EditedModel.Use(_ => { });
+        var before = await SnapshotAsync(host);
+        var check = await CheckAsync(host);
+
+        Assert.Equal(3, check.Exit);
+        Assert.Equal(DeployCheckOutcome.Refused, check.Report.Outcome);
+        Assert.Contains(check.Report.Refusals, r => r.Contains("Turn on [Matched] for 'form.inputs'", StringComparison.Ordinal)
+            && r.Contains(id, StringComparison.Ordinal) && r.Contains("entries.alignList", StringComparison.Ordinal));
+        Assert.Contains(id, check.Text, StringComparison.Ordinal);
         Assert.Equal(before, await SnapshotAsync(host));
     }
 
