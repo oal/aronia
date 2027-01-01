@@ -20,6 +20,7 @@ refuse_old_dist() {
     inputs=("$package")
     case "$package" in
       */packages/admin/ | */razor/) inputs=("$ROOT"/packages/*/) ;;
+      */packages/forms-admin/) inputs+=("$ROOT/packages/admin-extensions/") ;;
       */web/) inputs+=("$ROOT"/packages/*/) ;;
       */Example.OpeningHoursEditor/admin/) inputs+=("$ROOT/packages/admin-extensions/" "$ROOT/packages/client/") ;;
     esac

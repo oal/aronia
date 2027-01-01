@@ -1,6 +1,6 @@
 // The Forms section's own message catalogs, translated for tests the way the admin's runtime translates them: the
 // admin's language first, English for a missing text, plurals through Intl.PluralRules and numbers in the language.
-import { formsMessages, type FormsTranslate } from "../src/pages/forms/messages.js";
+import { formsMessages, type FormsTranslate } from "../src/messages.js";
 
 type Catalog = Readonly<Record<string, string | Readonly<Record<string, string>>>>;
 

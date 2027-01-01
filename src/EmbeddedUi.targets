@@ -1,6 +1,6 @@
 <Project>
   <!--
-    A package under packages/ whose build a .NET package embeds (Aronia.Admin's admin, Aronia.Razor's preview script).
+    A package under packages/ whose build a .NET package embeds (Aronia.Admin's admin, Aronia.Forms's Forms extension, Aronia.Razor's preview script).
     It is built here, so the build needs Node and pnpm. It runs when the output is missing or older than the sources; a
     `pnpm build` counts too. Two projects (or two builds) at a time take turns: scripts/build-embedded-ui.mjs.
     BuildEmbeddedUi=false embeds a build made elsewhere (the kitchen-sink image makes it in a Node stage).

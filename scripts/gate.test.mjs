@@ -244,6 +244,7 @@ test("selection: branch base plus matching rows; docs prose stays its own rule; 
   };
   expect("packages/admin/src/App.tsx", [...ADMIN, "storybook"]);
   expect("packages/admin-extensions/src/x.ts", [...ADMIN, "storybook"]);
+  expect("packages/forms-admin/src/x.ts", [...ADMIN, "storybook"]);
   expect("packages/preview/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
   expect("packages/client/src/y.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);
   expect("packages/react/src/x.ts", [...ADMIN, "e2e-razor", "e2e-testing", "storybook"]);

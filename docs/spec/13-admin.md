@@ -4,7 +4,7 @@ The goal: an editor who never opens a terminal writes, illustrates, translates, 
 in the browser, and sees and approves the work agents did.
 
 The admin calls the Authoring API only, holds no rules, and can do nothing the CLI and MCP can't
-([ADR 0024](../adr/0024-admin-on-react-and-tanstack.md)). Every rule it seems to apply (a required field, a child type, an
+([ADR 0024](../adr/0024-admin-on-react-and-tanstack.md)). Every rule it applies (a required field, a child type, an
 approval, a lease) is the core's, and the admin shows what the core answered.
 
 ## Scope
@@ -42,7 +42,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 | **Today** | [What needs the person now](#today), with the number of reviews that wait for them |
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
-Its foot, under every tab, has [Forms](#forms), any [extension section](#extensions), [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
+Its foot, under every tab, has [Forms](#forms) (an [extension section](#extensions), from Aronia.Forms), any other extension section, [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
 and the person's menu with [Settings](#settings) and Sign out.
 
 - **Beside the page from 1180 px, over it below that.** Over the page it is closed on every load, and the page behind it is `inert`.
@@ -938,16 +938,16 @@ first of them. A page opened by hand without its permission says so. The forms s
 
 ## Forms
 
-Only with the [forms package](10-platform.md#forms).
+Only with the [forms package](10-platform.md#forms), as its own [admin extension](#extensions): a section at `/admin/forms` and everything under it, with `.Title` in all six languages, `.Icon("inbox")` and `.ShownFor("forms.list")`.
 
-- **The list** (`/admin/forms`): a row per form with title, site when several, state, unhandled count, total, and spam only when nonzero, or only Deleted. Forms with unhandled items come first. A row opens the inbox; Edit form is second.
-- **The inbox** (`/admin/forms/{form}`): submissions in all languages, newest first; first answer bold, or "No text", short time at right, rest muted. Unhandled has a dot; handled names who handled it. Language shows only with several, deletion time only within three days. It opens on `handled: false`, with a filter for handled or all. The row opens it; the handle icon is its only action; Delete is inside.
+- **The list** (`/admin/forms`): a row per form: title, site when several, state, unhandled count, total, and spam only when nonzero, or only Deleted. Unhandled forms come first; a row opens the inbox, Edit form is second.
+- **The inbox** (`/admin/forms/{form}`): submissions in all languages, newest first; first answer bold, or "No text", short time at right, rest muted. Unhandled has a dot; handled names who handled it. Language shows only with several, deletion time only within three days. It opens on `handled: false`, with a filter for handled or all. A row opens it; handle is its only row action; Delete is inside.
 - **The opened submission**: previous, next, handle or unhandle, not spam, delete, labelled answers, and state, received, language, deletion and who handled it. Handling under the unhandled filter opens the next with **Undo**; deleting runs its dry run, says how many and sends its token. A colleague's change says so.
 - **A failed email** is marked quietly, with screen-reader text, and names each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`) with what to do, and that the submission is safe. **Not spam** sends its email and event.
-- **Recipients** (`forms.getRecipients`, `forms.setRecipients`) are read and changed here, never in the form editor; an empty list says nobody gets an email. With recipients and no `emailSender`, a notice says no email is sent until the host can send.
+- **Recipients** (`forms.getRecipients`, `forms.setRecipients`) are read and changed here, never in the form editor; an empty list says nobody gets an email. With recipients and no `emailSender`, a notice says none is sent until the host can.
 - **Access** from `forms.list`'s `access`: `none` closes the inbox once, says the count is visible but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads its languages only, with no export or recipients; `whole` reads all three. Export gives CSV.
 - **Answers are strangers' text**: never HTML or a link, lines wrap, and no answer goes in the address, storage, logs or the assistant's context.
-- **A deleted form's page** says submissions stay readable until their time is out, and that recipients go after the last one, so a form restored after that needs them again.
+- **A deleted form's page** says submissions stay readable until their time is out, and recipients go after the last one, so a restored form needs them again.
 
 ## Statistics
 
@@ -986,7 +986,7 @@ An admin extension is a package's, or the host's own, script in the admin ([ADR 
 - **The built-in editor takes over** when the extension was built for another API version, doesn't load within 10 seconds, or throws. It stays while the field is shown, with the form's latest value, and a line over it says why, with the reason in the console; the next form tries again. Without the extension it is simply the field's editor. While loading, a box of the editor's last height keeps its place and takes no typing.
 - **An editor holds no rules.** It gets the value, the core's problems with it and whether it is read-only, and gives back a whole value. Saving, claims, conflicts and Undo are the form's.
 - **It speaks the admin's language** with its own texts, English where it has no other.
-- **A section of its own** is at `/admin/{extension}`, declared in `.Section(...)` with a title per UI language (English required), an icon and operations (`ShownFor`); a bad or duplicate declaration, or an admin address, stops the host at startup. It is listed in the panel's foot before Statistics, Find and the trail for those with one of its operations. Its component at `/$section/$` gets decoded `path` segments and `search` as text (`?page=2` is "2"), with `SectionLink`, `useSectionNavigate`, `EntryLink`, `DocumentPage`, `SectionTabs` (current by address, tabs differ in path), `Dialog`, `Drawer`, `useFormats`, `useLeaveQuestion(unsaved, texts)` and `isSignInRequired(error)`; unknown or hidden sections are not found. No fallback: while it loads (max 10 s) its title is the focused heading, then the extension's unless focus moved; a missing script after an upgrade reloads once per build, else a failure page offers Reload; another API version gets one without it; a throw in drawing or an effect gets one and the admin goes on. The reason is only in the console. It asks before leaving unsaved work and on tab close, not for search changes.
+- **A section of its own** is at `/admin/{extension}`, declared in `.Section(...)` with a title per UI language (English required), an icon and operations (`ShownFor`); a bad or duplicate declaration, or an admin address, stops the host at startup. It is in the panel's foot before Statistics, Find and the trail for those with one of its operations. Its component at `/$section/$` gets decoded `path` segments and `search` as text (`?page=2` is "2"), with `SectionLink`, `useSectionNavigate`, `EntryLink`, `DocumentPage`, `SectionTabs` (current by address, tabs differ in path), `Dialog`, `Drawer`, `useFormats`, `useLeaveQuestion(unsaved, texts)` and `isSignInRequired(error)`; unknown or hidden sections are not found. No fallback: while it loads (max 10 s) its title is the focused heading, then the extension's unless focus moved; a missing script after an upgrade reloads once per build, else a failure page offers Reload; another API version gets one without it; a throw in drawing or an effect gets one and the admin goes on. The reason is only in the console. It asks before leaving unsaved work and on tab close, not for search changes.
 
 ## Permissions in the admin
 
@@ -1080,7 +1080,7 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## Build and test
 
-- `packages/admin` is private, built by `Aronia.Admin` and embedded, never committed ([AGENTS.md](../../AGENTS.md)); its files are under `/admin/static/`, all other `/admin/…` addresses are the router's.
+- `packages/admin` and `packages/forms-admin` are private, built by `Aronia.Admin` and `Aronia.Forms` and embedded, never committed ([AGENTS.md](../../AGENTS.md)); their files are under `/admin/static/`, all other `/admin/…` addresses are the router's.
 - The page is configured by the `aronia-config` meta tag (shipped languages, assistant). Each site's preview address is `sites.list`'s; the admin origin in a preview link is the page's own, which the host confirms from `Aronia:Admin:Origin` or its issuer.
 - Heavy parts load when first opened ([above](#pages-that-load-when-opened)); the script every page waits for holds none.
 

@@ -19,6 +19,8 @@ public static class FormsBuilderExtensions
     /// languages beyond English and Norwegian or change retention, for example
     /// <c>cms.AddForms(forms =&gt; forms.AddMessages("sv", new FormMessages { ... }))</c>. Calling it more than once
     /// keeps the messages from every call. Settings also bind from <c>Aronia:Forms</c>.
+    /// It also registers the admin extension that adds the Forms section at <c>/admin/forms</c>, which needs
+    /// <c>AddAdmin()</c>; without it the registration does nothing.
     /// </summary>
     public static AroniaBuilder AddForms(this AroniaBuilder builder, Action<FormsOptions>? configure = null)
     {
@@ -58,6 +60,17 @@ public static class FormsBuilderExtensions
         {
             builder.AddEventTypes(FormsEvents.Registered);
             builder.AddOperations(FormsOperations.Descriptors, FormsOperations.AddHandlers, FormsJsonContext.Default);
+            builder.AddAdminExtension("forms", extension => extension
+                .Files(typeof(FormsBuilderExtensions).Assembly, "Aronia.Forms.bundle")
+                .Section(section => section
+                    .Title("en", "Forms")
+                    .Title("nb", "Skjema")
+                    .Title("da", "Formularer")
+                    .Title("sv", "Formulär")
+                    .Title("de", "Formulare")
+                    .Title("fr", "Formulaires")
+                    .Icon("inbox")
+                    .ShownFor("forms.list")));
         }
         return builder;
     }

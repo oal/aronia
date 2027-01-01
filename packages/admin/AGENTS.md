@@ -117,8 +117,7 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   (`QueryEngine.AnswerAsync`, which `ResolveAsync` shares): never work out a redirect a second time, here or in the admin. `pages/content/Redirects.tsx` takes the type list's place where the type has `redirects`,
   with `AddressTrace.tsx` and `RedirectForm.tsx`. Tests: `RedirectReadTests`, `test/redirects.test.tsx` on `testing/redirectFixtures.ts` (the stories', the demonstration's
   scene `redirects`); `E2E_ONLY=redirects` runs its flow.
-- **The Forms section ([13](../../docs/spec/13-admin.md#forms)).** `pages/forms` shows when `forms.list` is among `access.mine`'s
+- **The Forms section ([13](../../docs/spec/13-admin.md#forms)).** It is the admin extension in `packages/forms-admin`, declared by `Aronia.Forms`, and shows when `forms.list` is among `access.mine`'s
   operations. Who may open an inbox, export or change recipients comes from each form's `access` (`none`, `locales`, `whole`),
   never a rule of the admin's own. Answers are strangers' text: draw them as text only, never as HTML or links, and never put
-  them in the address, browser storage, a log or the assistant's context. Fixtures, stories and the demo share
-  `testing/formsFixtures.ts` (`demo/forms.ts`; scene `forms`). Flow: `forms`.
+  them in the address, browser storage, a log or the assistant's context. Its tests, stories and the demo stay here and load its source through `testing/formsExtension.ts` in the real `SectionHost`, with `testing/formsFixtures.ts` (`demo/forms.ts`; scene `forms`). Flow: `forms`.

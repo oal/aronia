@@ -4,7 +4,6 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PAGE_PENDING_MS } from "../src/lazyPage.js";
-import { formsHost } from "../testing/formsFixtures.js";
 import { redirectsHost } from "../testing/redirectFixtures.js";
 import { fakeHost, renderAt, sizeWindow } from "./harness.js";
 
@@ -44,18 +43,18 @@ const redirects = vi.hoisted(() => {
   return { gate, state, release: () => release() };
 });
 
-vi.mock("../src/extensions/sections/FormsSectionHost.js", async () => {
+vi.mock("../src/pages/People.js", async () => {
   slow.state.imports++;
   await slow.gate;
   const { createElement } = await import("react");
-  return { default: () => createElement("h1", null, "Slow forms") };
+  return { PeopleSection: () => createElement("h1", null, "Slow people"), PeopleList: () => null };
 });
 
-vi.mock("../src/pages/People.js", async () => {
+vi.mock("../src/pages/system/System.js", async () => {
   fast.state.imports++;
   await fast.gate;
   const { createElement } = await import("react");
-  return { PeopleSection: () => createElement("h1", null, "Fast people"), PeopleList: () => null };
+  return { SystemSection: () => createElement("h1", null, "Fast system") };
 });
 
 vi.mock("../src/pages/assets/AssetLibrary.js", async () => {
@@ -90,9 +89,9 @@ async function flush(times = 5) {
 
 describe("opening a page that loads on first use", () => {
   it("warms the script on pointer, keeps the page until it is there, shows loading only after the limit, then shows the page", async () => {
-    renderAt("/admin/changesets", fakeHost(formsHost()));
+    renderAt("/admin/changesets", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1, name: "Requests" });
-    const link = screen.getByRole("link", { name: "Forms" });
+    const link = screen.getByRole("link", { name: "People" });
     expect(slow.state.imports).toBe(0);
     vi.useFakeTimers();
     fireEvent.mouseOver(link);
@@ -119,18 +118,18 @@ describe("opening a page that loads on first use", () => {
 
     slow.release();
     await flush(10);
-    const heading = screen.getByRole("heading", { level: 1, name: "Slow forms" });
+    const heading = screen.getByRole("heading", { level: 1, name: "Slow people" });
     expect(heading).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
     expect(document.activeElement).toBe(heading);
   });
 
   it("shows a fast page on a programmatic navigation without waiting for timers, and focuses its heading", async () => {
-    const { router } = renderAt("/admin/changesets", fakeHost(formsHost()));
+    const { router } = renderAt("/admin/changesets", fakeHost(() => undefined));
     await screen.findByRole("heading", { level: 1, name: "Requests" });
     vi.useFakeTimers();
     act(() => {
-      void router.navigate({ to: "/people", search: {} });
+      void router.navigate({ to: "/system", search: {} });
     });
     await flush();
     expect(fast.state.imports).toBe(1);
@@ -139,7 +138,7 @@ describe("opening a page that loads on first use", () => {
 
     fast.release();
     await flush(10);
-    const heading = screen.getByRole("heading", { level: 1, name: "Fast people" });
+    const heading = screen.getByRole("heading", { level: 1, name: "Fast system" });
     expect(heading).toBeTruthy();
     expect(screen.queryByText("Loading…")).toBeNull();
     // No timer ran: the page did not wait out Suspense's fallback delay.
@@ -148,7 +147,7 @@ describe("opening a page that loads on first use", () => {
 
   it("loads a page opened at its address before showing it, without waiting for timers", async () => {
     vi.useFakeTimers();
-    renderAt("/admin/assets", fakeHost(formsHost()));
+    renderAt("/admin/assets", fakeHost(() => undefined));
     await flush(10);
     expect(direct.state.imports).toBe(1);
     expect(screen.queryByRole("heading", { level: 1, name: "Direct assets" })).toBeNull();

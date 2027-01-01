@@ -14,6 +14,12 @@
   <ItemGroup>
     <ProjectReference Include="../Aronia.AspNetCore/Aronia.AspNetCore.csproj" />
   </ItemGroup>
+  <!-- The Forms section in the admin: packages/forms-admin's build, made here and embedded. -->
+  <PropertyGroup>
+    <EmbeddedUiPackage>forms-admin</EmbeddedUiPackage>
+    <EmbeddedUiEntry>extension.json</EmbeddedUiEntry>
+  </PropertyGroup>
+  <Import Project="../EmbeddedUi.targets" />
   <ItemGroup>
     <InternalsVisibleTo Include="Aronia.Core.Tests" />
     <InternalsVisibleTo Include="Aronia.IntegrationTests" />

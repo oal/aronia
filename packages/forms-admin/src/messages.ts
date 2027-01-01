@@ -1,6 +1,6 @@
 // The Forms section's own texts, in the admin's six languages (docs/spec/13-admin.md#forms). Each key is in every
 // language with the same placeholders, and plurals have the forms its language uses. The section's name in the panel
-// (nav.forms) stays in the admin until Forms moves to its own package.
+// comes from the host's section declaration (Aronia.Forms's AddForms).
 import { useMessages, type MessageCatalogs, type MessageKeyOf, type Translate } from "@aronia-cms/admin-extensions";
 
 export const formsMessages = {

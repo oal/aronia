@@ -1,0 +1,30 @@
+{
+  "name": "@aronia-cms/forms-admin",
+  "version": "0.1.0",
+  "private": true,
+  "description": "The Forms admin extension: the Forms section Aronia.Forms serves at /admin/forms.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.tsx",
+    "./messages": "./src/messages.ts",
+    "./model": "./src/model.ts",
+    "./queryClient": "./src/queryClient.ts",
+    "./testing": "./test/formsText.ts"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json --noEmit && vite build",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "tsc -p tsconfig.json --noEmit && vitest run"
+  },
+  "devDependencies": {
+    "@aronia-cms/admin-extensions": "workspace:*",
+    "@tanstack/react-query": "5.107.1",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "happy-dom": "21.0.4",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "vite": "8.4.0"
+  }
+}

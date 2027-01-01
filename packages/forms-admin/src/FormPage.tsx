@@ -32,7 +32,7 @@ import {
   type AuthoringResult,
   type ToastMessage,
 } from "@aronia-cms/admin-extensions";
-import { deletesSoon, neighbourOf, recipientLines, showOf, shortTime, summaryOfRow, type FormItem, type FormRecipients, type InboxSearch, type InboxShow, type SubmissionSummary, type SubmissionView } from "../../model/forms.js";
+import { deletesSoon, neighbourOf, recipientLines, showOf, shortTime, summaryOfRow, type FormItem, type FormRecipients, type InboxSearch, type InboxShow, type SubmissionSummary, type SubmissionView } from "./model.js";
 import { DeleteSubmissionDialog } from "./DeleteSubmissionDialog.js";
 import styles from "./Forms.module.css";
 import { useFormsText } from "./messages.js";

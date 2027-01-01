@@ -1,7 +1,7 @@
 // What the Forms section reads and keeps in its addresses (docs/spec/13-admin.md#forms). Which forms and submissions a
 // person may see, what they may open and when submissions are deleted are the core's; this only shapes what it says.
 import type { AuthoringResult, Formats } from "@aronia-cms/admin-extensions";
-import type { FormsTranslate } from "../pages/forms/messages.js";
+import type { FormsTranslate } from "./messages.js";
 
 export type FormItem = AuthoringResult<"forms.list">["items"][number];
 export type SubmissionSummary = AuthoringResult<"forms.listSubmissions">["items"][number];

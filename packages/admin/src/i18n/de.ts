@@ -2950,7 +2950,4 @@ export const de: Catalog = {
   "stats.entry.title": "Statistiken (letzte 28 Tage)",
   "stats.action.used": "{views} und {fetches} durch KI in den letzten 28 Tagen.",
   // End of statistics
-
-  // Forms (docs/spec/13-admin.md#forms)
-  "nav.forms": "Formulare",
 };

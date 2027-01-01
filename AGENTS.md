@@ -100,8 +100,8 @@ Each of these has several implementations on purpose, held together by shared ca
 
 - `dotnet build Aronia.slnx` must finish with zero warnings (warnings are errors). `dotnet test Aronia.slnx` runs the
   unit, generator snapshot and integration tests; on a branch, run only the ones you touch (the gate, below).
-- `dotnet build` needs Node (22.13 or later) and pnpm: `src/Aronia.Admin` embeds the build of `packages/admin`, and `src/Aronia.Razor` the
-  build of `packages/razor`. `src/EmbeddedUi.targets` makes both, only when the package's `dist` is missing or older than the sources
+- `dotnet build` needs Node (22.13 or later) and pnpm: `src/Aronia.Admin` embeds the build of `packages/admin`, `src/Aronia.Forms` that of
+  `packages/forms-admin`, and `src/Aronia.Razor` the build of `packages/razor`. `src/EmbeddedUi.targets` makes all three, only when the package's `dist` is missing or older than the sources
   under `packages/`, and through `scripts/build-embedded-ui.mjs`, whose lock makes builds that run at once take turns over pnpm.
   `src/Aronia.Admin.Demo` uses the same targets for the [admin demonstration](packages/admin/AGENTS.md), shipped as static web assets.
   `-p:BuildEmbeddedUi=false` embeds a `dist` built elsewhere. Never commit built files.

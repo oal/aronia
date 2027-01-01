@@ -6,6 +6,8 @@ import { BarSlot, PanelSlot } from "../src/components/frame.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { libraryHost } from "../testing/fixtures.js";
 import { formsHost } from "../testing/formsFixtures.js";
+import { FORMS_EXTENSION, restoreExtensionLoader, serveFormsExtension } from "../testing/formsExtension.js";
+import { resetExtensionsForTests } from "../src/extensions/loader.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { accessOf, axeViolations, fakeHost, renderAt, servicesFor, sizeWindow, type Answer, type Call, type Json } from "./harness.js";
 
@@ -235,12 +237,20 @@ describe("focus", () => {
   });
 
   it("focuses a lazy page's heading and sets its title when it opens", async () => {
-    renderAt("/admin/changesets", fakeHost(formsHost()));
-    await screen.findByRole("heading", { level: 1, name: "Requests" });
-    fireEvent.click(await screen.findByRole("link", { name: "Forms" }));
-    const heading = await screen.findByRole("heading", { level: 1, name: "Forms" });
-    await waitFor(() => expect(document.activeElement).toBe(heading));
-    await waitFor(() => expect(document.title).toBe("Forms · Aronia"));
+    resetExtensionsForTests();
+    serveFormsExtension();
+    try {
+      renderAt("/admin/changesets", fakeHost(formsHost()), { extensions: [FORMS_EXTENSION] });
+      await screen.findByRole("heading", { level: 1, name: "Requests" });
+      fireEvent.click(await screen.findByRole("link", { name: "Forms" }));
+      const root = await screen.findByTestId("section-root");
+      const heading = await within(root).findByRole("heading", { level: 1, name: "Forms" });
+      await waitFor(() => expect(document.activeElement).toBe(heading));
+      await waitFor(() => expect(document.title).toBe("Forms · Aronia"));
+    } finally {
+      resetExtensionsForTests();
+      restoreExtensionLoader();
+    }
   });
 
   it("warms a page's script when focus reaches its link, without opening it", async () => {

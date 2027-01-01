@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const formsDir = join(here, "..", "src", "pages", "forms");
+const formsDir = join(here, "..", "src");
 const readme = readFileSync(join(here, "..", "..", "admin-extensions", "README.md"), "utf8");
 
 function publicTokens(): Set<string> {

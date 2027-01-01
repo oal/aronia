@@ -20,7 +20,7 @@ if (!version || !out || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$/.
   process.exit(2);
 }
 const root = resolve(import.meta.dirname, "..");
-// Private packages (the review UI, which the host embeds) aren't published.
+// Private packages (the review UI and the Forms admin extension, which the hosts embed) aren't published.
 const packages = readdirSync(join(root, "packages"), { withFileTypes: true })
   .filter((d) => d.isDirectory())
   .map((d) => join(root, "packages", d.name, "package.json"))

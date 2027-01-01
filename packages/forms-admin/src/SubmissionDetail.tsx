@@ -5,7 +5,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { Badge, Button, Loading, Notice, ProblemNotice, useActorName, useAuthoring, useFormats } from "@aronia-cms/admin-extensions";
-import { answerLines, shortTime, type SubmissionView } from "../../model/forms.js";
+import { answerLines, shortTime, type SubmissionView } from "./model.js";
 import styles from "./Forms.module.css";
 import { useFormsText, type FormsPlainKey } from "./messages.js";
 import { FORMS_KEY, isGoneSubmission, submissionKey, updateSubmissionLists } from "./queries.js";

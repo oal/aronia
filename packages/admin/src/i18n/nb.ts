@@ -2936,7 +2936,4 @@ export const nb: Catalog = {
   "stats.entry.title": "Statistikk (siste 28 dager)",
   "stats.action.used": "{views} og {fetches} av KI de siste 28 dagene.",
   // End of statistics
-
-  // Forms (docs/spec/13-admin.md#forms)
-  "nav.forms": "Skjema",
 };

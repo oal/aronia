@@ -2,13 +2,13 @@
 // section (ADR 0047) is added from the host's config at the panel's foot, before Statistics, in registration order,
 // when the person has one of its operations.
 import { useMemo } from "react";
-import { showsForms, showsPeople, showsStatistics, showsSystem, useAccess, useApp, type Access } from "../app.js";
+import { showsPeople, showsStatistics, showsSystem, useAccess, useApp, type Access } from "../app.js";
 import type { AdminExtensionConfig, AdminSectionConfig } from "../config.js";
 import { useI18n } from "../i18n/i18n.js";
 import { ICON_NAMES, type IconName } from "./icons.js";
 
 /** The admin's own section addresses (built in). Extension sections are at `/{extension}`. */
-export type SectionPath = "/content" | "/assets" | "/changesets" | "/forms" | "/statistics" | "/people" | "/system" | "/settings";
+export type SectionPath = "/content" | "/assets" | "/changesets" | "/statistics" | "/people" | "/system" | "/settings";
 
 /**
  * Where the panel has a section: its foot, or the person's menu in the foot. Those of the `site` itself (content
@@ -33,7 +33,7 @@ export interface Section {
  * The admin's own top-level addresses, which no extension's section may take. The host refuses a registered
  * extension with one of these names; tests/fixtures/admin-sections/addresses.json keeps both lists together.
  */
-export const ADMIN_OWN_ADDRESSES: readonly string[] = ["assets", "changesets", "content", "entries", "forms", "people", "preview", "schema", "settings", "static", "statistics", "system"];
+export const ADMIN_OWN_ADDRESSES: readonly string[] = ["assets", "changesets", "content", "entries", "people", "preview", "schema", "settings", "static", "statistics", "system"];
 
 /** The title of a section in a UI language, with English when it has no text for that language. */
 export function sectionTitle(section: AdminSectionConfig, language: string, fallback: string): string {
@@ -71,7 +71,6 @@ function allSections(t: ReturnType<typeof useI18n>["t"], extensions: readonly Ad
     { to: "/content", label: t("nav.content"), icon: "content", exact: false, place: "site" },
     { to: "/assets", label: t("nav.assets"), icon: "image", exact: false, place: "site" },
     { to: "/changesets", label: t("nav.changesets"), icon: "changesets", exact: false, place: "today" },
-    { to: "/forms", label: t("nav.forms"), icon: "inbox", exact: false, place: "foot", shows: showsForms },
     ...extensionSections(extensions, language),
     { to: "/statistics", label: t("nav.statistics"), icon: "chart", exact: false, place: "foot", shows: showsStatistics },
     { to: "/people", label: t("nav.people"), icon: "people", exact: false, place: "foot", shows: showsPeople },

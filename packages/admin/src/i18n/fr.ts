@@ -3243,7 +3243,4 @@ export const fr: Catalog = {
   "stats.home.all": "Tous les constats",
   "stats.entry.title": "Statistiques (28 derniers jours)",
   "stats.action.used": "{views} et {fetches} par l'IA au cours des 28 derniers jours.",
-
-  // Formulaires
-  "nav.forms": "Formulaires",
 };
