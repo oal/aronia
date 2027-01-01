@@ -128,9 +128,10 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
     /// <summary>
     /// The fields a draft of this part changes when it has the values in <paramref name="fields"/>, in schema order: those that differ from
     /// the base. A matched list emptied in a never-published variant equals the default but is an edit, so it counts when the draft
-    /// changed the list before or the values change it now.
+    /// changed the list before, the values change it now, or <paramref name="viewChanged"/> names it: a write on a language that
+    /// starts again is compared with the live list it started from, which the draft doesn't store.
     /// </summary>
-    public List<string> ChangedAt(JsonObject fields)
+    public List<string> ChangedAt(JsonObject fields, IEnumerable<string>? viewChanged = null)
     {
         var changed = Schema.ChangedFrom(fields, BaseStored);
         if (Base is not null || !Schema.Type.HasMatchedList)
@@ -139,7 +140,8 @@ internal sealed record PartState(PartSchema Schema, PartRow Part, DraftRow? Draf
         }
         var current = CurrentFields;
         return [.. Schema.Fields.Select(f => f.Key).Where(key => changed.Contains(key) ||
-            (IsMatchedList(key) && (Draft?.ChangedFields.Contains(key) == true || !Drafts.SameValue(fields[key], current[key]))))];
+            (IsMatchedList(key) && (Draft?.ChangedFields.Contains(key) == true || !Drafts.SameValue(fields[key], current[key]) ||
+                viewChanged?.Contains(key) == true)))];
     }
 
     /// <summary>

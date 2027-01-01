@@ -492,7 +492,7 @@ internal static class EntryWrites
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
-        var changed = part.ChangedAt(fields);
+        var changed = part.ChangedAt(fields, viewChanged);
         schema.CarryInto(fields, part.RawCarried);
         if (unknownChanged is not null)
         {

@@ -2053,6 +2053,15 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Insert, "c", "Gamma"),
             new PubUpdateScheduled(),
         ],
+        // Seed aiBowMLFbcI3: forking every part with move leaves de's shared draft an empty shell. Removing its item
+        // in the shared draft is an edit, so updateScheduled takes de in instead of treating it as untouched.
+        [
+            new PubDiscard(MatchedListPublishingModel.En),
+            new PubFork(MatchedListPublishingModel.En, Move: true, All: true),
+            new PubFork(MatchedListPublishingModel.De),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Remove, "a", "Beta"),
+            new PubUpdateScheduled(),
+        ],
     ];
 
     /// <summary>Programs where publishing a changeset leaves a shared draft with or without a conflict marker.</summary>
