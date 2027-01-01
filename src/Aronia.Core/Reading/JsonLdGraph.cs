@@ -46,7 +46,7 @@ public sealed record JsonLdOptions
     /// <summary>The site's name, as search results may show it, and the root breadcrumb's when set.</summary>
     public string? SiteName { get; init; }
 
-    /// <summary>Who publishes the site, as schema.org describes an <c>Organization</c> (or a <c>Person</c>). Relative <c>url</c>, <c>logo</c> and <c>image</c> values are made absolute on the page's origin; the object given is not changed.</summary>
+    /// <summary>Who publishes the site, as schema.org describes an <c>Organization</c> (or a <c>Person</c>). Relative string <c>url</c>, <c>logo</c> and <c>image</c> values are made absolute on the page's origin; the object given is not changed.</summary>
     public JsonObject? Organization { get; init; }
 
     /// <summary>The absolute canonical URL the page gives in place of its own, such as a paged list's with its query; null for its own.</summary>
@@ -189,7 +189,10 @@ public static class JsonLdGraph
 
     private static JsonObject? Reference(string? id) => id is null ? null : new JsonObject { ["@id"] = id };
 
-    /// <summary>A string URL made absolute on the origin, as <see cref="JsonLdContext.Absolute"/> does; any other value stays as it is.</summary>
+    /// <summary>
+    /// A string URL made absolute on the origin. Empty and whitespace-only strings are left as they are, for
+    /// <see cref="Compact"/> to drop; any other value stays as it is too.
+    /// </summary>
     private static void AbsoluteUrl(JsonObject node, string property, string origin)
     {
         if (node[property] is not JsonValue value || value.GetValueKind() != JsonValueKind.String)

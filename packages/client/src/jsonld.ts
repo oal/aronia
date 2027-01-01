@@ -53,8 +53,8 @@ export interface JsonLdOptions extends CanonicalOptions {
   /** The site's name, as search results may show it, and the root breadcrumb's when set. */
   siteName?: string | null;
   /**
-   * Who publishes the site: an `Organization` (or a `Person`). It is the site's `publisher`. Relative `url`, `logo` and
-   * `image` values are made absolute on the page's origin; the object given is not changed.
+   * Who publishes the site: an `Organization` (or a `Person`). It is the site's `publisher`. Relative string `url`,
+   * `logo` and `image` values are made absolute on the page's origin; the object given is not changed.
    */
   organization?: JsonLdInput | null;
   /** What the page is about. */
@@ -86,8 +86,9 @@ function compact(value: unknown): unknown {
 }
 
 /**
- * The organization with its string `url`, `logo` and `image` made absolute on the origin, as `JsonLdContext.absolute`
- * does; any other value is left as it is. The object given is not changed.
+ * The organization with its string `url`, `logo` and `image` made absolute on the origin. Empty and whitespace-only
+ * strings are left as they are, for `compact` to drop; any other value is left as it is too. The object given is not
+ * changed.
  */
 function absoluteOrganization(organization: JsonLdInput, base: string): JsonLdInput {
   const normalized: Record<string, unknown> = { ...organization };
