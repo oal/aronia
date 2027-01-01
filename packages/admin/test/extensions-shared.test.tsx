@@ -580,7 +580,7 @@ describe("Focus while a Dialog or Drawer is open", () => {
       await settle();
       expect(document.activeElement).toBe(document.body);
       act(() => top!.removeAttribute(attribute));
-      await waitFor(() => expect(document.activeElement).toBe(overlay));
+      await waitFor(() => expect(document.activeElement).toBe(inside));
       cleanup();
     }
   });
