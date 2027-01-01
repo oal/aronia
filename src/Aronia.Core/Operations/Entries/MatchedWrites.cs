@@ -323,48 +323,95 @@ internal static class MatchedWrites
     }
 
     /// <summary>
-    /// A patch of a language that starts again (<see cref="StartsFresh"/>), whose matched lists were read as empty: a
-    /// matched list the patch gives whole keeps the items of <paramref name="start"/> it doesn't name, at every level,
-    /// before its own, and one it unsets stays as it starts. Without this, sending back what a read returned would
-    /// remove every item in every language.
+    /// A patch of a language that starts again (<see cref="StartsFresh"/>), whose matched lists were read as empty: what
+    /// it gives in a matched list, whole or by a path into it, keeps the items of <paramref name="start"/> that the whole patch
+    /// names nowhere, before its own, and a list it unsets stays as it starts. Without this, sending back what a read returned
+    /// would remove every item in every language. An item that an op removes is not kept.
     /// </summary>
     public static UpdateEntry KeepUnseenItems(ContentSchema schema, ContentTypeSchema type, UpdateEntry op, JsonObject start)
     {
-        if (op.Set is not null)
+        var (set, ops, unset) = (op.Set, op.Ops, op.Unset);
+        if (unset?.Any(path => TopMatchedList(type, path) is not null) == true)
         {
-            op = op with { Set = KeepUnseenItems(schema, type, op.Set, start) };
-        }
-        if (op.Unset?.Any(path => MatchedList(type, path) is not null) == true)
-        {
-            op = op with { Unset = [.. op.Unset.Where(path => MatchedList(type, path) is null)] };
-        }
-        return op;
-    }
-
-    /// <summary>
-    /// The same for a set of fields, as <c>entries.addLocale</c> gives them: a matched list given whole keeps the
-    /// items of <paramref name="start"/> it doesn't name, at every level, before its own.
-    /// </summary>
-    public static JsonObject KeepUnseenItems(ContentSchema schema, ContentTypeSchema type, JsonObject set, JsonObject start)
-    {
-        if (!set.Any(p => MatchedList(type, p.Key) is not null))
-        {
-            return set;
-        }
-        var kept = (JsonObject)set.DeepClone();
-        foreach (var path in set.Select(p => p.Key))
-        {
-            if (MatchedList(type, path) is not { } field || (kept[path] is not null && kept[path] is not JsonArray))
+            var positions = new ItemPositions();
+            var nested = unset.Where(path => EntryWrites.TopField(path) != path && set?.ContainsKey(path) != true &&
+                TopMatchedList(type, path) is not null && Drafts.TryResolveField(type, start, path, positions, out var field, out var context, out var isItem) &&
+                !isItem && field.IsMatchedList(context)).ToHashSet(StringComparer.Ordinal);
+            if (nested.Count > 0)
             {
-                continue;
+                // As a list given empty: an item it held may be named elsewhere in the patch.
+                set = (JsonObject?)set?.DeepClone() ?? [];
+                foreach (var path in nested)
+                {
+                    set[path] = new JsonArray();
+                }
             }
-            kept[path] = MatchedLists.KeepUnseen(schema, field, MatchedContext.Entry, start[field.Key] as JsonArray, kept[path] as JsonArray);
+            unset = [.. unset.Where(path => !nested.Contains(path) && !(EntryWrites.TopField(path) == path && TopMatchedList(type, path) is not null))];
         }
-        return kept;
+        (set, ops) = KeepUnseenItems(schema, type, set, ops, start);
+        return op with { Set = set, Ops = ops, Unset = unset };
     }
 
-    private static FieldSchema? MatchedList(ContentTypeSchema type, string path) =>
-        UpdateEntryHandler.FindField(type, path) is { } field && field.IsMatchedList(MatchedContext.Entry) ? field : null;
+    /// <summary>The same for a set of fields, as <c>entries.addLocale</c> gives them.</summary>
+    public static JsonObject KeepUnseenItems(ContentSchema schema, ContentTypeSchema type, JsonObject set, JsonObject start) =>
+        KeepUnseenItems(schema, type, set, null, start).Set!;
+
+    private static (JsonObject? Set, IReadOnlyList<FieldOp>? Ops) KeepUnseenItems(ContentSchema schema, ContentTypeSchema type, JsonObject? set,
+        IReadOnlyList<FieldOp>? ops, JsonObject start)
+    {
+        var positions = new ItemPositions();
+        foreach (var top in (set ?? []).Select(p => p.Key).Concat((ops ?? []).Select(o => o.Path))
+            .Select(path => TopMatchedList(type, path)).OfType<FieldSchema>().Distinct().ToList())
+        {
+            var items = MatchedLists.IndexItems(schema, top, MatchedContext.Entry, start[top.Key]);
+            var given = new JsonObject((set ?? []).Where(p => TopMatchedList(type, p.Key) == top).Select(p => KeyValuePair.Create(p.Key, p.Value?.DeepClone())));
+            var paths = Drafts.LayPaths(type, start, given, items.GetValueOrDefault);
+            var inserts = new List<(int Index, FieldSchema Field, MatchedContext Context, JsonObject Value)>();
+            for (var i = 0; i < (ops?.Count ?? 0); i++)
+            {
+                if (ops![i] is { Op: "insert", Value: JsonObject value } insert && TopMatchedList(type, insert.Path) == top &&
+                    Drafts.TryResolveField(type, start, insert.Path, positions, out var field, out var context, out _))
+                {
+                    inserts.Add((i, field, context, value));
+                }
+            }
+
+            // Every key the patch leaves somewhere: an inner path's value is in its outer one's already.
+            var named = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var path in paths.Where(p => !p.IsInner))
+            {
+                named.UnionWith(MatchedLists.IndexItems(schema, path.Field, path.Context, path.IsItem ? new JsonArray(path.After?.DeepClone()) : path.After).Keys);
+            }
+            foreach (var (_, field, context, value) in inserts)
+            {
+                named.UnionWith(MatchedLists.IndexItems(schema, field, context, new JsonArray(value.DeepClone())).Keys);
+            }
+
+            var unseen = new MatchedLists.UnseenState(schema, items, named.Contains);
+            if (paths.Count > 0)
+            {
+                set = (JsonObject)set!.DeepClone();
+                foreach (var path in paths)
+                {
+                    set[path.Path] = unseen.Keep(path.Field, path.Context, path.IsItem, path.Before, path.After);
+                }
+            }
+            if (inserts.Count > 0)
+            {
+                var kept = ops!.ToArray();
+                foreach (var (index, field, context, value) in inserts)
+                {
+                    kept[index] = kept[index] with { Value = unseen.Keep(field, context, isItem: true, null, value) };
+                }
+                ops = kept;
+            }
+        }
+        return (set, ops);
+    }
+
+    /// <summary>The entry's matched list that a path is in, or null.</summary>
+    private static FieldSchema? TopMatchedList(ContentTypeSchema type, string path) =>
+        UpdateEntryHandler.FieldOf(type, path) is { } field && field.IsMatchedList(MatchedContext.Entry) ? field : null;
 
     /// <summary>Whether the changeset takes the language down (unpublishes it, or deletes the entry).</summary>
     private static bool TakenDown(IReadOnlyList<ChangeRow> changes, Guid entryId, string locale) =>

@@ -1036,6 +1036,36 @@ public sealed partial class MatchedListsTests
     }
 
     [Fact]
+    public void Merge_without_texts_brings_back_a_removed_item_only_for_another_change()
+    {
+        static JsonArray Form(string? name, string? text, JsonArray? options = null, JsonObject? extra = null) => List(
+            FieldSet("a", "input", text, name, options: options ?? List(WithOptions("o1", text)), extra: extra ?? Extra("e1", "code", text)));
+        static JsonObject WithOptions(string key, string? text)
+        {
+            var option = Option(key, "v", text);
+            option["fields"]!["options"] = new JsonArray();
+            return option;
+        }
+        var before = Form("n", null);
+        var texts = Form("n", "de");
+        JsonArray Merged(JsonArray shared, JsonArray changeset, bool ignoreTexts) =>
+            MatchedLists.Merge(Schema, Inputs, MatchedContext.Entry, before, shared, changeset, ignoreTexts).List;
+
+        // A whole item, a nested item and a single component.
+        Assert.Empty(Merged(texts, [], ignoreTexts: true));
+        Assert.Single(Merged(texts, [], ignoreTexts: false));
+        Assert.Equal("changed", (string?)Nested(Item(Merged(Form("changed", "de"), [], ignoreTexts: true), "a")!, "name"));
+        var without = Form("n", "de", options: []);
+        without[0]!["fields"]!["extra"] = null;
+        var kept = Item(Merged(texts, without, ignoreTexts: true), "a")!;
+        Assert.Empty(Nested(kept, "options")!.AsArray());
+        Assert.Null(Nested(kept, "extra"));
+
+        // An item both have still takes the shared text.
+        Assert.Equal("de", (string?)Nested(Item(Merged(texts, Form("n", "cs"), ignoreTexts: true), "a")!, "label"));
+    }
+
+    [Fact]
     public void Merge_never_holds_a_nested_item_twice()
     {
         static JsonArray Form(string holder, string text) => List([.. new[] { "a", "b", "c" }

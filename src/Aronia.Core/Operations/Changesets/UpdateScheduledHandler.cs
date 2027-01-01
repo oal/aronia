@@ -378,13 +378,14 @@ internal sealed class UpdateScheduledChangesetHandler : IOperationHandler<Update
                         // All three in the current model's shape; a never-published language's base is a live language's list.
                         listBase ??= MatchedWrites.BaseFieldsFor(ctx, entry, part);
                         var fieldBase = listBase[field] as JsonArray;
-                        if (part.Published is null && part.LastPublished is null)
+                        var neverPublished = part.Published is null && part.LastPublished is null;
+                        if (neverPublished)
                         {
                             // Those texts are another language's. With no text as the base, an empty text in a shared
                             // draft that started again is no change, and the changeset's text stays.
                             fieldBase = MatchedLists.EmptyCopy(ctx.Schema, schemaField, MatchedContext.Entry, fieldBase);
                         }
-                        var merge = MatchedLists.Merge(ctx.Schema, schemaField, MatchedContext.Entry, fieldBase, sharedList, changesetList);
+                        var merge = MatchedLists.Merge(ctx.Schema, schemaField, MatchedContext.Entry, fieldBase, sharedList, changesetList, ignoreTexts: neverPublished);
                         if (bringBack.TryGetValue(field, out var brought) && brought.Count > 0)
                         {
                             var ensured = MatchedLists.BringBack(ctx.Schema, schemaField, MatchedContext.Entry,

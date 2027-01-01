@@ -683,6 +683,49 @@ public sealed class MatchedListPublishingTests
         Assert.Equal("C nb", (string?)FieldsOf(InputAt(nb, "c"))["label"]);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UpdateScheduled_brings_an_item_removed_in_a_never_published_language_back_only_for_a_change_beyond_its_texts(bool sharedEdit)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        foreach (var locale in new[] { "nb", "de" })
+        {
+            (await AddLocaleAsync(host, id, locale, Fields("Form", Input("a", "A " + locale), Input("b", "B " + locale)), "en")).Expect(HttpStatusCode.Created);
+        }
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en", "nb") })).Expect(HttpStatusCode.OK);
+        var changeset = await CreateChangesetAsync(host, "Item removed in German");
+        (await PatchAsync(host, id, "de", new JsonObject(), changeset, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("en", "nb") }))
+            .Expect(HttpStatusCode.OK);
+        if (sharedEdit)
+        {
+            (await PatchAsync(host, id, "de", new JsonObject { ["inputs[k:a].name"] = "inv-shared" })).Expect(HttpStatusCode.OK);
+        }
+
+        (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) }))
+            .Expect(HttpStatusCode.OK);
+        (await UpdateScheduledAsync(host, changeset)).Expect(HttpStatusCode.OK);
+        string[] expected = sharedEdit ? ["a", "b"] : ["b"];
+        Assert.Equal(expected, Keys(await EntryAsync(host, id, "de", changeset)));
+
+        host.Clock.Advance(TimeSpan.FromHours(2));
+        await RunDueAsync(host);
+        foreach (var locale in new[] { "en", "nb", "de" })
+        {
+            Assert.True(await LiveAsync(host, id, locale));
+            var versions = (await host.Authoring.GetJson($"entries/{id}/versions?locale={locale}&kind=published&limit=1")).Expect(HttpStatusCode.OK).Json;
+            var entry = (await host.Authoring.GetJson($"entries/{id}/versions/{versions["items"]![0]!["id"]}")).Expect(HttpStatusCode.OK).Json;
+            // en and nb were taken out of the changeset, so they keep the item whatever de does.
+            string[] keys = locale == "de" ? expected : ["a", "b"];
+            Assert.Equal(keys, Keys(entry).Order(StringComparer.Ordinal));
+            Assert.All(keys, key => Assert.Equal($"{key.ToUpperInvariant()} {locale}", (string?)FieldsOf(InputAt(entry, key))["label"]));
+        }
+    }
+
     [Fact]
     public async Task UpdateScheduled_keeps_both_drafted_languages_alike()
     {

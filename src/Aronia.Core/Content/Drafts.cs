@@ -751,6 +751,67 @@ public static partial class Drafts
         }
     }
 
+    /// <summary>The field a patch path names, its matched context and whether the path ends at an item, or false when it doesn't resolve in <paramref name="fields"/>.</summary>
+    internal static bool TryResolveField(ContentTypeSchema type, JsonObject fields, string path, ItemPositions positions,
+        out FieldSchema field, out MatchedContext context, out bool isItem)
+    {
+        try
+        {
+            (field, var segments, _, _, context) = Resolve(type, fields, CanonicalPath(type, path), type.Schema, positions);
+            isItem = segments[^1].Key is not null;
+            return true;
+        }
+        catch (ProblemException)
+        {
+            (field, context, isItem) = (null!, MatchedContext.Entry, false);
+            return false;
+        }
+    }
+
+    /// <summary>A path of a patch whose value can hold keyed items: what it sets, what it held before the patch and what it holds after it.</summary>
+    internal sealed record LaidPath(string Path, FieldSchema Field, MatchedContext Context, bool IsItem, bool IsInner, JsonNode? Before, JsonNode? After);
+
+    /// <summary>
+    /// Resolves the paths of <paramref name="set"/> that can hold keyed items as <see cref="Prepare"/> does, the outer ones first and the inner
+    /// ones against what those write. A path that doesn't resolve is left out. <paramref name="anywhere"/> finds the item with a key before the
+    /// patch, for a path through an item that the patch moves.
+    /// </summary>
+    internal static List<LaidPath> LayPaths(ContentTypeSchema type, JsonObject fields, JsonObject set, Func<string, JsonObject?> anywhere)
+    {
+        var view = (JsonObject)fields.DeepClone();
+        var (positions, before) = (new ItemPositions(), new ItemPositions());
+        var given = set.Select(p => (p.Key, Path: CanonicalPath(type, p.Key), p.Value)).OrderBy(g => Depth(g.Path)).ToList();
+        var paths = new HashSet<string>(given.Select(g => g.Path), StringComparer.Ordinal);
+        var found = new List<(string Key, string Path, FieldSchema Field, List<PathSegment> Segments, MatchedContext Context)>();
+        foreach (var (key, path, value) in given)
+        {
+            try
+            {
+                var (field, segments, _, _, context) = Resolve(type, view, path, type.Schema, positions);
+                if (ComponentKeys.CanHold(field))
+                {
+                    Lay(view, segments, value?.DeepClone(), positions);
+                    found.Add((key, path, field, segments, context));
+                }
+            }
+            catch (ProblemException)
+            {
+                // Prepare refuses the patch, and says why.
+            }
+        }
+        var laid = new List<LaidPath>();
+        foreach (var (key, path, field, segments, context) in found)
+        {
+            // An item given another key or none at all is no longer where its path says: Prepare refuses that too.
+            if (TryPathValue(view, segments, positions, out var now))
+            {
+                laid.Add(new LaidPath(key, field, context, segments[^1].Key is not null, Outers(path, paths).Count > 0,
+                    TryPathValue(fields, segments, before, out var old, anywhere) ? old : null, now));
+            }
+        }
+        return laid;
+    }
+
     /// <summary>Whether the path resolved by <see cref="Resolve"/> is actually in <paramref name="fields"/>, not merely readable as null.</summary>
     private static bool IsPresent(JsonObject fields, IReadOnlyList<PathSegment> segments)
     {

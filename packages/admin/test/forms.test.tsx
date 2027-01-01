@@ -5,7 +5,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { FakeAdmin, servicesFor, testQueryClient } from "../testing/fakeHost.js";
 import { libraryHost } from "../testing/fixtures.js";
 import { formIds, formsHost, submissionIds, type FormsOptions } from "../testing/formsFixtures.js";
@@ -86,6 +86,9 @@ describe("the model", () => {
     const en = createI18n("en");
     const nb = createI18n("nb");
     const now = Date.parse("2026-12-31T12:00:00Z");
+    // A day's text has its year outside the clock's own.
+    vi.useFakeTimers({ now, toFake: ["Date"] });
+    onTestFinished(() => void vi.useRealTimers());
     expect(shortTime("2026-12-31T11:59:40Z", en, now)).toBe("Just now");
     expect(shortTime("2026-12-31T11:55:00Z", en, now)).toBe("5 min ago");
     expect(shortTime("2026-12-31T09:00:00Z", en, now)).toBe("3 h ago");
