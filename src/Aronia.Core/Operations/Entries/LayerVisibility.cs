@@ -8,9 +8,18 @@ namespace Aronia.Operations.Entries;
 /// </summary>
 internal static class LayerVisibility
 {
-    public static async ValueTask<VisibilityRule> EffectiveAsync(OperationContext ctx, LoadedEntry loaded, CancellationToken ct)
+    /// <param name="includeLastLive">
+    /// Whether a page that isn't placed now still counts with what its readers had when it was last live: for decisions that
+    /// copy or embed content out of it, not for judging whether a move widens it.
+    /// </param>
+    public static async ValueTask<VisibilityRule> EffectiveAsync(OperationContext ctx, LoadedEntry loaded, CancellationToken ct, bool includeLastLive = false)
     {
         var rule = Visibilities.Effective(loaded.Type, loaded.Visibility, null);
+        if (includeLastLive)
+        {
+            // Public for a page that never was live, and the last live rule for one that was.
+            rule = rule.And(VisibilityRule.Parse(loaded.Entry.EffectiveVisibility));
+        }
         if (!loaded.Type.IsTreePage || loaded.CurrentParent is not { } parent)
         {
             return rule;

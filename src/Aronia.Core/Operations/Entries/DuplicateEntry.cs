@@ -96,6 +96,15 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
         var placed = type.IsTreePage && (source.Placement is { SortKey.Length: > 0 } || source.Created is { SortKey.Length: > 0 });
         var changeset = target.Changeset?.Id;
         var writeTarget = changeset is null ? op.Target : null;
+        // The readers its source has in the layer, also its last live ones while unpublished. Keeping them widens
+        // nothing, so it asks for no permission.
+        var visibility = await LayerVisibility.EffectiveAsync(ctx, source, ct, includeLastLive: true).ConfigureAwait(false);
+        if (visibility.Requirements.Count > 1)
+        {
+            throw Fail.Usage(UsageReason.NotSupported,
+                $"Only {visibility.Describe()} may read the source, and an entry's own visibility can't ask for both, so its copy would be more public.",
+                "Set the copy's visibility yourself after creating it, or duplicate a page whose readers one visibility can name.");
+        }
         var result = await CreateEntryHandler.CreateAsync(new CreateEntry
         {
             Type = type.Key,
@@ -105,8 +114,7 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
             After = placed ? new EntryRef(source.Entry.Id) : null,
             Fields = fields,
             Locale = type.HasVariants ? first : null,
-            // Its own restriction, as the layer has it. Keeping one widens nothing, so it asks for no permission.
-            Visibility = VisibilityRule.Parse(source.Visibility).ToNames(),
+            Visibility = visibility.ToNames(),
             Changeset = changeset,
             Target = writeTarget,
         }, ctx, ct, stored: fields).ConfigureAwait(false);

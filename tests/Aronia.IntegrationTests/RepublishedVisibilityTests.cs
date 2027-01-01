@@ -190,6 +190,87 @@ public sealed class RepublishedVisibilityTests
         (await publisher.PostJson($"entries/{shared}/visibility", new JsonObject { ["visibility"] = new JsonArray("public") })).Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
     }
 
+    [Fact]
+    public async Task Inlining_a_restricted_shared_component_into_an_entry_more_readers_can_see_needs_content_visibility()
+    {
+        await using var host = await Hosts.StartAsync(PublisherRole());
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var shared = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "hero", ["locale"] = "en", ["visibility"] = new JsonArray("members"),
+            ["fields"] = new JsonObject { ["headline"] = "For members", ["callToAction"] = null },
+        });
+        var page = await Entries.CreateAsync(host, Entries.Article("page", "Page", author, parent: root,
+            extra: new JsonObject { ["feature"] = new JsonObject { ["key"] = "s1", ["type"] = "hero", ["ref"] = shared } }));
+        using var publisher = await PublisherAsync(host);
+
+        // The page is public and the shared component is members-only: embedding its fields in the page widens it.
+        (await publisher.PostJson($"entries/{page}/components/s1/inline", new JsonObject { ["locale"] = "en" }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+        // Someone who may change visibility can do it.
+        (await host.Authoring.PostJson($"entries/{page}/components/s1/inline", new JsonObject { ["locale"] = "en" }))
+            .Expect(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Extracting_a_component_from_a_page_taken_down_and_moved_to_a_public_parent_keeps_its_readers()
+    {
+        await using var host = await Hosts.StartAsync(PublisherRole());
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var section = Entries.Article("section", "Section", author, parent: root);
+        section["visibility"] = new JsonArray("members");
+        var sectionId = await Entries.CreateAndPublishAsync(host, section);
+        var page = await Entries.CreateAndPublishAsync(host, Entries.Article("page", "Page", author, parent: sectionId,
+            extra: new JsonObject { ["feature"] = Hero("For members") }));
+        using var publisher = await PublisherAsync(host);
+
+        (await publisher.PostJson($"entries/{page}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+        (await publisher.PostJson($"entries/{page}/move", new JsonObject { ["parent"] = root })).Expect(HttpStatusCode.OK);
+        var extracted = (await publisher.PostJson($"entries/{page}/components/s1/extract", new JsonObject { ["locale"] = "en" })).Expect(HttpStatusCode.OK).Json;
+        var shared = (string)extracted["component"]!;
+        (await publisher.PostJson($"entries/{shared}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("members", await EffectiveAsync(host, shared));
+        await RestrictedAsync(host, shared, "docs");
+        (await publisher.PostJson($"entries/{shared}/visibility", new JsonObject { ["visibility"] = new JsonArray("public") }))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_duplicate_of_a_page_that_inherits_a_restriction_keeps_it_under_a_public_parent(bool inChangeset)
+    {
+        await using var host = await Hosts.StartAsync(PublisherRole());
+        var home = await PageAsync(host, "home", null);
+        var section = await PageAsync(host, "section", home, "members");
+        var source = await PageAsync(host, "source", section);
+        using var publisher = await PublisherAsync(host);
+
+        var changeset = inChangeset ? (string)(await publisher.PostJson("changesets", new JsonObject { ["title"] = "Copy" })).Expect(HttpStatusCode.Created).Json["id"]! : null;
+        var copy = (string)(await publisher.PostJson($"entries/{source}/duplicate", In(changeset))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        (await publisher.PatchJson($"entries/{copy}", In(changeset, new JsonObject { ["set"] = new JsonObject { ["slug"] = "copy" } }))).Expect(HttpStatusCode.OK);
+        (await publisher.PostJson($"entries/{copy}/move", In(changeset, new JsonObject { ["parent"] = home }))).Expect(HttpStatusCode.OK);
+        (await publisher.PostJson(changeset is null ? $"entries/{copy}/publish" : $"changesets/{changeset}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+
+        Assert.Equal("members", await EffectiveAsync(host, copy));
+        await RestrictedAsync(host, copy);
+    }
+
+    [Fact]
+    public async Task A_duplicate_of_a_page_with_two_readers_its_own_visibility_cant_name_is_not_made()
+    {
+        await using var host = await Hosts.StartAsync(PublisherRole());
+        var home = await PageAsync(host, "home", null);
+        var section = await PageAsync(host, "section", home, "members");
+        var body = Entries.LandingPage("source", "Source", site: "main", parent: section);
+        body["visibility"] = new JsonArray("staff");
+        var source = await Entries.CreateAndPublishAsync(host, body);
+        using var publisher = await PublisherAsync(host);
+
+        (await publisher.PostJson($"entries/{source}/duplicate", new JsonObject())).Problem(HttpStatusCode.BadRequest, "usage", "notSupported");
+    }
+
     [Theory]
     [InlineData("nobody")]
     [InlineData("staff")]

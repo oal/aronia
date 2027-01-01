@@ -475,10 +475,19 @@ public sealed class FormsSiteTests
         Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(untrusted, "http://internal.example/__aronia/form", Www, "www.example.com")).Status);
         Assert.Equal(0, await SubmissionsAsync(untrusted));
 
-        // With the proxy configured, X-Forwarded-Host and X-Forwarded-Proto give the request its public origin.
+        // A known proxy's X-Forwarded-Host is ignored until ForwardHost is on.
+        await using var known = await StartAsync(extra: new Dictionary<string, string?>
+        {
+            ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, (await PostAsync(known, "http://internal.example/__aronia/form", Www, "www.example.com")).Status);
+        Assert.Equal(0, await SubmissionsAsync(known));
+
+        // With ForwardHost on, the known proxy's X-Forwarded-Host and X-Forwarded-Proto give the request its public origin.
         await using var trusted = await StartAsync(extra: new Dictionary<string, string?>
         {
             ["Aronia:ForwardedHeaders:KnownProxies:0"] = "127.0.0.1",
+            ["Aronia:ForwardedHeaders:ForwardHost"] = "true",
         });
         var accepted = await PostAsync(trusted, "http://internal.example/__aronia/form", Www, "www.example.com");
         Assert.Equal(HttpStatusCode.OK, accepted.Status);

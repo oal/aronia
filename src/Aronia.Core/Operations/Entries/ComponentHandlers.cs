@@ -71,7 +71,9 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
     /// </summary>
     private static async ValueTask<VisibilityRule> InheritedVisibilityAsync(OperationContext ctx, LoadedEntry loaded, string path, CancellationToken ct)
     {
-        var rule = await LayerVisibility.EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false);
+        // Count what the page can still be read as from its last live state too: unpublishing, moving it under a public parent
+        // and extracting must not make the component public.
+        var rule = await LayerVisibility.EffectiveAsync(ctx, loaded, ct, includeLastLive: true).ConfigureAwait(false);
         var field = loaded.Type.FindField(EntryWrites.TopField(path));
         rule = rule.And(field?.Visibility ?? VisibilityRule.Public);
         if (rule.Names.Contains(FieldSchema.NobodyName))
@@ -319,6 +321,7 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
             return await InlineAcrossLanguagesAsync(ctx, op, target, loaded, locale, path, component, ct).ConfigureAwait(false);
         }
         var (shared, typeKey, fields) = await EmbedFieldsAsync(ctx, loaded, component, op.Key, locale, ct).ConfigureAwait(false);
+        await RequirePermissionToWidenAsync(ctx, loaded, path, shared, ct).ConfigureAwait(false);
         var written = await UpdateEntryHandler.ApplyAsync(new UpdateEntry
         {
             Entry = new EntryRef(loaded.Entry.Id),
@@ -328,6 +331,31 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
             Target = op.Target,
         }, ctx, ct, exactRevision: false, stored: read.Fields).ConfigureAwait(false);
         return new ComponentResult(written, shared, path);
+    }
+
+    /// <summary>
+    /// Embedding a shared component in an entry that more readers can see than the shared entry lets read it makes its content
+    /// more public, so it needs <c>content.visibility</c>, as any other widening does (docs/spec/09-security.md#visibility-m20).
+    /// The readers are the page's effective visibility in the layer joined with the visibility of the field holding it.
+    /// </summary>
+    private static async ValueTask RequirePermissionToWidenAsync(OperationContext ctx, LoadedEntry loaded, string path, Guid shared, CancellationToken ct)
+    {
+        var page = await LayerVisibility.EffectiveAsync(ctx, loaded, ct, includeLastLive: true).ConfigureAwait(false);
+        page = page.And(loaded.Type.FindField(EntryWrites.TopField(path))?.Visibility ?? VisibilityRule.Public);
+        var sharedValue = (await ctx.Content.GetEffectiveVisibilitiesAsync([shared], ct).ConfigureAwait(false)).GetValueOrDefault(shared);
+        var component = VisibilityRule.Parse(sharedValue);
+        if (!page.Widens(component))
+        {
+            return;
+        }
+        if (!ctx.Actor.HasPermission(Access.Permissions.ContentVisibility))
+        {
+            throw Fail.Refused(RefusedReason.MissingPermission,
+                $"The shared component is readable by {component.Describe()}, and embedding it here, where {page.Describe()} can read it, lets more readers read it, which needs the permission '{Access.Permissions.ContentVisibility}'; {ctx.Actor.Name ?? ctx.Actor.Id} doesn't have it{(ctx.Actor.TokenId is null ? "" : " with this token")}.",
+                "Ask someone with content.visibility to inline it, or make the entry or field as restricted as the shared component.");
+        }
+        // Grant limits: content.visibility where the entry is (ADR 0033).
+        await EntryLimits.RequireAsync(ctx, loaded, EntryLimits.All(loaded), ct, [Access.Permissions.ContentVisibility]).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -385,6 +413,7 @@ internal sealed class InlineComponentHandler : IOperationHandler<InlineComponent
         foreach (var (locale, (path, component)) in components)
         {
             var (shared, typeKey, fields) = await EmbedFieldsAsync(ctx, loaded, component, op.Key, locale, ct).ConfigureAwait(false);
+            await RequirePermissionToWidenAsync(ctx, loaded, path, shared, ct).ConfigureAwait(false);
             if (locale == writerLocale)
             {
                 writerShared = shared;

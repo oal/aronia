@@ -277,12 +277,29 @@ public sealed class ForwardedHeaderRateLimitTests
             Assert.Contains("Aronia:ForwardedHeaders:KnownProxies", warning.Message, StringComparison.Ordinal);
         }
         var known = new CapturingLoggerProvider();
-        await using (var host = await StartAsync(knownProxies: Proxy.ToString(), logs: known))
+        await using (var host = await StartAsync(knownProxies: Proxy.ToString(), logs: known,
+            extra: header == "X-Forwarded-Host" ? new Dictionary<string, string?> { ["Aronia:ForwardedHeaders:ForwardHost"] = "true" } : null))
         {
             host.RemoteAddress = Proxy;
-            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedFor: "192.0.2.20", forwardedProto: "https", forwardedHost: "www.example.com")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedFor: "192.0.2.20", forwardedProto: "https",
+                forwardedHost: header == "X-Forwarded-Host" ? "www.example.com" : null)).StatusCode);
             Assert.DoesNotContain(known.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public async Task A_known_proxys_X_Forwarded_Host_is_not_applied_or_removed_without_ForwardHost()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await StartAsync(knownProxies: Proxy.ToString(), logs: logs);
+        host.RemoteAddress = Proxy;
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedHost: "www.example.com")).StatusCode);
+        }
+        // Nothing applied it, so it stays on the request and the one warning says how to turn it on.
+        var warning = Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("X-Forwarded-Host", StringComparison.Ordinal));
+        Assert.Contains("Aronia:ForwardedHeaders:ForwardHost", warning.Message, StringComparison.Ordinal);
     }
 
     [Fact]

@@ -10,10 +10,11 @@ using Microsoft.Extensions.Options;
 namespace Aronia.AspNetCore;
 
 /// <summary>
-/// <c>Aronia:ForwardedHeaders</c>: the reverse proxies whose <c>X-Forwarded-For</c>, <c>X-Forwarded-Proto</c> and
-/// <c>X-Forwarded-Host</c> the host applies (docs/spec/09-security.md#identity). Addresses in <c>KnownProxies</c>, CIDR
-/// networks in <c>KnownNetworks</c>; with either set, <c>AddAronia</c> runs ASP.NET Core's forwarded headers middleware
-/// first in the pipeline, trusting those and nothing else. With neither, nothing is forwarded.
+/// <c>Aronia:ForwardedHeaders</c>: the reverse proxies whose <c>X-Forwarded-For</c> and <c>X-Forwarded-Proto</c> the host
+/// applies (docs/spec/09-security.md#identity), and with <see cref="ForwardHost"/> their <c>X-Forwarded-Host</c> too.
+/// Addresses in <c>KnownProxies</c>, CIDR networks in <c>KnownNetworks</c>; with either set, <c>AddAronia</c> runs
+/// ASP.NET Core's forwarded headers middleware first in the pipeline, trusting those and nothing else. With neither,
+/// nothing is forwarded.
 /// </summary>
 public sealed class ForwardedHeadersSettings
 {
@@ -22,6 +23,13 @@ public sealed class ForwardedHeadersSettings
     public string[] KnownProxies { get; set; } = [];
 
     public string[] KnownNetworks { get; set; } = [];
+
+    /// <summary>
+    /// Whether the host also applies the known proxies' <c>X-Forwarded-Host</c>. Off by default: a proxy that passes
+    /// a client's header through would let the client choose the host name. Turn it on only when every proxy in front
+    /// overwrites that header with the public host.
+    /// </summary>
+    public bool ForwardHost { get; set; }
 }
 
 internal sealed class ForwardedHeadersSettingsValidator : IValidateOptions<ForwardedHeadersSettings>
@@ -66,7 +74,8 @@ internal static class ForwardedHeadersSetup
             .Configure<IOptions<ForwardedHeadersSettings>>((o, configured) =>
             {
                 var value = configured.Value;
-                o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto | ForwardedHeaders.XForwardedHost;
+                o.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto
+                    | (value.ForwardHost ? ForwardedHeaders.XForwardedHost : 0);
                 o.KnownProxies.Clear();
                 o.KnownIPNetworks.Clear();
                 // Validated by ForwardedHeadersSettingsValidator before the host serves requests.

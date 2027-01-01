@@ -379,7 +379,7 @@ Every operation in the built-in catalog is listed below with its HTTP method and
 - The stream sends `retry: 3000`, an `id` on `ready` and each `change`, and a `: keep-alive` comment after 15 seconds with nothing else to send. It checks the actor again every 30 seconds and ends with `expired` when the token or permissions stop.
 - Hints are filtered by readable sites and changesets. Entry, changeset, draft, presence, and claim hints need content access; other hints need the `admin` scope and `audit.read`. Entry and changeset hints follow the same rules as `entries.events`.
 - Presence reports every 15 seconds and lapses 45 seconds after the last report; an agent's successful write shows it for 60 seconds, for up to the first 50 entries an operation writes. Presence writes no events. The operations refuse with `refused`/`liveOff` when `Aronia:Live:Enabled` is `false`.
-- At most `Aronia:Live:StreamsPerToken` (4) live streams may be open per token and `Aronia:Live:Streams` (200) per replica; past that the host returns `rate_limited`/`tooManyStreams`.
+- At most `Aronia:Live:StreamsPerToken` (4) live streams may be open per token, `Aronia:Live:StreamsPerPerson` (20) per person and `Aronia:Live:Streams` (200) per replica; past that the host returns `rate_limited`/`tooManyStreams`.
 - A cursor (`since` or `Last-Event-ID`) is at most 100 characters. A change hint lists at most 100 changed field names. A reader whose queue fills (256 messages) gets `reset` instead of the backlog, and reads everything again.
 
 #### Edit leases and field claims

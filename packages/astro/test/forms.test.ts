@@ -180,6 +180,39 @@ describe("POST /__aronia/form in the middleware", () => {
     expect(fromForms.cms.submissions[0]!.body["site"]).toBe("docs");
   });
 
+  it("passes publicOrigins to the form endpoint and the preview entry behind a proxy", async () => {
+    const origin = "https://public.example.com";
+    const internal = "http://internal.example";
+    const formAt = (url: string) =>
+      new Request(url + FORM_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Origin: origin },
+        body: JSON.stringify({
+          id: "0195f0e0-0000-7000-8000-000000000002",
+          form: FORM_ID,
+          locale: "en",
+          page: "/contact",
+          instance: "0",
+          answers: { name: "Ada", email: "ada@example.com" },
+          hidden: "",
+        }),
+      });
+    const previewAt = (url: string) =>
+      new Request(url + "/__aronia/preview", {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Origin: origin },
+        body: new URLSearchParams({ token: PREVIEW_TOKEN, path: "/contact" }).toString(),
+      });
+
+    const without = make();
+    expect((await run(without, formAt(internal))).status).toBe(403);
+    expect((await run(without, previewAt(internal))).status).toBe(403);
+
+    const withOrigins = make({ publicOrigins: [origin] });
+    expect((await run(withOrigins, formAt(internal))).status).toBe(200);
+    expect((await run(withOrigins, previewAt(internal))).status).toBe(303);
+  });
+
   it("answers 405, 403, 415, 400 and 413 with no-store, protective headers and nothing sent", async () => {
     const harn = make();
     const get = await run(harn, new Request(`${SITE}${FORM_ENDPOINT}`));

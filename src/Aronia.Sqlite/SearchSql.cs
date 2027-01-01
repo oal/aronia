@@ -202,8 +202,11 @@ internal static class SearchSql
             }, p.ToArray());
     }
 
-    /// <summary>How many stack documents are read and ranked in one batch, as Postgres reads a stack's drafts.</summary>
-    private const int DraftBatch = 200;
+    /// <summary>
+    /// How many stack documents are read and ranked in one batch. It stays this size until the cap is reached: a batch
+    /// shrunk to the places left would read one document per query near the cap.
+    /// </summary>
+    internal const int DraftBatch = 1000;
 
     /// <summary>
     /// A stack's own documents, read as they are now, newest first in batches until the newest <see cref="MaxCandidates"/>
@@ -223,7 +226,7 @@ internal static class SearchSql
             var keyset = afterEntry is { } entry
                 ? $" AND (d.entry_id < {p.Add(Sql.Uuid(entry))} OR (d.entry_id = {p.Add(Sql.Uuid(entry))} AND coalesce(d.site_id, '') < {p.Add(Sql.Text(afterSite ?? ""))}))"
                 : "";
-            var limit = Math.Min(DraftBatch, cap - hits.Count);
+            const int limit = DraftBatch;
             var read = db.List(
                 $"""
                 SELECT d.entry_id, d.site_id, d.locale, d.type, d.visibility, d.head -> 'sys' ->> 'title', d.doc FROM stack_own_documents d
@@ -273,7 +276,7 @@ internal static class SearchSql
                 }
             }
             AfterDraftBatch?.Invoke();
-            if (read.Count < limit)
+            if (read.Count < DraftBatch)
             {
                 break;
             }

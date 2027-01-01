@@ -200,9 +200,10 @@ below). The principles below hold for all of these.
     ```
 
     (`Aronia__ForwardedHeaders__KnownProxies__0=10.0.0.10` in the environment). With either set, `AddAronia` puts ASP.NET
-    Core's forwarded headers middleware first in the pipeline (a startup filter), applying `X-Forwarded-For`,
-    `X-Forwarded-Proto` and `X-Forwarded-Host` from those addresses only; an entry that isn't an address (or a CIDR network) is a failure in
-    the startup configuration report ([02](02-architecture.md#hosting)).
+    Core's forwarded headers middleware first in the pipeline (a startup filter), applying `X-Forwarded-For` and
+    `X-Forwarded-Proto` from those addresses only, and `X-Forwarded-Host` only with
+    `Aronia:ForwardedHeaders:ForwardHost` on (default off). An entry that isn't an address (or a CIDR network) is a
+    failure in the startup configuration report ([02](02-architecture.md#hosting)).
     The sample host and the template take it from there; a host that configures the middleware itself leaves the key
     unset. Don't use ASP.NET Core's `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` instead: it clears the known proxies and networks, so it
     trusts `X-Forwarded-For` from anyone who can reach the host directly, and a client can then pick a new address per
@@ -1447,13 +1448,13 @@ Rules for purging:
   it too. An entry that was taken down is compared with the effective visibility it was last live with: unpublishing,
   moving and publishing a page asks for what moving it live does, and the move warns (`publishingWidens`). One that was
   never live has no earlier readers, so its first publish widens nothing. The widening entries are observed, so an
-  agent's confirm token for a publish binds to them. A person's publish asks no confirm token (a scheduled publish has
-  no dry run): `changesets.diff`'s `visibility` shows the widening in the review.
-- **A copy keeps its source's readers.** `entries.duplicate` gives the copy the source's own visibility as the layer has
-  it. `components.extract` gives the shared entry, which is read without its page, the page's effective visibility in
-  the layer joined with that of the field the component was in, and warns (`sharedRestricted`) when that isn't public.
-  Neither needs `content.visibility`; making the new entry wider does. An own visibility is one requirement, so a
-  component under two, or in a field for authoring only, isn't extracted (`usage`/`notSupported`).
+  agent's confirm token for a publish binds to them. A person's publish asks no confirm token: `changesets.diff`'s
+  `visibility` shows the widening.
+- **A copy keeps its source's readers.** `entries.duplicate` gives the copy its source's effective visibility;
+  `components.extract` gives the shared entry the page's effective visibility joined with the field's. Both also count
+  the last live visibility while unpublished. Extract warns (`sharedRestricted`) when not public, refuses a component
+  under two requirements or in an authoring-only field (`usage`/`notSupported`). Neither needs `content.visibility`;
+  inlining a component with fewer readers than the page or field does.
 - **Sync needs `content.visibility` when a pull's or push's steps change any entry's visibility**, also to public.
 - **The required-reference rule covers the pages that narrow with a section:** the placed descendants that narrow with a
   page are checked too, as the cascade will compute them, referrers under the page included.

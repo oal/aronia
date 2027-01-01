@@ -316,6 +316,49 @@ public sealed class S3BlobStoreTests : BlobStoreContract
         Assert.Equal(original, copy.ToArray());
     }
 
+    [Fact]
+    public async Task A_conflict_that_did_not_store_the_object_is_an_error()
+    {
+        var handler = new ConflictWithoutObjectHandler();
+        var config = new Amazon.S3.AmazonS3Config
+        {
+            ServiceURL = "http://s3.example.com",
+            ForcePathStyle = true,
+            AuthenticationRegion = "us-east-1",
+            HttpClientFactory = new RecordingHttpClientFactory(handler),
+        };
+        using var client = new Amazon.S3.AmazonS3Client(new Amazon.Runtime.BasicAWSCredentials("key", "secret"), config);
+        using var store = new S3BlobStore(client, new S3BlobStoreOptions
+        {
+            Bucket = "bucket", ServiceUrl = "http://s3.example.com", AccessKey = "key", SecretKey = "secret",
+        });
+        var refused = await Assert.ThrowsAsync<Amazon.S3.AmazonS3Exception>(() => store.PutAsync(BlobKeys.NewBlob(new string('f', 64)), new MemoryStream([1, 2, 3]), Ct));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal(2, handler.Heads);
+        Assert.Equal(1, handler.Puts);
+    }
+
+    private sealed class ConflictWithoutObjectHandler : HttpMessageHandler
+    {
+        public int Heads { get; private set; }
+        public int Puts { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.Method == HttpMethod.Head)
+            {
+                Heads++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
+            }
+            if (request.Method == HttpMethod.Put)
+            {
+                Puts++;
+                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.Conflict) { RequestMessage = request, Content = new StringContent("") });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound) { RequestMessage = request });
+        }
+    }
+
     private sealed class RecordingHttpClientFactory(HttpMessageHandler handler) : Amazon.Runtime.HttpClientFactory
     {
         public override HttpClient CreateHttpClient(Amazon.Runtime.IClientConfig clientConfig) => new(handler, disposeHandler: false);

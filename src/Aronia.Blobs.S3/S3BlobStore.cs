@@ -148,9 +148,18 @@ public sealed class S3BlobStore : IBlobStore, IDisposable
                 IfNoneMatch = "*",
             }, cancellationToken).ConfigureAwait(false);
         }
-        catch (AmazonS3Exception ex) when (ex.StatusCode is HttpStatusCode.PreconditionFailed or HttpStatusCode.Conflict)
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.PreconditionFailed)
         {
             // The key exists (content is immutable under a key), or another writer committed it first.
+        }
+        catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.Conflict)
+        {
+            // A store that answers 409 for something else must not look like a stored blob: only an object that is
+            // there counts.
+            if (await HeadAsync(objectKey, cancellationToken).ConfigureAwait(false) is null)
+            {
+                throw;
+            }
         }
     }
 
