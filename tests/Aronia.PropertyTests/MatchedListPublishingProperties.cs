@@ -862,6 +862,10 @@ internal sealed class MatchedListPublishingModel
         List<PubItem> Base(int locale) => untouched.Contains(locale) ? [] : BaseItems(locale);
         void CarryInto(int source, IEnumerable<int> targetList)
         {
+            if (untouched.Contains(source))
+            {
+                return;
+            }
             var sourceBase = Base(source);
             var sourceCurrent = Copy(_changeset[source]!);
             if (!StructureChanged(sourceBase, sourceCurrent))
@@ -897,19 +901,16 @@ internal sealed class MatchedListPublishingModel
                 }
             }
         }
-        // First: each language already in the changeset, in the site's order, into every entering draft.
-        foreach (var source in existing)
+        // Differences carry in site order: each existing draft's, then each entering draft's. An untouched
+        // never-published draft carries nothing and only receives. An existing draft whose base may have changed since
+        // its edit, one in conflict or never published, reaches only the entering drafts.
+        var targets = InSiteOrder(entering.Concat(existing)
+            .Concat(Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l))));
+        foreach (var source in existing.Concat(entering))
         {
-            CarryInto(source, entering);
-        }
-        // Then: each entering language, in the site's order, into the other entering drafts, the existing drafts
-        // and the live languages without a changeset draft.
-        foreach (var source in entering)
-        {
-            var targets = InSiteOrder(entering.Where(l => l != source)
-                .Concat(existing)
-                .Concat(Enumerable.Range(0, 3).Where(l => _changeset[l] is null && _live[l] && !_unpublishedInChangeset.Contains(l))));
-            CarryInto(source, targets);
+            var baseMayDiffer = existing.Contains(source) &&
+                (_changesetConflict[source] || (_published[source] is null && _lastPublished[source] is null));
+            CarryInto(source, (baseMayDiffer ? entering : targets).Where(l => l != source).ToList());
         }
         // Last, untouched never-published entering drafts take the language already there, or a live one,
         // while items that differ only because published versions differ stay different.
@@ -1082,9 +1083,11 @@ internal sealed class MatchedListPublishingModel
             else
             {
                 // A conflict needs both sides to have changed the list: a publish that left it as it was
-                // (old equals next) only rebases the shared draft onto the same version. A first publish
-                // changes it from the empty default.
-                _sharedConflict[l] = !SameItems(_shared[l], next) && !SameItems(old ?? [], next);
+                // (old equals next) resolves nothing, so an earlier marker stays.
+                // A first publish changes it from the empty default.
+                _sharedConflict[l] = SameItems(old ?? [], next)
+                    ? _sharedConflict[l]
+                    : !SameItems(_shared[l], next);
             }
         }
         foreach (var l in _unpublishedInChangeset)
@@ -1437,6 +1440,17 @@ internal sealed class MatchedListPublishingModel
                 }
             }
         }
+        // A shared draft whose own merge changes nothing is taken as well when an item comes back in its language.
+        // An empty list is no change in a never-published language, so its shared draft stays.
+        foreach (var l in drafted.Where(l => merges[l] is not null && !taken.Contains(l) && !_unpublishedInChangeset.Contains(l) &&
+            (_shared[l].Count > 0 || _published[l] is not null || _lastPublished[l] is not null)).ToList())
+        {
+            if (ApplyBringBack(Copy(merges[l]!.Value.Items), l, brought, taken: true))
+            {
+                taken.Add(l);
+            }
+        }
+        taken = InSiteOrder(taken);
         // Candidate drafts after taking shared in (not written yet).
         var candidate = new List<PubItem>?[3];
         var candidateCarried = new bool[3];
@@ -1767,6 +1781,34 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "a", ""),
             new PubUpdateScheduled(),
         ],
+        // Issue 1161: nb's shared draft holds nothing the changeset lacks, but the item that en's shared draft brings back
+        // comes back in nb too. So nb's shared draft is taken and discarded, and nb has the changeset's text afterwards.
+        [
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Insert, "b", "Beta"),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Label, "b", "Beta"),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Label, "b", "Beta"),
+            new PubPublish(MatchedListPublishingModel.En),
+            new PubPublish(MatchedListPublishingModel.Nb),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.Name, "b", "Alpha"),
+            new PubWrite(MatchedListPublishingModel.Nb, true, PubWriteKind.Name, "b", "Alpha"),
+            new PubWrite(MatchedListPublishingModel.Nb, true, PubWriteKind.Label, "b", "Delta"),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "a", null),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Gamma"),
+            new PubUpdateScheduled(),
+        ],
+        // Issue 1161, seed 2k67QtLo_TY1: the changeset removes an item in every language and en's shared draft brings it
+        // back. updateScheduled takes every language whose list changes by that.
+        [
+            new PubPublishChangeset(),
+            new PubUpdateScheduled(),
+            new PubPublish(MatchedListPublishingModel.En),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Remove, "a", null),
+            new PubFork(MatchedListPublishingModel.De, Move: true),
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Alpha"),
+            new PubFork(MatchedListPublishingModel.Nb, Published: true),
+            new PubFork(MatchedListPublishingModel.Nb, Published: true),
+            new PubUpdateScheduled(),
+        ],
     ];
 
     /// <summary>Programs where publishing a changeset leaves a shared draft with or without a conflict marker.</summary>
@@ -1787,6 +1829,16 @@ internal static class MatchedListPublishingPrograms
             new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.Label, "a", "A de changeset"),
             new PubPublishChangeset(),
             new PubPublish(MatchedListPublishingModel.De),
+        ],
+        // A changeset publish that leaves en's list as it was keeps the conflict marker of en's shared draft,
+        // so publishing en from the shared draft still conflicts.
+        [
+            new PubWrite(MatchedListPublishingModel.En, false, PubWriteKind.Label, "a", "Shared en"),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Label, "a", "Published en"),
+            new PubPublishChangeset(),
+            new PubFork(MatchedListPublishingModel.En, Published: true),
+            new PubPublishChangeset(),
+            new PubPublish(MatchedListPublishingModel.En),
         ],
     ];
 
@@ -1822,6 +1874,21 @@ internal static class MatchedListPublishingPrograms
             new PubRemove(MatchedListPublishingModel.En),
             new PubRemove(MatchedListPublishingModel.Nb),
             new PubPublishChangeset(),
+        ],
+    ];
+
+    /// <summary>Programs where languages enter or re-enter a changeset after another language changed its list.</summary>
+    public static PubCommand[][] Enterings() =>
+    [
+        // Issue 1160: all languages move in, en inserts c and removes a, nb and de leave, de enters again.
+        // The removal reaches nb too, so every language in the changeset has c.
+        [
+            new PubFork(MatchedListPublishingModel.En, Move: true, All: true),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Insert, "c", "C en"),
+            new PubWrite(MatchedListPublishingModel.En, true, PubWriteKind.Remove, "a", null),
+            new PubRemove(MatchedListPublishingModel.Nb),
+            new PubRemove(MatchedListPublishingModel.De),
+            new PubFork(MatchedListPublishingModel.De),
         ],
     ];
 
@@ -2773,6 +2840,10 @@ public sealed class MatchedListPublishingProperties(ITestOutputHelper output)
             await runner.RunAsync(program);
         }
         foreach (var program in MatchedListPublishingPrograms.FirstPublishes())
+        {
+            await runner.RunAsync(program);
+        }
+        foreach (var program in MatchedListPublishingPrograms.Enterings())
         {
             await runner.RunAsync(program);
         }
