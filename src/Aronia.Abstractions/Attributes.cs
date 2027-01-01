@@ -594,6 +594,18 @@ public sealed class WriteModeAttribute : Attribute;
 public sealed class MultiLineAttribute : Attribute;
 
 /// <summary>
+/// Names a custom editor for the admin (docs/spec/04-schema.md#editor-and-query-metadata): <c>{extension}/{editor}</c>,
+/// such as <c>"opening-hours/week"</c>. The admin uses the extension's editor when it has it, and its built-in editor
+/// otherwise. It changes no storage, validation, API, GraphQL schema, generated type or schema plan.
+/// </summary>
+[AttributeUsage(AttributeTargets.Property, Inherited = false)]
+public sealed class EditorAttribute(string key) : Attribute
+{
+    /// <summary>The editor's key: <c>{extension}/{editor}</c>.</summary>
+    public string Key { get; } = key;
+}
+
+/// <summary>
 /// What a text field (or each text in a list) holds: <see cref="TextFormats.Email"/>, <see cref="TextFormats.Url"/> or
 /// <see cref="TextFormats.Color"/>. The admin picks its input by it; a value that doesn't have the format is a warning
 /// on a draft write and refused when a publish is validated.

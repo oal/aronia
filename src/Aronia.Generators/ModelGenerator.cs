@@ -649,6 +649,10 @@ public sealed class ModelGenerator : IIncrementalGenerator
         {
             node.Add("multiLine", true);
         }
+        if (editor.EditorKey is not null)
+        {
+            node.Add("editor", editor.EditorKey);
+        }
     }
 
     /// <summary>The members that describe an enum's or a list's values.</summary>

@@ -1018,8 +1018,8 @@ and approval decisions still come from dry runs.
 - `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields, computed values and enum members gives the default labels
   (English by convention; a model written for one language may use it), and a field's `Placeholder` the hint shown while
   it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`); a computed value takes no `Placeholder`. A
-  group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]` and
-  `[Format]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)): `[Hidden]` and `[Display]` apply to a computed value too, while `[ReadOnly]`, `[MultiLine]`, `[Format]` and `Placeholder` are `ARN0030` on one.
+  group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]`,
+  `[Format]` and `[Editor]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)): `[Hidden]` and `[Display]` apply to a computed value too, while `[ReadOnly]`, `[MultiLine]`, `[Format]`, `[Editor]` and `Placeholder` are `ARN0030` on one.
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
   `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field (a computed value's `{type}.{computed}` and `{type}.{computed}:description` use the same keys),
   `{object}.{field}` (and `:description`, `:placeholder`) for a plain object's field wherever the object is used, and

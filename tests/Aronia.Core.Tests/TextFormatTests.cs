@@ -1,5 +1,7 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Aronia.Content;
+using Aronia.Json;
 using Aronia.Schema;
 
 namespace Aronia.Core.Tests;
@@ -57,7 +59,7 @@ public sealed class TextFormatTests
     {
         var labelled = TestSchemas.With("sha256:labelled",
             ("\"titleField\": \"heading\",", "\"titleField\": \"heading\", \"label\": \"Article\", \"description\": \"A story.\", \"writeMode\": true,"),
-            (Summary, """{ "label": "Summary", "description": "Short.", "placeholder": "Say it briefly", "group": "Teaser", "order": 2, "hidden": true, "readOnly": true, "multiLine": true, "key": "summary", "kind": "text", "format": null,"""),
+            (Summary, """{ "label": "Summary", "description": "Short.", "placeholder": "Say it briefly", "group": "Teaser", "order": 2, "hidden": true, "readOnly": true, "multiLine": true, "editor": "opening-hours/week", "key": "summary", "kind": "text", "format": null,"""),
             ("\"types\": [", "\"labels\": { \"nb\": { \"article\": \"Artikkel\", \"article.summary:placeholder\": \"Si det kort\" } }, \"types\": ["));
         Assert.Empty(SchemaPlanner.Plan(TestSchemas.Schema, labelled).Steps);
 
@@ -66,5 +68,21 @@ public sealed class TextFormatTests
         Assert.Equal(SchemaStepKind.AlterField, step.Kind);
         Assert.Equal(SchemaCheck.Values, step.Check);
         Assert.Contains("check its format (url)", step.Description, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void An_editor_key_reads_back_and_an_older_manifest_without_it_is_null()
+    {
+        // An older manifest without the member reads as none.
+        Assert.Null(TestSchemas.Schema.FindType("article")!.FindField("summary")!.Editor);
+        var withEditor = TestSchemas.With("sha256:editor",
+            (Summary, """{ "editor": "opening-hours/week", "key": "summary", "kind": "text", "format": null,"""));
+        var field = withEditor.FindType("article")!.FindField("summary")!;
+        Assert.Equal("opening-hours/week", field.Editor);
+        Assert.Equal("opening-hours/week", field.Manifest.Editor);
+
+        var json = JsonSerializer.Serialize(withEditor.Manifest, AroniaJson.Context.ManifestDocument);
+        var document = JsonSerializer.Deserialize(json, AroniaJson.Context.ManifestDocument)!;
+        Assert.Equal("opening-hours/week", document.Types.Single(t => t.Key == "article").Fields.Single(f => f.Key == "summary").Editor);
     }
 }
