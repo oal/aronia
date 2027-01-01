@@ -163,9 +163,12 @@ metadata are at the issuer's name, so the CMS answers there as well when it is a
   the CMS's APIs only where a site shares an address with the CMS.
 - The app's own endpoints and static files answer on every host name, except that what an endpoint renders as the site's (a
   `SitePageResult` or `SiteFragmentResult`) is a 404 on the CMS's where the site has another (or the failure's own status, where
-  it is the app's error page). The endpoint's handler has run by then. One that must not run there at all takes ASP.NET Core's
-  `RequireHost` with every name it should answer on: it answers on no other, and an internationalized name is written as it reads,
-  not as `xn--…`. What a module maps through `IAroniaEndpoints` is the CMS's, so it can't be a page of the site.
+  it is the app's error page). The endpoint's handler has run by then. One that must not run there at all takes
+  `Aronia.AspNetCore`'s `RequireHostName` with every name it should answer on: it answers on no other, a name with a port wins over
+  the same name without one, and a name with a port matches the request scheme's default port when the Host header names none.
+  `RequireHostName` matches an internationalized name in either its Unicode or its ASCII form (`xn--…`), and an IPv6 address as
+  `[::1]`; use it rather than ASP.NET Core's `RequireHost`, which fails on IPv6 and on a Unicode IDN configuration. What a module
+  maps through `IAroniaEndpoints` is the CMS's, so it can't be a page of the site.
 
 The host goes by the `Host` header, so a proxy in front must pass it on. A name .NET can't read (`xn--a`, `!c!c-`, or an `xn--` name
 with a label like `pr--12` beside it) is a 400 with an empty body at every address. An internationalized name may be configured in either form (`blåbær.example.com` or `xn--…`). In development, the local developer signs in at

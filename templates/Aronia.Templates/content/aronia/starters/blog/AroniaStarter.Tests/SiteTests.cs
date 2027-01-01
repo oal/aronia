@@ -192,6 +192,56 @@ public sealed class SiteTests
         Assert.DoesNotContain("<h1>Search</h1>", other, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task A_search_route_on_a_punycode_host_answers_to_its_unicode_and_ascii_names()
+    {
+        await using var host = await StartHostsBlogAsync("http://xn--mnchen-3ya.example", "http://xn--nrnberg-n2a.example");
+
+        var englishAscii = await GetOnAsync(host, "xn--mnchen-3ya.example", "/search");
+        Assert.Contains("<h1>Search</h1>", englishAscii, StringComparison.Ordinal);
+        var englishUpper = await GetOnAsync(host, "XN--MNCHEN-3YA.EXAMPLE", "/search");
+        Assert.Contains("<h1>Search</h1>", englishUpper, StringComparison.Ordinal);
+        var englishUnicode = await GetOnAsync(host, "münchen.example", "/search");
+        Assert.Contains("<h1>Search</h1>", englishUnicode, StringComparison.Ordinal);
+        var norwegianUnicode = await GetOnAsync(host, "nürnberg.example", "/search");
+        Assert.Contains("<h1>Search</h1>", norwegianUnicode, StringComparison.Ordinal);
+        var other = await GetOnAsync(host, "xn--kln-sna.example", "/search");
+        Assert.Contains("<h1>Search landing</h1>", other, StringComparison.Ordinal);
+        Assert.DoesNotContain("<h1>Search</h1>", other, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_search_route_with_a_port_wins_over_the_same_host_without_one()
+    {
+        await using var host = await StartHostsBlogAsync("http://example.com", "http://example.com:8443");
+
+        var english = await GetOnAsync(host, "example.com", "/search");
+        Assert.Contains("<html lang=\"en\">", english, StringComparison.Ordinal);
+        Assert.Contains("<h1>Search</h1>", english, StringComparison.Ordinal);
+        var englishOnAnotherPort = await GetOnAsync(host, "example.com:9999", "/search");
+        Assert.Contains("<html lang=\"en\">", englishOnAnotherPort, StringComparison.Ordinal);
+        Assert.Contains("<h1>Search</h1>", englishOnAnotherPort, StringComparison.Ordinal);
+        var norwegian = await GetOnAsync(host, "example.com:8443", "/search");
+        Assert.Contains("<html lang=\"nb\">", norwegian, StringComparison.Ordinal);
+        Assert.Contains("<h1>Search</h1>", norwegian, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_search_route_with_a_default_port_matches_a_request_without_one()
+    {
+        await using var host = await StartHostsBlogAsync("http://example.com", "http://example.com:443");
+
+        var english = await GetOnAsync(host, "example.com", "/search", "http");
+        Assert.Contains("<html lang=\"en\">", english, StringComparison.Ordinal);
+        Assert.Contains("<h1>Search</h1>", english, StringComparison.Ordinal);
+        var norwegian = await GetOnAsync(host, "example.com", "/search", "https");
+        Assert.Contains("<html lang=\"nb\">", norwegian, StringComparison.Ordinal);
+        Assert.Contains("<h1>Search</h1>", norwegian, StringComparison.Ordinal);
+        var englishOnExplicitPort = await GetOnAsync(host, "example.com:80", "/search", "https");
+        Assert.Contains("<html lang=\"en\">", englishOnExplicitPort, StringComparison.Ordinal);
+        Assert.Contains("<h1>Search</h1>", englishOnExplicitPort, StringComparison.Ordinal);
+    }
+
     private static async Task<AroniaTestHost> StartHostsBlogAsync(string englishOrigin, string norwegianOrigin)
     {
         var host = await StartBlogAsync(new Dictionary<string, string?>
@@ -229,9 +279,9 @@ public sealed class SiteTests
             cms.Services.AddSingleton<IAroniaEndpoints, MapBlogEndpoints>();
         }, configuration: configuration);
 
-    private static async Task<(int Status, string Body)> AnswerOnAsync(AroniaTestHost host, string? hostName, string path)
+    private static async Task<(int Status, string Body)> AnswerOnAsync(AroniaTestHost host, string? hostName, string path, string scheme = "http")
     {
-        using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        using var visitor = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri($"{scheme}://localhost/") };
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         if (hostName is not null)
         {
@@ -241,9 +291,9 @@ public sealed class SiteTests
         return ((int)response.StatusCode, await response.Content.ReadAsStringAsync(Ct));
     }
 
-    private static async Task<string> GetOnAsync(AroniaTestHost host, string? hostName, string path)
+    private static async Task<string> GetOnAsync(AroniaTestHost host, string? hostName, string path, string scheme = "http")
     {
-        var (status, body) = await AnswerOnAsync(host, hostName, path);
+        var (status, body) = await AnswerOnAsync(host, hostName, path, scheme);
         Assert.True(status is >= 200 and < 300, $"{hostName ?? "localhost"}{path} answered {status}: {body}");
         return body;
     }

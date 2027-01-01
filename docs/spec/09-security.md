@@ -1575,8 +1575,7 @@ The optional [statistics module](10-platform.md#statistics) takes counts from ou
 
 ## Web hardening (on by default)
 
-- Host header validation (`RequireHost`). Forwarded headers are trusted only from configured proxies (the host sets
-  them up: see the throttles behind a proxy under [Identity](#identity)).
+- Host header validation (`RequireHost`, or `RequireHostName` for IPv6 and IDN). Forwarded headers are trusted only from configured proxies (see [Identity](#identity) for proxy throttles).
 - Security headers on Authoring API, auth and MCP routes (CSP, `frame-ancestors`, `Referrer-Policy`). Auth pages check
   `Sec-Fetch-*`. As built: every Authoring API answer (problems and rate-limit refusals included) carries
   `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'` and
