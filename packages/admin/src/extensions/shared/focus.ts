@@ -70,7 +70,12 @@ export function useOverlayFocus(ref: RefObject<HTMLElement | null>, kind: OpenOv
     setOpen([...open, overlay]);
     element.addEventListener("focusout", onChange);
     const observer = new MutationObserver(onChange);
-    observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "inert", "hidden"] });
+    observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "inert", "hidden", "aria-hidden"] });
+    // Something over it covers its top element (directly under body) with inert or aria-hidden. When that goes, the
+    // guard must look again even though nothing inside the dialog changed.
+    let top: HTMLElement = element;
+    while (top.parentElement !== null && top.parentElement !== document.body) top = top.parentElement;
+    if (top !== element) observer.observe(top, { attributes: true, attributeFilter: ["inert", "aria-hidden"] });
     return () => {
       element.removeEventListener("focusout", onChange);
       observer.disconnect();

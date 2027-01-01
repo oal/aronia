@@ -10614,6 +10614,95 @@ export default defineExtension({ section: { component: Unsaved } });
   await k.context.close();
   ok("staying in a section's leave question with Escape or Enter gives the focus back to its link, 20 times each");
 
+  // 10b. A drawer with unsaved text and a section link: staying in the leave question 20 times with Escape and 20 with Enter
+  // keeps the focus in the drawer and Escape still closes it; another dialog over the drawer does the same.
+  const drawerScript = `
+import { createElement as h, useState } from "react";
+import { defineExtension, Dialog, Drawer, SectionLink, useLeaveQuestion } from "@aronia-cms/admin-extensions";
+function UnsavedDrawer() {
+  const [open, setOpen] = useState(true);
+  const [detail, setDetail] = useState(false);
+  const [note, setNote] = useState("Unsaved text");
+  useLeaveQuestion(open && note.length > 0, { title: "Leave opening hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+  return h("div", null,
+    h("h1", null, "Unsaved opening hours"),
+    h("button", { type: "button", "data-testid": "open-drawer", onClick: () => setOpen(true) }, "Open drawer"),
+    open ? h(Drawer, {
+      title: "One submission",
+      testId: "unsaved-drawer",
+      onClose: () => setOpen(false),
+      actions: h("button", { type: "button", "data-testid": "open-detail", onClick: () => setDetail(true) }, "Details"),
+    },
+      h("label", null, "Note ", h("textarea", { "data-testid": "unsaved-note", value: note, onChange: (event) => setNote(event.target.value) })),
+      h(SectionLink, { path: ["other"], className: "text-link", "data-testid": "unsaved-link" }, "Other page"),
+      detail ? h(Dialog, {
+        title: "Details",
+        testId: "unsaved-detail",
+        onClose: () => setDetail(false),
+        actions: h("button", { type: "button", onClick: () => setDetail(false) }, "Close"),
+      }, h("p", null, "More about this submission.")) : null,
+    ) : null,
+  );
+}
+export default defineExtension({ section: { component: UnsavedDrawer } });
+`;
+  const dw = await open({ storageState });
+  await dw.page.route(script, (route) => route.fulfill({ status: 200, contentType: "text/javascript", body: drawerScript }));
+  await dw.page.goto(`${host}/admin/opening-hours`);
+  await dw.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Unsaved opening hours" }).waitFor({ timeout: 15_000 });
+  const openDrawerButton = dw.page.getByTestId("open-drawer");
+  const drawer = dw.page.getByTestId("unsaved-drawer");
+  const drawerLink = dw.page.getByTestId("unsaved-link");
+  const inDrawer = () => dw.page.evaluate(() => document.activeElement !== null && document.activeElement !== document.body && document.querySelector('[data-testid="unsaved-drawer"]')?.contains(document.activeElement) === true);
+  const openDrawerAgain = async () => {
+    await openDrawerButton.focus();
+    await dw.page.keyboard.press("Enter");
+    await drawer.waitFor({ timeout: 10_000 });
+  };
+  const closeDrawer = async () => {
+    await dw.page.keyboard.press("Escape");
+    await drawer.waitFor({ state: "detached", timeout: 10_000 });
+  };
+  await drawer.waitFor({ timeout: 10_000 });
+  if ((await dw.page.getByTestId("unsaved-note").inputValue()) !== "Unsaved text") fail("the drawer doesn't hold the unsaved text");
+  for (const key of ["Escape", "Enter"]) {
+    for (let i = 0; i < 20; i++) {
+      await drawerLink.focus();
+      await dw.page.keyboard.press("Enter");
+      const question = dw.page.getByTestId("section-leave-dialog");
+      await question.waitFor({ timeout: 10_000 });
+      await until(`the stay button isn't focused in the drawer (${key}, ${i + 1} of 20)`, () => dw.page.evaluate(() => document.activeElement?.getAttribute("data-testid") === "section-leave-stay"), 20);
+      await dw.page.keyboard.press(key);
+      await question.waitFor({ state: "detached", timeout: 10_000 });
+      await until(
+        async () => `after staying in the drawer with ${key} (${i + 1} of 20), the focus is on ${JSON.stringify(await dw.page.evaluate(() => ({ tag: document.activeElement?.tagName, testid: document.activeElement?.getAttribute("data-testid"), body: document.activeElement === document.body })))}`,
+        inDrawer,
+        20,
+      );
+      await closeDrawer();
+      await openDrawerAgain();
+    }
+  }
+  for (let i = 0; i < 20; i++) {
+    const detail = dw.page.getByTestId("open-detail");
+    await detail.focus();
+    await dw.page.keyboard.press("Enter");
+    const dialog = dw.page.getByTestId("unsaved-detail");
+    await dialog.waitFor({ timeout: 10_000 });
+    await until("another dialog of the admin over the drawer doesn't take the focus", () => dw.page.evaluate(() => document.querySelector('[data-testid="unsaved-detail"]')?.contains(document.activeElement) === true), 20);
+    await dw.page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "detached", timeout: 10_000 });
+    await until(
+      async () => `after another dialog closed over the drawer (${i + 1} of 20), the focus is on ${JSON.stringify(await dw.page.evaluate(() => ({ tag: document.activeElement?.tagName, testid: document.activeElement?.getAttribute("data-testid"), body: document.activeElement === document.body })))}`,
+      inDrawer,
+      20,
+    );
+    await closeDrawer();
+    await openDrawerAgain();
+  }
+  await dw.context.close();
+  ok("a drawer with unsaved text keeps the focus after its leave question and after another dialog, 20 times each, and Escape still closes it");
+
   // 11. At 320 px the panel's foot stays on one line in German and French without an extension, and wraps only with a fifth link.
   const footLayout = async (page, label) => {
     await page.locator(".panel-nav-foot .nav-list").waitFor({ timeout: 15_000 });

@@ -137,6 +137,12 @@ export function dryRunOutdated(error: unknown): boolean {
   void error;
 }
 
+/** Whether a call failed because the person is signed out, so a query should not try again. */
+export function isSignInRequired(error: unknown): boolean {
+  outside("isSignInRequired");
+  void error;
+}
+
 /** The admin's button. */
 export function Button(_props: ButtonProps): never {
   outside("Button");

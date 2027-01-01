@@ -30,6 +30,7 @@ import {
   dryRun,
   dryRunOutdated,
   isAroniaError,
+  isSignInRequired,
   useActorName,
   useAdminLanguage,
   useAuthoring,
@@ -83,6 +84,7 @@ describe("the public package outside the admin", () => {
     expect(() => dryRun({} as never, "access.mine", {})).toThrow(outside);
     expect(() => confirmed("token")).toThrow(outside);
     expect(() => dryRunOutdated(new Error("x"))).toThrow(outside);
+    expect(() => isSignInRequired(new Error("x"))).toThrow(outside);
   });
 
   it("exports the client's isAroniaError as it is", () => {

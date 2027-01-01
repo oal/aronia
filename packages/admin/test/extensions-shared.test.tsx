@@ -5,7 +5,7 @@ import { AroniaError } from "@aronia-cms/client";
 import { createAuthoringClient } from "@aronia-cms/client/authoring";
 import type { Translate } from "@aronia-cms/admin-extensions";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   Badge,
@@ -15,11 +15,13 @@ import {
   DocumentPart,
   Drawer,
   EmptyDocument,
+  EntryLink,
   Icon,
   Loading,
   Notice,
   NotFound,
   ProblemNotice,
+  SectionLink,
   SectionTabs,
   SelectField,
   SiteName,
@@ -29,6 +31,7 @@ import {
   dryRun,
   dryRunOutdated,
   isAroniaError,
+  isSignInRequired,
   useActorName,
   useAuthoring,
   useFormats,
@@ -37,8 +40,10 @@ import {
 } from "../src/extensions/runtime.js";
 import { ConfirmDialog } from "../src/components/ui.js";
 import { Frame } from "../src/components/Shell.js";
+import { Session, SignInRequired } from "../src/session.js";
 import type { AdminExtensionConfig } from "../src/config.js";
 import { SectionNameContext } from "../src/extensions/sections/context.js";
+import { useOverlayFocus } from "../src/extensions/shared/focus.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { libraryHost } from "../testing/fixtures.js";
 import { FakeAdmin, fakeHost, problem, servicesFor, testQueryClient, type Handler, type RenderOptions } from "../testing/fakeHost.js";
@@ -490,6 +495,69 @@ describe("Focus while a Dialog or Drawer is open", () => {
     await settle();
     expect(over.contains(document.activeElement)).toBe(true);
   });
+
+  it("takes the focus back into the drawer when a dialog over it closes and its opener is gone, and Escape then closes the drawer", async () => {
+    let closed = 0;
+    function Asked() {
+      const [asking, setAsking] = useState(false);
+      return (
+        <>
+          <Drawer
+            title="Under"
+            testId="under"
+            onClose={() => (closed += 1)}
+            actions={asking ? null : <Button onPress={() => setAsking(true)}>Ask</Button>}
+          />
+          <ConfirmDialog isOpen={asking} onOpenChange={setAsking} title="Sign out?" confirmLabel="Sign out" onConfirm={() => undefined} />
+        </>
+      );
+    }
+    renderIn(<Asked />);
+    const drawer = await screen.findByRole("dialog", { name: "Under" });
+    fireEvent.click(within(drawer).getByRole("button", { name: "Ask" }));
+    const over = await screen.findByRole("alertdialog", { name: "Sign out?" });
+    await waitFor(() => expect(over.contains(document.activeElement)).toBe(true));
+    // The focus was lost while the dialog covered the drawer, and what opened it is gone.
+    act(() => (document.activeElement as HTMLElement | null)?.blur());
+    fireEvent.click(within(over).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog", { name: "Sign out?" })).toBeNull());
+    await settle();
+    await waitFor(() => expect(drawer.contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).not.toBe(document.body);
+    fireEvent.keyDown(document.activeElement ?? drawer, { key: "Escape" });
+    await waitFor(() => expect(closed).toBe(1));
+  });
+
+  it("looks again when inert or aria-hidden goes from the overlay's top element", async () => {
+    for (const attribute of ["inert", "aria-hidden"] as const) {
+      function Overlay() {
+        const ref = useRef<HTMLDivElement>(null);
+        useOverlayFocus(ref, "drawer", () => undefined);
+        return (
+          <div ref={ref} data-testid="overlay">
+            <button type="button">Inside</button>
+          </div>
+        );
+      }
+      render(<Overlay />);
+      const overlay = screen.getByTestId("overlay");
+      const top = overlay.parentElement;
+      expect(top).not.toBeNull();
+      expect(top!.parentElement).toBe(document.body);
+      const inside = within(overlay).getByRole("button", { name: "Inside" });
+      inside.focus();
+      expect(document.activeElement).toBe(inside);
+      // Another modal covers the overlay, and the focus is lost meanwhile.
+      act(() => top!.setAttribute(attribute, attribute === "inert" ? "" : "true"));
+      act(() => inside.blur());
+      expect(document.activeElement).toBe(document.body);
+      await settle();
+      expect(document.activeElement).toBe(document.body);
+      act(() => top!.removeAttribute(attribute));
+      await waitFor(() => expect(document.activeElement).toBe(overlay));
+      cleanup();
+    }
+  });
 });
 
 describe("Toast while a Drawer is open", () => {
@@ -535,6 +603,48 @@ describe("Toast while a Drawer is open", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     expect(calls).toEqual(["undo", "close"]);
     expect(screen.getByTestId("toast").textContent).toContain("Marked.");
+  });
+
+  it("keeps the page's role=status drawn while a drawer is open, empty, so a toast said as it closes is announced", async () => {
+    function Closing({ onClose }: { onClose: () => void }) {
+      const [open, setOpen] = useState(true);
+      return (
+        <>
+          {open ? (
+            <Drawer
+              title="Ada Lovelace"
+              testId="inbox"
+              onClose={() => {
+                onClose();
+                setOpen(false);
+              }}
+              actions={
+                <Button
+                  onPress={() => {
+                    // The toast is said as the drawer closes.
+                  }}
+                >
+                  Handle
+                </Button>
+              }
+            >
+              <p>An answer</p>
+            </Drawer>
+          ) : null}
+          <Toast message={{ id: 1, text: "Marked." }} onClose={() => undefined} />
+        </>
+      );
+    }
+    const { container } = renderIn(<Closing onClose={() => undefined} />);
+    const drawer = await screen.findByRole("dialog", { name: "Ada Lovelace" });
+    const pageStatus = container.querySelector('[role="status"]');
+    expect(pageStatus).not.toBeNull();
+    expect(pageStatus!.textContent).toBe("");
+    expect(within(drawer).getByTestId("toast").textContent).toContain("Marked.");
+    fireEvent.click(within(drawer).getByTestId("inbox-close"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(container.querySelector('[role="status"]')).toBe(pageStatus);
+    expect(pageStatus!.textContent).toContain("Marked.");
   });
 });
 
@@ -638,6 +748,42 @@ describe("SectionTabs", () => {
     expect(within(nav).getByTestId("tab-page").getAttribute("href")).toBe("/admin/forms/my%20page");
     expect(within(nav).getByTestId("tab-under").getAttribute("href")).toBe("/admin/forms/my%20page/%C3%A5");
   });
+
+  it("marks only one current tab when tabs differ only in search, from the link's own aria-current too", async () => {
+    renderSection(
+      <SectionTabs
+        label="Form sections"
+        tabs={[
+          { label: "Open", path: ["f1"], search: { kind: "open" }, testId: "tab-open" },
+          { label: "Closed", path: ["f1"], search: { kind: "closed" }, testId: "tab-closed" },
+        ]}
+      />,
+      "/forms/f1?kind=open",
+    );
+    const nav = await screen.findByRole("navigation", { name: "Form sections" });
+    expect(within(nav).getByTestId("tab-open").getAttribute("aria-current")).toBe("page");
+    expect(within(nav).getByTestId("tab-closed").getAttribute("aria-current")).toBeNull();
+    expect(nav.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+  });
+
+  it("marks the tab below a percent-encoded segment", async () => {
+    for (const path of ["/forms/50%25/x", "/forms/50%25"]) {
+      renderSection(
+        <SectionTabs
+          label="Form sections"
+          tabs={[
+            { label: "Root", path: [], testId: "tab-root" },
+            { label: "Half", path: ["50%"], testId: "tab-half" },
+          ]}
+        />,
+        path,
+      );
+      const nav = await screen.findByRole("navigation", { name: "Form sections" });
+      expect(within(nav).getByTestId("tab-half").getAttribute("aria-current")).toBe("page");
+      expect(within(nav).getByTestId("tab-root").getAttribute("aria-current")).toBeNull();
+      cleanup();
+    }
+  });
 });
 
 describe("the admin's components", () => {
@@ -689,6 +835,7 @@ describe("the admin's components", () => {
     expect(screen.getByText("Approval required")).toBeTruthy();
     expect(screen.getByText("Do it again.")).toBeTruthy();
     expect(screen.getByTestId("document-empty").textContent).toContain("Nothing here");
+    expect(screen.getByText("The inbox is empty.").tagName).toBe("DIV");
     expect(screen.getByRole("heading", { level: 2, name: "A part" })).toBeTruthy();
     expect(screen.getByRole("heading", { level: 1, name: "Forms Draft" })).toBeTruthy();
     expect(document.querySelector("svg[aria-hidden='true']")).not.toBeNull();
@@ -726,6 +873,34 @@ describe("the admin's components", () => {
   it("names a button that has only an icon by its tip", () => {
     renderIn(<Button icon="check" tip="Mark as handled" />);
     expect(screen.getByRole("button", { name: "Mark as handled" })).toBeTruthy();
+  });
+
+  it("gives a link Button's look with a variant, and a plain link without one", async () => {
+    renderSection(
+      <div>
+        <SectionLink path={["a"]} variant="primary" size="sm" icon="plus" data-testid="button-link">
+          Add
+        </SectionLink>
+        <SectionLink path={["b"]} data-testid="plain-link">
+          Plain
+        </SectionLink>
+        <EntryLink id="e-1" variant="danger" icon="trash" tip="Delete entry" data-testid="button-entry" />
+        <EntryLink id="e-2" data-testid="plain-entry">
+          Plain entry
+        </EntryLink>
+      </div>,
+    );
+    const buttonLink = await screen.findByTestId("button-link");
+    expect(buttonLink.className).toContain("button button-primary button-sm");
+    expect(buttonLink.querySelector("svg")).not.toBeNull();
+    const plain = screen.getByTestId("plain-link");
+    expect(plain.className).not.toContain("button");
+    expect(plain.querySelector("svg")).toBeNull();
+    const buttonEntry = screen.getByTestId("button-entry");
+    expect(buttonEntry.className).toContain("button button-danger");
+    expect(buttonEntry.getAttribute("aria-label")).toBe("Delete entry");
+    expect(buttonEntry.querySelector("svg")).not.toBeNull();
+    expect(screen.getByTestId("plain-entry").className).not.toContain("button");
   });
 
   it("gives a part's heading an id of its own, and no card inside its card", () => {
@@ -895,6 +1070,20 @@ describe("useMessages", () => {
     }
   });
 
+  it("chooses an English fallback's plural form with English rules, also in French", async () => {
+    const onlyEnglish = {
+      en: {
+        items: { one: "{count} item", other: "{count} items" },
+      },
+    } as const;
+    function Fallback() {
+      const t = useMessages(onlyEnglish);
+      return <p data-testid="none">{t("items", { count: 0 })}</p>;
+    }
+    renderIn(<Fallback />, () => undefined, { browserLanguages: ["fr"] });
+    await waitFor(() => expect(screen.getByTestId("none").textContent).toBe("0 items"));
+  });
+
   it("shows English where the language has no text, plural count included", async () => {
     const onlyEnglish = {
       en: {
@@ -969,6 +1158,25 @@ describe("confirmation and the admin's client", () => {
     }
     expect(dryRunOutdated(error)).toBe(true);
     expect(dryRunOutdated(new Error("not an Aronia error"))).toBe(false);
+  });
+
+  it("recognizes a call that failed because the person is signed out", async () => {
+    const session = new Session({
+      fetch: async () => new Response(null, { status: 401 }),
+      now: () => 0,
+      location: () => "/admin/",
+      navigate: () => undefined,
+    });
+    let caught: unknown;
+    try {
+      await session.token();
+    } catch (error) {
+      caught = error;
+    }
+    expect(isSignInRequired(caught)).toBe(true);
+    expect(isSignInRequired(new SignInRequired("Signed out."))).toBe(true);
+    expect(isSignInRequired(new Error("plain"))).toBe(false);
+    expect(isSignInRequired(new AroniaError({ type: "about:blank", title: "Not found", status: 404, code: "not_found", reason: null, detail: null, hint: null, fix: null, errors: [] }))).toBe(false);
   });
 
   it("recognizes a real error from useAuthoring with the admin's own isAroniaError", async () => {

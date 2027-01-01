@@ -502,8 +502,8 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   visible. Modals over `--overlay`.
 - **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
   over a hairline.
-- **An extension's** (`extensions/shared`): a `Dialog`'s body scrolls over its buttons; a 480 px `Drawer`
-  keeps head and foot and holds the `Toast`.
+- **Extension** (`extensions/shared`): `Dialog` body scrolls; a 480 px `Drawer`
+  keeps head and foot, draws its `Toast` keeps the page's live region.
 - **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
   title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
   ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the

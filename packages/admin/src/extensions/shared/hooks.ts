@@ -6,8 +6,14 @@ import { useAccess } from "../../app.js";
 import { confirmed as adminConfirmed, dryRun as adminDryRun, dryRunOutdated as adminDryRunOutdated } from "../../confirmation.js";
 import { useI18n } from "../../i18n/i18n.js";
 import { actorName } from "../../model/review.js";
+import { SignInRequired } from "../../session.js";
 
 export { isAroniaError };
+
+/** Whether a call failed because the person is signed out, so a query should not try again. */
+export function isSignInRequired(error: unknown): boolean {
+  return error instanceof SignInRequired;
+}
 
 /** The signed-in person as an actor (access.mine's actor), or null while the admin has not read them. */
 export function useMe(): AdminActor | null {

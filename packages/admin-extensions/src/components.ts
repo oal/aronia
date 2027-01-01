@@ -3,9 +3,7 @@
 // the contract names nothing from TanStack Router, React Aria or React Query.
 import type { AuthoringCallOptions, AuthoringClient, AuthoringInput, AuthoringOperationName, AuthoringResult } from "@aronia-cms/client/authoring";
 import type { ReactNode } from "react";
-import type { SectionTarget } from "./sections.js";
-
-import type { AdminIconName } from "./sections.js";
+import type { AdminIconName, SectionTarget } from "./sections.js";
 export type { AdminIconName } from "./sections.js";
 
 /** The signed-in person as an actor, as `access.mine` reports them. */

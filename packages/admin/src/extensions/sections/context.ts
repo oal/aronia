@@ -6,6 +6,9 @@ import type { LeaveQuestionTexts } from "@aronia-cms/admin-extensions";
 /** The name of the section whose page is shown, such as `opening-hours`. */
 export const SectionNameContext = createContext<string>("");
 
+/** The decoded path inside the section shown, or null outside its host. */
+export const SectionPathContext = createContext<readonly string[] | null>(null);
+
 /** A question waiting for the person: stay on the page, or leave and lose the unsaved changes. */
 export interface LeaveRequest {
   texts: LeaveQuestionTexts;

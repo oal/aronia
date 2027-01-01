@@ -178,6 +178,64 @@ export default defineExtension({ editors: {} });
     expect(message).toContain("useAuthoring()");
   });
 
+  it("names import type when a named type import is refused under verbatimModuleSyntax, and allows import type", async () => {
+    const root = await fixture();
+    await writeFile(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { jsx: "react-jsx", verbatimModuleSyntax: true } }));
+    await writeFile(
+      join(root, "src/index.tsx"),
+      `import { type JsonValue } from "@aronia-cms/client";
+import { defineExtension } from "@aronia-cms/admin-extensions";
+const value: JsonValue = null;
+export { value };
+export default defineExtension({ editors: {} });
+`,
+    );
+    let message = "";
+    try {
+      await build({ ...adminExtensionViteConfig({ root }), logLevel: "silent" });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain("must not bundle @aronia-cms/client");
+    expect(message).toContain("`import type`");
+
+    await writeFile(
+      join(root, "src/index.tsx"),
+      `import type { JsonValue } from "@aronia-cms/client";
+import { defineExtension } from "@aronia-cms/admin-extensions";
+const value: JsonValue = null;
+export { value };
+export default defineExtension({ editors: {} });
+`,
+    );
+    await build({ ...adminExtensionViteConfig({ root }), logLevel: "silent" });
+  });
+
+  it("refuses an alias whose resolved file is in @aronia-cms/client", async () => {
+    const root = await fixture();
+    const { createRequire } = await import("node:module");
+    const clientFile = createRequire(import.meta.url).resolve("@aronia-cms/client");
+    await writeFile(
+      join(root, "src/index.tsx"),
+      `import { isAroniaError } from "client-file";
+import { defineExtension } from "@aronia-cms/admin-extensions";
+export const check = isAroniaError;
+export default defineExtension({ editors: {} });
+`,
+    );
+    let message = "";
+    try {
+      await build({
+        ...adminExtensionViteConfig({ root }),
+        resolve: { alias: { "client-file": clientFile } },
+        logLevel: "silent",
+      });
+    } catch (error) {
+      message = error instanceof Error ? error.message : String(error);
+    }
+    expect(message).toContain("must not bundle @aronia-cms/client");
+  });
+
   it("allows type-only imports from @aronia-cms/client", async () => {
     const root = await fixture();
     await writeFile(

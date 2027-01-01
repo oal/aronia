@@ -7,7 +7,9 @@ import {
   Dialog,
   DocumentPage,
   Drawer,
+  EntryLink,
   Notice,
+  SectionLink,
   SectionTabs,
   SelectField,
   TextAreaField,
@@ -60,15 +62,41 @@ function checksTranslations(t: Translate<typeof catalogs>): void {
   t("hello");
 }
 
+function checksInlineCatalog() {
+  const t = useMessages({ en: { hello: "Hello {name}" } });
+  t("hello", { name: "Ada" });
+  // @ts-expect-error a catalog written in the call keeps its placeholder
+  t("hello");
+}
+
 function checksComponents() {
   return (
     <>
       <Button icon="inbox" tip="Open forms" testId="forms" variant="primary">
         Open
       </Button>
+      <Button icon="trash" tip="Delete" />
+      <Button icon="trash" aria-label="Delete" />
+      {/* @ts-expect-error an icon-only button needs a tip or an aria-label */}
+      <Button icon="trash" />
+      <Button variant={undefined} size={undefined} tip={undefined}>
+        Save
+      </Button>
+      <Notice tone="info" testId={undefined} role={undefined} title={undefined}>
+        Saved.
+      </Notice>
       <Notice tone="info" testId="note">
         Saved.
       </Notice>
+      <SectionLink path={["week"]} variant="primary" size="sm" icon="plus">
+        Add week
+      </SectionLink>
+      <SectionLink path={["week"]}>Plain week</SectionLink>
+      <EntryLink id="e-1" variant="secondary" icon="external" tip="Open entry" />
+      {/* @ts-expect-error an icon-only link needs a tip or an aria-label */}
+      <SectionLink path={["week"]} icon="trash" />
+      {/* @ts-expect-error an icon-only link needs a tip or an aria-label */}
+      <EntryLink id="e-1" icon="trash" />
       <Badge tone="success" testId="badge">
         Live
       </Badge>
@@ -134,6 +162,7 @@ describe("the public types", () => {
     expectTypeOf<Translate<typeof catalogs>>().toBeFunction();
     expectTypeOf<"inbox">().toMatchTypeOf<AdminIconName>();
     expectTypeOf(checksTranslations).toBeFunction();
+    expectTypeOf(checksInlineCatalog).toBeFunction();
     expectTypeOf(checksComponents).toBeFunction();
   });
 });

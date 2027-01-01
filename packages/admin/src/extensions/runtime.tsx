@@ -61,11 +61,14 @@ function pluralText(message: Plural, language: string, count: number): string {
 function translateMessage(messages: MessageCatalogs, language: string, key: string, params?: Readonly<Record<string, string | number>>): string {
   const catalog = messages[language];
   const english = messages["en"];
-  const message: Message = catalog?.[key] ?? english?.[key] ?? key;
+  const own = catalog?.[key];
+  const message: Message = own ?? english?.[key] ?? key;
+  // A text taken from English follows English's plural rules, not the admin language's.
+  const textLanguage = own !== undefined ? language : "en";
   const template =
     typeof message === "string"
       ? message
-      : pluralText(message, language, typeof params?.["count"] === "number" ? params["count"] : Number(params?.["count"] ?? 0));
+      : pluralText(message, textLanguage, typeof params?.["count"] === "number" ? params["count"] : Number(params?.["count"] ?? 0));
   if (params === undefined) return template;
   const numbers = new Intl.NumberFormat(language);
   return template.replace(/\{(\w+)\}/g, (whole, name: string) => {
@@ -86,7 +89,25 @@ export function useMessages<const M extends MessageCatalogs>(messages: M): Trans
 }
 
 /** The admin's button, with an optional icon, tooltip and test id. */
-export function Button({ children, variant, size, isDisabled, isPending, type, onPress, id, icon, tip, testId, ...rest }: ButtonProps): ReactNode {
+export function Button({
+  children,
+  variant,
+  size,
+  isDisabled,
+  isPending,
+  type,
+  onPress,
+  id,
+  icon,
+  tip,
+  testId,
+  "aria-label": ariaLabel,
+  "aria-describedby": ariaDescribedBy,
+  "aria-keyshortcuts": ariaKeyShortcuts,
+  "aria-expanded": ariaExpanded,
+  "aria-controls": ariaControls,
+}: ButtonProps): ReactNode {
+  const name = ariaLabel ?? (children === undefined ? tip : undefined);
   const button = (
     <AdminButton
       {...(variant !== undefined ? { variant } : {})}
@@ -99,8 +120,11 @@ export function Button({ children, variant, size, isDisabled, isPending, type, o
       {...(icon !== undefined ? { icon: icon as IconName } : {})}
       {...(testId !== undefined ? { "data-testid": testId } : {})}
       // An icon alone is named by its tip: a description is no name.
-      {...(tip !== undefined && children === undefined ? { "aria-label": tip } : {})}
-      {...rest}
+      {...(name !== undefined ? { "aria-label": name } : {})}
+      {...(ariaDescribedBy !== undefined ? { "aria-describedby": ariaDescribedBy } : {})}
+      {...(ariaKeyShortcuts !== undefined ? { "aria-keyshortcuts": ariaKeyShortcuts } : {})}
+      {...(ariaExpanded !== undefined ? { "aria-expanded": ariaExpanded } : {})}
+      {...(ariaControls !== undefined ? { "aria-controls": ariaControls } : {})}
     >
       {children}
     </AdminButton>
@@ -148,6 +172,6 @@ export function Notice(props: NoticeProps): ReactNode {
 
 // The components and hooks an extension's section draws whole pages with (extensions/shared).
 export { Badge, Dialog, DocumentPage, DocumentPart, Drawer, EmptyDocument, Icon, Loading, NotFound, ProblemNotice, SectionTabs, SiteName, TextAreaField, Toast } from "./shared/components.js";
-export { confirmed, dryRun, dryRunOutdated, isAroniaError, useActorName, useFormats, useMe } from "./shared/hooks.js";
+export { confirmed, dryRun, dryRunOutdated, isAroniaError, isSignInRequired, useActorName, useFormats, useMe } from "./shared/hooks.js";
 // The section's own link, navigation, entry link and leave question (extensions/sections/runtime.tsx).
 export { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "./sections/runtime.js";

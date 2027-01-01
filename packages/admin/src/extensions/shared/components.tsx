@@ -230,6 +230,7 @@ export function SectionTabs({ label, tabs }: SectionTabsProps): ReactNode {
             path={tab.path ?? []}
             search={tab.search ?? {}}
             className="tab"
+            trackActive={false}
             {...(index === current ? { "aria-current": "page" as const } : {})}
             {...(tab.testId !== undefined ? { "data-testid": tab.testId } : {})}
           >
@@ -247,26 +248,32 @@ export function SectionTabs({ label, tabs }: SectionTabsProps): ReactNode {
 }
 
 /**
- * The admin's toast, in its place, announced. Nothing under an open drawer can be reached, so while one is open the toast
- * is drawn in it, wherever the section draws it: in sight, in the Tab order, and no press outside the drawer.
+ * The admin's toast, in its place, announced. The page's live region stays mounted, empty while a drawer is open, so a
+ * toast said as the drawer closes is announced in it. While a drawer is open the toast is also drawn in the drawer,
+ * wherever the section draws it: in sight, in the Tab order, and no press outside the drawer.
  */
 export function Toast({ message, onClose }: ToastProps): ReactNode {
   const drawer = useOpenDrawer();
-  const toast = <AdminToast message={message} onClose={onClose} />;
-  if (drawer === null) return toast;
-  return createPortal(
-    // React passes a portal's keys to where the toast was drawn, not to the drawer.
-    <div
-      className="extension-toast"
-      onKeyDown={(event) => {
-        if (event.key !== "Escape") return;
-        event.stopPropagation();
-        drawer.dismiss();
-      }}
-    >
-      {toast}
-    </div>,
-    drawer.element,
+  const page = <AdminToast message={drawer === null ? message : null} onClose={onClose} />;
+  if (drawer === null) return page;
+  return (
+    <>
+      {page}
+      {createPortal(
+        // React passes a portal's keys to where the toast was drawn, not to the drawer.
+        <div
+          className="extension-toast"
+          onKeyDown={(event) => {
+            if (event.key !== "Escape") return;
+            event.stopPropagation();
+            drawer.dismiss();
+          }}
+        >
+          <AdminToast message={message} onClose={onClose} />
+        </div>,
+        drawer.element,
+      )}
+    </>
   );
 }
 

@@ -25,11 +25,9 @@ import type { AdminIconName } from "@aronia-cms/admin-extensions";
 import { SectionNameContext } from "../sections/context.js";
 
 const ICONS: readonly AdminIconName[] = [
-  "home", "changesets", "settings", "chart", "inbox", "content", "folder", "pencil", "trash", "restore", "menu", "filter",
-  "close", "chevronDown", "chevronUp", "chevronRight", "arrowLeft", "arrowRight", "check", "plus", "copy", "more", "history",
-  "arrowUp", "arrowDown", "upload", "alert", "review", "clock", "agent", "mine", "system", "play", "bolt", "people",
-  "signOut", "globe", "key", "link", "site", "preview", "external", "reload", "desktop", "tablet", "phone", "collapse",
-  "expand", "info", "image", "search", "grid", "list", "video", "audio", "file", "focus", "lock", "point", "swap", "spark",
+  "home", "inbox", "folder", "pencil", "trash", "restore", "menu", "filter", "close", "chevronDown", "chevronUp",
+  "chevronRight", "arrowLeft", "arrowRight", "check", "plus", "copy", "more", "history", "arrowUp", "arrowDown",
+  "upload", "alert", "clock", "info", "search", "external", "reload", "link", "globe",
 ];
 
 const trail = [{ label: "Inbox", path: ["f1"] }] as const;

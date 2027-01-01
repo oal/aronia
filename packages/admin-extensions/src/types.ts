@@ -4,7 +4,7 @@ import type { JsonValue } from "@aronia-cms/client";
 import type { AuthoringClient } from "@aronia-cms/client/authoring";
 import type { ComponentType, ReactNode } from "react";
 import type { AdminIconName } from "./components.js";
-import type { ExtensionSection } from "./sections.js";
+import type { ButtonSize, ButtonVariant, ExtensionSection } from "./sections.js";
 
 /** One of the core's messages about the field, placed relative to it. */
 export interface EditorProblem {
@@ -113,29 +113,38 @@ export type Translate<M extends MessageCatalogs> = <K extends MessageKeyOf<M>>(
     : [params: { readonly [P in MessagePlaceholders<TemplateOf<M, K>>]: PlaceholderValue<P> }]
 ) => string;
 
-export interface ButtonProps {
-  children?: ReactNode;
-  variant?: "primary" | "secondary" | "danger" | "quiet";
-  size?: "md" | "sm";
-  isDisabled?: boolean;
-  isPending?: boolean;
-  type?: "button" | "submit" | "reset";
-  onPress?: () => void;
-  id?: string;
+interface ButtonPropsBase {
+  children?: ReactNode | undefined;
+  variant?: ButtonVariant | undefined;
+  size?: ButtonSize | undefined;
+  isDisabled?: boolean | undefined;
+  isPending?: boolean | undefined;
+  type?: "button" | "submit" | "reset" | undefined;
+  onPress?: (() => void) | undefined;
+  id?: string | undefined;
   /** An icon before the words, by name. */
-  icon?: AdminIconName;
+  icon?: AdminIconName | undefined;
   /** The tooltip shown on hover or focus. It names a button that has only an icon and no `aria-label`. */
-  tip?: string;
+  tip?: string | undefined;
   /** The test id of the button. */
-  testId?: string;
-  "aria-label"?: string;
-  "aria-describedby"?: string;
+  testId?: string | undefined;
+  "aria-label"?: string | undefined;
+  "aria-describedby"?: string | undefined;
   /** The keys that do the same, such as `ArrowRight`. The extension listens for them itself. */
-  "aria-keyshortcuts"?: string;
+  "aria-keyshortcuts"?: string | undefined;
   /** For a button that opens something in place: whether it is open, and the id of what it opens. */
-  "aria-expanded"?: boolean;
-  "aria-controls"?: string;
+  "aria-expanded"?: boolean | undefined;
+  "aria-controls"?: string | undefined;
 }
+
+/** The admin's button: an icon alone needs a tip or an accessible name. */
+export type ButtonProps = ButtonPropsBase &
+  (
+    | { icon?: undefined }
+    | { children: NonNullable<ReactNode> }
+    | { tip: string }
+    | { "aria-label": string }
+  );
 
 export interface TextInputFieldProps {
   label: string;
@@ -211,11 +220,11 @@ export interface CheckboxFieldProps {
 
 export interface NoticeProps {
   tone: "success" | "warning" | "danger" | "info";
-  title?: ReactNode;
-  children?: ReactNode;
-  role?: "alert" | "status";
+  title?: ReactNode | undefined;
+  children?: ReactNode | undefined;
+  role?: "alert" | "status" | undefined;
   /** The test id of the notice. */
-  testId?: string;
+  testId?: string | undefined;
 }
 
 export type { AuthoringClient };

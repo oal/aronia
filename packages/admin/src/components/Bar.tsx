@@ -6,7 +6,7 @@ import { useImperativeHandle, useLayoutEffect, useRef, type Ref } from "react";
 import { WaitsMark, useWaitsWords } from "../assistant/Waits.js";
 import type { AssistantWaits } from "../assistant/AssistantProvider.js";
 import { useI18n } from "../i18n/i18n.js";
-import { sectionSplat } from "../extensions/sections/runtime.js";
+import { sectionSplat } from "../extensions/sections/path.js";
 import { searchFromText } from "../extensions/sections/search.js";
 import type { BarPlace, BarSize, Crumb } from "./frame.js";
 import { Icon, Mark } from "./icons.js";

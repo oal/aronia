@@ -22,7 +22,7 @@ import { ADMIN_OWN_ADDRESSES } from "../src/components/sections.js";
 import { SectionNameContext } from "../src/extensions/sections/context.js";
 import { EXTENSION_LOAD_TIMEOUT_MS, extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
 import { DocumentPage, EntryLink, SectionLink, SectionTabs, useLeaveQuestion, useSectionNavigate } from "../src/extensions/runtime.js";
-import { sectionSplat } from "../src/extensions/sections/runtime.js";
+import { sectionPathOf, sectionSplat } from "../src/extensions/sections/runtime.js";
 import { LOADING_SIGN_MS } from "../src/extensions/sections/SectionLoading.js";
 import { memoryRouter } from "../src/router.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
@@ -202,6 +202,8 @@ describe("a section's address", () => {
     expect(() => sectionSplat(["..", "content"])).toThrow(/leave the extension's own section/);
     expect(() => sectionSplat(["a/b"])).toThrow(/leave the extension's own section/);
     expect(sectionSplat(["a", "b c"])).toBe("a/b c");
+    expect(sectionPathOf("probe", "/admin/probe/50%25/x")).toEqual(["50%", "x"]);
+    expect(sectionPathOf("probe", "/admin/probe/50%25")).toEqual(["50%"]);
   });
 
   it("opens an entry with EntryLink", async () => {
@@ -877,6 +879,28 @@ describe("a section's tabs and trail", () => {
     expect(router.state.location.pathname).toBe("/hours/week");
     expect(screen.getByRole("navigation", { name: "Hours sections" }).querySelectorAll('[aria-current="page"]')).toHaveLength(1);
     expect(mounts).toBe(1);
+  });
+
+  it("marks the tab below a percent-encoded segment from the section's decoded path", async () => {
+    for (const at of ["/admin/hours/50%25/x", "/admin/hours/50%25"]) {
+      serves(sectionOf(() => (
+        <DocumentPage title="Page">
+          <SectionTabs
+            label="Hours sections"
+            tabs={[
+              { label: "Root", path: [], testId: "tab-root" },
+              { label: "Half", path: ["50%"], testId: "tab-half" },
+            ]}
+          />
+        </DocumentPage>
+      )));
+      renderAt(at, fakeHost(() => undefined), { extensions: [HOURS] });
+      const tabs = await screen.findByRole("navigation", { name: "Hours sections" });
+      expect(within(tabs).getByTestId("tab-half").getAttribute("aria-current")).toBe("page");
+      expect(within(tabs).getByTestId("tab-root").getAttribute("aria-current")).toBeNull();
+      cleanup();
+      resetExtensionsForTests();
+    }
   });
 
   it("puts the section's title first in the trail, linked to its first page, and leaves a step without a path as words", async () => {

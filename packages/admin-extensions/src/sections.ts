@@ -42,6 +42,31 @@ export const ADMIN_ICON_NAMES = [
 /** One of the admin's icons, by name. */
 export type AdminIconName = (typeof ADMIN_ICON_NAMES)[number];
 
+/** A button's or button-like link's kind. */
+export type ButtonVariant = "primary" | "secondary" | "danger" | "quiet";
+
+/** A button's or button-like link's size. */
+export type ButtonSize = "md" | "sm";
+
+/** The props that make a link look and work like a button. */
+export interface ButtonLikeLinkProps {
+  /** When set, the link has the button look; without it, it is a plain link. */
+  variant?: ButtonVariant | undefined;
+  /** The button size when `variant` is set. */
+  size?: ButtonSize | undefined;
+  /** An icon before the words, by name. */
+  icon?: AdminIconName | undefined;
+  /** The tooltip shown on hover or focus. It names a link that has only an icon and no `aria-label`. */
+  tip?: string | undefined;
+}
+
+/** A link with an icon needs words, a tip or an accessible name. */
+export type NamedLink =
+  | { icon?: undefined }
+  | { children: NonNullable<ReactNode> }
+  | { tip: string }
+  | { "aria-label": string };
+
 /** What the admin gives a section's page. */
 export interface SectionProps {
   /** The rest of the address after the section's name, decoded: `["form-1", "spam"]`, or empty at its root. */
@@ -61,30 +86,33 @@ export interface SectionTarget {
   search?: Readonly<Record<string, string>> | undefined;
 }
 
-export interface SectionLinkProps extends SectionTarget {
-  children?: ReactNode;
-  className?: string | undefined;
-  "aria-label"?: string | undefined;
-  "aria-current"?: "page" | undefined;
-  "data-testid"?: string | undefined;
-}
+export type SectionLinkProps = SectionTarget &
+  ButtonLikeLinkProps &
+  NamedLink & {
+    children?: ReactNode;
+    className?: string | undefined;
+    "aria-label"?: string | undefined;
+    "aria-current"?: "page" | undefined;
+    "data-testid"?: string | undefined;
+  };
 
 /** Goes to a path and search inside the extension's own section. */
 export type SectionNavigate = (path: readonly string[], search?: Readonly<Record<string, string>>) => void;
 
 /** A link to an entry's page in the admin. */
-export interface EntryLinkProps {
-  /** The entry's id. */
-  id: string;
-  /** The language to open, when not the entry's own. */
-  locale?: string | undefined;
-  /** The changeset to open it in, when not the shared draft. */
-  changeset?: string | undefined;
-  children?: ReactNode;
-  className?: string | undefined;
-  "aria-label"?: string | undefined;
-  "data-testid"?: string | undefined;
-}
+export type EntryLinkProps = ButtonLikeLinkProps &
+  NamedLink & {
+    /** The entry's id. */
+    id: string;
+    /** The language to open, when not the entry's own. */
+    locale?: string | undefined;
+    /** The changeset to open it in, when not the shared draft. */
+    changeset?: string | undefined;
+    children?: ReactNode;
+    className?: string | undefined;
+    "aria-label"?: string | undefined;
+    "data-testid"?: string | undefined;
+  };
 
 /** The words of the question asked before unsaved work is left. */
 export interface LeaveQuestionTexts {

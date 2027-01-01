@@ -17,7 +17,7 @@ import { upgraded } from "../../lazyPage.js";
 import type { AdminExtensionConfig } from "../../config.js";
 import { useExtension } from "../loader.js";
 import { ADMIN_EXTENSIONS_API_VERSION } from "../version.js";
-import { LeaveRequestContext, SectionNameContext, type LeaveRequest } from "./context.js";
+import { LeaveRequestContext, SectionNameContext, SectionPathContext, type LeaveRequest } from "./context.js";
 import { SectionLoading } from "./SectionLoading.js";
 
 export { LOADING_SIGN_MS, SectionLoading } from "./SectionLoading.js";
@@ -245,22 +245,25 @@ function SectionHost({
   if (failed && notLoaded) return <SectionFailure title={title} kind="load" />;
   if (thrownAt === address) return <SectionFailure key={address} title={title} kind="render" start={address === '["",{}]' ? null : config.name} />;
   if (!ready || Page === undefined) return <SectionLoading title={title} />;
+  const decodedPath = sectionPath(path);
   return (
     <SectionNameContext.Provider value={config.name}>
-      <LeaveRequestContext.Provider value={{ request: leaveRequest, setRequest: setLeaveRequest }}>
-        <SectionErrorBoundary onError={onThrow}>
-          <div ref={sectionRef} data-testid="section-root">
-            <Page path={sectionPath(path)} search={search} />
-          </div>
-        </SectionErrorBoundary>
-        <LeaveQuestion
-          isOpen={leaveRequest !== null}
-          {...(shownLeave?.texts ?? NO_LEAVE_TEXTS)}
-          onStay={shownLeave?.stay ?? noop}
-          onLeave={shownLeave?.leave ?? noop}
-          testId="section-leave"
-        />
-      </LeaveRequestContext.Provider>
+      <SectionPathContext.Provider value={decodedPath}>
+        <LeaveRequestContext.Provider value={{ request: leaveRequest, setRequest: setLeaveRequest }}>
+          <SectionErrorBoundary onError={onThrow}>
+            <div ref={sectionRef} data-testid="section-root">
+              <Page path={decodedPath} search={search} />
+            </div>
+          </SectionErrorBoundary>
+          <LeaveQuestion
+            isOpen={leaveRequest !== null}
+            {...(shownLeave?.texts ?? NO_LEAVE_TEXTS)}
+            onStay={shownLeave?.stay ?? noop}
+            onLeave={shownLeave?.leave ?? noop}
+            testId="section-leave"
+          />
+        </LeaveRequestContext.Provider>
+      </SectionPathContext.Provider>
     </SectionNameContext.Provider>
   );
 }
