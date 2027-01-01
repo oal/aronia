@@ -149,20 +149,22 @@ test("links resolve against https://getaronia.com whatever the base URL is", asy
   assert.match(alpha, /text http:\/\/127\.0\.0\.1:\d+ and http:\/\/localhost:5180/);
 });
 
-test("the importer fails when a stored page links to a non-getaronia base host", async (t) => {
+test("links to a local site that aren't in the import go to getaronia.com", async (t) => {
   const root = tempRoot(t);
-  fs.writeFileSync(path.join(root.pagesDir, "old.md"), "# Old\n");
   let routes;
   const base = await serve(t, (url) => routes[url]);
+  const localhost = base.replace("127.0.0.1", "localhost");
+  const otherPort = "http://localhost:1/docs/beta";
   routes = docsRoutes({
-    "/docs/alpha.md": `# Alpha\n\nSee [Local](${base}/not-a-docs-page) and text ${base}.\n`,
+    "/docs/alpha.md": `# Alpha\n\n[A](${base}/docs/compare.md?x=1#y) [B](${localhost}/release-notes) [C](${localhost}/docs/alpha.md) [D](${otherPort})\n`,
   });
 
   const result = await run(root.script, [base]);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /import host/);
-  assert.equal(fs.readFileSync(path.join(root.pagesDir, "old.md"), "utf8"), "# Old\n");
-  assert.deepEqual(fs.readdirSync(root.pagesDir), ["old.md"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(
+    fs.readFileSync(path.join(root.pagesDir, "alpha.md"), "utf8"),
+    `# Alpha\n\n[A](https://getaronia.com/docs/compare.md?x=1#y) [B](https://getaronia.com/release-notes) [C](/docs/alpha) [D](${otherPort})\n`,
+  );
 });
 
 test("the importer refuses non-Markdown pages, pages not starting with # and control characters", async (t) => {

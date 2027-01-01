@@ -34,8 +34,8 @@
 - The docs snapshot in `Docs/pages/` is generated from the website with `node scripts/import-docs.mjs [base URL]`
   (default `https://getaronia.com`); after docs change, rerun it and commit `Docs/pages/` and `Docs/LICENSE.md` (CC BY-SA
   4.0). It resolves links against `https://getaronia.com` whatever the base URL is, rewrites only getaronia.com and the
-  base host, and refuses non-`text/markdown` pages, pages not starting with `# `, control characters other than tab and
-  newline, stored links to a non-getaronia base host, path file/directory conflicts, and a list with less than 80% of the
+  base host (to getaronia.com), and refuses non-`text/markdown` pages, pages not starting with `# `, control characters
+  other than tab and newline, path file/directory conflicts, and a list with less than 80% of the
   committed snapshot's pages unless `--allow-fewer-pages` is passed. It is embedded as plain resources named
   `Aronia.Cli.Docs.pages/<path>.md`; `docs read` must return whole pages and sections, so `Exec.Print` is called with
   `full: true`.
