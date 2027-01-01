@@ -276,7 +276,7 @@ Put the way out first in `actions` and the main button last. The title and the b
 
 Use `labelledBy` only for content that has its heading, close button and padding already, such as a panel that stands on the page where there is room and in a drawer where there isn't. The drawer then adds nothing of its own, and `title`, `description` and `actions` are type errors.
 
-Focus moves into the dialog or drawer when it opens and goes back to what opened it when it closes. When the focused control is disabled or taken away, or when another dialog covers the drawer and then closes, focus goes back to the dialog or drawer itself, never to `body`, so Escape and the keyboard keep working. A select's list, a toast or another dialog over it keeps its own focus. When dialogs are stacked, Escape closes the topmost one first. When a dialog's opener is removed, the extension gives the focus a place itself, such as a heading on its page.
+Focus moves into the dialog or drawer when it opens and goes back to what opened it when it closes. When something else closes or the focus is lost, it goes back to the control that had it, or to the dialog or drawer itself when that control is disabled or gone, never to `body`, so Escape and the keyboard keep working. A select's list, a toast or another dialog over it keeps its own focus. When dialogs are stacked, Escape closes the topmost one first. When a dialog's opener is removed, the extension gives the focus a place itself, such as a heading on its page.
 
 ## Hooks and helpers
 
