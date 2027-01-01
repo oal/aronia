@@ -7,6 +7,7 @@
     <Project Path="src/Aronia.Postgres/Aronia.Postgres.csproj" />
     <Project Path="src/Aronia.Sqlite/Aronia.Sqlite.csproj" />
     <Project Path="src/Aronia.Media.NetVips/Aronia.Media.NetVips.csproj" />
+    <Project Path="src/Aronia.Media.Thumbnails/Aronia.Media.Thumbnails.csproj" />
     <Project Path="src/Aronia.Blobs.S3/Aronia.Blobs.S3.csproj" />
     <Project Path="src/Aronia.Blobs.Azure/Aronia.Blobs.Azure.csproj" />
     <Project Path="src/Aronia.AspNetCore/Aronia.AspNetCore.csproj" />

@@ -6,6 +6,7 @@
 // admin reads from sessionStorage when it starts), and the site switcher's choice as `parameters.site` (`*`: All sites).
 // `parameters.previewSite: true` gives the editor a preview route: the static sample page under public/preview-site, whose
 // overlay is taken to compare (it says nothing itself), or with `parameters.previewSupport: "older"` to be an older one.
+// `parameters.thumbnails` are the media types besides images the host makes thumbnails of.
 // `parameters.assistant` is `aronia-config`'s assistant (the host has it on).
 // `parameters.favicons` gives sites' favicons by origin (a data: URL each; testing/fixtures.ts has some): without it every
 // site shows its letters, and no story fetches a site's favicon from the network.
@@ -42,6 +43,7 @@ function StoryAdmin({
   previewSupport,
   assistant,
   favicons,
+  thumbnails,
   children,
 }: {
   language: UiLanguage;
@@ -52,6 +54,7 @@ function StoryAdmin({
   previewSupport: FrameSupport;
   assistant: AssistantConfig | null;
   favicons: RenderOptions["favicons"];
+  thumbnails: readonly string[];
   children: ReactNode;
 }) {
   const [admin] = useState(() => {
@@ -66,7 +69,7 @@ function StoryAdmin({
     } catch {
       // Without storage the story shows the shared draft.
     }
-    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant, ...(favicons ? { favicons } : {}) }), queries: testQueryClient() };
+    return { services: servicesFor(fakeHost(handler), { browserLanguages: [language], previewUrl, assistant, thumbnails, ...(favicons ? { favicons } : {}) }), queries: testQueryClient() };
   });
   return (
     <FakeAdmin services={admin.services} queries={admin.queries}>
@@ -93,6 +96,7 @@ const withAdmin: Decorator = (Story, context) => {
   const assistant = (context.parameters["assistant"] as AssistantConfig | undefined) ?? null;
   const previewSupport: FrameSupport = context.parameters["previewSupport"] === "older" ? "older" : "compares";
   const favicons = context.parameters["favicons"] as RenderOptions["favicons"];
+  const thumbnails = (context.parameters["thumbnails"] as readonly string[] | undefined) ?? [];
   return (
     <StoryAdmin
       key={`${language}|${context.id}`}
@@ -104,6 +108,7 @@ const withAdmin: Decorator = (Story, context) => {
       previewSupport={previewSupport}
       assistant={assistant}
       favicons={favicons}
+      thumbnails={thumbnails}
     >
       <Story />
     </StoryAdmin>

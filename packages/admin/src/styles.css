@@ -9475,6 +9475,23 @@ tr[data-deleted] .cell-title {
   object-fit: cover;
   object-position: var(--fx, 50%) var(--fy, 50%);
 }
+.asset-thumb-kind {
+  position: absolute;
+  right: var(--space-2);
+  bottom: var(--space-2);
+  display: grid;
+  padding: var(--space-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-2);
+}
+/* Too small for a mark beside the picture. */
+.asset-thumb-small .asset-thumb-kind,
+.thumb .asset-thumb-kind,
+.diff-thumb .asset-thumb-kind {
+  display: none;
+}
 .asset-thumb-empty {
   display: grid;
   justify-items: center;

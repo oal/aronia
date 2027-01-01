@@ -26,13 +26,13 @@ function readAsDataUrl(blob: Blob): Promise<string> {
 /** The thumbnail widths asked for: buckets of the default transform policy (an unsigned transform). */
 export type ThumbWidth = 256 | 384 | 1080;
 
-/** A rendering of an uploaded image (a data URL) at a width, read through the Authoring API. */
+/** A rendering of an uploaded image, or of a file the host makes a thumbnail of (a data URL), at a width, read through the Authoring API. */
 export function useThumbnail(sha256: string | null, mediaType: string | null, width: ThumbWidth = 256) {
-  const { api } = useApp();
-  const image = mediaType === null || (mediaType.startsWith("image/") && mediaType !== "image/svg+xml");
+  const { api, config } = useApp();
+  const shown = mediaType === null || (mediaType.startsWith("image/") && mediaType !== "image/svg+xml") || config.thumbnails.includes(mediaType);
   return useQuery({
     queryKey: ["thumbnail", sha256, width],
-    enabled: sha256 !== null && image,
+    enabled: sha256 !== null && shown,
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
     queryFn: async () => readAsDataUrl(await api.call("uploads.file", { sha256: sha256!, w: width })),
@@ -51,23 +51,31 @@ export interface ThumbFile {
 
 /**
  * An asset's thumbnail: the image cropped around its focal point (CSS variables set through the DOM, which the CSP
- * allows), else an icon for its kind with the file's extension.
+ * allows), or the picture the host made of a document (from its top) or a video, marked with its kind; else an icon for its
+ * kind with the file's extension.
  */
 export function AssetThumb({ file, alt, width = 384, className }: { file: ThumbFile | null; alt: string; width?: ThumbWidth; className?: string }) {
   const { t } = useI18n();
   const thumb = useThumbnail(file?.sha256 ?? null, file?.mediaType ?? null, width);
   const ref = useRef<HTMLSpanElement>(null);
+  const kind = kindOf(file?.mediaType);
   const fx = file?.focalPoint?.x ?? 0.5;
-  const fy = file?.focalPoint?.y ?? 0.5;
+  const fy = file?.focalPoint?.y ?? (kind === "document" ? 0 : 0.5);
   useEffect(() => {
     ref.current?.style.setProperty("--fx", `${fx * 100}%`);
     ref.current?.style.setProperty("--fy", `${fy * 100}%`);
   }, [fx, fy]);
-  const kind = kindOf(file?.mediaType);
   return (
     <span ref={ref} className={`asset-thumb${className ? ` ${className}` : ""}`} data-kind={kind}>
       {thumb.data ? (
-        <img src={thumb.data} alt={alt} />
+        <>
+          <img src={thumb.data} alt={alt} />
+          {file?.mediaType && kind !== "image" ? (
+            <span className="asset-thumb-kind" aria-hidden="true">
+              <Icon name={KIND_ICONS[kind] ?? "file"} />
+            </span>
+          ) : null}
+        </>
       ) : (
         <span className="asset-thumb-empty" role={alt ? "img" : undefined} aria-label={alt || undefined}>
           {thumb.isFetching ? <span className="asset-thumb-loading" aria-hidden="true" /> : <Icon name={KIND_ICONS[kind] ?? "file"} />}
