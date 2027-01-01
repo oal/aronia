@@ -316,6 +316,14 @@
       "sameOrigin": false
     },
     {
+      "name": "another scheme",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Origin": "http://www.example.com"
+      },
+      "sameOrigin": false
+    },
+    {
       "name": "a null Origin",
       "url": "https://www.example.com/__aronia/preview",
       "headers": {
@@ -324,13 +332,22 @@
       "sameOrigin": false
     },
     {
-      "name": "behind a proxy",
+      "name": "an untrusted forwarded host does not match Origin",
       "url": "http://10.0.0.4:3000/__aronia/preview",
       "headers": {
         "Origin": "https://www.example.com",
         "X-Forwarded-Host": "www.example.com, proxy"
       },
-      "sameOrigin": true
+      "sameOrigin": false
+    },
+    {
+      "name": "a spoofed Origin and forwarded host are refused",
+      "url": "https://www.example.com/__aronia/preview",
+      "headers": {
+        "Origin": "https://evil.example.net",
+        "X-Forwarded-Host": "evil.example.net"
+      },
+      "sameOrigin": false
     },
     {
       "name": "another port",

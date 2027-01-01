@@ -74,6 +74,43 @@ public sealed class DraftSaveTests
         Assert.StartsWith("/fields/about/text", refused.Problem.Errors[0].Pointer, StringComparison.Ordinal);
     }
 
+    /// <summary>What a rich text given whole replaces is counted only when the limit alone doesn't decide, and decides then as it always did.</summary>
+    [Fact]
+    public void Replaced_rich_text_gives_its_nodes_back()
+    {
+        static JsonObject Text(int paragraphs) => new() { ["type"] = "doc", ["attrs"] = new JsonObject { ["schemaVersion"] = 1 }, ["content"] = new JsonArray([.. Enumerable.Range(0, paragraphs).Select(_ => (JsonNode)new JsonObject { ["type"] = "paragraph" })]) };
+        static JsonObject Markdown(int paragraphs) => new() { ["$markdown"] = string.Join("\n\n", Enumerable.Repeat("#", paragraphs)) };
+        static JsonObject Html(int paragraphs) => new() { ["$html"] = string.Concat(Enumerable.Repeat("<h1></h1>", paragraphs)) };
+        static string? Refused(JsonObject current, JsonObject set)
+        {
+            var normalizer = new ValueNormalizer(Schema) { MaxRichTextNodes = 5 };
+            return Record.Exception(() => Drafts.Prepare(Page, current, set, null, normalizer)) is { } ex
+                ? Assert.IsType<Problems.ProblemException>(ex).Problem.Errors[0] is var error ? $"{error.Pointer} {error.Message}" : null
+                : null;
+        }
+
+        // The body holds 9 nodes, more than the 5 a part may have now: it may be as large again, and no larger.
+        foreach (var make in new Func<int, JsonObject>[] { Text, Markdown, Html })
+        {
+            var current = Page.CreateDefaults();
+            current["body"] = Text(8);
+            Assert.Null(Refused(current, new JsonObject { ["body"] = make(4) }));
+            Assert.Null(Refused(current, new JsonObject { ["body"] = make(8) }));
+            var message = Refused(current, new JsonObject { ["body"] = make(9) });
+            Assert.StartsWith("/fields/body", message, StringComparison.Ordinal);
+            Assert.Contains("9", message, StringComparison.Ordinal); // what the part had is what it may have
+
+            // Both given: what one leaves is the other's, in the order they are given.
+            Assert.Null(Refused(current, new JsonObject { ["body"] = make(4), ["about.text"] = make(3) }));
+            Assert.StartsWith("/fields/about/text", Refused(current, new JsonObject { ["body"] = make(4), ["about.text"] = make(4) }), StringComparison.Ordinal);
+
+            // What isn't replaced counts.
+            current["body"] = Text(2);
+            Assert.Null(Refused(current, new JsonObject { ["about"] = new JsonObject { ["text"] = make(1) } }));
+            Assert.StartsWith("/fields/about/text", Refused(current, new JsonObject { ["about"] = new JsonObject { ["text"] = make(2) } }), StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     [InlineData("""{ "a": 1, "b": [ "x", null ] }""", """{ "a": 1, "b": [ "x", null ] }""")]
     [InlineData("""{ "a": 1, "b": 2 }""", """{ "b": 2, "a": 1 }""")]
@@ -92,6 +129,75 @@ public sealed class DraftSaveTests
         Assert.Equal(expected, Drafts.SameValue(second, first)); // now with nodes made
         var large = new JsonObject { ["text"] = new string('å', 50_000), ["value"] = first?.DeepClone() };
         Assert.Equal(expected, Drafts.SameValue(large, new JsonObject { ["text"] = new string('å', 50_000), ["value"] = second?.DeepClone() }));
+    }
+
+    /// <summary>A stored value is compared as it is read, which must say what comparing the nodes says: values alike, in another order, and with one thing changed.</summary>
+    [Fact]
+    public void A_stored_value_holds_what_it_is_deeply_equal_to()
+    {
+        string[] scalars = ["null", "true", "false", "0", "-0", "1", "1.0", "1e0", "10", "1e1", "0.1", "9223372036854775807", "9223372036854775808", "\"\"", "\"a\"", "\"1\"", "\"\\u00e5\"", "\"å\"", "\"\\\"<&\\n\"", "\"😀\"", "\"\\ud83d\\ude00\""];
+        string[] names = ["a", "b", "\\u0061b", "å", "type", "type2", ""];
+        var random = new Random(1201);
+        string Value(int depth)
+        {
+            switch (random.Next(depth > 3 ? 1 : 3))
+            {
+                case 0:
+                    return scalars[random.Next(scalars.Length)];
+                case 1:
+                    return $"[{string.Join(',', Enumerable.Range(0, random.Next(4)).Select(_ => Value(depth + 1)))}]";
+                default:
+                    return $"{{{string.Join(',', names.OrderBy(_ => random.Next()).Take(random.Next(5)).Select(n => $"\"{n}\":{Value(depth + 1)}"))}}}";
+            }
+        }
+        static string Turned(JsonNode? node) => node switch
+        {
+            JsonObject o => $"{{{string.Join(',', o.Reverse().Select(p => $"{JsonValue.Create(p.Key)!.ToJsonString()}:{Turned(p.Value)}"))}}}",
+            JsonArray a => $"[{string.Join(',', a.Select(Turned))}]",
+            _ => node?.ToJsonString() ?? "null",
+        };
+        var alike = 0;
+        void Same(string a, string b)
+        {
+            var expected = JsonNode.DeepEquals(JsonNode.Parse(a), JsonNode.Parse(b));
+            Assert.True(expected == Drafts.Holds(JsonNode.Parse(a), JsonNode.Parse(b)), $"{a} and {b}");
+            // Nodes made in code hold a value of .NET, not the JSON it was read from.
+            static JsonNode? Made(JsonNode? node) => node switch
+            {
+                JsonObject o => new JsonObject(o.Select(p => KeyValuePair.Create(p.Key, Made(p.Value)))),
+                JsonArray a => new JsonArray([.. a.Select(Made)]),
+                JsonValue v when v.TryGetValue<string>(out var text) => JsonValue.Create(text),
+                JsonValue v when v.TryGetValue<bool>(out var flag) => JsonValue.Create(flag),
+                JsonValue v when v.TryGetValue<int>(out var number) => JsonValue.Create(number),
+                _ => node?.DeepClone(),
+            };
+            var made = Made(JsonNode.Parse(b));
+            Assert.True(JsonNode.DeepEquals(JsonNode.Parse(a), made) == Drafts.Holds(JsonNode.Parse(a), made), $"{a} and {b}, made");
+            alike += expected ? 1 : 0;
+        }
+        for (var i = 0; i < 20_000; i++)
+        {
+            var value = Value(0);
+            Same(value, Turned(JsonNode.Parse(value)));
+            Same(value, Value(0));
+            // One scalar of it is another.
+            var (from, to) = (scalars[random.Next(scalars.Length)], scalars[random.Next(scalars.Length)]);
+            var at = value.IndexOf(":" + from, StringComparison.Ordinal);
+            if (at >= 0 && value[at + 1 + from.Length] is ',' or '}')
+            {
+                Same(value, $"{value[..(at + 1)]}{to}{value[(at + 1 + from.Length)..]}");
+            }
+        }
+        Assert.True(alike > 20_000);
+
+        // More properties than are looked through: compared as nodes.
+        static string Wide(IEnumerable<int> numbers) => $"{{{string.Join(',', numbers.Select(n => $"\"p{n}\":{n}"))}}}";
+        foreach (var count in new[] { 63, 64, 65, 200 })
+        {
+            Same(Wide(Enumerable.Range(0, count)), Wide(Enumerable.Range(0, count).Reverse()));
+            Same(Wide(Enumerable.Range(0, count)), Wide(Enumerable.Range(1, count)));
+            Same(Wide(Enumerable.Range(0, count)), Wide(Enumerable.Range(0, count - 1)));
+        }
     }
 
     /// <summary>Parts as they can be stored: published or not, drafted or not, with earlier keys, unknown keys and values from before a field was localized.</summary>

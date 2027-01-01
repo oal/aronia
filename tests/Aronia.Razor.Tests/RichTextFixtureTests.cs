@@ -78,6 +78,40 @@ public sealed class RichTextFixtureTests
         });
         Assert.Equal("""<div class="text"><blockquote><figure>cs:5</figure></blockquote><p><strong><a href="https://example.com" rel="external" data-new-tab="yes">x</a></strong></p></div>""", html);
 
+        // A block's HTML text is what its elements render as, which is how one with overrides is rendered: byte for byte, in every fixture and here.
+        var awkward = JsonNode.Parse("""
+            { "type": "doc", "content": [
+              { "type": "paragraph", "content": [ { "type": "text", "text": "<b>&amp; \"quoted\" 'single' + å ø 漢字 🫙 \u00a0\u200b\u0007\t\n back\\slash" }, { "type": "hardBreak" }, { "type": "text" }, { "type": "text", "text": null }, { "type": "text", "text": "" }, null, "x" ] },
+              { "type": "paragraph" }, { "type": "paragraph", "content": null }, { "type": "horizontalRule" }, { "type": "unknown", "content": [ { "type": "text", "text": "gone" } ] }, null, {},
+              { "type": "heading", "attrs": { "level": 2, "id": "a\"b&c" }, "content": [ { "type": "text", "text": "H" } ] }, { "type": "heading", "attrs": { "level": 3, "id": "" } },
+              { "type": "heading", "attrs": { "level": 7 }, "content": [ { "type": "text", "text": "no such level" } ] }, { "type": "heading", "attrs": { "level": "1" } }, { "type": "heading" },
+              { "type": "bulletList", "content": [ { "type": "listItem", "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "1" } ] }, { "type": "orderedList", "attrs": { "start": 4 }, "content": [ { "type": "listItem" }, null ] } ] } ] },
+              { "type": "orderedList", "attrs": { "start": 1 }, "content": [ { "type": "listItem", "content": [] } ] }, { "type": "orderedList", "attrs": { "start": -2 } }, { "type": "bulletList" },
+              { "type": "codeBlock", "attrs": { "language": "c++ \"x\"" }, "content": [ { "type": "text", "text": "if (a < b && c)\n\t\"d\"" }, { "type": "text", "text": " 🫙" } ] }, { "type": "codeBlock", "attrs": { "language": "" } }, { "type": "codeBlock" },
+              { "type": "table", "content": [ { "type": "tableRow", "content": [ { "type": "tableHeader", "attrs": { "colspan": 2, "rowspan": 1 }, "content": [ { "type": "paragraph" } ] }, { "type": "tableCell", "attrs": { "rowspan": 3, "colspan": null } }, null ] }, null, { "type": "tableRow" } ] },
+              { "type": "paragraph", "content": [
+                { "type": "text", "text": "all", "marks": [ { "type": "bold" }, { "type": "italic" }, { "type": "underline" }, { "type": "strike" }, { "type": "code" }, { "type": "subscript" }, { "type": "superscript" }, { "type": "unknown" }, null, {} ] },
+                { "type": "text", "text": "none", "marks": [] }, { "type": "text", "marks": [ { "type": "bold" } ] },
+                { "type": "text", "text": "out", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "https://example.com/?a=1&b=\"2\"+å", "title": "T \"<&", "newTab": true } }, { "type": "bold" } ] },
+                { "type": "text", "text": "same tab", "marks": [ { "type": "link", "attrs": { "kind": "external", "href": "/a b", "title": "", "newTab": false } } ] },
+                { "type": "text", "text": "unsafe", "marks": [ { "type": "italic" }, { "type": "link", "attrs": { "kind": "external", "href": "javascript:alert(1)" } }, { "type": "bold" } ] },
+                { "type": "text", "text": "nowhere", "marks": [ { "type": "link", "attrs": { "kind": "external" } }, { "type": "link" }, { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "x" } } }, { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "x", "sys": { "url": "/en/old", "locale": "en" } }, "url": null } } ] },
+                { "type": "text", "text": "inside", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "x", "sys": { "url": "/en/x", "locale": "nb" } } } } ] },
+                { "type": "text", "text": "resolved", "marks": [ { "type": "link", "attrs": { "kind": "internal", "ref": { "id": "x", "sys": { "url": "/en/x", "locale": "en" } }, "url": "/en/x?q=1&r=2#a" } } ] } ] },
+              { "type": "blockquote", "content": [ { "type": "paragraph", "content": [ { "type": "text", "text": "before" } ] }, { "type": "component", "attrs": { "componentType": "quote", "fields": {} } }, { "type": "paragraph" } ] },
+              { "type": "component" }, { "type": "blockquote" }
+            ] }
+            """)!.AsObject();
+        foreach (var doc in valid.Select(file => JsonNode.Parse(File.ReadAllText(file))!["doc"]!.AsObject()).Append(awkward))
+        {
+            foreach (var site in new[] { "main", "hosts" })
+            {
+                var elements = await RenderAsync(host, site, "en", doc, p => p[nameof(RichTextView.Node)] = (RenderFragment<RichTextNode>)(node => node.Default));
+                Assert.Equal(elements, await RenderAsync(host, site, "en", doc));
+            }
+        }
+        Assert.Contains("<blockquote><p>before</p><p></p></blockquote>", await RenderAsync(host, "main", "en", awkward), StringComparison.Ordinal);
+
         static void Same(JsonNode? expected, string actual) => Assert.Equal(FixtureTests.Plain((string)expected!), FixtureTests.Plain(actual));
     }
 }

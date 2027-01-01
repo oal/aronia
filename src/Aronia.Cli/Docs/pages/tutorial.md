@@ -20,7 +20,7 @@ Each part builds on the previous one, so work through them in order. Plan on abo
 
 ## In this section
 
-- [Create a project](/docs/tutorial/create-a-project): Install the template, start the dev loop, and tour the generated solution.
+- [Create a project](/docs/tutorial/create-a-project): Create a project with the Aronia CLI, start the dev loop, and tour the generated solution.
 - [Model a content type](/docs/tutorial/model-a-content-type): Define a blog post as a C# record and watch the schema update automatically.
 - [Render it](/docs/tutorial/render-it): Build a typed template for the new content type in TanStack Start, Astro, or Razor.
 - [Let an agent draft](/docs/tutorial/let-an-agent-draft): Ask a coding agent to revise a post and see the edit land in an isolated changeset.

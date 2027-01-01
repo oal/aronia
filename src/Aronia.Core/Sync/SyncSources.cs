@@ -343,14 +343,15 @@ internal sealed class CappedStream(Stream inner, long cap) : Stream
 /// <summary>
 /// Blob fall-through (docs/spec/11-dx-testing.md#environment-sync): a blob a sync recorded without its bytes
 /// (<c>metadata.fallthrough</c>: the source, the asset, the file name) is fetched from that source the first time it is
-/// needed, checked against its SHA-256, and kept in the blob store. Only the configured source is asked, and nothing is
+/// needed, checked against its SHA-256 and, for an image, the width and height the source gave, and kept in the blob store. Only the configured source is asked, and nothing is
 /// fetched on a restored database until it is adopted. Requests for the same missing blob share one fetch, which has a
 /// total timeout (<c>Aronia:Sync:Timeout</c>, reading the bytes included); a fetch that fails or times out keeps nothing
 /// and is logged, and the asset isn't served (404).
 /// </summary>
 public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobStore store, MediaOptions media, ILogger<SyncBlobFallthrough> logger,
-    Hosting.EnvironmentState? environment = null, SyncOptions? options = null) : IBlobFallthrough
+    Hosting.EnvironmentState? environment = null, SyncOptions? options = null, IImageProcessor? images = null, ImageGate? gate = null) : IBlobFallthrough
 {
+    private readonly ImageGate _gate = gate ?? new ImageGate(media);
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<Task<BlobFetch>>> _fetching = new(StringComparer.Ordinal);
 
     public async Task<BlobFetch> FetchAsync(BlobRow blob, CancellationToken cancellationToken)
@@ -435,6 +436,11 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
                 LogMismatch(logger, blob.Sha256, source);
                 return BlobFetch.Mismatch;
             }
+            if (images is not null && MediaTypes.IsRaster(blob.MediaType) && !await _gate.RunAsync(() => HasItsSize(images, blob, temp, timeout.Token), timeout.Token).ConfigureAwait(false))
+            {
+                LogMismatch(logger, blob.Sha256, source);
+                return BlobFetch.Mismatch;
+            }
             await using (var stream = File.OpenRead(temp))
             {
                 await store.PutAsync(blob.StorageKey, stream, timeout.Token).ConfigureAwait(false);
@@ -456,6 +462,26 @@ public sealed partial class SyncBlobFallthrough(ISyncSourceClient client, IBlobS
         finally
         {
             File.Delete(temp);
+        }
+    }
+
+    /// <summary>Whether the image has the width and height the source gave for it, if it gave any: pages are laid out by them.</summary>
+    private static bool HasItsSize(IImageProcessor images, BlobRow blob, string path, CancellationToken cancellationToken)
+    {
+        if (blob.Width is null && blob.Height is null)
+        {
+            return true;
+        }
+        try
+        {
+            ImageParts.Check(path, blob.MediaType, cancellationToken);
+            var info = images.Probe(path);
+            return info.Width == blob.Width && info.Height == blob.Height;
+        }
+        catch (InvalidImageException)
+        {
+            // A format this host may have no decoder for (HEIC) can't be checked, and is served as it is, never resized.
+            return !MediaTypes.IsTransformable(blob.MediaType);
         }
     }
 

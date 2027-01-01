@@ -110,6 +110,11 @@ export interface PreviewOptions {
   fetch?: typeof fetch;
   /** How long the CMS may take to answer the token check, or to start the stream, in milliseconds. Default 10 000, as the client's. */
   timeoutMs?: number;
+  /**
+   * The site's own public origins (`https://www.example.com`), for a server behind a proxy whose request URL is an
+   * internal address. `X-Forwarded-Host` is never trusted.
+   */
+  publicOrigins?: readonly string[];
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -374,25 +379,39 @@ async function readEntry(request: Request): Promise<Entry | null> {
   return { token: form.get("token"), path: form.get("path"), admin: form.get("admin"), slot: form.get("slot"), locale: form.get("locale") };
 }
 
+/** An http(s) origin as a browser serializes it (`https://www.example.com`), or null for anything else. */
+function sameOriginOf(value: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(value);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+  if (url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "") return null;
+  return url.origin;
+}
+
 /**
  * Whether a POST comes from this site (a login-CSRF guard: another site must not be able to put a browser into a
  * preview of its choosing). `Sec-Fetch-Site` must be `same-origin` when the browser sends it; otherwise a sent `Origin`
- * must name this host (the request's, or `X-Forwarded-Host` behind a proxy: another site's page can't add that header to a
- * form post, and a client that can isn't a browser to protect). Requests with neither (no browser) pass.
+ * must name the request's own origin (scheme, host and port), or one of the configured `publicOrigins`. `X-Forwarded-Host`
+ * is never trusted. Requests with neither (no browser) pass.
  */
-export function isSameOriginPost(request: Request): boolean {
+export function isSameOriginPost(request: Request, options: Pick<PreviewOptions, "publicOrigins"> = {}): boolean {
   const site = request.headers.get("sec-fetch-site");
   if (site !== null) return site === "same-origin";
   const origin = request.headers.get("origin");
   if (origin === null) return true;
-  let host: string;
+  let from: URL;
   try {
-    host = new URL(origin).host;
+    from = new URL(origin);
   } catch {
     return false;
   }
-  const forwarded = request.headers.get("x-forwarded-host")?.split(",")[0]?.trim();
-  return host === new URL(request.url).host || (forwarded !== undefined && host === forwarded);
+  if (from.protocol !== "http:" && from.protocol !== "https:") return false;
+  if (from.origin === new URL(request.url).origin) return true;
+  return (options.publicOrigins ?? []).some((value) => sameOriginOf(value) === from.origin);
 }
 
 /**
@@ -403,7 +422,7 @@ export function isSameOriginPost(request: Request): boolean {
  * that posts no slot; the bootstrap always names one) are left alone. Without one, the plain cookies are set and the selector is cleared.
  */
 export async function enterPreview(request: Request, options: PreviewOptions): Promise<Response> {
-  if (!isSameOriginPost(request)) return problemResponse(403, "Preview is entered from this site's own preview link only.");
+  if (!isSameOriginPost(request, options)) return problemResponse(403, "Preview is entered from this site's own preview link only.");
   const entry = await readEntry(request);
   if (entry === null) return problemResponse(413, "The posted form is too large.");
   const { token, path, admin, slot, locale } = entry;

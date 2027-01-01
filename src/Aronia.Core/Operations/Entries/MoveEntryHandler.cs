@@ -45,6 +45,7 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
             await EntryLimits.RequireMoveAsync(ctx, loaded, parent, ct).ConfigureAwait(false);
             await CheckAsync(ctx, moved, parent != loaded.CurrentParent, ct).ConfigureAwait(false);
             await CheckDepthAsync(ctx, loaded, parent, null, ct).ConfigureAwait(false);
+            await WarnWidensAsync(ctx, loaded, moved, ct).ConfigureAwait(false);
             await ApplyReKeysAsync(ctx, null, reKeys, ct).ConfigureAwait(false);
             await ctx.Content.SetDraftPlaceAsync(loaded.Entry.Id, parent, sortKey, ct).ConfigureAwait(false);
             ctx.RecordSharedStateChange(loaded.Entry.Id);
@@ -121,6 +122,25 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
                 $"Run {ctx.Operation.Name} with dryRun=true, review its 'visibility.pages', then repeat the call with its confirmToken (Aronia-Confirm-Token)."));
     }
 
+    /// <summary>
+    /// Warns when a page that was taken down goes where more readers could read it than when it was last live: nobody reads it yet, and
+    /// publishing it there needs <c>content.visibility</c> (<see cref="Publisher.CheckWideningAsync"/>).
+    /// </summary>
+    private static async ValueTask WarnWidensAsync(OperationContext ctx, LoadedEntry loaded, LoadedEntry moved, CancellationToken ct)
+    {
+        if (!loaded.WasEverLive || moved.CurrentParent == loaded.CurrentParent)
+        {
+            return;
+        }
+        var was = VisibilityRule.Parse(loaded.Entry.EffectiveVisibility);
+        var after = await LayerVisibility.EffectiveAsync(ctx, moved, ct).ConfigureAwait(false);
+        if (after.Widens(was))
+        {
+            ctx.Warn(new WriteWarning("publishingWidens", null,
+                $"When the page was last published, {was.Describe()} could read it. Published here, it can be read by {after.Describe()}, and publishing it needs the permission '{Access.Permissions.ContentVisibility}'."));
+        }
+    }
+
     /// <summary>The canonical routes whose path changed, in entry, site and locale order.</summary>
     private static List<RouteMove> RouteMoves(IReadOnlyList<RouteRow> before, IReadOnlyList<RouteRow> after)
     {
@@ -161,7 +181,12 @@ internal sealed class MoveEntryHandler : IOperationHandler<MoveEntry, EntryWrite
         // A published page under another parent: the pages whose effective visibility it changes when the changeset
         // publishes (from what readers have now). Making them more public needs content.visibility and confirming.
         VisibilityInfo? visibility = null;
-        if (await ctx.Content.GetPlacementAsync(loaded.Entry.Id, ct).ConfigureAwait(false) is { } placed && placed.ParentId != parent)
+        var published = await ctx.Content.GetPlacementAsync(loaded.Entry.Id, ct).ConfigureAwait(false);
+        if (published is null)
+        {
+            await WarnWidensAsync(ctx, loaded, moved, ct).ConfigureAwait(false);
+        }
+        if (published is { } placed && placed.ParentId != parent)
         {
             visibility = await Visibilities.AffectedAsync(ctx, loaded, loaded.Entry.Visibility, placed.ParentId, VisibilityRule.Parse(loaded.Visibility), parent, ct)
                 .ConfigureAwait(false);

@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:16a47dbce3c734fb983c85516a2efe3ea82fde15d61333b5b1618d7d64d072bd"
+    "x-aronia-catalog-hash": "sha256:f69ba25ecdcb7d4da2435a91d0e86f2d15a7dad09f5dd17c5a1ff78fbf2b2641"
   },
   "servers": [
     {
@@ -4248,7 +4248,8 @@
           "not_found/component",
           "usage/notSupported",
           "conflict/changesetNotOpen",
-          "refused/draftLeased"
+          "refused/draftLeased",
+          "refused/missingPermission"
         ]
       }
     },
@@ -66070,7 +66071,7 @@
           {
             "code": "rate_limited",
             "reason": "tooManyStreams",
-            "description": "Too many long-lived streams are open for the token or on the replica.",
+            "description": "Too many long-lived streams are open for the token, for the person or on the replica.",
             "hint": "Close another stream, or wait for one to end."
           },
           {

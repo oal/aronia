@@ -14,6 +14,9 @@ public sealed class LiveOptions
     /// <summary>The most live streams one token may hold on a replica (default 4).</summary>
     public int StreamsPerToken { get; set; } = 4;
 
+    /// <summary>The most live streams one person may hold on a replica, over all their tokens (default 20).</summary>
+    public int StreamsPerPerson { get; set; } = 20;
+
     /// <summary>The most live streams one replica serves (default 200).</summary>
     public int Streams { get; set; } = 200;
 

@@ -2,6 +2,7 @@ using System.Net;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Npgsql;
+using Aronia.AspNetCore;
 using Aronia.Postgres;
 using Aronia.Storage;
 using Aronia.Testing;
@@ -438,5 +439,54 @@ public sealed class PreviewStreamTests
             await Task.Delay(50, timeout.Token);
         }
         Assert.Equal(0, limits.Open);
+    }
+
+    [Fact]
+    public async Task Preview_streams_are_capped_for_the_person_who_made_the_tokens()
+    {
+        await using var host = await AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(), configuration: new Dictionary<string, string?>
+        {
+            ["Aronia:Query:PreviewStreamsPerToken"] = "2",
+            ["Aronia:Query:PreviewStreamsPerPerson"] = "3",
+            ["Aronia:Access:Grants:kari@example.com:Roles:0"] = "editor",
+        });
+        var (first, second) = (await PreviewTests.PreviewTokenAsync(host, "main", shared: true), await PreviewTests.PreviewTokenAsync(host, "main", shared: true));
+        using var kari = host.CreateAuthoringClient(await host.Services.IssueUserTokenAsync("kari@example.com", "Kari", ["content:read", "content:write"], Ct));
+        var karis = (string)(await kari.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(30));
+        var open = new List<HttpResponseMessage>();
+        try
+        {
+            foreach (var token in new[] { first, first, second })
+            {
+                open.Add(await OpenAsync(host, token, timeout.Token));
+                Assert.Equal(HttpStatusCode.OK, open[^1].StatusCode);
+            }
+            using var fourth = await OpenAsync(host, second, timeout.Token);
+            Assert.Equal((HttpStatusCode)429, fourth.StatusCode);
+            Assert.Equal("tooManyStreams", (string?)JsonNode.Parse(await fourth.Content.ReadAsStringAsync(timeout.Token))!["reason"]);
+
+            open.Add(await OpenAsync(host, karis, timeout.Token));
+            Assert.Equal(HttpStatusCode.OK, open[^1].StatusCode);
+        }
+        finally
+        {
+            foreach (var response in open)
+            {
+                response.Dispose();
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData("PreviewStreamsPerToken")]
+    [InlineData("PreviewStreamsPerPerson")]
+    [InlineData("PreviewStreams")]
+    public async Task Every_preview_stream_limit_leaves_room_for_at_least_one(string limit)
+    {
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => AroniaTestHost.StartAsync<TestModel.TestModel>(cms => cms.AddSite<TestModel.MainSite>().AddSite<TestModel.DocsSite>(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Query:" + limit] = "0" }));
+        Assert.Contains(limit + " (0)", failure.ToString(), StringComparison.Ordinal);
     }
 }

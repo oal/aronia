@@ -236,6 +236,18 @@ public sealed class ThumbnailTests : IDisposable
         return output;
     }
 
+    [Theory]
+    [InlineData("00:00:00")]
+    [InlineData("-00:00:01")]
+    [InlineData("00:10:01")]
+    public async Task A_time_limit_that_cannot_work_stops_the_host_from_starting(string timeout)
+    {
+        var failure = await Assert.ThrowsAnyAsync<Exception>(() => AroniaTestHost.StartAsync<TestModel.TestModel>(
+            cms => cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(Path.Combine(_folder, "blobs")).UseNetVips().UseThumbnails(),
+            configuration: new Dictionary<string, string?> { ["Aronia:Media:Thumbnails:Timeout"] = timeout }));
+        Assert.Contains($"Aronia:Media:Thumbnails:Timeout ({timeout}) must be positive and at most 00:10:00.", failure.ToString(), StringComparison.Ordinal);
+    }
+
     [Fact]
     public async Task A_program_that_stalls_is_stopped()
     {

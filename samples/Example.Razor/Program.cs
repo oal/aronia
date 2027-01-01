@@ -20,7 +20,7 @@ using Aronia.Forms.Razor;
 // samples/web (TanStack Start), from the same model, content and database, so the two can be read side by side and run at the
 // same time. Start Postgres as samples/Example.Cms/Program.cs says, then
 //
-//   dotnet watch --project samples/Example.Razor        # the site at http://localhost:5190, the admin at /admin
+//   ConnectionStrings__aronia="Host=localhost;Port=5432;Username=postgres;Password=postgres;Database=aronia_example" dotnet watch --project samples/Example.Razor   # the site at http://localhost:5190, the admin at /admin
 //   cd samples && dotnet run --project ../src/Aronia.Cli -- login --env http://localhost:5190
 //   dotnet run --project ../src/Aronia.Cli -- seed --env http://localhost:5190
 //

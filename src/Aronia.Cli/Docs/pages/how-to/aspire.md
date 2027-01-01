@@ -11,7 +11,7 @@ Start the host, its database, the seed, codegen, and the front end from an Aspir
 > - Call `WithAronia(aronia, site: ...)` when you [wire a front end](/docs/how-to/aspire#wire-a-front-end) so preview links and revalidation webhooks connect automatically; omit `site` and previews will not route to it.
 > - Keep in mind how Aspire is [compared with `dotnet aronia dev`](/docs/how-to/aspire#compared-with-dotnet-aronia-dev): they use separate PostgreSQL volumes, and on SQLite you must run only one at a time.
 
-Projects created with `dotnet new aronia` include an Aspire AppHost alongside the CMS host. Running `aspire run` starts the same local stack as `dotnet aronia dev` using resources from `Aronia.Aspire.Hosting`, with logs, traces, and metrics in the Aspire dashboard. For a default PostgreSQL project with a front end, that stack includes a PostgreSQL container with a persistent volume, the host, seeding an empty database, codegen, and the front end. SQLite projects have no PostgreSQL container, and Razor or headless projects have no front end.
+Projects created with `aronia new` include an Aspire AppHost alongside the CMS host. Running `aspire run` starts the same local stack as `dotnet aronia dev` using resources from `Aronia.Aspire.Hosting`, with logs, traces, and metrics in the Aspire dashboard. For a default PostgreSQL project with a front end, that stack includes a PostgreSQL container with a persistent volume, the host, seeding an empty database, codegen, and the front end. SQLite projects have no PostgreSQL container, and Razor or headless projects have no front end.
 
 The examples below use the `Example` project from [Create a project](/docs/tutorial/create-a-project). Substitute your own project names where needed.
 
@@ -213,7 +213,7 @@ Both tools read the same `aronia.json` and start the same stack, so either works
 | Front end | Any resource wired with `WithAronia` | `npm run dev` in `dev.web`, after `npm install` when needed (`--no-web` skips it) |
 | Site origin and preview URL | `WithAronia(…, site:)` | Set for a model with exactly one site |
 | Codegen | `Codegen` option | Enabled when `aronia.json` has `codegen.output` |
-| Agent skill | Not touched | Keeps `.claude/skills/aronia` in sync with the host when present and unedited |
+| Agent files | Not touched | Keeps existing skill copies in `.claude/skills/aronia` and `.agents/skills/aronia`, and the `AGENTS.md` block, in sync with the host when present and unedited. Creates no missing files. |
 | Output | The Aspire dashboard with logs, traces, and metrics per resource | One terminal, with each process's lines prefixed (`[host]`, `[web]`) |
 
 > **Warning: Aspire and dotnet aronia dev use separate PostgreSQL volumes**

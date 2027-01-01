@@ -122,7 +122,9 @@ public static class RequestJson
         var reader = new Utf8JsonReader(utf8Json);
         while (reader.Read())
         {
-            if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName && reader.ValueIsEscaped && reader.ValueSpan.IndexOf("\\u"u8) >= 0)
+            // The escapes of halves are \ud800 to \udfff: a text without any isn't read, which would copy it.
+            if (reader.TokenType is JsonTokenType.String or JsonTokenType.PropertyName && reader.ValueIsEscaped &&
+                (reader.ValueSpan.IndexOf("\\ud"u8) >= 0 || reader.ValueSpan.IndexOf("\\uD"u8) >= 0))
             {
                 try
                 {

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
@@ -80,8 +81,10 @@ public static class InputBinding
         switch (value)
         {
             case JsonObject obj:
-                foreach (var (name, child) in obj)
+                // By index: a foreach over a JsonObject boxes its enumerator.
+                for (var i = 0; i < obj.Count; i++)
                 {
+                    var (name, child) = obj.GetAt(i);
                     if (name.Contains('\0', StringComparison.Ordinal))
                     {
                         return "/" + Segment(name);
@@ -100,6 +103,10 @@ public static class InputBinding
                         return $"/{i}{found}";
                     }
                 }
+                return null;
+            // JSON writes the character as an escape only: a parsed text without one isn't read, which would copy it.
+            case JsonValue parsed when parsed.TryGetValue<JsonElement>(out var element) &&
+                (element.ValueKind != JsonValueKind.String || JsonMarshal.GetRawUtf8Value(element).IndexOf("\\u0000"u8) < 0):
                 return null;
             case JsonValue scalar when scalar.TryGetValue<string>(out var text):
                 return text.Contains('\0', StringComparison.Ordinal) ? "" : null;

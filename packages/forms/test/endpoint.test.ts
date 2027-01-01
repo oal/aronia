@@ -131,9 +131,24 @@ describe("/__aronia/form basics", () => {
     const plain = await endpoint(post(FORM_ENDPOINT, plainBody(), "application/x-www-form-urlencoded", { Origin: "https://evil.example.net" }));
     expect(plain?.status).toBe(403);
     expect(await plain?.text()).toBe("");
-    // A forwarded host matching Origin is the site's own.
+    // An untrusted X-Forwarded-Host never makes another origin the site's own.
+    const spoofed = await endpoint(post(FORM_ENDPOINT, jsonBody(), "application/json", { Origin: "https://evil.example.net", "X-Forwarded-Host": "evil.example.net" }));
+    expect(spoofed?.status).toBe(403);
     const forwarded = await endpoint(post(FORM_ENDPOINT, jsonBody(), "application/json", { Origin: "https://public.example.com", "X-Forwarded-Host": "public.example.com, internal.example.com" }));
-    expect(forwarded?.status).toBe(200);
+    expect(forwarded?.status).toBe(403);
+    // The scheme is part of the origin too.
+    const scheme = await endpoint(post(FORM_ENDPOINT, jsonBody(), "application/json", { Origin: "http://www.example.com" }));
+    expect(scheme?.status).toBe(403);
+  });
+
+  it("takes a configured public origin behind a proxy, but still not an untrusted forwarded host", async () => {
+    const { endpoint } = setup(sentAnswer, { publicOrigins: ["https://public.example.com"] });
+    const trusted = await endpoint(post(FORM_ENDPOINT, jsonBody(), "application/json", { Origin: "https://public.example.com" }));
+    expect(trusted?.status).toBe(200);
+    const wrongScheme = await endpoint(post(FORM_ENDPOINT, jsonBody(), "application/json", { Origin: "http://public.example.com" }));
+    expect(wrongScheme?.status).toBe(403);
+    const spoofed = await endpoint(post(FORM_ENDPOINT, jsonBody(), "application/json", { Origin: "https://evil.example.net", "X-Forwarded-Host": "evil.example.net" }));
+    expect(spoofed?.status).toBe(403);
   });
 
   it("answers 415 for a media type neither accepts, 400 for a malformed body, and 413 over 256 KiB", async () => {

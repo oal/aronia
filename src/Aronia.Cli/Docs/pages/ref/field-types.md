@@ -242,6 +242,7 @@ At startup, the host validates its own compiled model's `startingContent` once (
 | `[PersonalData(Placeholder = …)]` | Fields directly on an entry type | `aronia sync pull --scrub` replaces the values; see [Environment sync](/docs/topics/sync). The values are also never sent to the [embedding provider](/docs/how-to/semantic-search). | `ARN0028`, `ARN0029` |
 | `[Display("Label", Description = …, Group = …, Order = …, Placeholder = …)]` | Any field, and a computed property (without `Placeholder`) | Admin only: sets label, help text, form section (chip in write mode), order, and empty-field placeholder. Translate texts in `Labels.{language}.resx` (placeholders use `{type}.{field}:placeholder`; a computed value uses `{type}.{computed}` and `{type}.{computed}:description`). `Placeholder` also supplies preview field hints when a preview read asks for them and the template renders them ([Placeholders in empty fields](/docs/how-to/field-placeholders#show-placeholders-on-the-previewed-page)). | `ARN0030`, `ARN0031`, `ARN0032` |
 | `[MultiLine]` | Text | Admin only: renders a textarea | `ARN0030` |
+| `[Editor("extension/editor")]` | Text, slug, number, decimal, `bool`, date, time, instant, enum, lists of simple values, `GeoPoint`, JSON, `Link`, and plain objects that hold only those. Not with `[MultiLine]`. | Admin only: uses an [extension's editor](/docs/how-to/field-editor), or the built-in one where the admin can't | `ARN0030` |
 | `[Hidden]` | Any field, and a computed property | Admin only: hidden from the UI, still read and written via the API (every API still returns a computed value) | — |
 | `[ReadOnly]` | Any field | Admin only: shown read-only in the UI, still writable via the API | `ARN0030` on a computed property |
 | `[Stega(false)]` | Text, rich text, and lists of text | Preview only: omits stega markers from values compared or computed by the front end | `ARN0033` |
@@ -274,7 +275,7 @@ The visibility, personal-data, and permission rules of the source fields do not 
 
 Put validation and localization rules on the source fields. `[Searchable]`, `[Filterable]`, `[Sortable]`, `[Retired]`, `[RenamedFrom]`, `[MaxLength]`, `[MinLength]`, `[MaxItems]`, `[Range]`, `[Pattern]`, `[Unique]`, `[Localized]`, `[Invariant]`, `[RichText]`, and `[AllowComponents<…>]` are refused on computed properties (`ARN0025`).
 
-A computed property takes `[Display]` with `Name`, `Description`, `Group`, and `Order`, and `[Hidden]`. Its label and description are translated like a field's, under `{type}.{computed}` and `{type}.{computed}:description`. `[Hidden]` hides the value in the admin only: every API still returns it. `Placeholder`, `[ReadOnly]`, `[MultiLine]`, and `[Format]` are refused with `ARN0030`, because the value is shown in the form as a calculated value and never typed. Changing only this display metadata plans no document reprojection.
+A computed property takes `[Display]` with `Name`, `Description`, `Group`, and `Order`, and `[Hidden]`. Its label and description are translated like a field's, under `{type}.{computed}` and `{type}.{computed}:description`. `[Hidden]` hides the value in the admin only: every API still returns it. `Placeholder`, `[ReadOnly]`, `[MultiLine]`, `[Format]`, and `[Editor]` are refused with `ARN0030`, because the value is shown in the form as a calculated value and never typed. Changing only this display metadata plans no document reprojection.
 
 ## Sorting text
 
@@ -302,7 +303,7 @@ Attributes on your C# records define the validation rules, and the domain core e
 | `StartingContent<T>` (static property) | Values a new entry of this type starts with, applied by `entries.create` to fields its input leaves out; see [Starting content](/docs/ref/field-types#starting-content). Invalid content is `ARN0042`. |
 | `[RenamedFrom]`, `[Retired]` | Enables zero-downtime expand/contract [schema migrations](/docs/topics/schema-migrations). |
 | `[RequiresTargetLanguage]` | A `Ref<T>` or `Refs<T>` field whose targets must have a variant in every language the entry is published in (`targetLanguageMissing`; `ARN0053` on any other field). See [References](/docs/topics/content-model#references). |
-| `[Display]`, `[MultiLine]`, `[ReadOnly]`, `[Hidden]`, `[Stega(false)]` | Controls [admin](/docs/editor-guide) labels, form groups/order, inputs, and click-to-edit stega marking without affecting storage (`Labels.{lang}.resx` translates labels). A computed property takes `[Display]` (without `Placeholder`) and `[Hidden]` too. |
+| `[Display]`, `[MultiLine]`, `[Editor]`, `[ReadOnly]`, `[Hidden]`, `[Stega(false)]` | Controls [admin](/docs/editor-guide) labels, form groups/order, inputs, and click-to-edit stega marking without affecting storage (`Labels.{lang}.resx` translates labels). A computed property takes `[Display]` (without `Placeholder`) and `[Hidden]` too. |
 
 ## Diagnostics
 
@@ -337,7 +338,7 @@ Model diagnostics come from the source generator in `Aronia.Abstractions` and ru
 | `ARN0027` | Error | Generated name collision: two interfaces share a C# name, a derived GraphQL name collides with another type or field, or an enum member is stored as `true`, `false` or `null`, or a page, entry or asset type is keyed one of them, which GraphQL takes for no enum value. See [GraphQL](/docs/ref/graphql). |
 | `ARN0028` | Error | `[PersonalData]` is on a field inside a component or plain object. |
 | `ARN0029` | Error | Scrubbing cannot assign a `[PersonalData]` field a publishable value. |
-| `ARN0030` | Error | An editor attribute (`[Display]`, `[MultiLine]`, `[Format]`, `[Hidden]`, `[ReadOnly]`) does not apply in its location, or a `[Display]` text is empty. On a site class, `[Display]` accepts only `Name`; on a computed property, only `[Display]` without `Placeholder` and `[Hidden]` apply. |
+| `ARN0030` | Error | An editor attribute (`[Display]`, `[MultiLine]`, `[Format]`, `[Editor]`, `[Hidden]`, `[ReadOnly]`) does not apply in its location, an `[Editor]` key is malformed, or a `[Display]` text is empty. On a site class, `[Display]` accepts only `Name`; on a computed property, only `[Display]` without `Placeholder` and `[Hidden]` apply. |
 | `ARN0031` | Error | Invalid `Labels.{language}.resx` file: unknown key, duplicate key, empty text, entry without a name or string value, two files for one language, non-language-code filename, or invalid `.resx` XML. |
 | `ARN0032` | Warning | A labels file does not translate every `[Display]` text of your own types; the default text is used instead. Aronia's built-in types are left out. |
 | `ARN0033` | Error | `[Stega]` is placed on a field that is never marked. |

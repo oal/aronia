@@ -197,7 +197,10 @@ public static class Scopes
     /// </summary>
     public const string FormsSubmit = "forms:submit";
 
-    /// <summary>Covers <c>forms.readSubmissions</c>: reading a form's submissions. A service or personal token has it by name, and it is left out of <see cref="Default"/>.</summary>
+    /// <summary>
+    /// Covers <c>forms.readSubmissions</c>: reading a form's submissions and recipients, and despite its name also changing
+    /// them (marking submissions as handled or spam, deleting them, replacing the recipients). A service or personal token has it by name, and it is left out of <see cref="Default"/>.
+    /// </summary>
     public const string FormsRead = "forms:read";
 
     /// <summary>Every scope a token can be given by name.</summary>

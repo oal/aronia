@@ -328,7 +328,7 @@ fi
 [[ "$STORAGE" == sqlite ]] || for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.0.1 -U postgres -d aronia_e2e >/dev/null 2>&1 && break; sleep 0.5; done
 HOST_ENV=(
   ASPNETCORE_ENVIRONMENT=Development "ASPNETCORE_URLS=$CMS"
-  "ConnectionStrings__aronia=$CONNECTION"
+  "ConnectionStrings__aronia=$CONNECTION" "Aronia__Authoring__DevelopmentToken=$DEV_TOKEN"
   "Aronia__Identity__Oidc__Authority=$OIDC" Aronia__Identity__Oidc__ClientId=aronia-host Aronia__Identity__Oidc__RequireHttpsMetadata=false "Aronia__Identity__Oidc__DisplayName=Example Login"
   "Aronia__Access__Grants__kari__User=kari@example.com" "Aronia__Access__Grants__kari__Roles__0=editor" "Blobs__Root=$WORK/blobs" "Aronia__Email__Directory=$WORK/mail"
   Aronia__Approvals__AgentChangesets=true "Aronia__Approvals__StepUpWindow=00:00:$STEP_UP_SECONDS"

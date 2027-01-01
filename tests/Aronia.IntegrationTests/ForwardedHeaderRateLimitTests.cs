@@ -54,7 +54,7 @@ public sealed class ForwardedHeaderRateLimitTests
         }, configuration: configuration);
     }
 
-    private static async Task<HttpResponseMessage> GetAsync(HttpClient client, string url, string? forwardedFor = null, string? forwarded = null, string? token = null, string? forwardedProto = null)
+    private static async Task<HttpResponseMessage> GetAsync(HttpClient client, string url, string? forwardedFor = null, string? forwarded = null, string? token = null, string? forwardedProto = null, string? forwardedHost = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (forwardedFor is not null)
@@ -68,6 +68,10 @@ public sealed class ForwardedHeaderRateLimitTests
         if (forwardedProto is not null)
         {
             request.Headers.TryAddWithoutValidation("X-Forwarded-Proto", forwardedProto);
+        }
+        if (forwardedHost is not null)
+        {
+            request.Headers.TryAddWithoutValidation("X-Forwarded-Host", forwardedHost);
         }
         if (token is not null)
         {
@@ -248,11 +252,13 @@ public sealed class ForwardedHeaderRateLimitTests
     [Theory]
     [InlineData("X-Forwarded-For")]
     [InlineData("X-Forwarded-Proto")]
+    [InlineData("X-Forwarded-Host")]
     [InlineData("Forwarded")]
     public async Task Each_unapplied_forwarding_header_warns_once_and_a_known_proxy_is_silent(string header)
     {
         var logs = new CapturingLoggerProvider();
-        await using (var host = await StartAsync(logs: logs))
+        await using (var host = await StartAsync(logs: logs,
+            extra: header == "X-Forwarded-Host" ? new Dictionary<string, string?> { ["Aronia:ForwardedHeaders:ForwardHost"] = "true" } : null))
         {
             host.RemoteAddress = Attacker;
             for (var i = 0; i < 3; i++)
@@ -261,21 +267,53 @@ public sealed class ForwardedHeaderRateLimitTests
                 {
                     "X-Forwarded-For" => await GetAsync(host.Query, "entries?site=main", forwardedFor: $"192.0.2.{i + 1}"),
                     "X-Forwarded-Proto" => await GetAsync(host.Query, "entries?site=main", forwardedProto: "https"),
+                    "X-Forwarded-Host" => await GetAsync(host.Query, "entries?site=main", forwardedHost: "www.example.com"),
                     _ => await GetAsync(host.Query, "entries?site=main", forwarded: $"for=192.0.2.{i + 1}"),
                 };
                 Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             }
             var warning = Assert.Single(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("X-Forwarded-For", StringComparison.Ordinal));
             Assert.Contains(Attacker.ToString(), warning.Message, StringComparison.Ordinal);
+            Assert.Contains(header, warning.Message, StringComparison.Ordinal);
             Assert.Contains("Aronia:ForwardedHeaders:KnownProxies", warning.Message, StringComparison.Ordinal);
         }
         var known = new CapturingLoggerProvider();
-        await using (var host = await StartAsync(knownProxies: Proxy.ToString(), logs: known))
+        await using (var host = await StartAsync(knownProxies: Proxy.ToString(), logs: known,
+            extra: header == "X-Forwarded-Host" ? new Dictionary<string, string?> { ["Aronia:ForwardedHeaders:ForwardHost"] = "true" } : null))
         {
             host.RemoteAddress = Proxy;
-            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedFor: "192.0.2.20", forwardedProto: "https")).StatusCode);
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedFor: "192.0.2.20", forwardedProto: "https",
+                forwardedHost: header == "X-Forwarded-Host" ? "www.example.com" : null)).StatusCode);
             Assert.DoesNotContain(known.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
         }
+    }
+
+    [Fact]
+    public async Task A_known_proxys_X_Forwarded_Host_is_ignored_silently_without_ForwardHost()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await StartAsync(knownProxies: Proxy.ToString(), logs: logs);
+        host.RemoteAddress = Proxy;
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedHost: "www.example.com")).StatusCode);
+        }
+        // The proxy isn't misconfigured: the host simply doesn't apply X-Forwarded-Host unless ForwardHost is on,
+        // so no warning is logged.
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task An_unknown_proxys_X_Forwarded_Host_without_ForwardHost_is_ignored_silently()
+    {
+        var logs = new CapturingLoggerProvider();
+        await using var host = await StartAsync(logs: logs);
+        host.RemoteAddress = Attacker;
+        for (var i = 0; i < 3; i++)
+        {
+            Assert.Equal(HttpStatusCode.OK, (await GetAsync(host.Query, "entries?site=main", forwardedHost: "www.example.com")).StatusCode);
+        }
+        Assert.DoesNotContain(logs.Entries, e => e.Level == LogLevel.Warning && e.Message.Contains("Forwarded", StringComparison.Ordinal));
     }
 
     [Fact]
