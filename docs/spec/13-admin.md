@@ -859,13 +859,11 @@ login.example.com"; built-in roles by their names in the UI language), how they 
 **Invite…** asks for an email, an optional name, how the invitation reaches them (by email, the default, or a link to
 share), the language (the shipped UI languages; it becomes the person's preference) and roles. Roles are offered only with `roles.manage`; the core checks each one. Every refusal comes from the core and shows as it comes,
 as `ownUser` when an administrator removes their own roles.manage. The
-admin says what `ownUser` and `lastRoleManager` mean in its own words (en and nb, keyed by the reason), and
-the core's English stays the API's. How someone signs in and where a provider's role comes from name the provider by
+admin says what `ownUser` and `lastRoleManager` mean in its own words. How someone signs in and where a provider's role comes from name the provider by
 the name the core gives it (`signIn.providerNames`, `roles[].sourceName`: its configured display name, else its host).
 
-A link to share (`delivery: "link"`, for an invitation, an invitation sent again, or a recovery link) runs the dry
-run for its confirm token, then the call with it and a new idempotency key, and shows the link in the dialog, once: a
-read-only field with Copy (the field selected to copy by hand without the clipboard), that it works once and until
+A link to share (`delivery: "link"`, for an invitation, an invitation sent again, or a recovery link) shows in the dialog, once: a
+read-only field with Copy, that it works once and until
 when, and a warning that whoever opens it signs in as the person, so it goes only over a channel you trust. Closing
 says what was made. When sending by email fails with `emailUnavailable` (no email sender), the admin says so in its own
 words and switches the invitation to the link.
@@ -912,9 +910,7 @@ Shown when the actor holds any of `webhooks.manage`, `jobs.run`, `handlers.manag
 first of them. A page opened by hand without its permission says so. The forms show what the core's dry run answers. *New webhook…*, *Send test* and a job's *Run now* are in the bar.
 
 - **Webhooks** (`/admin/system/webhooks`, `/admin/system/webhooks/{id}`): the list, then a webhook's page with its newest
-  50 deliveries. The form runs
-  `webhooks.create` or `webhooks.update` as a dry run after each change and shows refusals under the
-  field their pointer names, else as a notice. The
+  50 deliveries. The form runs its dry run after each change and shows refusals under the field they name, else as a notice. The
   event picker groups `events.types` by first word, offers each prefix's `*` pattern beside the types, and keeps patterns it doesn't list (from the
   API) as checked boxes. Documents, `where` and `select` show only while every chosen pattern matches entry events alone. Editing sends the lists as they are, header values only
   when written again (their names are listed). The secret shows
@@ -922,19 +918,14 @@ first of them. A page opened by hand without its permission says so. The forms s
   When the address moves to another server the core
   asks for the headers again ([10](10-platform.md#webhooks)), said by the field, where "Send no headers" drops them. Webhooks from
   configuration are read only. A disabled one says why; one whose creator can't read its documents warns ([10](10-platform.md#documents-in-deliveries-m18-b)).
-- **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list, and a job's page with its runs. "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by `jobs.run`'s dry run as the person types, with the schema below
-  it; a destructive job says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and no scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
+- **Jobs** (`/admin/system/jobs`, `/admin/system/jobs/{name}`): the list, and a job's page with its runs. "Run now" opens a dialog: a job with an input schema gets a JSON editor checked by the dry run, with the schema below; a destructive job says it removes what can't be brought back, and sends `allowDestructive: true`. Restored mode and no scheduler are notices (`jobs.list`'s `restored` and `schedulerOn`).
 - **Step-up for a destructive run is the core's rule, not the admin's** ([09](09-security.md#approvals)). A token without a session
-  (CLI, service, agent) isn't asked: `allowDestructive` stays its confirmation. The admin keeps what to run (job and input) in the tab's
-  `sessionStorage` under a nonce, goes to the step-up page with `?resume=<nonce>`, and runs
-  it once, if the nonce is this tab's, the same person's and under 15 minutes old. Signing out forgets it.
+  (CLI, service, agent) isn't asked: `allowDestructive` stays its confirmation. The admin keeps the job and its input as it keeps a dialog under [People](#people), and runs it once on the way back.
 - **Event handlers** (`/admin/system/handlers`): a card per handler with its state (up to date,
   catching up, waiting on a failing event or for another operation, no longer declared), events, kinds, lag and oldest pending event, what it does on
-  failure, the event it waits on with its error and next attempt (a wait for another operation, the failure's `reason`, is
-  worded as one), and its parked events (`handlers.failures` with
-  `state: parked`) each with Replay, and Replay all. Skip… runs `handlers.skip` as a dry run first, shows the event it
-  moves past, and skips with its confirm token; Forget… (only for a handler no longer
-  declared) runs `handlers.forget`.
+  failure, the event it waits on with its error and next attempt (a wait for another operation is
+  worded as one), and its parked events, each with Replay, and Replay all. Skip… first shows the event it
+  moves past, from its dry run; Forget… is only for a handler no longer declared.
 - **Events** (`/admin/system/events`, `audit.read`): the event log (`events.list`), newest first. Its filters (type from `events.types`, actor, client,
   entry, changeset, a day to start from) are in the panel and the address, which has that day's start as `since`. An event is a row: what, who, when, links to its entry and changeset. A press opens its
   type's name, retention and payload. A type's label is `events.types`', but a changeset's says request, also in the event picker.
@@ -943,22 +934,20 @@ first of them. A page opened by hand without its permission says so. The forms s
   aliases, where the admin previews it (`preview`, per locale with a host per locale, or "None: neither a preview URL nor
   an origin here" with a warning naming `Aronia:Sites:{site}:PreviewUrl`) and whether search engines may index it, headed
   by its name ([The admin follows the chosen site](#the-admin-follows-the-chosen-site)). A note says these come from host configuration, not content ([ADR 0029](../adr/0029-site-host-names-in-configuration.md)), and where (`Aronia:Sites:{site}`); a site
-  without an origin gets a warning naming the key to set. A site with a host per locale shows each locale's origin and
-  aliases instead (`sites.list`'s `origins` and `localeAliases`), and a warning for each locale without an origin, naming
-  `Aronia:Sites:{site}:Locales:{locale}:Origin`. The slug field's prefix shows the form locale's origin host.
+  without an origin gets a warning naming the key to set. A site with a host per locale shows the same for each locale. The slug field's prefix shows the form locale's origin host.
 
 ## Forms
 
 Only with the [forms package](10-platform.md#forms).
 
-- **The list** (`/admin/forms`): a row per form with title, state, unhandled count, or Deleted. A row opens the inbox; Edit form is second.
-- **The inbox** (`/admin/forms/{form}`): submissions in all languages, newest first; first answer bold, short time at right, rest muted. Unhandled has a dot; handled names who handled it. The row opens it; the handle icon is its only action; Delete is inside.
-- **The opened submission**: previous, next, handle or unhandle, not spam, delete, labelled answers, who handled it. Handling under the unhandled filter opens the next with **Undo**; deleting runs its dry run and sends its token.
-- **A failed email** is marked quietly and names each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`) with what to do. **Not spam** sends its email and event.
-- **Recipients** (`forms.getRecipients`, `forms.setRecipients`) are read and changed here, never in the form editor; an empty list says nobody gets an email.
-- **Access** from `forms.list`'s `access`: `none` closes the inbox once, says the count is visible but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads its languages only; `whole` reads all three.
+- **The list** (`/admin/forms`): a row per form with title, site when several, state, unhandled count, total, and spam only when nonzero, or only Deleted. Forms with unhandled items come first. A row opens the inbox; Edit form is second.
+- **The inbox** (`/admin/forms/{form}`): submissions in all languages, newest first; first answer bold, or "No text", short time at right, rest muted. Unhandled has a dot; handled names who handled it. Language shows only with several, deletion time only within three days. It opens on `handled: false`, with a filter for handled or all. The row opens it; the handle icon is its only action; Delete is inside.
+- **The opened submission**: previous, next, handle or unhandle, not spam, delete, labelled answers, and state, received, language, deletion and who handled it. Handling under the unhandled filter opens the next with **Undo**; deleting runs its dry run, says how many and sends its token. A colleague's change says so.
+- **A failed email** is marked quietly, with screen-reader text, and names each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`) with what to do, and that the submission is safe. **Not spam** sends its email and event.
+- **Recipients** (`forms.getRecipients`, `forms.setRecipients`) are read and changed here, never in the form editor; an empty list says nobody gets an email. With recipients and no `emailSender`, a notice says no email is sent until the host can send.
+- **Access** from `forms.list`'s `access`: `none` closes the inbox once, says the count is visible but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads its languages only, with no export or recipients; `whole` reads all three. Export gives CSV.
 - **Answers are strangers' text**: never HTML or a link, lines wrap, and no answer goes in the address, storage, logs or the assistant's context.
-- **Deleting a form** with submissions says how many (`forms.list`) and that they stay readable.
+- **Deleting a form** with submissions says how many (`forms.list`) and that they stay readable until their time is out. Its page says recipients go after the last one, and a form restored after that needs them again.
 
 ## Statistics
 
