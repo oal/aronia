@@ -71,6 +71,31 @@ public sealed class ChildProcessTests : IDisposable
         Assert.False(IsAlive(pid), "The child was still running when the parent returned.");
     }
 
+    [Theory]
+    [InlineData(130)]
+    [InlineData(143)]
+    public async Task An_interrupted_child_throws_a_cancellation(int exitCode)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The shell script is Unix's.");
+        var command = new ProcessCommand("/bin/sh", ["-c", $"exit {exitCode}"]);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            ChildProcess.RunAsync(command, TestContext.Current.CancellationToken));
+    }
+
+    [Theory]
+    [InlineData(130)]
+    [InlineData(143)]
+    public async Task An_interrupted_inherited_child_returns_its_own_exit_code(int exitCode)
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "The shell script is Unix's.");
+        var command = new ProcessCommand("/bin/sh", ["-c", $"exit {exitCode}"]);
+
+        var code = await ChildProcess.RunInheritedAsync(command, TestContext.Current.CancellationToken);
+
+        Assert.Equal(exitCode, code);
+    }
+
     private string WriteScript(string signal, string ready)
     {
         var script = Path.Combine(_root, "slow-" + signal.ToLowerInvariant() + ".sh");

@@ -54,6 +54,8 @@ internal static partial class TerminalConfig
     [LibraryImport("kernel32.dll", EntryPoint = "SetConsoleMode", SetLastError = true)]
     private static partial int SetConsoleMode(IntPtr hConsoleHandle, uint dwMode);
 
+    private static readonly ConsoleKeyReader ConsoleKeys = new(() => Console.ReadKey(intercept: true));
+
     /// <summary>
     /// One key from the console, with echo turned off. Null when the input isn't a terminal or can't be read, so the
     /// prompt falls back to a numbered list and a typed line.
@@ -64,15 +66,7 @@ internal static partial class TerminalConfig
         {
             return null;
         }
-        try
-        {
-            var key = await Task.Run(() => Console.ReadKey(intercept: true), cancellationToken).ConfigureAwait(false);
-            return Convert(key);
-        }
-        catch (Exception e) when (e is InvalidOperationException or IOException)
-        {
-            return null;
-        }
+        return await ConsoleKeys.ReadAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal static KeyStroke Convert(ConsoleKeyInfo key)
@@ -214,6 +208,67 @@ internal static partial class TerminalConfig
     }
 }
 
+/// <summary>
+/// Reads keys from the console one at a time. <see cref="Console.ReadKey(bool)"/> can't be canceled, so a canceled
+/// read stays pending and the next read takes its key instead of starting a second read that would swallow input
+/// meant for later work in the process.
+/// </summary>
+internal sealed class ConsoleKeyReader(Func<ConsoleKeyInfo> readKey)
+{
+    private readonly object _gate = new();
+    private Task<KeyStroke?>? _pending;
+
+    public async Task<KeyStroke?> ReadAsync(CancellationToken cancellationToken)
+    {
+        Task<KeyStroke?> pending;
+        lock (_gate)
+        {
+            pending = _pending ??= Task.Run(ReadOne);
+        }
+        KeyStroke? key;
+        try
+        {
+            key = await pending.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            // The read stays pending: its key is for the next read, not swallowed.
+            throw;
+        }
+        catch
+        {
+            lock (_gate)
+            {
+                if (ReferenceEquals(_pending, pending))
+                {
+                    _pending = null;
+                }
+            }
+            throw;
+        }
+        lock (_gate)
+        {
+            if (ReferenceEquals(_pending, pending))
+            {
+                _pending = null;
+            }
+        }
+        return key;
+    }
+
+    private KeyStroke? ReadOne()
+    {
+        try
+        {
+            return TerminalConfig.Convert(readKey());
+        }
+        catch (Exception e) when (e is InvalidOperationException or IOException)
+        {
+            return null;
+        }
+    }
+}
+
 /// <summary>One choice of a prompt: what it means, how it is shown, and what it does.</summary>
 internal sealed record PromptChoice(string Value, string Label, string Description);
 
@@ -228,7 +283,6 @@ internal sealed class Prompt(CliContext context)
     private readonly CliContext _context = context;
     private List<string> _blockLines = [];
     private bool _cursorHidden;
-    private PosixSignalRegistration? _showCursorOnTerm;
 
     private TextWriter Error => _context.Error;
 
@@ -485,7 +539,7 @@ internal sealed class Prompt(CliContext context)
             Error.WriteLine($"  {i + 1}) {TerminalText.Safe(choices[i].Label)}");
             if (choices[i].Description is { Length: > 0 } description)
             {
-                foreach (var line in PromptText.Wrap("    " + TerminalText.Safe(description), Width))
+                foreach (var line in PromptText.Wrap("    " + TerminalText.Safe(description), WrapWidth(Width)))
                 {
                     Error.WriteLine(line);
                 }
@@ -496,7 +550,16 @@ internal sealed class Prompt(CliContext context)
         {
             Error.Write($"Choose 1-{choices.Count} or a name, default {TerminalText.Safe(choices[defaultIndex].Label)}: ");
             Error.Flush();
-            var line = await _context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false);
+            string? line;
+            try
+            {
+                line = await _context.ReadAnswerAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                // A signal in the line fallback: for the prompt this is the same as Ctrl+C.
+                throw Canceled();
+            }
             if (line is null)
             {
                 throw Canceled();
@@ -543,9 +606,12 @@ internal sealed class Prompt(CliContext context)
         }
         Error.Write("\r\x1b[0J");
         var drawn = new List<string>();
+        // One column less than the width: on Windows a row that exactly fills the window moves to the next row
+        // before the newline, and the newline then adds a row the move-up doesn't count.
+        var wrapWidth = WrapWidth(width);
         foreach (var line in lines)
         {
-            foreach (var wrapped in PromptText.Wrap(line.Text, width))
+            foreach (var wrapped in PromptText.Wrap(line.Text, wrapWidth))
             {
                 drawn.Add(wrapped);
                 Error.Write(PromptText.Style(wrapped, Color ? line.Style : null));
@@ -556,8 +622,13 @@ internal sealed class Prompt(CliContext context)
         _blockLines = keep ? drawn : [];
     }
 
-    private int RowsToMoveUp(int width) =>
-        _blockLines.Sum(line => Math.Max(1, (line.Length + width - 1) / width));
+    private static int WrapWidth(int width) => Math.Max(1, width - 1);
+
+    private int RowsToMoveUp(int width)
+    {
+        var wrapWidth = WrapWidth(width);
+        return _blockLines.Sum(line => Math.Max(1, (line.Length + wrapWidth - 1) / wrapWidth));
+    }
 
     /// <summary>Replaces the prompt block with one line: the question and the answer.</summary>
     private void Collapse(string line) => Draw([new Line(line, "1")], keep: false);
@@ -582,22 +653,6 @@ internal sealed class Prompt(CliContext context)
             return;
         }
         _cursorHidden = true;
-        // SIGTERM would otherwise end the process with the cursor still hidden. It ends it here too: the prompt is
-        // waiting for a key that will never come, and System.CommandLine would otherwise wait forever.
-        _showCursorOnTerm ??= PosixSignalRegistration.Create(PosixSignal.SIGTERM, signal =>
-        {
-            signal.Cancel = true;
-            try
-            {
-                Error.Write("\x1b[?25h");
-                Error.Flush();
-            }
-            catch (ObjectDisposedException)
-            {
-                // The output is already gone.
-            }
-            Environment.Exit(Commands.DevTermination.SigTermExitCode);
-        });
         Error.Write("\x1b[?25l");
         Error.Flush();
     }
@@ -609,8 +664,6 @@ internal sealed class Prompt(CliContext context)
             return;
         }
         _cursorHidden = false;
-        _showCursorOnTerm?.Dispose();
-        _showCursorOnTerm = null;
         Error.Write("\x1b[?25h");
         Error.Flush();
     }

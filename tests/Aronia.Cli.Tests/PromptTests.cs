@@ -44,9 +44,63 @@ public sealed class PromptTests
             "    " + description,
             "  Arrow keys or j/k move, 1-1 picks, Enter chooses, Ctrl+C cancels.",
         };
-        var expected = drawn.Sum(line => Math.Max(1, (line.Length + 19) / 20));
+        // Prompt lines wrap one column short of the width, so a full row never breaks a redraw on Windows.
+        var wrapWidth = 20 - 1;
+        var expected = drawn.Sum(line => Math.Max(1, (line.Length + wrapWidth - 1) / wrapWidth));
         Assert.True(expected > drawn.Length, "The test needs the block to take more rows at the new width.");
         Assert.Contains($"\x1b[{expected}A", error.ToString(), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_canceled_key_read_ends_at_once_and_the_abandoned_key_is_read_next()
+    {
+        using var release = new ManualResetEventSlim(false);
+        var calls = 0;
+        var reader = new ConsoleKeyReader(() =>
+        {
+            Interlocked.Increment(ref calls);
+            release.Wait();
+            return new ConsoleKeyInfo('k', ConsoleKey.K, false, false, false);
+        });
+        using var cancel = new CancellationTokenSource();
+        var first = reader.ReadAsync(cancel.Token);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            first.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+
+        release.Set();
+        var key = await reader.ReadAsync(TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(KeyStroke.Ch('k'), key);
+        Assert.Equal(1, calls);
+    }
+
+    [Fact]
+    public async Task A_key_that_finishes_while_abandoned_is_given_to_the_next_read()
+    {
+        using var release = new ManualResetEventSlim(false);
+        var calls = 0;
+        var reader = new ConsoleKeyReader(() =>
+        {
+            Interlocked.Increment(ref calls);
+            release.Wait();
+            return new ConsoleKeyInfo('m', ConsoleKey.M, false, false, false);
+        });
+        using var cancel = new CancellationTokenSource();
+        var first = reader.ReadAsync(cancel.Token);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            first.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken));
+        release.Set();
+        // Let the abandoned read finish before the next prompt starts.
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+
+        var key = await reader.ReadAsync(TestContext.Current.CancellationToken)
+            .WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+
+        Assert.Equal(KeyStroke.Ch('m'), key);
+        Assert.Equal(1, calls);
     }
 
     [Fact]

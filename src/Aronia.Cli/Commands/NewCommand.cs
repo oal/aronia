@@ -264,18 +264,20 @@ internal static class NewCommand
             name = null;
         }
 
+        Task<string> AskNameAsync(string initial, string? error, string frontEnd, string starter) =>
+            prompt.AskTextAsync(NameQuestion, initial,
+                value => ValidateNameSyntax(value) ?? NameProblem(value, frontEnd, starter),
+                cancellationToken, error, value => SuggestName(value, frontEnd, starter));
+
         string frontEnd, storage, starter;
         bool skill;
         if (interactive)
         {
             var checkFrontEnd = frontEndGiven ?? DefaultFrontEnd;
             var checkStarter = starterGiven ?? DefaultStarter;
-            string? ValidateName(string value) =>
-                ValidateNameSyntax(value) ?? NameProblem(value, checkFrontEnd, checkStarter);
-            string? Suggest(string value) => SuggestName(value, checkFrontEnd, checkStarter);
             if (name is null)
             {
-                name = await prompt.AskTextAsync(NameQuestion, initialName, ValidateName, cancellationToken, nameError, Suggest).ConfigureAwait(false);
+                name = await AskNameAsync(initialName, nameError, checkFrontEnd, checkStarter).ConfigureAwait(false);
             }
             // The folder is checked as soon as the name is known, before the remaining questions.
             CheckTarget(context, TargetPath(context, options, name));
@@ -329,13 +331,7 @@ internal static class NewCommand
             {
                 throw InvalidName(context, options, chosenName, nameProblem, problemChoices);
             }
-            var chosenFrontEnd = frontEnd;
-            var chosenStarter = starter;
-            string? ValidateChosenName(string value) =>
-                ValidateNameSyntax(value) ?? NameProblem(value, chosenFrontEnd, chosenStarter);
-            chosenName = await prompt.AskTextAsync(NameQuestion, SuggestName(chosenName, chosenFrontEnd, chosenStarter),
-                ValidateChosenName, cancellationToken, nameProblem,
-                value => SuggestName(value, chosenFrontEnd, chosenStarter)).ConfigureAwait(false);
+            chosenName = await AskNameAsync(SuggestName(chosenName, frontEnd, starter), nameProblem, frontEnd, starter).ConfigureAwait(false);
         }
         var choices = new NewChoices(chosenName, frontEnd, storage, starter, skill, cmsPort, webPort);
         if (!interactive)
@@ -347,13 +343,25 @@ internal static class NewCommand
         // Where the template comes from is checked before dotnet runs: a missing ARONIA_TEMPLATE_SOURCE fails at once.
         var templateSource = TemplateHive.ResolveSource(context, CliOutput.Version);
 
-        await CheckDotNetAsync(context, target, cancellationToken).ConfigureAwait(false);
-        var hive = await TemplateHive.EnsureAsync(context, output, templateSource, cancellationToken).ConfigureAwait(false);
+        // dotnet reads global.json from its working folder upward: the SDK check, the template install and
+        // dotnet new aronia all run in the target's nearest existing folder, so they see the same global.json.
+        var creationDirectory = NearestExistingDirectory(target);
+        string hive;
+        try
+        {
+            await CheckDotNetAsync(context, creationDirectory, cancellationToken).ConfigureAwait(false);
+            hive = await TemplateHive.EnsureAsync(context, output, templateSource, creationDirectory, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            throw new CliProblemException(new CliProblem("cancelled", "cancelled",
+                $"Canceled. aronia new was stopped before it created the project. Nothing was written to {context.Display(target)}."));
+        }
         // Something may have appeared in the folder while the template installed.
         CheckTarget(context, target);
 
-        var generate = GenerateCommand(context, choices, target, hive);
-        var generated = await RunCreatingAsync(context, target, () => TemplateHive.RunAsync(context, generate, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var generate = GenerateCommand(choices, target, hive, creationDirectory);
+        var generated = await RunCreatingAsync(context, target, () => TemplateHive.RunAsync(context, generate, cancellationToken)).ConfigureAwait(false);
         if (generated.ExitCode != 0)
         {
             TemplateHive.Invalidate(hive);
@@ -364,7 +372,7 @@ internal static class NewCommand
         }
 
         var restore = new ProcessCommand("dotnet", ["tool", "restore"], target);
-        var restored = await RunCreatingAsync(context, target, () => TemplateHive.RunAsync(context, restore, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var restored = await RunCreatingAsync(context, target, () => TemplateHive.RunAsync(context, restore, cancellationToken)).ConfigureAwait(false);
         var restoreFailed = restored.ExitCode != 0;
         if (restoreFailed)
         {
@@ -528,7 +536,7 @@ internal static class NewCommand
         return text.ToString();
     }
 
-    internal static ProcessCommand GenerateCommand(CliContext context, NewChoices choices, string target, string hive) =>
+    internal static ProcessCommand GenerateCommand(NewChoices choices, string target, string hive, string workingDirectory) =>
         new("dotnet",
         [
             "new", "aronia",
@@ -541,17 +549,21 @@ internal static class NewCommand
             "--web-port", choices.WebPort.ToString(CultureInfo.InvariantCulture),
             "--output", target,
             "--debug:custom-hive", hive,
-        ], context.WorkingDirectory);
+        ], workingDirectory);
 
-    internal static async Task CheckDotNetAsync(CliContext context, string target, CancellationToken cancellationToken)
+    /// <summary>The folder the project will live in, or its nearest existing parent when it isn't there yet.</summary>
+    internal static string NearestExistingDirectory(string target)
     {
-        // dotnet reads global.json from its working folder upward, so ask from the folder the project will live in,
-        // or its nearest existing parent when the folder isn't there yet.
         var directory = target;
         while (!Directory.Exists(directory) && Path.GetDirectoryName(directory) is { } parent)
         {
             directory = parent;
         }
+        return directory;
+    }
+
+    internal static async Task CheckDotNetAsync(CliContext context, string directory, CancellationToken cancellationToken)
+    {
         var command = new ProcessCommand("dotnet", ["--version"], directory);
         var result = await TemplateHive.RunAsync(context, command, cancellationToken).ConfigureAwait(false);
         if (result.ExitCode == ChildProcess.NotFound)
@@ -586,13 +598,13 @@ internal static class NewCommand
     private static string TargetPath(CliContext context, NewOptions options, string name) =>
         Path.GetFullPath(options.Output is not null ? context.ResolvePath(options.Output) : Path.Combine(context.WorkingDirectory, name));
 
-    private static async Task<ProcessResult> RunCreatingAsync(CliContext context, string target, Func<Task<ProcessResult>> run, CancellationToken cancellationToken)
+    private static async Task<ProcessResult> RunCreatingAsync(CliContext context, string target, Func<Task<ProcessResult>> run)
     {
         try
         {
             return await run().ConfigureAwait(false);
         }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
             throw new CliProblemException(new CliProblem("cancelled", "cancelled",
                 $"Canceled. The project folder {context.Display(target)} is incomplete: aronia new was stopped before it finished. Its files are kept; delete the folder yourself or choose another."));

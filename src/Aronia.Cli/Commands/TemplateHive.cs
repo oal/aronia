@@ -35,7 +35,7 @@ internal static class TemplateHive
     /// The hive for this CLI's version, installed if it isn't complete yet. <paramref name="output"/> gets a progress
     /// note when an install runs.
     /// </summary>
-    public static async Task<string> EnsureAsync(CliContext context, CliOutput output, TemplateSource source, CancellationToken cancellationToken)
+    public static async Task<string> EnsureAsync(CliContext context, CliOutput output, TemplateSource source, string workingDirectory, CancellationToken cancellationToken)
     {
         var version = CliOutput.Version;
         var root = context.EnsureConfigDirectory("templates");
@@ -54,7 +54,7 @@ internal static class TemplateHive
         try
         {
             output.Note($"Installing the Aronia project template ({source.Display})...");
-            var command = new ProcessCommand("dotnet", ["new", "install", source.InstallSpec, "--debug:custom-hive", hive], context.WorkingDirectory);
+            var command = new ProcessCommand("dotnet", ["new", "install", source.InstallSpec, "--debug:custom-hive", hive], workingDirectory);
             var result = await RunAsync(context, command, cancellationToken).ConfigureAwait(false);
             if (result.ExitCode != 0)
             {
@@ -214,8 +214,16 @@ internal static class TemplateHive
     internal static string SafeName(string value) =>
         string.Concat(value.Select(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '_' ? c : '_'));
 
-    internal static Task<ProcessResult> RunAsync(CliContext context, ProcessCommand command, CancellationToken cancellationToken) =>
-        context.RunProcess(command, cancellationToken);
+    internal static async Task<ProcessResult> RunAsync(CliContext context, ProcessCommand command, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = await context.RunProcess(command, cancellationToken).ConfigureAwait(false);
+        if (ChildProcess.IsInterrupted(result.ExitCode))
+        {
+            throw new OperationCanceledException($"The command was interrupted (exit code {result.ExitCode}).", cancellationToken);
+        }
+        return result;
+    }
 
     internal static JsonObject Details(ProcessCommand command, ProcessResult result) => new()
     {

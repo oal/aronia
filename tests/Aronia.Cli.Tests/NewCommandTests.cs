@@ -23,7 +23,8 @@ public sealed class NewCommandTests : IDisposable
     public NewCommandTests()
     {
         _cli.EnvironmentVariables["ARONIA_CONFIG_DIR"] = Path.Combine(_cli.Directory, "config");
-        // A terminal that understands keys and color, whoever runs the tests (the machine may have TERM=dumb or NO_COLOR).
+        // A person at a terminal, whoever runs the tests (the machine may have TERM=dumb, NO_COLOR or CLAUDECODE).
+        _cli.EnvironmentVariables["ARONIA_AGENT"] = "0";
         _cli.EnvironmentVariables["TERM"] = "xterm-256color";
         _cli.EnvironmentVariables["NO_COLOR"] = null;
     }
@@ -354,13 +355,18 @@ public sealed class NewCommandTests : IDisposable
     public void Values_are_quoted_for_the_shell_a_printed_command_is_pasted_into()
     {
         Assert.Equal("Example", ShellText.Quote("Example"));
-        Assert.Equal("'my site'", ShellText.Quote("my site", windows: false, quoteLeadingDash: true));
-        Assert.Equal("\"my site\"", ShellText.Quote("my site", windows: true, quoteLeadingDash: true));
-        Assert.Equal("'-dash'", ShellText.Quote("-dash", windows: false, quoteLeadingDash: true));
-        Assert.Equal("\"-dash\"", ShellText.Quote("-dash", windows: true, quoteLeadingDash: true));
-        Assert.Equal("--frontend", ShellText.Quote("--frontend", windows: false, quoteLeadingDash: false));
-        Assert.Equal("'it'\\''s'", ShellText.Quote("it's", windows: false, quoteLeadingDash: true));
-        Assert.Equal("\"it's\"", ShellText.Quote("it's", windows: true, quoteLeadingDash: true));
+        Assert.Equal("'my site'", ShellText.Quote("my site", windows: false));
+        Assert.Equal("\"my site\"", ShellText.Quote("my site", windows: true));
+        Assert.Equal("-dash", ShellText.Quote("-dash", windows: false));
+        Assert.Equal("-dash", ShellText.Quote("-dash", windows: true));
+        Assert.Equal("--frontend", ShellText.Quote("--frontend", windows: false));
+        Assert.Equal("'it'\\''s'", ShellText.Quote("it's", windows: false));
+        Assert.Equal("\"it's\"", ShellText.Quote("it's", windows: true));
+        // PowerShell expands $ and a backtick inside double quotes unless each is escaped with a backtick.
+        Assert.Equal("\"`$HOME\"", ShellText.Quote("$HOME", windows: true));
+        Assert.Equal("\"a``b\"", ShellText.Quote("a`b", windows: true));
+        Assert.Equal("\"say `\"hi`\"\"", ShellText.Quote("say \"hi\"", windows: true));
+        Assert.Equal("\"`$a``b`\"c\"", ShellText.Quote("$a`b\"c", windows: true));
     }
 
     [Fact]
@@ -371,7 +377,7 @@ public sealed class NewCommandTests : IDisposable
 
         Assert.Equal(0, result.ExitCode);
         var step = (string?)result.Json["data"]!["nextSteps"]!.AsArray()[0];
-        Assert.Equal(OperatingSystem.IsWindows() ? "cd \"-dash\"" : "cd -- '-dash'", step);
+        Assert.Equal(OperatingSystem.IsWindows() ? "cd -dash" : "cd -- -dash", step);
     }
 
     // ----- choices without a terminal -----
@@ -831,8 +837,9 @@ public sealed class NewCommandTests : IDisposable
         var result = await _cli.RunInteractiveAsync(new StringReader(""), "new");
 
         Assert.Equal(0, result.ExitCode);
-        var lines = StripAnsi(result.Error).Split('\n').ToList();
-        Assert.All(lines, line => Assert.True(line.Length <= 24, $"'{line}' is {line.Length} columns, not 24 or fewer."));
+        var lines = StripAnsi(result.Error).Replace("\r", "", StringComparison.Ordinal).Split('\n').ToList();
+        // One column short of the terminal width, so a full row never wraps on Windows.
+        Assert.All(lines, line => Assert.True(line.Length <= 23, $"'{line}' is {line.Length} columns, not 23 or fewer."));
         Assert.Contains(lines, line => line.Contains("tanstack", StringComparison.Ordinal));
     }
 
@@ -1237,20 +1244,51 @@ public sealed class NewCommandTests : IDisposable
     }
 
     [Fact]
-    public async Task The_sdk_check_runs_from_the_targets_nearest_existing_parent()
+    public async Task The_sdk_check_the_template_install_and_dotnet_new_run_in_the_targets_nearest_existing_folder()
     {
         UseFakeDotNet();
-        Directory.CreateDirectory(Path.Combine(_cli.Directory, "pinned"));
+        var pinned = Path.Combine(_cli.Directory, "pinned");
+        Directory.CreateDirectory(pinned);
 
         var nested = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--output", "pinned/missing/Site");
         Assert.Equal(0, nested.ExitCode);
-        Assert.Equal(Path.Combine(_cli.Directory, "pinned"), _calls[0].WorkingDirectory);
+        var nestedTarget = Path.Combine(pinned, "missing", "Site");
+        Assert.Equal(pinned, _calls.Single(c => c.Arguments is ["--version"]).WorkingDirectory);
+        Assert.Equal(pinned, _calls.Single(c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "install").WorkingDirectory);
+        Assert.Equal(pinned, _calls.Single(c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "aronia").WorkingDirectory);
+        Assert.Equal(nestedTarget, _calls.Single(c => c.Arguments is ["tool", "restore"]).WorkingDirectory);
 
         _calls.Clear();
-        Directory.CreateDirectory(Path.Combine(_cli.Directory, "empty"));
+        var empty = Path.Combine(_cli.Directory, "empty");
+        Directory.CreateDirectory(empty);
         var existing = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--output", "empty");
         Assert.Equal(0, existing.ExitCode);
-        Assert.Equal(Path.Combine(_cli.Directory, "empty"), _calls[0].WorkingDirectory);
+        Assert.All(_calls, call => Assert.Equal(empty, call.WorkingDirectory));
+    }
+
+    [Fact]
+    public async Task An_unsuitable_global_json_at_the_creation_folder_gives_the_hint_and_keeps_the_hive()
+    {
+        var pinned = Path.Combine(_cli.Directory, "pinned");
+        Directory.CreateDirectory(pinned);
+        UseFakeDotNet(command => command.Arguments is ["--version"] && command.WorkingDirectory == pinned
+            ? new ProcessResult(1, "", "A compatible .NET SDK was not found. global.json pins 8.0.100.\n")
+            : null);
+        var first = await _cli.RunAsync("new", "Good", "--frontend", "none", "--storage", "sqlite");
+        Assert.Equal(0, first.ExitCode);
+        Assert.True(File.Exists(Path.Combine(HivePath, TemplateHive.MarkerFileName)));
+        var installs = _calls.Count(c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "install");
+
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite", "--output", "pinned/Site");
+
+        Assert.Equal(1, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("dotnetUnavailable", (string?)error["reason"]);
+        Assert.Contains("global.json", (string?)error["hint"], StringComparison.Ordinal);
+        Assert.Contains("global.json pins 8.0.100", (string?)error["details"]!["output"], StringComparison.Ordinal);
+        Assert.Equal(installs, _calls.Count(c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "install"));
+        Assert.True(File.Exists(Path.Combine(HivePath, TemplateHive.MarkerFileName)), "The hive was marked for reinstall by a global.json failure.");
+        Assert.DoesNotContain(_calls, c => c.Arguments.Count >= 2 && c.Arguments[0] == "new" && c.Arguments[1] == "aronia" && c.WorkingDirectory == pinned);
     }
 
     [Fact]
@@ -1295,6 +1333,106 @@ public sealed class NewCommandTests : IDisposable
         Assert.Contains("incomplete", (string?)error["message"], StringComparison.Ordinal);
         Assert.Equal("half written", _cli.Read("Example/partial.txt"));
         Assert.DoesNotContain(_calls, c => c.Arguments is ["tool", "restore"]);
+    }
+
+    [Theory]
+    [InlineData(130)]
+    [InlineData(143)]
+    public async Task An_interrupted_dotnet_new_is_a_cancellation_and_keeps_the_folder_and_hive_marker(int exitCode)
+    {
+        UseFakeDotNet(command =>
+        {
+            if (command.Arguments.Count >= 2 && command.Arguments[0] == "new" && command.Arguments[1] == "aronia")
+            {
+                var target = ArgumentAfter(command.Arguments, "--output")!;
+                Directory.CreateDirectory(target);
+                File.WriteAllText(Path.Combine(target, "partial.txt"), "half written");
+                return new ProcessResult(exitCode, "", "");
+            }
+            return null;
+        });
+
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(130, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("cancelled", (string?)error["code"]);
+        Assert.Equal("cancelled", (string?)error["reason"]);
+        Assert.Contains("Example", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Contains("incomplete", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Equal("half written", _cli.Read("Example/partial.txt"));
+        Assert.True(File.Exists(Path.Combine(HivePath, TemplateHive.MarkerFileName)), "The completed hive marker was removed on an interrupt.");
+        Assert.DoesNotContain(_calls, c => c.Arguments is ["tool", "restore"]);
+    }
+
+    [Theory]
+    [InlineData(130)]
+    [InlineData(143)]
+    public async Task An_interrupted_tool_restore_is_a_cancellation_and_keeps_the_folder_and_hive_marker(int exitCode)
+    {
+        UseFakeDotNet(command => command.Arguments is ["tool", "restore"]
+            ? new ProcessResult(exitCode, "", "")
+            : null);
+
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(130, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("cancelled", (string?)error["code"]);
+        Assert.Equal("cancelled", (string?)error["reason"]);
+        Assert.Contains("Example", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Contains("incomplete", (string?)error["message"], StringComparison.Ordinal);
+        Assert.Equal("{}", _cli.Read("Example/aronia.json"));
+        Assert.True(File.Exists(Path.Combine(HivePath, TemplateHive.MarkerFileName)), "The completed hive marker was removed on an interrupt.");
+        Assert.DoesNotContain("dotnet tool restore failed", result.Out, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_interrupted_template_install_is_a_cancellation_not_an_install_failure()
+    {
+        UseFakeDotNet(command => command.Arguments.Count >= 2 && command.Arguments[0] == "new" && command.Arguments[1] == "install"
+            ? new ProcessResult(130, "", "")
+            : null);
+
+        var result = await _cli.RunAsync("new", "Example", "--frontend", "none", "--storage", "sqlite");
+
+        Assert.Equal(130, result.ExitCode);
+        var error = result.Json["error"]!;
+        Assert.Equal("cancelled", (string?)error["code"]);
+        Assert.Equal("cancelled", (string?)error["reason"]);
+        Assert.Contains("Nothing was written", (string?)error["message"], StringComparison.Ordinal);
+        Assert.False(Directory.Exists(Path.Combine(_cli.Directory, "Example")));
+    }
+
+    [Fact]
+    public async Task Cancelling_the_token_at_a_key_prompt_ends_it_and_shows_the_cursor()
+    {
+        UseFakeDotNet();
+        using var release = new ManualResetEventSlim(false);
+        var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var keys = new ConsoleKeyReader(() =>
+        {
+            readStarted.TrySetResult();
+            release.Wait();
+            return new ConsoleKeyInfo('a', ConsoleKey.A, false, false, false);
+        });
+        _cli.ReadKey = keys.ReadAsync;
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var run = _cli.RunInteractiveAsync(cancel.Token, new StringReader(""), "new");
+
+        await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        var started = DateTime.UtcNow;
+        await cancel.CancelAsync();
+        release.Set();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        var elapsed = DateTime.UtcNow - started;
+
+        Assert.Equal(130, result.ExitCode);
+        Assert.True(elapsed < TimeSpan.FromSeconds(5), $"Cancelling took {elapsed.TotalSeconds:0.0} s.");
+        Assert.Contains("\x1b[?25l", result.Error, StringComparison.Ordinal);
+        Assert.True(result.Error.LastIndexOf("\x1b[?25h", StringComparison.Ordinal) > result.Error.LastIndexOf("\x1b[?25l", StringComparison.Ordinal),
+            "The cursor was not shown again.");
+        Assert.Empty(_calls);
     }
 
     // ----- the private hive -----
@@ -1519,6 +1657,29 @@ public sealed class NewCommandTests : IDisposable
     }
 
     [Fact]
+    public async Task Ctrl_C_at_the_start_dev_question_in_the_numbered_list_counts_as_no()
+    {
+        _cli.EnvironmentVariables["TERM"] = "dumb";
+        UseFakeDotNet();
+        _devExitCode = 7;
+        var reading = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim(false);
+        var input = new BlockingLastLineReader("Demo\n\n\n\n", reading, release);
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var run = _cli.RunInteractiveAsync(cancel.Token, input, "new");
+
+        await reading.Task.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        await cancel.CancelAsync();
+        var result = await run.WaitAsync(TimeSpan.FromSeconds(15), TestContext.Current.CancellationToken);
+        release.Set();
+
+        Assert.Equal(0, result.ExitCode);
+        Assert.DoesNotContain("Canceled.", StripAnsi(result.Error), StringComparison.Ordinal);
+        Assert.Empty(_inheritedCalls);
+        Assert.True(Directory.Exists(Path.Combine(_cli.Directory, "Demo")));
+    }
+
+    [Fact]
     public async Task Yes_asks_nothing_and_starts_no_dev()
     {
         UseFakeDotNet();
@@ -1576,5 +1737,22 @@ public sealed class NewCommandTests : IDisposable
         // aronia new defaults to true.
         Assert.Equal("false", (string?)templateJson["skill"]!["defaultValue"]);
         Assert.True(NewCommand.DefaultSkill);
+    }
+
+    /// <summary>Answers the given lines, then blocks in ReadLine until released (or the CLI cancels its read).</summary>
+    private sealed class BlockingLastLineReader(string lines, TaskCompletionSource reading, ManualResetEventSlim release) : TextReader
+    {
+        private readonly Queue<string> _lines = new(lines.Split('\n'));
+
+        public override string? ReadLine()
+        {
+            if (_lines.Count > 0)
+            {
+                return _lines.Dequeue();
+            }
+            reading.TrySetResult();
+            release.Wait();
+            return null;
+        }
     }
 }

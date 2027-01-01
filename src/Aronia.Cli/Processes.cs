@@ -31,13 +31,21 @@ internal static partial class ChildProcess
     /// <summary>The exit code when the executable couldn't be started (as a shell reports a missing command).</summary>
     public const int NotFound = 127;
 
+    /// <summary>The exit codes a child has when it is interrupted by SIGINT or SIGTERM.</summary>
+    private const int InterruptedBySigInt = 130;
+    private const int InterruptedBySigTerm = 143;
+
     private const int SigTerm = 15;
+
+    /// <summary>Whether a child's exit code means it was interrupted by a signal rather than finished or failed.</summary>
+    public static bool IsInterrupted(int exitCode) => exitCode is InterruptedBySigInt or InterruptedBySigTerm;
 
     [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static partial int KillUnix(int pid, int signal);
 
     public static async Task<ProcessResult> RunAsync(ProcessCommand command, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var info = new ProcessStartInfo(command.FileName)
         {
             RedirectStandardInput = true,
@@ -95,7 +103,16 @@ internal static partial class ChildProcess
                 }
                 throw;
             }
-            return new ProcessResult(process.ExitCode, await stdout.ConfigureAwait(false), await stderr.ConfigureAwait(false));
+            var exitCode = process.ExitCode;
+            var standardOutput = await stdout.ConfigureAwait(false);
+            var standardError = await stderr.ConfigureAwait(false);
+            if (IsInterrupted(exitCode))
+            {
+                // The terminal sends the signal to the child too, so the child can be gone before this process's
+                // token is canceled: a signal exit is a cancellation either way.
+                throw new OperationCanceledException($"The command was interrupted (exit code {exitCode}).", cancellationToken);
+            }
+            return new ProcessResult(exitCode, standardOutput, standardError);
         }
     }
 

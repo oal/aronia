@@ -6,25 +6,32 @@ internal static class ShellText
     private const string Plain = "-_./:=@+,";
 
     /// <summary>
-    /// The value quoted for this machine's shell, and quoted too when it starts with a dash so it isn't read as an
-    /// option: single quotes on Unix, double quotes in Windows' cmd.
+    /// The value quoted for this machine's shell: single quotes on Unix, double quotes in Windows' PowerShell and cmd.
     /// </summary>
-    public static string Quote(string argument) => Quote(argument, OperatingSystem.IsWindows(), quoteLeadingDash: true);
+    public static string Quote(string argument) => Quote(argument, OperatingSystem.IsWindows());
 
-    /// <summary>The same for a word of a whole command line, where options keep their leading dashes.</summary>
-    public static string QuoteWords(string argument) => Quote(argument, OperatingSystem.IsWindows(), quoteLeadingDash: false);
+    /// <summary>The same for a word of a whole command line.</summary>
+    public static string QuoteWords(string argument) => Quote(argument, OperatingSystem.IsWindows());
 
-    internal static string Quote(string argument, bool windows, bool quoteLeadingDash)
+    internal static string Quote(string argument, bool windows)
     {
         if (argument.Length > 0
-            && !(quoteLeadingDash && argument.StartsWith('-'))
             && argument.All(c => char.IsAsciiLetterOrDigit(c) || Plain.Contains(c, StringComparison.Ordinal)))
         {
             return argument;
         }
-        return windows
-            ? $"\"{argument.Replace("\"", "\\\"", StringComparison.Ordinal)}\""
-            : $"'{argument.Replace("'", "'\\''", StringComparison.Ordinal)}'";
+        if (!windows)
+        {
+            return $"'{argument.Replace("'", "'\\''", StringComparison.Ordinal)}'";
+        }
+        // Inside PowerShell double quotes, `$`, a backtick and a double quote are escaped with a backtick, so
+        // `$HOME` is pasted literally instead of expanded. cmd.exe has no escape shared with PowerShell for
+        // these: an argument with one of them is safe in PowerShell, not in cmd.
+        var escaped = argument
+            .Replace("`", "``", StringComparison.Ordinal)
+            .Replace("$", "`$", StringComparison.Ordinal)
+            .Replace("\"", "`\"", StringComparison.Ordinal);
+        return $"\"{escaped}\"";
     }
 
     /// <summary>
