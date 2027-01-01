@@ -70,10 +70,15 @@ public sealed class SiteTests
     [Fact]
     public async Task A_page_has_structured_data_of_the_site_and_what_its_template_says()
     {
-        void Named(RazorSiteOptions site) => (site.SiteName, site.Organization) = ("Jams", new JsonObject { ["@type"] = "Organization", ["name"] = "Jams AS" });
+        void Named(RazorSiteOptions site) => (site.SiteName, site.Organization) = ("Jams", new JsonObject
+        {
+            ["@type"] = "Organization", ["name"] = "Jams AS", ["url"] = "/about", ["logo"] = "/logo.png", ["image"] = "images/jam.jpg",
+        });
         await using var host = await SiteHost.StartAsync(Named).SeededAsync(Page("story", "evil", "home", "</script><script>alert(1)</script>", "\"rank\": 9, \"intro\": \"<!-- <script> & å\""));
         var nodes = Graph(await host.GetAsync("/en/jam"));
         Assert.Equal(["Organization", "WebSite", "WebPage", "BreadcrumbList", "Article"], nodes.Select(n => (string)n["@type"]!));
+        Assert.Equal(("https://www.example.com/about", "https://www.example.com/logo.png", "https://www.example.com/images/jam.jpg"),
+            ((string?)nodes[0]["url"], (string?)nodes[0]["logo"], (string?)nodes[0]["image"]));
         Assert.Equal(("Jams", "https://www.example.com/#organization"), ((string?)nodes[1]["name"], (string?)nodes[1]["publisher"]!["@id"]));
         Assert.Equal(("https://www.example.com/en/jam", "Jam", "Boil it.", "en"), ((string?)nodes[2]["@id"], (string?)nodes[2]["name"], (string?)nodes[2]["description"], (string?)nodes[2]["inLanguage"]));
         var published = JsonNode.Parse((await host.GetAsync("/api/query/v1/sites/main/resolve?path=/en/jam")).Text)!["entry"]!["sys"]!;
