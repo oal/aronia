@@ -16,6 +16,9 @@
     <!-- The bundle carries Figtree (SIL OFL 1.1): its licence goes with the package. -->
     <None Include="../../packages/admin/src/fonts/OFL.txt" Pack="true" PackagePath="licenses/Figtree-OFL.txt" Visible="false" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Aronia.IntegrationTests" />
+  </ItemGroup>
 
   <!-- The admin's front end: packages/admin's build, made here and embedded. -->
   <PropertyGroup>

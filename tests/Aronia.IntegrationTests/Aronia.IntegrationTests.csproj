@@ -37,6 +37,19 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <!-- Tiny fake admin extension builds, embedded for the host tests that read them. -->
+    <EmbeddedResource Include="AdminExtensions/ok/**" LogicalName="ext-ok/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/empty-styles/**" LogicalName="ext-empty-styles/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/api2/**" LogicalName="ext-api2/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/missing-script/**" LogicalName="ext-missing-script/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/missing-style/**" LogicalName="ext-missing-style/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/traversal/**" LogicalName="ext-traversal/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/absolute/**" LogicalName="ext-absolute/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/no-json/**" LogicalName="ext-no-json/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/bad-json/**" LogicalName="ext-bad-json/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="AdminExtensions/bad-types/**" LogicalName="ext-bad-types/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The property suite's storage invariants, run after operations no program makes (removing a site). -->
     <Compile Include="../Aronia.PropertyTests/Invariants.cs" Link="PropertyTests/Invariants.cs" />
     <Compile Include="../Aronia.PropertyTests/SqliteChecks.cs" Link="PropertyTests/SqliteChecks.cs" />
