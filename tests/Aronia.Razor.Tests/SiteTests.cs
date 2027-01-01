@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
@@ -68,17 +69,77 @@ public sealed class SiteTests
     }
 
     [Fact]
+    public async Task A_template_reads_an_assets_duration_and_upload_time()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        byte[] mp4 = [0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m', 0, 0, 0, 0];
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(mp4);
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(file, "file", "Tour.mp4");
+        var uploaded = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), form, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
+        var blob = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["blob"]!;
+        var sha = (string)blob["sha256"]!;
+        var uploadedAt = (string)blob["createdAt"]!;
+        await host.SqlAsync($"UPDATE aronia.blobs SET duration = 42.5 WHERE sha256 = '{sha}'");
+        await host.SeedAsync(
+            $$"""{ "create": "video", "key": "tour", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}" }, "title": "Tour" } }""",
+            SiteHost.Page("plain", "clip", "home", "Clip", """ "clip": { "$key": "tour" } """));
+
+        var page = await host.GetAsync("/en/clip");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains($"<p id=\"clip\">42.5 {uploadedAt[..19]}</p>", page.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_template_reads_an_old_asset_blob_without_upload_time()
+    {
+        await using var host = await SiteHost.StartAsync().SeededAsync();
+        byte[] mp4 = [0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m', 0, 0, 0, 0];
+        using var form = new MultipartFormDataContent();
+        var file = new ByteArrayContent(mp4);
+        file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        form.Add(file, "file", "Tour.mp4");
+        var uploaded = await host.Authoring.PostAsync(new Uri("uploads", UriKind.Relative), form, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.Created, uploaded.StatusCode);
+        var blob = JsonNode.Parse(await uploaded.Content.ReadAsStringAsync(TestContext.Current.CancellationToken))!["blob"]!;
+        var sha = (string)blob["sha256"]!;
+        await host.SqlAsync($"UPDATE aronia.blobs SET duration = 42.5 WHERE sha256 = '{sha}'");
+        await host.SeedAsync(
+            $$"""{ "create": "video", "key": "tour", "locale": "en", "fields": { "blob": { "sha256": "{{sha}}" }, "title": "Tour" } }""",
+            SiteHost.Page("plain", "clip", "home", "Clip", """ "clip": { "$key": "tour" } """));
+
+        // An asset saved before createdAt was stored has no createdAt in fields.blob.
+        await using (var db = await TestDb.OpenAsync(host))
+        {
+            var stored = JsonNode.Parse((string)(await db.ScalarAsync("SELECT doc::text FROM aronia.published_documents WHERE type = $1", "video"))!)!;
+            stored["fields"]!["blob"]!.AsObject().Remove("createdAt");
+            await db.ExecuteAsync("UPDATE aronia.published_documents SET doc = $1::jsonb WHERE type = $2", stored.ToJsonString(), "video");
+        }
+
+        var page = await host.GetAsync("/en/clip");
+        Assert.Equal(HttpStatusCode.OK, page.Status);
+        Assert.Contains("<p id=\"clip\">42.5 </p>", page.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task A_page_has_structured_data_of_the_site_and_what_its_template_says()
     {
-        void Named(RazorSiteOptions site) => (site.SiteName, site.Organization) = ("Jams", new JsonObject { ["@type"] = "Organization", ["name"] = "Jams AS" });
+        void Named(RazorSiteOptions site) => (site.SiteName, site.Organization) = ("Jams", new JsonObject
+        {
+            ["@type"] = "Organization", ["name"] = "Jams AS", ["url"] = "/about", ["logo"] = "/logo.png", ["image"] = "images/jam.jpg",
+        });
         await using var host = await SiteHost.StartAsync(Named).SeededAsync(Page("story", "evil", "home", "</script><script>alert(1)</script>", "\"rank\": 9, \"intro\": \"<!-- <script> & å\""));
         var nodes = Graph(await host.GetAsync("/en/jam"));
         Assert.Equal(["Organization", "WebSite", "WebPage", "BreadcrumbList", "Article"], nodes.Select(n => (string)n["@type"]!));
+        Assert.Equal(("https://www.example.com/about", "https://www.example.com/logo.png", "https://www.example.com/images/jam.jpg"),
+            ((string?)nodes[0]["url"], (string?)nodes[0]["logo"], (string?)nodes[0]["image"]));
         Assert.Equal(("Jams", "https://www.example.com/#organization"), ((string?)nodes[1]["name"], (string?)nodes[1]["publisher"]!["@id"]));
         Assert.Equal(("https://www.example.com/en/jam", "Jam", "Boil it.", "en"), ((string?)nodes[2]["@id"], (string?)nodes[2]["name"], (string?)nodes[2]["description"], (string?)nodes[2]["inLanguage"]));
         var published = JsonNode.Parse((await host.GetAsync("/api/query/v1/sites/main/resolve?path=/en/jam")).Text)!["entry"]!["sys"]!;
         Assert.Equal(((string?)published["firstPublishedAt"], (string?)published["publishedAt"]), ((string?)nodes[2]["datePublished"], (string?)nodes[2]["dateModified"]));
-        Assert.Equal(["Hjem på Ås 🫙", "Jam"], nodes[3]["itemListElement"]!.AsArray().Select(i => (string)i!["name"]!));
+        Assert.Equal(["Jams", "Jam"], nodes[3]["itemListElement"]!.AsArray().Select(i => (string)i!["name"]!));
         Assert.Equal(("https://www.example.com/en/jam", "https://www.example.com/#organization"), ((string?)nodes[4]["mainEntityOfPage"]!["@id"], (string?)nodes[4]["publisher"]!["@id"]));
 
         // What an editor wrote can't end the script, and what the template read while it rendered is in it.

@@ -38,15 +38,15 @@ public sealed class JsonLdContext
 /// <summary>What a page's structured data is made from, beside the page.</summary>
 public sealed record JsonLdOptions
 {
-    /// <summary>The page's title; null for the entry's.</summary>
+    /// <summary>The page's title; null for the entry's. The breadcrumb list always ends with the entry's title.</summary>
     public string? Title { get; init; }
 
     public string? Description { get; init; }
 
-    /// <summary>The site's name, as search results may show it.</summary>
+    /// <summary>The site's name, as search results may show it, and the root breadcrumb's when set.</summary>
     public string? SiteName { get; init; }
 
-    /// <summary>Who publishes the site, as schema.org describes an <c>Organization</c> (or a <c>Person</c>).</summary>
+    /// <summary>Who publishes the site, as schema.org describes an <c>Organization</c> (or a <c>Person</c>). Relative string <c>url</c>, <c>logo</c> and <c>image</c> values are made absolute on the page's origin; the object given is not changed.</summary>
     public JsonObject? Organization { get; init; }
 
     /// <summary>The absolute canonical URL the page gives in place of its own, such as a paged list's with its query; null for its own.</summary>
@@ -89,6 +89,10 @@ public static class JsonLdGraph
         // A crumb on a site with a host per locale may be in another locale than the page, on that locale's origin.
         var crumbs = page.Breadcrumbs.Where(c => c.Url is { Length: > 0 } && c.Title is { Length: > 0 })
             .Select(c => (Name: c.Title, Item: SiteAddress.Absolute(c.Url!, address.OriginOf(c.UrlLocale ?? entry.Locale) ?? origin))).ToList();
+        if (crumbs.Count > 0 && options.SiteName is { } siteName && !string.IsNullOrWhiteSpace(siteName))
+        {
+            crumbs[0] = crumbs[0] with { Name = siteName };
+        }
         var title = options.Title ?? entry.Title;
 
         var graph = new Graph();
@@ -96,6 +100,9 @@ public static class JsonLdGraph
         if (options.Organization is { } given)
         {
             var node = (JsonObject)given.DeepClone();
+            AbsoluteUrl(node, "url", origin);
+            AbsoluteUrl(node, "logo", origin);
+            AbsoluteUrl(node, "image", origin);
             node.TryAdd("url", origin + "/");
             organization = graph.Add(node, _ => ids.Organization);
         }
@@ -126,7 +133,7 @@ public static class JsonLdGraph
             {
                 ["@type"] = "BreadcrumbList",
                 ["@id"] = ids.Breadcrumbs,
-                ["itemListElement"] = new JsonArray([.. crumbs.Append((Name: title, Item: url)).Where(c => !string.IsNullOrEmpty(c.Name))
+                ["itemListElement"] = new JsonArray([.. crumbs.Append((Name: entry.Title, Item: url)).Where(c => !string.IsNullOrEmpty(c.Name))
                     .Select((c, i) => new JsonObject { ["@type"] = "ListItem", ["position"] = i + 1, ["name"] = c.Name, ["item"] = c.Item })]),
             });
         }
@@ -181,6 +188,24 @@ public static class JsonLdGraph
     private static readonly JsonSerializerOptions s_readable = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     private static JsonObject? Reference(string? id) => id is null ? null : new JsonObject { ["@id"] = id };
+
+    /// <summary>
+    /// A string URL made absolute on the origin. Empty and whitespace-only strings are left as they are, for
+    /// <see cref="Compact"/> to drop; any other value stays as it is too.
+    /// </summary>
+    private static void AbsoluteUrl(JsonObject node, string property, string origin)
+    {
+        if (node[property] is not JsonValue value || value.GetValueKind() != JsonValueKind.String)
+        {
+            return;
+        }
+        var text = value.TryGetValue<string>(out var own) ? own : JsonNode.Parse(value.ToJsonString())!.GetValue<string>();
+        var clean = Stega.Clean(text);
+        if (!string.IsNullOrWhiteSpace(clean))
+        {
+            node[property] = SiteAddress.Absolute(clean, origin);
+        }
+    }
 
     private static string? Instant(DateTimeOffset? at) => at?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'", CultureInfo.InvariantCulture);
 

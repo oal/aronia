@@ -1,12 +1,12 @@
 // The section parts of the admin extension runtime (ADR 0047, docs/spec/13-admin.md#extensions): SectionLink,
 // useSectionNavigate, EntryLink and useLeaveQuestion. They live in their own file and are re-exported by
 // extensions/runtime.tsx.
-import { useCallback, useContext, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useContext, useEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode } from "react";
 import { Link, useBlocker, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { Tooltip, TooltipTrigger } from "react-aria-components";
+import { Focusable, Tooltip, TooltipTrigger } from "react-aria-components";
 import type { EntryLinkProps, LeaveQuestionTexts, SectionLinkProps, SectionNavigate } from "@aronia-cms/admin-extensions";
 import { Icon as AdminIcon, type IconName } from "../../components/icons.js";
-import { LeaveRequestContext, SectionNameContext, SectionPathContext } from "./context.js";
+import { LeaveRequestContext, SectionNameContext, SectionNavigateContext, SectionPathContext } from "./context.js";
 import { sectionSplat } from "./path.js";
 import { searchFromText } from "./search.js";
 
@@ -64,12 +64,12 @@ function LinkContent({ icon, children }: { icon: SectionLinkProps["icon"]; child
   );
 }
 
-/** The tip around a link, as Button has it. */
-function withTip(link: ReactNode, tip: string | undefined): ReactNode {
+/** The tip around a link, as Button has it. Focusable passes the trigger's handlers and ref through to the link. */
+function withTip(link: ReactElement, tip: string | undefined): ReactNode {
   if (tip === undefined) return link;
   return (
     <TooltipTrigger delay={400}>
-      {link}
+      <Focusable>{link as ReactElement<never, string>}</Focusable>
       <Tooltip className="extension-tip" placement="top">
         {tip}
       </Tooltip>
@@ -131,28 +131,10 @@ export function SectionLink({
   );
 }
 
-/** Goes to a path and search inside the extension's own section. */
+/** Goes to a path and search inside the extension's own section. The target lives in the section host, so a caller may unmount. */
 export function useSectionNavigate(): SectionNavigate {
-  const section = useSectionName("useSectionNavigate");
-  const navigate = useNavigate();
-  const [target, setTarget] = useState<{ splat: string; search: Record<string, unknown> } | null>(null);
-  // The blocker reads `unsaved` from the last render. Navigating after this render lets a handler that saved (and
-  // cleared its unsaved flag) go without the leave question, while a page that is still unsaved still asks.
-  useEffect(() => {
-    if (target === null) return;
-    let live = true;
-    queueMicrotask(() => {
-      if (!live) return;
-      setTarget((current) => (current === target ? null : current));
-      void navigate({ to: "/$section/$", params: { section, _splat: target.splat }, search: target.search as never });
-    });
-    return () => {
-      live = false;
-    };
-  }, [navigate, section, target]);
-  return useCallback((path, search) => {
-    setTarget({ splat: sectionSplat(path), search: searchFromText(search) });
-  }, []);
+  useSectionName("useSectionNavigate");
+  return useContext(SectionNavigateContext);
 }
 
 /** A link to an entry's page in the admin, in the shared draft or a changeset and in a language. */

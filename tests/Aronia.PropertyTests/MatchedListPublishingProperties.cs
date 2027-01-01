@@ -842,9 +842,10 @@ internal sealed class MatchedListPublishingModel
         _sharedEdited[locale] = false;
         RebaseChangesetDrafts([locale], new Dictionary<int, List<PubItem>?> { [locale] = before is null ? null : Copy(before) });
         outcome.PublishedTogether.Add(locale);
-        if (before is not null && StructureChanged(before, after))
+        // A first publish changes the list from the empty default, so its whole list is carried.
+        if (StructureChanged(before ?? [], after))
         {
-            CarryToOthers(before, after, layer: 0, writer: locale, outcome, inResponse: true, liveBasesBefore);
+            CarryToOthers(before ?? [], after, layer: 0, writer: locale, outcome, inResponse: true, liveBasesBefore);
         }
     }
 
@@ -2082,6 +2083,19 @@ internal static class MatchedListPublishingPrograms
             new PubRemove(MatchedListPublishingModel.En),
             new PubRemove(MatchedListPublishingModel.Nb),
             new PubPublishChangeset(),
+        ],
+        // Issue 1187, seed 89cBJE1urMG1: de's single-language first publish while a changeset is open carries its
+        // new item c to en's and nb's shared drafts.
+        [
+            new PubFork(MatchedListPublishingModel.De, Published: true),
+            new PubWrite(MatchedListPublishingModel.De, false, PubWriteKind.Insert, "c", "Gamma"),
+            new PubFork(MatchedListPublishingModel.De, Move: true),
+            new PubWrite(MatchedListPublishingModel.De, true, PubWriteKind.MoveFirst, "c", "Beta"),
+            new PubWrite(MatchedListPublishingModel.Nb, false, PubWriteKind.InsertFirst, "c", ""),
+            new PubFork(MatchedListPublishingModel.Nb, Move: true),
+            new PubPublish(MatchedListPublishingModel.De, OverChangeset: true),
+            new PubDiscard(MatchedListPublishingModel.En),
+            new PubUpdateScheduled(),
         ],
     ];
 

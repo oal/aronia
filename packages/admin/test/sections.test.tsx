@@ -222,6 +222,43 @@ describe("a section's address", () => {
     await waitFor(() => expect(router.state.location.pathname).toBe("/entries/e-1"));
     expect(router.state.location.search).toEqual({ locale: "nb", changeset: "cs-1" });
   });
+
+  it("shows SectionLink's and EntryLink's tip on hover and focus, keeping one tab stop, their role and name, and navigates", async () => {
+    for (const [label, to, make] of [
+      ["Add a page", "/hours/linked", () => <SectionLink path={["linked"]} icon="plus" tip="Add a page" />],
+      ["Edit the entry", "/entries/e-1", () => <EntryLink id="e-1" icon="pencil" tip="Edit the entry" />],
+    ] as const) {
+      serves(sectionOf(() => (
+        <div>
+          <h1>Links</h1>
+          {make()}
+        </div>
+      )));
+      const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+      const link = await screen.findByRole("link", { name: label });
+      expect(link.tagName).toBe("A");
+      expect(link.tabIndex).toBe(0);
+      expect(screen.getAllByRole("link", { name: label })).toHaveLength(1);
+
+      fireEvent.pointerMove(link, { pointerType: "mouse" });
+      fireEvent.pointerOver(link, { pointerType: "mouse" });
+      expect((await screen.findByRole("tooltip", undefined, { timeout: 3000 })).textContent).toBe(label);
+      fireEvent.pointerOut(link, { pointerType: "mouse" });
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => link.focus());
+      expect(document.activeElement).toBe(link);
+      expect((await screen.findByRole("tooltip", undefined, { timeout: 3000 })).textContent).toBe(label);
+      act(() => link.blur());
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+
+      fireEvent.click(link);
+      await waitFor(() => expect(router.state.location.pathname).toBe(to));
+      cleanup();
+      resetExtensionsForTests();
+    }
+  });
 });
 
 describe("choosing a section", () => {
@@ -681,6 +718,120 @@ describe("going with useSectionNavigate", () => {
         resetExtensionsForTests();
       }
     }
+  });
+
+  it("goes on when only the dialog that called it unmounts: before, after, and after an await", async () => {
+    function Dialog({ mode, onClose }: { mode: "before" | "after" | "await"; onClose: () => void }) {
+      const go = useSectionNavigate();
+      return (
+        <button
+          type="button"
+          onClick={() => {
+            if (mode === "before") {
+              go(["before"]);
+              onClose();
+            } else if (mode === "after") {
+              onClose();
+              go(["after"]);
+            } else {
+              onClose();
+              void (async () => {
+                await Promise.resolve();
+                go(["await"]);
+              })();
+            }
+          }}
+        >
+          Delete
+        </button>
+      );
+    }
+    for (const mode of ["before", "after", "await"] as const) {
+      serves(sectionOf(function WithDialog() {
+        const [open, setOpen] = useState(true);
+        return (
+          <div>
+            <h1>Unsaved page</h1>
+            {open ? <Dialog mode={mode} onClose={() => setOpen(false)} /> : <p>Dialog closed</p>}
+          </div>
+        );
+      }));
+      const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+      fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+      await screen.findByText("Dialog closed");
+      await waitFor(() => expect(router.state.location.pathname).toBe(`/hours/${mode}`));
+      cleanup();
+      resetExtensionsForTests();
+    }
+  });
+
+  it("saves and goes once without the leave question, also in StrictMode", async () => {
+    serves(sectionOf(function SaveThenGo() {
+      const [dirty, setDirty] = useState(true);
+      const go = useSectionNavigate();
+      useLeaveQuestion(dirty, { title: "Leave hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+      return (
+        <div>
+          <h1>Unsaved page</h1>
+          <button
+            type="button"
+            onClick={() => {
+              setDirty(false);
+              go(["saved"]);
+            }}
+          >
+            Save
+          </button>
+        </div>
+      );
+    }));
+    const services = servicesFor(fakeHost(() => undefined), { extensions: [HOURS] });
+    const router = memoryRouter("/admin/hours");
+    render(
+      <StrictMode>
+        <FakeAdmin services={services} queries={testQueryClient()}>
+          <RouterProvider router={router} />
+        </FakeAdmin>
+      </StrictMode>,
+    );
+    await screen.findByRole("heading", { level: 1, name: "Unsaved page" });
+    const navigate = vi.spyOn(router, "navigate");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/saved"));
+    expect(screen.queryByTestId("section-leave-dialog")).toBeNull();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps one leave question when called again while it is open, and Leave goes to the newest target", async () => {
+    serves(sectionOf(function Unsaved() {
+      useLeaveQuestion(true, { title: "Leave hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+      const go = useSectionNavigate();
+      return (
+        <div>
+          <h1>Unsaved page</h1>
+          <button type="button" onClick={() => go(["first"])}>
+            First
+          </button>
+          <button type="button" onClick={() => go(["second"])}>
+            Second
+          </button>
+        </div>
+      );
+    }));
+    const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Unsaved page" });
+    fireEvent.click(screen.getByRole("button", { name: "First" }));
+    const dialog = await screen.findByTestId("section-leave-dialog");
+    expect(screen.getAllByTestId("section-leave-dialog")).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Second" }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.getAllByTestId("section-leave-dialog")).toHaveLength(1);
+    expect(router.state.location.pathname).toBe("/hours");
+    fireEvent.click(within(dialog).getByTestId("section-leave-go"));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/second"));
+    await waitFor(() => expect(screen.queryByTestId("section-leave-dialog")).toBeNull());
   });
 
   it("still asks when the page is unsaved, six times over", async () => {

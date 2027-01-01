@@ -1158,6 +1158,7 @@ html:has(.bar) {
   top: auto;
   bottom: 0;
 }
+/* The address gives way: its last step is cut with an ellipsis, and the bar-end keeps the room it needs. */
 .crumbs {
   flex: 0 1 auto;
   min-width: 0;
@@ -1218,6 +1219,7 @@ html:has(.bar) {
   color: var(--bar-dim);
 }
 .crumb-current {
+  min-width: 0;
   overflow: hidden;
   color: var(--bar-ink);
   font-weight: var(--weight-semibold);
@@ -1234,9 +1236,10 @@ html:has(.bar) {
 .bar-slot:not(:has(*:not(.bar-part))) {
   display: none;
 }
+/* Where edits go and the page's main action: it never shrinks, so the action stays in sight however long the title is. */
 .bar-end {
   display: flex;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   align-items: center;
   gap: var(--space-3);
   min-width: 0;
@@ -1431,7 +1434,7 @@ html:has(.bar) {
 }
 /* The row under them is as high as the bar is without them, and keeps to one line: the names give way. */
 .bar[data-size="rows"] > .bar-modes:has(button) ~ .bar-end {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-height: var(--bar-row);
 }
 .bar[data-size="rows"]:has(> .bar-modes button) > .crumbs {

@@ -170,7 +170,7 @@ public sealed class SeoPermission : IPermission;  // permissions are types, not 
 | `Link` | `link` | `Link` (internal with resolved `url`, or external) | Safe schemes only (`https`, `http`, `mailto`, `tel`, relative) |
 | `RichText` | `richText` | ProseMirror-shaped JSON, typed with the nodes, marks and components it allows | See [07 Frontend](07-frontend.md#rich-text) |
 | `Ref<T>` / `Refs<T>` | `ref` / `refs` | A stub `{ id, type, sys: { title, url } }`, or the full entry when selected | `T` can be an interface |
-| `Asset<T>` | `asset` | An asset stub with `url`, dimensions, focal point, `alt`, placeholder and any requested preset URLs | A `Ref` to an asset type |
+| `Asset<T>` | `asset` | An asset stub with `url`, dimensions, duration, upload time, focal point, `alt`, placeholder and requested preset URLs | A `Ref` to an asset type |
 | `Component<T>` / `Components<T>` | `component` / `components` | A discriminated union on `type`, each item with `key` | |
 | A plain record | `object` | An object type | Lists of objects get keys automatically |
 | `IReadOnlyList<primitive>` | `list` | `T[]` | Empty lists are `[]`, never `null`. Items are never null. Constraints other than `[MaxItems]` apply to each item. |
@@ -189,7 +189,7 @@ ones the model declares. When the query engine reads an entry, they carry what i
 | Type | Carries |
 |---|---|
 | `Ref<T>`, and each item of `Refs<T>` | `Title` and `Url` of a live target, and `Entry`, the target itself, when the read included it |
-| `Asset<T>` | The file: URL, dimensions, focal point, `alt`, placeholder |
+| `Asset<T>` | The file: URL, dimensions, duration, upload time, focal point, `alt`, placeholder |
 | `Link` | `Url`, and `Title` for a link to an entry |
 
 - On a value being authored (a typed plan, a migration, a test) they are empty. They are never written back and don't take part
@@ -198,8 +198,8 @@ ones the model declares. When the query engine reads an entry, they carry what i
   the missing `[Include]`. The two are never confused, so the reader knows the selection.
 - A component read as a shared reference (`Components<T>` with a standalone component) keeps its fields.
 
-**As built (M19-A).** `Asset<T>.File` is an `AssetFile` (`Url`, `MediaType`, `Width`, `Height`, `Alt`, `FocalPoint`,
-`Placeholder`); `Ref<T>` and `Link` also have `UrlLocale`, the locale the URL is in, for a host per locale. An external link's
+**As built (M19-A).** `Asset<T>.File` is an `AssetFile` (`Url`, `MediaType`, `Width`, `Height`, `Duration`,
+`CreatedAt`, `Alt`, `FocalPoint`, `Placeholder`); `Ref<T>` and `Link` also have `UrlLocale`, the locale the URL is in, for a host per locale. An external link's
 `Url` is its `Href`.
 
 - The error is `NotIncludedException`. It names the reference from the entry or component that declares it, where the include
@@ -704,7 +704,7 @@ it is going.
   never shadows `System.IO.File`). A model's manifest includes one when a field references it or an interface it
   implements (`Asset<Image>`, `Asset<IImage>`). They carry localized `alt`/`title` and `caption` fields and, as built
   (M6-A), the invariant `blob` field: C# `AssetBlob` (`Sha256`, `Name`, `FocalPoint`, and `MediaType`, `Size`,
-  `Width`, `Height`, `Duration` filled in from the upload), manifest kind `blob`, TS `Aronia.AssetBlob`. Only asset
+  `Width`, `Height`, `Duration`, `CreatedAt` from the upload), manifest kind `blob`, TS `Aronia.AssetBlob`. Only asset
   types hold one, named `Blob` (ARN0011). `[ImagePreset]` takes `Formats` (`ImageFormat.Webp`, `Jpeg`, `Png`; WebP then
   JPEG by default), and the manifest's presets carry `formats`.
 - **Localization:** a type with localized fields has an invariant part and a variant per locale

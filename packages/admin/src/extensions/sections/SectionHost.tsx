@@ -2,7 +2,7 @@
 // every section, `/$section/$`: the extension's name is the first segment and the rest is the extension's own path.
 // Until the extension draws its page, and when it can't, the page is a DocumentPage of the admin's with the section's title, so
 // the heading stays where it is when the extension's own takes over. What went wrong in technical words is only in the console.
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { Component, useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useApp, useAccess } from "../../app.js";
 import { DocumentPage } from "../../components/DocumentPage.js";
@@ -17,7 +17,9 @@ import { upgraded } from "../../lazyPage.js";
 import type { AdminExtensionConfig } from "../../config.js";
 import { useExtension } from "../loader.js";
 import { ADMIN_EXTENSIONS_API_VERSION } from "../version.js";
-import { LeaveRequestContext, SectionNameContext, SectionPathContext, type LeaveRequest } from "./context.js";
+import { LeaveRequestContext, SectionNameContext, SectionNavigateContext, SectionPathContext, type LeaveRequest } from "./context.js";
+import { sectionSplat } from "./path.js";
+import { searchFromText } from "./search.js";
 import { SectionLoading } from "./SectionLoading.js";
 
 export { LOADING_SIGN_MS, SectionLoading } from "./SectionLoading.js";
@@ -170,6 +172,8 @@ function SectionHost({
   const [thrownAt, setThrownAt] = useState<string | null>(null);
   const [notLoaded, setNotLoaded] = useState(false);
   const [leaveRequest, setLeaveRequest] = useState<LeaveRequest | null>(null);
+  const [target, setTarget] = useState<{ splat: string; search: Record<string, unknown> } | null>(null);
+  const navigate = useNavigate();
   const lastLeave = useRef<LeaveRequest | null>(null);
   if (leaveRequest !== null) lastLeave.current = leaveRequest;
   const shownLeave = leaveRequest ?? lastLeave.current;
@@ -179,6 +183,25 @@ function SectionHost({
   const missing = state.status === "ready" && typeof Page !== "function";
   const ready = state.status === "ready" && !missing;
   const failed = state.status === "failed";
+
+  // The blocker reads `unsaved` from the last render. Navigating after this render lets a handler that saved (and
+  // cleared its unsaved flag) go without the leave question, while a page that is still unsaved still asks. The host
+  // holds the target so that the page that called it may unmount first.
+  useEffect(() => {
+    if (target === null) return;
+    let live = true;
+    queueMicrotask(() => {
+      if (!live) return;
+      setTarget((current) => (current === target ? null : current));
+      void navigate({ to: "/$section/$", params: { section: config.name, _splat: target.splat }, search: target.search as never });
+    });
+    return () => {
+      live = false;
+    };
+  }, [navigate, config.name, target]);
+  const go = useCallback((path: Parameters<typeof sectionSplat>[0], search: Parameters<typeof searchFromText>[0]) => {
+    setTarget({ splat: sectionSplat(path), search: searchFromText(search) });
+  }, []);
 
   // The section's name until its page gives the document one of its own: before the page's effects, which then win.
   useLayoutEffect(() => {
@@ -247,23 +270,25 @@ function SectionHost({
   if (!ready || Page === undefined) return <SectionLoading title={title} />;
   const decodedPath = sectionPath(path);
   return (
-    <SectionNameContext.Provider value={config.name}>
-      <SectionPathContext.Provider value={decodedPath}>
-        <LeaveRequestContext.Provider value={{ request: leaveRequest, setRequest: setLeaveRequest }}>
-          <SectionErrorBoundary onError={onThrow}>
-            <div ref={sectionRef} data-testid="section-root">
-              <Page path={decodedPath} search={search} />
-            </div>
-          </SectionErrorBoundary>
-          <LeaveQuestion
-            isOpen={leaveRequest !== null}
-            {...(shownLeave?.texts ?? NO_LEAVE_TEXTS)}
-            onStay={shownLeave?.stay ?? noop}
-            onLeave={shownLeave?.leave ?? noop}
-            testId="section-leave"
-          />
-        </LeaveRequestContext.Provider>
-      </SectionPathContext.Provider>
-    </SectionNameContext.Provider>
+    <SectionNavigateContext.Provider value={go}>
+      <SectionNameContext.Provider value={config.name}>
+        <SectionPathContext.Provider value={decodedPath}>
+          <LeaveRequestContext.Provider value={{ request: leaveRequest, setRequest: setLeaveRequest }}>
+            <SectionErrorBoundary onError={onThrow}>
+              <div ref={sectionRef} data-testid="section-root">
+                <Page path={decodedPath} search={search} />
+              </div>
+            </SectionErrorBoundary>
+            <LeaveQuestion
+              isOpen={leaveRequest !== null}
+              {...(shownLeave?.texts ?? NO_LEAVE_TEXTS)}
+              onStay={shownLeave?.stay ?? noop}
+              onLeave={shownLeave?.leave ?? noop}
+              testId="section-leave"
+            />
+          </LeaveRequestContext.Provider>
+        </SectionPathContext.Provider>
+      </SectionNameContext.Provider>
+    </SectionNavigateContext.Provider>
   );
 }

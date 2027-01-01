@@ -47,12 +47,15 @@ export interface JsonLdContext {
 export type JsonLdPieces = (context: JsonLdContext) => JsonLdInput | readonly (JsonLdInput | null | undefined)[] | null | undefined;
 
 export interface JsonLdOptions extends CanonicalOptions {
-  /** The page's title (default: the entry's). */
+  /** The page's title (default: the entry's). The breadcrumb list always ends with the entry's title. */
   title?: string | null;
   description?: string | null;
-  /** The site's name, as search results may show it. */
+  /** The site's name, as search results may show it, and the root breadcrumb's when set. */
   siteName?: string | null;
-  /** Who publishes the site: an `Organization` (or a `Person`). It is the site's `publisher`. */
+  /**
+   * Who publishes the site: an `Organization` (or a `Person`). It is the site's `publisher`. Relative string `url`,
+   * `logo` and `image` values are made absolute on the page's origin; the object given is not changed.
+   */
   organization?: JsonLdInput | null;
   /** What the page is about. */
   pieces?: JsonLdPieces;
@@ -82,6 +85,22 @@ function compact(value: unknown): unknown {
   return entries.some(([key]) => key !== "@type") ? Object.fromEntries(entries) : undefined;
 }
 
+/**
+ * The organization with its string `url`, `logo` and `image` made absolute on the origin. Empty and whitespace-only
+ * strings are left as they are, for `compact` to drop; any other value is left as it is too. The object given is not
+ * changed.
+ */
+function absoluteOrganization(organization: JsonLdInput, base: string): JsonLdInput {
+  const normalized: Record<string, unknown> = { ...organization };
+  for (const property of ["url", "logo", "image"] as const) {
+    const value = normalized[property];
+    if (typeof value !== "string") continue;
+    const clean = withoutMarks(value);
+    if (clean.trim() !== "") normalized[property] = absolute(clean, base);
+  }
+  return normalized as JsonLdInput;
+}
+
 const typeName = (node: JsonLdNode): string => {
   const type = typeof node["@type"] === "string" ? node["@type"] : (node["@type"]?.[0] ?? "thing");
   return type.toLowerCase();
@@ -105,6 +124,10 @@ export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {
   const crumbs = page.breadcrumbs.flatMap(({ sys }) =>
     sys.url && sys.title ? [{ name: sys.title, item: absolute(sys.url, baseFor(options, sys.locale ?? entry.locale) ?? base) }] : [],
   );
+  const rootName = options.siteName;
+  if (crumbs.length > 0 && rootName && rootName.trim() !== "") {
+    crumbs[0] = { ...crumbs[0]!, name: rootName };
+  }
   const title = options.title ?? entry.sys.title;
 
   const nodes: JsonLdNode[] = [];
@@ -120,7 +143,7 @@ export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {
     return added;
   };
 
-  const organization = options.organization ? add({ url: `${base}/`, ...options.organization }, () => ids.organization) : null;
+  const organization = options.organization ? add({ url: `${base}/`, ...absoluteOrganization(options.organization, base) }, () => ids.organization) : null;
   add({
     "@type": "WebSite",
     "@id": ids.website,
@@ -144,7 +167,7 @@ export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {
     add({
       "@type": "BreadcrumbList",
       "@id": ids.breadcrumbs,
-      itemListElement: [...crumbs, { name: title, item: url }]
+      itemListElement: [...crumbs, { name: entry.sys.title, item: url }]
         .filter((crumb) => crumb.name)
         .map((crumb, i) => ({ "@type": "ListItem", position: i + 1, ...crumb })),
     });

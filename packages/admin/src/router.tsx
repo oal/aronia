@@ -1,5 +1,6 @@
 import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, Outlet, parseSearchWith, redirect, retainSearchParams, stringifySearchWith, useRouterState, type RouterHistory } from "@tanstack/react-router";
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { PageError } from "./components/PageError.js";
 import { Loading } from "./components/Problem.js";
 import { NotFound, Shell } from "./components/Shell.js";
@@ -10,11 +11,13 @@ import { readEditorSearch, type EditorSearch } from "./editor/search.js";
 import { readPreviewSearch, type PreviewSearch } from "./editor/preview/address.js";
 import { readCompareSearch, type CompareSearch } from "./pages/compare/search.js";
 import { useI18n } from "./i18n/i18n.js";
-import { lazyPage } from "./lazyPage.js";
+import { lazyPage, PAGE_PENDING_MS, type PageLoads } from "./lazyPage.js";
 import { readMissingSearch, readPagesSearch, readPeriod, readSearchesSearch, type MissingSearch, type PagesSearch, type PeriodSearch, type SearchesSearch } from "./model/statistics.js";
+import type { FormModel } from "./model/form.js";
 import { readInboxSearch, type InboxSearch } from "./model/forms.js";
 import { ChangesetList, readFilters, type ChangesetFilters } from "./pages/ChangesetList.js";
 import { readEventFilters, type EventFilters } from "./pages/system/eventFilters.js";
+import { activeContentModel, cachedContentModel } from "./pages/content/activeModel.js";
 import { ContentLayout, useContentModel, useSharedTypes, useSiteLocale } from "./pages/content/ContentLayout.js";
 import { ContentTree, focusHeadingIn, readContentSearch, type ContentSearch } from "./pages/content/ContentTree.js";
 import { readListSearch, type ListSearch } from "./pages/content/EntryList.js";
@@ -31,6 +34,24 @@ import { readPeopleSearch, type PeopleSearch } from "./pages/peopleSearch.js";
 import { SchemaPlan } from "./pages/SchemaPlan.js";
 import { GeneralSettings, SettingsSection } from "./pages/Settings.js";
 import { Start } from "./pages/Start.js";
+
+/**
+ * A route component that loads its pages before the router changes the page, and warms them on pointer or focus. The
+ * router waits for `preload` until its pending limit, so a fast script never shows a loading state (and never hits
+ * React Suspense's 300 ms fallback throttle); a slow one shows the pending component after PAGE_PENDING_MS.
+ */
+function loads(draw: () => ReactNode, ...pages: readonly PageLoads[]): (() => ReactNode) & PageLoads {
+  const component = () => draw();
+  return Object.assign(component, {
+    preload: () => Promise.all(pages.map((page) => page.preload())).then(() => {}),
+    warm: (params?: Record<string, string>) => pages.forEach((page) => page.warm(params)),
+  });
+}
+
+function EditorLoading() {
+  const { t } = useI18n();
+  return <Loading label={t("common.loading")} />;
+}
 
 const root = createRootRoute({ component: Shell, notFoundComponent: NotFound });
 
@@ -58,15 +79,11 @@ const changeset = createRoute({
   getParentRoute: () => root,
   path: "/changesets/$id",
   validateSearch: (search: Record<string, unknown>): CompareSearch => readCompareSearch(search),
-  component: function ChangesetRoute() {
+  component: loads(() => {
     const { id } = changeset.useParams();
     const search = changeset.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <ChangesetReview key={id} id={id} search={search} />
-      </Suspense>
-    );
-  },
+    return <ChangesetReview key={id} id={id} search={search} />;
+  }, ChangesetReview),
 });
 
 /** The Content section: its index beside the tree and the type lists. */
@@ -119,43 +136,70 @@ const contentTree = createRoute({
 });
 
 /** The model's redirects have a view of their own, which loads when first opened (it makes entries, with the entry picker). */
-const RedirectsPage = lazyPage(() => import("./pages/content/Redirects.js").then((m) => ({ default: m.Redirects })));
+const RedirectsPage = lazyPage(() => import("./pages/content/Redirects.js").then((m) => ({ default: m.Redirects })), EditorLoading);
+
+/** The type the router is opening (set by the route's beforeLoad, before its component is preloaded). */
+let openingType: string | null = null;
+
+/** Whether the type is known to open the redirects view. */
+function opensRedirects(type: string | null, model: FormModel | null): boolean {
+  return type !== null && model !== null && model.types.get(type)?.redirects === true;
+}
+
+function TypeListRoute() {
+  const { type: key } = typeList.useParams();
+  const search = typeList.useSearch();
+  const { model } = useContentModel();
+  const { site, allSites } = useSite();
+  const shared = useSharedTypes();
+  const { changeset } = useWorkingIn();
+  const type = model?.types.get(key);
+  if (!model) return null;
+  if (!type || type.kind === "component") return <NotFound />;
+  if (allSites && !shared.has(type.key)) return <Navigate to="/content" search={{}} replace />;
+  if (type.redirects && site !== null) {
+    return <RedirectsPage key={`${key}|${site}|${changeset ?? ""}`} model={model} type={type} site={site} search={search} />;
+  }
+  return <TypeList key={`${key}|${site ?? ""}|${changeset ?? ""}`} model={model} type={type} search={search} />;
+}
 
 /**
  * A type's entries, the filters and sort in the URL. Under All sites only a type whose entries may be shared lists (its
- * entries of every site and the shared ones); a link to a site's own type goes to the sites to choose from.
+ * entries of every site and the shared ones); a link to a site's own type goes to the sites to choose from. A type's
+ * redirects page is a script of its own, so the route loads and warms it too when the type has redirects.
  */
 const typeList = createRoute({
   getParentRoute: () => content,
   path: "/types/$type",
   validateSearch: (search: Record<string, unknown>): ListSearch => readListSearch(search),
-  component: function TypeListRoute() {
-    const { t } = useI18n();
-    const { type: key } = typeList.useParams();
-    const search = typeList.useSearch();
-    const { model } = useContentModel();
-    const { site, allSites } = useSite();
-    const shared = useSharedTypes();
-    const { changeset } = useWorkingIn();
-    const type = model?.types.get(key);
-    if (!model) return null;
-    if (!type || type.kind === "component") return <NotFound />;
-    if (allSites && !shared.has(type.key)) return <Navigate to="/content" search={{}} replace />;
-    if (type.redirects && site !== null) {
-      return (
-        <Suspense fallback={<Loading label={t("common.loading")} />}>
-          <RedirectsPage key={`${key}|${site}|${changeset ?? ""}`} model={model} type={type} site={site} search={search} />
-        </Suspense>
-      );
-    }
-    return <TypeList key={`${key}|${site ?? ""}|${changeset ?? ""}`} model={model} type={type} search={search} />;
+  beforeLoad: ({ params }) => {
+    openingType = params.type;
   },
+  component: Object.assign(TypeListRoute, {
+    preload: async () => {
+      const type = openingType;
+      if (type === null) return;
+      // The schema is what decides; when it can't be read, the page still opens and its own view handles the failure.
+      const model = await activeContentModel().catch(() => null);
+      if (opensRedirects(type, model)) await RedirectsPage.preload();
+    },
+    warm: (params?: Record<string, string>) => {
+      const type = params?.["type"] ?? openingType;
+      if (type === null) return;
+      if (opensRedirects(type, cachedContentModel())) {
+        RedirectsPage.warm();
+        return;
+      }
+      // The cached model may be behind a change: read the active one in the background and warm then.
+      void activeContentModel().then(
+        (model) => {
+          if (opensRedirects(type, model)) RedirectsPage.warm();
+        },
+        () => {},
+      );
+    },
+  }),
 });
-
-function EditorLoading() {
-  const { t } = useI18n();
-  return <Loading label={t("common.loading")} />;
-}
 
 /** The entry editor loads when first opened (its own chunk). */
 const EntryEditorPage = lazyPage(() => import("./editor/EntryEditor.js").then((m) => ({ default: m.EntryEditorPage })));
@@ -167,15 +211,11 @@ const entry = createRoute({
   validateSearch: (search: Record<string, unknown>): EditorSearch => readEditorSearch(search),
   // The mode is kept from entry to entry; a link that names one goes to that.
   search: { middlewares: [retainSearchParams(["mode"])] },
-  component: function EntryRoute() {
+  component: loads(() => {
     const { id } = entry.useParams();
     const search = entry.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <EntryEditorPage id={id} search={search} />
-      </Suspense>
-    );
-  },
+    return <EntryEditorPage id={id} search={search} />;
+  }, EntryEditorPage),
 });
 
 /** A page by its address loads when first opened (its own chunk). */
@@ -186,14 +226,10 @@ const preview = createRoute({
   getParentRoute: () => root,
   path: "/preview",
   validateSearch: (search: Record<string, unknown>): PreviewSearch => readPreviewSearch(search),
-  component: function PreviewRoute() {
+  component: loads(() => {
     const search = preview.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <AddressPage search={search} />
-      </Suspense>
-    );
-  },
+    return <AddressPage search={search} />;
+  }, AddressPage),
 });
 
 /** Where a changeset was compared on its pages before that was its review (links are out there): the review, at the same entry and view. */
@@ -214,15 +250,11 @@ const assets = createRoute({
   getParentRoute: () => root,
   path: "/assets",
   validateSearch: (search: Record<string, unknown>): AssetSearch => readAssetSearch(search),
-  component: function AssetsRoute() {
+  component: loads(() => {
     const search = assets.useSearch();
     const { changeset } = useWorkingIn();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <AssetLibraryPage key={changeset ?? ""} search={search} />
-      </Suspense>
-    );
-  },
+    return <AssetLibraryPage key={changeset ?? ""} search={search} />;
+  }, AssetLibraryPage),
 });
 
 /** The Forms section loads when first opened (its own chunks): the forms, a form's inbox, its spam and its recipients. */
@@ -237,65 +269,45 @@ const forms = createRoute({ getParentRoute: () => root, path: "/forms", componen
 const formsIndex = createRoute({
   getParentRoute: () => forms,
   path: "/",
-  component: () => (
-    <Suspense fallback={<EditorLoading />}>
-      <FormsListPage />
-    </Suspense>
-  ),
+  component: loads(() => <FormsListPage />, FormsListPage),
 });
 
 const form = createRoute({
   getParentRoute: () => forms,
   path: "/$form",
-  component: function FormRoute() {
+  component: loads(() => {
     const { form: formId } = form.useParams();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <FormLayout formId={formId} />
-      </Suspense>
-    );
-  },
+    return <FormLayout formId={formId} />;
+  }, FormLayout),
 });
 
 const formInbox = createRoute({
   getParentRoute: () => form,
   path: "/",
   validateSearch: (search: Record<string, unknown>): InboxSearch => readInboxSearch(search),
-  component: function FormInboxRoute() {
+  component: loads(() => {
     const { form: formId } = form.useParams();
     const search = formInbox.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <FormInboxTab formId={formId} search={search} />
-      </Suspense>
-    );
-  },
+    return <FormInboxTab formId={formId} search={search} />;
+  }, FormInboxTab),
 });
 
 const formSpam = createRoute({
   getParentRoute: () => form,
   path: "/spam",
-  component: function FormSpamRoute() {
+  component: loads(() => {
     const { form: formId } = form.useParams();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <FormSpamTab formId={formId} />
-      </Suspense>
-    );
-  },
+    return <FormSpamTab formId={formId} />;
+  }, FormSpamTab),
 });
 
 const formRecipients = createRoute({
   getParentRoute: () => form,
   path: "/recipients",
-  component: function FormRecipientsRoute() {
+  component: loads(() => {
     const { form: formId } = form.useParams();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <FormRecipientsTab key={formId} formId={formId} />
-      </Suspense>
-    );
-  },
+    return <FormRecipientsTab key={formId} formId={formId} />;
+  }, FormRecipientsTab),
 });
 
 /** The Statistics section loads when first opened (its own chunk). Every tab keeps the period (`?days=`) in its address. */
@@ -306,13 +318,13 @@ const StatisticsSearchesPage = lazyPage(() => import("./pages/statistics/Lists.j
 const StatisticsMissingPage = lazyPage(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsMissingPage })));
 const StatisticsSourcesPage = lazyPage(() => import("./pages/statistics/Lists.js").then((m) => ({ default: m.StatisticsSourcesPage })));
 
-const statistics = createRoute({ getParentRoute: () => root, path: "/statistics", component: () => <Suspense fallback={<EditorLoading />}><StatisticsLayout /></Suspense> });
+const statistics = createRoute({ getParentRoute: () => root, path: "/statistics", component: loads(() => <StatisticsLayout />, StatisticsLayout) });
 
 const statisticsToDo = createRoute({
   getParentRoute: () => statistics,
   path: "/",
   validateSearch: (search: Record<string, unknown>): PeriodSearch => readPeriod(search),
-  component: () => <Suspense fallback={<EditorLoading />}><ToDoPage /></Suspense>,
+  component: loads(() => <ToDoPage />, ToDoPage),
 });
 
 /** `?filter=&sort=` the list, `?entry=&locale=` the page whose numbers are open. */
@@ -320,10 +332,10 @@ const statisticsPages = createRoute({
   getParentRoute: () => statistics,
   path: "/pages",
   validateSearch: (search: Record<string, unknown>): PagesSearch => readPagesSearch(search),
-  component: function StatisticsPagesRoute() {
+  component: loads(() => {
     const search = statisticsPages.useSearch();
-    return <Suspense fallback={<EditorLoading />}><StatisticsPagesPage search={search} /></Suspense>;
-  },
+    return <StatisticsPagesPage search={search} />;
+  }, StatisticsPagesPage),
 });
 
 /** `?filter=` the list, `?term=` a search opened to what people chose. */
@@ -331,10 +343,10 @@ const statisticsSearches = createRoute({
   getParentRoute: () => statistics,
   path: "/searches",
   validateSearch: (search: Record<string, unknown>): SearchesSearch => readSearchesSearch(search),
-  component: function StatisticsSearchesRoute() {
+  component: loads(() => {
     const search = statisticsSearches.useSearch();
-    return <Suspense fallback={<EditorLoading />}><StatisticsSearchesPage search={search} /></Suspense>;
-  },
+    return <StatisticsSearchesPage search={search} />;
+  }, StatisticsSearchesPage),
 });
 
 /** `?by=bots` what bots asked for, never in one list with people's. */
@@ -342,20 +354,20 @@ const statisticsMissing = createRoute({
   getParentRoute: () => statistics,
   path: "/missing",
   validateSearch: (search: Record<string, unknown>): MissingSearch => readMissingSearch(search),
-  component: function StatisticsMissingRoute() {
+  component: loads(() => {
     const search = statisticsMissing.useSearch();
-    return <Suspense fallback={<EditorLoading />}><StatisticsMissingPage search={search} /></Suspense>;
-  },
+    return <StatisticsMissingPage search={search} />;
+  }, StatisticsMissingPage),
 });
 
 const statisticsSources = createRoute({
   getParentRoute: () => statistics,
   path: "/sources",
   validateSearch: (search: Record<string, unknown>): PeriodSearch => readPeriod(search),
-  component: function StatisticsSourcesRoute() {
+  component: loads(() => {
     const search = statisticsSources.useSearch();
-    return <Suspense fallback={<EditorLoading />}><StatisticsSourcesPage search={search} /></Suspense>;
-  },
+    return <StatisticsSourcesPage search={search} />;
+  }, StatisticsSourcesPage),
 });
 
 /** The People section loads when first opened (its own chunk). */
@@ -367,14 +379,10 @@ const PersonPage = lazyPage(() => import("./pages/People.js").then((m) => ({ def
 const people = createRoute({
   getParentRoute: () => root,
   path: "/people",
-  component: function PeopleRoute() {
+  component: loads(() => {
     const resume = useRouterState({ select: (s) => readPeopleSearch(s.location.search as Record<string, unknown>).resume });
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <PeopleSection resume={resume ?? null} />
-      </Suspense>
-    );
-  },
+    return <PeopleSection resume={resume ?? null} />;
+  }, PeopleSection),
 });
 
 /** The list, its filters in the address (`?q=&state=`). */
@@ -382,10 +390,10 @@ const peopleList = createRoute({
   getParentRoute: () => people,
   path: "/",
   validateSearch: (search: Record<string, unknown>): PeopleSearch => readPeopleSearch(search),
-  component: function PeopleListRoute() {
+  component: loads(() => {
     const search = peopleList.useSearch();
-    return <Suspense fallback={<EditorLoading />}><PeopleList search={search} /></Suspense>;
-  },
+    return <PeopleList search={search} />;
+  }, PeopleList),
 });
 
 /** Everyone's connected apps, a page of their own beside the people. */
@@ -394,10 +402,10 @@ const peopleConnections = createRoute({ getParentRoute: () => people, path: "/co
 const person = createRoute({
   getParentRoute: () => people,
   path: "/$id",
-  component: function PersonRoute() {
+  component: loads(() => {
     const { id } = person.useParams();
-    return <Suspense fallback={<EditorLoading />}><PersonPage key={id} id={id} /></Suspense>;
-  },
+    return <PersonPage key={id} id={id} />;
+  }, PersonPage),
 });
 
 /** `?resume=<nonce>`: back from the step-up page, approve the plan this tab asked to approve. */
@@ -425,30 +433,20 @@ const EventsLogPage = lazyPage(() => import("./pages/system/Events.js").then((m)
 const system = createRoute({
   getParentRoute: () => root,
   path: "/system",
-  component: function SystemRoute() {
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <SystemSection />
-      </Suspense>
-    );
-  },
+  component: loads(() => <SystemSection />, SystemSection),
 });
 
-const systemIndex = createRoute({ getParentRoute: () => system, path: "/", component: () => <Suspense fallback={null}><SystemIndex /></Suspense> });
+const systemIndex = createRoute({ getParentRoute: () => system, path: "/", component: loads(() => <SystemIndex />, SystemIndex) });
 
-const webhooks = createRoute({ getParentRoute: () => system, path: "/webhooks", component: () => <Suspense fallback={<EditorLoading />}><WebhooksPage /></Suspense> });
+const webhooks = createRoute({ getParentRoute: () => system, path: "/webhooks", component: loads(() => <WebhooksPage />, WebhooksPage) });
 
 const webhook = createRoute({
   getParentRoute: () => system,
   path: "/webhooks/$id",
-  component: function WebhookRoute() {
+  component: loads(() => {
     const { id } = webhook.useParams();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <WebhookPage id={id} />
-      </Suspense>
-    );
-  },
+    return <WebhookPage id={id} />;
+  }, WebhookPage),
 });
 
 /** `?resume=<nonce>`: back from the step-up page, run the destructive job this tab asked to run. */
@@ -456,50 +454,38 @@ const jobs = createRoute({
   getParentRoute: () => system,
   path: "/jobs",
   validateSearch: (search: Record<string, unknown>): { resume?: string } => (typeof search["resume"] === "string" ? { resume: search["resume"] } : {}),
-  component: function JobsRoute() {
+  component: loads(() => {
     const { resume } = jobs.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <JobsPage resume={resume ?? null} />
-      </Suspense>
-    );
-  },
+    return <JobsPage resume={resume ?? null} />;
+  }, JobsPage),
 });
 
 const job = createRoute({
   getParentRoute: () => system,
   path: "/jobs/$name",
-  component: function JobRoute() {
+  component: loads(() => {
     const { name } = job.useParams();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <JobPage name={name} />
-      </Suspense>
-    );
-  },
+    return <JobPage name={name} />;
+  }, JobPage),
 });
 
-const handlers = createRoute({ getParentRoute: () => system, path: "/handlers", component: () => <Suspense fallback={<EditorLoading />}><HandlersPage /></Suspense> });
+const handlers = createRoute({ getParentRoute: () => system, path: "/handlers", component: loads(() => <HandlersPage />, HandlersPage) });
 
 const events = createRoute({
   getParentRoute: () => system,
   path: "/events",
   validateSearch: (search: Record<string, unknown>): EventFilters => readEventFilters(search),
-  component: function EventsRoute() {
+  component: loads(() => {
     const filters = events.useSearch();
-    return (
-      <Suspense fallback={<EditorLoading />}>
-        <EventsLogPage filters={filters} />
-      </Suspense>
-    );
-  },
+    return <EventsLogPage filters={filters} />;
+  }, EventsLogPage),
 });
 
 /** The sites as the host has them, for everybody: it asks for no permission. */
-const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: () => <Suspense fallback={<EditorLoading />}><SiteSettings /></Suspense> });
+const systemSites = createRoute({ getParentRoute: () => system, path: "/sites", component: loads(() => <SiteSettings />, SiteSettings) });
 
-/** The section host loads when first opened (its own chunk). */
-const SectionPage = lazyPage(() => import("./extensions/sections/SectionHost.js").then((m) => ({ default: m.SectionPage })));
+/** The section host loads when first opened (its own chunk), and its loading page has the section's title and focus. */
+const SectionPage = lazyPage(() => import("./extensions/sections/SectionHost.js").then((m) => ({ default: m.SectionPage })), SectionPending);
 
 /**
  * One route for every section an admin extension adds (ADR 0047): `/$section/$`.
@@ -508,20 +494,23 @@ const SectionPage = lazyPage(() => import("./extensions/sections/SectionHost.js"
 const extensionSection = createRoute({
   getParentRoute: () => root,
   path: "/$section/$",
-  component: function ExtensionSectionRoute() {
+  pendingComponent: SectionPending,
+  component: loads(() => {
     const { section: name, _splat } = extensionSection.useParams();
     const search = extensionSection.useSearch();
     const text = useMemo(() => searchAsText(search), [search]);
-    const { config } = useApp();
-    const { lang } = useI18n();
-    const section = config.extensions.find((entry) => entry.name === name)?.section;
-    return (
-      <Suspense fallback={section === undefined ? null : <SectionLoading title={sectionTitle(section, lang, name)} />}>
-        <SectionPage name={name} splat={_splat} search={text} />
-      </Suspense>
-    );
-  },
+    return <SectionPage name={name} splat={_splat} search={text} />;
+  }, SectionPage),
 });
+
+/** The section's title while its script loads, from the address the route matched. */
+function SectionPending(): ReactNode {
+  const { section: name } = extensionSection.useParams();
+  const { config } = useApp();
+  const { lang } = useI18n();
+  const section = config.extensions.find((entry) => entry.name === name)?.section;
+  return section === undefined ? null : <SectionLoading title={sectionTitle(section, lang, name)} />;
+}
 
 const settings = createRoute({ getParentRoute: () => root, path: "/settings", component: SettingsSection });
 
@@ -552,7 +541,18 @@ const routeTree = root.addChildren([home, content.addChildren([contentTree, type
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {
-  return createRouter({ routeTree, basepath: "/admin", parseSearch: parseSearchWith(parseExactly), stringifySearch: stringifySearchWith(JSON.stringify, parseExactly), ...(history ? { history } : {}), defaultPreload: false, defaultErrorComponent: PageError });
+  return createRouter({
+    routeTree,
+    basepath: "/admin",
+    parseSearch: parseSearchWith(parseExactly),
+    stringifySearch: stringifySearchWith(JSON.stringify, parseExactly),
+    ...(history ? { history } : {}),
+    defaultPreload: false,
+    defaultPendingComponent: EditorLoading,
+    defaultPendingMs: PAGE_PENDING_MS,
+    defaultPendingMinMs: 0,
+    defaultErrorComponent: PageError,
+  });
 }
 
 export function memoryRouter(path: string) {

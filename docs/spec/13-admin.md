@@ -55,11 +55,11 @@ and the person's menu with [Settings](#settings) and Sign out.
   forgotten, and the assistant is never pushed away.
 
 **The bar**, from the left: the button for the panel, the address as steps, the modes, the save state, the
-[Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button always shows how many reviews wait,
-and while the panel is closed also that the assistant waits.
+[Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button shows how many reviews wait,
+and that the assistant waits while the panel is closed.
 
 - **Its shape goes by the room there is, measured in the text's own size**, so larger text gets the smaller shape and parts never
-  cover each other.
+  cover each other. A long title is cut with an ellipsis, never the action.
 - **F6** goes from the panel to the page, to the bar and to the entry's open drawer, and Shift+F6 the other way. Each part gets the focus
   where it last had it.
 - After a change of page the focus moves to the new page's main heading, so a screen reader hears where it is. A skip link leads to
@@ -81,7 +81,7 @@ What needs the person now, and what they were doing. The sections come in this o
   end of the text ([Write mode](#write-mode)).
 - With nothing at all it says how to begin, with New content.
 
-`/admin` opens the site's first page that the person may read. Where there is none it is a plain welcome that says how to begin.
+`/admin` opens the site's first page that the person may read. Where there is none, a plain welcome says how to begin.
 
 ### Find
 
@@ -119,24 +119,22 @@ A page is one person's from its first token until it is closed.
 
 ### Pages that load when opened
 
-Most pages are scripts of their own, from files named by their content. A tab opened before an upgrade asks for names the upgraded
-host no longer has.
+Most pages are scripts of their own, named by content. A tab opened before an upgrade asks for names the host no longer has.
 
-- **If the host now serves another build**, the tab reloads there by itself, once for each build, so hosts that answer with
-  different builds in turn never keep it reloading.
-- **In every other case** the page's place says that it couldn't load, with **Reload**, and the rest of the admin stays.
-- **It never reloads by itself when that would take work with it**: while the assistant has a turn on its way or unsent text, or when
-  the person has gone on to another page. Leaving a form writes what isn't saved, or asks, before the next page's script is asked for.
+- **A page's script loads before the page changes**, warmed on pointer or focus over a link: a fast one shows no loading state; a slow one after 200 ms.
+- **If the host now serves another build**, the tab reloads once per build, so hosts answering with different builds never keep it reloading.
+- **Otherwise** the page's place says it couldn't load, with **Reload**, and the rest stays.
+- **It never reloads when that would take work with it**: while the assistant has a turn on its way or unsent text, or when the person has gone to another page. Leaving a form saves or asks before the next page loads.
 - A part of a page in use never reloads it.
 
 ### The admin follows the chosen site
 
 With more than one site the **site switcher** offers **All sites** and each site, named by its label in the UI language, else its
 origin's host, else its id. The choice is per tab, and opening a page moves it to that page's site unless All sites was
-chosen. A new tab begins in the site the person used last on the device, else on All sites for someone who reaches several.
+chosen. A new tab begins in the site last used on the device, else All sites for someone who reaches several.
 
-- **A site's mark** is its favicon, read from the site's origin, else its letters on a tint picked from its id. The name is always beside it.
-- **Follow the choice:** Today, the Changesets list and Find, with the shared entries too. A site the person didn't choose leaves nothing out of them.
+- **A site's mark** is its favicon, read from the site's origin, else its letters on a tint picked from its id. The name is beside it.
+- **Follow the choice:** Today, the Changesets list and Find, with the shared entries too. A site not chosen leaves nothing out of them.
 - **New content** shows for anyone who may create something somewhere. Under All sites it asks which site.
 - **Across every site:** the media library, People, System and a changeset's page.
 - **One site always:** the page tree, a site's own types, its settings and its menus. Under All sites, Content is **Choose a site**, with a
@@ -272,7 +270,7 @@ site has no preview.
 A type marked **`[WriteMode]`** ([04](04-schema.md#editor-and-query-metadata)) opens in Edit as **one document** instead of its page. It is for
 articles, guides and other entries that are mostly writing. The layout comes from the model alone
 ([ADR 0038](../adr/0038-write-mode-is-laid-out-from-the-model-alone.md)), and a new entry has its type's
-[starting content](03-content-model.md#starting-content) already in place.
+[starting content](03-content-model.md#starting-content) in place.
 
 - **Every field without a `Group` is a place in the flow**, in form order. The first place, if a text field, is the **title**, and the
   text field right after it the **subtitle**. Rich text is written in place, a component list built in place as blocks, an asset is
@@ -298,7 +296,7 @@ assets never use it, and a region of the page can't be edited in place for these
   fields whose `requiresPermission` the person lacks. Nothing read-only is marked as required.
 - **An invariant field** says that all languages share it. A change in any language's form changes it for every one.
 - **In a changeset**, the fields it changes are marked.
-- **A problem with a list item itself** shows on the item, folded or open.
+- **A problem with a list item** shows on the item, folded or open.
 - **Focus moves nothing.** A message or hint that shows when a field is entered or left has its room beforehand. Otherwise what a
   person presses below moves before the press ends.
 - **A key press draws only the row it changes.** An editor that reads another field's value must subscribe to it.
@@ -308,7 +306,7 @@ assets never use it, and a region of the page can't be edited in place for these
 
 | Kind | Editor |
 |---|---|
-| `text` | An input; a textarea with `[MultiLine]`, or when the value already holds a line break (an input would drop it); `[Format]` (`email`, `url`, `color`, …) picks the input type |
+| `text` | An input; a textarea with `[MultiLine]`, or when the value holds a line break (an input would drop it); `[Format]` (`email`, `url`, `color`, …) picks the input type |
 | `number`, `decimal` | A number input (`decimal` keeps its string) |
 | `boolean` | A toggle |
 | `date`, `time`, `instant` | Native date and time inputs; instants in the browser's time zone, stored in UTC. An unreadable value is said at the field |
@@ -363,10 +361,10 @@ An attribute a node lacked is left out at its default, so loading and saving cha
 
 **The tools** of the text with the caret stand in one strip right over the bar, wherever on the stage the text is.
 
-- **The strip's room is always there** in Edit and Translate, for a type with rich text one may write, so nothing moves as the caret comes and goes. Without a caret it says how to
+- **The strip's room is there** in Edit and Translate, for a type with rich text one may write, so nothing moves as the caret comes and goes. Without a caret it says how to
   begin; on a phone only with the tools.
 - **A field in a popover beside its region** has its tools in the strip too. **The drawer, a dialog and a phone's field drawer keep them in the field**, since they cover the strip or stand apart from it.
-- **Undo** is always in sight, at the end.
+- **Undo** is in sight, at the end.
 - **Same as on the site**, or **Changed**, is said beside the tools, compared with the published version as the person types. Nothing is said where it isn't known or there is no room: an entry never published, a
   field all languages share in a type with languages, a field over the page, a narrow window.
 
@@ -416,7 +414,7 @@ it. Escape closes it and leaves the text. In write mode it also reaches the entr
   are held with the core's reason, and the rest is sent. One that names none (a blocking lease, say) holds them all; each can be
   tried again, changed or discarded.
 - **A changeset that closes under a writer** (published, scheduled, discarded, sent, or the entry taken out): what isn't saved goes on in the shared draft, in the same form;
-  a notice says so. The browser keeps it till then. Once published, it goes there by itself and says the entry is live, with a link.
+  a notice says so. The browser keeps it till then. Once published, it goes there and says the entry is live, with a link.
 - **Save a version** makes a checkpoint (`drafts.checkpoint`) with an optional note.
 - **Undo** is the field's own while it has the focus. Anything larger is History.
 - **Discard** removes the current layer's draft (`drafts.discard`), for one language or all, after a dry run; history keeps it.
@@ -602,7 +600,7 @@ A field opens over the page with the form's own editor: a popover on the first s
 - **One at a time:** a press on another region switches to its field.
 - **One lease per picture:** every row showing it shares one lease, claims and notice; under an open surface only the surface holds it.
 - **Phone:** a tap opens a bottom drawer; nothing is edited in place. It takes the field's height, at most half the view, keeping the region in view above. It stands on the keyboard; the drawer takes focus, not its input, so the keyboard doesn't cover the page before it is seen. A tap beside every region leaves it open.
-- **Closing keeps the changes**, already drafted: Done, a press elsewhere on the page, a swipe down.
+- **Closing keeps the changes**, already drafted: Done, a press elsewhere, a swipe down.
 - **Undo changes** takes back what the person changed since opening, keeping what someone else wrote meanwhile.
 - **Escape** closes it when nothing changed; else it asks in place of the buttons: Keep changes, Undo changes or Continue editing. An Escape that closes something inside it doesn't count.
 - **What isn't finished** ("12x" in a number, an unadded tag) is no value, so it isn't saved. Every way out asks first, and so does another entry, language, layer or mode that would take the field away.
@@ -838,7 +836,7 @@ People, Statistics, System, the person's own settings and a schema plan's approv
 For actors with `users.manage`: who can sign in, a page for each person, and **Invite…**. Every rule (a role needing
 every permission it grants, the target-permissions rule) stays the core's ([09](09-security.md#effective-rights)). Roles
 themselves aren't edited here. With `tokens.manage` the section also has **Connected apps** (`/admin/people/connections`): everyone's
-connections, each with whom it acts for, and Revoke. The section shows in the panel's foot and in Find with either permission, and opens on what the person may see.
+connections, each with whom it acts for, and Revoke. The section shows in the panel's foot and Find with either permission, and opens on what the person may see.
 `roles.manage` alone sets roles through the API and the CLI, not here.
 
 `/admin/people` lists `users.list` 50 at a time with Show more, `?q=` searching the id, email or name and `?state=` filtering. Each row has the
@@ -1027,7 +1025,7 @@ and approval decisions still come from dry runs.
 ### The model's labels
 
 - `[Display]` on types, fields, computed values and enum members gives the default labels (English by convention; a model written for one language may
-  use it). A group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. The other hints
+  use it). A group is named by its `Group` string, which is its label, and groups are ordered by where their first field is. The other hints
   for editing are in [04](04-schema.md#editor-and-query-metadata).
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
   `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field (a computed value's `{type}.{computed}` and `{type}.{computed}:description` use the same keys),
@@ -1069,7 +1067,7 @@ components, is `packages/admin/DESIGN.md`.
 - **The frame** is a light panel on the left and a dark bar along the foot of the window ([Structure](#structure)). The stage has no frame around the page. Forms and lists stand on
   white panels with hairline borders, never cards inside cards.
 - **Where edits go is a colour.** Working in any changeset gives the bar a teal edge and fills the switch, and teal marks what the changeset changes. The shared draft is neutral.
-- **Agents** are always named, with a spark beside the name. They get no colour of their own.
+- **Agents** are named, with a spark beside the name. They get no colour of their own.
 - **Attention** (a conflict to decide, a problem to fix) is amber, errors are red, and green is used sparingly. No state is told by colour alone.
 - **Type** is Figtree, bundled with the admin and its licence, for everything but code. No label is set in capitals.
 - **Light and dark** follow the system.

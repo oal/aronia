@@ -28,6 +28,8 @@ const hero: AssetStub<"image"> = {
   mediaType: "image/jpeg",
   width: 1200,
   height: 800,
+  duration: null,
+  createdAt: "2027-03-01T09:30:00Z",
   alt: "A lake at dawn",
   decorative: false,
   focalPoint: { x: 0.25, y: 0.5 },

@@ -196,7 +196,7 @@ state is said in words, with colour as a second channel.
 
 **Key Characteristics:**
 - Few colours, one job each: violet acts, teal means "in a changeset", amber asks for attention.
-- Where edits go is always visible in the frame, never only in a banner.
+- Where edits go shows in the frame, never only a banner.
 - Agents are named, with a spark; they get no colour.
 - White panels with hairlines on a cool ground; never cards inside cards.
 - Figtree for everything but code; sentence case everywhere.
@@ -212,7 +212,7 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 - **Midnight Bar** (`--bar` #0b0920, the site's night, `--bar-2` #252050 for what is hovered or open on it; dark #080716 / #1f1b40): the
   bar, and the person's initials in the panel. `--bar-ink` (#f1f2fb) and `--bar-dim` (#b6badc, the site's ink and ink-2) are its text,
   `--bar-line` (#6c66a6) its controls' edges and `--bar-focus` (white) its focus ring.
-- **The mark** is the Aronia berry itself (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows, with its dark-ground rim light so
+- **The mark** is the Aronia berry (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows, with its dark-ground rim light so
   its outline holds on the bar): the
   button that opens the panel. It is a picture, so no token colours it.
 
@@ -257,8 +257,8 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 **The One Changeset Colour Rule.** Every changeset is teal; a changeset has no colour of its own, and the shared draft
 is neutral (`--cs-shared*`). Teal means "edits go to a changeset" and nothing else.
 
-**The Named Agent Rule.** An agent is always shown by its name with the spark beside it (on a neutral disc as an
-avatar). It never gets a colour, a tinted box or a badge tone of its own.
+**The Named Agent Rule.** An agent is shown by its name with the spark beside it (on a neutral disc as an
+avatar). It never gets a colour, a tinted box or a badge tone.
 
 **The Site Mark Rule.** A site is shown by its name with its mark before it: its favicon, else its letters on its
 tint. The tint marks the site and nothing else: never a site's panels, rows or badges, and never a state.
@@ -304,7 +304,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **What a page puts in the bar:** `<BarSlot place="modes">`, `<BarSlot place="state">` (a `.bar-state`: a 16 px icon and a word) and
   `<BarSlot place="action">`, at most one main action. **The bar's size follows its own room in rem** (`data-size`: wide, medium, rows, small,
   phone, narrow, tight), so larger text makes it smaller. At `rows` the modes are a row over the rest. The page's name gives way before the
-  layer's.
+  layer's, and both before the action.
 - **What a page puts in the panel:** `<PanelSlot place="site">` or `<PanelSlot place="today">`, at the top of that tab.
 - **A low window** (560 px high or lower): the panel scrolls as one, its tabs staying at the top. Above that the assistant's
   conversation is at least 180 px high, and its tab scrolls when the rest doesn't fit.
@@ -314,7 +314,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **Focus stays clear of what stays:** `scroll-padding` on `html` covers the bar, by `--bar-height`.
 - **A phone's bar** (`small` and below) is one line: the panel's button, the page's name over where edits go (one press for both, the
   "Edits go to" hidden visually), **Edit** as one button (`.bar-mode`, filled while on), the main action and "…" with the rest. Words have a
-  short form (`.bar-short`), and a save state is its icon. On the narrowest, the name has a row of its own.
+  short form (`.bar-short`), and a save state is its icon. On the narrowest, the name has a row.
 - **Phone (820 px and below, or a coarse pointer):** targets are 44 px and inputs 16 px, or iOS zooms the page. The page is first, with the
   panel closed. A dialog's buttons stay at its foot. `index.html` asks for the whole screen (`viewport-fit=cover`), so the bar, the
   panel and the stage keep clear of the safe areas.
@@ -425,7 +425,7 @@ by the text, `spark` among them.
 - **Marks** (`.tree-mark`) are 22 px squares at the row's end: a pencil on the amber of a shared draft, layers on the changeset's teal, and
   plain locks and rings. Their words are visually hidden and in the title.
 - **Actions** (`.tree-act`, 28 px, 34 × 44 px on touch) take their room when the row is hovered, focused or open. With no hover only the
-  "…" menu shows, always.
+  "…" menu shows.
 - **A folded page with the open one under it** has the `--accent-soft` fill and a 1 px `--accent` line around it, weaker than the open page's own.
 - **The rest of a level** is one line in `--accent` with the list icon ("All 2,140"), and under it a 12 px line in `--text-2` while part of
   the level isn't read.
@@ -456,7 +456,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   a red `*` after a required field's label and a 16 px grey globe after a shared (invariant) one's, explained by
   `.form-legend` above the form and said in the field's `aria-describedby`; in a language other than the site's first,
   a writable shared field has "Shared by all languages" beside its globe (`.field-shared-text`, 12 px, `--text-3`),
-  always, so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
+  so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
   empty picture place, the globe is alone. No "Optional".
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
   a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
@@ -465,7 +465,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   only what has it, and hides a selected component's outline.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
-  until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
+  until focus or a click leaves it. A group editor's group takes the focus, without a ring. A list item reached
   for a problem of its own (`.item-card[data-target]`) has the edge on its card, and its toggle takes the focus.
 - **Edited on the page** (`.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
   edits the field in place, and `.field-on-page` beside the label ("Being edited on the page").
@@ -488,8 +488,8 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **The assistant's mark** (`.waits-mark`): on its tab, and on the panel's button while the panel is closed. 18 px round and amber
   with "?" for a question or "!" for a turn that didn't finish; a 10 px dot for an answer, violet on the tab and `--bar-ink` on the bar.
 - **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
-  `--on-accent` and 600; smaller in the foot, a long name cut.
-- **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis.
+  `--on-accent` and 600; smaller and in one row in the foot, a long name cut.
+- **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis; the bar-end never shrinks.
 - **The drawer's tabs** are the panel's control; a problem count is an amber token.
 
 ### The working-in switch (signature)
@@ -503,7 +503,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
   over a hairline.
 - **Extension** (`extensions/shared`): `Dialog` body scrolls; a 480 px `Drawer`
-  keeps head and foot, draws its `Toast` keeps the page's live region.
+  keeps head and foot, draws its `Toast` too, and the page's live region stays.
 - **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
   title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
   ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the
@@ -551,7 +551,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **Work in** (`.assistant-work-in`): a select under the welcome, its consequence under it in `--text-xs`.
 
 ### A field over the page
-One surface in three places, over the stage (`editor/surface/FieldSurface.tsx`). Its parts are always the same:
+One surface in three places, over the stage (`editor/surface/FieldSurface.tsx`). Its parts are the same:
 the name (`.field-surface-title`, `--text-md` bold) with **All of {list}** (`.field-surface-crumb`, `--accent`) above it and
 **All fields** as an icon at its end; the form's own rows; a foot with the save state, **Undo changes** (quiet, only
 once something changed) and **Done** (primary). A single field's label isn't repeated under the name.
@@ -580,7 +580,7 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
   list ends in a line with a dashed underline (**Add to {label}**). An empty picture is a dashed `--radius-lg` box on
   `--surface-2` saying what it is. A chosen one has its name and facts under it, never beside it.
 - **Back to where you were**: a pill in `--text` on `--surface` at the document's foot, sticky, with **Esc** as a `kbd`,
-  only while there is somewhere to go back to.
+  while there is somewhere to go back to.
 - **The `/` and `@` menus** (`.slash-menu`, every layout): one listbox at the caret, `min(340px, 100vw - 16px)` wide and
   at most 380 px high, the popover's surface, shadow and radius; groups with a small heading ("In the text", "Elsewhere
   in this article"; for `@`, "Entries"), each item an icon in a 28 px tile, its name and, quieter, its shortcut or where
@@ -636,7 +636,7 @@ row opens inside the table's card, on `--surface-2`, never in a dialog; addresse
   a phone the buttons go under the words.
 
 ### The toast
-`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar and the notes on it: what was just done, one action, and a
+`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar and the notes on it: what was done, one action, and a
 close button. It never leaves by itself and there is one at a time. Use it where there is something to take back (**Undo**), and where
 the publish dialog is done: that it is live, or which changeset the work went to (**Open the changeset**).
 

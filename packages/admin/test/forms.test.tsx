@@ -694,7 +694,7 @@ describe("the inbox while people work", () => {
     await screen.findByText("Submission deleted.");
     await waitFor(() => expect(rows()).toHaveLength(5));
     expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 }).textContent).toBe("Grace <b>Hopper</b>");
-    expect(screen.getByTestId("submission-detail").contains(document.activeElement)).toBe(true);
+    await waitFor(() => expect(within(screen.getByTestId("submission-detail")).getByRole("heading", { level: 2 })).toBe(document.activeElement));
   });
 
   it("closes an open submission when the filter changes", async () => {

@@ -70,6 +70,32 @@ public sealed class GraphQLEndpointTests
     }
 
     [Fact]
+    public async Task An_asset_stubs_duration_and_upload_time_are_read_over_GraphQL()
+    {
+        await using var host = await SampleContent.StartAsync();
+        byte[] mp4 = [0, 0, 0, 0x18, (byte)'f', (byte)'t', (byte)'y', (byte)'p', (byte)'i', (byte)'s', (byte)'o', (byte)'m', 0, 0, 0, 0];
+        var uploaded = (await MediaTests.UploadAsync(host, mp4, "Tour.mp4", "application/octet-stream")).Expect(HttpStatusCode.Created).Json["blob"]!;
+        var sha = (string)uploaded["sha256"]!;
+        var uploadedAt = (string)uploaded["createdAt"]!;
+        await Database.ExecuteAsync(host, "UPDATE aronia.blobs SET duration = $1 WHERE sha256 = $2", 42.5, sha);
+        var video = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "video",
+            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["title"] = "Tour" },
+        });
+        var article = SampleContent.Id("autumn-layering");
+        (await host.Authoring.PatchJson($"entries/{article}", new JsonObject { ["locale"] = "en", ["set"] = new JsonObject { ["video"] = video } })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"entries/{article}/publish")).Expect(HttpStatusCode.OK);
+
+        var (response, body) = await GetAsync(host, $$"""{ entry(id: "{{article}}") { ... on Article { video { url mediaType duration createdAt } } } }""");
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(body["errors"]);
+        var stub = body["data"]!["entry"]!["video"]!;
+        Assert.Equal(("video/mp4", 42.5, uploadedAt), ((string?)stub["mediaType"], (double?)stub["duration"], (string?)stub["createdAt"]));
+        Assert.NotNull(stub["url"]);
+    }
+
+    [Fact]
     public async Task Errors_follow_GraphQL_over_HTTP()
     {
         await using var host = await SampleContent.StartAsync();

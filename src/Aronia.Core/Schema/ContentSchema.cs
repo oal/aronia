@@ -31,7 +31,7 @@ public enum FieldKind
     Geo,
     Json,
 
-    /// <summary>An asset's blob: <c>{ "sha256", "name", "focalPoint", "mediaType", "size", "width", "height", "duration" }</c>.</summary>
+    /// <summary>An asset's blob: <c>{ "sha256", "name", "focalPoint", "mediaType", "size", "width", "height", "duration", "createdAt" }</c>.</summary>
     Blob,
 }
 

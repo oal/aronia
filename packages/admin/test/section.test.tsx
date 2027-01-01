@@ -95,6 +95,8 @@ describe("a long section", () => {
     fireEvent.click(within(await screen.findByTestId("section-list")).getAllByRole("link")[3]!);
     await waitFor(() => expect(router.state.location.pathname).toContain("/entries/"));
     const id = router.state.location.pathname.split("/").at(-1)!;
+    // The editor's script is loaded before the page changes (13, Pages that load when opened): wait for the list to go.
+    await waitFor(() => expect(screen.queryByTestId("section-list")).toBeNull());
     await act(() => router.history.back());
     await screen.findByTestId("section-list");
     await waitFor(() => expect(document.activeElement?.getAttribute("href")).toContain(id));
