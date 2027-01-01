@@ -34,7 +34,7 @@ export interface JsonLdIds {
   breadcrumbs: string;
 }
 
-/** What a template's `jsonLd` gets beside its entry. */
+/** What a template's or a component view's `jsonLd` gets beside its entry. */
 export interface JsonLdContext {
   /** The page's absolute canonical URL. */
   url: string;
@@ -57,8 +57,10 @@ export interface JsonLdOptions extends CanonicalOptions {
    * `logo` and `image` values are made absolute on the page's origin; the object given is not changed.
    */
   organization?: JsonLdInput | null;
-  /** What the page is about. */
+  /** What the page is about: the nodes its template adds, the main one first. */
   pieces?: JsonLdPieces;
+  /** What the page's component views add, after the template's nodes in the order they render. None of them is what the page is about. */
+  componentPieces?: readonly JsonLdPieces[];
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -107,10 +109,11 @@ const typeName = (node: JsonLdNode): string => {
 };
 
 /**
- * A page's structured data: a graph of the site (`WebSite`), who publishes it, the page (`WebPage`), its breadcrumbs and
- * the template's own nodes, joined by `@id`. The first of the template's nodes is what the page is about
- * (`mainEntityOfPage`). A node with the `@id` of another is merged into it, its properties winning, so a template can make
- * the page a `ContactPage`. Null when the page has no absolute URL (the site has no origin here, and no `baseUrl`).
+ * A page's structured data: a graph of the site (`WebSite`), who publishes it, the page (`WebPage`), its breadcrumbs, the
+ * template's own nodes and the component views', joined by `@id`. The first of the template's nodes is what the page is
+ * about (`mainEntityOfPage`); a component view's nodes come after the template's and never become the main entity. A node
+ * with the `@id` of another is merged into it, its properties winning, so a template can make the page a `ContactPage`.
+ * Null when the page has no absolute URL (the site has no origin here, and no `baseUrl`).
  */
 export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {}): JsonLdGraph | null {
   // The page's own URL says where the site is; one it gives in its place (`canonical`) may be on another host.
@@ -174,21 +177,30 @@ export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {
   }
 
   // The organization's own id, when the site gave it one, is the one templates refer to.
-  const given = options.pieces?.({ url, ids: { ...ids, organization: organization?.["@id"] ?? ids.organization }, absolute: (path) => (path ? absolute(withoutMarks(path), base) : null) });
-  const pieces = (Array.isArray(given) ? given : [given]) as readonly (JsonLdInput | null | undefined)[];
+  const context: JsonLdContext = { url, ids: { ...ids, organization: organization?.["@id"] ?? ids.organization }, absolute: (path) => (path ? absolute(withoutMarks(path), base) : null) };
+  const fallbackId = (named: JsonLdNode): string => {
+    const id = `${url}#${typeName(named)}`;
+    let unique = id;
+    for (let n = 2; nodes.some((other) => other["@id"] === unique); n++) unique = `${id}-${n}`;
+    return unique;
+  };
+  const piecesOf = (given: JsonLdInput | readonly (JsonLdInput | null | undefined)[] | null | undefined) =>
+    (Array.isArray(given) ? given : [given]) as readonly (JsonLdInput | null | undefined)[];
+  const given = options.pieces?.(context);
   const automatic = new Set(nodes);
   let main = false;
-  for (const piece of pieces) {
-    const node = add(piece, (named) => {
-      const id = `${url}#${typeName(named)}`;
-      let unique = id;
-      for (let n = 2; nodes.some((other) => other["@id"] === unique); n++) unique = `${id}-${n}`;
-      return unique;
-    });
+  for (const piece of piecesOf(given)) {
+    const node = add(piece, fallbackId);
     // The first node that isn't a change to one of the page's own is what the page is about.
     if (node === null || main || automatic.has(node)) continue;
     main = true;
     node["mainEntityOfPage"] ??= { "@id": ids.page };
+  }
+  // Component views' nodes follow the template's in render order, and are never what the page is about.
+  for (const component of options.componentPieces ?? []) {
+    for (const piece of piecesOf(component(context))) {
+      add(piece, fallbackId);
+    }
   }
   return { "@context": "https://schema.org", "@graph": nodes };
 }

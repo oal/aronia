@@ -57,7 +57,7 @@ const handsOut: Record<string, ((named: Named, use: (client: AroniaClient<Schema
   withRequest: (named, use) => server.withRequest(bare, use, { ...options, ...named }),
   // What a page renders with.
   ...Object.fromEntries(
-    ["AroniaPreview", "AroniaStatistics", "ComponentItem", "ComponentList", "FieldHint", "Form", "Image", "PageProvider", "PageTemplate", "PreviewProvider", "RichText", "defineTemplates", "pageHead", "seoHead", "stegaClean", "stegaDecode", "stegaEncode", "stegaSplit", "useEditable", "usePage", "usePreview"]
+    ["AroniaPreview", "AroniaStatistics", "ComponentItem", "ComponentList", "FieldHint", "Form", "Image", "PageProvider", "PageTemplate", "PreviewProvider", "RichText", "componentJsonLd", "defineComponentView", "defineTemplates", "pageHead", "seoHead", "stegaClean", "stegaDecode", "stegaEncode", "stegaSplit", "useEditable", "usePage", "usePreview"]
       .map((name) => [name, null]),
   ),
 };

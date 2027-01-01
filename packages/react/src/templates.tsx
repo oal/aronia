@@ -20,10 +20,11 @@ export interface TemplateHead {
   image?: ShareImage | null;
 }
 
-/** A template: a component, optionally with functions for its entry type: `head`, and `jsonLd` for what the page is about (its structured data). */
+/** A template: a component, optionally with functions for its entry type: `head`, `jsonLd` for what the page is about (its structured data), and `componentJsonLd` for what its component views add. */
 export type Template<S extends SchemaShape, K extends S["pageTypes"]> = ComponentType<TemplateProps<S, K>> & {
   head?: (entry: EntryOf<S, K>) => TemplateHead;
   jsonLd?: (entry: EntryOf<S, K>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
+  componentJsonLd?: (entry: EntryOf<S, K>, context: JsonLdContext) => ReturnType<JsonLdPieces>;
 };
 
 /** One template per page type: a page type without one is a type error, unless the registry has a `fallback`. */
@@ -83,6 +84,8 @@ export interface PageHead {
   image?: ShareImage | null;
   /** The template's `jsonLd` for this page, when it has one. */
   jsonLd?: JsonLdPieces;
+  /** The template's `componentJsonLd` for this page, when it has one: what its component views add after the template's nodes. */
+  componentJsonLd?: JsonLdPieces;
 }
 
 /**
@@ -101,5 +104,6 @@ export function pageHead<S extends SchemaShape>(templates: Templates<S>, page: R
       ...(own.image !== undefined ? { image: own.image } : {}),
     }),
     ...(template.jsonLd ? { jsonLd: (context: JsonLdContext) => template.jsonLd!(page.entry, context) } : {}),
+    ...(template.componentJsonLd ? { componentJsonLd: (context: JsonLdContext) => template.componentJsonLd!(page.entry, context) } : {}),
   };
 }

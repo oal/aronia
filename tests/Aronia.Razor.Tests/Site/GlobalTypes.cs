@@ -21,6 +21,10 @@ public sealed partial record Plain : IPage<Plain>, IPlain
 {
     [Title]
     public required string Heading { get; init; }
+
+    public Components<ISection> Sections { get; init; } = [];
+
+    public Component<Badge>? Feature { get; init; }
 }
 
 [Component("quote")]

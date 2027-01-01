@@ -12,6 +12,7 @@ interface Fixtures {
     page: ResolvedEntry<AnyEntry>;
     options: JsonLdOptions;
     pieces?: (JsonLdInput | null)[];
+    componentPieces?: (JsonLdInput | readonly (JsonLdInput | null | undefined)[] | null)[];
     absolute?: [string | null, string | null][];
     graph: JsonLdNode[] | null;
   }[];
@@ -30,6 +31,7 @@ describe("jsonLd", () => {
         for (const [path] of c.absolute ?? []) asked.push([path, absolute(path)]);
         return c.pieces ?? null;
       },
+      componentPieces: (c.componentPieces ?? []).map((part) => () => part),
     });
     expect(graph?.["@graph"] ?? null).toEqual(c.graph);
     expect(asked).toEqual(c.absolute ?? []);

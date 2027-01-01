@@ -188,6 +188,28 @@ public abstract class ComponentView<T> : SiteComponent where T : IComponent
 
     /// <summary>The placeholder hint of an empty field in preview: <c>@Hint(b =&gt; b.Text)</c>. Null outside a preview or without one.</summary>
     protected RenderFragment? Hint(Expression<Func<T, object?>> field) => HintHere(field);
+
+    private bool _registered;
+
+    /// <summary>
+    /// What this component adds to the page's structured data (docs/spec/07-frontend.md#structured-data): schema.org nodes
+    /// with a <c>@type</c>, only what the component shows. They come after the template's nodes and never become what the
+    /// page is about, in the order Blazor renders the views: all views at one nesting level in tree order, then the views
+    /// nested in them. Null and empty values are left out, so optional fields need no conditions. It is asked once, when
+    /// the page has finished rendering.
+    /// </summary>
+    protected virtual IEnumerable<JsonObject?> JsonLd(JsonLdContext context) => [];
+
+    /// <inheritdoc/>
+    public override Task SetParametersAsync(ParameterView parameters)
+    {
+        if (!_registered)
+        {
+            _registered = true;
+            Request.ComponentJsonLd.Add(JsonLd);
+        }
+        return base.SetParametersAsync(parameters);
+    }
 }
 
 /// <summary>The site's 404 page: a Razor component with <c>@inherits NotFoundTemplate</c>. Without one, visitors get a plain line of text.</summary>

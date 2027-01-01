@@ -3,7 +3,7 @@ import { act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, expectTypeOf, it, vi } from "vitest";
-import type { Component, Entry, ResolvedEntry } from "@aronia-cms/client";
+import type { Component, Entry, JsonLdContext, ResolvedEntry } from "@aronia-cms/client";
 import type { RichText as RichTextValue } from "@aronia-cms/richtext";
 import {
   ComponentItem,
@@ -12,6 +12,8 @@ import {
   PageTemplate,
   PreviewProvider,
   RichText,
+  componentJsonLd,
+  defineComponentView,
   defineTemplates,
   usePage,
   type ComponentViewProps,
@@ -373,5 +375,60 @@ describe("usePage and PageProvider", () => {
     expectTypeOf<Page["breadcrumbs"][number]["sys"]["locale"]>().toEqualTypeOf<"en" | "nb" | null | undefined>();
     expectTypeOf<TemplateProps<LocalizedSchema, "landingPage">["entry"]["locale"]>().toEqualTypeOf<"en" | "nb">();
     expectTypeOf<TemplateProps<LocalizedSchema, "landingPage">["page"]["route"]["locale"]>().toEqualTypeOf<"en" | "nb">();
+  });
+});
+
+describe("componentJsonLd", () => {
+  const context: JsonLdContext = {
+    url: "https://www.example.com/en/hello",
+    ids: {
+      page: "https://www.example.com/en/hello",
+      website: "https://www.example.com/#website",
+      organization: "https://www.example.com/#organization",
+      breadcrumbs: "https://www.example.com/en/hello#breadcrumbs",
+    },
+    absolute: (path) => (path ? new URL(path, "https://www.example.com").href : null),
+  };
+
+  it("collects each view's static jsonLd in component order, and a nested view's after its parent's", () => {
+    const HeroBase = ({ fields }: ComponentViewProps<Hero>) => <h2>{fields.headline}</h2>;
+    const QuoteBase = ({ fields }: ComponentViewProps<Quote>) => <q>{fields.text}</q>;
+    const ColumnsBase = ({ fields, edit }: ComponentViewProps<Columns>) => (
+      <ComponentList items={fields.items} of={edit} field="items" components={{ hero: HeroBase, quote: QuoteBase }} />
+    );
+    const HeroWithJsonLd = defineComponentView(HeroBase, (fields, ctx, component) => ({
+      "@type": "VideoObject",
+      "@id": `${ctx.url}#${component.key}`,
+      name: fields.headline,
+    }));
+    const QuoteWithJsonLd = defineComponentView(QuoteBase, (fields, ctx, component) => ({
+      "@type": "Quotation",
+      "@id": `${ctx.url}#${component.key}`,
+      text: fields.text,
+    }));
+    const ColumnsWithJsonLd = defineComponentView(ColumnsBase, (fields, ctx, component) => ({
+      "@type": "ItemList",
+      "@id": `${ctx.url}#${component.key}`,
+      itemListElement: componentJsonLd(fields.items, { hero: HeroWithJsonLd, quote: QuoteWithJsonLd }, ctx),
+    }));
+    const views = { hero: HeroWithJsonLd, quote: QuoteWithJsonLd, columns: ColumnsWithJsonLd };
+    expect(componentJsonLd(article.fields.sections, views, context)).toEqual([
+      { "@type": "VideoObject", "@id": "https://www.example.com/en/hello#h", name: "Hi" },
+      { "@type": "Quotation", "@id": "https://www.example.com/en/hello#q", text: "So" },
+      {
+        "@type": "ItemList",
+        "@id": "https://www.example.com/en/hello#c",
+        itemListElement: [{ "@type": "Quotation", "@id": "https://www.example.com/en/hello#in", text: "So" }],
+      },
+    ]);
+  });
+
+  it("leaves out views without jsonLd and null results, and takes one component or a list", () => {
+    const Base = ({ fields }: ComponentViewProps<Quote>) => <q>{fields.text}</q>;
+    expect(componentJsonLd(article.fields.box, { quote: Base }, context)).toEqual([]);
+    const Without = defineComponentView(Base, () => null);
+    expect(componentJsonLd(article.fields.box, { quote: Without }, context)).toEqual([]);
+    const WithOne = defineComponentView(({ fields }: ComponentViewProps<Quote>) => <q>{fields.text}</q>, (fields) => ({ "@type": "Quotation", text: fields.text }));
+    expect(componentJsonLd(article.fields.box, { quote: WithOne }, context)).toEqual([{ "@type": "Quotation", text: "So" }]);
   });
 });

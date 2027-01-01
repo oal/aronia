@@ -180,6 +180,9 @@ public sealed partial class SiteRequest
     /// <summary>What the page's template adds to its structured data.</summary>
     internal Func<JsonLdContext, IEnumerable<JsonObject?>>? JsonLd { get; set; }
 
+    /// <summary>What the page's component views add to its structured data, in the order they rendered.</summary>
+    internal List<Func<JsonLdContext, IEnumerable<JsonObject?>>> ComponentJsonLd { get; } = [];
+
     /// <summary>What the page shows: a component with its parameters.</summary>
     internal (Type Component, IReadOnlyDictionary<string, object?> Parameters) Body { get; set; }
 

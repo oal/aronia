@@ -3,6 +3,11 @@
 @inherits PageTemplate<IPlain>
 <PageTitle>Plain: @Entry.Heading</PageTitle>
 <h1>@Entry.Heading</h1>
+@if (Entry is Plain plain)
+{
+    <ComponentList Items="plain.Sections" Field="@nameof(Plain.Sections)" />
+    <ComponentItem Value="plain.Feature" Field="@nameof(Plain.Feature)" />
+}
 @if (Entry.Heading == "Form")
 {
     <form method="post" action="/contact"><AntiforgeryToken /></form>

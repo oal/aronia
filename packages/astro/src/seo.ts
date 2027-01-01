@@ -70,6 +70,8 @@ export function seoHead(
     organization?: JsonLdInput | null;
     /** What the page is about, for the structured data (`pageHead` gives the template's); `false` writes none at all. */
     jsonLd?: JsonLdPieces | false;
+    /** What the page's component views add, after the template's nodes in the order they render (`pageHead` gives the template's). */
+    componentJsonLd?: JsonLdPieces;
   } = {},
 ): AroniaHead {
   const baseOptions: BaseOptions = {
@@ -100,6 +102,7 @@ export function seoHead(
       ...(options.siteName !== undefined ? { siteName: options.siteName } : {}),
       ...(options.organization !== undefined ? { organization: options.organization } : {}),
       ...(options.jsonLd ? { pieces: options.jsonLd } : {}),
+      ...(options.componentJsonLd ? { componentPieces: [options.componentJsonLd] } : {}),
     }),
   };
 }
