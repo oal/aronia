@@ -141,6 +141,7 @@ internal sealed class AddLocaleHandler : IOperationHandler<AddLocale, EntryWrite
                 [new DraftCompletion.PartWrite(part, outcome.Snapshot, variantFields, variantFields)
                 {
                     RowFields = variantFields,
+                    WrittenFields = [.. outcome.ChangedFields.Where(f => type.Variant.FindField(f) is not null)],
                     InsertPart = insert,
                     VariantCreated = new VariantCreatedPayload(locale, op.From),
                     VariantCreatedAfterSave = true,

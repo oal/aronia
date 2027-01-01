@@ -462,7 +462,7 @@ internal static class EntryWrites
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
         IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null,
         IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null, bool carriedOnly = false, bool checkAccess = true,
-        Action<VersionRow>? onCheckpoint = null, IReadOnlyDictionary<string, JsonNode?>? bases = null)
+        Action<VersionRow>? onCheckpoint = null, IReadOnlyDictionary<string, JsonNode?>? bases = null, IEnumerable<string>? writtenFields = null)
     {
         if (autosave)
         {
@@ -492,7 +492,7 @@ internal static class EntryWrites
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
-        var changed = part.ChangedAt(fields, viewChanged);
+        var changed = part.ChangedAt(fields, writtenFields ?? viewChanged);
         schema.CarryInto(fields, part.RawCarried);
         if (unknownChanged is not null)
         {

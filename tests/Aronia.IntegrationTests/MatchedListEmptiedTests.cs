@@ -285,6 +285,23 @@ public sealed class MatchedListEmptiedTests
         Assert.Contains("inputs", deDraft["changedFields"]!.AsArray().Select(f => (string?)f));
     }
 
+    /// <summary>
+    /// A language added while the list it starts from is empty does not edit the matched list: its draft lists only
+    /// the fields it actually gave.
+    /// </summary>
+    [Fact]
+    public async Task Adding_a_language_with_an_empty_matched_list_does_not_edit_the_list()
+    {
+        await using var host = await StartThreeLocalesAsync();
+        var id = await CreateAsync(host);
+
+        (await AddLocaleAsync(host, id, "nb")).Expect(HttpStatusCode.Created);
+
+        var drafts = (await host.Authoring.GetJson($"entries/{id}/drafts")).Expect(HttpStatusCode.OK).Json["items"]!.AsArray();
+        var nbDraft = Assert.Single(drafts.OfType<JsonObject>(), d => (string?)d["locale"] == "nb" && d["changeset"] is null);
+        Assert.DoesNotContain("inputs", nbDraft["changedFields"]!.AsArray().Select(f => (string?)f));
+    }
+
     /// <summary>An unrelated write after emptying keeps the removal recorded.</summary>
     [Fact]
     public async Task An_unrelated_write_after_emptying_keeps_the_removal()
