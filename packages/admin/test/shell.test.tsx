@@ -5,6 +5,7 @@ import { Frame } from "../src/components/Shell.js";
 import { BarSlot, PanelSlot } from "../src/components/frame.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { libraryHost } from "../testing/fixtures.js";
+import { formsHost } from "../testing/formsFixtures.js";
 import { StoryRouter } from "../testing/StoryRouter.js";
 import { accessOf, axeViolations, fakeHost, renderAt, servicesFor, sizeWindow, type Answer, type Call, type Json } from "./harness.js";
 
@@ -231,6 +232,26 @@ describe("focus", () => {
     const heading = await screen.findByRole("heading", { level: 1, name: "Requests" });
     await waitFor(() => expect(document.activeElement).toBe(heading));
     expect(heading.getAttribute("tabindex")).toBe("-1");
+  });
+
+  it("focuses a lazy page's heading and sets its title when it opens", async () => {
+    renderAt("/admin/changesets", fakeHost(formsHost()));
+    await screen.findByRole("heading", { level: 1, name: "Requests" });
+    fireEvent.click(await screen.findByRole("link", { name: "Forms" }));
+    const heading = await screen.findByRole("heading", { level: 1, name: "Forms" });
+    await waitFor(() => expect(document.activeElement).toBe(heading));
+    await waitFor(() => expect(document.title).toBe("Forms · Aronia"));
+  });
+
+  it("warms a page's script when focus reaches its link, without opening it", async () => {
+    const { router } = renderAt("/admin/", fakeHost(() => undefined));
+    await screen.findByRole("heading", { level: 1, name: "Hello, Ola" });
+    const link = await screen.findByRole("link", { name: "People" });
+    const component = router.routesById["/people/"]!.options.component as unknown as { warm?: () => void };
+    const warm = vi.spyOn(component, "warm");
+    act(() => link.focus());
+    expect(warm).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("heading", { level: 1, name: "Hello, Ola" })).toBeTruthy();
   });
 
   it("goes between the panel, the page and the bar with F6, and back with Shift+F6, past a closed panel", async () => {
