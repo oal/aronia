@@ -3,7 +3,10 @@
 // drawn outside the dialog's element (a select's list, a toast, a dialog of the admin's own) keeps the focus it has.
 import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 
-/** A closing list or dialog gives the focus back a moment after it is gone, so it counts as lost only twice in a row. */
+/**
+ * A closing list or dialog gives the focus back in the next frame, so it counts as lost only twice in a row, the second
+ * time in a frame after this long. Time alone isn't enough: on a busy computer the frame may come later.
+ */
 const LOOK_MS = 50;
 
 export interface OpenOverlay {
@@ -54,18 +57,24 @@ export function useOverlayFocus(ref: RefObject<HTMLElement | null>, kind: OpenOv
     if (element === null) return;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const look = (again: boolean) => {
+    let frame = 0;
+    const lost = () => element.isConnected && !isCovered(element) && isLost(element);
+    const stop = () => {
       clearTimeout(timer);
-      timer = setTimeout(
-        () => {
-          if (!element.isConnected || isCovered(element) || !isLost(element)) return;
-          if (again) element.focus({ preventScroll: true });
-          else look(true);
-        },
-        again ? LOOK_MS : 0,
-      );
+      cancelAnimationFrame(frame);
     };
-    const onChange = () => look(false);
+    const takeIfLost = () => {
+      if (lost()) element.focus({ preventScroll: true });
+    };
+    const onChange = () => {
+      stop();
+      timer = setTimeout(() => {
+        if (!lost()) return;
+        timer = setTimeout(() => {
+          frame = requestAnimationFrame(takeIfLost);
+        }, LOOK_MS);
+      }, 0);
+    };
     const overlay: OpenOverlay = { element, kind, dismiss: () => latest.current(), look: onChange };
     setOpen([...open, overlay]);
     element.addEventListener("focusout", onChange);
@@ -79,7 +88,7 @@ export function useOverlayFocus(ref: RefObject<HTMLElement | null>, kind: OpenOv
     return () => {
       element.removeEventListener("focusout", onChange);
       observer.disconnect();
-      clearTimeout(timer);
+      stop();
       setOpen(open.filter((other) => other !== overlay));
       open.at(-1)?.look();
     };
