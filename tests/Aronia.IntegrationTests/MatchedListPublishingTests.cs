@@ -1567,4 +1567,151 @@ public sealed class MatchedListPublishingTests
         }
         Assert.True(found, "a changeset checkpoint of nb holds its removed text");
     }
+
+    private static async Task<string> GermanChangesetFormAsync(AroniaTestHost host, bool enPublished, bool enSharedDraft = true)
+    {
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"), Input("c", "C en"));
+        (await AddLocaleAsync(host, id, "de", Fields("Form de", Input("a", "A de"), Input("b", "B de"), Input("c", "C de")), "en"))
+            .Expect(HttpStatusCode.Created);
+        if (enPublished)
+        {
+            (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+            if (enSharedDraft)
+            {
+                (await PatchAsync(host, id, "en", new JsonObject { ["title"] = "Form en shared" })).Expect(HttpStatusCode.OK);
+            }
+        }
+        else
+        {
+            // Publish only the invariant part, so the entry can publish de first while en stays a shared draft.
+            (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray(), ["invariant"] = true })).Expect(HttpStatusCode.OK);
+        }
+        return id;
+    }
+
+    private static async Task<List<string?>> PublishGermanChangesetAsync(AroniaTestHost host, string id, JsonArray ops, bool scheduled)
+    {
+        var changeset = await CreateChangesetAsync(host, "German change");
+        (await PatchAsync(host, id, "de", new JsonObject(), changeset, ops)).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("en") }))
+            .Expect(HttpStatusCode.OK);
+        if (scheduled)
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = At(host, TimeSpan.FromHours(1)) }))
+                .Expect(HttpStatusCode.OK);
+            host.Clock.Advance(TimeSpan.FromHours(2));
+            Assert.True(await RunDueAsync(host) >= 1);
+        }
+        else
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+        }
+        return Keys(await EntryAsync(host, id, "en"));
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("b")]
+    [InlineData("c")]
+    public async Task First_publish_of_de_removing_an_item_keeps_en_in_order(string removed)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await GermanChangesetFormAsync(host, enPublished: true);
+        var keys = await PublishGermanChangesetAsync(host, id, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = removed }), scheduled: false);
+        Assert.Equal(["a", "b", "c"], keys);
+    }
+
+    [Theory]
+    [InlineData("a")]
+    [InlineData("b")]
+    [InlineData("c")]
+    public async Task First_publish_of_de_removing_an_item_keeps_a_shared_only_ens_order(string removed)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await GermanChangesetFormAsync(host, enPublished: false);
+        var keys = await PublishGermanChangesetAsync(host, id, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = removed }), scheduled: false);
+        Assert.Equal(["a", "b", "c"], keys);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task First_publish_of_de_with_en_published_and_no_shared_draft_keeps_en_in_order(bool scheduled)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await GermanChangesetFormAsync(host, enPublished: true, enSharedDraft: false);
+        var keys = await PublishGermanChangesetAsync(host, id, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = "a" }), scheduled);
+        Assert.Equal(["a", "b", "c"], keys);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task First_publish_of_de_adding_an_item_carries_it_to_en(bool enPublished, bool scheduled)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await GermanChangesetFormAsync(host, enPublished);
+        var keys = await PublishGermanChangesetAsync(host, id, new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("d", "D de") }), scheduled);
+        Assert.Equal(["a", "b", "c", "d"], keys);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task First_publish_of_de_moving_an_item_carries_the_move_to_en(bool enPublished)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await GermanChangesetFormAsync(host, enPublished);
+        var keys = await PublishGermanChangesetAsync(host, id, new JsonArray(
+            new JsonObject { ["op"] = "move", ["path"] = "inputs", ["key"] = "b", ["before"] = "a" }), scheduled: false);
+        Assert.Equal(["b", "a", "c"], keys);
+    }
+
+    [Theory]
+    [InlineData(true, "a")]
+    [InlineData(true, "b")]
+    [InlineData(true, "c")]
+    [InlineData(false, "a")]
+    [InlineData(false, "b")]
+    [InlineData(false, "c")]
+    public async Task First_publish_of_de_in_a_scheduled_changeset_keeps_en_order(bool enPublished, string removed)
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await GermanChangesetFormAsync(host, enPublished);
+        var keys = await PublishGermanChangesetAsync(host, id, new JsonArray(
+            new JsonObject { ["op"] = "remove", ["path"] = "inputs", ["key"] = removed }), scheduled: true);
+        Assert.Equal(["a", "b", "c"], keys);
+    }
+
+    [Fact]
+    public async Task Publishing_an_added_item_leaves_one_waiting_in_another_languages_shared_draft_in_its_place()
+    {
+        ThreeLanguageModel.Use();
+        await using var host = await ThreeLanguageModel.StartAsync();
+        var id = await CreateAsync(host, "Form", Input("a", "A en"), Input("b", "B en"));
+        (await AddLocaleAsync(host, id, "de", Fields("Form de", Input("a", "A de"), Input("b", "B de")), "en")).Expect(HttpStatusCode.Created);
+        (await PublishAsync(host, id, new JsonObject { ["locales"] = new JsonArray("en", "de") })).Expect(HttpStatusCode.OK);
+        (await PatchAsync(host, id, "en", new JsonObject(), ops: new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["before"] = "a", ["value"] = Input("x", "X en") }))).Expect(HttpStatusCode.OK);
+
+        // de is published already, so the publish has an old version to compare with, and neither version has x.
+        var changeset = await CreateChangesetAsync(host, "German change");
+        (await PatchAsync(host, id, "de", new JsonObject(), changeset, new JsonArray(
+            new JsonObject { ["op"] = "insert", ["path"] = "inputs", ["value"] = Input("c", "C de") }))).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/entries/{id}/remove", new JsonObject { ["parts"] = new JsonArray("en") })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostJson($"changesets/{changeset}/publish")).Expect(HttpStatusCode.OK);
+
+        Assert.Equal(["x", "a", "b", "c"], Keys(await EntryAsync(host, id, "en")));
+    }
 }

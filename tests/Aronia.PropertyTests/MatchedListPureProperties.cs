@@ -130,6 +130,107 @@ public sealed class MatchedListPureProperties
         CheckRestore(version, current);
     }
 
+    /// <summary>
+    /// Languages that each hold items the others lack, at any place and level. The checks are the rules, not the way the core
+    /// finds a place: the writer's order holds in every language, nobody's items change places unless the writer moved one,
+    /// languages that were alike stay alike, and carrying the same change again changes nothing.
+    /// </summary>
+    [Fact]
+    public void Items_only_one_language_has_keep_their_place_when_another_is_carried_to_it()
+    {
+        Gen.Int[0, int.MaxValue].Sample(seed => RunOwnItemsCase(seed),
+            seed: SeedValue, iter: Iterations, threads: 1, print: seed => $"ARONIA_PROPERTY_SEED={seed}");
+    }
+
+    private static void RunOwnItemsCase(int seed)
+    {
+        var rng = new Random(seed);
+        var key = 0;
+        var text = 0;
+        var invariant = 0;
+        var before = new JsonArray([.. Enumerable.Range(0, rng.Next(0, 4)).Select(_ => MakeInput(rng, ref key, ref invariant, depth: 2))]);
+        var other = (JsonArray)before.DeepClone();
+        var after = (JsonArray)before.DeepClone();
+        for (var i = rng.Next(1, 5); i > 0; i--)
+        {
+            ApplyEdit(other, rng, ref key, ref text, ref invariant, "nb");
+        }
+        for (var i = rng.Next(1, 4); i > 0; i--)
+        {
+            ApplyEdit(after, rng, ref key, ref text, ref invariant, "en");
+        }
+        // A language published for the first time has no list before.
+        var old = rng.Next(3) == 0 ? [] : before;
+        try
+        {
+            var carried = MatchedLists.Carry(Schema, Field, MatchedContext.Entry, old, after, other).List;
+            var (writerLists, otherLists, resultLists) = (Orders(after), Orders(other), Orders(carried));
+            foreach (var (place, keys) in writerLists)
+            {
+                if (!resultLists[place].Where(keys.Contains).SequenceEqual(keys))
+                {
+                    throw new PropertyFailure($"{place}: the writer's order [{string.Join(", ", keys)}] became [{string.Join(", ", resultLists[place])}]");
+                }
+            }
+            foreach (var (place, keys) in otherLists)
+            {
+                if (!resultLists.TryGetValue(place, out var now))
+                {
+                    continue;
+                }
+                var writer = writerLists.GetValueOrDefault(place) ?? [];
+                var both = keys.Where(writer.Contains).ToList();
+                if (writer.Where(keys.Contains).SequenceEqual(both) && !now.Where(keys.Contains).SequenceEqual(keys.Where(now.Contains)))
+                {
+                    throw new PropertyFailure($"{place}: [{string.Join(", ", keys)}] became [{string.Join(", ", now)}], and the writer, with [{string.Join(", ", writer)}], moved nothing");
+                }
+                // Where the writer moved an item, one that only this language has stays before the next item both have.
+                foreach (var own in now.Where(k => keys.Contains(k) && !writer.Contains(k)))
+                {
+                    var next = keys.Skip(keys.IndexOf(own)).FirstOrDefault(both.Contains);
+                    if (next is not null && now.IndexOf(own) > now.IndexOf(next))
+                    {
+                        throw new PropertyFailure($"{place}: '{own}' stood before '{next}' in [{string.Join(", ", keys)}] and after it in [{string.Join(", ", now)}]; the writer has [{string.Join(", ", writer)}]");
+                    }
+                }
+            }
+            var again = MatchedLists.Carry(Schema, Field, MatchedContext.Entry, old, after, carried);
+            if (again.Changed)
+            {
+                throw new PropertyFailure($"carrying again changed {carried.ToJsonString()} to {again.List.ToJsonString()}");
+            }
+            var alike = (JsonArray)other.DeepClone();
+            FillTexts(alike, rng, ref text, "de");
+            var third = MatchedLists.Carry(Schema, Field, MatchedContext.Entry, old, after, alike).List;
+            if (StripTexts(third) != StripTexts(carried))
+            {
+                throw new PropertyFailure($"two languages that were alike differ: {StripTexts(carried)} and {StripTexts(third)}");
+            }
+        }
+        catch (Exception ex)
+        {
+            throw new PropertyFailure($"seed {seed}: {ex.Message}\nold: {old.ToJsonString()}\nafter: {after.ToJsonString()}\nother: {other.ToJsonString()}", ex);
+        }
+    }
+
+    /// <summary>The keys of every matched list, in order, by the item that holds the list.</summary>
+    private static Dictionary<string, List<string>> Orders(JsonArray root)
+    {
+        static List<string> KeysOf(JsonArray list) => [.. list.Select(i => (string)i!["key"]!)];
+        var orders = new Dictionary<string, List<string>>(StringComparer.Ordinal) { ["inputs"] = KeysOf(root) };
+        foreach (var (key, node) in Keyed(root))
+        {
+            foreach (var name in new[] { "options", "choices" })
+            {
+                if (node["fields"]?[name] is JsonArray list)
+                {
+                    orders[$"{key}.{name}"] = KeysOf(list);
+                }
+            }
+        }
+        return orders;
+    }
+
     private static void RunCase(int seed)
     {
         var rng = new Random(seed);
