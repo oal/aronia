@@ -4,6 +4,7 @@ import { errorText } from "../src/api.js";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { accessOf, axeViolations, fakeHost, invalidEntry, renderAt, type Answer, type Call, type Handler, type Json } from "./harness.js";
+import { applyAsPatch, type Change, type ListOp } from "../src/model/patch.js";
 
 afterEach(() => {
   cleanup();
@@ -120,8 +121,13 @@ function host(options: Options = {}) {
         const answer = await options.update(call, updates);
         if (answer) return answer;
       }
-      const body = call.body as { set?: { [key: string]: Json } };
-      fields = { ...fields, ...(body.set ?? {}) };
+      const body = call.body as { set?: { [key: string]: Json }; unset?: string[]; ops?: ListOp[] };
+      const changes: Change[] = [
+        ...(body.ops ?? []).map((op): Change => ({ kind: "op", op })),
+        ...Object.entries(body.set ?? {}).map(([path, value]): Change => ({ kind: "set", path, value, base: undefined })),
+        ...(body.unset ?? []).map((path): Change => ({ kind: "unset", path, value: null, base: undefined })),
+      ];
+      fields = applyAsPatch(fields, changes);
       revision++;
       return { status: 200, body: { entry: entryBody(fields, revision), warnings: [] } };
     }
@@ -802,7 +808,7 @@ describe("a problem with a list item itself", () => {
 
 describe("component lists", () => {
   it("adds from the allowed types, moves and removes items as list operations by key", async () => {
-    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
+    const fake = host();
     await open(fake);
     fireEvent.click(screen.getByRole("button", { name: "Add to Sections" }));
     fireEvent.click(await screen.findByRole("menuitem", { name: "Quote" }));
@@ -818,7 +824,9 @@ describe("component lists", () => {
     await waitFor(() => expect(allOps().some((o) => o.op === "remove")).toBe(true));
     const body = { ops: allOps() };
     const inserted = body.ops[0]!;
-    expect(inserted).toMatchObject({ op: "insert", path: "sections", after: "a1", value: { type: "quote", fields: { text: "To be." } } });
+    expect(inserted).toMatchObject({ op: "insert", path: "sections", after: "a1", value: { type: "quote" } });
+    // With the insert, or after it where the timer sent the empty item first.
+    expect(JSON.stringify(updates(fake).map((c) => c.body))).toContain('"To be."');
     expect(inserted.value!.key).toMatch(/^[A-Za-z0-9]{8}$/);
     expect(body.ops.slice(1)).toEqual([
       { op: "move", path: "sections", key: inserted.value!.key, before: "a1" },
@@ -827,7 +835,7 @@ describe("component lists", () => {
   });
 
   it("adds an item above or below any other, from the item's menu (by type) and from the insert point above it", async () => {
-    const fake = host({ update: () => ({ status: 200, body: { entry: entryBody(startFields(), 4), warnings: [] } }) });
+    const fake = host();
     await open(fake);
     fireEvent.click(screen.getByRole("button", { name: "More actions for Hero: Welcome" }));
     const above = await screen.findByRole("menuitem", { name: "Add above" });

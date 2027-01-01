@@ -625,11 +625,15 @@ describe("the forms fixture site in a browser", () => {
   const axeSource = readFileSync(join(dirname(require.resolve("axe-core/package.json")), "axe.min.js"), "utf8");
 
   function executable(): string | undefined {
+    // An empty XDG_CACHE_HOME is unset, as in the shell: the gate installs Chromium under
+    // ${XDG_CACHE_HOME:-$HOME/.cache}/aronia/playwright/browsers.
+    const cacheHome = process.env["XDG_CACHE_HOME"] || join(homedir(), ".cache");
     const roots = [
       process.env["PLAYWRIGHT_BROWSERS_PATH"],
+      join(cacheHome, "aronia", "playwright", "browsers"),
       join(homedir(), ".cache", "aronia", "playwright", "browsers"),
       join(homedir(), ".cache", "ms-playwright"),
-      join(process.env["XDG_CACHE_HOME"] ?? join(homedir(), ".cache"), "ms-playwright"),
+      join(cacheHome, "ms-playwright"),
     ].filter((value): value is string => typeof value === "string" && value.length > 0);
     for (const dir of roots) {
       if (!existsSync(dir)) continue;
