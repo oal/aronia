@@ -87,6 +87,38 @@ public sealed class SchemaCheckProgramTests
     }
 
     [Fact]
+    public async Task A_schema_check_starts_no_jit_profile()
+    {
+        await using var host = await AroniaTestHost.StartAsync<SlowModel>(cms => cms.AddSite<MainSite>());
+        var jit = Path.Combine(Path.GetTempPath(), $"aronia-check-jit-{Guid.NewGuid():N}");
+        var copy = Path.Combine(Path.GetTempPath(), $"aronia-check-jit-db-{Guid.NewGuid():N}.db");
+        var database = host.ConnectionString;
+        try
+        {
+            if (SqliteTestStorage.Selected)
+            {
+                await using var source = await TestDb.OpenAsync(host);
+                await source.ExecuteAsync($"VACUUM INTO '{copy}'");
+                database = "Data Source=" + copy;
+            }
+            var check = await RunAsync(SlowDll, Slow, database, "--json", new Dictionary<string, string?> { ["ARONIA_JIT_PROFILE"] = jit });
+            Assert.True(check.Exit == 0, check.ToString());
+            Assert.False(Directory.Exists(jit), "schema check made a JIT profile folder");
+        }
+        finally
+        {
+            File.Delete(copy);
+            File.Delete(copy + "-lock");
+            File.Delete(copy + "-wal");
+            File.Delete(copy + "-shm");
+            if (Directory.Exists(jit))
+            {
+                Directory.Delete(jit, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
     public async Task Configuration_errors_are_reported_with_exit_one_without_a_stack_trace_or_password()
     {
         var database = "Data Source=" + Path.Combine(Path.GetTempPath(), $"aronia-check-config-{Guid.NewGuid():N}.db");

@@ -274,6 +274,7 @@ public sealed class AroniaTestHost : IAsyncDisposable
             ["Aronia:Environment"] = "development",
             ["Aronia:Authoring:DevelopmentToken"] = DevelopmentToken,
             ["Aronia:Roles"] = "web",
+            [JitProfile.Setting] = "off",
         });
         if (configuration is not null)
         {

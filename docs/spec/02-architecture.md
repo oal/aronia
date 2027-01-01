@@ -726,6 +726,18 @@ only for a publish that names a platform, add, as the samples' hosts do:
 Without a lock section or locked restore, `-p:PublishFor=` works as is, but its restore writes the platform's section into the lock
 file and the next plain restore takes it out again.
 
+### Multi-core JIT
+
+`AddAronia` starts the runtime's multi-core JIT profile by default: the methods the last start compiled are compiled on
+background threads while the host starts. It calls `ProfileOptimization.SetProfileRoot` and `StartProfile` for the host even
+if the application already started its own profile, replacing it. The profile is in the platform's local application data
+folder, under `aronia/jit` (`~/.local/share/aronia/jit` on Linux), one file named after the host's entry assembly.
+`Aronia:JitProfile` or `ARONIA_JIT_PROFILE` (the environment variable wins, even when empty) names another directory, or
+turns it off with `0`, `false` or `off`; `1`, `true`, `on` or an empty value uses the default. When the local application
+data folder isn't available, it doesn't start. Tests (`Testing`, `testhost` or an entry assembly ending in `Tests`),
+`schema check` and native AOT hosts don't start it. If the directory can't be made or written, the host starts without the
+profile.
+
 ## Native AOT
 
 A headless host (the APIs, the admin, identity and MCP, with the front end somewhere else) can be published as a native AOT

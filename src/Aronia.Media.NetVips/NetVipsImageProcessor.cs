@@ -13,8 +13,12 @@ namespace Aronia.Media.NetVips;
 public sealed partial class NetVipsImageProcessor : IImageProcessor
 {
     private readonly int _avifEffort;
+    private readonly int _concurrency;
+    private readonly object _readyGate = new();
+    private volatile bool _ready;
 
-    static NetVipsImageProcessor()
+    // libvips is loaded on the first image, not when the host starts: a host that never handles an image pays nothing.
+    private static readonly Lazy<bool> VipsConfigured = new(() =>
     {
         // Transforms are cached as files; libvips' operation cache would only hold memory.
         Cache.Max = 0;
@@ -23,19 +27,40 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
         // Loaders libvips marks untrusted (ImageMagick, MATLAB, FITS and the like) never see an upload; the sniffed
         // types (JPEG, PNG, WebP, GIF, AVIF, HEIC, TIFF) have trusted loaders.
         global::NetVips.NetVips.BlockUntrusted = true;
-    }
+        return true;
+    }, LazyThreadSafetyMode.ExecutionAndPublication);
 
     public NetVipsImageProcessor(MediaOptions? options = null)
     {
         options ??= new MediaOptions();
         _avifEffort = Math.Clamp(options.AvifEffort, 0, 9);
-        // One render per transform slot: libvips' threads per operation split the processors between the slots, so
-        // concurrent renders (and AVIF encodes) don't each spread over every core.
-        global::NetVips.NetVips.Concurrency = Math.Max(1, options.LibvipsThreads ?? Environment.ProcessorCount / Math.Max(1, options.MaxConcurrentTransforms));
+        _concurrency = Math.Max(1, options.LibvipsThreads ?? Environment.ProcessorCount / Math.Max(1, options.MaxConcurrentTransforms));
+    }
+
+    /// <summary>Sets libvips up on the first image this processor handles: its process-wide limits, and its threads per operation.</summary>
+    private void EnsureReady()
+    {
+        if (_ready)
+        {
+            return;
+        }
+        lock (_readyGate)
+        {
+            if (_ready)
+            {
+                return;
+            }
+            _ = VipsConfigured.Value;
+            // One render per transform slot: libvips' threads per operation split the processors between the slots, so
+            // concurrent renders (and AVIF encodes) don't each spread over every core.
+            global::NetVips.NetVips.Concurrency = _concurrency;
+            _ready = true;
+        }
     }
 
     public ImageInfo Probe(string path)
     {
+        EnsureReady();
         try
         {
             // The header only (sequential access decodes nothing until pixels are asked for): size, frames, bands and
@@ -62,6 +87,7 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
 
     public void StripMetadata(string path, string mediaType, string outputPath)
     {
+        EnsureReady();
         try
         {
             // Sequential access decodes rows top to bottom once, so rotating or flipping needs random access instead.
@@ -168,6 +194,7 @@ public sealed partial class NetVipsImageProcessor : IImageProcessor
 
     public byte[] Render(string path, RenderRequest request)
     {
+        EnsureReady();
         try
         {
             using var header = Image.NewFromFile(path, access: Enums.Access.Sequential, failOn: Enums.FailOn.Error);

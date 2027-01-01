@@ -92,15 +92,16 @@ public sealed class SyncSourceRefusedException(string message) : Exception(messa
 public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
 {
     private readonly SyncOptions _options;
-    private readonly HttpClient _public;
-    private readonly HttpClient _private;
+    // Built on first use: the host registers this client as a singleton, and most installs never pull.
+    private readonly Lazy<HttpClient> _public;
+    private readonly Lazy<HttpClient> _private;
 
     public HttpSyncSourceClient(SyncOptions options, Operations.HostInfo? host = null)
     {
         _options = options;
         var development = (host?.Environment ?? "production") == "development";
-        _public = Create(development, options.Timeout);
-        _private = Create(true, options.Timeout);
+        _public = new(() => Create(development, options.Timeout), LazyThreadSafetyMode.ExecutionAndPublication);
+        _private = new(() => Create(true, options.Timeout), LazyThreadSafetyMode.ExecutionAndPublication);
     }
 
     private static HttpClient Create(bool allowPrivate, TimeSpan timeout)
@@ -117,7 +118,7 @@ public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
             throw Fail.NotFound(NotFoundReason.SyncSource, $"There is no sync source '{name}' (with a URL) on this host.",
                 $"Configure Aronia:Sync:Sources:{name}:Url and Token. Sources here: {string.Join(", ", _options.Sources.Keys.DefaultIfEmpty("(none)"))}.");
         }
-        return (source, baseUri, source.AllowPrivateNetworks ? _private : _public);
+        return (source, baseUri, source.AllowPrivateNetworks ? _private.Value : _public.Value);
     }
 
     public ValueTask<SyncChanges> GetChangesAsync(string source, string? since, int limit, bool scrub, CancellationToken cancellationToken, IReadOnlyList<Guid>? entries = null) =>
@@ -273,8 +274,14 @@ public sealed class HttpSyncSourceClient : ISyncSourceClient, IDisposable
 
     public void Dispose()
     {
-        _public.Dispose();
-        _private.Dispose();
+        if (_public.IsValueCreated)
+        {
+            _public.Value.Dispose();
+        }
+        if (_private.IsValueCreated)
+        {
+            _private.Value.Dispose();
+        }
     }
 }
 

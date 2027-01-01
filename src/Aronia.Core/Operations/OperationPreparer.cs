@@ -21,6 +21,20 @@ internal interface IOperationPreparer
 }
 
 /// <summary>
+/// An <see cref="IOperationPreparer"/> that is built only when its operation first runs, so starting the host doesn't
+/// construct the sync clients, uploads or webhooks of operations nothing has called.
+/// </summary>
+internal sealed class LazyOperationPreparer(string operation, Func<IOperationPreparer> create) : IOperationPreparer
+{
+    private readonly Lazy<IOperationPreparer> _preparer = new(create, LazyThreadSafetyMode.ExecutionAndPublication);
+
+    public string Operation => operation;
+
+    public ValueTask<object?> PrepareAsync(object input, PreparationContext context, CancellationToken cancellationToken) =>
+        _preparer.Value.PrepareAsync(input, context, cancellationToken);
+}
+
+/// <summary>
 /// Thrown by a handler whose state changed since its preparation read it, before it writes: the executor rolls back, prepares
 /// again and runs the handler again, a few times at most; then <paramref name="problem"/> is the answer.
 /// </summary>

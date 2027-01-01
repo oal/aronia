@@ -45,13 +45,22 @@ internal static class SearchText
         var start = -1;
         for (var i = 0; i < text.Length;)
         {
-            if (start < 0 && Number(text, i) is > 0 and var number)
+            if (start < 0 && char.IsAsciiDigit(text[i]) && Number(text, i) is > 0 and var number)
             {
                 yield return (i, i + number);
                 i += number;
                 continue;
             }
-            var length = Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out var read) == System.Buffers.OperationStatus.Done && IsOfWord(rune) ? read : 0;
+            int length, read;
+            if (char.IsAscii(text[i]))
+            {
+                // Most text is ASCII: a letter or digit is one char, anything else ends a word.
+                (length, read) = (char.IsAsciiLetterOrDigit(text[i]) ? 1 : 0, 1);
+            }
+            else
+            {
+                length = Rune.DecodeFromUtf16(text.AsSpan(i), out var rune, out read) == System.Buffers.OperationStatus.Done && IsOfWord(rune) ? read : 0;
+            }
             if (length > 0 && start < 0)
             {
                 start = i;

@@ -276,13 +276,20 @@ public sealed class AroniaBuilder
                 sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<Sync.SyncBlobFallthrough>>(), sp.GetService<EnvironmentState>(), sp.GetService<Sync.SyncOptions>())
             : NoBlobFallthrough.Instance);
         Services.TryAddSingleton<Sync.FetchSyncFilesPreparer>();
-        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.FetchSyncFilesPreparer>(sp => sp.GetRequiredService<Sync.FetchSyncFilesPreparer>()));
-        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Sync.SyncPullPreparer>(sp =>
-            new Sync.SyncPullPreparer(sp.GetRequiredService<Sync.ISyncSourceClient>(), sp.GetRequiredService<Sync.SyncOptions>(), sp.GetService<EnvironmentState>())));
+        // Each preparer is built when its operation first runs: resolving all of them at the first write would construct
+        // the sync clients, uploads and webhooks of operations that may never be called.
+        Services.AddSingleton<Operations.IOperationPreparer>(sp =>
+            new Operations.LazyOperationPreparer("sync.fetchFiles", () => sp.GetRequiredService<Sync.FetchSyncFilesPreparer>()));
+        Services.AddSingleton<Operations.IOperationPreparer>(sp =>
+            new Operations.LazyOperationPreparer("sync.pull", () =>
+                new Sync.SyncPullPreparer(sp.GetRequiredService<Sync.ISyncSourceClient>(), sp.GetRequiredService<Sync.SyncOptions>(), sp.GetService<EnvironmentState>())));
         Services.TryAddSingleton<Webhooks.WebhookDispatcher>();
         Services.TryAddSingleton<Webhooks.WebhookSender>();
-        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Media.UploadPreparer>(sp => new Media.UploadPreparer(sp.GetRequiredService<Media.BlobUploads>())));
-        Services.TryAddEnumerable(ServiceDescriptor.Singleton<Operations.IOperationPreparer, Webhooks.TestWebhookPreparer>(sp => new Webhooks.TestWebhookPreparer(sp.GetRequiredService<Webhooks.WebhookSender>(), sp.GetService<EnvironmentState>())));
+        Services.AddSingleton<Operations.IOperationPreparer>(sp =>
+            new Operations.LazyOperationPreparer("uploads.create", () => new Media.UploadPreparer(sp.GetRequiredService<Media.BlobUploads>())));
+        Services.AddSingleton<Operations.IOperationPreparer>(sp =>
+            new Operations.LazyOperationPreparer("webhooks.test", () =>
+                new Webhooks.TestWebhookPreparer(sp.GetRequiredService<Webhooks.WebhookSender>(), sp.GetService<EnvironmentState>())));
         // The database's environment identity first: a restored database is recognised before anything else starts.
         Services.TryAddSingleton<EnvironmentState>();
         Services.AddSingleton<Webhooks.IAroniaStartupTask>(sp => sp.GetRequiredService<EnvironmentState>());

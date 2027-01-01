@@ -66,6 +66,8 @@ public static class AroniaHostingExtensions
         var environment = builder.Environment;
         var added = services.Count;
         var check = SchemaCheckCommand.Requested;
+        // A check writes nothing, the JIT profile included.
+        JitProfile.Start(builder.Configuration, builder.Environment, check is not null);
         services.AddOptions<AroniaHostOptions>()
             .BindResumable(AroniaHostOptions.Section, static (configuration, options) => configuration.Bind(options))
             .PostConfigure(options => options.EnvironmentKind = ResolveKind(options.Environment, environment))

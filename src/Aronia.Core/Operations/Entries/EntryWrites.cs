@@ -49,8 +49,12 @@ internal static class EntryWrites
             rights.Carry(held.Shared, prepared, normalizer.LeftOut);
             outcome = Drafts.Apply(current, prepared, copyUnchanged: false) with { Notes = normalizer.Notes };
         }
-        // Each part's rich text as written stays within its node limit (06).
-        normalizer.CheckRichTextNodes(outcome.Snapshot);
+        // Each part's rich text as written stays within its node limit (06). A patch that changed nothing leaves
+        // the entry as it is, which already fits.
+        if (!ReferenceEquals(outcome.Snapshot, current))
+        {
+            normalizer.CheckRichTextNodes(outcome.Snapshot);
+        }
         // Keys are unique within a part: the invariant part's fields, and a variant's.
         // A part is looked through only when the patch writes a value that can hold one.
         foreach (var part in new[] { type.Invariant, type.Variant })
