@@ -11798,13 +11798,18 @@ export async function stageFlow({ browser, host, storageState, out, dev }) {
       // Somewhat down the page, with the wheel: it is there again once the page has moved.
       await page.keyboard.press("Enter");
       const scrolled = () => h1.evaluate((el) => Math.round(el.ownerDocument.defaultView.scrollY));
+      // The wheel again when nothing came of it in two seconds; then the page has to stand still before its place is read.
+      let [tries, before] = [0, -1];
       await until("the page didn't scroll", async () => {
+        const at = await scrolled();
+        if (at > 100 && at === before) return true;
+        before = at;
         const box = await frame.boundingBox();
-        if (box !== null) {
+        if (at === 0 && box !== null && tries++ % 8 === 0) {
           await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
           await page.mouse.wheel(0, 250);
         }
-        return (await scrolled()) > 100;
+        return false;
       });
       const down = await scrolled();
       await follows(`ladles-${tag}-one-two`, "done in the heading");
