@@ -304,7 +304,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **What a page puts in the bar:** `<BarSlot place="modes">`, `<BarSlot place="state">` (a `.bar-state`: a 16 px icon and a word) and
   `<BarSlot place="action">`, at most one main action. **The bar's size follows its own room in rem** (`data-size`: wide, medium, rows, small,
   phone, narrow, tight), so larger text makes it smaller. At `rows` the modes are a row over the rest. The page's name gives way before the
-  layer's.
+  layer's, and both before the action.
 - **What a page puts in the panel:** `<PanelSlot place="site">` or `<PanelSlot place="today">`, at the top of that tab.
 - **A low window** (560 px high or lower): the panel scrolls as one, its tabs staying at the top. Above that the assistant's
   conversation is at least 180 px high, and its tab scrolls when the rest doesn't fit.
@@ -490,7 +490,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   with "?" for a question or "!" for a turn that didn't finish; a 10 px dot for an answer, violet on the tab and `--bar-ink` on the bar.
 - **The panel's links** (`.nav-link`): 40 px (44 px on a phone), hover `--hover`, the current one filled `--accent-solid` with
   `--on-accent` and 600; smaller and in one row in the foot.
-- **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis.
+- **The bar's address:** steps in `--bar-dim`, the current one in `--bar-ink` 600, cut with an ellipsis; the bar-end never shrinks.
 - **The drawer's tabs** are the panel's control; a problem count is an amber token.
 
 ### The working-in switch (signature)
