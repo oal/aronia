@@ -1,12 +1,10 @@
-// The open Dialogs and Drawers of an extension's section. While one is open the focus is never lost: when the control
-// that had it is disabled or taken away, it goes to the dialog itself, so Escape and the keyboard keep working. What is
-// drawn outside the dialog's element (a select's list, a toast, a dialog of the admin's own) keeps the focus it has.
+// The open Dialogs and Drawers of an extension's section. While one is open the focus is never lost: it goes back to
+// the control that had it, or to the dialog itself when that control is disabled or taken away, so Escape and the
+// keyboard keep working. What is drawn outside the dialog's element (a select's list, a toast, a dialog of the admin's
+// own) keeps the focus it has.
 import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 
-/**
- * A closing list or dialog gives the focus back in the next frame, so it counts as lost only twice in a row, the second
- * time in a frame after this long. Time alone isn't enough: on a busy computer the frame may come later.
- */
+/** A closing list or dialog gives the focus back a moment after it is gone, so it counts as lost only twice in a row. */
 const LOOK_MS = 50;
 
 export interface OpenOverlay {
@@ -56,27 +54,33 @@ export function useOverlayFocus(ref: RefObject<HTMLElement | null>, kind: OpenOv
     const element = ref.current;
     if (element === null) return;
     if (!element.hasAttribute("tabindex")) element.setAttribute("tabindex", "-1");
+    // On a busy computer a closed list gives the focus back later than the guard looks, and not at all once the guard has
+    // moved it. So the guard puts it where it was, and on the dialog only when that control can't have it.
+    let last: HTMLElement | null = null;
+    const onFocusIn = (event: FocusEvent) => {
+      last = event.target as HTMLElement;
+    };
+    const takeBack = () => {
+      if (last !== null && element.contains(last)) last.focus({ preventScroll: true });
+      if (isLost(element)) element.focus({ preventScroll: true });
+    };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let frame = 0;
-    const lost = () => element.isConnected && !isCovered(element) && isLost(element);
-    const stop = () => {
+    const look = (again: boolean) => {
       clearTimeout(timer);
-      cancelAnimationFrame(frame);
+      timer = setTimeout(
+        () => {
+          if (!element.isConnected || isCovered(element) || !isLost(element)) return;
+          if (again) takeBack();
+          else look(true);
+        },
+        again ? LOOK_MS : 0,
+      );
     };
-    const takeIfLost = () => {
-      if (lost()) element.focus({ preventScroll: true });
-    };
-    const onChange = () => {
-      stop();
-      timer = setTimeout(() => {
-        if (!lost()) return;
-        timer = setTimeout(() => {
-          frame = requestAnimationFrame(takeIfLost);
-        }, LOOK_MS);
-      }, 0);
-    };
+    const onChange = () => look(false);
     const overlay: OpenOverlay = { element, kind, dismiss: () => latest.current(), look: onChange };
     setOpen([...open, overlay]);
+    if (element.contains(document.activeElement)) last = document.activeElement as HTMLElement;
+    element.addEventListener("focusin", onFocusIn);
     element.addEventListener("focusout", onChange);
     const observer = new MutationObserver(onChange);
     observer.observe(element, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "inert", "hidden", "aria-hidden"] });
@@ -86,9 +90,10 @@ export function useOverlayFocus(ref: RefObject<HTMLElement | null>, kind: OpenOv
     while (top.parentElement !== null && top.parentElement !== document.body) top = top.parentElement;
     if (top !== element) observer.observe(top, { attributes: true, attributeFilter: ["inert", "aria-hidden"] });
     return () => {
+      element.removeEventListener("focusin", onFocusIn);
       element.removeEventListener("focusout", onChange);
       observer.disconnect();
-      stop();
+      clearTimeout(timer);
       setOpen(open.filter((other) => other !== overlay));
       open.at(-1)?.look();
     };
