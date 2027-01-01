@@ -47,6 +47,11 @@ export const sv: Catalog = {
   "pageError.title": "Det gick inte att läsa in sidan",
   "pageError.text": "CMS:et kan ha uppdaterats sedan du öppnade den här fliken, eller så går det inte att nå just nu. Ladda om för att försöka igen.",
   "pageError.reload": "Ladda om",
+  "section.reload": "Ladda om",
+  "section.failed.load": "Det här avsnittet kunde inte läsas in: {reason}",
+  "section.failed.render": "Avsnittet misslyckades: {reason}",
+  "section.failed.version": "Paketet för det här avsnittet är byggt för admin-tilläggets API {api}, och den här adminen har API {supported}. Uppdatera paketet till adminens version.",
+  "section.failed.missing": "Tillägget har inget eget avsnitt.",
 
   // Shared
   "common.loading": "Laddar…",

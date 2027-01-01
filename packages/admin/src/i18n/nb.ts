@@ -46,6 +46,11 @@ export const nb: Catalog = {
   "pageError.title": "Kunne ikke laste siden",
   "pageError.text": "CMS-et kan ha blitt oppdatert siden du åpnet denne fanen, eller det kan være utilgjengelig akkurat nå. Last inn på nytt for å prøve igjen.",
   "pageError.reload": "Last inn på nytt",
+  "section.reload": "Last inn på nytt",
+  "section.failed.load": "Denne delen kunne ikke lastes: {reason}",
+  "section.failed.render": "Delen feilet: {reason}",
+  "section.failed.version": "Pakken til denne delen er bygget for admin-utvidelses-API {api}, og denne adminen har API {supported}. Oppdater pakken til adminens versjon.",
+  "section.failed.missing": "Utvidelsen har ingen egen del.",
 
   "common.loading": "Laster …",
   "common.retry": "Prøv igjen",

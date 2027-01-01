@@ -46,6 +46,11 @@ export const fr: Catalog = {
   "pageError.title": "Impossible de charger cette page",
   "pageError.text": "Le CMS a peut-être été mis à jour depuis l'ouverture de cet onglet, ou il est actuellement inaccessible. Rechargez pour réessayer.",
   "pageError.reload": "Recharger",
+  "section.reload": "Recharger",
+  "section.failed.load": "Impossible de charger cette section : {reason}",
+  "section.failed.render": "La section a échoué : {reason}",
+  "section.failed.version": "Le paquet de cette section a été créé pour l'API d'extension d'admin {api}, et cet admin fournit l'API {supported}. Mettez à jour le paquet vers la version de l'admin.",
+  "section.failed.missing": "L'extension n'a pas de section propre.",
 
   // Partagé
   "common.loading": "Chargement…",

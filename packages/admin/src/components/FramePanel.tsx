@@ -7,7 +7,7 @@
 import { Link, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type Ref, type UIEvent } from "react";
 import { Button as AriaButton } from "react-aria-components";
-import { useAccess, useSessionInfo } from "../app.js";
+import { useSessionInfo } from "../app.js";
 import { AssistantPanel } from "../assistant/AssistantPanel.js";
 import { useAssistantIfAny } from "../assistant/AssistantProvider.js";
 import { useWaitsWords, WaitsMark } from "../assistant/Waits.js";
@@ -21,7 +21,7 @@ import { Find, type FindKey } from "./CommandPalette.js";
 import { PANEL_BESIDE, type PanelPlace } from "./frame.js";
 import { Icon } from "./icons.js";
 import { PersonMenu } from "./PersonMenu.js";
-import { SECTIONS, type Section, type SectionPath, type SectionPlace } from "./sections.js";
+import { useSections, type SectionPath, type SectionPlace } from "./sections.js";
 
 export interface PanelState {
   open: boolean;
@@ -137,7 +137,7 @@ export interface FramePanelProps {
   /** The reviews that wait for the person. */
   waiting: Waiting;
   /** The section the page belongs to when its own address isn't in one (an entry's editor). */
-  owner: SectionPath | null;
+  owner: string | null;
   /** Closes the panel, with the focus back on the button that opens it. */
   onClose: () => void;
   /** A link in the panel was followed. */
@@ -229,22 +229,33 @@ export function FramePanel({ ref, panel, waiting, owner, onClose, onPick, find, 
 }
 
 /** The sections of one place in the panel, those the person has. */
-function PanelLinks({ place, label, owner }: { place: SectionPlace; label: string; owner: SectionPath | null }) {
-  const { t } = useI18n();
-  const access = useAccess();
-  const sections: readonly Section[] = SECTIONS.filter((s) => s.place === place && (s.shows?.(access.data) ?? true));
+function PanelLinks({ place, label, owner }: { place: SectionPlace; label: string; owner: string | null }) {
+  const sections = useSections().filter((s) => s.place === place);
   if (sections.length === 0) return null;
   return (
     <nav className={place === "foot" ? "panel-nav panel-nav-foot" : "panel-nav"} aria-label={label}>
       <ul className="nav-list">
-        {sections.map((s) => (
-          <li key={s.to}>
-            <Link to={s.to} className="nav-link" activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }} {...(owner === s.to ? { "aria-current": "true" as const } : {})}>
+        {sections.map((s) => {
+          const content = (
+            <>
               <Icon name={s.icon} />
-              <span>{t(s.label)}</span>
-            </Link>
-          </li>
-        ))}
+              <span>{s.label}</span>
+            </>
+          );
+          return (
+            <li key={s.to}>
+              {s.extension !== undefined ? (
+                <Link to="/$section/$" params={{ section: s.extension, _splat: "" }} className="nav-link" activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }} {...(owner === s.to ? { "aria-current": "true" as const } : {})}>
+                  {content}
+                </Link>
+              ) : (
+                <Link to={s.to as SectionPath} className="nav-link" activeOptions={{ exact: s.exact }} activeProps={{ "aria-current": "page" }} {...(owner === s.to ? { "aria-current": "true" as const } : {})}>
+                  {content}
+                </Link>
+              )}
+            </li>
+          );
+        })}
       </ul>
     </nav>
   );

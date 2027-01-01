@@ -10272,6 +10272,8 @@ export async function formsFlow({ browser, host, storageState, out, dev }) {
  * A field with an extension's editor (samples/Example.OpeningHoursEditor: the opening hours of a page of its own): edited by
  * keyboard, copied to other days, saved and read again; the core's problem at its day; undone over the page; read-only;
  * loading without moving the form; the built-in editor when the script is missing or throws; Norwegian, dark, a phone.
+ * Then the extension's section at /admin/opening-hours: the panel, Find and the trail; two pages linked together and a
+ * deep link with search; loading and failure pages in light and dark.
  */
 export async function extensionsFlow({ browser, host, storageState, out, dev }) {
   mkdirSync(out, { recursive: true });
@@ -10456,6 +10458,115 @@ export async function extensionsFlow({ browser, host, storageState, out, dev }) 
   await e.context.close();
   await asDev("POST", `entries/${entry}/leases/release`, { locale: "en" });
   ok("the hours fit a phone, read in Norwegian and are plain text when someone else has the page");
+
+  // 8. The extension's own section at /admin/opening-hours: the panel, Find and the trail name it; its overview links
+  // to weekdays and back; a deep link keeps its search; Norwegian and dark; its loading and failure pages.
+  const s = await open({ storageState });
+  await s.page.goto(`${host}/admin/opening-hours`);
+  await s.page.getByTestId("opening-hours-section").waitFor({ timeout: 15_000 });
+  await s.page.getByRole("heading", { level: 1, name: "Opening hours" }).waitFor();
+  await s.page.getByTestId("breadcrumbs").getByText("Opening hours").waitFor({ timeout: 10_000 }).catch(async () => fail(`the trail doesn't name the section: ${await s.page.getByTestId("breadcrumbs").innerText()}`));
+  const focusedHeading = () => s.page.evaluate(() => ({ tag: document.activeElement?.tagName ?? "", text: document.activeElement?.textContent ?? "" }));
+  await until(async () => `the section's own heading isn't focused: ${JSON.stringify(await focusedHeading())}`, async () => {
+    const at = await focusedHeading();
+    return at.tag === "H1" && at.text === "Opening hours";
+  });
+  const foot = s.page.getByRole("navigation", { name: "More sections" });
+  await foot.getByRole("link", { name: "Opening hours" }).waitFor({ timeout: 10_000 });
+  const footNames = await foot.getByRole("link").evaluateAll((links) => links.map((link) => link.textContent?.trim() ?? ""));
+  const at = footNames.indexOf("Opening hours");
+  const statistics = footNames.indexOf("Statistics");
+  if (at === -1 || statistics === -1 || at > statistics) fail(`the extension's section isn't before Statistics in the panel's foot: ${footNames.join(", ")}`);
+  await check(s.page, s.errors, "the opening hours section (en, light, desktop)", { strict: true });
+  await shoot(s.page, "section-en-light-desktop");
+  await s.page.getByTestId("opening-hours-weekdays-link").click();
+  await s.page.getByTestId("opening-hours-weekdays").waitFor({ timeout: 15_000 });
+  if (!s.page.url().endsWith("/admin/opening-hours/weekdays")) fail(`the weekdays link went to ${s.page.url()}`);
+  await s.page.getByRole("link", { name: "Back to opening hours" }).waitFor();
+  await check(s.page, s.errors, "the opening hours weekdays page (en, light, desktop)", { strict: true });
+  await shoot(s.page, "section-weekdays-en-light-desktop");
+  await s.page.getByTestId("opening-hours-back-link").click();
+  await s.page.getByTestId("opening-hours-section").waitFor({ timeout: 15_000 });
+  await s.page.goto(`${host}/admin/opening-hours/weekdays?day=mon`);
+  await s.page.getByTestId("opening-hours-weekdays").waitFor({ timeout: 15_000 });
+  if ((await s.page.getByTestId("opening-hours-day").innerText()) !== "mon") fail("a deep link didn't give the section its search value");
+  await s.page.goto(`${host}/admin/`);
+  await s.page.getByTestId("panel").waitFor({ timeout: 15_000 });
+  await s.page.keyboard.press("Control+k");
+  const palette = s.page.getByTestId("palette");
+  await palette.waitFor({ timeout: 10_000 });
+  const goTo = palette.getByRole("option", { name: "Go to Opening hours" });
+  await goTo.waitFor({ timeout: 15_000 }).catch(async () => fail(`Find doesn't offer the section: ${await palette.innerText()}`));
+  await goTo.click();
+  await s.page.getByTestId("opening-hours-section").waitFor({ timeout: 15_000 });
+  await check(s.page, s.errors, "the opening hours section from Find (en, light, desktop)", { strict: true });
+  await s.context.close();
+  ok("the extension's section is in the panel, Find and the trail, and its pages link to each other and keep their search");
+
+  // 9. Loading: the title as the focused heading while the script is held, then the extension's own page.
+  const loadingSection = await open({ storageState });
+  let releaseSection = () => {};
+  const heldSection = new Promise((resolve) => (releaseSection = resolve));
+  await loadingSection.page.route(script, async (route) => {
+    await heldSection;
+    await route.continue();
+  });
+  await loadingSection.page.goto(`${host}/admin/opening-hours`);
+  await loadingSection.page.getByTestId("section-loading").waitFor({ timeout: 15_000 });
+  const loadingHeading = await loadingSection.page.evaluate(() => ({ tag: document.activeElement?.tagName ?? "", text: document.activeElement?.textContent ?? "" }));
+  if (loadingHeading.tag !== "H1" || loadingHeading.text !== "Opening hours") fail(`the loading page's title isn't focused: ${JSON.stringify(loadingHeading)}`);
+  // Not check(): it waits for the script this holds back.
+  await axeCheck(loadingSection.page, "the opening hours section loading (en, light, desktop)", { strict: true });
+  await cspCheck(loadingSection.page, "the opening hours section loading (en, light, desktop)", loadingSection.errors);
+  await shoot(loadingSection.page, "section-loading-en-light-desktop");
+  releaseSection();
+  await loadingSection.page.getByTestId("opening-hours-section").waitFor({ timeout: 15_000 });
+  await loadingSection.page.unroute(script);
+  await loadingSection.context.close();
+
+  const dark = await open({ storageState, lang: "nb", theme: "dark" });
+  let releaseDark = () => {};
+  const heldDark = new Promise((resolve) => (releaseDark = resolve));
+  await dark.page.route(script, async (route) => {
+    await heldDark;
+    await route.continue();
+  });
+  await dark.page.goto(`${host}/admin/opening-hours`);
+  await dark.page.getByTestId("section-loading").waitFor({ timeout: 15_000 });
+  await dark.page.getByRole("heading", { level: 1, name: "Åpningstider" }).waitFor();
+  await axeCheck(dark.page, "the opening hours section loading (nb, dark, desktop)", { strict: true });
+  await cspCheck(dark.page, "the opening hours section loading (nb, dark, desktop)", dark.errors);
+  await shoot(dark.page, "section-loading-nb-dark-desktop");
+  releaseDark();
+  await dark.page.getByTestId("opening-hours-section").waitFor({ timeout: 15_000 });
+  await dark.page.getByRole("heading", { level: 1, name: "Åpningstider" }).waitFor();
+  await dark.page.unroute(script);
+  await check(dark.page, dark.errors, "the opening hours section (nb, dark, desktop)", { strict: true });
+  await shoot(dark.page, "section-nb-dark-desktop");
+  await dark.context.close();
+  ok("the section shows its title with focus while it loads, then its own page");
+
+  // 10. Failure: a missing script gets the failure page with Reload and focus.
+  const failureOf = async (options, label, name) => {
+    const v = await open({ storageState, ...options });
+    await v.page.route(script, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "Not found" }));
+    await v.page.goto(`${host}/admin/opening-hours`);
+    const failed = v.page.getByTestId("section-failed");
+    await failed.waitFor({ timeout: 20_000 });
+    await failed.getByRole("heading", { level: 1, name }).waitFor();
+    await failed.getByRole("button", { name: options.lang === "nb" ? "Last inn på nytt" : "Reload" }).waitFor();
+    const focus = await v.page.evaluate(() => ({ tag: document.activeElement?.tagName ?? "", text: document.activeElement?.textContent ?? "" }));
+    if (focus.tag !== "H1" || focus.text !== name) fail(`the failure page's heading isn't focused: ${JSON.stringify(focus)}`);
+    if (!v.errors.some((error) => error.includes("Admin extension 'opening-hours'"))) fail(`the console doesn't say why: ${v.errors.join(" | ")}`);
+    const others = v.errors.filter((error) => !error.includes("Admin extension 'opening-hours'"));
+    await check(v.page, others, label, { strict: true });
+    await shoot(v.page, options.lang === "nb" ? "section-failed-nb-dark-desktop" : "section-failed-en-light-desktop");
+    await v.page.unroute(script);
+    await v.context.close();
+  };
+  await failureOf({}, "the opening hours section failure (en, light, desktop)", "Opening hours");
+  await failureOf({ lang: "nb", theme: "dark" }, "the opening hours section failure (nb, dark, desktop)", "Åpningstider");
+  ok("a missing section script gets the failure page with Reload and its title focused");
   return written;
 }
 

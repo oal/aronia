@@ -47,6 +47,11 @@ export const da: Catalog = {
   "pageError.title": "Kunne ikke indlæse siden",
   "pageError.text": "CMS'et kan være blevet opdateret, siden du åbnede denne fane, eller det kan ikke nås lige nu. Genindlæs for at prøve igen.",
   "pageError.reload": "Genindlæs",
+  "section.reload": "Genindlæs",
+  "section.failed.load": "Dette afsnit kunne ikke indlæses: {reason}",
+  "section.failed.render": "Afsnittet fejlede: {reason}",
+  "section.failed.version": "Pakken til dette afsnit er bygget til admin-udvidelses-API {api}, og denne admin har API {supported}. Opdatér pakken til adminens version.",
+  "section.failed.missing": "Udvidelsen har ikke noget afsnit af sit eget.",
 
   // Fælles
   "common.loading": "Indlæser…",

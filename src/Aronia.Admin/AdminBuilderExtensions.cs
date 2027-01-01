@@ -209,7 +209,15 @@ internal sealed record AdminPageConfig(IReadOnlyList<string> Languages)
 }
 
 /// <summary>An admin extension as the page's config names it (docs/spec/13-admin.md#extensions).</summary>
-internal sealed record AdminExtensionConfig(int Api, string Base, string Script, IReadOnlyList<string> Styles, IReadOnlyList<string> Editors);
+internal sealed record AdminExtensionConfig(int Api, string Base, string Script, IReadOnlyList<string> Styles, IReadOnlyList<string> Editors)
+{
+    /// <summary>The section it adds, with its titles by UI language, icon and showing operations; absent when it has none.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public AdminSectionConfig? Section { get; init; }
+}
+
+/// <summary>A section an admin extension adds, as the page's config names it.</summary>
+internal sealed record AdminSectionConfig(IReadOnlyDictionary<string, string> Titles, string Icon, IReadOnlyList<string> Operations);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]
 [JsonSerializable(typeof(AdminPageConfig))]
@@ -351,7 +359,10 @@ internal sealed class AdminEndpoints : IAroniaEndpoints
             ? null
             : registry.Extensions.ToDictionary(
                 extension => extension.Name,
-                extension => new AdminExtensionConfig(extension.Api, $"/admin/static/ext/{extension.Name}/", extension.Script, extension.Styles, extension.Editors),
+                extension => new AdminExtensionConfig(extension.Api, $"/admin/static/ext/{extension.Name}/", extension.Script, extension.Styles, extension.Editors)
+                {
+                    Section = extension.Section is { } section ? new AdminSectionConfig(section.Titles, section.Icon, section.Operations) : null,
+                },
                 StringComparer.Ordinal);
         var config = JsonSerializer.Serialize(new AdminPageConfig(UiLanguages.All) { Assistant = assistant, Live = live, Thumbnails = thumbnails, Extensions = extensions }, AdminJsonContext.Default.AdminPageConfig);
         var html = bundle.Index.Replace(ConfigPlaceholder, $"<meta name=\"aronia-config\" content=\"{WebUtility.HtmlEncode(config)}\" />", StringComparison.Ordinal);

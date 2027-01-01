@@ -13,5 +13,15 @@ public static class OpeningHoursExtensions
     public static AroniaBuilder AddOpeningHours(this AroniaBuilder cms) =>
         cms.AddAdminExtension("opening-hours", extension => extension
             .Files(typeof(OpeningHoursExtensions).Assembly, "opening-hours")
-            .Editor("week"));
+            .Editor("week")
+            // A small section of its own at /admin/opening-hours, with an overview and the weekdays.
+            .Section(section => section
+                .Title("en", "Opening hours")
+                .Title("nb", "Åpningstider")
+                .Title("da", "Åbningstider")
+                .Title("sv", "Öppettider")
+                .Title("de", "Öffnungszeiten")
+                .Title("fr", "Horaires d'ouverture")
+                .Icon("clock")
+                .ShownFor("entries.find")));
 }

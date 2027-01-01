@@ -1,9 +1,19 @@
 import { readAssistantConfig, type AssistantConfig } from "./assistant/wire.js";
 import { BUNDLED_LANGUAGES, isUiLanguage, type UiLanguage } from "./i18n/i18n.js";
 
+/** The section an admin extension adds (ADR 0047, docs/spec/13-admin.md#extensions): its titles by UI language, icon and operations. */
+export interface AdminSectionConfig {
+  /** Its title in each UI language the host has a text for; English is always there. */
+  readonly titles: Readonly<Record<string, string>>;
+  /** The admin's icon, by name. */
+  readonly icon: string;
+  /** The operations that show it: any one of them in access.mine shows the section. */
+  readonly operations: readonly string[];
+}
+
 /**
- * An admin extension the host registered (ADR 0047): its API version, where its built files are, and the
- * editors it adds. Known before any of its code loads.
+ * An admin extension the host registered (ADR 0047): its API version, where its built files are, the
+ * editors and section it adds. Known before any of its code loads.
  */
 export interface AdminExtensionConfig {
   readonly name: string;
@@ -17,6 +27,8 @@ export interface AdminExtensionConfig {
   readonly styles: readonly string[];
   /** The field editor names it exports. */
   readonly editors: readonly string[];
+  /** The section it adds, if it has one. */
+  readonly section?: AdminSectionConfig;
 }
 
 /** What the host tells the page when it serves it (a meta tag, so the page needs no inline script). Each site's preview address is sites.list's. */
@@ -36,6 +48,23 @@ export interface AdminConfig {
 const nonEmptyStrings = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.length > 0) : [];
 
+/** Reads a section from the config; a malformed one leaves the extension's editors alone and adds no section. */
+export function readSection(raw: unknown): AdminSectionConfig | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const icon = o["icon"];
+  if (typeof icon !== "string" || icon.length === 0) return undefined;
+  const operations = nonEmptyStrings(o["operations"]);
+  if (operations.length === 0) return undefined;
+  const rawTitles = o["titles"];
+  if (typeof rawTitles !== "object" || rawTitles === null || Array.isArray(rawTitles)) return undefined;
+  const titles = Object.fromEntries(
+    Object.entries(rawTitles as Record<string, unknown>).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].length > 0),
+  );
+  if (Object.keys(titles).length === 0) return undefined;
+  return { titles, icon, operations };
+}
+
 /** Reads `aronia-config`'s `extensions` object; a malformed entry is left out, as it is for the rest of the config. */
 export function readExtensions(raw: unknown): AdminExtensionConfig[] {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return [];
@@ -48,6 +77,7 @@ export function readExtensions(raw: unknown): AdminExtensionConfig[] {
     if (typeof api !== "number" || !Number.isInteger(api) || api < 1) return [];
     if (typeof base !== "string" || !base.startsWith("/") || !base.endsWith("/")) return [];
     if (typeof script !== "string" || script.length === 0) return [];
+    const section = readSection(o["section"]);
     return [{
       name,
       api,
@@ -55,6 +85,7 @@ export function readExtensions(raw: unknown): AdminExtensionConfig[] {
       script,
       styles: nonEmptyStrings(o["styles"]),
       editors: nonEmptyStrings(o["editors"]),
+      ...(section === undefined ? {} : { section }),
     }];
   });
 }

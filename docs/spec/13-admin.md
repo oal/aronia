@@ -42,7 +42,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 | **Today** | [What needs the person now](#today), with the number of reviews that wait for them |
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
-Its foot, under every tab, has [Forms](#forms), [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
+Its foot, under every tab, has [Forms](#forms), any [extension section](#extensions), [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
 and the person's menu with [Settings](#settings) and Sign out.
 
 - **Beside the page from 1180 px, over it below that.** Over the page it is closed on every load, and the page behind it is `inert`.
@@ -953,15 +953,14 @@ first of them. A page opened by hand without its permission says so. The forms s
 
 Only with the [forms package](10-platform.md#forms).
 
-- **The list** (`/admin/forms`) has one row per form: title, site when several, state, the unhandled count standing out, the total muted and spam only when nonzero. Deleted says Deleted only. A row opens the inbox; Edit form is its second action. Forms with unhandled items come first.
-- **The inbox** (`/admin/forms/{form}`) lists a form's submissions in all languages, newest first: the first summary answer in bold, the short time at right, the rest muted on one line. An unhandled one has a dot; a handled one has normal weight and says who handled it. Language shows only with several, deletion time only within three days, and no answers says "No text". The whole row opens it; its only action is the handle icon, and Delete is in the opened submission. It opens on `handled: false`; a filter shows handled or all.
-- **The opened submission** heads with its first answer and short time, then previous, next, handle or unhandle, not spam and delete, every answer with its label, and small facts: state, received, language, deletion and who handled it. Handling with the unhandled filter opens the next one with **Undo**. Deleting runs its dry run, says how many and sends its token. A colleague's change says so.
-- **A failed email** has a quiet mark on its row with screen-reader text, and a notice in the opened one with a sentence for each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`), what to do, and that the submission is safe.
-- **Spam** has **Not spam**, which sends its email and event then.
-- **Recipients** are read and changed here (`forms.getRecipients`, `forms.setRecipients`), never in the form's editor. An empty list says nobody gets an email. With recipients and no `emailSender`, a notice says no email is sent until the host can send.
-- **Access** comes from `forms.list`'s `access`: `none` closes the inbox once and says the person sees the number but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads their languages only, with no export or recipients; `whole` reads all three. Export gives CSV.
-- **Answers are strangers' text**: text only, never HTML, an address never a link, long text and lines wrap, and no answer goes in the address, browser storage, a log or the assistant's context.
-- **Deleting a form** with submissions says how many there are (`forms.list`) and that they stay readable here until their time is out. Its page says recipients go after the last one, and a form restored after that needs them again.
+- **The list** (`/admin/forms`): a row per form with title, state, unhandled count, or Deleted. A row opens the inbox; Edit form is second.
+- **The inbox** (`/admin/forms/{form}`): submissions in all languages, newest first; first answer bold, short time at right, rest muted. Unhandled has a dot; handled names who handled it. The row opens it; the handle icon is its only action; Delete is inside.
+- **The opened submission**: previous, next, handle or unhandle, not spam, delete, labelled answers, who handled it. Handling under the unhandled filter opens the next with **Undo**; deleting runs its dry run and sends its token.
+- **A failed email** is marked quietly and names each reason (`noEmailSender`, `sendFailed`, `sendTimedOut`) with what to do. **Not spam** sends its email and event.
+- **Recipients** (`forms.getRecipients`, `forms.setRecipients`) are read and changed here, never in the form editor; an empty list says nobody gets an email.
+- **Access** from `forms.list`'s `access`: `none` closes the inbox once, says the count is visible but not the submissions, and to ask for `forms.readSubmissions`; `locales` reads its languages only; `whole` reads all three.
+- **Answers are strangers' text**: never HTML or a link, lines wrap, and no answer goes in the address, storage, logs or the assistant's context.
+- **Deleting a form** with submissions says how many (`forms.list`) and that they stay readable.
 
 ## Statistics
 
@@ -992,7 +991,7 @@ The panel holds filters, period and sorting; the address has them and the opened
 
 ## Extensions
 
-An admin extension is a package's, or the host's own, script in the admin ([ADR 0047](../adr/0047-admin-extensions-run-in-the-admins-page.md)). Today it adds field editors.
+An admin extension is a package's, or the host's own, script in the admin ([ADR 0047](../adr/0047-admin-extensions-run-in-the-admins-page.md)). It adds field editors and, at most, one section of its own.
 
 - **The host registers it** with `cms.AddAdminExtension(name, …)`, which names its editors and where its built files are. Without `AddAdmin()` it does nothing.
   A name registered twice, or files that are missing or unreadable, stop the host at startup.
@@ -1003,6 +1002,7 @@ An admin extension is a package's, or the host's own, script in the admin ([ADR 
 - **An editor holds no rules.** It gets the value, the core's problems with it and whether it is read-only, and gives back a whole value. Saving, claims,
   conflicts and Undo are the form's.
 - **It speaks the admin's language** with its own texts, English where it has no other.
+- **A section of its own** is at `/admin/{extension}`, declared once in `.Section(...)` with a title per UI language (English required), an icon and operations (`ShownFor`); bad or duplicate declarations, or an admin address as the name, stop the host at startup. It is listed in the panel's foot before Statistics, Find and the trail, only for those with one of its operations. Its component at `/$section/$` gets the decoded `path` segments and string `search` values, with `SectionLink`, `useSectionNavigate` and `EntryLink`; unknown or hidden sections are not found. It has no built-in fallback: while it loads (max 10 seconds) its title is the focused heading, then the extension's unless the person moved focus; a missing script after an upgrade reloads once per build, else a failure page offers Reload; another API version says to update without Reload; a throw while drawing or in an effect gets the failure page while the rest of the admin goes on. `useLeaveQuestion(unsaved, texts)` asks before leaving unsaved work and on closing the tab, not for search changes.
 
 ## Permissions in the admin
 
@@ -1102,6 +1102,6 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## Later
 
-- **More for [extensions](#extensions)**: sections of their own, places in the entry panel, Today, Find and the delete dialog, and other origins in the content security policy.
+- **More for [extensions](#extensions)**: places in the entry panel, Today, Find and the delete dialog, and other origins in the content security policy.
 - More UI languages, cropping per preset, asset folders, and co-editing inside one formatted text (open question 1
   in [12](12-roadmap.md#open-questions)).

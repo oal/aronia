@@ -115,3 +115,6 @@ export function FieldProblems(props: FieldProblemsProps): ReactNode {
 export function Notice(props: NoticeProps): ReactNode {
   return <AdminNotice {...props} />;
 }
+
+// Sections: the public section runtime (packages/admin/src/extensions/sections/runtime.tsx).
+export { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "./sections/runtime.js";

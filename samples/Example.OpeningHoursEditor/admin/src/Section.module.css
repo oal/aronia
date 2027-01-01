@@ -1,0 +1,39 @@
+/* Plain layout from the admin's tokens, so dark mode and larger text follow. */
+.section {
+  display: grid;
+  gap: var(--space-5);
+  max-width: var(--document-width);
+}
+.head {
+  display: grid;
+  gap: var(--space-2);
+}
+.head h1 {
+  margin: 0;
+  font-size: 1.875rem;
+  line-height: 1.15;
+  letter-spacing: -0.015em;
+}
+.lede {
+  margin: 0;
+  max-width: 74ch;
+  color: var(--text-2);
+  font-size: 1rem;
+}
+.card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+}
+.link {
+  color: var(--accent);
+  font-weight: 600;
+  text-decoration: underline;
+}
+.note {
+  margin: 0;
+  color: var(--text-2);
+}

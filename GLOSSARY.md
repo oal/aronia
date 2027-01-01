@@ -633,6 +633,11 @@ A script, from a package or the host's own project, that the host registers and 
 field. It can do what the signed-in person can, and holds no rules.
 _Avoid_: Plugin, add-on, widget
 
+**Admin section**:
+The place an admin extension adds in the admin at `/admin/{extension}`, with its own pages drawn by the extension's component. The host
+declares its titles, icon and the operations that show it. It has no built-in page to fall back to.
+_Avoid_: Plugin page, module, tab
+
 **Event**:
 An immutable record in the event log of something that happened, with its actor.
 _Avoid_: Audit entry, activity, notification

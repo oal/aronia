@@ -63,4 +63,31 @@ describe("admin extension config", () => {
     broken.head.appendChild(meta);
     expect(readConfig(broken).extensions).toEqual([]);
   });
+  it("reads a section's titles, icon and operations, and leaves a malformed section out", () => {
+    const extensions = readExtensions({
+      hours: {
+        api: 1,
+        base: "/admin/static/ext/hours/",
+        script: "index.js",
+        styles: [],
+        editors: [],
+        section: { titles: { en: "Hours", nb: "Timer", de: "" }, icon: "clock", operations: ["entries.find", 2, ""] },
+      },
+      badIcon: { api: 1, base: "/admin/static/ext/badIcon/", script: "index.js", section: { titles: { en: "Bad" }, icon: "", operations: ["entries.find"] } },
+      noOperations: { api: 1, base: "/admin/static/ext/noOperations/", script: "index.js", section: { titles: { en: "Bad" }, icon: "clock", operations: [] } },
+      noTitles: { api: 1, base: "/admin/static/ext/noTitles/", script: "index.js", section: { titles: {}, icon: "clock", operations: ["entries.find"] } },
+      notObject: { api: 1, base: "/admin/static/ext/notObject/", script: "index.js", section: "forms" },
+    });
+    expect(extensions[0]).toEqual({
+      name: "hours",
+      api: 1,
+      base: "/admin/static/ext/hours/",
+      script: "index.js",
+      styles: [],
+      editors: [],
+      section: { titles: { en: "Hours", nb: "Timer" }, icon: "clock", operations: ["entries.find"] },
+    });
+    for (const extension of extensions.slice(1)) expect(extension.section).toBeUndefined();
+  });
+
 });

@@ -4,8 +4,12 @@ import {
   ADMIN_EXTENSIONS_API_VERSION,
   Button,
   CheckboxField,
+  EntryLink,
   FieldProblems,
   Notice,
+  SectionLink,
+  useLeaveQuestion,
+  useSectionNavigate,
   SelectField,
   TextInputField,
   TimeField,
@@ -34,6 +38,10 @@ describe("the public package outside the admin", () => {
     expect(() => SelectField({ label: "Kind", value: "a", onChange: () => undefined, options: [{ id: "a", label: "A" }] })).toThrow(outside);
     expect(() => CheckboxField({ isSelected: false, onChange: () => undefined, children: "Yes" })).toThrow(outside);
     expect(() => Notice({ tone: "info", children: "Note" })).toThrow(outside);
+    expect(() => SectionLink({ path: ["a"], children: "A" })).toThrow(outside);
+    expect(() => useSectionNavigate()).toThrow(outside);
+    expect(() => EntryLink({ id: "e-1", children: "E" })).toThrow(outside);
+    expect(() => useLeaveQuestion(true, { title: "Leave?", text: "Unsaved", stay: "Stay", leave: "Leave" })).toThrow(outside);
   });
 
   it("names the function that was used", () => {

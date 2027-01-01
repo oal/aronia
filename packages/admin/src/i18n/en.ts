@@ -47,6 +47,11 @@ export const en = {
   "pageError.title": "Couldn't load this page",
   "pageError.text": "The CMS may have been updated since you opened this tab, or it can't be reached right now. Reload to try again.",
   "pageError.reload": "Reload",
+  "section.reload": "Reload",
+  "section.failed.load": "This section couldn't be loaded: {reason}",
+  "section.failed.render": "The section failed: {reason}",
+  "section.failed.version": "This section's package was built for admin extension API {api}, and this admin provides API {supported}. Update the package to the admin's version.",
+  "section.failed.missing": "The extension has no section of its own.",
 
   // Shared
   "common.loading": "Loading…",

@@ -47,6 +47,11 @@ export const de: Catalog = {
   "pageError.title": "Diese Seite konnte nicht geladen werden",
   "pageError.text": "Das CMS wurde möglicherweise aktualisiert, seit Sie diesen Tab geöffnet haben, oder ist gerade nicht erreichbar. Laden Sie die Seite neu, um es erneut zu versuchen.",
   "pageError.reload": "Neu laden",
+  "section.reload": "Neu laden",
+  "section.failed.load": "Dieser Abschnitt konnte nicht geladen werden: {reason}",
+  "section.failed.render": "Der Abschnitt ist fehlgeschlagen: {reason}",
+  "section.failed.version": "Das Paket dieses Abschnitts wurde für die Admin-Erweiterungs-API {api} erstellt, und dieses Admin bietet API {supported}. Aktualisieren Sie das Paket auf die Version des Admins.",
+  "section.failed.missing": "Die Erweiterung hat keinen eigenen Abschnitt.",
 
   // Shared
   "common.loading": "Wird geladen…",
