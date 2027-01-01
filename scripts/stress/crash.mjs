@@ -75,6 +75,7 @@ class Host {
         ...process.env,
         ASPNETCORE_ENVIRONMENT: "Development",
         ConnectionStrings__aronia: `Host=127.0.0.1;Port=${PG_PORT};Username=postgres;Password=postgres;Database=${this.db}`,
+        Aronia__Authoring__DevelopmentToken: TOKEN,
         Blobs__Root: this.blobs,
         Aronia__Media__StagingDirectory: this.staging,
         Aronia__Roles: "web,worker",

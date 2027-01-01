@@ -200,8 +200,8 @@ below). The principles below hold for all of these.
     ```
 
     (`Aronia__ForwardedHeaders__KnownProxies__0=10.0.0.10` in the environment). With either set, `AddAronia` puts ASP.NET
-    Core's forwarded headers middleware first in the pipeline (a startup filter), applying `X-Forwarded-For` and
-    `X-Forwarded-Proto` from those addresses only; an entry that isn't an address (or a CIDR network) is a failure in
+    Core's forwarded headers middleware first in the pipeline (a startup filter), applying `X-Forwarded-For`,
+    `X-Forwarded-Proto` and `X-Forwarded-Host` from those addresses only; an entry that isn't an address (or a CIDR network) is a failure in
     the startup configuration report ([02](02-architecture.md#hosting)).
     The sample host and the template take it from there; a host that configures the middleware itself leaves the key
     unset. Don't use ASP.NET Core's `ASPNETCORE_FORWARDEDHEADERS_ENABLED=true` instead: it clears the known proxies and networks, so it
@@ -213,7 +213,7 @@ below). The principles below hold for all of these.
     network, and since M10-B a loopback request carrying forwarding headers is never exempt. A request whose forwarding
     headers nothing applied (its sender isn't a known proxy, or the header is `Forwarded`, which isn't read) counts as
     the sender's own network. Outside development the host logs one warning the first time it sees such a request (an
-    `X-Forwarded-For`, `X-Forwarded-Proto` or `Forwarded` header still on the request), on any endpoint and whether or
+    `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` or `Forwarded` header still on the request), on any endpoint and whether or
     not rate limits are enabled, naming the address and the key to set: add it to `KnownProxies` (or `KnownNetworks`)
     if it is the proxy; otherwise a client sent the header itself and it was ignored. The warning isn't repeated, so a
     visitor can't fill the log by sending the header.
@@ -850,9 +850,6 @@ With visibility (M20 and M21 together):
   (`EntryLimits.RequireWideningAsync`, from `Publisher.CheckWideningAsync`). The executor's and sync's first check (some
   grant gives it somewhere) stays. Tested in `GrantLimitTests`.
 
-Observed while testing and fixed separately (#49): a plan's keyless `create` step answered 500 ("lock on entry taken
-after first write"); its id is now made before the plan's locks (`PlanKeylessCreateTests`).
-
 ### Changesets and sites
 
 A site limit narrows which changesets exist for an actor. An actor who reads only some sites sees a changeset when it
@@ -1116,8 +1113,10 @@ so production can't be mistaken for anything else.
     it again. Only approved changesets holding an affected entry or its tree descendants are checked and locked when
     shared state changes.
   - **Four-eyes** (`Aronia:Approvals:FourEyes`, default off) refuses an author (`refused`/`authorCannotApprove`):
-    everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user, and
-    whoever writes in the operation that publishes it. It is
+    everyone who wrote to the changeset's drafts or structural changes, an agent's writes counting for its user,
+    whoever writes in the operation that publishes it, and the last writer of each shared draft it takes in
+    (`changesets.addEntry`, an edit that starts from the shared draft, `changesets.updateScheduled`). A draft stores
+    only its last writer, so those who wrote in the shared draft before that aren't authors. It is
     global, not per site, type or client kind: the policy's other settings are a flat set of reasons an approval is
     needed (any one suffices), not rules with their own settings, so "four-eyes for this type" would need rule objects
     (a type, sites, client kinds and their own four-eyes) and a precedence between overlapping rules. That shape waits
@@ -1173,10 +1172,10 @@ A writer sees the names of the people who can approve their work, before asking 
   published entry was `public`); since M20-A it is a system property drafted and published like placement ([below](#visibility-m20)).
 - Drafts are reachable only with a preview token. There is no "signed-in authors get drafts by default" mode. That mode causes draft leaks and publicly cached draft responses.
 - *As built (M14-A)*: an asset that isn't published shows in a preview through an asset URL bound to the preview token
-  (`preview=`, [07](07-frontend.md#images-in-a-preview)): a grant for one asset's one file, MAC'd with a key derived from
-  the media signing key, ending with the token (its expiry, its revocation after the authenticator's 10-second cache),
-  served `private, no-store` and sandboxed. Like the preview link it is a bearer capability, so it lives no longer than
-  the token and only in preview responses, which are themselves `private, no-store`. In the browser, each admin tab's
+  (`preview=`, [07](07-frontend.md#images-in-a-preview)): a grant for one asset's file, MAC'd with a key from
+  the media signing key, ending with the token (its expiry, revocation after the authenticator's 10-second cache)
+  or with the file leaving the token's preview, served `private, no-store` and sandboxed. Like the preview link, it is a
+  bearer capability living no longer than the token, only in preview responses. In the browser, each admin tab's
   preview frame has its own token cookie (a slot), `HttpOnly`; only the selector naming the slot is readable by script
   ([07](07-frontend.md#the-admin-preview-pane)).
 
@@ -1434,36 +1433,32 @@ Rules for purging:
   the pages under it that follow, a type's minimum) now tags `e:` of each entry whose published values reference it, and
   a changeset's publish carries its visibility tags (and its cascaded pages') on its own event, the one revalidation
   reads.
-- **A field's visibility step purges.** Adding, changing or removing `[Visibility]` on a field purged nothing, so a
-  shared cache kept serving the field to everyone. The step has a `purgeType` action: `s:{site}` and `x:{site}` for every
-  site and the type's listings, on `schema.applied`.
-- **Routed pages outside the tree** (pattern-routed, mounted) name their site's `r:` tags when their visibility changes,
-  as tree pages did: the routes listing carries only those.
+- **A field's visibility step purges** (adding, changing or removing `[Visibility]` on a field), so no shared cache keeps
+  the field: its `purgeType` action names `s:{site}` and `x:{site}` for every site and the type's listings, on `schema.applied`.
+- **Routed pages outside the tree** (pattern-routed, mounted) name their site's `r:` tags too when their visibility changes.
 - **A public webhook sends ids only.** With `visibility: public`, an event of an entry the public doesn't read (its
-  effective visibility when dispatched; unknown counts as not public) went out without its document but with its
-  payload (routes, moved paths, changed fields) and cache tags. Its `payload` is `null` and its `cacheTags` empty now,
+  effective visibility when dispatched; unknown counts as not public) has no document, `payload` `null` and empty `cacheTags`,
   with `documentReason` `documentWithheld` (or `documentGone`) and the entry's `visibility`.
 - **Widening needs `content.visibility` however it comes about.** A move under a more public parent widens the page and
-  its subtree without a visibility change. `entries.move` (now or in a changeset) computes the pages whose effective
-  visibility the move changes as `entries.setVisibility` does (its result's `visibility`), binds its confirm token to
-  them, and a widening needs `content.visibility` and the dry run's confirm token (a move in a changeset too, and a plan's
-  move step). Publishing checks it again for everything it publishes (`Publisher.CheckWideningAsync`): an entry live
-  before and after whose effective visibility widens against what is published now needs the publisher to hold
-  `content.visibility`, so a changeset whose recorded visibility has become wider since it was recorded (the entry
-  narrowed meanwhile) can't be published by someone without it. The widening entries are observed, so an agent's
-  confirm token for `changesets.publish` binds to them; a person's publish asks no confirm token (a scheduled publish
-  has no dry run), the review shows the widening instead: `changesets.diff`'s `visibility` covers recorded moves and is
-  computed against what is published now.
-- **Sync asks for `content.visibility` when it changes a visibility.** `sync.push` asked for it only when a pushed item
-  carried a visibility, but a public item carries none and still made a members-only entry public. A pull or push whose
-  planned steps change any entry's visibility needs it.
-- **The required-reference rule covers the pages that narrow with a section.** Only the published entry's own referrers
-  were checked, so narrowing the home page narrowed the journal under it while the public site settings required it.
-  The placed descendants that narrow with a page are checked too (as the cascade will compute them, referrers under the
-  page included).
-- **The adapters fail closed.** `@aronia-cms/tanstack-start` and `@aronia-cms/astro` read with all of the read token's
-  groups when the app named no visitor, and cached the page publicly. Without a visitor they read as a visitor who isn't
-  signed in ([07](07-frontend.md#members-only-content)); Razor already did (no `VisitorGroups` is an anonymous visitor).
+  its subtree without a visibility change. `entries.move` (now or in a changeset) lists the live pages whose effective
+  visibility the move changes (its result's `visibility`), binds its confirm token to them, and a widening needs
+  `content.visibility` and the dry run's confirm token (in a plan's move step too). Publishing checks it again for
+  everything it publishes, against what is published now, so a changeset that became wider since it was recorded needs
+  it too. An entry that was taken down is compared with the effective visibility it was last live with: unpublishing,
+  moving and publishing a page asks for what moving it live does, and the move warns (`publishingWidens`). One that was
+  never live has no earlier readers, so its first publish widens nothing. The widening entries are observed, so an
+  agent's confirm token for a publish binds to them. A person's publish asks no confirm token (a scheduled publish has
+  no dry run): `changesets.diff`'s `visibility` shows the widening in the review.
+- **A copy keeps its source's readers.** `entries.duplicate` gives the copy the source's own visibility as the layer has
+  it. `components.extract` gives the shared entry, which is read without its page, the page's effective visibility in
+  the layer joined with that of the field the component was in, and warns (`sharedRestricted`) when that isn't public.
+  Neither needs `content.visibility`; making the new entry wider does. An own visibility is one requirement, so a
+  component under two, or in a field for authoring only, isn't extracted (`usage`/`notSupported`).
+- **Sync needs `content.visibility` when a pull's or push's steps change any entry's visibility**, also to public.
+- **The required-reference rule covers the pages that narrow with a section:** the placed descendants that narrow with a
+  page are checked too, as the cascade will compute them, referrers under the page included.
+- **The adapters fail closed.** Without a visitor, `@aronia-cms/tanstack-start`, `@aronia-cms/astro` and Razor read as a
+  visitor who isn't signed in ([07](07-frontend.md#members-only-content)).
 - **Read tokens' group names** can't hold `|`, `&`, `,` or spaces (a model without declared groups takes free-form
   ASCII names), which the stored visibility and the visitor header use as separators.
 
@@ -1767,7 +1762,8 @@ the CMS's host name's alone. `aronia doctor` mentions a shared host name as a no
   entry open, until the run is pruned. Content records
   (versions, drafts, changesets) and platform rows (`job_runs.actor`, `webhooks.created_by`, `blobs.created_by`) keep
   the actor reference they were written with, and an idempotency key's stored result (24 hours) keeps the response
-  as sent, without a secret it showed once.
+  as sent, without a secret it showed once. Its actor gets that result again on a replay, also after losing access to the
+  entry's site: they were given it already, and a replay writes nothing.
 
 ## Threats and where they are handled
 

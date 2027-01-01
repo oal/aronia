@@ -124,6 +124,115 @@ public sealed class PreviewAssetTests : IDisposable
         (await host.Query.GetJson(url2)).Problem(HttpStatusCode.NotFound, "not_found", "asset");
     }
 
+    private static async Task<string> UploadAsync(AroniaTestHost host, int width) =>
+        (string)(await MediaTests.UploadAsync(host, MediaTests.Jpeg(width, 300), $"Image {width}.jpg")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
+
+    private static JsonObject Blob(string sha) => new() { ["sha256"] = sha };
+
+    private static async Task<string> UrlAsync(AroniaTestHost host, string asset, string token) =>
+        (string)(await host.Query.GetJson($"entries/{asset}?site=main", PreviewTests.With(token))).Expect(HttpStatusCode.OK).Json["fields"]!["blob"]!["url"]!;
+
+    private static async Task ServesAsync(AroniaTestHost host, string url) => Assert.Equal(HttpStatusCode.OK, (await GetAsync(host, url)).Status);
+
+    private static async Task GoneAsync(AroniaTestHost host, string url) => (await host.Query.GetJson(url)).Problem(HttpStatusCode.NotFound, "not_found", "asset");
+
+    [Fact]
+    public async Task A_shared_drafts_old_file_stops_working_at_once_when_the_file_is_replaced_and_when_the_asset_is_gone()
+    {
+        await using var host = await StartAsync();
+        var (author, asset, _, _) = await DraftPortraitAsync(host);
+        var token = await PreviewTokenAsync(host);
+        var first = await UrlAsync(host, asset, token);
+        await ServesAsync(host, first);
+
+        // The author no longer names the asset, but the preview still has it: the token reads it by id.
+        (await Cs.PatchAsync(host, author, null, new JsonObject { ["portrait"] = null })).Expect(HttpStatusCode.OK);
+        await ServesAsync(host, first);
+
+        // No clock is moved: nothing remembers what the preview had.
+        (await Cs.PatchAsync(host, asset, null, new JsonObject { ["blob"] = Blob(await UploadAsync(host, 500)) })).Expect(HttpStatusCode.OK);
+        await GoneAsync(host, first);
+        await GoneAsync(host, first + "&w=256&fmt=webp");
+        var second = await UrlAsync(host, asset, token);
+        await ServesAsync(host, second);
+
+        (await Cs.PatchAsync(host, asset, null, new JsonObject { ["blob"] = null })).Expect(HttpStatusCode.OK);
+        await GoneAsync(host, second);
+    }
+
+    [Fact]
+    public async Task A_changesets_file_stops_working_when_the_changeset_lets_go_of_it_and_never_works_for_another_stack()
+    {
+        await using var host = await StartAsync();
+        var (published, drafted) = (await UploadAsync(host, 400), await UploadAsync(host, 500));
+        var asset = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = Blob(published), ["alt"] = "Kari" } });
+        var cs = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, asset, cs, new JsonObject { ["blob"] = Blob(drafted) })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: false, cs);
+        var url = await UrlAsync(host, asset, token);
+        Assert.Contains(drafted, url, StringComparison.Ordinal);
+        await ServesAsync(host, url);
+
+        // A token of what is published only is bound to the published file.
+        var live = (string)(await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["published"] = true })).Expect(HttpStatusCode.Created).Json["secret"]!;
+        var liveUrl = await UrlAsync(host, asset, live);
+        Assert.Contains(published, liveUrl, StringComparison.Ordinal);
+        await ServesAsync(host, liveUrl);
+
+        (await host.Authoring.PostJson($"entries/{asset}/drafts/discard", new JsonObject { ["changeset"] = cs })).Expect(HttpStatusCode.OK);
+        await GoneAsync(host, url);
+        await ServesAsync(host, await UrlAsync(host, asset, token));
+        await ServesAsync(host, liveUrl);
+    }
+
+    [Fact]
+    public async Task A_merged_stack_serves_the_file_its_layers_give_together_and_lets_go_of_it_at_once()
+    {
+        await using var host = await StartAsync();
+        var (published, drafted, replaced) = (await UploadAsync(host, 400), await UploadAsync(host, 500), await UploadAsync(host, 600));
+        var asset = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = Blob(published), ["alt"] = "Kari" } });
+        var cs = await Cs.CreateAsync(host);
+        // The changeset, forked from what is published, has the published file; the merge has the shared draft's.
+        (await Cs.PatchAsync(host, asset, cs, new JsonObject { ["alt"] = "Kari at work" })).Expect(HttpStatusCode.OK);
+        (await Cs.PatchAsync(host, asset, null, new JsonObject { ["blob"] = Blob(drafted) })).Expect(HttpStatusCode.OK);
+        var token = await PreviewTests.PreviewTokenAsync(host, "main", shared: true, cs);
+        var url = await UrlAsync(host, asset, token);
+        Assert.Contains(drafted, url, StringComparison.Ordinal);
+        await ServesAsync(host, url);
+        await ServesAsync(host, url);
+
+        (await Cs.PatchAsync(host, asset, null, new JsonObject { ["blob"] = Blob(replaced) })).Expect(HttpStatusCode.OK);
+        await GoneAsync(host, url);
+        var second = await UrlAsync(host, asset, token);
+        Assert.Contains(replaced, second, StringComparison.Ordinal);
+        await ServesAsync(host, second);
+
+        // The layer above takes the file over.
+        var own = await UploadAsync(host, 700);
+        (await Cs.PatchAsync(host, asset, cs, new JsonObject { ["blob"] = Blob(own) })).Expect(HttpStatusCode.OK);
+        await GoneAsync(host, second);
+        var third = await UrlAsync(host, asset, token);
+        Assert.Contains(own, third, StringComparison.Ordinal);
+        await ServesAsync(host, third);
+    }
+
+    [Fact]
+    public async Task Each_side_of_a_published_changeset_serves_its_own_file()
+    {
+        await using var host = await StartAsync();
+        var (before, after) = (await UploadAsync(host, 400), await UploadAsync(host, 500));
+        var asset = await Entries.CreateAndPublishAsync(host, new JsonObject { ["type"] = "image", ["fields"] = new JsonObject { ["blob"] = Blob(before), ["alt"] = "Kari" } });
+        var cs = await Cs.CreateAsync(host);
+        (await Cs.PatchAsync(host, asset, cs, new JsonObject { ["blob"] = Blob(after) })).Expect(HttpStatusCode.OK);
+        (await host.Authoring.PostConfirmed($"changesets/{cs}/publish", new JsonObject())).Expect(HttpStatusCode.OK);
+        foreach (var (side, sha) in new[] { ("before", before), ("after", after) })
+        {
+            var url = await UrlAsync(host, asset, await VersionOverlayTests.TokenAsync(host, cs, side, "main"));
+            Assert.Contains(sha, url, StringComparison.Ordinal);
+            await ServesAsync(host, url);
+        }
+    }
+
     private static async Task<string> PreviewTokenAsync(AroniaTestHost host) =>
         (string)(await host.Authoring.PostJson("preview-tokens", new JsonObject { ["site"] = "main", ["shared"] = true })).Expect(HttpStatusCode.Created).Json["secret"]!;
 }

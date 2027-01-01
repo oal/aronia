@@ -950,11 +950,11 @@ Playwright fixtures:
     the same model), and a source now another environment than the cursor's
     (`conflict`/`syncSourceChanged`; `--reset` reads its feed from the start).
   - **Blob fall-through.** A pulled asset's blob is recorded with `metadata.fallthrough` (the source, the asset, the
-    file name), not copied. The first time its bytes are needed (the asset or a transform is served, a background
-    render), `AssetServer` fetches them from that source's Query API, checks their SHA-256, size and media type (sniffed as an upload's is; `video/mp4` also fits a HEIF image, as earlier versions stored some) against the
-    blob, and keeps them; anything else isn't kept and the asset isn't served. Requests for the same missing blob share
-    one fetch; the fetch has a total timeout (`Aronia:Sync:Timeout`, the bytes included), and one that fails, is cut off
-    or times out keeps nothing, is logged, and the asset answers 404 (never a 500). Nothing is fetched on a restored
+    file name), not copied. The first time its bytes are needed (the asset, a transform or a background render),
+    `AssetServer` fetches them from that source's Query API, checks their SHA-256, size, media type (sniffed as an upload's is; `video/mp4` also fits a HEIF image, as earlier versions stored some) and, for images, width and height against the
+    blob, and keeps them; anything else isn't kept and the asset isn't served. Requests for the same blob share
+    one fetch; it has a total timeout (`Aronia:Sync:Timeout`), and one that fails or times out keeps nothing, is logged,
+    and the asset answers 404 (never a 500). Nothing is fetched on a restored
     database until it is adopted. A restricted asset's file ([09](09-security.md#visibility-m20)) is served by the
     source only on a signed URL: when the plain one is refused, the target reads the asset from the source's
     `sync.changes` (`entries=`) with the source's `Token`, whose items sign each restricted asset's file (`blobs[].access`,

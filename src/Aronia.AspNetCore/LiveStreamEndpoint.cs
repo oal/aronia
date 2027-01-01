@@ -27,8 +27,8 @@ internal static class LiveStreamEndpoint
         var services = context.RequestServices;
         var ct = context.RequestAborted;
         var limits = services.GetRequiredService<LiveStreamLimits>();
-        using var lease = limits.TryAcquire(actor.TokenId ?? Guid.Empty) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
-            "Too many live streams are open (for this token, or on this host).", "Close other admin tabs, or try again shortly.");
+        using var lease = limits.TryAcquire(actor) ?? throw Fail.RateLimited(RateLimitedReason.TooManyStreams,
+            "Too many live streams are open (for this token, for you, or on this host).", "Close other admin tabs, or try again shortly.");
         var log = services.GetRequiredService<IStorage>().EventLog;
         var end = await log.GetEndAsync(ct).ConfigureAwait(false);
         var sinceText = context.Request.Headers["Last-Event-ID"].FirstOrDefault() is { Length: > 0 } header ? header : stream.Since;
@@ -64,11 +64,12 @@ internal static class LiveStreamEndpoint
         var executor = services.GetRequiredService<OperationExecutor>();
         var lastWrite = clock.GetUtcNow();
         var lastCheck = lastWrite;
+        // One wait, kept across ticks: a new one for each tick would stay on the subscriber until the next message.
+        var wait = subscriber.WaitAsync(ct);
         try
         {
             while (!ct.IsCancellationRequested)
             {
-                var wait = subscriber.WaitAsync(ct);
                 var tick = Task.Delay(Tick, clock, ct);
                 await Task.WhenAny(wait, tick).ConfigureAwait(false);
                 ct.ThrowIfCancellationRequested();
@@ -78,6 +79,10 @@ internal static class LiveStreamEndpoint
                     var id = message.Id is { Length: > 0 } ? $"id: {message.Id}\n" : "";
                     await WriteAsync(context, $"{id}event: {message.Kind}\ndata: {message.Data}\n\n").ConfigureAwait(false);
                     wrote = true;
+                }
+                if (wait.IsCompleted)
+                {
+                    wait = subscriber.WaitAsync(ct);
                 }
                 var now = clock.GetUtcNow();
                 if (wrote)

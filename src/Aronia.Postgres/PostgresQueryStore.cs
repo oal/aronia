@@ -417,6 +417,14 @@ internal sealed class PostgresQueryStore(NpgsqlDataSource dataSource, NpgsqlData
         return await (fields is null ? LookupAsync(source, sql, Referenced.Map, ct, [.. parameters]) : ListAsync(sql, Referenced.Map, ct, [.. parameters])).ConfigureAwait(false);
     }
 
+    public async ValueTask<bool> ShowsAssetFileAsync(ReadSource source, string siteId, Guid assetId, string sha256, CancellationToken ct) =>
+        (await LookupAsync(source,
+            $"""
+            SELECT 1 FROM {QuerySql.Relation(source)} d
+            WHERE d.entry_id = $1 AND (d.site_id = $2 OR d.site_id IS NULL) AND d.head -> 'fields' -> 'blob' ->> 'sha256' = $3
+            LIMIT 1
+            """, r => r.GetInt32(0), ct, Sql.Uuid(assetId), Sql.Text(siteId), Sql.Text(sha256)).ConfigureAwait(false)).Count > 0;
+
     public async ValueTask<IReadOnlyList<LocaleUrlRow>> GetUrlsInLocaleAsync(ReadSource source, string siteId, IReadOnlyCollection<Guid> ids, ReadLocaleUrls urls,
         CancellationToken ct)
     {

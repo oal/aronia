@@ -1,4 +1,5 @@
 using System.Text;
+using Aronia.Cli.Host;
 
 namespace Aronia.Cli.Plans;
 
@@ -16,7 +17,7 @@ internal sealed class FileBatch : IDisposable
     /// <summary>
     /// A temporary path beside <paramref name="final"/> to write before <see cref="Commit"/>. A symbolic link is written
     /// through to its resolved target, so the link stays and its target gets the content; the temporary file sits in the
-    /// target's folder under a short name of its own, and an existing file keeps its Unix mode. A path is staged once:
+    /// target's folder under a short name of its own. An existing file keeps its Unix mode, and a new one is for this user only. A path is staged once:
     /// staging it again replaces what was staged for it, and the replaced temporary file is deleted.
     /// </summary>
     public string StagePath(string final)
@@ -62,19 +63,12 @@ internal sealed class FileBatch : IDisposable
         return full;
     }
 
-    private static void KeepMode(string temporary, UnixFileMode? mode)
-    {
-        if (mode is { } value && !OperatingSystem.IsWindows())
-        {
-            File.SetUnixFileMode(temporary, value);
-        }
-    }
-
     /// <summary>Writes a text file for <see cref="Commit"/>.</summary>
     public async Task WriteTextAsync(string final, string text, CancellationToken ct)
     {
         var temporary = StagePath(final);
-        await File.WriteAllTextAsync(temporary, text, new UTF8Encoding(false), ct).ConfigureAwait(false);
+        await using var file = FileTransfer.CreatePrivate(temporary);
+        await file.WriteAsync(new UTF8Encoding(false).GetBytes(text), ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -99,7 +93,7 @@ internal sealed class FileBatch : IDisposable
                     File.Move(final, backup);
                     moved.Add((final, backup, Replaced: false));
                 }
-                KeepMode(temporary, mode);
+                FileTransfer.KeepMode(temporary, mode);
                 File.Move(temporary, final);
                 if (backup is not null)
                 {

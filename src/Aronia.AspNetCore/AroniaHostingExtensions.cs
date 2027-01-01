@@ -166,10 +166,10 @@ public static class AroniaHostingExtensions
         {
             var live = new Aronia.Live.LiveOptions();
             builder.Configuration.GetSection(Aronia.Live.LiveOptions.Section).Bind(live);
-            if (live.StreamsPerToken < 1 || live.Streams < 1 || live.PresenceInterval <= TimeSpan.Zero || live.PresenceLifetime < live.PresenceInterval || live.AgentPresence <= TimeSpan.Zero)
+            if (live.StreamsPerToken < 1 || live.StreamsPerPerson < 1 || live.Streams < 1 || live.PresenceInterval <= TimeSpan.Zero || live.PresenceLifetime < live.PresenceInterval || live.AgentPresence <= TimeSpan.Zero)
             {
                 throw new InvalidOperationException(
-                    $"Aronia:Live: StreamsPerToken ({live.StreamsPerToken}) and Streams ({live.Streams}) must be at least 1, PresenceInterval ({live.PresenceInterval}) and AgentPresence ({live.AgentPresence}) positive, and PresenceLifetime ({live.PresenceLifetime}) at least PresenceInterval.");
+                    $"Aronia:Live: StreamsPerToken ({live.StreamsPerToken}), StreamsPerPerson ({live.StreamsPerPerson}) and Streams ({live.Streams}) must be at least 1, PresenceInterval ({live.PresenceInterval}) and AgentPresence ({live.AgentPresence}) positive, and PresenceLifetime ({live.PresenceLifetime}) at least PresenceInterval.");
             }
             return live;
         });
@@ -219,6 +219,11 @@ public static class AroniaHostingExtensions
             var query = new Aronia.Query.QueryOptions();
             builder.Configuration.GetSection("Aronia:Query").Bind(query);
             builder.Configuration.GetSection("Aronia:Cache").Bind(query);
+            if (query.PreviewStreamsPerToken < 1 || query.PreviewStreamsPerPerson < 1 || query.PreviewStreams < 1)
+            {
+                throw new InvalidOperationException(
+                    $"Aronia:Query: PreviewStreamsPerToken ({query.PreviewStreamsPerToken}), PreviewStreamsPerPerson ({query.PreviewStreamsPerPerson}) and PreviewStreams ({query.PreviewStreams}) must be at least 1.");
+            }
             return query;
         });
         services.TryAddSingleton(sp =>

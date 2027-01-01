@@ -107,7 +107,7 @@ Both follow these rules, and so does Razor unless [its section](#requests) says 
   a failed `fetch`, is logged on the server and thrown as a copy without details. Other errors pass as they are. Development shows the original.
 - **The page shell** (menus and settings around every page) is read beside the page, never as side queries on `resolve`. Its locale is the route's, not the entry's, because a
   fallback page belongs to the address's locale. A redirect that never used the shell doesn't carry its tags.
-- **Entering preview** is refused unless `Sec-Fetch-Site`, or else `Origin`, says that the post comes from the site itself, so another site can't put a browser into a preview of its choosing. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
+- **Entering preview** is refused unless `Sec-Fetch-Site`, or else `Origin`, says that the post comes from the site itself (the same scheme, host and port), so another site can't put a browser into a preview of its choosing. Behind a proxy the public origin comes from the request URL (`Aronia:ForwardedHeaders` on Razor, Astro's `security.allowedDomains`) or `publicOrigins`; `X-Forwarded-Host` is never trusted directly. A client that sends neither `Sec-Fetch-Site` nor `Origin` isn't a browser to protect.
 
 **Astro's own**
 
@@ -478,12 +478,10 @@ Rich text is stored and returned as **ProseMirror-shaped JSON under a schema Aro
 
 ### Images in a preview
 
-An asset that isn't published has no public URL, and an `<img>` carries no token. So a read with a preview token gives each asset URL a **grant**: the token's id, an expiry, the file's hash and the focal point, with a MAC over them and the asset's id.
+An unpublished asset has no public URL, and an `<img>` carries no token. So a read with a preview token gives each asset URL a **grant**, with a MAC over the asset, the token and its expiry, the file's hash and the focal point.
 
-- The key is derived from `Aronia:Media:SigningKey` for this use only.
-- The endpoint checks the MAC, the expiry and that the token still works. Then it serves the file the grant names, under the same transform policy, as `private, no-store`. Anything changed or used for another asset is `not_found`.
-- The grant is a bearer capability for one file until the token ends, like the preview link itself.
-- Published reads carry none. The image helpers append to the URL, so they keep it without knowing.
+- The grant works for that asset's file until the token ends or the preview no longer has it as the asset's (draft discarded, file replaced). Any other is `not_found`. An asset without references is still in the preview.
+- Transforms follow the published policy. Answers are `private, no-store`.
 
 ## Caching and revalidation
 

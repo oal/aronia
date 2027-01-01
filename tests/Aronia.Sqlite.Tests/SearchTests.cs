@@ -670,6 +670,69 @@ public sealed class SearchTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public async Task A_preview_stack_search_reads_drafted_documents_in_bounded_batches_up_to_the_candidate_cap()
+    {
+        await using var host = await SqliteHost.StartAsync();
+        await WriteAsync(host,
+            """
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            VALUES ('00000000-0000-7000-8000-000000000001', 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}')
+            """,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1005)
+            INSERT INTO entries (id, type, site_id, lifecycle, created_at, created_by)
+            SELECT printf('01990000-0000-7000-8000-%012x', i), 'landingPage', 'main', 'active', '2026-01-01T00:00:00.000000Z', '{"kind":"system","id":"seed"}' FROM n
+            """,
+            """
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            VALUES ('00000000-0000-0000-0000-000000000000', 'main', '00000000-0000-7000-8000-000000000001', 'en', 'landingPage', 'public',
+                json_object('id', '00000000-0000-7000-8000-000000000001', 'type', 'landingPage', 'locale', 'en',
+                    'sys', json_object('title', 'Rare'),
+                    'fields', json_object('summary', 'rarew')), 'seed', 'etag-rare')
+            """,
+            """
+            WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1005)
+            INSERT INTO draft_documents (layer_id, site_id, entry_id, locale, type, visibility, doc, schema_hash, etag)
+            SELECT '00000000-0000-0000-0000-000000000000', 'main', printf('01990000-0000-7000-8000-%012x', i), 'en', 'landingPage', 'public',
+                json_object('id', printf('01990000-0000-7000-8000-%012x', i), 'type', 'landingPage', 'locale', 'en',
+                    'sys', json_object('title', 'Draft ' || i),
+                    'fields', json_object('summary', 'boundedword')), 'seed', printf('etag-%012x', i) FROM n
+            """);
+        var stack = new StackSource([StackSource.SharedLayer]);
+        await using var read = (SqliteSession)await host.Storage.BeginReadAsync(Ct);
+        PreviewStack.Open(read.Db, stack);
+        var batches = 0;
+        SearchSql.AfterDraftBatch = () => batches++;
+        try
+        {
+            // The newest 1,000 matching drafts are read in five batches of 200, and the page stops there.
+            var page = SearchSql.Page(read.Db, Query("boundedword", stack, limit: 1000) with { Snippet = false });
+            Assert.Equal(5, batches);
+            Assert.Equal(1000, page.Items.Count);
+            Assert.Equal(
+                Enumerable.Range(6, 1000).Select(i => Guid.Parse($"01990000-0000-7000-8000-{i:x12}")).Order(),
+                page.Items.Select(h => h.EntryId).Order());
+
+            // A counted search reads one match past the cap to tell exactly 1,000 from more.
+            batches = 0;
+            var counted = SearchSql.Page(read.Db, Query("boundedword", stack, limit: 50) with { Snippet = false, Count = true });
+            Assert.Equal(6, batches);
+            Assert.Equal((1000L, true), ((long?)counted.Total, counted.MoreThanTotal));
+
+            // Newer drafts that don't match don't hide the oldest one that does.
+            batches = 0;
+            var rare = SearchSql.Page(read.Db, Query("rarew", stack, limit: 50) with { Snippet = false });
+            Assert.Equal(6, batches);
+            Assert.Equal([Guid.Parse("00000000-0000-7000-8000-000000000001")], rare.Items.Select(h => h.EntryId));
+        }
+        finally
+        {
+            SearchSql.AfterDraftBatch = null;
+            PreviewStack.Close(read.Db);
+        }
+    }
+
     // --- The index
 
     private static async Task ConfirmedAsync<T>(SqliteHost host, IOperation<T> operation)

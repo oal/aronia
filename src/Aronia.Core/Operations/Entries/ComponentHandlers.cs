@@ -37,9 +37,10 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
             throw Fail.Usage(UsageReason.NotSupported, $"'{typeKey}' components can't be shared: the type isn't standalone.",
                 "Mark the component type Standalone = true in the model to share its components.");
         }
+        var visibility = await InheritedVisibilityAsync(ctx, loaded, path, ct).ConfigureAwait(false);
         if (matched && loaded.Type.HasVariants && locale is not null)
         {
-            return await ExtractAcrossLanguagesAsync(ctx, op, target, loaded, locale, path, component, componentType, ct).ConfigureAwait(false);
+            return await ExtractAcrossLanguagesAsync(ctx, op, target, loaded, locale, path, component, componentType, visibility, ct).ConfigureAwait(false);
         }
         var fields = (JsonObject)(component["fields"]?.DeepClone() ?? new JsonObject());
         var created = await CreateEntryHandler.CreateAsync(new CreateEntry
@@ -47,6 +48,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
             Type = componentType.Key,
             Fields = fields,
             Locale = componentType.HasVariants ? locale : null,
+            Visibility = visibility.ToNames(),
             Changeset = op.Changeset,
             Target = op.Target,
         }, ctx, ct).ConfigureAwait(false);
@@ -58,7 +60,42 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
             Changeset = op.Changeset,
             Target = op.Target,
         }, ctx, ct).ConfigureAwait(false);
+        WarnRestricted(ctx, created.Entry.Id, visibility);
         return new ComponentResult(written, created.Entry.Id, path);
+    }
+
+    /// <summary>
+    /// Who may read the shared entry: those who may read the component where it is now, the page's effective visibility in the layer and
+    /// the visibility of the field that holds it (only an entry type's own fields have one). A reader reaches the shared entry without
+    /// either, so it takes them as its own. An own visibility is one requirement, so a component that two hold for can't be shared.
+    /// </summary>
+    private static async ValueTask<VisibilityRule> InheritedVisibilityAsync(OperationContext ctx, LoadedEntry loaded, string path, CancellationToken ct)
+    {
+        var rule = await LayerVisibility.EffectiveAsync(ctx, loaded, ct).ConfigureAwait(false);
+        var field = loaded.Type.FindField(EntryWrites.TopField(path));
+        rule = rule.And(field?.Visibility ?? VisibilityRule.Public);
+        if (rule.Names.Contains(FieldSchema.NobodyName))
+        {
+            throw Fail.Usage(UsageReason.NotSupported, $"The field '{field?.Key}' is for authoring only, and a shared entry can be read by itself, so its components can't be shared.",
+                "Keep the component embedded.");
+        }
+        if (rule.Requirements.Count > 1)
+        {
+            throw Fail.Usage(UsageReason.NotSupported,
+                $"Only {rule.Describe()} may read the component where it is. An entry's own visibility can't ask for both, so the shared entry would be more public.",
+                "Keep the component embedded, or create the shared entry yourself with the visibility it should have.");
+        }
+        return rule;
+    }
+
+    private static void WarnRestricted(OperationContext ctx, Guid shared, VisibilityRule visibility)
+    {
+        if (!visibility.IsPublic)
+        {
+            ctx.Warn(new WriteWarning("sharedRestricted", null,
+                $"Only {visibility.Describe()} may read the shared entry, as where the component was. A page that others read shows it to those readers only; entries.setVisibility changes it.")
+            { Entry = shared });
+        }
     }
 
     /// <summary>
@@ -67,7 +104,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
     /// the layer has replaces its copy with the same shared reference.
     /// </summary>
     private static async ValueTask<ComponentResult> ExtractAcrossLanguagesAsync(OperationContext ctx, ExtractComponent op, ResolvedTarget target, LoadedEntry loaded,
-        string writerLocale, string writerPath, JsonObject writerComponent, ContentTypeSchema componentType, CancellationToken ct)
+        string writerLocale, string writerPath, JsonObject writerComponent, ContentTypeSchema componentType, VisibilityRule visibility, CancellationToken ct)
     {
         IReadOnlyList<ChangeRow>? changes = target.Changeset is { } targetChangeset
             ? (await ctx.Content.GetEntryChangesAsync(loaded.Entry.Id, ct).ConfigureAwait(false))
@@ -195,6 +232,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
             Id = sharedId,
             Fields = writerFields,
             Locale = componentType.HasVariants ? writerLocale : null,
+            Visibility = visibility.ToNames(),
             Changeset = op.Changeset,
             Target = op.Target,
         }, ctx, ct).ConfigureAwait(false);
@@ -236,6 +274,7 @@ internal sealed class ExtractComponentHandler : IOperationHandler<ExtractCompone
             };
         }
         var written = await UpdateEntryHandler.ApplyLocalesAsync(ctx, target, step, writerLocale, sets, null, ct).ConfigureAwait(false);
+        WarnRestricted(ctx, created.Entry.Id, visibility);
         return new ComponentResult(written, created.Entry.Id, writerPath);
     }
 

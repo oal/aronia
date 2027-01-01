@@ -105,6 +105,8 @@ internal sealed class DuplicateEntryHandler : IOperationHandler<DuplicateEntry, 
             After = placed ? new EntryRef(source.Entry.Id) : null,
             Fields = fields,
             Locale = type.HasVariants ? first : null,
+            // Its own restriction, as the layer has it. Keeping one widens nothing, so it asks for no permission.
+            Visibility = VisibilityRule.Parse(source.Visibility).ToNames(),
             Changeset = changeset,
             Target = writeTarget,
         }, ctx, ct, stored: fields).ConfigureAwait(false);

@@ -804,11 +804,15 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
 
     private readonly ConcurrentDictionary<Guid, (TokenRow? Row, DateTimeOffset Until)> _byId = new();
 
+    /// <summary>Whether the preview token with this id is live (<see cref="LivePreviewTokenAsync"/>).</summary>
+    public async ValueTask<bool> PreviewTokenLiveAsync(Guid id, CancellationToken cancellationToken) =>
+        await LivePreviewTokenAsync(id, cancellationToken).ConfigureAwait(false) is not null;
+
     /// <summary>
-    /// Whether the preview token with this id is live (not revoked, not expired, allowed on this host), read by id and
-    /// cached like a validation: what a preview asset URL (docs/spec/07-frontend.md#images-in-a-preview) is good for.
+    /// The preview token with this id while it is live (not revoked, not expired, allowed on this host), else null; read by id
+    /// and cached like a validation. A preview asset URL (docs/spec/07-frontend.md#images-in-a-preview) names its token this way.
     /// </summary>
-    public async ValueTask<bool> PreviewTokenLiveAsync(Guid id, CancellationToken cancellationToken)
+    public async ValueTask<TokenRow?> LivePreviewTokenAsync(Guid id, CancellationToken cancellationToken)
     {
         var now = clock.GetUtcNow();
         TokenRow? row;
@@ -825,7 +829,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
             }
             KeepUnlessChanged(_byId, id, (row, now + CacheLifetime), changes);
         }
-        return row is not null && row.Kind == TokenKinds.Preview && Valid(row, now) && (LocalDeveloperAllowed || !LocalDeveloperCredentials.Made(row));
+        return row is not null && row.Kind == TokenKinds.Preview && Valid(row, now) && (LocalDeveloperAllowed || !LocalDeveloperCredentials.Made(row)) ? row : null;
     }
 
     /// <summary>
@@ -1078,7 +1082,7 @@ public sealed class TokenAuthenticator(IStorage storage, AccessOptions access, T
     {
         Interlocked.Increment(ref _changes);
         _cache.TryRemove(Convert.ToHexString(tokenHash), out _);
-        // A preview token's asset URLs are checked by id (PreviewTokenLiveAsync): they stop working at once too.
+        // A preview token's asset URLs are checked by id (LivePreviewTokenAsync): they stop working at once too.
         foreach (var (id, entry) in _byId)
         {
             if (entry.Row is { } row && row.TokenHash.AsSpan().SequenceEqual(tokenHash))

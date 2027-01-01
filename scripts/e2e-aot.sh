@@ -97,6 +97,7 @@ for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.
   cd samples/Example.Cms
   exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="$CMS" \
     "ConnectionStrings__aronia=$DATABASE" \
+    "Aronia__Authoring__DevelopmentToken=$DEV_TOKEN" \
     "Blobs__Root=$WORK/blobs" Example__Reactions__Enabled=true "$BINARY"
 ) >"$WORK/cms.log" 2>&1 &
 CMS_PID=$!

@@ -403,7 +403,7 @@ public static class ChangesetReviews
         await coverage.CoversAsync(approver, ct).ConfigureAwait(false);
 
     /// <summary>
-    /// Everyone who wrote to a changeset, first writer first, this operation's own writes included: they are stored when it
+    /// Everyone who wrote to a changeset or to a shared draft it took in, first writer first, this operation's own writes included: they are stored when it
     /// ends (<see cref="FlushWritesAsync"/>), and an operation may publish what it wrote before that (a plan, a migration).
     /// </summary>
     internal static async ValueTask<IReadOnlyList<ChangesetAuthorRow>> AuthorsAsync(OperationContext ctx, Guid changesetId, CancellationToken ct)
@@ -414,9 +414,10 @@ public static class ChangesetReviews
             return stored;
         }
         var writer = Writer(ctx, changesetId);
-        return stored.Any(a => a.Kind == writer.Kind && a.Id == writer.Id)
+        IReadOnlyList<ChangesetAuthorRow> authors = stored.Any(a => a.Kind == writer.Kind && a.Id == writer.Id)
             ? [.. stored.Select(a => a.Kind == writer.Kind && a.Id == writer.Id ? a with { Agent = a.Agent || writer.Agent } : a)]
             : [.. stored, writer];
+        return [.. authors, .. Forking.SharedWriters(ctx, changesetId).Where(w => !authors.Any(a => a.Kind == w.Kind && a.Id == w.Id))];
     }
 
     /// <summary>The operation's actor as the author of a changeset it wrote to.</summary>
@@ -559,7 +560,7 @@ public static class ChangesetReviews
             }
             if (written)
             {
-                await ctx.Content.RecordAuthorsAsync([Writer(ctx, id)], ct).ConfigureAwait(false);
+                await ctx.Content.RecordAuthorsAsync([Writer(ctx, id), .. Forking.SharedWriters(ctx, id)], ct).ConfigureAwait(false);
             }
             if (!(approved || ctx.ChangedChangesets.Contains(id) || shared) || changeset.State != ChangesetStates.Approved)
             {
@@ -853,7 +854,7 @@ internal sealed class ApproveChangesetHandler : IOperationHandler<ApproveChanges
             (await ctx.Content.GetAuthorsAsync(changeset.Id, ct).ConfigureAwait(false)).Any(a => a.Kind == ctx.Actor.Kind && a.Id == ctx.Actor.Id))
         {
             throw Fail.Refused(RefusedReason.AuthorCannotApprove,
-                $"Four-eyes is on: you wrote to the changeset {ChangesetLabels.Of(changeset)} (yourself or through an agent), so someone else approves it.",
+                $"Four-eyes is on: you wrote to the changeset {ChangesetLabels.Of(changeset)}, or to a shared draft it took in (yourself or through an agent), so someone else approves it.",
                 "Ask a colleague who didn't write to it to approve.");
         }
         // An approval counts only while its approver reads every site the changeset's entries are in (ApprovalCoverage), so

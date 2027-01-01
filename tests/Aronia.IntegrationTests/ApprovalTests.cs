@@ -154,6 +154,47 @@ public sealed partial class RemoteMcpTests
         return session;
     }
 
+    /// <summary>A shared draft's text stays its writer's when a colleague takes it into a changeset.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task With_four_eyes_whoever_wrote_a_shared_draft_the_changeset_took_in_cant_approve_it(bool scheduled)
+    {
+        await using var setup = await StartAsync(extra: new() { ["Aronia:Approvals:FourEyes"] = "true", ["Aronia:Approvals:Required"] = scheduled ? "true" : "false" });
+        var host = setup.Host;
+        using var browser = await ReviewerAsync(setup);
+        using var ola = await SessionClientAsync(setup, browser);
+        using var colleague = await ReviewerAsync(setup, "per@example.com");
+        using var per = await SessionClientAsync(setup, colleague);
+        var entry = await Entries.CreateAsync(host, Entries.Author("Ada", "Writes"));
+        var changeset = (string)(await host.Authoring.PostJson("changesets", new JsonObject { ["title"] = "Spring" })).Expect(HttpStatusCode.Created).Json["id"]!;
+        if (scheduled)
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject { ["entry"] = entry, ["from"] = "shared" })).Expect(HttpStatusCode.OK);
+            var first = (string)(await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK).Json["contentHash"]!;
+            (await per.PostJson($"changesets/{changeset}/approve", new JsonObject { ["contentHash"] = first })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{changeset}/schedule", new JsonObject { ["publishAt"] = host.Clock.GetUtcNow().AddHours(2).ToString("O") })).Expect(HttpStatusCode.OK);
+        }
+
+        // Ola writes in the shared draft. She never writes in the changeset.
+        (await ola.PatchJson($"entries/{entry}", new JsonObject { ["target"] = "shared", ["set"] = new JsonObject { ["name"] = "Ada Lovelace" } })).Expect(HttpStatusCode.OK);
+        if (scheduled)
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/update-scheduled")).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            (await host.Authoring.PostJson($"changesets/{changeset}/entries", new JsonObject { ["entry"] = entry, ["from"] = "shared" })).Expect(HttpStatusCode.OK);
+            (await host.Authoring.PostJson($"changesets/{changeset}/request-review")).Expect(HttpStatusCode.OK);
+        }
+        var view = (await host.Authoring.GetJson($"changesets/{changeset}")).Expect(HttpStatusCode.OK).Json;
+        Assert.Equal("in_review", (string?)view["state"]);
+        var hash = (string)view["contentHash"]!;
+
+        (await ola.PostJson($"changesets/{changeset}/approve", new JsonObject { ["contentHash"] = hash })).Problem(HttpStatusCode.Forbidden, "refused", "authorCannotApprove");
+        (await per.PostJson($"changesets/{changeset}/approve", new JsonObject { ["contentHash"] = hash })).Expect(HttpStatusCode.OK);
+    }
+
     [Fact]
     public async Task With_four_eyes_whoever_wrote_to_the_changeset_cant_approve_it()
     {

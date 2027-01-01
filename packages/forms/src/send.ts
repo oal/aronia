@@ -110,7 +110,7 @@ function showProblems(form: HTMLFormElement, problems: Problems): void {
   // In the form's order, whatever order the problems arrived in.
   for (const field of Array.from(form.querySelectorAll<HTMLElement>("[data-aronia-input]"))) {
     const key = field.dataset["aroniaInput"] ?? "";
-    const message = problems[key];
+    const message = Object.hasOwn(problems, key) ? problems[key] : undefined;
     if (!message) continue;
     seen.add(key);
     const errorId = field.dataset["aroniaErrorId"] ?? `${key}-error`;
