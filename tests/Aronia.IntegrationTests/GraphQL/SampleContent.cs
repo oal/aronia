@@ -15,12 +15,23 @@ internal static class SampleContent
 
     public static async Task<AroniaTestHost> StartAsync(IReadOnlyDictionary<string, string?>? configuration = null)
     {
-        var host = await AroniaTestHost.StartAsync<ExampleModel>(cms =>
+        var blobs = Directory.CreateTempSubdirectory("aronia-graphql-blobs-").FullName;
+        AroniaTestHost host;
+        try
         {
-            var blobs = Directory.CreateTempSubdirectory("aronia-graphql-blobs-").FullName;
-            cms.AddSite<MainSite>().UseFileSystemBlobs(blobs);
-            cms.Services.AddSingleton(new TemporaryDirectory(blobs));
-        }, configuration: configuration);
+            host = await AroniaTestHost.StartAsync<ExampleModel>(cms =>
+            {
+                cms.AddSite<MainSite>().UseFileSystemBlobs(blobs);
+                cms.Services.AddSingleton(_ => new TemporaryDirectory(blobs));
+            }, configuration: configuration);
+            // Resolve it now: the DI container disposes factory-created singletons when the host stops, not registered instances.
+            _ = host.Services.GetRequiredService<TemporaryDirectory>();
+        }
+        catch
+        {
+            Delete(blobs);
+            throw;
+        }
         var plan = JsonNode.Parse($$"""
             {
               "version": 1, "namespace": "{{Namespace}}", "changeset": { "title": "Seed" }, "publish": true,
@@ -54,20 +65,22 @@ internal static class SampleContent
         return host;
     }
 
+    private static void Delete(string path)
+    {
+        try
+        {
+            Directory.Delete(path, recursive: true);
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
+
     private sealed class TemporaryDirectory(string path) : IDisposable
     {
-        public void Dispose()
-        {
-            try
-            {
-                Directory.Delete(path, recursive: true);
-            }
-            catch (IOException)
-            {
-            }
-            catch (UnauthorizedAccessException)
-            {
-            }
-        }
+        public void Dispose() => Delete(path);
     }
 }
