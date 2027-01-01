@@ -821,7 +821,7 @@ public sealed class NotifySlack : IEventHandler
   Requests outside it need an HMAC signature.
 - **External transformers** (imgproxy, Cloudflare Images, a CDN's image service) can replace the built-in one
   through `IImageUrlBuilder`.
-- **Video and audio** are stored and served with range requests. Metadata comes from ffprobe when it is available.
+- **Video and audio** are stored and served with range requests. Their metadata isn't read.
   Transcoding is out of scope; use a video service through a module.
 
 As built:
@@ -898,7 +898,7 @@ As built:
   upload's touch. `uploads.get` answers whether a SHA-256 is uploaded, by the stored hash or the uploaded file's
   (`sourceSha256`), and `not_found` for one whose file has gone missing (the same check; not for a blob a sync fetches when it is needed), so clients upload only what is missing (applying a plan with `$asset` again uploads nothing).
   Stored names keep the upload's name with an extension that matches the sniffed type (`photo.png` holding a JPEG is
-  `photo.jpg`).
+  `photo.jpg`). Uploads from a URL aren't built.
 - **Assets.** An asset type's bytes are its invariant `blob` field (kind `blob`, C# `AssetBlob`):
   `{ "sha256", "name", "focalPoint": { "x", "y" } | null }` as written; saving it checks that the blob was uploaded
   and fits the asset's kind (an image asset holds an image; `usage`/`badUpload` otherwise), and fills in `mediaType`,
@@ -950,12 +950,12 @@ As built:
   [site-only host](02-architecture.md#a-database-user-that-may-only-read) reads them there, and keeps its own renders in memory); renders are capped at
   `Aronia:Media:MaxConcurrentTransforms` (the processor count) and `Aronia:Media:MaxDimension` (8192) pixels a side.
 - **Thumbnails of other files** are optional: `Aronia.Media.Thumbnails` (`cms.UseThumbnails()`) makes them of PDFs (the first page) and videos (a frame), or a site's own `IThumbnailer`.
-  Only `uploads.file` gives them, never a public URL, so no anonymous request starts one. The picture is checked as an upload is, and its renders are kept as an image's.
-  The package runs the system's `pdftoppm` and `ffmpeg` (`Aronia:Media:Thumbnails`) as processes of their own, because they read files others made: each has a time limit, none of the host's settings in its
-  environment, and for a video only local files and the sniffed type's demuxer. Without a program, its files keep their icon.
+  Only `uploads.file` gives them, never a public URL, so no anonymous request starts one. The picture is checked like an upload, and its renders kept like an image's.
+  It runs the system's `pdftoppm` and `ffmpeg` (`Aronia:Media:Thumbnails`) as separate processes, as uploads aren't trusted: each has a time limit, none of the host's
+  environment, and for a video only local files and the sniffed type's demuxer. Without one, files keep their icon.
 - **AVIF**: `fmt=avif` (`Aronia:Media:AvifEffort`, 0–9, default 4; the transform's
   quality is mapped onto AVIF's lower scale, 80 → 58) is served as `image/avif`. It is in the unsigned space (a `w` bucket
-  with `fmt=avif`, or a preset that lists `avif`).
+  with `fmt=avif`, or a preset that lists `avif`). AVIF uploads are read.
   - **The budget.** At most `Aronia:Media:MaxConcurrentAvifEncodes` AVIF encodes run at once in a process (default a
     quarter of the processors, at least one), inside the transform cap. A request for an AVIF that isn't cached takes a
     slot only if one is free now; when none is, it gets the same transform as WebP with `Cache-Control: no-store` (so
@@ -983,7 +983,7 @@ As built:
   together pass `MaxTotalPixels` (1 gigapixel), or a frame that would take more than `MaxDecodedBytes` decoded (512 MB:
   width × height × bands × bytes per sample, so a 16-bit or float image of many bands counts double or more). Renders
   read the header again, so a blob that predates a lower limit is refused too. Animated images render their first
-  frame. libvips' loaders marked untrusted are blocked, and its threads
+  frame. libvips' operation cache is off, its loaders marked untrusted are blocked, and its threads
   per operation are the processors divided by the transform cap (`LibvipsThreads` overrides).
 - **Transform policy.** The unsigned space is small enough for a cache to hold: without a signature, a URL may name a
   preset (with an optional `w` bucket and `fmt` among the preset's formats) or a `w` from `Aronia:Media:Widths`

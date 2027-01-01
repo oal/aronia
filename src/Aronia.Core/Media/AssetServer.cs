@@ -689,8 +689,9 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
             // Opening the library would otherwise fetch every video from the sync source.
             throw NoThumbnail(row, "its file hasn't been fetched from its sync source yet");
         }
-        await _thumbnailSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
+        // Before the slot is taken: a staging folder that isn't there must not keep one.
         var picture = Path.Combine(options.ReadyStaging(), Guid.NewGuid().ToString("N") + ".source");
+        await _thumbnailSlots.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             await WithLocalFileAsync(row, async path =>

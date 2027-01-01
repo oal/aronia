@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Net;
 using System.Text;
+using System.Text.Json.Nodes;
+using Aronia.Admin;
 using Aronia.Hosting;
+using Aronia.Identity;
 using Aronia.Media;
 using Aronia.Media.NetVips;
 using Aronia.Media.Thumbnails;
@@ -47,9 +50,9 @@ public sealed class ThumbnailTests : IDisposable
         << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 400] /Contents 4 0 R /Resources << >> >>
         endobj
         4 0 obj
-        << /Length 29 >>
+        << /Length 27 >>
         stream
-        1 0 0 rg 0 200 200 200 re f  
+        1 0 0 rg 0 200 200 200 re f
         endstream
         endobj
         trailer
@@ -73,15 +76,19 @@ public sealed class ThumbnailTests : IDisposable
         }
     }
 
-    private Task<AroniaTestHost> StartAsync(IThumbnailer? thumbnailer) =>
+    private Task<AroniaTestHost> StartAsync(IThumbnailer? thumbnailer, IReadOnlyDictionary<string, string?>? configuration = null, bool admin = false) =>
         AroniaTestHost.StartAsync<TestModel.TestModel>(cms =>
         {
             cms.AddSite<MainSite>().AddSite<DocsSite>().UseFileSystemBlobs(Path.Combine(_folder, "blobs")).UseNetVips();
+            if (admin)
+            {
+                cms.AddIdentity().AddAdmin();
+            }
             if (thumbnailer is not null)
             {
                 cms.Services.AddSingleton(thumbnailer);
             }
-        });
+        }, configuration: configuration);
 
     private static async Task<string> UploadPdfAsync(AroniaTestHost host) =>
         (string)(await MediaTests.UploadAsync(host, Pdf, "program.pdf", "application/pdf")).Expect(HttpStatusCode.Created).Json["blob"]!["sha256"]!;
@@ -132,6 +139,14 @@ public sealed class ThumbnailTests : IDisposable
         var refused = await Assert.ThrowsAsync<Aronia.Problems.ProblemException>(() =>
             server.ServePreviewAsync(Guid.NewGuid(), grant, new Dictionary<string, string> { ["w"] = "256" }, Ct));
         Assert.Contains("has no transforms", refused.Message, StringComparison.Ordinal);
+
+        var asset = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "file",
+            ["fields"] = new JsonObject { ["blob"] = new JsonObject { ["sha256"] = sha }, ["title"] = "Program" },
+        });
+        using var published = await host.Query.GetAsync(new Uri($"/api/query/v1/assets/{asset}/program.pdf?w=256", UriKind.Relative), Ct);
+        Assert.Equal(HttpStatusCode.BadRequest, published.StatusCode);
         Assert.Equal(0, thumbnailer.Runs);
     }
 
@@ -155,12 +170,42 @@ public sealed class ThumbnailTests : IDisposable
     }
 
     [Fact]
+    public async Task A_staging_folder_that_fails_keeps_no_slot()
+    {
+        var thumbnailer = new FakeThumbnailer(output => File.WriteAllBytesAsync(output, MediaTests.Jpeg(), Ct));
+        await using var host = await StartAsync(thumbnailer, new Dictionary<string, string?> { ["Aronia:Media:MaxConcurrentThumbnails"] = "1" });
+        var sha = await UploadPdfAsync(host);
+        var options = host.Services.GetRequiredService<MediaOptions>();
+        var staging = options.StagingDirectory;
+        var file = Path.Combine(_folder, "not-a-folder");
+        await File.WriteAllTextAsync(file, "", Ct);
+        options.StagingDirectory = file;
+        using (var failed = await FileAsync(host, sha))
+        {
+            Assert.Equal(HttpStatusCode.InternalServerError, failed.StatusCode);
+        }
+        options.StagingDirectory = staging;
+        using var answer = await FileAsync(host, sha).WaitAsync(TimeSpan.FromSeconds(20), Ct);
+        Assert.Equal(HttpStatusCode.OK, answer.StatusCode);
+    }
+
+    [Fact]
     public async Task What_a_thumbnailer_writes_is_checked_like_an_upload()
     {
         var thumbnailer = new FakeThumbnailer(output => File.WriteAllTextAsync(output, "<svg xmlns='http://www.w3.org/2000/svg'/>", Ct));
         await using var host = await StartAsync(thumbnailer);
         using var answer = await FileAsync(host, await UploadPdfAsync(host));
         Assert.Equal(HttpStatusCode.BadRequest, answer.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true, "\"thumbnails\":[\"application/pdf\"]")]
+    [InlineData(false, "\"thumbnails\":[]")]
+    public async Task The_admins_page_says_what_has_thumbnails(bool installed, string expected)
+    {
+        await using var host = await StartAsync(installed ? new FakeThumbnailer(_ => Task.CompletedTask) : null, admin: true);
+        var page = WebUtility.HtmlDecode(await host.Query.GetStringAsync(new Uri("/admin/", UriKind.Relative), Ct));
+        Assert.Contains(expected, page, StringComparison.Ordinal);
     }
 
     [Fact]
