@@ -6964,7 +6964,7 @@ img.ProseMirror-separator {
   height: var(--preview-box-height, 100%);
   margin: 0 auto;
   overflow: hidden;
-  background: #ffffff;
+  background: var(--canvas);
 }
 .preview-stage:not(.preview-stage-desktop) .preview-viewport {
   border-radius: var(--radius-sm) var(--radius-sm) 0 0;
@@ -7006,12 +7006,14 @@ img.ProseMirror-separator {
   transform: scale(var(--preview-scale, 1));
   transform-origin: 0 0;
 }
+/* The frame is blank while the preview reloads after an edit: its backdrop is the theme's canvas, never white,
+   which flashed the whole stage white in dark mode. */
 .preview-frame {
   display: block;
   width: 100%;
   height: 100%;
   border: none;
-  background: #ffffff;
+  background: var(--canvas);
 }
 /* The frame takes a Tab stop (`data-focus-ring` once the focus is on something in its page), and its own outline is cut off by the viewport: the ring is drawn on the viewport, over
    the frame, which the viewport's size follows (WCAG 2.4.7). */

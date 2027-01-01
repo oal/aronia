@@ -151,6 +151,15 @@ it("draws one focus ring around a rich text field's box, never on its text area,
   expect(css).toContain(".ProseMirror-selectednode > .rt-component:not(:focus-within)");
 });
 
+it("paints the preview's backdrop with the theme's canvas, so a reload doesn't flash white in dark mode", () => {
+  const css = read("../src/styles.css");
+  for (const selector of [".preview-viewport", ".preview-frame"]) {
+    const body = new RegExp(`^\\${selector} \\{([^}]*)\\}$`, "m").exec(css)?.[1];
+    expect(body, selector).toBeDefined();
+    expect(body, selector).toContain("background: var(--canvas)");
+  }
+});
+
 it("keeps a link's address in its own direction, whatever the link's text holds", () => {
   const css = read("../src/styles.css");
   expect(css).toMatch(/\.link-note \{\s*unicode-bidi: isolate;\s*direction: ltr;/);
