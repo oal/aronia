@@ -10,7 +10,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type Dispatch, type KeyboardEvent, type ReactNode, type SetStateAction } from "react";
-import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, Tooltip, Tree, TreeItem, TreeItemContent, useDragAndDrop, type Key } from "react-aria-components";
+import { Button as AriaButton, Menu, MenuItem, MenuTrigger, Popover, Separator, Tooltip, TooltipTrigger, Tree, TreeItem, TreeItemContent, useDragAndDrop, type Key } from "react-aria-components";
 import { mayRun, useAccess, useAccessIn, useApp, usePreviewTemplate } from "../../app.js";
 import { Icon, type IconName } from "../../components/icons.js";
 import { sharedOnly, useAddToChangeset } from "../../components/sharedDraft.js";
@@ -1026,9 +1026,12 @@ function useWholeTitle(): { show: (row: HTMLElement) => void; hide: () => void; 
     return () => document.removeEventListener("keydown", onKey, true);
   }, [title]);
   const drawn = (
-    <Tooltip triggerRef={row} isOpen={title !== null} onOpenChange={(open) => (open ? undefined : setTitle(null))} placement="right" offset={8} className="tree-tip" {...{ onPointerEnter: () => clearTimeout(timer.current), onPointerLeave: hide }}>
-      {title}
-    </Tooltip>
+    // A Tooltip reads its state from a TooltipTrigger and throws without one, also when it is given isOpen itself.
+    <TooltipTrigger isOpen={title !== null} onOpenChange={(open) => (open ? undefined : setTitle(null))}>
+      <Tooltip triggerRef={row} placement="right" offset={8} className="tree-tip" {...{ onPointerEnter: () => clearTimeout(timer.current), onPointerLeave: hide }}>
+        {title}
+      </Tooltip>
+    </TooltipTrigger>
   );
   return { show, hide, drawn };
 }

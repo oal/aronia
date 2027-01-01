@@ -67,6 +67,26 @@ const titles = () => within(screen.getByTestId("panel-tree")).getAllByRole("row"
 const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 60)));
 
 describe("the panel's page tree", () => {
+  it("shows a shortened title in full beside its row", async () => {
+    show(libraryHost(), "/");
+    const at = await findRow("Volunteer with us");
+    // Nothing has a width here, so the title is given one that doesn't fit.
+    const text = at.querySelector(".tree-title")!;
+    Object.defineProperty(text, "scrollWidth", { configurable: true, value: 300 });
+    Object.defineProperty(text, "clientWidth", { configurable: true, value: 100 });
+    fireEvent.pointerOver(at, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toBe("Volunteer with us");
+    expect(screen.getByTestId("panel-tree")).toBeTruthy();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+    // Again, and away with the pointer.
+    fireEvent.pointerOut(at, { pointerType: "mouse" });
+    fireEvent.pointerOver(at, { pointerType: "mouse" });
+    await screen.findByRole("tooltip");
+    fireEvent.pointerOut(at, { pointerType: "mouse" });
+    await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+  });
+
   it("opens the front page, and says in words what each mark says", async () => {
     show(libraryHost(), "/");
     await findRow("Volunteer with us");
