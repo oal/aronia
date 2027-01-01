@@ -1,15 +1,17 @@
 # 14 Forms
 
-The contract between a page's form and the site, and how Razor, TanStack Start and Astro draw and send it. The CMS keeps submissions in `Aronia.Forms`; what is stored, the admin's inbox and the email are in [10 Platform](10-platform.md#forms).
+The contract between a page's form and the site, and how Razor, TanStack Start and Astro draw and send it. The CMS sends no HTML: JavaScript front ends read the form as typed JSON and draw it with `@aronia-cms/forms`, and Razor sites draw it with `Aronia.Forms.Razor`. A fully static site isn't supported. The CMS keeps submissions in `Aronia.Forms`; what is stored, the admin's inbox and the email are in [10 Platform](10-platform.md#forms).
 
 ## Forms
 
 There are two kinds of forms, for different things:
 
-- **An editor's form** is a `FormEntry` of the optional `Aronia.Forms` package, built in the admin without a deploy. Front-end components draw it, and it posts to `/__aronia/form` on the site. Its page stays cacheable and it has no antiforgery token. Razor sites add `Aronia.Forms.Razor` (`AddRazorForms()`): `<FormView Value="Entry.Form" />` draws it with a view per input (`FormInputView<T>`). Astro sites draw it with `<Form value={form} />` from the forms package. A site replaces one input's view or the whole form. A form that isn't live draws nothing.
+- **An editor's form** is a `FormEntry` of the optional `Aronia.Forms` package, built in the admin without a deploy. Front-end components draw it, and it posts to `/__aronia/form` on the site. Its page stays cacheable and it has no antiforgery token. Razor sites add `Aronia.Forms.Razor` (`AddRazorForms()`): `<FormView Value="Entry.Form" />` draws it with a view per input (`FormInputView<T>`). Astro sites draw it with `<Form value={form} />` from the forms package. A site replaces one input's view or the whole form. A form that isn't live draws nothing; what to say then is the page's text. A form has no closing time of its own: its entry's publish until is the end time.
 - **An ordinary endpoint's form** is for typed input for business logic. It posts to the app's own endpoint with an antiforgery token, so the page is `no-store`; put it on a page of its own read a lot. It never posts to `/__aronia/form`.
 
-The contract for sending is written for every front end (Razor, TanStack Start and Astro). `tests/fixtures/forms` holds its cases: `bodies.json`, `origin.json`, `answers.json` and `messages.json`.
+Left out: uploads, conditional inputs, several pages, payments, replies to the visitor, and a limit on the number of submissions.
+
+The contract for sending is written for every front end (Razor, TanStack Start and Astro). `tests/fixtures/forms` holds its cases: `bodies.json`, `origin.json`, `answers.json`, `summary.json` and `messages.json`.
 
 ### Address and origin
 
@@ -18,6 +20,8 @@ The contract for sending is written for every front end (Razor, TanStack Start a
 - The same-origin rule is `PreviewRules.IsSameOriginPost`: a sent `Sec-Fetch-Site` must be `same-origin`; else a sent `Origin` must name the request's host or the first `X-Forwarded-Host`; with neither it is a non-browser client and is allowed. Another origin is `403`.
 - A body that is neither `application/json` nor, for a plain form post, `application/x-www-form-urlencoded` is `415`.
 - The site's normal protective headers are sent (`X-Content-Type-Options: nosniff`, `Referrer-Policy: strict-origin-when-cross-origin`), never `Referrer-Policy: no-referrer`, which would make a browser send `Origin: null` on a later form post.
+
+Sending is an endpoint on the site, not an operation: an operation's result is kept for retries, and answers don't belong there. When the CMS doesn't answer, sending fails openly and the answers stay on the page. The site stores nothing.
 
 ### Body
 
@@ -70,7 +74,7 @@ The site adds these, never the visitor:
 | Not a post | `405` with `Allow: POST` | `405` with `Allow: POST` |
 | Too large | `413` `{"status":"error"}` | `413` |
 
-Messages that the site writes itself come from `FormMessages`: English and Norwegian are built in, and a site adds languages with `FormsOptions.AddMessages`. The texts are `Required`, `OneValue`, `TooManyValues`, `TooShort`, `TooLong`, `Email`, `Phone`, `Number`, `NumberRange`, `NumberMin`, `NumberMax`, `Date`, `DateRange`, `DateMin`, `DateMax`, `Choice`, `Choices`, `TooFewChoices`, `TooManyChoices`, `Checkbox`, `Sent`, `InvalidCharacters`, `ErrorSummary`, `TryAgain`, `Preview`, `RequiredIndicator` and `CannotSend`.
+Messages that the site writes itself come from `FormMessages`: English and Norwegian are built in, and a site adds languages with `FormsOptions.AddMessages`. The texts are `Required`, `OneValue`, `TooManyValues`, `TooShort`, `TooLong`, `Email`, `Phone`, `Number`, `NumberRange`, `NumberMin`, `NumberMax`, `Date`, `DateRange`, `DateMin`, `DateMax`, `Choice`, `Choices`, `TooFewChoices`, `TooManyChoices`, `Checkbox`, `Sent`, `InvalidCharacters`, `ErrorSummary`, `TryAgain`, `Preview`, `RequiredIndicator` and `CannotSend`. `FormMessages` also holds the email's texts: `EmailSubject`, `EmailIntro`, `EmailSent`, `EmailLink` and `EmailCheckboxYes`.
 
 ### The page cache and the message
 
@@ -114,7 +118,7 @@ A page template includes the form's reference and draws it:
 
 A site's own input record gets a view by inheriting `FormInputView<T>`, where `T` is its `IFormInput` record. `FormInputView<T>` gives the form context, ids, names, the answer and the error. A site's view for a built-in input type replaces the package's.
 
-A site replaces the whole form with `FormView.ChildContent`, a `RenderFragment<FormContext>?`, drawn inside the same cascading `FormContext` as the built-in markup, so the package's input views work inside it too. `FormContext` gives everything the built-in markup reads: `FormId`, `Instance`, `Locale`, `Page`, `Preview`, `Sent` and `SentMessage`, `Notice` and `TryAgainText`, `Problems` in the form's order (each a `FormProblem` class with an internal constructor and read-only properties), `Answers` and `AnswerOf`, `Inputs` (the form's inputs in order), `Fields` (every input with its view, its wrapper and its error text), `HiddenFields`, `IdOf`, `NameOf`, `ErrorIdOf`, `HelpIdOf`, `LabelOf`, `SummaryId`, `FieldAttributes(key)` (the wrapper's `data-aronia-input`, `data-aronia-label` and `data-aronia-error-id`), `ErrorSummaryText`, `CannotSendText`, `RequiredText`, `PreviewText`, `SubmitText`, `Endpoint`, `ScriptUrl`, `FormAttributes` (the attributes the script reads) and `Honeypot` (the hidden honeypot markup, out of the way of screen readers, keyboards and password managers).
+A site replaces the whole form with `FormView.ChildContent`, a `RenderFragment<FormContext>?`, drawn inside the same cascading `FormContext` as the built-in markup, so the package's input views work inside it too. `FormContext` gives everything the built-in markup reads: `FormId`, `Instance`, `Locale`, `Page`, `Preview`, `Sent` and `SentMessage`, `Notice` and `TryAgainText`, `Problems` in the form's order (each a `FormProblem` class with an internal constructor and read-only properties), `Answers` and `AnswerOf`, `ProblemOf(key)`, `Inputs` (the form's inputs in order), `Fields` (every input with its view, its wrapper and its error text), `HiddenFields`, `IdOf`, `NameOf`, `ErrorIdOf`, `HelpIdOf`, `LabelOf`, `SummaryId`, `FieldAttributes(key)` (the wrapper's `data-aronia-input`, `data-aronia-label` and `data-aronia-error-id`), `ErrorSummaryText`, `CannotSendText`, `RequiredText`, `PreviewText`, `SubmitText`, `Endpoint`, `ScriptUrl`, `FormAttributes` (the attributes the script reads) and `Honeypot` (the hidden honeypot markup, out of the way of screen readers, keyboards and password managers).
 
 - With the CMS in the same host, the endpoint calls `FormSubmissions.SubmitAsync` directly. It takes the `forms` rate limit after the same-origin check and before reading the body, with the visitor's network from the connection and a shared key for the site. When that limit refuses a plain post, the post is counted against the `query` policy as a page view is: if that allows it, the body is read within 256 KiB and the posted page is drawn again with `429` and the answers kept; if not, it gets a bare `429`. A JSON post is refused without its body being read.
 - On a site-only host (`Aronia:Roles=site`) it forwards to the CMS's `/api/authoring/v1/forms/submit` with a service token whose scope is `forms:submit`, waits at most ten seconds, and sends the visitor's address and groups in `Aronia-Visitor-Address` and `Aronia-Visitor-Groups`. Configure it with `Aronia:Forms:Forward:Url`, `:Token` and optional `:Timeout` (default and maximum 10 seconds), or `cms.AddRazorForms(options => options.Forward.Url = ...)` (`RazorFormsOptions.Forward`, as statistics has `Forward`). A site-only host without these settings is warned at startup, naming both settings.
