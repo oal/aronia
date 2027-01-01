@@ -46,7 +46,7 @@ For another framework, use `mountPreviewOverlay` and `startPreviewBridge` from `
 
 ## Mark what an editor can click
 
-Text needs no template code. The host appends invisible stega marks to readable plain-text fields (excluding `[Format]`, `[Unique]`, `[Hidden]`, and `[Stega(false)]` fields) and to the first text node of each top-level rich-text block. Clicking marked text in the admin's Edit mode opens its field.
+Text needs no template code. The host appends invisible stega marks to readable plain-text fields, to each item in a list of readable text, and to the first text node of each top-level rich-text block. Fields with `[Format]`, `[Unique]`, `[Hidden]`, or `[Stega(false)]` are excluded, and slugs, links, enums, numbers, dates, references, assets, computed values, and `sys` are never marked. Clicking marked text in the admin's Edit mode opens its field.
 
 For non-text elements such as an image, a list, or a section without marked text, add a `data-aronia` attribute to the element. The helper differs per front end:
 
@@ -111,9 +111,9 @@ A component's field is addressed by its position in the page. In a list, the add
 >
 > Each component's view then gets the `Edit` helper, which already knows the address, so `Edit(c => ...)` addresses the component wherever it is placed.
 
-> **TanStack Start and Astro**
+> **TanStack Start**
 >
-> In React and Astro, pass `field`, with `of` for the entry the field is in:
+> In TanStack Start, pass `field`, with `of` for the entry the field is in:
 >
 > ```tsx
 > <ComponentList items={entry.fields.sections} of={entry} field="sections" components={{ hero: HeroView }} />
@@ -121,6 +121,14 @@ A component's field is addressed by its position in the page. In a list, the add
 > function HeroView({ fields, edit }: ComponentViewProps<Hero>) {
 >   return <h2 {...edit("headline")}>{fields.headline}</h2>;
 > }
+> ```
+
+> **Astro**
+>
+> In Astro, import `ComponentList` from `@aronia-cms/astro/ComponentList.astro` and pass `field`, with `of` for the entry the field is in. A view is an `.astro` file that declares `type Props = ComponentViewProps<Hero>`:
+>
+> ```astro
+> <ComponentList items={entry.fields.sections} of={entry} field="sections" components={{ hero: HeroView }} />
 > ```
 
 Rich text works the same way. Pass `Field` to `<RichTextView>` in Razor, or `of` and `field` to `<RichText>` in React and Astro. Without them, embedded components render without click-to-edit. For more on views, see the guides for [Astro](/docs/how-to/astro-front-end#component-views), [TanStack Start](/docs/how-to/tanstack-start-front-end#component-views), and [Razor](/docs/how-to/razor-front-end#component-views).

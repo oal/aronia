@@ -30,7 +30,9 @@ To connect Claude Code:
 claude mcp add --transport http aronia https://cms.example.com/mcp
 ```
 
-The first connection requires OAuth authorization. The server responds with `401` and a `WWW-Authenticate` header pointing to `/.well-known/oauth-protected-resource/mcp` with the default scopes `content:read content:write`. Your client reads that metadata, registers using a Client ID Metadata Document or dynamic registration, signs you in, and shows a consent page. The consent page always offers `content:read`, plus `content:write`, `content:publish`, and `content:delete` up to what your grants allow. Tool calls run as the signed-in user, narrowed to the scopes you consented to and marked as an agent whose client is the MCP host.
+The first connection requires OAuth authorization. The server responds with `401` and a `WWW-Authenticate` header pointing to `/.well-known/oauth-protected-resource/mcp` with the default scopes `content:read content:write`. Your client reads that metadata, registers using a Client ID Metadata Document or dynamic registration, signs you in, and shows a consent page.
+
+The consent page offers the scopes the client requested, filtered to what your grants allow. Without a requested scope list, the server defaults to `content:read content:write`. Tool calls run as the signed-in user, narrowed to the scopes you consented to and marked as an agent whose client is the MCP host.
 
 See [Remote server authentication](/docs/ref/mcp-tools#remote-server-authentication) for the full token rules.
 

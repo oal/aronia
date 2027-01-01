@@ -33,8 +33,9 @@ Failures are gathered into one `AroniaStartupException`, one failure per line na
 | `Aronia:Plans:ChunkSize` | `100` | Steps per transaction during a chunked plan run. |
 | `Aronia:Plans:MaxUnfinishedRuns` | `5` | Maximum queued and running plan runs per actor. |
 | `Aronia:Plans:CheckStepLimit` | `50000` | Maximum steps `plans.check` accepts in one plan. |
-| `Aronia:Plans:MaxRequestBytes`, `Aronia:Sync:MaxRequestBytes` | `30 MB`, `30 MB` | Maximum request body of `plans.apply`, `plans.check` and `sync.push`. |
+| `Aronia:Plans:MaxRequestBytes`, `Aronia:Sync:MaxRequestBytes` | `30,000,000 bytes`, `30,000,000 bytes` | Maximum request body of `plans.apply`, `plans.check` and `sync.push`. |
 | `Aronia:Health:MaxOutboxLag` | `00:10:00` | Maximum age of an event consumer's oldest pending event before `/health/ready` reports `unhealthy` and names the non-advisory (critical) lagging consumers. Advisory-only lag reports `degraded` instead and keeps `/health/ready` ready; when both advisory and non-advisory consumers lag, the host is unhealthy and the advisory consumers are not named in that result. |
+| `Aronia:JitProfile` | `aronia/jit` in the platform's local application data folder (`~/.local/share/aronia/jit` on Linux) | Folder for the runtime's multi-core JIT profile. `0`, `false`, or `off` turns it off. `ARONIA_JIT_PROFILE` overrides it, even when empty; `1`, `true`, `on`, or an empty value uses the default. Tests, `schema check`, and native AOT hosts don't start it. Relative paths use the working directory; `~` isn't expanded. |
 
 ### PostgreSQL storage options
 
@@ -319,7 +320,7 @@ On every host, publishing purges the pages that read changed content, typically 
 
 | Section | Key settings & defaults |
 | --- | --- |
-| `Aronia:Admin` | `Origin` sets the origin where people open the admin (defaults to the origin of `Identity:Issuer`, or the request origin when unset). Previews use each site's `Aronia:Sites:{site}:PreviewUrl`; setting the removed `Aronia:Admin:PreviewUrl` stops the host at startup. |
+| `Aronia:Admin` | `Origin` sets the [origin where people open the admin](/docs/how-to/cms-hostname) (defaults to the origin of `Identity:Issuer`, or the request origin when unset). Previews use each site's `Aronia:Sites:{site}:PreviewUrl`; setting the removed `Aronia:Admin:PreviewUrl` stops the host at startup. |
 | `Aronia:Mcp` | `Instructions` appends extra guidance to MCP server instructions. `SessionIdleTimeout` (`00:30:00`) ends idle sessions, and `MaxSessionsPerPerson` (`50`) limits each person's sessions per replica (see [Sessions](/docs/ref/mcp-tools#sessions)). Preview links come from each site's preview address; setting the removed `Aronia:Mcp:PreviewUrl` stops the host at startup. |
 | `Aronia:Jobs` | `Enabled` (`true`), `Interval` (`15s`), `Lease` (`1m`), `MaxConcurrent` (`4`). |
 | `Aronia:EventHandlers` | `Enabled` (`true`), `Interval` (`5s`), `BatchSize` (`100`), `SlowAfter` (`5s`). |
@@ -479,7 +480,7 @@ Read by `Aronia.Forms` (`AddForms()`) and `Aronia.Forms.Razor` (`AddRazorForms()
 >
 > Any `preview` property from older files is ignored.
 
-`dev` configures `dotnet aronia dev`. The Aspire AppHost reads `webPort` and `storage` from it too:
+`dev` configures `dotnet aronia dev`. The [Aspire AppHost](/docs/how-to/aspire) reads `webPort` and `storage` from it too:
 
 | Key | Default | Purpose |
 | --- | --- | --- |

@@ -49,9 +49,9 @@ To catch a refused plan or a throwing getter before deploying, run `dotnet MySit
 
 ### When a plan cannot apply
 
-In any environment, a plan with a step Aronia cannot apply stops the host from starting. Revert the model change or use expand/contract.
+In any environment, a plan with a step Aronia cannot apply stops the host from starting. Revert the model change or use [expand/contract](/docs/topics/schema-migrations#safe-schema-evolution-expand-contract).
 
-Aronia refuses a plan that rebuilds published documents if a `[Computed]` getter throws for any entry. The refusal covers every failing type. For each failing type, it names the failing fields, counts the affected entries, and lists the first affected entry. Fix and publish those entries on a host running the currently applied model, or update the getter to handle the value. See [Computed properties](/docs/ref/field-types#computed-properties).
+Aronia refuses a plan that rebuilds published documents if a `[Computed]` getter throws for any entry. The refusal covers every failing type. For each failing type, it names the failing fields, counts the affected entries, lists the first five, and names the exception type. Fix and publish those entries on a host running the currently applied model, or update the getter to handle the value. See [Computed properties](/docs/ref/field-types#computed-properties).
 
 During rolling deploys, running hosts follow compatible changes. If a host's manifest trails an incompatible change in the database, it refuses writes with `schemaAhead` and reports not-ready. A replica whose manifest has diverged refuses to start and prints a diagnostic naming the conflicting steps.
 

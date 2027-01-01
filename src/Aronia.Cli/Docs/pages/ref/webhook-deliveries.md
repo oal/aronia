@@ -16,7 +16,7 @@ A delivery is an HTTP `POST` from Aronia to a webhook's endpoint. For steps to c
 
 ## Webhook deliveries
 
-A delivery is a `POST` with a JSON body in the [Standard Webhooks](https://www.standardwebhooks.com/) format (`{ "type", "timestamp", "data" }`). A webhook is one of two kinds, `events` or `revalidate`.
+A delivery is a `POST` with a JSON body in the [Standard Webhooks](https://www.standardwebhooks.com) format (`{ "type", "timestamp", "data" }`). A webhook is one of two kinds, `events` or `revalidate`.
 
 ### Events webhooks
 
@@ -116,7 +116,7 @@ Aronia never prints header values, though values passed on the command line rema
 
 ## Signatures
 
-Aronia signs every delivery following the [Standard Webhooks](https://www.standardwebhooks.com/) specification, so existing Standard Webhooks libraries verify deliveries out of the box.
+Aronia signs every delivery following the [Standard Webhooks](https://www.standardwebhooks.com) specification, so existing Standard Webhooks libraries verify deliveries out of the box.
 
 The signature is an HMAC-SHA256 digest over `{webhook-id}.{webhook-timestamp}.{body}`. Its key is the decoded base64 bytes after the `whsec_` prefix. In the `webhook-signature` header, the value is `v1,` followed by the base64 digest. Receivers should accept any matching signature in the space-separated list.
 

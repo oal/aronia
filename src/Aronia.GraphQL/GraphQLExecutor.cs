@@ -1077,6 +1077,11 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
             var compiled = operation.FieldSelection(set, field, nodes);
             fields[field.Key] = fields.TryGetValue(field.Key, out var other) ? FieldSelection.Merge(other, compiled) : compiled;
         }
+        // An asset's synthesized file fields are read from its blob value: select it so the query keeps it.
+        if (set is ContentTypeSchema { Manifest.AssetKind: not null } && collected.Any(c => AssetFileFields.Contains(c.Nodes[0].Name.Value)))
+        {
+            fields["blob"] = new FieldSelection(null, null, []);
+        }
         return new Selection(false, false, fields, new Dictionary<string, Selection>(StringComparer.Ordinal));
     }
 
@@ -1148,7 +1153,10 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
     /// <summary>The fields a reference stub carries (an asset's adds what an image needs): asking for no others keeps the reference a stub, as REST does.</summary>
     private static readonly HashSet<string> StubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys" };
 
-    private static readonly HashSet<string> AssetStubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys", "url", "mediaType", "width", "height", "alt", "decorative", "focalPoint", "presets" };
+    /// <summary>An asset's file fields: the synthesized ones read from its blob, and the presets computed from it.</summary>
+    private static readonly HashSet<string> AssetFileFields = new(StringComparer.Ordinal) { "url", "mediaType", "width", "height", "duration", "createdAt", "focalPoint", "presets" };
+
+    private static readonly HashSet<string> AssetStubFields = new(StringComparer.Ordinal) { "__typename", "id", "sys", "url", "mediaType", "width", "height", "duration", "createdAt", "alt", "decorative", "focalPoint", "presets" };
 
     private static readonly HashSet<string> StubSysFields = new(StringComparer.Ordinal) { "__typename", "title", "url", "locale" };
 
@@ -1406,7 +1414,7 @@ public sealed class GraphQLExecutor : Aronia.Operations.GraphQL.IGraphQLDocument
                 "locale" => entry["locale"]?.DeepClone(),
                 "sys" => entry["sys"] is JsonObject sys ? ProjectSys(operation, fields, sys, entry["locale"]) : null,
                 // An asset's file: on a stub at its top level, on an asset read whole in its blob value.
-                "url" or "mediaType" or "width" or "height" or "focalPoint" when type?.Manifest.AssetKind is not null =>
+                "url" or "mediaType" or "width" or "height" or "duration" or "createdAt" or "focalPoint" when type?.Manifest.AssetKind is not null =>
                     entry.TryGetPropertyValue(name, out var top) ? top?.DeepClone() : blob?[name]?.DeepClone(),
                 "alt" when type?.Manifest.AssetKind is not null && entry.ContainsKey("alt") => entry["alt"]?.DeepClone(),
                 "decorative" when type?.Manifest.AssetKind is not null && entry.ContainsKey("decorative") => entry["decorative"]?.DeepClone(),

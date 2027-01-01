@@ -155,6 +155,12 @@ public sealed record AssetFile
     /// <summary>The height in pixels, for an image or a video the host could read.</summary>
     public int? Height { get; init; }
 
+    /// <summary>The duration in seconds, for video and audio when the host could read it; null when unknown.</summary>
+    public double? Duration { get; init; }
+
+    /// <summary>When the file was uploaded, in UTC; null when unknown.</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
+
     /// <summary>The text alternative in the locale read.</summary>
     public string? Alt { get; init; }
 

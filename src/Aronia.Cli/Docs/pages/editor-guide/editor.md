@@ -29,7 +29,7 @@ For on-page editing and modes, see [Browse and edit on the page](/docs/editor-gu
 
 ## The bar and its main action
 
-The bottom bar displays the active language, save status, **All fields**, and a "…" menu with secondary actions (**Check for problems**, **Save version**, **Duplicate**, **Unpublish**, and **Discard edits**).
+The bottom bar displays the active language, save status, **All fields**, and a "…" menu with secondary actions (**Check for problems**, **Save version**, **Duplicate**, **Unpublish**, **Discard edits**, and **Delete**).
 
 The primary button adapts to the entry's state:
 
@@ -45,9 +45,9 @@ Click **All fields** to open the form drawer beside the page. Entries without a 
 
 Rich-text fields support inline components and internal links that survive page moves. The link dialog accepts an optional anchor, preserves existing query strings, and can open links in a new tab. When a heading is followed by a non-paragraph block or sits at the end of a field, the editor shows a temporary empty paragraph for typing without saving it.
 
-While an entry is unpublished, its slug tracks the title until you edit the slug manually; once published, changing the title leaves the slug unchanged. Slugs allow lowercase letters and digits with internal `-` or `_`, and must start and end with a letter or digit. Invalid slugs (such as those with dots, uppercase letters, or leading/trailing separators) are not saved and show a localized error.
+While an entry is unpublished, its slug tracks the title until you edit the slug manually; once published, changing the title leaves the slug unchanged. [Slugs](/docs/topics/routes) allow lowercase letters and digits with internal `-` or `_`, and must start and end with a letter or digit. Invalid slugs (such as those with dots, uppercase letters, or leading/trailing separators) are not saved and show a localized error.
 
-Invalid or incomplete dates and times (such as 31 April) are also rejected on blur with a prompt showing the expected format. This applies to every date and time input, including the event log's **From** filter.
+If you enter an invalid or incomplete date or time, such as 31 April, leaving the field shows an error below it and keeps your text without saving it. This applies to every date and time input, including the event log's **From** filter.
 
 ## Check for problems
 
@@ -70,7 +70,7 @@ While working in a request, the primary action publishes the whole request inste
 
 When approval is required, the primary button reads **Request approval…**. The dialog lists up to three eligible approvers plus the count of others (or notes if none exist), and reminds you about new images without alt text.
 
-Selected languages move into a request awaiting approval. When a matched list has changes across languages, those languages enter the request together, and the dialog flags any incomplete language. You remain on the page with a status banner naming the reviewers. You can keep editing this entry inside the request, though editing an already approved request requires re-approval. Editing a different entry saves to the shared draft.
+Selected languages move into a request awaiting approval. When a [matched list](/docs/topics/content-model#matched-lists) has changes across languages, those languages enter the request together, and the dialog flags any incomplete language. You remain on the page with a status banner naming the reviewers. You can keep editing this entry inside the request, though editing an already approved request requires re-approval. Editing a different entry saves to the shared draft.
 
 Approval does not publish. Once approved, someone with publish rights clicks **Publish…** or **Schedule…** on the request page.
 
@@ -97,7 +97,7 @@ Scheduled requests cannot be edited directly. If you continue editing the entry 
 
 ## Write mode
 
-Content types marked `[WriteMode]` open as a single document in **Edit** mode, suited to articles, guides, and long-form writing. Switch to **Browse** to view the rendered page.
+Content types marked [`WriteMode`](/docs/how-to/write-mode) open as a single document in **Edit** mode, suited to articles, guides, and long-form writing. Switch to **Browse** to view the rendered page.
 
 > **Screenshot of the admin**
 >
@@ -106,9 +106,9 @@ Content types marked `[WriteMode]` open as a single document in **Edit** mode, s
 > 3. **Browse, Edit, Translate:** switch between the live page, document editor, and translation view.
 > 4. **All fields:** opens the full form, problems, details, and history beside the document.
 
-Ungrouped ordinary fields appear down the page in model order: text fields edit inline, component lists render as blocks, and image fields display the picture. Grouped fields appear as chips under the title alongside built-in, computed, and retired fields. A developer chooses which fields are grouped: see [Turn on write mode](/docs/how-to/write-mode).
+Ungrouped ordinary fields appear down the page in model order. Text fields edit inline, component lists render as blocks, and image fields display the picture. Grouped fields appear as chips under the title alongside built-in, computed, and retired fields.
 
-Inside a write-mode document, the `/` menu can also jump to other slots. For example, typing `/ban` inserts a banner into the page's sections, and clicking **Back to where you were** (or pressing Esc) returns your cursor to where you were writing.
+Inside a write-mode document, the `/` menu can also jump to other slots. For example, if the page's component list allows a banner, typing `/ban` inserts one into the sections. Click **Back to where you were** or press Esc to return to your spot in the text.
 
 ## Typing / and adding anywhere
 

@@ -877,7 +877,8 @@ internal sealed partial class SitePages(RazorSiteOptions options, TemplateMap ma
     private string StructuredData(SiteRequest request) =>
         options.StructuredData && request.Page is { } page && JsonLdGraph.Build(page, request.OwnCanonicalUrl, request.Address, new JsonLdOptions
         {
-            CanonicalUrl = request.CanonicalUrl, Title = request.Head?.Title, Description = request.Head?.Description, SiteName = options.SiteName, Organization = options.Organization, Nodes = request.JsonLd,
+            CanonicalUrl = request.CanonicalUrl, Title = request.Head?.Title, Description = request.Head?.Description, SiteName = options.SiteName, Organization = options.Organization,
+            Nodes = request.JsonLd, ComponentNodes = request.JsonLdRoot.InOrder(),
         }) is { } graph ? $"<script type=\"application/ld+json\">{JsonLdGraph.Text(graph)}</script>" : "";
 
     /// <summary>The headers every answer has: how it may be cached, what it was made from, and where it may be framed.</summary>

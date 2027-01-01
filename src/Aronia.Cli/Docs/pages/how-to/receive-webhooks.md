@@ -18,13 +18,13 @@ To receive Aronia webhooks, create a webhook that points at your endpoint, verif
 
 - A running Aronia host.
 - A URL the host can reach, using `https` outside `development`.
-- A CLI session with the `admin` scope for a user who has the `webhooks.manage` permission.
+- A CLI session with the `admin` scope for a user who has the [`webhooks.manage`](/docs/ref/permissions#permissions) permission.
 
 The exact delivery body, headers, signature format, retries, and endpoint options are in [Webhook deliveries](/docs/ref/webhook-deliveries). To choose between a webhook, an event handler, and a job, see [Webhooks](/docs/topics/webhooks).
 
 ## Create the endpoint
 
-Create an `events` webhook with `dotnet aronia webhooks create`, or in the admin by opening **System** and selecting **Webhooks**. Save the signing secret that the command prints, because Aronia prints it once and never shows it again.
+Create an `events` webhook with `dotnet aronia webhooks create`, or in the admin by opening [**System**](/docs/editor-guide/system#webhooks) and selecting **Webhooks**. Save the signing secret that the command prints, because Aronia prints it once and never shows it again.
 
 ```sh
 dotnet aronia webhooks create site-rebuild \

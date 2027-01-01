@@ -202,7 +202,7 @@ M14-A2); a singleton is `usage`/`notSupported`. `[Unique]` values other than the
 | `forms.listSubmissions` | Read | `GET /forms/{form}/submissions` (`form`, `spam`, `handled`, `limit` 1-100 default 20, `cursor`): newest first; `handled` optional; `deleteAt`, `handledBy` (`ActorView`), `summary` (first three non-empty answers: label and first line up to 120 characters, choice labels, no checkboxes) |
 | `forms.getSubmission` | Read | `GET /forms/{form}/submissions/{submission}` (`form`, `submission`): answers, labels, `summary`, `handledBy` (`ActorView`); past, outside or shared: `not_found`/`submission` |
 | `forms.exportSubmissions` | Read | `GET /forms/{form}/submissions/export` (`form`, `spam`): streamed CSV (BOM, ETag): `received`, `locale`, then input columns by key/header; options joined `; `, checkboxes agreed; formula-safe; whole-form grant |
-| `forms.setHandled` | Write | `POST /forms/{form}/submissions/handled` (scope `forms:read`, as all below; `form`, `submissions` up to 1 000, `handled` default true): marks or unmarks; ids and count |
+| `forms.setHandled` | Write | `POST /forms/{form}/submissions/handled` (`forms:read` as all below; `form`, `submissions` up to 1 000, `handled` default true): marks or unmarks; ids and count |
 | `forms.setSpam` | Write | `POST /forms/{form}/submissions/spam` (`form`, `submissions`, `spam` default true): sets `delete_at` to the earlier of `normal_delete_at` and 7 days after marking; `LeftSpam` names those that left; ids, count |
 | `forms.deleteSubmissions` | Write (destructive) | `POST /forms/{form}/submissions/delete` (`form`, `submissions`): irreversible; confirm token observes ids and received times; ids, count |
 | `forms.getRecipients` | Read | `GET /forms/{form}/recipients`: emails from `forms_recipients`; whole-form grant; shared or gone is `not_found`/`entry` |
@@ -390,8 +390,8 @@ two can never collide:
   Query API and authoring reads alike), a live shared one also carries `sys.locale`, the locale of the
   shared entry's document as read (the reading locale, or one from its reading chain): its fields' address in that
   entry ([07](07-frontend.md#visual-editing)).
-- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `alt`, `decorative`, `focalPoint` and `placeholder` to it.
-  The others come from the asset's published fields (`null` while it has none, or isn't published); `decorative` is always a boolean, `false` when unset or not live.
+- An **asset stub** adds `url`, `mediaType`, `width`, `height`, `duration` (seconds), `createdAt` (the file's upload time, UTC), `alt`, `decorative`, `focalPoint` and `placeholder` to it.
+  They come from its published fields (`null` while it has none, or isn't published); `decorative` is always a boolean, `false` when unset or not live.
   `url` is `/api/query/v1/assets/{id}/{name}?v={sha256[..12]}` (on `Aronia:Media:BaseUrl` when set), and
   `placeholder` (a ThumbHash) is v1. An asset read whole (or expanded by `select`) carries the same URL as its
   `fields.blob.url`. Authoring reads build the same stubs.
@@ -1885,9 +1885,9 @@ costs what one page costs ([07](07-frontend.md#navigation) says which navigation
   drafts or publishing (no changeset) or one of the token's changesets (the event log is queried when `LISTEN/NOTIFY`
   wakes the stream, and every 10 seconds without a wake-up), a keep-alive comment every 15 seconds, and `expired` when
   the token does, or when the token is found revoked (it is authenticated again every 30 seconds; `data` names the
-  reason). At most `Aronia:Query:PreviewStreamsPerToken` (4) streams per token, `PreviewStreamsPerPerson` (20) for the
-  tokens one person made and `PreviewStreams` (200) in all are open on a replica; another is
-  `rate_limited`/`tooManyStreams` (429). Framework adapters proxy it to the browser with the token from their HttpOnly cookie.
+  reason). At most `Aronia:Query:PreviewStreamsPerToken` (4) per token, `PreviewStreamsPerPerson` (20) per person
+  and `PreviewStreams` (200) in all are open on a replica; another is `rate_limited`/`tooManyStreams` (429).
+  Framework adapters proxy it with the token from their HttpOnly cookie.
 
 ### Preview stacks, batch and search
 
@@ -2150,15 +2150,14 @@ query ArticlePage($path: String!) {
 - **Caching:** the same `ETag` and cache-tag headers as REST, plus `extensions.cacheTags` in the body. Preview
   tokens work the same way and turn caching off.
 
-As built (the spike; [ADR 0017](../adr/0017-one-query-engine-rest-and-graphql.md#the-m9-a-spike) has the findings
-and M9-B's plan), and since M9-B1 served:
+As built:
 
 - **The schema** is written from the manifest by one writer (`src/Aronia.GraphQL/Sdl`) that the model's source
   generator runs at build time (committed as `aronia.graphql` beside `aronia.schema.json`, stale fails a CI build:
   [04](04-schema.md#the-schema-manifest)) and the host runs at startup, so the committed file is what the endpoint
   serves (`GET /graphql/schema` serves it too). An object type per content type (`implements Entry`, and the
   interfaces it implements); a component type has `key`, an entry type `id`, `locale` and `sys`, an asset type its
-  file (`url`, `mediaType`, `width`, `height`, `focalPoint`, `presets`). A reference returns its one target type, the
+  file (`url`, `mediaType`, `width`, `height`, `duration`, `createdAt`, `focalPoint`, `presets`). A reference returns its one target type, the
   interface it is declared with (`Ref<IPromotable>` → `interface Promotable implements Entry` with the fields every
   implementing type shares, recorded in the manifest's `interfaces[]`), or `Entry`; a component field returns its one
   component type, the union of the interface it is declared with (`Components<ISection>` → `union Section = Hero |
@@ -2175,7 +2174,7 @@ and M9-B's plan), and since M9-B1 served:
   `ArticleSort`, `ArticleConnection`, `ArticleCountBy`, a filter input per enum, a component field's union) and root fields (the fixed
   ones, `plural(camel(key))` per listable type, or the type's declared `Plural` (`[Entry("person", Plural = "people")]`), `camel(key)` per singleton,
   `camel(key)` and `Counts` per type with a field to count by: `personCounts`, whatever its plural) that would name two things fail the build
-  (`ARN0027`), as does a field key its type uses itself. The types every count returns (`ValueCounts`, `ValueCount`, `CountedValue`,
+  (`ARN0027`), as does a field key its type uses itself (an asset type reserves `url`, `mediaType`, `width`, `height`, `duration`, `createdAt`, `focalPoint` and `presets`). The types every count returns (`ValueCounts`, `ValueCount`, `CountedValue`,
   `CountedEntry`, `CountedString`, `CountedNumber`, `CountedBoolean`) are in the schema only when the model has a field to count by, and a
   model type that has one of their names then fails the build too, rather than being renamed. So does a field to count by whose key is
   `true`, `false` or `null`, an enum member stored under one of the three (`True`, `False`, `Null`), and a page, entry or asset type

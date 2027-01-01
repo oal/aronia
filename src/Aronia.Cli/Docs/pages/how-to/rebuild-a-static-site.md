@@ -17,7 +17,7 @@ The site must read published content from the [Query API](/docs/ref/query-api), 
 
 ## Create the webhook
 
-Subscribe an `events` webhook to `changeset.published`. Publishing a changeset emits `changeset.published`, including scheduled publishes. Plan runs and content migrations emit it only when they publish the changeset (`publish: true`). Environment sync emits it only for a sync finish that publishes.
+Subscribe an `events` webhook to `changeset.published`. Publishing a changeset emits `changeset.published`, including scheduled publishes. Plan runs and [content migrations](/docs/how-to/content-migrations) emit it only when they publish the changeset (`publish: true`). Environment sync emits it only for a sync finish that publishes.
 
 ```sh
 dotnet aronia webhooks create static-rebuild \

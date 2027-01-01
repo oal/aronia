@@ -151,6 +151,8 @@ public sealed partial record SiteSettings : IEntry
 public interface IPlain : IPage
 {
     string Heading { get; }
+
+    Asset<Video>? Clip { get; }
 }
 
 /// <summary>A page type nothing renders.</summary>
@@ -162,6 +164,31 @@ public sealed partial record Orphan : IPage<Orphan>
 }
 
 public interface ISection : IComponent;
+
+/// <summary>A component that adds a node to the page's structured data from its view.</summary>
+[Component("badge")]
+public sealed partial record Badge : ISection
+{
+    public string? Label { get; init; }
+
+    public string? Anchor { get; init; }
+}
+
+/// <summary>A component that holds components, renders them when expanded, and adds its own node before theirs.</summary>
+[Component("stack")]
+public sealed partial record Stack : ISection
+{
+    public Components<ISection> Items { get; init; } = [];
+
+    public bool Expanded { get; init; } = true;
+}
+
+/// <summary>A component whose view renders another component view directly, without ComponentList or ComponentItem.</summary>
+[Component("direct")]
+public sealed partial record Direct : ISection
+{
+    public string? Label { get; init; }
+}
 
 [Component("banner", Standalone = true)]
 public sealed partial record Banner : ISection

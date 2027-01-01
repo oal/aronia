@@ -98,7 +98,7 @@ The handler is a minimal-API delegate that can bind `SitePage<TPage>`, which exp
 
 Page endpoints inherit the page's request context. Preview, visitor groups, hosts, redirects, members-only responses, and cache tags all follow the page. Return `SiteFragmentResult<TComponent>` to render a component without the document or layout, `SitePageResult<TComponent>` to render inside the site's document, or any other minimal-API result. A `404` without a body renders the site's 404 page. Both result types are described in [Razor reference](/docs/ref/razor#page-results).
 
-Link to an endpoint with `Request.EndpointUrl("feed.xml")`. Use `Request.AbsoluteUrl(path)` for absolute URLs such as feed links. It uses the site's configured origin, or the request's address in development when no origin is set. Authorization attributes on the handler are refused because an endpoint shares its page's visibility. Stega marks are off in page endpoints so feeds and JSON stay clean, while `Edit(...)` still works in a fragment.
+Link to an endpoint with `Request.EndpointUrl("feed.xml")`. Use `Request.AbsoluteUrl(path)` for absolute URLs such as feed links. It uses the site's configured origin, or the request's address in development when no origin is set. Authorization attributes on the handler are refused because an endpoint shares its page's visibility. [Stega marks](/docs/topics/preview#stega-marks) are off in page endpoints so feeds and JSON stay clean, while `Edit(...)` still works in a fragment.
 
 ## Templates
 
@@ -268,6 +268,21 @@ A component view renders one component type wherever `<ComponentList>`, `<Compon
 ```
 
 `Value` holds the component's fields, and `Key` holds its stable identifier, which you can use as an HTML `id`. If a component in a list has no view, Aronia omits it and logs a warning.
+
+A view can add nodes to the page's structured data by overriding `JsonLd(JsonLdContext context)`:
+
+```razor
+@using System.Text.Json.Nodes
+
+@code {
+    protected override IEnumerable<JsonObject?> JsonLd(JsonLdContext context) =>
+    [
+        new() { ["@type"] = "Quotation", ["text"] = Value.Text },
+    ];
+}
+```
+
+Its nodes come after the template's, in document order, and never become the page's main entity. A view that isn't rendered adds nothing. The graph's rules are in [Razor reference](/docs/ref/razor#built-in-components).
 
 A package can register component views from its own builder method with `cms.AddComponentViews(assembly)`. The site needs no extra registration, and a site view for the same model type overrides a package view. Two views for one type, whether both are in the site or in two packages without a site override, stop the host at startup. Any page template in a package assembly also stops the host at startup.
 

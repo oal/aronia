@@ -4,6 +4,7 @@ using Aronia.Events;
 using Aronia.Json;
 using Aronia.Problems;
 using Aronia.Schema;
+using Aronia.Serialization;
 using Aronia.Storage;
 
 namespace Aronia.Operations.Entries;
@@ -69,8 +70,8 @@ internal static class EntryWrites
 
     /// <summary>
     /// Checks each blob value against <c>blobs</c>: the blob was uploaded, and its media type fits the asset's kind (an
-    /// image asset holds an image). The value gets the blob's media type, size, dimensions and duration (and the
-    /// upload's name when it has none), so reads need no second lookup.
+    /// image asset holds an image). The value gets the blob's media type, size, dimensions, duration and upload time
+    /// (and the upload's name when it has none), so reads need no second lookup.
     /// </summary>
     private static async ValueTask ResolveBlobsAsync(OperationContext ctx, ContentTypeSchema type, IReadOnlyList<PendingBlob> blobs, CancellationToken ct)
     {
@@ -99,6 +100,7 @@ internal static class EntryWrites
             pending.Node["width"] = blob.Width;
             pending.Node["height"] = blob.Height;
             pending.Node["duration"] = blob.Duration;
+            pending.Node["createdAt"] = FieldJson.FormatInstant(blob.CreatedAt);
         }
     }
 
@@ -446,8 +448,10 @@ internal static class EntryWrites
     /// the running schema doesn't know), the fields it changes relative to what is published, the published version each
     /// changed field was based on, and the conflict markers still on changed fields. A shared draft that changes nothing
     /// on a published part is removed; a changeset draft stays (the part stays in the changeset until it is removed).
-    /// A changeset draft records the revision of each field whose view changed (<paramref name="viewChanged"/>). The
-    /// draft's references are re-indexed.
+    /// A changeset draft records the revision of each field whose view changed (<paramref name="viewChanged"/>).
+    /// <paramref name="writtenFields"/> names the fields the write itself changed from the view it worked on, and
+    /// defaults to <paramref name="viewChanged"/>: a new variant's view changes every variant field, while adding it
+    /// with an empty matched list writes none of them. The draft's references are re-indexed.
     /// </summary>
     /// <remarks>
     /// The draft as it stood first goes to the autosave history when it was last written in an earlier bucket
@@ -460,7 +464,7 @@ internal static class EntryWrites
     public static async ValueTask<DraftRow?> SaveDraftAsync(OperationContext ctx, PartState part, JsonObject view, Guid? parentId, long revision, CancellationToken ct,
         IEnumerable<string>? viewChanged = null, bool autosave = true, bool checkpointBeforeRemoval = false, JsonObject? checkpointBefore = null,
         IReadOnlyList<string>? unknownChanged = null, PartState? checkpointPart = null, DraftRow? merged = null, bool carriedOnly = false, bool checkAccess = true,
-        Action<VersionRow>? onCheckpoint = null, IReadOnlyDictionary<string, JsonNode?>? bases = null)
+        Action<VersionRow>? onCheckpoint = null, IReadOnlyDictionary<string, JsonNode?>? bases = null, IEnumerable<string>? writtenFields = null)
     {
         if (autosave)
         {
@@ -490,7 +494,7 @@ internal static class EntryWrites
         }
         var schema = part.Schema;
         var fields = schema.Upgrade(view);
-        var changed = part.ChangedAt(fields);
+        var changed = part.ChangedAt(fields, writtenFields ?? viewChanged);
         schema.CarryInto(fields, part.RawCarried);
         if (unknownChanged is not null)
         {

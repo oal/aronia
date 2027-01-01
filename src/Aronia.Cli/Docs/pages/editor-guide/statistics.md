@@ -6,7 +6,8 @@ How to read views, searches, bot fetches, and findings to act on in the admin.
 >
 > When the optional statistics module is installed, **Statistics** tracks per-site visitor views, searches, missing pages, and bot fetches by kind (AI kinds headlined in To do/Pages, search/other bots in Sources and missing-page detail), turning them into editorial tasks.
 >
-> - [To do](/docs/editor-guide/statistics#to-do) highlights findings from the last 28 days (such as zero-result searches, 404s, and stale popular pages) with action buttons that, for some findings, start a create-page or create-redirect flow (when the viewer may create entries), while low-click-through and page findings open the results or the page for inspection; dismissed findings return if their count doubles or after 90 days.
+> - [To do](/docs/editor-guide/statistics#to-do) highlights findings from the last 28 days (such as zero-result searches, 404s, and stale popular pages) with action buttons that, for some findings, start a create-page or create-redirect flow (when the viewer may create entries), while low-click-through and page findings open the results or the page for inspection.
+> - Dismissed findings return if their count doubles or after 90 days.
 > - [Pages](/docs/editor-guide/statistics#pages) covers every published page across 7, 28, or 90 days (including zero-view pages), and those metrics also appear in the drawer's **Details** tab when you edit an entry, for published page/routed entries and, in unpublish or delete confirmations, only when the entry was viewed or fetched in the last 28 days.
 > - Under [what you can see](/docs/editor-guide/statistics#what-you-can-see), every built-in role can view statistics, though roles scoped to part of a site only see the pages their grant covers and do not see site-wide tabs.
 > - If counts suddenly drop to zero, check [when something looks wrong](/docs/editor-guide/statistics#when-something-looks-wrong): the front end's service token was likely revoked and needs to be recreated by someone with `tokens.manage`.
@@ -17,7 +18,7 @@ All metrics are scoped to a single site. On multi-site hosts, pick the site from
 
 ## To do
 
-**Statistics** opens on **To do**, listing up to 20 actionable findings (at most 8 of any one kind) from the last 28 days, ranked by impact within each group.
+**Statistics** opens on **To do**, listing up to 20 actionable findings (at most 8 of any one kind) from the last 28 days, ranked by impact across all kinds.
 
 > **Screenshot of the admin**
 >
@@ -55,7 +56,7 @@ Dismissed findings stay hidden for 90 days, or reappear earlier if their count d
 
 Trends compare the selected period's daily average against the preceding period, excluding today. Pages show **New** when there is no prior traffic or views rose over 500%, and **Too early to compare** when tracking started mid-period.
 
-The same page metrics appear in the editor drawer's **Details** tab. Unpublish and delete confirmation dialogs also display the page's 28-day views and AI fetches.
+The same page metrics appear in the editor drawer's **Details** tab for published pages and routed entries. Unpublish and delete confirmation dialogs also display the page's 28-day views and AI fetches.
 
 ## Searches, missing pages, and sources
 
@@ -72,7 +73,7 @@ All built-in roles can view statistics. If your grants cover only part of the si
 - **Nothing is counted yet:** the front end has not sent any events yet.
 - **Nothing is counted here:** statistics collection is disabled on this host (for example, in development).
 - **This is a copy, and nothing is counted here:** the database was restored from another environment. Non-production hosts pause collection and drop buffered batches until the database is adopted; production hosts keep counting. Adopting resumes counting from that point forward. See [How statistics are counted](/docs/topics/statistics).
-- **Numbers suddenly drop to zero:** the front end's service token was likely revoked (for example, because its creator signed out or was disabled). An administrator must issue a new token.
+- **Numbers suddenly drop to zero:** the front end's [service token](/docs/how-to/statistics#2-give-the-front-end-a-token) was likely revoked (for example, because its creator signed out or was disabled). An administrator must issue a new token.
 
 Aronia's totals will differ from client-side analytics tools. See [How statistics are counted](/docs/topics/statistics) for what is measured and stored.
 
