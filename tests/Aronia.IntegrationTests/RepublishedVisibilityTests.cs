@@ -213,6 +213,44 @@ public sealed class RepublishedVisibilityTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Inlining_a_restricted_shared_component_into_a_page_last_live_as_public_needs_content_visibility(bool inChangeset)
+    {
+        await using var host = await Hosts.StartAsync(PublisherRole());
+        var (author, root) = await Entries.DocsRootAsync(host);
+        var section = Entries.Article("section", "Section", author, parent: root);
+        section["visibility"] = new JsonArray("members");
+        var sectionId = await Entries.CreateAndPublishAsync(host, section);
+        var shared = await Entries.CreateAndPublishAsync(host, new JsonObject
+        {
+            ["type"] = "hero", ["locale"] = "en", ["visibility"] = new JsonArray("members"),
+            ["fields"] = new JsonObject { ["headline"] = "For members", ["callToAction"] = null },
+        });
+        var page = await Entries.CreateAndPublishAsync(host, Entries.Article("page", "Page", author, parent: root));
+        using var publisher = await PublisherAsync(host);
+        var changeset = inChangeset ? (string)(await publisher.PostJson("changesets", new JsonObject { ["title"] = "Move" })).Expect(HttpStatusCode.Created).Json["id"]! : null;
+        (await publisher.PatchJson($"entries/{page}", In(changeset, new JsonObject
+        {
+            ["set"] = new JsonObject { ["feature"] = new JsonObject { ["key"] = "s1", ["type"] = "hero", ["ref"] = shared } },
+        }))).Expect(HttpStatusCode.OK);
+        if (inChangeset)
+        {
+            (await publisher.PostJson($"entries/{page}/move", In(changeset, new JsonObject { ["parent"] = sectionId }))).Expect(HttpStatusCode.OK);
+        }
+        else
+        {
+            (await publisher.PostJson($"entries/{page}/unpublish", new JsonObject())).Expect(HttpStatusCode.OK);
+            (await publisher.PostJson($"entries/{page}/move", new JsonObject { ["parent"] = sectionId })).Expect(HttpStatusCode.OK);
+        }
+
+        // The page's last live visibility stays public: moving it under a members section in a draft or a changeset
+        // doesn't let someone without content.visibility inline the members-only component into it.
+        (await publisher.PostJson($"entries/{page}/components/s1/inline", In(changeset, new JsonObject { ["locale"] = "en" })))
+            .Problem(HttpStatusCode.Forbidden, "refused", "missingPermission");
+    }
+
+    [Theory]
     [InlineData(null, false)]
     [InlineData("members", true)]
     public async Task Inlining_a_restricted_shared_component_into_a_never_live_entry_counts_only_its_own_visibility(string? own, bool allowed)

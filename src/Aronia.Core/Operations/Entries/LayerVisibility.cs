@@ -12,7 +12,7 @@ internal static class LayerVisibility
     /// Whether the stored effective visibility (what readers had when the page was last published, public for one that never
     /// was) is counted too: for decisions that copy or embed content out of it, not for judging whether a move widens it.
     /// </param>
-    public static async ValueTask<VisibilityRule> EffectiveAsync(OperationContext ctx, LoadedEntry loaded, CancellationToken ct, bool includeLastLive = false)
+    public static async ValueTask<VisibilityRule> EffectiveAsync(OperationContext ctx, LoadedEntry loaded, CancellationToken ct, bool includeLastLive = false, ChainReads? reads = null)
     {
         var rule = Visibilities.Effective(loaded.Type, loaded.Visibility, null);
         if (includeLastLive)
@@ -24,7 +24,7 @@ internal static class LayerVisibility
         {
             return rule;
         }
-        var reads = new ChainReads(ctx);
+        reads ??= new ChainReads(ctx);
         await reads.PrefetchAsync([(parent, loaded.Layer)], ct).ConfigureAwait(false);
         var met = new HashSet<Guid> { loaded.Entry.Id };
         for (Guid? next = parent; next is { } id && met.Add(id);)

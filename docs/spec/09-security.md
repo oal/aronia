@@ -1434,11 +1434,11 @@ Rules for purging:
   the pages under it that follow, a type's minimum) now tags `e:` of each entry whose published values reference it, and
   a changeset's publish carries its visibility tags (and its cascaded pages') on its own event, the one revalidation
   reads.
-- **A field's visibility step purges** (a field's `[Visibility]` added, changed or removed), so no shared cache keeps it:
+- **A field's visibility step purges** (`[Visibility]` added, changed or removed), so no shared cache keeps it:
   `purgeType` names `s:{site}` and `x:{site}` for every site and the type's listings, on `schema.applied`.
 - **Routed pages outside the tree** (pattern-routed, mounted) name their site's `r:` tags too when their visibility changes.
 - **A public webhook sends ids only.** With `visibility: public`, an event of an entry the public doesn't read (its
-  effective visibility when dispatched; unknown counts as not public) has no document, `payload` `null` and empty `cacheTags`,
+  effective visibility; unknown counts as not public) has no document, `payload` `null` and empty `cacheTags`,
   with `documentReason` `documentWithheld` (or `documentGone`) and the entry's `visibility`.
 - **Widening needs `content.visibility` however it comes about.** A move under a more public parent widens the page and
   its subtree without a visibility change. `entries.move` (now or in a changeset) lists the live pages whose effective
@@ -1448,14 +1448,15 @@ Rules for purging:
   it too. An entry that was taken down is compared with the effective visibility it was last live with: unpublishing,
   moving and publishing a page asks for what moving it live does, and the move warns (`publishingWidens`). One that was
   never live has no earlier readers, so its first publish widens nothing. The widening entries are observed, so an
-  agent's confirm token for a publish binds to them. A person's publish asks no confirm token: `changesets.diff`'s
-  `visibility` shows the widening.
+  agent's publish confirm token binds to them. A person's publish asks no confirm token; `changesets.diff`'s
+  `visibility` shows it.
 - **A copy keeps its source's readers.** `entries.duplicate` copies its source's effective visibility;
   `components.extract` gives the shared entry the page's effective visibility joined with the field's. Both also count
   stored published visibility. Extract warns (`sharedRestricted`) when not public and refuses an authoring-only field;
-  either refuses two requirements (`usage`/`notSupported`). Neither needs `content.visibility`; inlining a component
-  with fewer readers than the page or field does, and a never-live page counts only its own, type and field visibility.
-- **Sync needs `content.visibility` when a pull's or push's steps change any entry's visibility**, also to public.
+  either refuses two requirements (`usage`/`notSupported`). Neither needs `content.visibility`; inlining one with
+  fewer readers than the page or field does. A page counts its own, type and field visibility and, if ever live, its
+  stored published visibility, never drafted ancestors.
+- **Sync needs `content.visibility` when a pull or push changes any entry's visibility**, also to public.
 - **The required-reference rule covers the pages that narrow with a section:** the placed descendants that narrow with a
   page are checked too, as the cascade will compute them, referrers under the page included.
 - **The adapters fail closed.** Without a visitor, `@aronia-cms/tanstack-start`, `@aronia-cms/astro` and Razor read as a
