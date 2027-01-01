@@ -225,6 +225,8 @@ export interface NoticeProps {
   role?: "alert" | "status" | undefined;
   /** The test id of the notice. */
   testId?: string | undefined;
+  /** Why the notice is shown, when its reason is of use to the reader (such as a failed email's reason). */
+  reason?: string | undefined;
 }
 
 export type { AuthoringClient };

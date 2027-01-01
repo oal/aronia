@@ -787,13 +787,13 @@ describe("SectionTabs", () => {
 });
 
 describe("the admin's components", () => {
-  it("gives Button an icon, a tip and a test id, and Notice a test id", async () => {
+  it("gives Button an icon, a tip and a test id, and Notice a test id and a reason", async () => {
     renderIn(
       <div>
         <Button icon="plus" tip="Add a form" testId="add-form" onPress={() => undefined}>
           Add
         </Button>
-        <Notice tone="info" testId="note">
+        <Notice tone="info" testId="note" reason="kept">
           <p>Kept in the draft.</p>
         </Notice>
       </div>,
@@ -804,6 +804,7 @@ describe("the admin's components", () => {
     button.focus();
     await waitFor(() => expect(screen.getByRole("tooltip").textContent).toBe("Add a form"), { timeout: 3000 });
     expect(screen.getByTestId("note").textContent).toContain("Kept in the draft.");
+    expect(screen.getByTestId("note").getAttribute("data-reason")).toBe("kept");
   });
 
   it("draws the admin's Icon, Badge, TextAreaField, Loading, ProblemNotice, EmptyDocument, DocumentPart and DocumentPage", async () => {

@@ -154,7 +154,7 @@ A page drawn outside a section, as in a story or a test, needs `SectionNameConte
 ### Other components
 
 - `Button`: the admin's button, with `icon`, `tip` and `testId` in addition to its variants, sizes and states. `tip` also names a button that has only an icon. An icon-only button needs `tip` or `aria-label`.
-- `Notice`: the admin's notice, with `tone`, `title`, `children`, `role` and `testId`.
+- `Notice`: the admin's notice, with `tone`, `title`, `children`, `role`, `testId` and `reason`.
 - `Badge`: a small label with a `tone` of `neutral`, `accent`, `changeset`, `success`, `warning` or `danger`, and a `testId`.
 - `TextAreaField`: the admin's text area with `label`, `value`, `onChange`, `description`, `errorMessage`, `isInvalid`, `isRequired`, `isDisabled`, `maxLength`, `rows` and `autoFocus`.
 - `Loading`: a quiet status line with a `label`.

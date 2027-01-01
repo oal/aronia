@@ -88,6 +88,9 @@ function checksComponents() {
       <Notice tone="info" testId="note">
         Saved.
       </Notice>
+      <Notice tone="warning" testId="failed" reason="sendFailed">
+        The email failed.
+      </Notice>
       <SectionLink path={["week"]} variant="primary" size="sm" icon="plus">
         Add week
       </SectionLink>
