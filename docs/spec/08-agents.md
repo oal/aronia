@@ -1771,6 +1771,7 @@ The browser flows in `e2e-admin.sh` run on the scripted model.
   serves one of its own from an endpoint in the app (a slug can't contain a dot, so it isn't a page), with its text in a
   field if editors write it.
 - Documentation is tested against the catalog ([11 DX](11-dx-testing.md#docs-as-tested-artifacts)).
+- The CLI bundles the documentation (`aronia docs ls|search|read`), so agents read docs matching the installed version without the website or a host; the commands need no sign-in or aronia.json. The snapshot keeps the website's anchors and is CC BY-SA 4.0 (notice beside the pages and in the NuGet package).
 - **As built (M5-B):** `aronia skill install` writes `SKILL.md` (the rules below, how to work, how to change the model when
   `aronia.json` names one, a short front-end section, the output contract and every command) and `reference.md` (this
   project's content types and fields, a **Values** table giving each field kind's value in a plan with the key, `$key` and

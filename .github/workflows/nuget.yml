@@ -18,6 +18,8 @@ name: NuGet
 #   - measure it on benchy: scripts/perf/release.sh <version>, and commit docs/perf/releases (.claude/skills/benchy/SKILL.md).
 #     An urgent fix can go without: -f without_benchmarks=true.
 #   - set the new version in README.md's install command.
+#   - refresh the CLI's bundled docs snapshot (node scripts/import-docs.mjs) and commit src/Aronia.Cli/Docs/pages, so
+#     `aronia docs` ships this version's documentation.
 # When both registries have the version, its commit is tagged v<version>.
 #
 # Manual only: Actions tab → NuGet → Run workflow, or

@@ -7,6 +7,9 @@ name: Release
 # checksums, all attached to a draft GitHub release. Nothing is published to a registry: a person reviews the draft,
 # publishes it, and pushes the npm tarballs, the tap formula and the winget submission by hand.
 #
+# Before a release, refresh the CLI's bundled docs snapshot with `node scripts/import-docs.mjs` and commit
+# src/Aronia.Cli/Docs/pages (src/Aronia.Cli/AGENTS.md), so `aronia docs` ships this version's documentation.
+#
 # Manual only (Actions minutes are limited): Actions tab → Release → Run workflow, or
 #   gh workflow run release.yml -f version=1.0.0
 # then watch it with `gh run watch` and find the draft under Releases.

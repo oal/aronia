@@ -51,7 +51,7 @@ clone share its queue and the passes it keeps.
 - **Before merging:** approved branches are merged together into a `gate/<name>` branch, which gets the gate once (`scripts/gate.sh`): the suites on
   both storages, `pnpm test` and the end-to-end scripts of the changed paths. It runs on `main`, `gate/*` and `release/*` branches only, one at a time. After a fix in
   that branch, run the failed steps again (`--only`).
-- **Nightly on `main`:** GitHub runs the rest (`.github/workflows/ci.yml`), but the timing tests, which wait for a release. **For a release:** `scripts/gate.sh --all` and benchy.
+- **Nightly on `main`:** GitHub runs the rest (`.github/workflows/ci.yml`), but the timing tests, which wait for a release. **For a release:** `scripts/gate.sh --all`, benchy, and `node scripts/import-docs.mjs` (then commit `src/Aronia.Cli/Docs/pages/` so `aronia docs` matches the release).
 
 Say in the pull request what you ran.
 

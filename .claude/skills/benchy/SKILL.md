@@ -21,6 +21,7 @@ the build is done.
 3. Commit `docs/perf/releases/<version>/` and `docs/perf/releases.md`, with the README's install command set to the version.
 4. Publish with `nuget.yml` (its header says how). It tags the commit `v<version>` when both registries have it.
 5. When the website moves to the version, run `scripts/import-performance.py` in the website's repository: its performance page shows these results.
+6. Refresh the CLI's bundled docs snapshot with `node scripts/import-docs.mjs` and commit `src/Aronia.Cli/Docs/pages/`, so `aronia docs` ships this version's documentation.
 
 A commit after the measurement that changes only docs needs no new run. One that changes `src/` or `packages/` does: `--again`.
 

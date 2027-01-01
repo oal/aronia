@@ -323,6 +323,33 @@ Throw away an entry's draft in the current write target (drafts.discard): it is 
 | `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
 | `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
 
+## `aronia docs`
+
+The Aronia documentation bundled with this CLI: list, search and read pages offline, without a host or sign-in.
+
+Subcommands: `ls`, `read`, `search`.
+
+## `aronia docs ls [prefix]`
+
+List the bundled docs pages: path, title and summary.
+
+## `aronia docs read <page>`
+
+Read a bundled docs page, or one section with its subsections. Prints readable Markdown on a terminal or with --text, and one line of JSON when piped (or with --json).
+
+| Option | Description |
+|---|---|
+| `--frontend` `<name>` | Which front-end variants to show: razor, astro, tanstack or all. Default: the project's front end when aronia.json is found, else all. |
+| `--outline` | List the headings with their anchors and sizes instead of the page's text, for large pages. |
+
+## `aronia docs search [words…]`
+
+Search the bundled docs by section (split at headings, not inside code fences). Title and heading matches weigh more than body matches, and sections matching every word come before sections matching some.
+
+| Option | Description |
+|---|---|
+| `--limit` `<n>` | At most this many results (8 by default). |
+
 ## `aronia doctor`
 
 Check the setup: CLI and server versions, each environment's reachability and sign-in, the schema, the manifest and aronia.gen.ts, the skill, event consumers' lag, the scheduler, the Query API, preview URLs and stored redirects. Each finding has a severity and a fix.
