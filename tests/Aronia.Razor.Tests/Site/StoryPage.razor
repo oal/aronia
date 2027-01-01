@@ -2,9 +2,7 @@
 @layout WideLayout
 @attribute [Include(nameof(Story.Author), nameof(Person.Editor))]
 
-<PageHead Description="@(Entry.Seo.Description ?? Entry.Intro)" NoIndex="Entry.Seo.Hidden" XDefault="en" Image="@ShareImageOf(Entry.Hero, "card")">
-    <meta property="og:title" content="@Entry.Heading" />
-</PageHead>
+<PageHead Description="@(Entry.Seo.Description ?? Entry.Intro)" NoIndex="Entry.Seo.Hidden" XDefault="en" Image="@ShareImageOf(Entry.Hero, "card")" Type="article" />
 <article class="@Entry.Heading">
     <h1 @attributes="Edit(s => s.Heading)">@Entry.Heading</h1>
     <p @attributes="Edit(s => s.Seo.Description)">@Entry.Intro@Hint(s => s.Intro)</p>
