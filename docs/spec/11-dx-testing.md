@@ -81,9 +81,9 @@ Example/
   same machine). `aronia.json` also has `dev`: `{ "host": "Example.Cms", "web": "web", "webPort": 5181 }`, what
   `aronia dev` starts.
 - **Agent files.** `--skill` (default true) covers `AGENTS.md`, `CLAUDE.md` and both skill folders; `--skill false` leaves them out.
-  `AGENTS.md` is a short handwritten part for the front end, storage and starter (template conditionals), then the CLI's
-  generated block. `CLAUDE.md` is `@AGENTS.md`. The template stores the skill once in `.claude/skills/aronia/`; a second
-  source copies it to `.agents/skills/aronia/`, and packing stamps the version into every copy and the block.
+  `AGENTS.md` has a handwritten part for its front end, storage and starter (template conditionals), then the CLI's
+  block. `CLAUDE.md` is `@AGENTS.md`. The template stores the skill once in `.claude/skills/aronia/`; a second source
+  copies it to `.agents/skills/aronia/`; packing stamps both copies and the block.
 - **Storage.** `--storage sqlite` (default `postgres`), with any `--frontend` and `--starter`, makes a project that keeps its content in
   `Example.Cms/data/aronia.db`, uploads beside it, ignored by git ([02](02-architecture.md#sqlite-storage)). Nothing in it names or needs Postgres: the host references
   `Aronia.Sqlite` and the packages it uses instead of the metapackage, `aronia.json` has `"dev": { "storage": "sqlite" }`, so the AppHost and `aronia dev`
@@ -105,7 +105,7 @@ Example/
   its origin and preview address when the model is renamed, and the AppHost serves the site on the host's address with
   the CMS preview fallback. `aronia dev` and the AppHost start Postgres (not with `--storage sqlite`) and the host;
   `Example.Tests` also asks for a published page. `RequiresAspNetWebAssets` is false, as the SDK would otherwise add
-  Blazor's script package. A content type without a template is `ARN0034`. `tanstack` stays the default.
+  Blazor's script package. A content type without a template is `ARN0034`, an error under the template's warnings as errors. `tanstack` stays the default.
 
 ### `aronia.json`
 

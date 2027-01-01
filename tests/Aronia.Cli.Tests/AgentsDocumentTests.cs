@@ -32,9 +32,14 @@ public sealed class AgentsDocumentTests
         var index = generated.Text.IndexOf("\n## Docs index\n", StringComparison.Ordinal);
         Assert.True(intro >= 0 && intro < docs && docs < build && build < commands && commands < rules && rules < index);
 
-        Assert.Contains("docs search <words>", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("docs search <words> --text", generated.Text, StringComparison.Ordinal);
         Assert.Contains("docs read <page>#<section> --text", generated.Text, StringComparison.Ordinal);
         Assert.Contains("docs read <page> --outline --text", generated.Text, StringComparison.Ordinal);
+        Assert.Contains("Without `--text`, output is JSON", generated.Text, StringComparison.Ordinal);
+        foreach (System.Text.RegularExpressions.Match command in System.Text.RegularExpressions.Regex.Matches(generated.Text, "`[^`]*docs (?:read|search) [^`]*`"))
+        {
+            Assert.Contains("--text", command.Value, StringComparison.Ordinal);
+        }
         Assert.Contains("aronia dev", generated.Text, StringComparison.Ordinal);
         Assert.Contains("aronia seed", generated.Text, StringComparison.Ordinal);
         Assert.Contains("aronia doctor", generated.Text, StringComparison.Ordinal);
@@ -79,11 +84,11 @@ public sealed class AgentsDocumentTests
     }
 
     [Fact]
-    public void Every_docs_read_command_in_the_block_names_a_page_and_anchor_in_the_snapshot()
+    public void Every_docs_page_named_in_the_block_and_its_anchors_exists_in_the_snapshot()
     {
         var library = DocLibrary.Embedded;
         var text = AgentsDocument.Generate().Text;
-        var named = System.Text.RegularExpressions.Regex.Matches(text, "docs read ([A-Za-z0-9_./#-]+)").Select(match => match.Groups[1].Value).ToList();
+        var named = System.Text.RegularExpressions.Regex.Matches(text, @"(?:read `|- `)([a-z0-9][a-z0-9/#-]*)`").Select(match => match.Groups[1].Value).ToList();
         Assert.NotEmpty(named);
         foreach (var path in named)
         {
@@ -91,10 +96,10 @@ public sealed class AgentsDocumentTests
             var page = hash < 0 ? path : path[..hash];
             var anchor = hash < 0 ? null : path[(hash + 1)..];
             var found = library.Find(page);
-            Assert.True(found is not null, $"The block runs docs read on {page}, which isn't in the docs snapshot.");
+            Assert.True(found is not null, $"The block names {page}, which isn't in the docs snapshot.");
             if (anchor is not null)
             {
-                Assert.True(DocMarkdown.FindHeading(found!.Parsed, anchor) >= 0, $"The block runs docs read on {path}, but #{anchor} isn't a heading in {page}.");
+                Assert.True(DocMarkdown.FindHeading(found!.Parsed, anchor) >= 0, $"The block names {path}, but #{anchor} isn't a heading in {page}.");
             }
         }
     }

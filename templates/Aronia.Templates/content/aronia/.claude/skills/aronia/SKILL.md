@@ -3,13 +3,13 @@ name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.0.0-aronia
 <!--#if (tanstack) -->
-aronia-skill-hash: sha256:7202697bd7a963e6a656cb0b838dbb24
+aronia-skill-hash: sha256:16d03f7eea55edb19dd84fa807165985
 <!--#elseif (astro) -->
-aronia-skill-hash: sha256:590b081bf219a73a39d5b19a87dd6d4e
+aronia-skill-hash: sha256:678c6eb05091542fb5c65a48c2e4d13d
 <!--#elseif (razor) -->
-aronia-skill-hash: sha256:bd3bc1b00987b855a3070c6993127035
+aronia-skill-hash: sha256:c775a70c2fe72d9b880926e8f69d814a
 <!--#else -->
-aronia-skill-hash: sha256:61924aab4a49098d5ed57d2bafa3bfef
+aronia-skill-hash: sha256:fa8d9cc825530462575b94c4d5bf197d
 <!--#endif -->
 ---
 # Aronia
@@ -65,7 +65,7 @@ Field types (choose the C# type; a non-nullable field needs a default or `requir
 | plain record, `IReadOnlyList<PlainRecord>`, `JsonElement` | `object`, `objects`, `json` | lists of records get keys; declare list fields `= []`, never nullable; JSON warns `ARN0023`, prefer a plain record |
 | `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null |
 
-For the whole story run `dotnet aronia docs read topics/content-model`, `dotnet aronia docs read ref/field-types` and `dotnet aronia docs read topics/schema-migrations`.
+For the whole story run `dotnet aronia docs read topics/content-model --text`, `dotnet aronia docs read ref/field-types --text` and `dotnet aronia docs read topics/schema-migrations --text`.
 
 ## The front end
 
@@ -148,11 +148,13 @@ In this Razor project, for example (made-up types; `ComponentView<T>` registers 
 ```
 
 <!--#endif -->
-See `dotnet aronia docs read topics/front-ends`, `dotnet aronia docs read topics/headless`, `dotnet aronia docs read ref/js` and `dotnet aronia docs read topics/razor`.
+See `dotnet aronia docs read topics/front-ends --text`, `dotnet aronia docs read topics/headless --text`, `dotnet aronia docs read ref/js --text` and `dotnet aronia docs read topics/razor --text`.
 
 ## Output
 
 When piped, every command prints one line of JSON: `{"ok":true,"data":…,"meta":…}` or `{"ok":false,"error":{"code","reason","message","hint","fix","details"},"meta":…}`. `data` is exactly the API's result; `meta.next` pages lists; `meta.changeset` names the changeset a write went to.
+
+The docs commands (`aronia docs ls|search|read`) print JSON too: pass `--text` for plain text.
 
 Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 conflict or validation, 6 needs confirmation, 8 unauthenticated, 130 cancelled.
 

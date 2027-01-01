@@ -493,12 +493,36 @@ internal static class DoctorCommand
                         state == "current" ? null : Invocation.Command($"skill install --user{(state == "edited" ? " --force" : "")}"), name);
                 }
             }
-            if (SkillCommands.GitRootSkillFolder(connection.Config) is { } rootFolder && File.Exists(Path.Combine(rootFolder, "SKILL.md")))
+            foreach (var rootFolder in SkillCommands.GitRootSkillFolders(connection.Config))
             {
+                if (!File.Exists(Path.Combine(rootFolder, "SKILL.md")))
+                {
+                    continue;
+                }
                 var skill = await GeneratedAsync().ConfigureAwait(false);
                 var state = SkillCommands.State(rootFolder, skill);
                 add("skillRoot", state == "current" ? "ok" : "warning", $"The skill at the repository root ({context.Display(rootFolder)}) is {state}.",
                     state == "current" ? null : Invocation.Command($"skill install --out {SkillCommands.QuoteArgument(context.Display(rootFolder))}{(state == "edited" ? " --force" : "")}"), name);
+            }
+            if (SkillCommands.GitRootAgentsFile(connection.Config) is { } rootAgents && File.Exists(rootAgents))
+            {
+                var text = await File.ReadAllTextAsync(rootAgents, ct).ConfigureAwait(false);
+                var block = AgentsDocument.Generate();
+                var status = AgentsDocument.State(text, block);
+                if (status.State != AgentsBlockState.Missing)
+                {
+                    var state = SkillCommands.BlockStateName(status.State);
+                    var message = status.State == AgentsBlockState.Malformed
+                        ? $"{context.Display(rootAgents)} {status.Message}"
+                        : $"The Aronia block in {context.Display(rootAgents)} at the repository root is {state}.";
+                    add("agentsMdRoot", status.State == AgentsBlockState.Current ? "ok" : "warning", message,
+                        status.State switch
+                        {
+                            AgentsBlockState.Current => null,
+                            AgentsBlockState.Malformed => $"fix the aronia markers in {context.Display(rootAgents)}",
+                            _ => $"write the current block into {context.Display(rootAgents)} with {Invocation.Command("skill print --text")}",
+                        }, name);
+                }
             }
         }
     }

@@ -23,7 +23,7 @@ internal static class SkillGenerator
     public const string VersionKey = "aronia-skill-version";
 
     /// <summary>The command that reads a bundled docs page, for the skill's pointers at the long form of the guide.</summary>
-    private static string DocsRead(string page) => Invocation.Command($"docs read {page}");
+    private static string DocsRead(string page) => Invocation.Command($"docs read {page} --text");
 
     /// <summary>The rules agents are given (docs/spec/08-agents.md#rules-agents-are-given), word for word; a test keeps them in step with the spec.</summary>
     public static readonly string[] Rules =
@@ -221,6 +221,7 @@ internal static class SkillGenerator
         text.Append("## Output\n\n");
         text.Append("When piped, every command prints one line of JSON: `{\"ok\":true,\"data\":…,\"meta\":…}` or `{\"ok\":false,\"error\":{\"code\",\"reason\",\"message\",\"hint\",\"fix\",\"details\"},\"meta\":…}`. ");
         text.Append("`data` is exactly the API's result; `meta.next` pages lists; `meta.changeset` names the changeset a write went to.\n\n");
+        text.Append("The docs commands (`aronia docs ls|search|read`) print JSON too: pass `--text` for plain text.\n\n");
         text.Append("Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 conflict or validation, 6 needs confirmation, 8 unauthenticated, 130 cancelled.\n\n");
         text.Append("## Commands\n\n");
         foreach (var (path, command) in CommandTree.Walk(root).Where(c => c.Command.Action is not null))

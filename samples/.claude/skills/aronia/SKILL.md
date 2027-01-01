@@ -2,7 +2,7 @@
 name: aronia
 description: Read and change this project's Aronia content (entries, changesets, plans, the schema) with the aronia CLI or its stdio MCP server. Use it for anything about the CMS's content or content model.
 aronia-skill-version: 0.1.0
-aronia-skill-hash: sha256:96170fe9fe1779384315e3888c572c95
+aronia-skill-hash: sha256:7b5f30c309dbc91f86c3161c0ea42b03
 ---
 # Aronia
 
@@ -57,7 +57,7 @@ Field types (choose the C# type; a non-nullable field needs a default or `requir
 | plain record, `IReadOnlyList<PlainRecord>`, `JsonElement` | `object`, `objects`, `json` | lists of records get keys; declare list fields `= []`, never nullable; JSON warns `ARN0023`, prefer a plain record |
 | `IReadOnlyList<T>` of a primitive | `list` | primitives only (`string`, numbers, `bool`, `decimal`, dates/times, enums, `Slug`, `GeoPoint`); never null, items never null |
 
-For the whole story run `aronia docs read topics/content-model`, `aronia docs read ref/field-types` and `aronia docs read topics/schema-migrations`.
+For the whole story run `aronia docs read topics/content-model --text`, `aronia docs read ref/field-types --text` and `aronia docs read topics/schema-migrations --text`.
 
 ## The front end
 
@@ -85,11 +85,13 @@ export const layoutChrome = (client: AroniaClient<Schema>, locale: Locale) => cl
 });
 ```
 
-See `aronia docs read topics/front-ends`, `aronia docs read topics/headless`, `aronia docs read ref/js` and `aronia docs read topics/razor`.
+See `aronia docs read topics/front-ends --text`, `aronia docs read topics/headless --text`, `aronia docs read ref/js --text` and `aronia docs read topics/razor --text`.
 
 ## Output
 
 When piped, every command prints one line of JSON: `{"ok":true,"data":…,"meta":…}` or `{"ok":false,"error":{"code","reason","message","hint","fix","details"},"meta":…}`. `data` is exactly the API's result; `meta.next` pages lists; `meta.changeset` names the changeset a write went to.
+
+The docs commands (`aronia docs ls|search|read`) print JSON too: pass `--text` for plain text.
 
 Exit codes: 0 ok, 1 usage or internal, 2 not found, 3 refused, 4 unreachable, 5 conflict or validation, 6 needs confirmation, 8 unauthenticated, 130 cancelled.
 

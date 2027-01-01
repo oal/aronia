@@ -141,7 +141,7 @@ public sealed class SkillCommandTests
     }
 
     [Fact]
-    public async Task Skill_install_in_a_subfolder_warns_with_the_command_that_writes_at_the_git_root_and_does_not_write_there_unasked()
+    public async Task Skill_install_in_a_subfolder_warns_with_the_commands_that_write_at_the_git_root_and_does_not_write_there_unasked()
     {
         await using var host = await SampleHost.StartAsync(module: false);
         using var cli = new CliSession(host);
@@ -154,30 +154,49 @@ public sealed class SkillCommandTests
 
         var installed = (await cli.RunAsync("skill", "install")).Ok();
         Assert.True(File.Exists(Path.Combine(project, ".claude", "skills", "aronia", "SKILL.md")));
+        Assert.True(File.Exists(Path.Combine(project, ".agents", "skills", "aronia", "SKILL.md")));
         Assert.False(Directory.Exists(Path.Combine(repo, ".claude")));
+        Assert.False(Directory.Exists(Path.Combine(repo, ".agents")));
+        Assert.False(File.Exists(Path.Combine(repo, "AGENTS.md")));
         var warning = Assert.Single(installed.Envelope["meta"]!["warnings"]!.AsArray());
-        Assert.Contains("agent started at the repository root won't find", (string)warning!, StringComparison.Ordinal);
+        Assert.Contains("agent started at the repository root won't find the agent files", (string)warning!, StringComparison.Ordinal);
         Assert.Contains("dotnet aronia skill install --out ../.claude/skills/aronia", (string)warning!, StringComparison.Ordinal);
+        Assert.Contains("dotnet aronia skill install --out ../.agents/skills/aronia", (string)warning!, StringComparison.Ordinal);
+        Assert.Contains("../AGENTS.md", (string)warning!, StringComparison.Ordinal);
 
-        // The exact command it names writes the skill at the repository's root; a trailing slash is the same folder.
-        var atRoot = (await cli.RunAsync("skill", "install", "--out", "../.claude/skills/aronia/")).Ok();
+        // The exact commands it names write both skill copies at the repository's root; with the block there too there is nothing to warn about.
+        (await cli.RunAsync("skill", "install", "--out", "../.claude/skills/aronia/")).Ok();
         Assert.True(File.Exists(Path.Combine(repo, ".claude", "skills", "aronia", "SKILL.md")));
-        Assert.Empty(atRoot.Envelope["meta"]!["warnings"]!.AsArray());
-
-        // With a skill already at the root there is nothing to warn about; doctor checks that copy too.
+        Assert.False(Directory.Exists(Path.Combine(repo, ".agents")));
+        var partial = (await cli.RunAsync("skill", "install")).Ok();
+        Assert.Single(partial.Envelope["meta"]!["warnings"]!.AsArray());
+        (await cli.RunAsync("skill", "install", "--out", "../.agents/skills/aronia/")).Ok();
+        var printed = (await cli.RunAsync("skill", "print")).Ok().Data!;
+        File.WriteAllText(Path.Combine(repo, "AGENTS.md"), (string)printed["agents"]! + "\n");
         var again = (await cli.RunAsync("skill", "install")).Ok();
         Assert.Empty(again.Envelope["meta"]!["warnings"]!.AsArray());
-        var current = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
-        var rootFinding = current.Single(f => (string?)f!["check"] == "skillRoot")!;
-        Assert.Equal("ok", (string?)rootFinding["severity"]);
 
-        var rootSkill = Path.Combine(repo, ".claude", "skills", "aronia", "SKILL.md");
+        // Doctor checks both root skill copies and the root block too.
+        var current = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
+        var rootSkills = current.Where(f => (string?)f!["check"] == "skillRoot").ToList();
+        Assert.Equal(2, rootSkills.Count);
+        Assert.All(rootSkills, f => Assert.Equal("ok", (string?)f!["severity"]));
+        Assert.Equal("ok", (string?)current.Single(f => (string?)f!["check"] == "agentsMdRoot")!["severity"]);
+
+        // Edits in a root skill copy and the root block are reported with fixes.
+        var rootSkill = Path.Combine(repo, ".agents", "skills", "aronia", "SKILL.md");
         File.AppendAllText(rootSkill, "\nOur own notes.\n");
-        var stale = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
-        rootFinding = stale.Single(f => (string?)f!["check"] == "skillRoot")!;
-        Assert.Equal("warning", (string?)rootFinding["severity"]);
-        Assert.Contains("skill install --out", (string?)rootFinding["fix"]!["command"], StringComparison.Ordinal);
-        Assert.Contains("--force", (string?)rootFinding["fix"]!["command"], StringComparison.Ordinal);
+        var rootAgents = Path.Combine(repo, "AGENTS.md");
+        File.WriteAllText(rootAgents, File.ReadAllText(rootAgents).Replace("## Rules", "## Rules\n\nOur own line.", StringComparison.Ordinal));
+        var edited = (await cli.RunAsync("doctor", "--env", "local")).Ok().Data!["findings"]!.AsArray();
+        var editedSkill = edited.First(f => (string?)f!["check"] == "skillRoot" && ((string?)f["message"])!.Contains(".agents", StringComparison.Ordinal))!;
+        Assert.Equal("warning", (string?)editedSkill["severity"]);
+        Assert.Contains("--out", (string?)editedSkill["fix"]!["command"], StringComparison.Ordinal);
+        Assert.Contains("--force", (string?)editedSkill["fix"]!["command"], StringComparison.Ordinal);
+        var editedBlock = edited.Single(f => (string?)f!["check"] == "agentsMdRoot")!;
+        Assert.Equal("warning", (string?)editedBlock["severity"]);
+        Assert.Contains("is edited", (string?)editedBlock["message"], StringComparison.Ordinal);
+        Assert.Contains("skill print --text", (string?)editedBlock["fix"]!["command"], StringComparison.Ordinal);
 
         // A project at the repository root has no subfolder warning.
         var root = Project(cli, "own", Local);

@@ -1761,33 +1761,54 @@ The browser flows in `e2e-admin.sh` run on the scripted model.
 
 ## Skills and agent documentation
 
-- Coding agents of any kind read `AGENTS.md` at the project root, and `CLAUDE.md` with the line `@AGENTS.md`.
+- Coding agents read `AGENTS.md` at the project root, and `CLAUDE.md` with the line `@AGENTS.md`.
   `aronia skill install` writes the agent files for a project:
   - the skill (`SKILL.md` has the rules agents are given, how to work, the model guide, the front end, the output
     contract and every command; `reference.md` has this project's content types and fields, the Values table and every
-    operation) into `.claude/skills/aronia` and `.agents/skills/aronia` beside `aronia.json`;
+    operation) into `.claude/skills/aronia` and `.agents/skills/aronia` beside `aronia.json`. With `--user`, or where
+    there is no `aronia.json`, both go into the user's folders (`~/.claude/skills/aronia` and
+    `~/.agents/skills/aronia`), which every project reads, and no `AGENTS.md` or `CLAUDE.md` is touched.
+    `--out <dir>` writes only that folder.
   - the generated block between `<!-- aronia:begin version=… hash=… -->` and `<!-- aronia:end -->` in `AGENTS.md`
     (created when missing, appended when the file has no block, replaced in place when stale), and `CLAUDE.md` with
     `@AGENTS.md` when there is no `CLAUDE.md`. A `CLAUDE.md` that exists without the import is left alone with a warning.
     Everything outside the block belongs to the project and is never changed.
-  - `--user` writes the skill into both user folders and touches no `AGENTS.md` or `CLAUDE.md`. `--out <dir>` writes only
-    that folder.
   - The skill's front matter and the block's begin line record the version and a hash of what was generated. A copy or
-    block with local edits is kept unless `--force`. Every target, marker and link is checked before anything is written,
-    so a refusal leaves nothing half done. A missing end marker, more than one block, or a symlink that leaves the project
-    is refused instead of guessed.
+    block with local edits is kept unless `--force`. Every target, marker and link is checked before writing,
+    so a refusal leaves nothing half done. A missing end marker, a begin marker without `-->`, more than one block, an
+    orphan end marker or a symlink that leaves the project is refused instead of guessed.
   - `aronia dev` keeps existing skill copies and an existing block current, creates nothing, and leaves current files
     alone.
-  - `aronia doctor` reports both skill copies and the block as current, stale, edited or missing. `aronia skill print`
-    prints all of them for agents without skill support. The JSON result of `skill install` lists every path with its
-    state.
+  - `aronia doctor` reports both skill copies and the block as current, stale, edited, missing or malformed.
+    `aronia skill print` prints all of them for agents without skill support. The JSON result of `skill install` lists
+    every path with its state.
 
 The block is the same for every project of a CLI version, with no schema or front-end branches, and stays short because
 every agent loads it: what Aronia is and that its APIs may differ from what the model remembers (so look them up with
-the bundled docs commands, which match the installed version), the build order for a new site, the main commands, at
-most six rules, and an index of about 25 docs pages, each with what it holds. The skill keeps the content workflows, the
-field type table, the command list and the output contract. Every docs page and anchor the block or the skill names
-must exist in the bundled snapshot.
+the bundled docs commands, which match the installed version and pass `--text` because output is JSON without it), the
+build order for a new site, the main commands, at most six rules, and an index of about 30 docs pages, each with what it
+holds. The skill keeps the content workflows, the field type table, the command list and the output contract. Every docs
+page and anchor the block or the skill names must exist in the bundled snapshot.
+
+For a project whose front end it can tell from the files (TanStack Start/React or Astro from package.json
+dependencies read as JSON, Razor from the host csproj's PackageReference/ProjectReference items, staying inside the
+project's git root or aronia.json's folder) it prints one fixed short example for that front end with made-up types; a
+headless project, one with more than one front end or a malformed package.json gets the short pointer only. The
+reference's notes give what a slug and a list item's key may be.
+
+The Values table is checked: a test applies every shape in it to the test model without a refusal, expects the "Not"
+shapes and a null list item to be refused, checks every `FieldKind` has a row, and compiles the field types table
+against the generator (`SkillGeneratorTests`). `SkillGeneratorTests` also checks the generated examples equal their
+committed fixtures. `SkillCommandTests` check the
+example chosen, the JSON/csproj detection, malformed and multiple front ends, `--out` refusals and the subfolder warning.
+
+When `aronia.json` is in a subfolder of a git repository, installing beside it warns that an agent started at the
+repository root won't find the agent files (unless both skill copies and the block are already there), gives the exact
+`skill install --out` commands for both root skill folders through `Invocation`, and says where the root `AGENTS.md`
+block goes; it never writes there unasked. `aronia doctor` checks both root skill folders and the root `AGENTS.md`
+block when they exist. Agents prefer the user's skill copy over a project's, so installing beside `aronia.json` warns
+while one exists, and `aronia doctor` says to remove it when a project has both.
+
 - The host serves no `/llms.txt` (dropped in M19-C): the address belongs to the site, and the skill, MCP, OpenAPI
   (`/api/authoring/v1/openapi.json`, `/api/query/v1/openapi.json`) and `aronia ops` describe the APIs and the model. A site
   serves one of its own from an endpoint in the app (a slug can't contain a dot, so it isn't a page), with its text in a
@@ -1798,6 +1819,8 @@ must exist in the bundled snapshot.
   (title, summary, tags, heading, ancestors) as well as its body, ranks context and headings above body mentions, and
   gives a page at most two results unless fewer pages match the limit. The snapshot keeps the website's anchors and is
   CC BY-SA 4.0 (notice beside the pages and in the NuGet package).
+- The sample commits its skill (`samples/.claude/skills/aronia/`), and a test keeps it current; the template's starter
+  and blog starter commit theirs too (`check_skills` in `scripts/e2e-template.sh`).
 
 ## Rules agents are given
 

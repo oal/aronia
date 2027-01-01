@@ -257,31 +257,47 @@ internal static class SkillCommands
         _ => "malformed",
     };
 
-    /// <summary>The repository root's skill folder when aronia.json is in a subfolder of a git repository; null otherwise.</summary>
-    public static string? GitRootSkillFolder(ProjectConfig? config)
+    /// <summary>The git repository root above aronia.json when it is in a subfolder; null otherwise.</summary>
+    public static string? GitRootOfProject(ProjectConfig? config)
     {
         if (config is null)
         {
             return null;
         }
         var root = SkillFrontEnds.GitRoot(config.Directory);
-        return root is null || SkillFrontEnds.SamePath(root, config.Directory) ? null : Path.Combine(root, ".claude", "skills", "aronia");
+        return root is null || SkillFrontEnds.SamePath(root, config.Directory) ? null : root;
     }
 
-    /// <summary>When the skill isn't at a git repository root above aronia.json (and none is there already): the warning with the exact command that would write one there.</summary>
+    /// <summary>The skill folders at the git repository root above a project in a subfolder; empty otherwise.</summary>
+    public static IReadOnlyList<string> GitRootSkillFolders(ProjectConfig? config) =>
+        GitRootOfProject(config) is { } root ? [.. SkillFolders.Select(folder => Path.Combine(root, folder))] : [];
+
+    /// <summary>The AGENTS.md at the git repository root above a project in a subfolder; null otherwise.</summary>
+    public static string? GitRootAgentsFile(ProjectConfig? config) =>
+        GitRootOfProject(config) is { } root ? Path.Combine(root, AgentsDocument.FileName) : null;
+
+    /// <summary>
+    /// When the agent files aren't all at the git repository root above aronia.json: the warning with the exact
+    /// commands that would write the skill copies there and where the block goes. Never writes there itself.
+    /// </summary>
     public static string? OutsideRepositoryRoot(CliContext context, ProjectConfig? config, string folder)
     {
-        if (config is null || GitRootSkillFolder(config) is not { } rootSkill)
+        if (config is null || GitRootOfProject(config) is not { } root)
         {
             return null;
         }
-        if (SkillFrontEnds.SamePath(rootSkill, folder) || File.Exists(Path.Combine(rootSkill, "SKILL.md")))
+        var rootFolders = SkillFolders.Select(skillFolder => Path.Combine(root, skillFolder)).ToList();
+        var rootAgents = Path.Combine(root, AgentsDocument.FileName);
+        var hasRootBlock = File.Exists(rootAgents)
+            && AgentsDocument.State(File.ReadAllText(rootAgents), AgentsDocument.Generate()).State != AgentsBlockState.Missing;
+        if (hasRootBlock && rootFolders.All(rootFolder => File.Exists(Path.Combine(rootFolder, "SKILL.md"))))
         {
             return null;
         }
-        var relative = Path.GetRelativePath(context.WorkingDirectory, rootSkill).Replace('\\', '/');
-        var repository = Path.GetDirectoryName(Path.GetDirectoryName(rootSkill))!;
-        return $"aronia.json is in {context.Display(config.Directory)}, a subfolder of the git repository at {context.Display(Path.GetDirectoryName(repository)!)}: an agent started at the repository root won't find the skill in {context.Display(folder)}. Write it at the root too with: {Invocation.Command($"skill install --out {QuoteArgument(relative)}")}";
+        var commands = rootFolders.Select(rootFolder =>
+            Invocation.Command($"skill install --out {QuoteArgument(Path.GetRelativePath(context.WorkingDirectory, rootFolder).Replace('\\', '/'))}"));
+        var agentsRelative = Path.GetRelativePath(context.WorkingDirectory, rootAgents).Replace('\\', '/');
+        return $"aronia.json is in {context.Display(config.Directory)}, a subfolder of the git repository at {context.Display(root)}: an agent started at the repository root won't find the agent files in {context.Display(folder)}. Write them at the root too with: {string.Join(" and ", commands)}, and add the aronia block to {agentsRelative}.";
     }
 
     internal static string QuoteArgument(string value) =>

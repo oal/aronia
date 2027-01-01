@@ -39,30 +39,30 @@ dotnet test              # the project's tests
 dotnet aronia doctor     # check the setup
 ```
 
-<!-- aronia:begin version=0.0.0-aronia hash=sha256:b3b62d5e65eb3967e1835cdacb97d271 -->
-Aronia is a CMS for .NET with a content model in C#, a host with Authoring and Query APIs, an admin, a CLI and front ends, and its APIs may differ from what you remember: look them up with the docs commands before writing code for it, since the bundled docs match the installed version.
+<!-- aronia:begin version=0.0.0-aronia hash=sha256:6334635638ab3e394d55c63b602a9a4a -->
+Aronia is a CMS for .NET with a content model in C#, a host with Authoring and Query APIs, an admin, a CLI and front ends. Its APIs may differ from what you remember. Look them up with the docs commands before writing code for it: the bundled docs match the installed version.
 
 ## Docs
 
-The CLI bundles the documentation for this version. Read it offline, without a host or sign-in:
+The CLI bundles the documentation for this version. Read it offline, without a host or sign-in. Without `--text`, output is JSON:
 
-- `dotnet aronia docs search <words>` finds pages and sections by words, identifiers or diagnostic codes.
+- `dotnet aronia docs search <words> --text` finds pages and sections by words, identifiers or diagnostic codes.
 - `dotnet aronia docs read <page>#<section> --text` reads one section and its subsections.
 - `dotnet aronia docs read <page> --outline --text` lists a long page's headings with their anchors and sizes first.
 
 ## Build order for a new site
 
-1. Model the content types in C# in the model project named by `model` in `aronia.json`: `dotnet aronia docs read topics/content-model`.
-2. Build the model to write its committed `aronia.schema.json` manifest, then run `dotnet aronia codegen`: `dotnet aronia docs read topics/schema-migrations`.
-3. Write the seed plan (`seed/plan.yaml`): `dotnet aronia docs read ref/plan-format`.
-4. Add templates and views for each page type and component: `dotnet aronia docs read tutorial/render-it`.
-5. Check it in the browser: `dotnet aronia docs read topics/preview`.
-6. Check the setup: `dotnet aronia doctor`: `dotnet aronia docs read ref/cli#aronia-doctor`.
-7. Write and run the tests: `dotnet aronia docs read how-to/testing`.
+1. Model the content types in C# in the model project named by `model` in `aronia.json` (read `topics/content-model`).
+2. Build the model to write its committed `aronia.schema.json` manifest, then run `dotnet aronia codegen` (read `topics/schema-migrations`).
+3. Write the seed plan in `seed/plan.yaml` (read `ref/plan-format`).
+4. Add templates and views for each page type and component (read `tutorial/render-it`).
+5. Check each page type on the running site, on a phone width too, and the host's log for errors (read `topics/preview`).
+6. Check the setup with `dotnet aronia doctor` (read `ref/cli#aronia-doctor`).
+7. Write and run the tests (read `how-to/testing`).
 
 ## Commands
 
-- Start the dev loop: `dotnet aronia dev` (a long-running process: run it in the background). It starts the database as configured, the host under `dotnet watch`, the seed, codegen and the front end when there is one.
+- Start the dev loop: `dotnet aronia dev` (long-running: run it in the background). It starts the database as configured, the host under `dotnet watch`, the seed, codegen and the front end when there is one.
 - Seed the database: `dotnet aronia seed`.
 - Check the setup: `dotnet aronia doctor`.
 - Run the tests: `dotnet test` in the project.
@@ -81,9 +81,10 @@ The full rules and content workflows are in the aronia skill at `.claude/skills/
 
 ## Docs index
 
+Only the pages most needed to build a site are listed; `docs search` and `docs ls` find the rest.
+
 ### Getting started
 
-- `tutorial/create-a-project`: Install the template, start the dev loop and see the project layout.
 - `tutorial/model-a-content-type`: Model a content type in C#, let the schema update and publish a page.
 - `tutorial/render-it`: Register a template per page type, write it and list related entries.
 
@@ -99,10 +100,12 @@ The full rules and content workflows are in the aronia skill at `.claude/skills/
 ### Front ends
 
 - `topics/front-ends`: Choosing a front end, typed content and tag-based revalidation.
-- `topics/headless`: Astro, TanStack Start and other headless front ends.
+- `how-to/tanstack-start-front-end`: Connecting a TanStack Start app, routes, templates and components.
+- `how-to/astro-front-end`: Connecting an Astro app, middleware, routes, templates and static builds.
+- `how-to/razor-front-end`: Rendering a site with Razor, templates and component views.
+- `ref/razor`: Aronia.Razor site options, SiteReader queries, components and diagnostics.
 - `topics/preview`: Preview links and tokens, the preview badge and click-to-edit.
 - `ref/js`: The JavaScript packages for client, React, Astro, TanStack Start and forms.
-- `topics/razor`: Razor sites: pages, queries, components, culture and the page cache.
 
 ### Site features
 
@@ -111,22 +114,20 @@ The full rules and content workflows are in the aronia skill at `.claude/skills/
 - `topics/media`: Asset types, image presets and transforms, and blob stores.
 - `topics/search`: Searchable fields, full-text search and semantic search.
 - `topics/forms`: Forms from editors, submissions, spam, retention and email.
+- `how-to/contact-form`: Building a contact form and rendering it in Razor, TanStack Start or Astro.
 
-### APIs and events
+### APIs
 
-- `topics/apis`: The Query API, the Authoring API and their problems.
 - `ref/query-api`: Query API endpoints, filtering, field selection, trees and counts.
-- `ref/authoring-api`: Authoring API requests, field patches, dry runs and confirm tokens.
-- `ref/graphql`: GraphQL endpoints, root fields, trusted documents and caching.
-- `topics/event-handlers`: Event handlers, jobs and writing content from handlers.
 
 ### Operations
 
 - `ref/cli`: Every aronia command with its arguments and options.
 - `ref/configuration`: Host, site, identity, email and caching configuration.
-- `ref/permissions`: Permissions, roles, grants, scopes and agents.
 - `how-to/deploy`: Production settings, origins, reverse proxies, administrators and roles.
 - `how-to/testing`: Writing and running integration tests on Aronia.Testing.
+- `how-to/troubleshoot-aronia-dev`: Fixing local host startup failures: ports, instances, containers, stale databases.
+- `how-to/upgrading`: Upgrading all packages together, regenerating files and deploying in order.
 
 ### Agents
 

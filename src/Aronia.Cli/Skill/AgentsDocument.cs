@@ -38,7 +38,6 @@ internal static class AgentsDocument
     public static readonly IReadOnlyList<(string Group, (string Path, string Description)[] Pages)> DocsIndex =
     [
         ("Getting started", [
-            ("tutorial/create-a-project", "Install the template, start the dev loop and see the project layout."),
             ("tutorial/model-a-content-type", "Model a content type in C#, let the schema update and publish a page."),
             ("tutorial/render-it", "Register a template per page type, write it and list related entries."),
         ]),
@@ -52,10 +51,12 @@ internal static class AgentsDocument
         ]),
         ("Front ends", [
             ("topics/front-ends", "Choosing a front end, typed content and tag-based revalidation."),
-            ("topics/headless", "Astro, TanStack Start and other headless front ends."),
+            ("how-to/tanstack-start-front-end", "Connecting a TanStack Start app, routes, templates and components."),
+            ("how-to/astro-front-end", "Connecting an Astro app, middleware, routes, templates and static builds."),
+            ("how-to/razor-front-end", "Rendering a site with Razor, templates and component views."),
+            ("ref/razor", "Aronia.Razor site options, SiteReader queries, components and diagnostics."),
             ("topics/preview", "Preview links and tokens, the preview badge and click-to-edit."),
             ("ref/js", "The JavaScript packages for client, React, Astro, TanStack Start and forms."),
-            ("topics/razor", "Razor sites: pages, queries, components, culture and the page cache."),
         ]),
         ("Site features", [
             ("topics/sites", "Sites, entries, host names, previews and adding or removing a site."),
@@ -63,20 +64,18 @@ internal static class AgentsDocument
             ("topics/media", "Asset types, image presets and transforms, and blob stores."),
             ("topics/search", "Searchable fields, full-text search and semantic search."),
             ("topics/forms", "Forms from editors, submissions, spam, retention and email."),
+            ("how-to/contact-form", "Building a contact form and rendering it in Razor, TanStack Start or Astro."),
         ]),
-        ("APIs and events", [
-            ("topics/apis", "The Query API, the Authoring API and their problems."),
+        ("APIs", [
             ("ref/query-api", "Query API endpoints, filtering, field selection, trees and counts."),
-            ("ref/authoring-api", "Authoring API requests, field patches, dry runs and confirm tokens."),
-            ("ref/graphql", "GraphQL endpoints, root fields, trusted documents and caching."),
-            ("topics/event-handlers", "Event handlers, jobs and writing content from handlers."),
         ]),
         ("Operations", [
             ("ref/cli", "Every aronia command with its arguments and options."),
             ("ref/configuration", "Host, site, identity, email and caching configuration."),
-            ("ref/permissions", "Permissions, roles, grants, scopes and agents."),
             ("how-to/deploy", "Production settings, origins, reverse proxies, administrators and roles."),
             ("how-to/testing", "Writing and running integration tests on Aronia.Testing."),
+            ("how-to/troubleshoot-aronia-dev", "Fixing local host startup failures: ports, instances, containers, stale databases."),
+            ("how-to/upgrading", "Upgrading all packages together, regenerating files and deploying in order."),
         ]),
         ("Agents", [
             ("topics/agents", "Ways to work with an agent and the built-in guardrails."),
@@ -100,22 +99,22 @@ internal static class AgentsDocument
     private static string Body()
     {
         var text = new StringBuilder();
-        text.Append("Aronia is a CMS for .NET with a content model in C#, a host with Authoring and Query APIs, an admin, a CLI and front ends, and its APIs may differ from what you remember: look them up with the docs commands before writing code for it, since the bundled docs match the installed version.\n\n");
+        text.Append("Aronia is a CMS for .NET with a content model in C#, a host with Authoring and Query APIs, an admin, a CLI and front ends. Its APIs may differ from what you remember. Look them up with the docs commands before writing code for it: the bundled docs match the installed version.\n\n");
         text.Append("## Docs\n\n");
-        text.Append("The CLI bundles the documentation for this version. Read it offline, without a host or sign-in:\n\n");
-        text.Append($"- `{Invocation.Command("docs search <words>")}` finds pages and sections by words, identifiers or diagnostic codes.\n");
+        text.Append("The CLI bundles the documentation for this version. Read it offline, without a host or sign-in. Without `--text`, output is JSON:\n\n");
+        text.Append($"- `{Invocation.Command("docs search <words> --text")}` finds pages and sections by words, identifiers or diagnostic codes.\n");
         text.Append($"- `{Invocation.Command("docs read <page>#<section> --text")}` reads one section and its subsections.\n");
         text.Append($"- `{Invocation.Command("docs read <page> --outline --text")}` lists a long page's headings with their anchors and sizes first.\n\n");
         text.Append("## Build order for a new site\n\n");
-        text.Append($"1. Model the content types in C# in the model project named by `model` in `aronia.json`: `{Invocation.Command("docs read topics/content-model")}`.\n");
-        text.Append($"2. Build the model to write its committed `aronia.schema.json` manifest, then run `{Invocation.Command("codegen")}`: `{Invocation.Command("docs read topics/schema-migrations")}`.\n");
-        text.Append($"3. Write the seed plan (`seed/plan.yaml`): `{Invocation.Command("docs read ref/plan-format")}`.\n");
-        text.Append($"4. Add templates and views for each page type and component: `{Invocation.Command("docs read tutorial/render-it")}`.\n");
-        text.Append($"5. Check it in the browser: `{Invocation.Command("docs read topics/preview")}`.\n");
-        text.Append($"6. Check the setup: `{Invocation.Command("doctor")}`: `{Invocation.Command("docs read ref/cli#aronia-doctor")}`.\n");
-        text.Append($"7. Write and run the tests: `{Invocation.Command("docs read how-to/testing")}`.\n\n");
+        text.Append($"1. Model the content types in C# in the model project named by `model` in `aronia.json` (read `topics/content-model`).\n");
+        text.Append($"2. Build the model to write its committed `aronia.schema.json` manifest, then run `{Invocation.Command("codegen")}` (read `topics/schema-migrations`).\n");
+        text.Append($"3. Write the seed plan in `seed/plan.yaml` (read `ref/plan-format`).\n");
+        text.Append($"4. Add templates and views for each page type and component (read `tutorial/render-it`).\n");
+        text.Append($"5. Check each page type on the running site, on a phone width too, and the host's log for errors (read `topics/preview`).\n");
+        text.Append($"6. Check the setup with `{Invocation.Command("doctor")}` (read `ref/cli#aronia-doctor`).\n");
+        text.Append($"7. Write and run the tests (read `how-to/testing`).\n\n");
         text.Append("## Commands\n\n");
-        text.Append($"- Start the dev loop: `{Invocation.Command("dev")}` (a long-running process: run it in the background). It starts the database as configured, the host under `dotnet watch`, the seed, codegen and the front end when there is one.\n");
+        text.Append($"- Start the dev loop: `{Invocation.Command("dev")}` (long-running: run it in the background). It starts the database as configured, the host under `dotnet watch`, the seed, codegen and the front end when there is one.\n");
         text.Append($"- Seed the database: `{Invocation.Command("seed")}`.\n");
         text.Append($"- Check the setup: `{Invocation.Command("doctor")}`.\n");
         text.Append("- Run the tests: `dotnet test` in the project.\n");
@@ -128,7 +127,7 @@ internal static class AgentsDocument
         text.Append("5. Commit the generated `aronia.schema.json` manifest with a model change.\n");
         text.Append("6. Never edit generated files (`aronia.schema.json`, `aronia.gen.ts`, the skill).\n\n");
         text.Append("The full rules and content workflows are in the aronia skill at `.claude/skills/aronia/SKILL.md` and `.agents/skills/aronia/SKILL.md`.\n\n");
-        text.Append("## Docs index\n");
+        text.Append("## Docs index\n\nOnly the pages most needed to build a site are listed; `docs search` and `docs ls` find the rest.\n");
         foreach (var (group, pages) in DocsIndex)
         {
             text.Append($"\n### {group}\n\n");
