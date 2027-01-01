@@ -197,7 +197,7 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
-    public async Task A_published_pull_reports_caught_up_with_the_same_cursor()
+    public async Task A_published_pull_reports_caught_up_at_the_feed_end()
     {
         await using var source = await SourceAsync();
         var author = await Entries.CreateAndPublishAsync(source, Entries.Author("Kari"));
@@ -214,12 +214,26 @@ public sealed class SyncTests : IDisposable
         Assert.Null((string?)row["pendingChangeset"]);
         Assert.True((bool)row["caughtUp"]!);
 
+        // TargetAsync created the sync token on the source after WaitForFeedAsync. On Postgres the event log's horizon is
+        // cluster-wide, so other suites' open transactions can hold that non-content event back from the first pull;
+        // the next pull reads it (still upToDate) and moves the cursor to it. What must hold is that the cursor ends at
+        // the source feed's own position, not at the first pull's text.
+        await source.WaitForEventsAsync(Ct);
+        var feed = await source.ExecuteAsync(new GetSyncChanges { Limit = 500 });
+
         var again = await PullAsync(target);
         Assert.Equal("upToDate", (string?)again[^1]["step"]);
-        Assert.Equal(cursor, (string?)again[^1]["cursor"]);
+        var reached = (string?)again[^1]["cursor"];
+        Assert.Equal(feed.Next, reached);
+        Assert.False(SyncCursor.Parse(cursor).IsAfter(SyncCursor.Parse(reached)));
         var settled = await SyncSourceAsync(target);
-        Assert.Equal(cursor, (string?)settled!["cursor"]);
+        Assert.Equal(reached, (string?)settled!["cursor"]);
         Assert.True((bool)settled["caughtUp"]!);
+
+        // The kept cursor is the feed's end: reading from it finds nothing and leaves it there.
+        var after = await source.ExecuteAsync(new GetSyncChanges { Since = reached, Limit = 500 });
+        Assert.Empty(after.Items);
+        Assert.Equal(reached, after.Next);
     }
 
     [Fact]
