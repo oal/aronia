@@ -325,7 +325,7 @@ export function TextAreaField({
       onChange={onChange}
       isRequired={isRequired ?? false}
       isDisabled={isDisabled ?? false}
-      isInvalid={isInvalid ?? errorMessage !== undefined}
+      isInvalid={(isInvalid ?? false) || errorMessage !== undefined}
       autoFocus={autoFocus ?? false}
       {...(maxLength !== undefined ? { maxLength } : {})}
     >
@@ -387,7 +387,7 @@ export function TextInputField({
       isDisabled={isDisabled ?? false}
       isReadOnly={isReadOnly ?? false}
       autoFocus={autoFocus ?? false}
-      isInvalid={isInvalid ?? errorMessage !== undefined}
+      isInvalid={(isInvalid ?? false) || errorMessage !== undefined}
       {...(describedBy !== undefined ? { "aria-describedby": describedBy } : {})}
       {...(maxLength !== undefined ? { maxLength } : {})}
     >

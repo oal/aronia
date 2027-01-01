@@ -820,6 +820,63 @@ describe("extension fields in translation mode", () => {
     expect(screen.getAllByTestId("translation-aside").map((a) => a.dataset["path"])).not.toContain("meta");
     expect(errors).toHaveBeenCalled();
   });
+
+  it("mounts the extension once when its aside appears", async () => {
+    const mounts = vi.fn();
+    serves(
+      editorWith(() => {
+        useEffect(() => mounts(), []);
+        return <div data-testid="week-editor">editor</div>;
+      }, "group"),
+    );
+    show(scratch);
+    await waitFor(() => expect(screen.getAllByTestId("translation-aside").some((a) => a.dataset["path"] === "meta")).toBe(true));
+    expect(mounts).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the built-in editor after the extension throws in an effect, without trying again", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const mounts = vi.fn();
+    serves(
+      editorWith(() => {
+        useEffect(() => {
+          mounts();
+          // Stops a remounting loop, so the test fails rather than hangs.
+          if (mounts.mock.calls.length < 5) throw new Error("boom");
+        }, []);
+        return <div data-testid="week-editor">editor</div>;
+      }, "group"),
+    );
+    show(scratch);
+    await screen.findByTestId("extension-fallback");
+    await waitFor(() => expect(screen.getAllByTestId("translation-aside").some((a) => a.dataset["path"] === "meta.title")).toBe(true));
+    expect(mounts).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("week-editor")).toBeNull();
+  });
+
+  it("keeps the built-in editor after the extension throws on a click", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    serves(
+      editorWith(() => {
+        const [broken, setBroken] = useState(false);
+        if (broken) throw new Error("boom");
+        return <button type="button" data-testid="week-editor" onClick={() => setBroken(true)}>break</button>;
+      }, "group"),
+    );
+    show(scratch);
+    await waitFor(() => expect(screen.getAllByTestId("translation-aside").some((a) => a.dataset["path"] === "meta")).toBe(true));
+    fireEvent.click(screen.getByTestId("week-editor"));
+    await waitFor(() => expect(screen.getAllByTestId("translation-aside").some((a) => a.dataset["path"] === "meta.title")).toBe(true));
+    expect(screen.getByTestId("extension-fallback")).toBeTruthy();
+    expect(screen.queryByTestId("week-editor")).toBeNull();
+  });
+});
+
+describe("an extension's controls", () => {
+  it("shows an error message also where the field itself is not invalid", () => {
+    render(<TextInputField label="Week" value="" onChange={() => undefined} isInvalid={false} errorMessage="Pick a week" />);
+    expect(screen.getByText("Pick a week")).toBeTruthy();
+  });
 });
 
 describe("extension fields in the form", () => {

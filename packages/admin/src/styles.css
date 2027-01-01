@@ -4884,6 +4884,10 @@ select.input {
   gap: var(--space-3);
   align-items: start;
 }
+/* An extension's object without its aside: the editor takes the whole width. */
+.translation-pair[data-alone] {
+  display: block;
+}
 .translation-here {
   min-width: 0;
 }

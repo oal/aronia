@@ -35,7 +35,7 @@ export default defineExtension({
 });
 ```
 
-`EditorProps<V>` has `id`, `label`, `describedBy`, `value`, `onChange`, `readOnly`, `invalid`, `placeholder`, `problems` (the core's messages at or inside the field with paths relative to it) and `field` (`key`, `kind`, `required`). `value` is `V | null`, never `undefined`. `onChange` gives back the field's whole value; the form writes, saves, claims, conflicts and undoes it. `null` clears a field that may be empty; the core refuses it for one that may not.
+`EditorProps<V>` has `id`, `label`, `describedBy`, `value`, `onChange`, `readOnly`, `invalid`, `placeholder`, `problems` (the core's messages at or inside the field with paths relative to it) and `field` (`key`, `kind`, `required`). `value` is `V | null`, never `undefined`. `onChange` gives back the field's whole value; the form writes, saves, claims, conflicts and undoes it. `null` clears the field. A field that can't be empty goes back to having no value, so one with a default shows its default again.
 
 An editor for an object draws the whole object. Problems inside it show only if the editor draws them with `FieldProblems`. `[ReadOnly]` and `[Hidden]` on an object's inner fields are not passed on: the editor decides.
 

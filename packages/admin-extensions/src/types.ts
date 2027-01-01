@@ -30,13 +30,13 @@ export interface EditorProps<V = JsonValue> {
   /** The ids of the description, hints and problems that describe the control. */
   describedBy: string | undefined;
   /**
-   * The field's value, or null where it has none (never undefined). Null clears a field that may be empty;
-   * the core refuses it for one that may not.
+   * The field's value, or null where it has none (never undefined). A field with a default gives its default while
+   * it has no value, also after it was cleared.
    */
   value: V | null;
   /**
-   * Gives back the field's whole value. Null clears a field that may be empty; the core refuses it for one that
-   * may not. The form writes, saves, claims and undoes it.
+   * Gives back the field's whole value. Null clears the field; one that can't be empty goes back to having no value,
+   * and so to its default. The form writes, saves, claims and undoes it.
    */
   onChange: (value: V | null) => void;
   readOnly: boolean;

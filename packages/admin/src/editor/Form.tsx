@@ -152,7 +152,11 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
   // (What waits for whoever has the field is the note's to say.)
   const held = ctx.heldAt(path).filter((h) => !claimed || h.refusal.reason !== LEASED);
   const marker = isTop ? ctx.markerAt(field.key) : undefined;
-  const beside = ctx.translation !== null && ctx.isLocalized(path) && !field.computed && (!CONTAINERS.has(field.kind) || extensionDrawn);
+  const translated = ctx.translation !== null && ctx.isLocalized(path) && !field.computed;
+  const beside = translated && (!CONTAINERS.has(field.kind) || extensionDrawn);
+  // An extension's object shows its aside only while the extension draws it. The editor keeps its place in the tree
+  // either way: moved to another parent it would mount again and forget that it had failed.
+  const paired = translated && (!CONTAINERS.has(field.kind) || field.editor !== null);
   const hints = hintsFor(field, i18n);
   const id = idFor(path, useContext(RowIds));
   const labelId = `${id}-label`;
@@ -277,8 +281,8 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
           {description}
         </p>
       ) : null}
-      {beside ? (
-        <div className="translation-pair">
+      {paired ? (
+        <div className="translation-pair" data-alone={beside ? undefined : ""}>
           <div className="translation-here">{group ? (
             <div role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="field-group">
               {editor}
@@ -286,7 +290,7 @@ const MemoFieldRow = memo(function FieldRowView({ field, owner, path, depth, app
           ) : (
             editor
           )}</div>
-          <TranslationAside field={field} path={path} label={label} value={value} readOnly={readOnly} />
+          {beside ? <TranslationAside field={field} path={path} label={label} value={value} readOnly={readOnly} /> : null}
         </div>
       ) : group ? (
         <div role="group" aria-labelledby={labelId} aria-describedby={describedBy} className="field-group">
