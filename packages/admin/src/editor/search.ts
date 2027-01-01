@@ -18,6 +18,17 @@ export interface EditorSearch {
   field?: string;
 }
 
+/** The entry an admin path opens, or null on another page. */
+export function entryInPath(pathname: string): string | null {
+  const raw = /^(?:\/admin)?\/entries\/([^/]+)\/?$/.exec(pathname)?.[1];
+  if (raw === undefined) return null;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export function readEditorSearch(search: Record<string, unknown>): EditorSearch {
   const out: EditorSearch = {};
   for (const key of ["locale", "changeset", "field"] as const) {
