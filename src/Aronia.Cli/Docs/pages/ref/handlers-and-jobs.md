@@ -248,7 +248,7 @@ Aronia declares its maintenance as jobs, listed by `dotnet aronia jobs ls` along
 | `blobs.collect` | `0 4 * * *` | Removes uploaded files nothing references anymore, after a day's grace. Destructive. |
 | `transforms.cleanup` | `15 4 * * *` | Removes cached image transforms unused for 30 days. |
 | `statistics.prune` | `15 4 * * *` | Removes expired [statistics](/docs/topics/statistics) and counts belonging to purged entries or removed sites (when `Aronia.Statistics` is registered). Destructive. |
-| `forms.prune` | `25 4 * * *` | Removes [form submissions](/docs/topics/forms) whose time is up (when `Aronia.Forms` is registered). Destructive. |
+| `forms.prune` | `25 4 * * *` | Removes [form submissions](/docs/topics/forms) whose time is up, and the recipients of a form a day after it was deleted when it has no submissions left (when `Aronia.Forms` is registered). Destructive. |
 | `forms.email` | None (queued when a form is sent) | Emails a form submission to the form's recipients (when `Aronia.Forms` is registered). |
 | `storage.backup` | `45 2 * * *` (default when `Aronia:Storage:Sqlite:Backup:Schedule` is unset, or set to another cron, interval, or `off`) | Copies the database and checks the copy, on [SQLite storage](/docs/how-to/sqlite) only. Off in development. |
 | `transforms.avif` | `*/15 * * * *` | Generates AVIF renders in the background. |

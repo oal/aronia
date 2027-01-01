@@ -35,14 +35,14 @@ You also need that backup if you have to roll back. See [If you need to roll bac
 
 ## 3\. Move every package to the new version
 
-A project made with `dotnet new aronia` sets the version in three places. Update all three to the same version.
+A project made with `aronia new` sets the version in three places. Update all three to the same version.
 
 ### NuGet packages
 
 In `Directory.Packages.props`, every Aronia package takes its version from one property:
 
 ```xml
-<AroniaVersion>0.1.0-preview.27</AroniaVersion>
+<AroniaVersion>0.1.0-preview.28</AroniaVersion>
 ```
 
 ### The CLI
@@ -50,7 +50,7 @@ In `Directory.Packages.props`, every Aronia package takes its version from one p
 The CLI is a local tool pinned in `.config/dotnet-tools.json`. Update it with:
 
 ```sh
-dotnet tool update --local aronia.cli --version 0.1.0-preview.27
+dotnet tool update --local aronia.cli --version 0.1.0-preview.28
 ```
 
 ### npm packages
@@ -58,7 +58,7 @@ dotnet tool update --local aronia.cli --version 0.1.0-preview.27
 If you have a JavaScript front end, install every `@aronia-cms/*` package listed in `package.json` at the same exact version, for example:
 
 ```sh
-npm install --save-exact @aronia-cms/client@0.1.0-preview.27 @aronia-cms/preview@0.1.0-preview.27 @aronia-cms/react@0.1.0-preview.27 @aronia-cms/richtext@0.1.0-preview.27 @aronia-cms/tanstack-start@0.1.0-preview.27
+npm install --save-exact @aronia-cms/client@0.1.0-preview.28 @aronia-cms/preview@0.1.0-preview.28 @aronia-cms/react@0.1.0-preview.28 @aronia-cms/richtext@0.1.0-preview.28 @aronia-cms/tanstack-start@0.1.0-preview.28
 ```
 
 Include `@aronia-cms/forms` if you draw editor-built forms, and `@aronia-cms/testing` and `aronia-cms` (the CLI for JavaScript projects) if you use them. See the [JavaScript packages reference](/docs/ref/js) for the full list.
@@ -87,12 +87,12 @@ The admin compares a changeset with the live site through the site's own package
 1. **Build.** `dotnet build` also writes the model project's `aronia.schema.json` and `aronia.graphql`. A new version can change them even when your model didn't change. Commit any changes.
 2. **Fix what the build reports.** Breaking changes to the C# API and new analyzer rules show up here. Check the release notes' breaking changes section for what to change.
 3. **Regenerate the front end's types**, if you have a JavaScript front end. `dotnet aronia codegen` rewrites `aronia.gen.ts` for the new version. When `codegen.graphql` is configured, or you pass `--graphql` / `--graphql-documents`, it also rewrites the introspection and trusted documents. In CI, `dotnet aronia codegen --check` fails when the module is out of date.
-4. **Refresh the agent skill**, if you use one. The skill is generated from the host's operation catalog, which can change between versions. Run [`dotnet aronia skill install`](/docs/how-to/connect-an-mcp-client#install-the-agent-skill) for a project-level skill, or add `--user` for the copy in your home folder. Existing copies with local edits are kept unless you pass `--force`.
+4. **Refresh the agent files**, if you use them. The skill comes from the host's operation catalog and your schema, and the `AGENTS.md` block from the CLI. Both can change between versions. Run `dotnet aronia skill install` to update them ([Add agent files to an existing project](/docs/how-to/agent-files)): the copies in `.claude/skills/aronia` and `.agents/skills/aronia`, the block in `AGENTS.md`, and a missing `CLAUDE.md`. Add `--user` for the copies in your home folder. Existing copies or blocks with local edits are kept unless you pass `--force`.
 5. **Run your tests.** `dotnet test` runs against the new packages and a real database, using PostgreSQL 18 or SQLite if your tests are [set up for it](/docs/how-to/testing).
 
 ### Verify locally with doctor
 
-Next, start the host locally with `dotnet aronia dev` and run `dotnet aronia doctor`. It checks the manifest, `aronia.gen.ts`, and any installed agent skill. It checks `aronia.gen.ts` when `codegen.output` is configured or the default `src/aronia.gen.ts` exists, and otherwise reports that the project has no codegen. It also warns when the CLI and host versions differ, including the preview number while ignoring build metadata after `+`, and prints the fix for each issue.
+Next, start the host locally with `dotnet aronia dev` and run `dotnet aronia doctor`. It checks the manifest, `aronia.gen.ts`, and any installed agent skill or `AGENTS.md` block. It checks `aronia.gen.ts` when `codegen.output` is configured or the default `src/aronia.gen.ts` exists, and otherwise reports that the project has no codegen. It also warns when the CLI and host versions differ, including the preview number while ignoring build metadata after `+`, and prints the fix for each issue.
 
 When the host is the older one, the fix says to update the host. When the CLI is older, the fix command updates it the way it was installed, as the project's local tool, a global tool, or the `aronia-cms` npm package.
 

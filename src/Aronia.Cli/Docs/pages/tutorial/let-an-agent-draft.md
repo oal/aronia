@@ -6,7 +6,7 @@ Ask a coding agent to revise a post and see the edit land in an isolated changes
 >
 > Coding agents use the same operations as human editors, with guardrails enforced by the domain core across the CLI, MCP, and admin UI.
 >
-> - The template wires `.mcp.json` and, with `--skill`, `.claude/skills/aronia` in [what the template set up](/docs/tutorial/let-an-agent-draft#what-the-template-set-up). When an agent runs the CLI, Aronia detects the agent environment and switches to an agent token ([Agents](/docs/topics/agents)).
+> - `aronia new` wires `.mcp.json` and, by default, the agent files (`AGENTS.md`, `CLAUDE.md` and the skill in `.claude/skills/aronia` and `.agents/skills/aronia`) in [what the template set up](/docs/tutorial/let-an-agent-draft#what-the-template-set-up). When an agent runs the CLI, Aronia detects the agent environment and switches to an agent token ([Agents](/docs/topics/agents)).
 > - You can [ask for a revision](/docs/tutorial/let-an-agent-draft#ask-for-a-revision) in plain language or simulate an agent with `ARONIA_AGENT=1`, then, in JSON output (piped, or with `--json`), check `meta.changeset` to see where the draft landed.
 > - Under the [Guardrails](/docs/tutorial/let-an-agent-draft#guardrails), agents write to an isolated changeset by default, must confirm destructive operations, any change to published content, and external calls with a dry-run token, and when publishing requires human approval (the default in production for agent clients), must request a review and may publish only after a person approves.
 
@@ -14,11 +14,11 @@ AI agents use the same operations as human editors, with their own guardrails. B
 
 ## What the template set up
 
-The template always writes `.mcp.json` to connect coding agents to the host's MCP server. Because you passed `--skill`, it also generated an agent skill in `.claude/skills/aronia` documenting the CLI, rules, and your project's content types. [Agents](/docs/topics/agents) explains both ways to connect. The files need no editing.
+`aronia new` always writes `.mcp.json` to connect coding agents to the host's MCP server. With the default `--skill true`, it also wrote `AGENTS.md`, `CLAUDE.md` and the Aronia skill in `.claude/skills/aronia` and `.agents/skills/aronia`, documenting the CLI, rules, and your project's content types. [Agents](/docs/topics/agents) explains what each file is for and how to connect. The files need no editing.
 
 > **Note: The first MCP connection still opens a browser**
 >
-> The first MCP connection still needs the browser sign-in, and the skill is Claude Code's. Other agents use `.mcp.json` and the CLI.
+> The first MCP connection still needs the browser sign-in. Agents that read skills find the Aronia skill in `.claude/skills/aronia` or `.agents/skills/aronia`; every agent can read `AGENTS.md`, use `.mcp.json` or run the CLI.
 
 When an agent runs the CLI, Aronia detects the agent environment and authenticates with an **agent token** instead of your personal token. [Agents](/docs/topics/agents) and the [MCP tools reference](/docs/ref/mcp-tools) cover how an agent is detected and which token it uses.
 

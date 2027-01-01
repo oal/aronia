@@ -9,10 +9,8 @@ This quickstart gives you a working blog, with posts, photos, categories, tags, 
 > **Razor**
 >
 > ```sh
-> dotnet new install Aronia.Templates@0.1.0-preview.27
-> dotnet new aronia -n MyBlog --starter blog --storage sqlite --frontend razor
+> dnx Aronia.Cli@0.1.0-preview.28 -y -- new MyBlog --starter blog --storage sqlite --frontend razor --yes
 > cd MyBlog
-> dotnet tool restore
 > dotnet aronia dev
 > ```
 >
@@ -21,10 +19,8 @@ This quickstart gives you a working blog, with posts, photos, categories, tags, 
 > **Astro**
 >
 > ```sh
-> dotnet new install Aronia.Templates@0.1.0-preview.27
-> dotnet new aronia -n MyBlog --starter blog --storage sqlite --frontend astro
+> dnx Aronia.Cli@0.1.0-preview.28 -y -- new MyBlog --starter blog --storage sqlite --frontend astro --yes
 > cd MyBlog
-> dotnet tool restore
 > dotnet aronia dev
 > ```
 >
@@ -33,10 +29,8 @@ This quickstart gives you a working blog, with posts, photos, categories, tags, 
 > **TanStack Start**
 >
 > ```sh
-> dotnet new install Aronia.Templates@0.1.0-preview.27
-> dotnet new aronia -n MyBlog --starter blog --storage sqlite --frontend tanstack
+> dnx Aronia.Cli@0.1.0-preview.28 -y -- new MyBlog --starter blog --storage sqlite --frontend tanstack --yes
 > cd MyBlog
-> dotnet tool restore
 > dotnet aronia dev
 > ```
 >
@@ -49,7 +43,7 @@ Content is stored in [a SQLite file](/docs/how-to/sqlite). Omitting `--storage s
 New to Aronia? Build a small site from an empty folder.
 
 - [Tutorial](/docs/tutorial): Build a site with Aronia in five parts: scaffold a project, model a content type, render it, let an agent draft an edit, and review and publish.
-- [Create a project](/docs/tutorial/create-a-project): Install the template, start the dev loop, and tour the generated solution.
+- [Create a project](/docs/tutorial/create-a-project): Create a project with the Aronia CLI, start the dev loop, and tour the generated solution.
 - [Model a content type](/docs/tutorial/model-a-content-type): Define a blog post as a C# record and watch the schema update automatically.
 - [Render it](/docs/tutorial/render-it): Build a typed template for the new content type in TanStack Start, Astro, or Razor.
 - [Let an agent draft](/docs/tutorial/let-an-agent-draft): Ask a coding agent to revise a post and see the edit land in an isolated changeset.
@@ -67,6 +61,7 @@ Define content types in C#, translate them, give pages their addresses, run seve
 - [Backfill or reshape content](/docs/how-to/content-migrations): Update published content after a model change using a typed content migration, reviewed in a changeset.
 - [Apply a schema change](/docs/how-to/apply-a-schema-change): Inspect a schema plan, approve destructive steps, and roll out a changed content model without downtime.
 - [Turn on write mode](/docs/how-to/write-mode): Mark a content type with [WriteMode] so its entries open as one document in the admin, and arrange its fields with groups.
+- [Give a field its own editor](/docs/how-to/field-editor): Write an editor in React for a field, build it with your host, and name it in the content model.
 - [Show placeholders in empty fields](/docs/how-to/field-placeholders): Add placeholder hints to empty fields in the admin and render them on previewed pages in Razor, Astro, or TanStack Start.
 
 ### Topic guides
@@ -177,6 +172,7 @@ Work from the command line, the separate DevTools desktop app, or a coding agent
 
 ### How-to guides
 
+- [Add agent files to an existing project](/docs/how-to/agent-files): Write or update the Aronia skill, the AGENTS.md block, and CLAUDE.md in an existing project, keep local edits, and check the files.
 - [Connect an MCP client](/docs/how-to/connect-an-mcp-client): Connect Claude Code, Codex, Cursor, Gemini CLI, or another MCP client to an Aronia host, sign in, and verify available tools.
 - [Add an MCP tool](/docs/how-to/add-an-mcp-tool): Expose a custom C# operation as an MCP tool with the same permissions and confirmation rules as built-in tools.
 - [Add the admin assistant](/docs/how-to/assistant): Add an AI assistant to the admin UI: choose a model, set style guidelines, cap usage costs, and test it.
@@ -304,7 +300,7 @@ Aronia compared with other CMSs, one page per CMS.
 ## Every page
 
 - [Tutorial](/docs/tutorial): Build a site with Aronia in five parts: scaffold a project, model a content type, render it, let an agent draft an edit, and review and publish.
-  - [Create a project](/docs/tutorial/create-a-project): Install the template, start the dev loop, and tour the generated solution.
+  - [Create a project](/docs/tutorial/create-a-project): Create a project with the Aronia CLI, start the dev loop, and tour the generated solution.
   - [Model a content type](/docs/tutorial/model-a-content-type): Define a blog post as a C# record and watch the schema update automatically.
   - [Render it](/docs/tutorial/render-it): Build a typed template for the new content type in TanStack Start, Astro, or Razor.
   - [Let an agent draft](/docs/tutorial/let-an-agent-draft): Ask a coding agent to revise a post and see the edit land in an isolated changeset.
@@ -316,6 +312,7 @@ Aronia compared with other CMSs, one page per CMS.
   - [Backfill or reshape content](/docs/how-to/content-migrations): Update published content after a model change using a typed content migration, reviewed in a changeset.
   - [Apply a schema change](/docs/how-to/apply-a-schema-change): Inspect a schema plan, approve destructive steps, and roll out a changed content model without downtime.
   - [Turn on write mode](/docs/how-to/write-mode): Mark a content type with [WriteMode] so its entries open as one document in the admin, and arrange its fields with groups.
+  - [Give a field its own editor](/docs/how-to/field-editor): Write an editor in React for a field, build it with your host, and name it in the content model.
   - [Show placeholders in empty fields](/docs/how-to/field-placeholders): Add placeholder hints to empty fields in the admin and render them on previewed pages in Razor, Astro, or TanStack Start.
   - [Work a changeset](/docs/how-to/work-a-changeset): Create a changeset, make edits, preview, publish or schedule it, and abandon or trim it when it no longer fits.
   - [Import content](/docs/how-to/import-content): Bring existing content in with one plan, keep original publish dates, handle refused asset files, and review the result as a changeset.
@@ -335,6 +332,7 @@ Aronia compared with other CMSs, one page per CMS.
   - [Read content from .NET code](/docs/how-to/read-content-in-dotnet): Open a SiteReader from SiteReaders in a handler, service, or job, and query the C# model without an HTTP request.
   - [Query published content from EF Core](/docs/how-to/ef-core): Join published entries with your own tables in one SQL statement through your DbContext.
   - [Add likes and other counters](/docs/how-to/likes-and-counters): Store visitor-updated counters in your own table, increment them safely, and list the most-liked entries.
+  - [Add agent files to an existing project](/docs/how-to/agent-files): Write or update the Aronia skill, the AGENTS.md block, and CLAUDE.md in an existing project, keep local edits, and check the files.
   - [Connect an MCP client](/docs/how-to/connect-an-mcp-client): Connect Claude Code, Codex, Cursor, Gemini CLI, or another MCP client to an Aronia host, sign in, and verify available tools.
   - [Add an MCP tool](/docs/how-to/add-an-mcp-tool): Expose a custom C# operation as an MCP tool with the same permissions and confirmation rules as built-in tools.
   - [Add the admin assistant](/docs/how-to/assistant): Add an AI assistant to the admin UI: choose a model, set style guidelines, cap usage costs, and test it.
@@ -395,6 +393,7 @@ Aronia compared with other CMSs, one page per CMS.
     - [Astro package](/docs/ref/js/astro): Integration, middleware options, templates, components, and content layer loader for @aronia-cms/astro.
     - [TanStack Start package](/docs/ref/js/tanstack-start): Server handler options, server functions, error handling, and components for @aronia-cms/tanstack-start.
     - [Forms package](/docs/ref/js/forms): Submission endpoint, React and Astro components, and server helpers for @aronia-cms/forms.
+    - [Admin extensions package](/docs/ref/js/admin-extensions): Props, hooks, components, build options, and host registration for @aronia-cms/admin-extensions.
   - [Cache headers and tags](/docs/ref/cache-headers): Cache-Control headers, ETags, and cache tags emitted for pages, Query API responses, assets, and the CMS.
   - [Query API](/docs/ref/query-api): Path resolution, filtered listings, field selection, page trees, search, counts by a field, and batched queries.
   - [GraphQL](/docs/ref/graphql): The read-only GraphQL schema, query compilation, and trusted documents.

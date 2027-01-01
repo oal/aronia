@@ -19,10 +19,10 @@ Connect an Astro front end using the middleware, catch-all page, templates, comp
 The project template ships the front end alongside the host, the model, and the tests:
 
 ```sh
-dotnet new aronia -n Example --frontend astro
+aronia new Example --frontend astro --yes
 ```
 
-Add `--starter blog` for a finished blog with numbered pages, search, a feed, and a component inside rich text to copy from.
+Without the CLI installed, [Create a project](/docs/tutorial/create-a-project) shows the `dnx` command. Add `--starter blog` for a finished blog with numbered pages, search, a feed, and a component inside rich text to copy from.
 
 The front end lives in `web/`. Running `dotnet aronia dev` or `aspire run` starts it with the database, the host, and the initial seed when the database is empty. By default, the front end runs on port 5181 and the host runs on port 5180. You can change these ports with `--web-port` and `--cms-port` when scaffolding, or through `dev.webPort` in `aronia.json`.
 

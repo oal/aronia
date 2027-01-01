@@ -16,6 +16,7 @@ A guide that differs between front ends either has tabs, which follow the front 
 - [Backfill or reshape content](/docs/how-to/content-migrations): Update published content after a model change using a typed content migration, reviewed in a changeset.
 - [Apply a schema change](/docs/how-to/apply-a-schema-change): Inspect a schema plan, approve destructive steps, and roll out a changed content model without downtime.
 - [Turn on write mode](/docs/how-to/write-mode): Mark a content type with [WriteMode] so its entries open as one document in the admin, and arrange its fields with groups.
+- [Give a field its own editor](/docs/how-to/field-editor): Write an editor in React for a field, build it with your host, and name it in the content model.
 - [Show placeholders in empty fields](/docs/how-to/field-placeholders): Add placeholder hints to empty fields in the admin and render them on previewed pages in Razor, Astro, or TanStack Start.
 
 ### Changesets and plans
@@ -50,6 +51,7 @@ A guide that differs between front ends either has tabs, which follow the front 
 
 ### Tools and agents
 
+- [Add agent files to an existing project](/docs/how-to/agent-files): Write or update the Aronia skill, the AGENTS.md block, and CLAUDE.md in an existing project, keep local edits, and check the files.
 - [Connect an MCP client](/docs/how-to/connect-an-mcp-client): Connect Claude Code, Codex, Cursor, Gemini CLI, or another MCP client to an Aronia host, sign in, and verify available tools.
 - [Add an MCP tool](/docs/how-to/add-an-mcp-tool): Expose a custom C# operation as an MCP tool with the same permissions and confirmation rules as built-in tools.
 - [Add the admin assistant](/docs/how-to/assistant): Add an AI assistant to the admin UI: choose a model, set style guidelines, cap usage costs, and test it.
