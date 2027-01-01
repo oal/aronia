@@ -3738,7 +3738,7 @@ export async function m14aFlow({ browser, host, storageState, out, kari, dev, wo
   const a = await open();
   await openTree(a.page);
   const sections = [...(await a.page.getByRole("navigation", { name: "More sections" }).getByRole("link").allTextContents())];
-  if (sections.join("|") !== "Forms|Statistics|People|System") fail(`the panel's sections aren't Forms, Statistics, People, System: ${sections.join(", ")}`);
+  if (sections.join("|") !== "Forms|Opening hours|Statistics|People|System") fail(`the panel's sections aren't Forms, Opening hours, Statistics, People, System: ${sections.join(", ")}`);
   const also = (await a.page.getByTestId("also-on-site").locator(".nav-list").first().locator(".nav-link").allInnerTexts()).map((s) => s.trim());
   for (const name of ["Article", "Author", "Media", "Site settings"]) if (!also.includes(name)) fail(`Also on the site doesn't list ${name}: ${also.join(", ")}`);
   await row(a.page, "Opening hours").getByText("Being edited by Kari Nordmann").waitFor({ timeout: 10_000 }).catch(() => fail("Kari's lease doesn't show on Opening hours"));
