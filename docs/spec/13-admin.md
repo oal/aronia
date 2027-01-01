@@ -596,24 +596,18 @@ The start and the end of an edit are announced.
 
 ### Fields over the page
 
-A field opens over the page with the form's own editor, beside its region.
+A field opens over the page with the form's own editor: a popover on the first side with room, leaving the region uncovered and following scroll; a dialog with no room. Settles before anything is typed and never changes.
 
-- **Where it stands:** a popover on the first side with room that leaves the region uncovered. It follows the region as the page scrolls. With no room
-  it is a dialog. Which one it is settles before anything is typed, and never changes afterwards.
-- **A list item** opens all its fields, and **All of {list}** widens it to the whole list. **All fields** goes to the field in the drawer.
-- **One at a time.** A press on another region switches to its field.
-- **On a phone** a tap opens it as a drawer from the bottom, and nothing is edited in place. It takes the height its field needs, at most half
-  of what is visible, and the page keeps the region in view above it. It stands on the keyboard. The drawer takes the focus, not its input, so
-  the keyboard doesn't cover the page before the person has seen what opened. A tap beside every region leaves it open.
-- **Closing keeps the changes**, which are in the draft already: Done, a press elsewhere on the page, a swipe down.
-- **Undo changes** takes back what the person changed since the field opened, and keeps what someone else wrote meanwhile.
-- **Escape** closes it when nothing was changed. Otherwise it asks in place of the buttons: Keep changes, Undo changes or Continue editing. An
-  Escape that closes something inside it doesn't count.
-- **What isn't finished** ("12x" in a number, a tag typed and not added) is no value, so it isn't saved. Every way out asks first, and so does another entry, language, layer or
-  mode that would take the field away.
+- **A list item** opens all its fields; **All of {list}** widens to the whole list; **All fields** goes to the drawer's field.
+- **One at a time:** a press on another region switches to its field.
+- **One lease per picture:** every row showing it shares one lease, claims and notice; under an open surface only the surface holds it.
+- **Phone:** a tap opens a bottom drawer; nothing is edited in place. It takes the field's height, at most half the view, keeping the region in view above. It stands on the keyboard; the drawer takes focus, not its input, so the keyboard doesn't cover the page before it is seen. A tap beside every region leaves it open.
+- **Closing keeps the changes**, already drafted: Done, a press elsewhere on the page, a swipe down.
+- **Undo changes** takes back what the person changed since opening, keeping what someone else wrote meanwhile.
+- **Escape** closes it when nothing changed; else it asks in place of the buttons: Keep changes, Undo changes or Continue editing. An Escape that closes something inside it doesn't count.
+- **What isn't finished** ("12x" in a number, an unadded tag) is no value, so it isn't saved. Every way out asks first, and so does another entry, language, layer or mode that would take the field away.
 - **What can't be changed** is read-only, with why.
-- **Accessibility.** Each is a dialog named by its field, and only the one without room is modal. On closing, the focus goes back to the page. Every
-  drag has a press that does the same, and with reduced motion nothing slides.
+- **Accessibility.** Each is a dialog named by its field; only the one without room is modal. Closing returns focus to the page; every drag has a press that does the same, and reduced motion slides nothing.
 
 ## The assistant (M22)
 

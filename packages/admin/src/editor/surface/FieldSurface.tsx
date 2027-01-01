@@ -14,7 +14,7 @@ import { Icon } from "../../components/icons.js";
 import { ProblemNotice } from "../../components/Problem.js";
 import { Button } from "../../components/ui.js";
 import { ClaimNote } from "../ClaimNote.js";
-import { FormContext, RowIds, useForm, type FormContextValue } from "../context.js";
+import { FormContext, InFieldSurfaceContext, RowIds, useForm, type FormContextValue } from "../context.js";
 import { FieldProblems } from "../FieldProblems.js";
 import { whyReadOnly } from "../Form.js";
 import { putCaret, typeInto, type CaretPlace } from "../caretPlace.js";
@@ -362,18 +362,20 @@ export function FieldSurface({ open, type, target, channel, why, notice = null, 
     wide: placed.rows.some((r) => WIDE.has(r.field.kind)),
   };
   return (
-    <div className="field-surface-scope" onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}>
-      {/* Beside the popover the strip over the bar is in reach; the other two cover it. */}
-      <ToolsInField when={surface !== "popover"}>
-        {surface === "drawer" ? (
-          <FieldDrawer {...parts} switched={open.switched === true} />
-        ) : surface === "dialog" ? (
-          <FieldDialog {...parts} />
-        ) : (
-          <FieldPopover {...parts} rect={open.region.rect} channel={channel} onNoRoom={onNoRoom} />
-        )}
-      </ToolsInField>
-    </div>
+    <InFieldSurfaceContext.Provider value={true}>
+      <div className="field-surface-scope" onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}>
+        {/* Beside the popover the strip over the bar is in reach; the other two cover it. */}
+        <ToolsInField when={surface !== "popover"}>
+          {surface === "drawer" ? (
+            <FieldDrawer {...parts} switched={open.switched === true} />
+          ) : surface === "dialog" ? (
+            <FieldDialog {...parts} />
+          ) : (
+            <FieldPopover {...parts} rect={open.region.rect} channel={channel} onNoRoom={onNoRoom} />
+          )}
+        </ToolsInField>
+      </div>
+    </InFieldSurfaceContext.Provider>
   );
 }
 

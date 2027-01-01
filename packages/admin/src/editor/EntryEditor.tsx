@@ -37,7 +37,7 @@ import type { CameFrom } from "../model/keptText.js";
 import { readAgain, useCarryOn } from "./carryOn.js";
 import { TakeBackDialog, type TakingBack } from "./TakeBackDialog.js";
 import { CheckpointDialog } from "./CheckpointDialog.js";
-import { FileStageContext, FormContext, type ChangedFields, type TranslationView } from "./context.js";
+import { FileStageContext, FormContext, OpenFieldSurfaceContext, type ChangedFields, type TranslationView } from "./context.js";
 import { useCaretWish, writeAt } from "./caret.js";
 import { takeCreated } from "./created.js";
 import { decisionsOf } from "./decisions.js";
@@ -976,7 +976,11 @@ function Editor({
   const led = useRef<string | null>(null);
   // A picture's description is decided where the picture is chosen.
   const pictures = saving.pictureForms;
-  const decisions = [...new Set([...decisionsOf(session, type), ...pictures.filter((p) => p.session.conflictList().length > 0).map((p) => p.path)])];
+  const picturePaths = (p: (typeof pictures)[number]): string[] => {
+    const at = p.paths.values().next().value;
+    return at === undefined ? [] : [at];
+  };
+  const decisions = [...new Set([...decisionsOf(session, type), ...pictures.filter((p) => p.session.conflictList().length > 0).flatMap(picturePaths)])];
   const decisionKey = decisions.join("\n");
   /** Goes to a field that waits for a decision, in Edit: Browse opens no field. */
   const decide = useLatest((path: string) => {
@@ -1189,7 +1193,7 @@ function Editor({
     led.current = null;
     const third = [
       ...typed.map((c) => ({ session, path: c.path })),
-      ...pictures.filter((p) => isWithin(p.path, path)).flatMap((p) => p.session.conflictList().flatMap((c) => (c.typed && !c.gone ? [{ session: p.session, path: c.path }] : []))),
+      ...pictures.filter((p) => [...p.paths].some((at) => isWithin(at, path))).flatMap((p) => p.session.conflictList().flatMap((c) => (c.typed && !c.gone ? [{ session: p.session, path: c.path }] : []))),
     ];
     if (third.length > 0) {
       finishing.current = true;
@@ -1435,7 +1439,7 @@ function Editor({
 
   // The main action: what stops the entry from publishing first (two texts to choose between, then the rest), then publishing, and nothing where nothing is new. A
   // check's problems count until the draft is saved again.
-  const waits = [...session.heldAt().map((h) => pathOf(h.change)), ...pictures.flatMap((p) => p.session.heldAt().map(() => p.path))];
+  const waits = [...session.heldAt().map((h) => pathOf(h.change)), ...pictures.flatMap((p) => picturePaths(p).flatMap((at) => p.session.heldAt().map(() => at)))];
   const toFix = waits.length + (checkCurrent ? problems.length : 0);
   const nothing =
     target.changeset === null && !session.dirty && !saving.picturesChanged && sys.visibilityChanged !== true && (type.localized && statuses.length > 0 ? statuses.every((s) => s.status === null || s.status === "published") && sys.status === "published" : sys.status === "published");
@@ -1629,7 +1633,7 @@ function Editor({
         />
       ) : null}
       {createPortal(
-        <>
+        <OpenFieldSurfaceContext.Provider value={field?.path ?? null}>
           {frame.pending ? <Loading label={t("common.loading")} /> : null}
           <div className="editor-form-body" hidden={frame.pending}>
             {translating ? (
@@ -1660,7 +1664,7 @@ function Editor({
               </UnfinishedContext.Provider>
             </form>
           </div>
-        </>,
+        </OpenFieldSurfaceContext.Provider>,
         frame.form,
       )}
       {createPortal(<DrawerHead title={title} typeName={typeName} tabs={tabs} tab={tab} onTab={(next) => drawer.choose({ open: true, tab: next })} onClose={frame.closeDrawer} />, frame.drawerHead)}
