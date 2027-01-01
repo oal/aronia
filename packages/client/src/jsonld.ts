@@ -47,10 +47,10 @@ export interface JsonLdContext {
 export type JsonLdPieces = (context: JsonLdContext) => JsonLdInput | readonly (JsonLdInput | null | undefined)[] | null | undefined;
 
 export interface JsonLdOptions extends CanonicalOptions {
-  /** The page's title (default: the entry's). */
+  /** The page's title (default: the entry's). The breadcrumb list always ends with the entry's title. */
   title?: string | null;
   description?: string | null;
-  /** The site's name, as search results may show it. */
+  /** The site's name, as search results may show it, and the root breadcrumb's when set. */
   siteName?: string | null;
   /** Who publishes the site: an `Organization` (or a `Person`). It is the site's `publisher`. */
   organization?: JsonLdInput | null;
@@ -105,6 +105,10 @@ export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {
   const crumbs = page.breadcrumbs.flatMap(({ sys }) =>
     sys.url && sys.title ? [{ name: sys.title, item: absolute(sys.url, baseFor(options, sys.locale ?? entry.locale) ?? base) }] : [],
   );
+  const rootName = options.siteName;
+  if (crumbs.length > 0 && rootName && rootName.trim() !== "") {
+    crumbs[0] = { ...crumbs[0]!, name: rootName };
+  }
   const title = options.title ?? entry.sys.title;
 
   const nodes: JsonLdNode[] = [];
@@ -144,7 +148,7 @@ export function jsonLd(page: ResolvedEntry<AnyEntry>, options: JsonLdOptions = {
     add({
       "@type": "BreadcrumbList",
       "@id": ids.breadcrumbs,
-      itemListElement: [...crumbs, { name: title, item: url }]
+      itemListElement: [...crumbs, { name: entry.sys.title, item: url }]
         .filter((crumb) => crumb.name)
         .map((crumb, i) => ({ "@type": "ListItem", position: i + 1, ...crumb })),
     });
