@@ -628,6 +628,11 @@ A named management action defined once in the operation catalog, such as `entrie
 and exposed through every surface.
 _Avoid_: Command (except for the CLI's commands), endpoint, tool (except for MCP's tools)
 
+**Admin extension**:
+A script, from a package or the host's own project, that the host registers and the admin loads into its page, such as one with an editor for a
+field. It can do what the signed-in person can, and holds no rules.
+_Avoid_: Plugin, add-on, widget
+
 **Event**:
 An immutable record in the event log of something that happened, with its actor.
 _Avoid_: Audit entry, activity, notification

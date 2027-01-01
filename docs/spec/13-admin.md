@@ -325,7 +325,7 @@ assets never use it, and a region of the page can't be edited in place for these
 | `json` | A code textarea that checks the JSON parses |
 | `blob` | An upload (asset types; [Assets](#assets)) |
 
-- **Every editor is registered by key in one registry**, looked up per field by format then kind; without one, a kind shows as read-only JSON. A module's own field type will get its editor the same way ([04](04-schema.md#field-types)).
+- **Every editor is registered by key in one registry**, looked up per field by format then kind; without one, a kind shows as read-only JSON. A field with `[Editor("…")]` takes an [extension](#extensions)'s.
 - **Placeholders** ([04](04-schema.md#editor-and-query-metadata)) show in empty inputs and in rich text's empty first paragraph.
 - **Insert anywhere.** A new item in a list can go above or below any other, from the item's menu. The insert point between two items is for the
   pointer only, so a list gains no tab stop per gap.
@@ -990,6 +990,20 @@ operations.
 
 The panel holds filters, period and sorting; the address has them and the opened page. To do is the last 28 days.
 
+## Extensions
+
+An admin extension is a package's, or the host's own, script in the admin ([ADR 0046](../adr/0046-admin-extensions-run-in-the-admins-page.md)). Today it adds field editors.
+
+- **The host registers it** with `cms.AddAdminExtension(name, …)`, which names its editors and where its built files are. Without `AddAdmin()` it does nothing.
+  A name registered twice, or files that are missing or unreadable, stop the host at startup.
+- **A model names an editor** with `[Editor("{extension}/{editor}")]` ([04](04-schema.md#editor-and-query-metadata)). The host warns at startup of one that no extension has.
+- **Its files load when a form first shows its editor**, from `/admin/static/ext/{name}/`, under the admin's own content security policy.
+- **The built-in editor takes over** when the extension is missing, was built for another version of the API, doesn't load within 10 seconds, or throws. It then stays for as
+  long as the form is open, the value is the form's latest, and the field says that its own editor couldn't be used. Nothing is typed into one editor while the other loads.
+- **An editor holds no rules.** It gets the value, the core's problems with it and whether it is read-only, and gives back a whole value. Saving, claims,
+  conflicts and Undo are the form's.
+- **It speaks the admin's language** with its own texts, English where it has no other.
+
 ## Permissions in the admin
 
 `access.mine` returns the actor's effective permissions, asked of the same policy that decides each call, per site and content type. The admin uses it to hide or disable what would be
@@ -1015,26 +1029,17 @@ and approval decisions still come from dry runs.
 
 ### The model's labels
 
-- `[Display(Name, Description, Group, Order, Placeholder)]` on types, fields, computed values and enum members gives the default labels
-  (English by convention; a model written for one language may use it), and a field's `Placeholder` the hint shown while
-  it is empty (*write mode*; `fields[].placeholder` in the manifest, beside `types[].writeMode` for `[WriteMode]`); a computed value takes no `Placeholder`. A
-  group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. `[Hidden]`, `[ReadOnly]`, `[MultiLine]`,
-  `[Format]` and `[Editor]` are hints for editing ([04](04-schema.md#editor-and-query-metadata)): `[Hidden]` and `[Display]` apply to a computed value too, while `[ReadOnly]`, `[MultiLine]`, `[Format]`, `[Editor]` and `Placeholder` are `ARN0030` on one.
+- `[Display]` on types, fields, computed values and enum members gives the default labels (English by convention; a model written for one language may
+  use it). A group is named by its `Group` string, which is also its label, and groups are ordered by where their first field is. The other hints
+  for editing are in [04](04-schema.md#editor-and-query-metadata).
 - **Translations** are `.resx` files in the model project, one per language (`Labels.nb.resx`), keyed
   `{type}` and `{type}:description` for a type, `{type}.{field}`, `{type}.{field}:description` and `{type}.{field}:placeholder` for a field (a computed value's `{type}.{computed}` and `{type}.{computed}:description` use the same keys),
   `{object}.{field}` (and `:description`, `:placeholder`) for a plain object's field wherever the object is used, and
   `{type}.{field}.{field}` for one use of it (looked up first), `group:{name}` for a group (once per model, since
   groups such as "SEO" repeat across types), and `{enum}.{member}` for an enum member. Descriptions and groups are
   marked with `:`, which no key holds, so a field keyed `description` or a type keyed `group` keeps a label of its own.
-- The generator reads them as additional files and writes every label into the manifest (`label`, `description`,
-  `group`, `order` and the hints on types and fields, and `labels: { "{language}": { "{key}": "…" } }` at the top level),
-  so the admin reads one document. A content package ships its own `Labels.{language}.resx` files ([04](04-schema.md#content-types-from-packages),
-  [10](10-platform.md#writing-a-content-package)); the site's own label for a key wins, key by key and language by
-  language, and two packages giving one key different text in a language is an error until the site gives its own. A key
-  the model doesn't have is an error; a language that lacks a key is a warning, and the default text shows instead.
-  The default texts of Aronia's own built-in types (the redirect's fields, an image's alt text) aren't required: a site
-  can translate them in its file, or leave them in English. Labels change the manifest's hash and no storage (no plan
-  step).
+- Every label is in the manifest, so the admin reads one document. A site's own label wins over a content package's, and a missing translation shows the
+  default text. [04](04-schema.md#content-types-from-packages) has what the build refuses.
 
 ### The admin's own text
 
@@ -1097,9 +1102,6 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## Later
 
-- **Admin extensions**, starting with plugin field editors. A model names an editor with `[Editor("key")]`; a module or
-  the host registers its script, which the host serves under the admin's CSP (`/admin/static/ext/{name}/`, `'self'`)
-  and loads into the editor registry.
-  It needs a public, versioned API and one React shared with the admin, decided in an ADR of its own.
+- **More for [extensions](#extensions)**: sections of their own, places in the entry panel, Today, Find and the delete dialog, and other origins in the content security policy.
 - More UI languages, cropping per preset, asset folders, and co-editing inside one formatted text (open question 1
   in [12](12-roadmap.md#open-questions)).
