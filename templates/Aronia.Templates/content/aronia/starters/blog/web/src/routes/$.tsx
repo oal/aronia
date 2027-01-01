@@ -2,6 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { PageTemplate, AroniaPreview, AroniaStatistics, pageHead, seoHead } from "@aronia-cms/tanstack-start";
 import type { Schema } from "../aronia.gen";
 import { SearchPage } from "../components/SearchPage";
+import type { Menu } from "../server/menu";
 import { resolvePage } from "../server/page";
 import { templates } from "../templates";
 import { wordsOf } from "../words";
@@ -19,13 +20,14 @@ export const Route = createFileRoute("/$")({
   }),
   loaderDeps: ({ search }) => ({ page: search.page, q: search.q?.trim() }),
   loader: ({ location, deps }) => resolvePage({ data: { path: location.pathname, page: deps.page, q: deps.q } }),
-  head: ({ loaderData }) => {
+  head: ({ loaderData, matches }) => {
     if (!loaderData) return {};
     if (loaderData.kind === "search") {
       return { meta: [{ title: wordsOf(loaderData.locale).search }, { name: "robots", content: "noindex" }] };
     }
     const { page, site, preview, beside } = loaderData;
-    const siteName = page.entry.type === "frontPage" ? page.entry.fields.name : null; // search engines read it on the front page
+    // The front page names the blog (the root route's menu): search results and link previews read it on every page.
+    const siteName = (matches[0]?.loaderData as Menu | undefined)?.name ?? null;
     // An older page of a list (components/PostPages.tsx) is no copy of the first: its canonical URL and title name its page.
     const current = beside.posts.page;
     const own = pageHead<Schema>(templates, page);

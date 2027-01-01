@@ -64,35 +64,44 @@ internal static class SeoRules
     public static IReadOnlyList<MetaTag> OpenGraph(OpenGraphHead head)
     {
         var tags = new List<MetaTag>();
-        var title = !string.IsNullOrEmpty(head.ShareTitle) ? head.ShareTitle : head.Title;
+        var title = Clean(head.ShareTitle);
+        if (string.IsNullOrEmpty(title))
+        {
+            title = Clean(head.Title);
+        }
         if (!string.IsNullOrEmpty(title))
         {
             tags.Add(new("og:title", title));
         }
-        if (!string.IsNullOrEmpty(head.Description))
+        var description = Clean(head.Description);
+        if (!string.IsNullOrEmpty(description))
         {
-            tags.Add(new("og:description", head.Description));
+            tags.Add(new("og:description", description));
         }
-        var type = head.Type ?? "website";
+        var type = head.Type is null ? "website" : Clean(head.Type) ?? "";
         if (type.Length > 0)
         {
             tags.Add(new("og:type", type));
         }
-        if (!string.IsNullOrEmpty(head.Url))
+        var url = Clean(head.Url);
+        if (!string.IsNullOrEmpty(url))
         {
-            tags.Add(new("og:url", head.Url));
+            tags.Add(new("og:url", url));
         }
-        if (!string.IsNullOrEmpty(head.SiteName))
+        var siteName = Clean(head.SiteName);
+        if (!string.IsNullOrEmpty(siteName))
         {
-            tags.Add(new("og:site_name", head.SiteName));
+            tags.Add(new("og:site_name", siteName));
         }
-        var image = head.Image is { Url.Length: > 0 } own ? own : head.DefaultImage is { Url.Length: > 0 } fallback ? fallback : null;
-        if (image is not null && !string.IsNullOrEmpty(head.Origin))
+        var image = head.Image is { } own && !string.IsNullOrEmpty(Clean(own.Url)) ? own
+            : head.DefaultImage is { } fallback && !string.IsNullOrEmpty(Clean(fallback.Url)) ? fallback : null;
+        if (image is not null && !string.IsNullOrEmpty(head.Origin) && Clean(image.Url) is { Length: > 0 } imageUrl)
         {
-            tags.Add(new("og:image", SiteAddress.Absolute(image.Url, head.Origin)));
-            if (!string.IsNullOrEmpty(image.Alt))
+            tags.Add(new("og:image", SiteAddress.Absolute(imageUrl, head.Origin)));
+            var alt = Clean(image.Alt);
+            if (!string.IsNullOrEmpty(alt))
             {
-                tags.Add(new("og:image:alt", image.Alt));
+                tags.Add(new("og:image:alt", alt));
             }
             if (image.Width is { } width)
             {
@@ -106,6 +115,8 @@ internal static class SeoRules
         }
         return tags;
     }
+
+    private static string? Clean(string? value) => value is null ? null : Stega.Clean(value);
 
     /// <summary>The canonical URL of a resolved page: the route's own canonical path (a fallback locale's content), else the page's URL.</summary>
     public static string Canonical(PageUrls page, string path, string? canonical, string? canonicalLocale, SiteAddress address) =>

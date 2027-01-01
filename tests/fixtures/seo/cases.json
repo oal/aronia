@@ -1022,6 +1022,69 @@
       ]
     },
     {
+      "name": "stega marks are cleaned from every text it writes",
+      "head": {
+        "title": "Jam\u2064\u200b\u2060\u200b\u200b\u2064",
+        "description": "Boil it.\u2064\u200b\u2060\u200b\u200b\u2064",
+        "type": "article\u2064\u200b\u2060\u200b\u200b\u2064",
+        "url": "https://example.com/en/jam\u2064\u200b\u2060\u200b\u200b\u2064",
+        "siteName": "Jams\u2064\u200b\u2060\u200b\u200b\u2064",
+        "shareTitle": "Jam on toast\u2064\u200b\u2060\u200b\u200b\u2064",
+        "image": {
+          "url": "/share.jpg\u2064\u200b\u2060\u200b\u200b\u2064",
+          "alt": "A jar\u2064\u200b\u2060\u200b\u200b\u2064",
+          "width": 1200,
+          "height": 630
+        },
+        "defaultImage": {
+          "url": "https://cdn.example.net/default.jpg\u2064\u200b\u2060\u200b\u200b\u2064"
+        },
+        "origin": "https://example.com"
+      },
+      "expected": [
+        {
+          "property": "og:title",
+          "content": "Jam on toast"
+        },
+        {
+          "property": "og:description",
+          "content": "Boil it."
+        },
+        {
+          "property": "og:type",
+          "content": "article"
+        },
+        {
+          "property": "og:url",
+          "content": "https://example.com/en/jam"
+        },
+        {
+          "property": "og:site_name",
+          "content": "Jams"
+        },
+        {
+          "property": "og:image",
+          "content": "https://example.com/share.jpg"
+        },
+        {
+          "property": "og:image:alt",
+          "content": "A jar"
+        },
+        {
+          "property": "og:image:width",
+          "content": "1200"
+        },
+        {
+          "property": "og:image:height",
+          "content": "630"
+        },
+        {
+          "name": "twitter:card",
+          "content": "summary_large_image"
+        }
+      ]
+    },
+    {
       "name": "empty values leave out every tag it can",
       "head": {
         "title": "",

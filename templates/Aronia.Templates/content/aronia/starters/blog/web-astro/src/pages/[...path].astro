@@ -5,7 +5,7 @@ import { pageHead, resolvePage, seoHead, type AroniaHead, type ResolvedPage } fr
 import AroniaStatistics from "@aronia-cms/astro/AroniaStatistics.astro";
 import PageTemplate from "@aronia-cms/astro/PageTemplate.astro";
 import type { Schema } from "../aronia.gen";
-import { frontPageUrl, pageSelect, readPosts, requestLocale } from "../blog";
+import { frontPageName, frontPageUrl, pageSelect, readPosts, requestLocale } from "../blog";
 import SearchPage from "../components/SearchPage.astro";
 import Layout from "../layouts/Layout.astro";
 import { shell } from "../shell";
@@ -35,11 +35,13 @@ if (searchLocale === null) {
   const current = posts?.page ?? 1;
   const own = pageHead<Schema, typeof pageSelect>(templates, page);
   const title = current > 1 && own.title ? wordsOf(page.route.locale).pageTitle(own.title, current) : undefined;
+  // The front page names the blog: search results and link previews read it on every page.
+  const siteName = await frontPageName(Astro);
   head = seoHead(page, {
     ...own,
     ...(title ? { title } : {}),
     site: result.site,
-    siteName: page.entry.type === "frontPage" ? page.entry.fields.name : null, // search engines read it on the front page
+    siteName,
     canonical: current > 1 ? `?page=${current}` : own.canonical,
     noIndex: result.preview !== null || own.noIndex === true,
   });

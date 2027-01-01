@@ -1046,8 +1046,15 @@ describe("stega marks in the admin's pane (M17-A)", () => {
   it("writes the head without marks", () => {
     const mark = "⁤​⁠​​⁤";
     const resolved = { kind: "entry", entry: { id: "0195-home", type: "landingPage", locale: "en", sys: { ...sys, title: `Home${mark}` }, fields: { heading: "Home" } }, route: { site: "main", locale: "en", path: "/" }, breadcrumbs: [] } as unknown as ResolvedEntry<Page>;
-    const head = seoHead(resolved, { description: `About${mark}` });
+    const head = seoHead(resolved, { description: `About${mark}`, siteName: `Jams${mark}` });
     expect([head.title, head.description]).toEqual(["Home", "About"]);
+    expect(head.openGraph).toEqual([
+      { property: "og:title", content: "Home" },
+      { property: "og:description", content: "About" },
+      { property: "og:type", content: "website" },
+      { property: "og:url", content: "/" },
+      { property: "og:site_name", content: "Jams" },
+    ]);
   });
 });
 
