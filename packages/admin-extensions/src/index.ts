@@ -218,7 +218,7 @@ export function EntryLink(_props: EntryLinkProps): never {
   outside("EntryLink");
 }
 
-/** Makes an entry of one of these types (`"pages"`: every type with a page) in the chosen site. Null where the person can't, and until that is known. Only in a section. */
+/** Makes an entry of one of these types (`"pages"`: every type with a page) in the chosen site. Components, assets, singletons and redirect types are left out of a list (redirects have `useNewRedirect`), as are unknown keys and types the person can't make. Null where the person can't, and until that is known. Only in a section. */
 export function useNewEntry(_types: "pages" | readonly string[]): OpenNewEntry | null {
   outside("useNewEntry");
 }

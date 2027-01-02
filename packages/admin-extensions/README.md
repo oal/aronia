@@ -405,7 +405,7 @@ export function MissingPageActions({ term, path }: { term: string; path: string 
 - The dialog's heading and the suggestion's note are the extension's own, in the admin's language (`heading`, `note`); the other texts are the admin's.
 - The promise resolves as the dialog closes to a `MadeEntry` (`id`, `type`, `locale`, `changeset`), or `null`. The admin opens what was made in its editor, in its layer and language, so don't navigate yourself. `changeset` is `null` for the shared draft. A second call while a dialog is open resolves to `null` and writes a `console.error`.
 - `NewEntryValues` has `heading`, optional `title` and optional `locale` (the site's default when left out or not one of the site's). `NewRedirectValues` has `path` (decoded, from its first `/`; one without it rejects with a `TypeError`), optional `locale` and optional `suggestion` (`{ id, type, title, note? }`; dropped with a `console.error` when its type has no page on the site).
-- A dialog closes when the section's path changes, the section fails or is left. It doesn't close while it is creating, and once a create fails, Cancel, Escape and a press outside work again.
+- The person can't close a dialog while it is creating. A change of the section's path, a failure or leaving the section closes it, and the promise then waits for a running create to end. Once a create fails, Cancel, Escape and a press outside work again.
 - The core judges the rest: its refusal shows in the dialog with the input kept.
 
 ## Types

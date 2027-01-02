@@ -10802,11 +10802,13 @@ export default defineExtension({ section: { component: Changes } });
   ok("publishing an entry raises the change count in an open section");
 
   // 13. A section opens the admin's New redirect dialog with a page suggested, and the address counted decoded is written
-  // encoded as the redirect's `from`.
+  // encoded as the redirect's `from`. Then a refused redirect and a refused page keep the focus in their dialogs and
+  // Escape closes them.
   const createScript = `
 import { createElement as h } from "react";
 import { defineExtension, DocumentPage, useNewRedirect } from "@aronia-cms/admin-extensions";
 const suggestion = { id: ${JSON.stringify(entry)}, type: "landingPage", title: "The workshop", note: "Closest page preselected." };
+const missing = { id: "0195f3b0-0000-7000-8000-00000000dead", type: "landingPage", title: "Missing page" };
 function CreateRedirect() {
   const newRedirect = useNewRedirect();
   return h(DocumentPage, { title: "Missing pages" },
@@ -10816,6 +10818,11 @@ function CreateRedirect() {
       "data-testid": "open-redirect",
       onClick: () => void newRedirect({ path: "/a?b%", locale: "en", suggestion }),
     }, "Create redirect"),
+    newRedirect === null ? null : h("button", {
+      type: "button",
+      "data-testid": "open-refused-redirect",
+      onClick: () => void newRedirect({ path: "/refused", locale: "en", suggestion: missing }),
+    }, "Create refused redirect"),
   );
 }
 export default defineExtension({ section: { component: CreateRedirect } });
@@ -10836,8 +10843,44 @@ export default defineExtension({ section: { component: CreateRedirect } });
   const redirectId = new URL(creating.page.url()).pathname.split("/").pop();
   const madeRedirect = await asDev("GET", `entries/${redirectId}`);
   if (madeRedirect?.fields?.from !== "/a%3Fb%") fail(`the redirect's from is ${JSON.stringify(madeRedirect?.fields?.from)}, not /a%3Fb%`);
+  await creating.page.goto(`${host}/admin/opening-hours`);
+  await creating.page.getByTestId("section-root").getByRole("heading", { level: 1, name: "Missing pages" }).waitFor({ timeout: 15_000 });
+  // A redirect the core refuses (its target doesn't exist): a second press while it creates sends no second create, the
+  // dialog stays, the focus stays inside it, and Escape closes it.
+  let refusedPosts = 0;
+  await creating.page.route(
+    (url) => url.pathname === "/api/authoring/v1/entries",
+    async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      refusedPosts++;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      await route.continue();
+    },
+  );
+  await creating.page.getByTestId("open-refused-redirect").click();
+  await redirectDialog.waitFor({ timeout: 15_000 });
+  const refusedSubmit = redirectDialog.getByRole("button", { name: "Create redirect" });
+  await refusedSubmit.click();
+  await until("the redirect dialog wasn't busy while creating", () => redirectDialog.getByRole("button", { name: "Cancel" }).isDisabled(), 20);
+  // A second press and Enter while the create is out: the button stays focused, and the form's busy guard sends nothing.
+  await creating.page.evaluate(() => {
+    const form = document.querySelector('[data-testid="redirect-dialog"] form');
+    if (!(form instanceof HTMLFormElement)) throw new Error("The redirect dialog has no form.");
+    form.requestSubmit();
+    form.requestSubmit();
+  });
+  await redirectDialog.getByRole("alert").waitFor({ timeout: 15_000 }).catch(async () => fail(`the refused redirect showed no error: ${await redirectDialog.innerText().catch(() => "")}`));
+  if (refusedPosts !== 1) fail(`a second press while creating sent ${refusedPosts} creates, not one`);
+  const redirectFocus = await creating.page.evaluate(() => {
+    const dialog = document.querySelector('[data-testid="redirect-dialog"]');
+    const active = document.activeElement;
+    return { inside: dialog !== null && active !== null && dialog.contains(active), tag: active?.tagName ?? null, testid: active?.getAttribute("data-testid") ?? null };
+  });
+  if (!redirectFocus.inside) fail(`after a refused redirect the focus is not in the dialog: ${JSON.stringify(redirectFocus)}`);
+  await creating.page.keyboard.press("Escape");
+  await redirectDialog.waitFor({ state: "detached", timeout: 10_000 }).catch(() => fail("Escape didn't close the redirect dialog after a refusal"));
   await creating.context.close();
-  ok("an extension's section made a redirect through the admin's dialog, with the counted address written encoded as from");
+  ok("an extension's section made a redirect through the admin's dialog, with the counted address written encoded as from, and a refused redirect keeps the focus in its dialog until Escape");
 
   return written;
 }

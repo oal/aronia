@@ -9,6 +9,11 @@ export function redirectType(model: FormModel): TypeDef | null {
   return [...model.types.values()].find((type) => type.redirects === true) ?? null;
 }
 
+/** The types a redirect may point at: the site's pages and types with a route. The redirect dialog and its suggestion check use this one rule. */
+export function redirectTargets(model: FormModel, site: string): TypeDef[] {
+  return [...model.types.values()].filter((type) => (type.kind === "page" || type.hasRoute) && allowedIn(type, site));
+}
+
 /** Whether a page of `child` may go under a page of `parent` (null: the site's top level), as the manifest's tree rules say. */
 export function canPlace(model: FormModel, child: string, parent: string | null): boolean {
   const c = model.types.get(child);

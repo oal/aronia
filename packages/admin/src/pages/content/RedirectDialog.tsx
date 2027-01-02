@@ -9,11 +9,11 @@ import { ProblemNotice } from "../../components/Problem.js";
 import { Button } from "../../components/ui.js";
 import { EntryPicker } from "../../editor/Picker.js";
 import { useI18n } from "../../i18n/i18n.js";
-import { allowedIn, typeLabel, type FormModel } from "../../model/form.js";
+import { typeLabel, type FormModel } from "../../model/form.js";
 import { writtenPath } from "../../model/redirects.js";
 import { useOtherLanguage } from "./ContentLayout.js";
 import { useCreateRedirect } from "./createRedirect.js";
-import { redirectType } from "./rules.js";
+import { redirectTargets, redirectType } from "./rules.js";
 
 export function RedirectDialog({
   isOpen,
@@ -83,28 +83,29 @@ function RedirectForm({
   const language = useOtherLanguage(site)(address.locale ?? null);
   const navigate = useNavigate();
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
-  const pages = [...model.types.values()].filter((ty) => (ty.kind === "page" || ty.hasRoute) && allowedIn(ty, site)).map((ty) => ty.key);
+    };
+  }, []);
+  const pages = redirectTargets(model, site).map((ty) => ty.key);
   const [target, setTarget] = useState<{ id: string; type: string; title: string | null } | null>(address.suggestion && pages.includes(address.suggestion.type) ? address.suggestion : null);
   const [picking, setPicking] = useState(false);
   const { create: make, error, busy, changeset } = useCreateRedirect(redirectType(model), site);
   const create = async () => {
     if (!target) return;
     onBusy(true);
+    let made: Awaited<ReturnType<typeof make>> = null;
     try {
-      const made = await make({ from: writtenPath(address.path), to: { id: target.id, type: target.type }, fromLocale: address.locale });
+      made = await make({ from: writtenPath(address.path), to: { id: target.id, type: target.type }, fromLocale: address.locale });
       if (!made) return;
       onMade?.({ id: made.entry.id, type: made.entry.type, locale: made.entry.locale, changeset: made.changeset });
       onClose();
-      if (mounted.current) await navigate({ to: "/entries/$id", params: { id: made.entry.id }, search: made.changeset ? { changeset: made.changeset } : {} });
     } finally {
       onBusy(false);
     }
+    if (made !== null && mounted.current) void navigate({ to: "/entries/$id", params: { id: made.entry.id }, search: made.changeset ? { changeset: made.changeset } : {} });
   };
   return (
     <form
@@ -141,7 +142,7 @@ function RedirectForm({
         <Button onPress={onClose} isDisabled={busy}>
           {t("common.cancel")}
         </Button>
-        <Button type="submit" variant="primary" isDisabled={target === null || busy} isPending={busy}>
+        <Button type="submit" variant="primary" isDisabled={target === null} isPending={busy}>
           {t("redirects.dialog.create")}
         </Button>
       </div>

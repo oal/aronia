@@ -38,7 +38,7 @@ function Section({ kind, suggestion }: Args): ReactNode {
     }
   }, [kind, suggestion, newPage, newRedirect, t]);
   return (
-    <div>
+    <div className="story-pad">
       <h1>Missing pages</h1>
       <p className="muted">Addresses people asked for that lead nowhere.</p>
     </div>

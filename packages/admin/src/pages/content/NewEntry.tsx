@@ -52,12 +52,12 @@ export function NewEntryDialog({
   const navigate = useNavigate();
   const client = useQueryClient();
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const [busy, setBusy] = useState(false);
   const [chosen, setChosen] = useState<string | null>(types.length === 1 ? (types[0]?.key ?? null) : null);
   const [choice, setChoice] = useState<string>(types[0]?.key ?? "");
@@ -73,8 +73,6 @@ export function NewEntryDialog({
   const type = chosen ? scope.model.types.get(chosen) : undefined;
   const openCreated = (id: string, locale: string | null, changeset: string | null) => {
     onClose();
-    // The tree and the lists show it.
-    void client.invalidateQueries({ queryKey: ["content"] });
     onCreated?.(id);
     if (!mounted.current) return;
     void navigate({
@@ -122,7 +120,11 @@ export function NewEntryDialog({
               parent={parent}
               suggested={suggested}
               title={title}
-              onMade={onMade}
+              onMade={(made) => {
+                // The tree and the lists show it as soon as it exists, even if reading it fails and the dialog closes.
+                void client.invalidateQueries({ queryKey: ["content"] });
+                onMade?.(made);
+              }}
               onBusy={(next) => {
                 setBusy(next);
                 onBusyChange?.(next);
@@ -130,7 +132,6 @@ export function NewEntryDialog({
               onBack={() => (types.length > 1 ? setChosen(null) : onClose())}
               onCreated={(entry, _created, changeset, missingLanguages) => {
                 if (missingLanguages.length > 0) {
-                  void client.invalidateQueries({ queryKey: ["content"] });
                   onCreated?.(entry.id);
                   setMissing({ id: entry.id, locale: entry.locale, changeset, languages: missingLanguages });
                   return;

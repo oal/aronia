@@ -2,7 +2,7 @@
 // request at a time, drawn by the section's host so it outlives the row that asked. It closes when the section's path
 // changes, the section fails or is left, and resolves the request with what was made (or null), waiting for a running
 // create to end. RedirectDialog is loaded lazily: it brings the entry picker and every field editor.
-import { createContext, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { MadeEntry, NewEntryValues, NewRedirectValues } from "@aronia-cms/admin-extensions";
 import { whenFocusIsLost } from "../../components/focus.js";
 import { lazyPage } from "../../lazyPage.js";
@@ -36,6 +36,8 @@ interface Pending {
   made: MadeEntry | null;
   busy: boolean;
   closed: boolean;
+  /** The section path the request was opened on. */
+  path: string;
   resolve: (made: MadeEntry | null) => void;
 }
 
@@ -52,6 +54,8 @@ export function CreateDialogs({ children }: { children: ReactNode }): ReactNode 
   const path = useSectionPath(section);
   const pathKey = JSON.stringify(path);
   const lastPath = useRef(pathKey);
+  const currentPath = useRef(pathKey);
+  currentPath.current = pathKey;
   const [request, setRequest] = useState<CreateRequest | null>(null);
   const [isOpen, setIsOpen] = useState(false);
   const pending = useRef<Pending | null>(null);
@@ -91,7 +95,7 @@ export function CreateDialogs({ children }: { children: ReactNode }): ReactNode 
         resolve(null);
         return;
       }
-      pending.current = { made: null, busy: false, closed: false, resolve };
+      pending.current = { made: null, busy: false, closed: false, path: currentPath.current, resolve };
       setRequest(next);
       setIsOpen(true);
     });
@@ -111,11 +115,12 @@ export function CreateDialogs({ children }: { children: ReactNode }): ReactNode 
     [finish],
   );
 
-  // Another page of the section closes the dialog.
-  useEffect(() => {
+  // Another page of the section closes the dialog it had open. A layout effect runs before the new page's own effect
+  // opens one of its own; a dialog the new page has already opened on this path is kept.
+  useLayoutEffect(() => {
     if (lastPath.current === pathKey) return;
     lastPath.current = pathKey;
-    close();
+    if (pending.current !== null && pending.current.path !== pathKey) close();
   }, [pathKey, close]);
 
   // Leaving the section, or failing, ends the pending request once a running create has ended.

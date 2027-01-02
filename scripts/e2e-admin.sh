@@ -208,8 +208,8 @@
 #      read-only; loading without moving the form; the built-in editor when the script is missing or throws; then the section at
 #      /admin/opening-hours in the panel, Find and the trail, its two linked pages, an address with search, its loading and
 #      failure pages in English and German, light and dark, on a desktop and at 320 px, and a section whose change count rises
-#      when an entry is published, then one that makes a redirect through the admin's New redirect dialog. Screenshots in
-#      artifacts/admin-shots/extensions/. E2E_ONLY=extensions.
+#      when an entry is published, then one that makes a redirect through the admin's New redirect dialog, and refused creates
+#      that keep the focus in their dialogs until Escape. Screenshots in artifacts/admin-shots/extensions/. E2E_ONLY=extensions.
 #  35. Comments (scripts/admin-shots.mjs commentsFlow): words selected on the sample site's page and commented on, answered, marked
 #      fixed in a changeset through the API and shown so without a reload, and resolved when it is published; the marker, a
 #      double-click's two offers and the keys; the list and the thread's sheet on a phone in Norwegian and dark. Screenshots in

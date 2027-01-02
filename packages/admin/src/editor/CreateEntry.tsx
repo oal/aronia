@@ -494,7 +494,7 @@ export function CreateStep({
       {error ? <ProblemNotice problem={describeAdding(error, i18n)} /> : null}
       <div className="dialog-actions">
         {locked ? null : <Button onPress={onBack} isDisabled={busy}>{t("picker.create.back")}</Button>}
-        <Button type="submit" variant="primary" isDisabled={busy || (!locked && (needsParent || slugInvalid || needsLanguage))}>
+        <Button type="submit" variant="primary" isDisabled={!locked && (needsParent || slugInvalid || needsLanguage)}>
           {locked ? t("picker.create.openMade") : t("picker.create.confirm")}
         </Button>
       </div>

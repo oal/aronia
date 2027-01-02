@@ -7,7 +7,7 @@ import { mayRun, useAccessIn, useSite, useWorkingIn } from "../../app.js";
 import { allowedIn, typeLabel, type TypeDef } from "../../model/form.js";
 import { mayCreate } from "../../model/rights.js";
 import { useContentModel } from "../../pages/content/ContentLayout.js";
-import { contentGroups, redirectType } from "../../pages/content/rules.js";
+import { contentGroups, redirectTargets, redirectType } from "../../pages/content/rules.js";
 import { useChosenSite } from "./choices.js";
 import { useSectionName } from "./context.js";
 import { CreateDialogsContext, LazyRedirectDialog, type CreateDialogsApi } from "./CreateDialogs.js";
@@ -19,7 +19,7 @@ function localeIn(sites: Sites, site: string, asked: string | null | undefined):
   return asked && here?.locales.includes(asked) ? asked : (here?.defaultLocale ?? null);
 }
 
-/** Makes an entry of one of these types (`"pages"`: every type with a page) in the chosen site. Null where the person can't, and until that is known. Only in a section. */
+/** Makes an entry of one of these types (`"pages"`: every type with a page) in the chosen site. Components, assets, singletons and redirect types are left out of a list (redirects have `useNewRedirect`), as are unknown keys and types the person can't make. Null where the person can't, and until that is known. Only in a section. */
 export function useNewEntry(types: "pages" | readonly string[]): OpenNewEntry | null {
   useSectionName("useNewEntry");
   const dialogs = useContext(CreateDialogsContext);
@@ -64,7 +64,10 @@ export function useNewEntry(types: "pages" | readonly string[]): OpenNewEntry | 
     if (signature === null) return null;
     return (values: NewEntryValues): Promise<MadeEntry | null> => {
       const now = latest.current;
-      if (now.dialogs === null || now.model === null || now.site === null) return Promise.resolve(null);
+      if (now.dialogs === null || now.model === null || now.site === null || now.offered.length === 0) {
+        console.error("useNewEntry: the person can no longer create any of these types.");
+        return Promise.resolve(null);
+      }
       if (now.dialogs.isBusy()) {
         console.error("useNewEntry: another create dialog is already open.");
         return Promise.resolve(null);
@@ -97,13 +100,16 @@ export function useNewRedirect(): OpenNewRedirect | null {
     if (available) LazyRedirectDialog.warm();
   }, [available]);
   const signature = available && site !== null && type !== null ? `${site}\u0000${type.key}` : null;
-  const latest = useRef<{ model: typeof model; site: string | null; dialogs: CreateDialogsApi | null }>({ model, site, dialogs });
-  latest.current = { model, site, dialogs };
+  const latest = useRef<{ available: boolean; model: typeof model; site: string | null; dialogs: CreateDialogsApi | null }>({ available, model, site, dialogs });
+  latest.current = { available, model, site, dialogs };
   return useMemo(() => {
     if (signature === null) return null;
     return (values: NewRedirectValues): Promise<MadeEntry | null> => {
       const now = latest.current;
-      if (now.dialogs === null || now.model === null || now.site === null) return Promise.resolve(null);
+      if (!now.available || now.dialogs === null || now.model === null || now.site === null) {
+        console.error("useNewRedirect: the person can no longer create a redirect here.");
+        return Promise.resolve(null);
+      }
       if (!values.path.startsWith("/")) return Promise.reject(new TypeError("A redirect's path must start with '/'."));
       if (now.dialogs.isBusy()) {
         console.error("useNewRedirect: another create dialog is already open.");
@@ -112,8 +118,8 @@ export function useNewRedirect(): OpenNewRedirect | null {
       let suggestion = values.suggestion ?? null;
       if (suggestion !== null) {
         const asked = suggestion;
-        const pages = contentGroups(now.model, (key) => typeLabel(now.model!, key), now.site).pages;
-        if (!pages.some((page) => page.key === asked.type)) {
+        const targets = redirectTargets(now.model, now.site);
+        if (!targets.some((target) => target.key === asked.type)) {
           console.error(`useNewRedirect: the type '${asked.type}' is not a page of the site, so the suggestion is dropped.`);
           suggestion = null;
         }
