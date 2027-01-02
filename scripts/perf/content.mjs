@@ -372,6 +372,9 @@ function buildBase() {
 
 const base = () => cachedBase ??= buildBase();
 
+/** The heading `seed, one change` writes, for its n-th change. */
+export const changedHeading = n => `A changed heading, revision ${n}`;
+
 /** Writes the base project (aronia.json, seed/plan.json, texts and files) and returns its step count and its `change` function. */
 export function writeProject(dir, url) {
   const { plan, texts, files } = base();
@@ -388,7 +391,7 @@ export function writeProject(dir, url) {
     change: n => {
       const step = copy.steps.find(s => s.create === 'article' && s.key === 'article-7');
       if (!step) throw new Error('article-7 is not in the seed');
-      step.fields.heading = `A changed heading, revision ${n}`.slice(0, 120);
+      step.fields.heading = changedHeading(n).slice(0, 120);
       write();
     },
   };
@@ -513,31 +516,47 @@ let cachedSearch = null;
 function searchWordData() {
   if (cachedSearch) return cachedSearch;
   const { articles } = base();
-  const articleTokens = articles.map(a => new Set(tokens(searchableText(a))));
+  // Both sizes: a word whose other form only turns up in the large site would still match in both.
+  const allArticles = [...articles, ...largeContent().articles];
+  const allTokens = allArticles.map(a => new Set(tokens(searchableText(a))));
+  const articleTokens = allTokens.slice(0, articles.length);
   const counts = new Map();
   for (const set of articleTokens) for (const word of set) counts.set(word, (counts.get(word) ?? 0) + 1);
   const family = new Map();
-  for (const set of articleTokens) for (const word of set) {
+  for (const set of allTokens) for (const word of set) {
     const key = stem(word);
     if (!family.has(key)) family.set(key, { words: [], articles: new Set() });
     const f = family.get(key);
     f.words.push(word);
     f.articles.add(set);
   }
+  const everyWord = new Set(allTokens.flatMap(set => [...set]));
   const prefixCount = (word, length) => {
     const prefix = word.slice(0, length);
     const matched = new Set();
-    for (const set of articleTokens) for (const w of set) if (w.startsWith(prefix)) matched.add(set);
+    for (const set of allTokens) for (const w of set) if (w.startsWith(prefix)) matched.add(set);
     return matched.size;
+  };
+  // The real full-text search stems, so a word beside a morphological relative (as "comprehensively" beside
+  // "comprehension") can match more articles than it is in. Require no other word of the corpus to share its start.
+  const hasRelative = word => {
+    const prefix = word.length >= 5 ? word.slice(0, 5) : word;
+    for (const other of everyWord) {
+      if (other === word) continue;
+      if (word.length >= 5 ? other.slice(0, 5) === prefix : other.startsWith(prefix)) return true;
+    }
+    return false;
   };
   const choose = (target, taken) => {
     const low = Math.max(1, Math.floor(target * 0.8)), high = Math.ceil(target * 1.2);
     const minimumLength = target < 20 ? 8 : 4;
     const candidates = [...counts].filter(([word, count]) => {
       if (count < low || count > high || word.length < minimumLength || stopWords.has(word)) return false;
+      const inAll = allTokens.filter(set => set.has(word)).length;
       const f = family.get(stem(word));
-      if (f.articles.size !== count) return false;
-      if (prefixCount(word, Math.max(4, word.length - 3)) > count) return false;
+      if (f.articles.size !== inAll) return false;
+      if (prefixCount(word, Math.max(4, word.length - 3)) > inAll) return false;
+      if (hasRelative(word)) return false;
       return !taken.some(other => other.slice(0, 4) === word.slice(0, 4) || stem(other) === stem(word));
     });
     candidates.sort((a, b) => Math.abs(a[1] - target) - Math.abs(b[1] - target) || b[0].length - a[0].length || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
@@ -578,12 +597,44 @@ export function searchWordCounts() {
 
 // --- ids and exports read by perf.mjs ------------------------------------------------------------------------------
 
+// dress moves articles 112 to 131, and 400 to 649 on the large site, to moved-<n>.
+const movedIndex = i => (i >= 112 && i < 132) || (i >= 400 && i < 650);
+const finalPath = i => `${paths.listing}/${movedIndex(i) ? `moved-${i}` : `article-${i}`}`;
+
 /** The 60 worked pages: articles 20 to 79, which dress never touches. */
 export const workedPageKeys = Array.from({ length: 60 }, (_, i) => `article-${20 + i}`);
-export const workedPages = workedPageKeys.map(key => ({ key, id: idOf(key), path: `${paths.listing}/${key}` }));
+export const workedPages = workedPageKeys.map(key => {
+  const article = base().articles[Number(key.slice('article-'.length))];
+  return { key, id: article.id, path: finalPath(article.index), heading: article.heading };
+});
+
+/** The front page and what it lists, for checks. */
+export function frontPageFor(size = 'small') {
+  const site = base();
+  const latest = size === 'large' ? largeContent().articles.slice(-3) : site.articles.slice(-3);
+  return { heading: site.home.heading, latest: latest.map(a => ({ key: a.key, path: finalPath(a.index), heading: a.heading })) };
+}
+
+/** The listing page. */
+export const listing = (() => {
+  const site = base();
+  return { path: paths.listing, heading: site.listing.heading };
+})();
 
 /** The ids of the tag entries, for a listing by tag. */
 export const tagIds = Object.fromEntries(Array.from({ length: tags }, (_, i) => [`tag-${i}`, idOf(`tag-${i}`)]));
+
+/** Every article of a size, with its final path, for checks. */
+export function allArticles(large = false) {
+  const articles = [...base().articles, ...(large ? largeContent().articles.map(a => ({ ...a, tags: tagKeysFor(a.index) })) : [])];
+  return articles.map(a => ({ key: a.key, index: a.index, path: finalPath(a.index), heading: a.heading, tags: a.tags }));
+}
+
+/** The newest articles with a tag, as its first listing page shows them. */
+export function articlesWithTag(tagKey, count = 20, large = false) {
+  return allArticles(large).filter(a => a.tags.includes(tagKey)).sort((a, b) => b.index - a.index).slice(0, count)
+    .map(a => ({ key: a.key, path: a.path, heading: a.heading }));
+}
 
 // Drafts are the newest articles: the 12 of the small site and 200 more of the large one. Their shared draft changes
 // their summary to this text, which the preview shows.
@@ -609,7 +660,7 @@ export const draftText = makeDraftText();
 
 /** The drafted pages, with the text their shared draft holds. */
 export function drafts(size = 'small') {
-  return draftIndexes(size).map(i => ({ key: `article-${i}`, id: idOf(`article-${i}`), path: `${paths.listing}/article-${i}`, text: draftText }));
+  return draftIndexes(size).map(i => ({ key: `article-${i}`, id: idOf(`article-${i}`), path: finalPath(i), text: draftText }));
 }
 
 function historySummary(article, round) {
