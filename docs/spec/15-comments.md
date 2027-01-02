@@ -8,7 +8,7 @@ later. A comment is about content and never part of it.
 - **A comment belongs to one entry**, and has an anchor, a text, who wrote it and when, and replies (one level).
 - **The anchor** is the narrowest of these that holds: the entry; a language of it; a field, by its [address](07-frontend.md#visual-editing)'s
   path, with components by key; words in that field, as a **quote** with a little text on each side to tell equal quotes apart.
-  A path without a language is about the site's default language when the field has one.
+  A path given without a language takes the default one, where the entry has languages.
 - **A quote may stop matching.** The comment stays on its field, keeps the quote, and says that the text has changed
   (`textChanged`). Following words through every edit would put marks in the content, and the quote says enough for a person or an agent.
   A component that is gone leaves the comment on the entry, which says so the same way.
