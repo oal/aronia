@@ -120,7 +120,7 @@ Comment on an entry, a field of it, or words in a field (comments.create). It ch
 
 ## `aronia comments delete <comment>`
 
-Delete a comment with its replies, or one reply (comments.delete): yours, or anyone's with users.manage. Confirmed first.
+Delete a comment with its replies, or one reply (comments.delete): yours, or anyone's with users.manage. An agent confirms it first.
 
 | Option | Description |
 |---|---|

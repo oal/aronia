@@ -131,7 +131,7 @@ internal static class CommentCommands
     {
         var comment = Id();
         var reply = new Option<string?>("--reply") { Description = "Delete only this reply of it.", HelpName = "id" };
-        return Write(new Command("delete", "Delete a comment with its replies, or one reply (comments.delete): yours, or anyone's with users.manage. Confirmed first.") { comment, reply }, context, output,
+        return Write(new Command("delete", "Delete a comment with its replies, or one reply (comments.delete): yours, or anyone's with users.manage. An agent confirms it first.") { comment, reply }, context, output,
             "comments.delete", (parse, connection, ct) =>
             {
                 var input = new JsonObject { ["comment"] = parse.GetValue(comment) };
