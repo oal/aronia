@@ -2950,7 +2950,4 @@ export const en = {
   "stats.entry.title": "Statistics (last 28 days)",
   "stats.action.used": "{views} and {fetches} by AI in the last 28 days.",
   // End of statistics
-
-  // Forms (docs/spec/13-admin.md#forms)
-  "nav.forms": "Forms",
 } as const satisfies { readonly [key: string]: Message };

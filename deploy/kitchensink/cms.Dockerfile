@@ -8,8 +8,8 @@ RUN npm install -g "$(node -p "require('./package.json').packageManager")"
 COPY pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
 COPY packages/ packages/
 COPY samples/Example.OpeningHoursEditor/admin/ samples/Example.OpeningHoursEditor/admin/
-RUN pnpm install --frozen-lockfile --filter "@aronia-cms/admin..." --filter "example-opening-hours..."
-RUN pnpm --filter "@aronia-cms/admin..." --filter "example-opening-hours..." build
+RUN pnpm install --frozen-lockfile --filter "@aronia-cms/admin..." --filter "@aronia-cms/forms-admin..." --filter "example-opening-hours..."
+RUN pnpm --filter "@aronia-cms/admin..." --filter "@aronia-cms/forms-admin..." --filter "example-opening-hours..." build
 
 # The SDK's runtime version must be the one the committed lock files name (Microsoft.NET.ILLink.Tasks follows it, 10.0.16
 # now), or the locked restore fails: move this tag when they move. global.json stays out, because it names a feature band
@@ -25,6 +25,7 @@ COPY src/ src/
 COPY packages/admin/src/fonts/ packages/admin/src/fonts/
 COPY packages/admin/src/brand/ packages/admin/src/brand/
 COPY --from=admin /src/packages/admin/dist/ packages/admin/dist/
+COPY --from=admin /src/packages/forms-admin/dist/ packages/forms-admin/dist/
 COPY samples/Example.Model/ samples/Example.Model/
 COPY samples/Example.OpeningHoursEditor/ samples/Example.OpeningHoursEditor/
 COPY --from=admin /src/samples/Example.OpeningHoursEditor/admin/dist/ samples/Example.OpeningHoursEditor/admin/dist/

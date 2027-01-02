@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
+using Aronia.Admin;
 using Aronia.Forms;
 using Aronia.FormsModel;
 using Aronia.Hosting;
@@ -784,6 +785,50 @@ public sealed class FormsPackageTests
         var required = new ShortTextInput { Label = "Name", Required = true };
         Assert.Equal("Fältet är obligatoriskt.", checker.Check(required, new FormAnswer([]), "sv"));
         Assert.Equal("Feltet er obligatorisk.", checker.Check(required, new FormAnswer([]), "da"));
+    }
+
+    [Fact]
+    public async Task AddForms_registers_the_Forms_section_in_the_admin_once()
+    {
+        await using var host = await AroniaTestHost.StartAsync<FormsTestModel>(cms =>
+            cms.AddSite<MainSite>().AddForms().AddForms().AddAdmin());
+        using var http = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        var html = await http.GetStringAsync("/admin/", Ct);
+        const string marker = "name=\"aronia-config\" content=\"";
+        var start = html.IndexOf(marker, StringComparison.Ordinal) + marker.Length;
+        var config = JsonNode.Parse(WebUtility.HtmlDecode(html[start..html.IndexOf('"', start)]))!;
+        var extension = Assert.Single(config["extensions"]!.AsObject());
+        Assert.Equal("forms", extension.Key);
+        var value = extension.Value!;
+        Assert.Equal("/admin/static/ext/forms/", (string)value["base"]!);
+        var section = value["section"]!;
+        Assert.Equal("inbox", (string)section["icon"]!);
+        Assert.Equal(["forms.list"], section["operations"]!.AsArray().Select(operation => (string)operation!));
+        Assert.Equal(
+            new Dictionary<string, string>
+            {
+                ["en"] = "Forms",
+                ["nb"] = "Skjema",
+                ["da"] = "Formularer",
+                ["sv"] = "Formulär",
+                ["de"] = "Formulare",
+                ["fr"] = "Formulaires",
+            },
+            section["titles"]!.AsObject().ToDictionary(entry => entry.Key, entry => (string)entry.Value!));
+        var script = "/admin/static/ext/forms/" + (string)value["script"]!;
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync(script, Ct)).StatusCode);
+        var style = Assert.Single(value["styles"]!.AsArray());
+        Assert.Equal(HttpStatusCode.OK, (await http.GetAsync("/admin/static/ext/forms/" + (string)style!, Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/admin/static/ext/forms/extension.json", Ct)).StatusCode);
+    }
+
+    [Fact]
+    public async Task AddForms_without_AddAdmin_starts_and_serves_no_admin()
+    {
+        await using var host = await AroniaTestHost.StartAsync<FormsTestModel>(cms => cms.AddSite<MainSite>().AddForms().AddForms());
+        using var http = new HttpClient(host.CreateHandler()) { BaseAddress = new Uri("http://localhost/") };
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/admin/", Ct)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await http.GetAsync("/admin/static/ext/forms/extension.json", Ct)).StatusCode);
     }
 
     [Fact]

@@ -7,19 +7,18 @@ import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formIds, formsHost, submissionIds } from "../testing/formsFixtures.js";
+import { FORMS_EXTENSION, restoreExtensionLoader, serveFormsExtension } from "../testing/formsExtension.js";
 import { SignInRequired } from "../src/session.js";
 import { memoryRouter } from "../src/router.js";
-import { FormsSection } from "../src/pages/forms/FormsSection.js";
-import { SectionNameContext } from "../src/extensions/sections/context.js";
-import { StoryRouter } from "../testing/StoryRouter.js";
-import { createFormsQueryClient } from "../src/pages/forms/queryClient.js";
+import { resetExtensionsForTests } from "../src/extensions/loader.js";
+import { createFormsQueryClient } from "@aronia-cms/forms-admin/queryClient";
 import { FakeAdmin, fakeHost, servicesFor, testQueryClient, type FakeHost } from "../testing/fakeHost.js";
 import { renderAt, sizeWindow } from "./harness.js";
 
 const created = vi.hoisted(() => ({ clients: [] as QueryClient[] }));
 
-vi.mock("../src/pages/forms/queryClient.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/pages/forms/queryClient.js")>();
+vi.mock("@aronia-cms/forms-admin/queryClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@aronia-cms/forms-admin/queryClient")>();
   return {
     ...actual,
     createFormsQueryClient: () => {
@@ -56,18 +55,14 @@ function watchTimeouts() {
 function renderFormsOnly(host: FakeHost) {
   const adminClient = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: Infinity } } });
   return render(
-    <FakeAdmin services={servicesFor(host)} queries={adminClient}>
-      <StoryRouter path="/forms">
-        <SectionNameContext.Provider value="forms">
-          <FormsSection path={[]} search={{}} />
-        </SectionNameContext.Provider>
-      </StoryRouter>
+    <FakeAdmin services={servicesFor(host, { extensions: [FORMS_EXTENSION] })} queries={adminClient}>
+      <RouterProvider router={memoryRouter("/forms")} />
     </FakeAdmin>,
   );
 }
 
 function renderStrict(path: string, host: FakeHost) {
-  const services = servicesFor(host);
+  const services = servicesFor(host, { extensions: [FORMS_EXTENSION] });
   const router = memoryRouter(path);
   const queries = testQueryClient();
   return render(
@@ -82,10 +77,14 @@ function renderStrict(path: string, host: FakeHost) {
 beforeEach(() => {
   created.clients.length = 0;
   sizeWindow();
+  resetExtensionsForTests();
+  serveFormsExtension();
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => 1200);
 });
 afterEach(() => {
   cleanup();
+  resetExtensionsForTests();
+  restoreExtensionLoader();
   vi.restoreAllMocks();
   sessionStorage.clear();
   localStorage.clear();
@@ -140,11 +139,11 @@ describe("the Forms section's query client", () => {
     expect(host.calls.filter((call) => call.method === "GET" && call.path.split("?")[0] === "/api/authoring/v1/forms")).toHaveLength(1);
     cleanup();
 
-    const first = renderAt("/forms", host);
+    const first = renderAt("/forms", host, { extensions: [FORMS_EXTENSION] });
     await screen.findByTestId("forms-list");
     const firstClient = latestClient();
     first.unmount();
-    renderAt("/forms", host);
+    renderAt("/forms", host, { extensions: [FORMS_EXTENSION] });
     await screen.findByTestId("forms-list");
     const secondClient = latestClient();
     expect(secondClient).not.toBe(firstClient);
@@ -178,7 +177,7 @@ describe("the Forms section's query client", () => {
 describe("the Forms section's address", () => {
   it("draws the inbox, the spam folder and the recipients, keeping the form page mounted between tabs", async () => {
     const host = fakeHost(formsHost());
-    renderAt(`/forms/${formIds.contact}`, host);
+    renderAt(`/forms/${formIds.contact}`, host, { extensions: [FORMS_EXTENSION] });
     await screen.findByTestId("forms-submission-list");
     const heading = screen.getByRole("heading", { level: 1, name: "Contact us" });
     expect(host.calls.filter((call) => call.method === "GET" && call.path.split("?")[0] === "/api/authoring/v1/forms").length).toBe(1);
@@ -193,7 +192,7 @@ describe("the Forms section's address", () => {
 
   it("reads the submission filter from the address's search", async () => {
     const host = fakeHost(formsHost());
-    renderAt(`/forms/${formIds.contact}?show=handled`, host);
+    renderAt(`/forms/${formIds.contact}?show=handled`, host, { extensions: [FORMS_EXTENSION] });
     await screen.findByTestId(`open-${submissionIds.handled}`);
     expect(screen.getAllByTestId("submission-row")).toHaveLength(1);
     expect(screen.getByTestId("forms-filter-handled").getAttribute("aria-pressed")).toBe("true");
@@ -201,7 +200,7 @@ describe("the Forms section's address", () => {
 
   it("shows the admin's not found page for an address that is not a Forms page, without reading the forms", async () => {
     const host = fakeHost(formsHost());
-    renderAt(`/forms/${formIds.contact}/unknown`, host);
+    renderAt(`/forms/${formIds.contact}/unknown`, host, { extensions: [FORMS_EXTENSION] });
     expect(await screen.findByRole("heading", { name: "Page not found" })).toBeTruthy();
     await act(async () => {
       await new Promise((resolve) => setTimeout(resolve, 20));
@@ -211,7 +210,7 @@ describe("the Forms section's address", () => {
 
   it("keeps the form page mounted while the inbox's filter changes", async () => {
     const host = fakeHost(formsHost());
-    renderAt(`/forms/${formIds.contact}`, host);
+    renderAt(`/forms/${formIds.contact}`, host, { extensions: [FORMS_EXTENSION] });
     await screen.findByTestId("forms-submission-list");
     const heading = screen.getByRole("heading", { level: 1, name: "Contact us" });
     fireEvent.click(screen.getByTestId("forms-filter-all"));

@@ -1,24 +1,13 @@
 // Covers: FormsList.tsx, FormPage.tsx, SubmissionDetail.tsx, DeleteSubmissionDialog.tsx, FormsSection.tsx
 import type { Meta, StoryObj } from "@storybook/react-vite";
+import { DeleteSubmissionDialog, SubmissionDetail } from "@aronia-cms/forms-admin";
 import { EntryActionDialog } from "../content/EntryActions.js";
 import { formsHost, formIds, submissionIds, type FormsOptions } from "../../../testing/formsFixtures.js";
+import { FORMS_EXTENSION, serveFormsExtension } from "../../../testing/formsExtension.js";
 import { StoryRouter } from "../../../testing/StoryRouter.js";
-import { SectionNameContext } from "../../extensions/sections/context.js";
-import { catalogs } from "../../i18n/i18n.js";
-import { DeleteSubmissionDialog } from "./DeleteSubmissionDialog.js";
-import { FormsSection } from "./FormsSection.js";
-import { SubmissionDetail } from "./SubmissionDetail.js";
+import { SectionPage } from "../../extensions/sections/SectionHost.js";
 
-const FORMS_TITLES: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(catalogs).map(([language, catalog]) => [language, catalog["nav.forms"]]));
-const FORMS_EXTENSION = {
-  name: "forms",
-  api: 1,
-  base: "/",
-  script: "",
-  styles: [],
-  editors: [],
-  section: { titles: FORMS_TITLES, icon: "inbox", operations: ["forms.list"] },
-};
+serveFormsExtension();
 
 type View =
   | { kind: "list" }
@@ -32,9 +21,7 @@ type View =
 function Section({ path, search = {} }: { path: string[]; search?: Record<string, string> }) {
   return (
     <StoryRouter path={`/forms${path.length > 0 ? `/${path.join("/")}` : ""}`}>
-      <SectionNameContext.Provider value="forms">
-        <FormsSection path={path} search={search} />
-      </SectionNameContext.Provider>
+      <SectionPage name="forms" splat={path.join("/")} search={search} />
     </StoryRouter>
   );
 }

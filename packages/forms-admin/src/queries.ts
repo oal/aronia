@@ -2,7 +2,7 @@
 // kept right in the cache, so moving between the forms and an inbox asks the host nothing more.
 import { useQuery, type InfiniteData, type QueryClient } from "@tanstack/react-query";
 import { isAroniaError, useAuthoring, type AuthoringResult } from "@aronia-cms/admin-extensions";
-import type { FormItem, InboxShow, SubmissionList, SubmissionSummary, SubmissionView } from "../../model/forms.js";
+import type { FormItem, InboxShow, SubmissionList, SubmissionSummary, SubmissionView } from "./model.js";
 
 export const FORMS_KEY = ["forms", "list"] as const;
 export type Folder = "inbox" | "spam";

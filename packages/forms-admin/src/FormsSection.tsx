@@ -4,7 +4,7 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { NotFound, type SectionProps } from "@aronia-cms/admin-extensions";
-import { readInboxSearch } from "../../model/forms.js";
+import { readInboxSearch } from "./model.js";
 import { FormInboxTab, FormLayout, FormRecipientsTab, FormSpamTab } from "./FormPage.js";
 import { FormsListPage } from "./FormsList.js";
 import { createFormsQueryClient, emptyForGood } from "./queryClient.js";

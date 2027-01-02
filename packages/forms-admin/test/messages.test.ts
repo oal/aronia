@@ -1,8 +1,7 @@
 // The Forms section's own texts: every key and placeholder in all six languages, its plurals match each language's
-// rules, the generic copies keep the admin's words, and the admin's catalogs keep only the section's name for Forms.
+// rules, the section's titles match the host's declaration, and the note on deleting a form is gone.
 import { describe, expect, it } from "vitest";
-import { formsMessages } from "../src/pages/forms/messages.js";
-import { catalogs } from "../src/i18n/i18n.js";
+import { formsMessages } from "../src/messages.js";
 import { formsText } from "./formsText.js";
 
 type FormMessage = string | Readonly<Record<string, string>>;
@@ -13,6 +12,16 @@ const placeholders = (message: FormMessage): string[] => {
 };
 
 const languages = ["en", "nb", "da", "sv", "de", "fr"] as const;
+
+/** The section's title in each UI language, as Aronia.Forms's AddForms declares it. */
+const titles: Readonly<Record<string, string>> = {
+  en: "Forms",
+  nb: "Skjema",
+  da: "Formularer",
+  sv: "Formulär",
+  de: "Formulare",
+  fr: "Formulaires",
+};
 
 describe("the Forms section's texts", () => {
   const english = formsMessages.en as unknown as Readonly<Record<string, FormMessage>>;
@@ -59,22 +68,10 @@ describe("the Forms section's texts", () => {
     expect(missing).toEqual([]);
   });
 
-  it("keeps the admin's words for the section's title and the generic words it copies", () => {
+  it("names the section with the host's title in every UI language", () => {
     for (const language of languages) {
-      const admin = catalogs[language];
       const catalog = formsMessages[language] as unknown as Readonly<Record<string, FormMessage>>;
-      expect(catalog["forms.title"], language).toBe(admin["nav.forms"]);
-      expect(catalog["forms.common.cancel"], language).toBe(admin["common.cancel"]);
-      expect(catalog["forms.common.loading"], language).toBe(admin["common.loading"]);
-      expect(catalog["forms.common.untitled"], language).toBe(admin["entry.untitled"]);
-    }
-  });
-
-  it("takes every forms text out of the admin's catalogs, leaving the panel's name", () => {
-    for (const language of languages) {
-      const admin = catalogs[language];
-      expect(Object.keys(admin).filter((key) => key.startsWith("forms.")), language).toEqual([]);
-      expect(admin["nav.forms"].length, language).toBeGreaterThan(0);
+      expect(catalog["forms.title"], language).toBe(titles[language]);
     }
   });
 

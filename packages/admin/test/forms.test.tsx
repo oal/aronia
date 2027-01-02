@@ -2,21 +2,22 @@
 // counts, who may open an inbox, export or change recipients, the inbox rows that say who and what, reading a
 // submission safely, handling with Undo and the next one opening, deleting through the dry run, spam and recipients.
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { libraryHost } from "../testing/fixtures.js";
 import { formIds, formsHost, submissionIds, type FormsOptions } from "../testing/formsFixtures.js";
-import { createI18n } from "../src/i18n/i18n.js";
-import { deletesSoon, neighbourOf, recipientLines, shortTime, summaryOfRow, unhandledFirst } from "../src/model/forms.js";
-import { formsText } from "./formsText.js";
+import { formsText } from "@aronia-cms/forms-admin/testing";
+import { resetExtensionsForTests } from "../src/extensions/loader.js";
+import { FORMS_EXTENSION, restoreExtensionLoader, serveFormsExtension } from "../testing/formsExtension.js";
 import { axeViolations, fakeHost, renderAt, sizeWindow, type Call, type FakeHost, type Handler } from "./harness.js";
 
 const created = vi.hoisted(() => ({ clients: [] as QueryClient[] }));
 
-vi.mock("../src/pages/forms/queryClient.js", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("../src/pages/forms/queryClient.js")>();
+vi.mock("@aronia-cms/forms-admin/queryClient", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@aronia-cms/forms-admin/queryClient")>();
   return {
     ...actual,
     createFormsQueryClient: () => {
@@ -33,10 +34,14 @@ let width = 1200;
 beforeEach(() => {
   width = 1200;
   sizeWindow();
+  resetExtensionsForTests();
+  serveFormsExtension();
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
 });
 afterEach(() => {
   cleanup();
+  resetExtensionsForTests();
+  restoreExtensionLoader();
   vi.restoreAllMocks();
   sessionStorage.clear();
   localStorage.clear();
@@ -56,7 +61,7 @@ const formsQueries = (): QueryClient =>
   });
 const openPage = (path: string, options: FormsOptions = {}, around: (inner: Handler) => Handler = (inner) => inner) => {
   const host = fakeHost(around(formsHost(options)));
-  const rendered = renderAt(path, host);
+  const rendered = renderAt(path, host, { extensions: [FORMS_EXTENSION] });
   return { host, ...rendered, queries: formsQueries() };
 };
 const rows = () => screen.queryAllByTestId("submission-row");
@@ -102,77 +107,6 @@ const internalFailure: Handler = (call) =>
         body: { type: "about:blank", title: "Something went wrong", status: 500, code: "internal", reason: "internal", detail: "The write failed.", hint: "Try again." },
       }
     : undefined;
-
-describe("the model", () => {
-  it("says a list's received time shortly, and when a submission is soon deleted", () => {
-    const now = Date.parse("2026-12-31T12:00:00Z");
-    // A day's text has its year outside the clock's own.
-    vi.useFakeTimers({ now, toFake: ["Date"] });
-    onTestFinished(() => void vi.useRealTimers());
-    const enText = formsText("en");
-    const nbText = formsText("nb");
-    const dayEn = createI18n("en").day;
-    const dayNb = createI18n("nb").day;
-    expect(shortTime("2026-12-31T11:59:40Z", enText, dayEn, now)).toBe("Just now");
-    expect(shortTime("2026-12-31T11:55:00Z", enText, dayEn, now)).toBe("5 min ago");
-    expect(shortTime("2026-12-31T09:00:00Z", enText, dayEn, now)).toBe("3 h ago");
-    expect(shortTime("2026-12-30T15:00:00Z", enText, dayEn, now)).toBe("Yesterday");
-    expect(shortTime("2026-12-29T15:00:00Z", enText, dayEn, now)).toBe("Dec 29");
-    expect(shortTime("2026-12-30T15:00:00Z", nbText, dayNb, now)).toBe("I går");
-    expect(deletesSoon("2027-01-03T12:00:00Z", now)).toBe(true);
-    expect(deletesSoon("2027-01-04T12:00:01Z", now)).toBe(false);
-    expect(enText("forms.export")).toBe("Export CSV");
-    expect(nbText("forms.export")).toBe("Eksporter CSV");
-    expect(enText("forms.state.unhandled")).toBe("Unhandled");
-    expect(nbText("forms.state.unhandled")).toBe("Ubehandlet");
-    expect(nbText("forms.recipients.text")).toBe("Nye innsendinger sendes på e-post til disse adressene.");
-    expect(nbText("forms.answer.yes")).toBe("Ja");
-  });
-
-  it("finds the previous and next submission by position, even when it is not in the list", () => {
-    const rows = [
-      { id: "d", receivedAt: "2026-01-04T00:00:00Z" },
-      { id: "c", receivedAt: "2026-01-03T00:00:00Z" },
-      { id: "b", receivedAt: "2026-01-02T00:00:00Z" },
-      { id: "a", receivedAt: "2026-01-01T00:00:00Z" },
-    ];
-    expect(neighbourOf(rows, rows[1]!, 1)?.id).toBe("b");
-    expect(neighbourOf(rows, rows[1]!, -1)?.id).toBe("d");
-    expect(neighbourOf(rows, rows[0]!, -1)).toBeNull();
-    expect(neighbourOf(rows, rows[3]!, 1)).toBeNull();
-    // Not in the list any more: the position between the rows still decides.
-    expect(neighbourOf(rows, { id: "c", receivedAt: "2026-01-03T00:00:00Z" }, 1)?.id).toBe("b");
-    expect(neighbourOf(rows, { id: "c", receivedAt: "2026-01-03T00:00:00Z" }, -1)?.id).toBe("d");
-    expect(neighbourOf(rows, { id: "x", receivedAt: "2026-01-03T12:00:00Z" }, 1)?.id).toBe("c");
-    expect(neighbourOf(rows, { id: "x", receivedAt: "2026-01-03T12:00:00Z" }, -1)?.id).toBe("d");
-    expect(neighbourOf([], rows[0]!, 1)).toBeNull();
-    // Same received time: newest first then id.
-    const sameTime = [
-      { id: "d", receivedAt: "2026-01-01T00:00:00Z" },
-      { id: "b", receivedAt: "2026-01-01T00:00:00Z" },
-    ];
-    expect(neighbourOf(sameTime, { id: "c", receivedAt: "2026-01-01T00:00:00Z" }, 1)?.id).toBe("b");
-    expect(neighbourOf(sameTime, { id: "c", receivedAt: "2026-01-01T00:00:00Z" }, -1)?.id).toBe("d");
-    expect(recipientLines(" first@example.com\n\n second@example.com\n")).toEqual([
-      { address: "first@example.com", line: 1 },
-      { address: "second@example.com", line: 3 },
-    ]);
-    const en = formsText("en");
-    const nb = formsText("nb");
-    expect(en("forms.unhandledLabel", { count: 26 })).toBe("unhandled");
-    expect(nb("forms.unhandledLabel", { count: 26 })).toBe("ubehandlede");
-    expect(nb("forms.unhandledLabel", { count: 1 })).toBe("ubehandlet");
-  });
-
-  it("summarises a row from its stored summary and puts forms with something unhandled first", () => {
-    expect(summaryOfRow({ summary: [{ label: "Name", text: "Ada" }, { label: "Email", text: "ada@example.com" }, { label: "Message", text: "Hello" }] })).toEqual({
-      first: "Ada",
-      rest: "ada@example.com · Hello",
-    });
-    expect(summaryOfRow({ summary: [] })).toEqual({ first: "", rest: "" });
-    expect(unhandledFirst([{ unhandled: 0, id: "a" }, { unhandled: 2, id: "b" }, { unhandled: null, id: "c" }]).map((x) => x.id)).toEqual(["b", "a", "c"]);
-  });
-});
 
 describe("whether Forms is there", () => {
   it("shows the Forms section only on a host with the forms package, and the compact forms list", async () => {
@@ -1211,14 +1145,14 @@ describe("the review's blockers and faults", () => {
     const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "typed@example.com" } });
     fireEvent.click(screen.getByTestId("forms-tab-inbox"));
-    const dialog = await screen.findByTestId("recipients-leave-dialog");
+    const dialog = await screen.findByTestId("section-leave-dialog");
     expect(within(dialog).getByText("Leave without saving recipients?")).toBeTruthy();
-    fireEvent.click(within(dialog).getByTestId("recipients-leave-stay"));
-    await waitFor(() => expect(screen.queryByTestId("recipients-leave-dialog")).toBeNull());
+    fireEvent.click(within(dialog).getByTestId("section-leave-stay"));
+    await waitFor(() => expect(screen.queryByTestId("section-leave-dialog")).toBeNull());
     expect((screen.getByRole("textbox", { name: "Email addresses" }) as HTMLTextAreaElement).value).toBe("typed@example.com");
     fireEvent.click(screen.getByTestId("forms-tab-inbox"));
-    const again = await screen.findByTestId("recipients-leave-dialog");
-    fireEvent.click(within(again).getByTestId("recipients-leave-go"));
+    const again = await screen.findByTestId("section-leave-dialog");
+    fireEvent.click(within(again).getByTestId("section-leave-go"));
     await openInbox();
   });
 
@@ -1227,10 +1161,10 @@ describe("the review's blockers and faults", () => {
     const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "typed@example.com" } });
     act(() => {
-      void router.navigate({ to: "/forms/$", params: { _splat: `${formIds.volunteer}/recipients` }, search: {} });
+      void router.navigate({ to: "/$section/$", params: { section: "forms", _splat: `${formIds.volunteer}/recipients` }, search: {} });
     });
-    const dialog = await screen.findByTestId("recipients-leave-dialog");
-    fireEvent.click(within(dialog).getByTestId("recipients-leave-go"));
+    const dialog = await screen.findByTestId("section-leave-dialog");
+    fireEvent.click(within(dialog).getByTestId("section-leave-go"));
     await waitFor(() => expect(screen.getByRole("heading", { level: 1, name: "Volunteer signup" })).toBeTruthy());
     const next = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     expect(next.value).toBe("");
@@ -1531,7 +1465,7 @@ describe("the inbox's state", () => {
       }
       return base(call);
     });
-    const { router } = renderAt(`/forms/${formIds.contact}/recipients`, host);
+    const { router } = renderAt(`/forms/${formIds.contact}/recipients`, host, { extensions: [FORMS_EXTENSION] });
     const queries = formsQueries();
     const box = (await screen.findByRole("textbox", { name: "Email addresses" })) as HTMLTextAreaElement;
     fireEvent.change(box, { target: { value: "typed@example.com" } });
@@ -1542,7 +1476,7 @@ describe("the inbox's state", () => {
     expect(await screen.findByTestId("forms-recipients-deleted")).toBeTruthy();
     fireEvent.click(screen.getAllByRole("link", { name: "Forms" })[0]!);
     await screen.findByRole("heading", { level: 1, name: "Forms" });
-    expect(screen.queryByTestId("recipients-leave-dialog")).toBeNull();
+    expect(screen.queryByTestId("section-leave-dialog")).toBeNull();
     expect(router.state.location.pathname).toBe("/forms");
   });
 
@@ -1831,7 +1765,7 @@ describe("the inbox's state", () => {
     fireEvent.click(screen.getByTestId(`open-${submissionIds.latest}`));
     await screen.findByTestId("submission-detail");
     expect(rowOf(submissionIds.latest).getAttribute("data-current")).toBe("true");
-    const css = readFileSync(join(process.cwd(), "src/pages/forms/Forms.module.css"), "utf8");
+    const css = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "../../forms-admin/src/Forms.module.css"), "utf8");
     expect(css).toMatch(/\.formsInboxList \.formsRowCurrent\s*\{[^}]*background:\s*var\(--accent-soft\)/);
     expect(css).toMatch(/\.formsInboxList \.formsRowCurrent \.formsRowOpen[^{]*\{[^}]*background:\s*none/);
   });
@@ -1899,7 +1833,7 @@ describe("the inbox's state", () => {
       }
       return base(call);
     });
-    renderAt(`/forms/${formIds.contact}`, host);
+    renderAt(`/forms/${formIds.contact}`, host, { extensions: [FORMS_EXTENSION] });
     await openInbox();
     holdFirst = true;
     fireEvent.click(screen.getByTestId(`handle-${submissionIds.latest}`));

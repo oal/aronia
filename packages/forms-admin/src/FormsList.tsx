@@ -1,7 +1,7 @@
 // The Forms section's list (docs/spec/13-admin.md#forms): one compact row for each form, with the unhandled count
 // standing out and the total muted. A row opens the form's inbox, and Edit form is its second action.
 import { Badge, DocumentPage, EmptyDocument, EntryLink, Loading, Notice, ProblemNotice, SectionLink, SiteName, useFormats } from "@aronia-cms/admin-extensions";
-import { unhandledFirst } from "../../model/forms.js";
+import { unhandledFirst } from "./model.js";
 import styles from "./Forms.module.css";
 import { useFormsText } from "./messages.js";
 import { useFormsList } from "./queries.js";

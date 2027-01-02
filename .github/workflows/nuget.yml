@@ -74,7 +74,7 @@ jobs:
         with:
           global-json-file: global.json
 
-      # Packing Aronia.Admin and Aronia.Razor builds packages/admin and packages/razor and embeds them.
+      # Packing Aronia.Admin, Aronia.Forms and Aronia.Razor builds packages/admin, packages/forms-admin and packages/razor and embeds them.
       # The pack loop takes every project with IsPackable true: Aronia.Forms and Aronia.Forms.Razor
       # are published with the others, with no row of their own to add. scripts/pack-npm.mjs packs
       # every public package under packages/, @aronia-cms/forms included.

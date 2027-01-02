@@ -204,7 +204,7 @@ internal sealed class AdminExtensionRegistry
 
     /// <summary>The admin's own top-level addresses, which no extension's section may take (tests/fixtures/admin-sections/addresses.json).</summary>
     public static readonly IReadOnlyList<string> ReservedNames =
-        ["assets", "changesets", "content", "entries", "forms", "people", "preview", "schema", "settings", "static", "statistics", "system"];
+        ["assets", "changesets", "content", "entries", "people", "preview", "schema", "settings", "static", "statistics", "system"];
 
     private readonly Dictionary<string, AdminExtension> _byName;
 
@@ -260,7 +260,7 @@ internal static class AdminExtensionLoader
             }
             if (!names.Add(name))
             {
-                failures.Add($"The admin extension '{name}' is registered twice. Register each admin extension once with AddAdminExtension().");
+                failures.Add($"The admin extension '{name}' is registered twice. Register each admin extension once with AddAdminExtension(), under a name that no package has taken (AddForms() registers 'forms').");
                 continue;
             }
             if (!TryReadSection(name, declaration.Sections, catalog, failures, out var section))

@@ -76,7 +76,7 @@ pack() {
   [[ "$source" == "$(source_id)" ]] || fail "installing or building the npm packages changed files that git tracks (git status shows them)"
   mkdir -p "$snapshot"
   tree_files | (cd "$ROOT" && tar --null --no-recursion -T - -cf -) | tar -xf - -C "$snapshot"
-  # What the build made and git ignores: the packages' dist, which the admin and the Razor front end embed.
+  # What the build made and git ignores: the packages' dist, which the admin, the Forms extension and the Razor front end embed.
   for dist in "$ROOT"/packages/*/; do
     [[ -d "$dist/dist" ]] || fail "${dist#"$ROOT/"} has no dist"
     cp -a "$dist/dist" "$snapshot/${dist#"$ROOT/"}"

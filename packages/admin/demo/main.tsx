@@ -12,6 +12,7 @@ import { createRoot } from "react-dom/client";
 import { AppProvider, AppRoot } from "../src/app.js";
 import { createAdminRouter } from "../src/router.js";
 import { fakeHost, servicesFor, type FakeHost } from "../testing/fakeHost.js";
+import { FORMS_EXTENSION, serveFormsExtension } from "../testing/formsExtension.js";
 import { people } from "../testing/fixtures.js";
 import { ids, ingrid } from "./content.js";
 import { DemoSwitch, editorPath } from "./DemoSwitch.js";
@@ -21,6 +22,8 @@ import { servePreview } from "./preview.js";
 import { libraryWorld, sceneOf, assistantWorld, assistantWorldConfig } from "./scenes.js";
 import "../src/styles.css";
 import "./demo.css";
+
+serveFormsExtension();
 
 const scene = sceneOf(window.location.search);
 const library = scene?.world === "library" || scene?.world === "library-closed" || scene?.world === "assistant";
@@ -73,7 +76,7 @@ const demo: FakeHost = { ...host, fetch: sessionFetch, env: { ...host.env, fetch
 // demo). The preview page draws the journal's article: the library has none.
 const channelId = crypto.randomUUID();
 const previewUrl = library ? null : new URL(`preview/index.html#channel=${channelId}&token={token}`, window.location.href).toString();
-const services = servicesFor(demo, { previewUrl, languages: ["en"], browserLanguages: ["en"], assistant: withAssistant ? assistantWorldConfig : null });
+const services = servicesFor(demo, { previewUrl, languages: ["en"], browserLanguages: ["en"], assistant: withAssistant ? assistantWorldConfig : null, extensions: [FORMS_EXTENSION] });
 const queries = new QueryClient({ defaultOptions: { queries: { staleTime: 0, retry: false, refetchOnWindowFocus: false } } });
 const router = createAdminRouter(createMemoryHistory({ initialEntries: [`/admin${scene?.path ?? editorPath}`] }));
 

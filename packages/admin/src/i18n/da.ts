@@ -2951,7 +2951,4 @@ export const da: Catalog = {
   "stats.entry.title": "Statistik (seneste 28 dage)",
   "stats.action.used": "{views} og {fetches} af AI i de seneste 28 dage.",
   // Slut på statistik
-
-  // Formularer (docs/spec/13-admin.md#forms)
-  "nav.forms": "Formularer",
 };

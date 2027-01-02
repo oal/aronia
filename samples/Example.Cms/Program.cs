@@ -62,8 +62,7 @@ builder.AddAronia(cms =>
         .UseThumbnails()
         .AddMcp()
         .AddAdmin()
-        // An editor of its own for the landing page's opening hours (samples/Example.OpeningHoursEditor), and the rule the hours keep.
-        .AddOpeningHours()
+        // The rule the landing page's opening hours keep.
         .AddValidator<LandingPage, OpeningHoursCheck>();
     // Blobs in S3 or an S3-compatible store when configured (Aronia:Blobs:S3: Bucket, ServiceUrl, Region, ...; credentials
     // from the AWS chain), else on the local disk.
@@ -97,6 +96,9 @@ builder.AddAronia(cms =>
     // In development appsettings.Development.json gives the sample's admin role forms.readSubmissions
     // (which * does not stand for), so the Forms inbox can be opened when running the sample locally.
     cms.AddForms();
+    // An editor of its own for the landing page's opening hours, and a section (samples/Example.OpeningHoursEditor). Sections
+    // are listed in the order they are registered.
+    cms.AddOpeningHours();
     // A demonstration event handler and job with input for the admin's System section (Reactions.cs), off by default.
     if (builder.Configuration.GetValue<bool>("Example:Reactions:Enabled"))
     {

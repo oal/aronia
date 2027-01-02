@@ -2950,7 +2950,4 @@ export const sv: Catalog = {
   "stats.entry.title": "Statistik (senaste 28 dagarna)",
   "stats.action.used": "{views} och {fetches} av AI de senaste 28 dagarna.",
   // End of statistics
-
-  // Forms (docs/spec/13-admin.md#forms)
-  "nav.forms": "Formulär",
 };

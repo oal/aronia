@@ -1,4 +1,4 @@
-import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, Outlet, parseSearchWith, redirect, retainSearchParams, stringifySearchWith, useRouterState, type RouterHistory } from "@tanstack/react-router";
+import { createMemoryHistory, createRootRoute, createRoute, createRouter, Navigate, parseSearchWith, redirect, retainSearchParams, stringifySearchWith, useRouterState, type RouterHistory } from "@tanstack/react-router";
 import type { ReactNode } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { PageError } from "./components/PageError.js";
@@ -256,26 +256,6 @@ const assets = createRoute({
   }, AssetLibraryPage),
 });
 
-/** Forms stays in the admin until it moves to its own package, drawn as an extension's section through its route. */
-const FormsSectionHost = lazyPage(() => import("./extensions/sections/FormsSectionHost.js"));
-
-function FormsRoute({ splat }: { splat: string | undefined }) {
-  const search = useRouterState({ select: (state) => state.location.search as Record<string, unknown> });
-  const text = useMemo(() => searchAsText(search), [search]);
-  return <FormsSectionHost splat={splat} search={text} />;
-}
-
-const forms = createRoute({ getParentRoute: () => root, path: "/forms", component: () => <Outlet /> });
-
-const formsSection = createRoute({
-  getParentRoute: () => forms,
-  path: "/$",
-  component: loads(() => {
-    const { _splat } = formsSection.useParams();
-    return <FormsRoute splat={_splat} />;
-  }, FormsSectionHost),
-});
-
 /** The Statistics section loads when first opened (its own chunk). Every tab keeps the period (`?days=`) in its address. */
 const StatisticsLayout = lazyPage(() => import("./pages/statistics/Statistics.js").then((m) => ({ default: m.StatisticsLayout })));
 const ToDoPage = lazyPage(() => import("./pages/statistics/ToDo.js").then((m) => ({ default: m.ToDoPage })));
@@ -505,7 +485,7 @@ const siteSettings = createRoute({
   },
 });
 
-const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, forms.addChildren([formsSection]), statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, extensionSection, settings.addChildren([general, passkeys, connections, siteSettings])]);
+const routeTree = root.addChildren([home, content.addChildren([contentTree, typeList]), assets, changesets, changeset, compare, entry, preview, statistics.addChildren([statisticsToDo, statisticsPages, statisticsSearches, statisticsMissing, statisticsSources]), people.addChildren([peopleList, peopleConnections, person]), system.addChildren([systemIndex, webhooks, webhook, jobs, job, handlers, events, systemSites]), schemaPlan, extensionSection, settings.addChildren([general, passkeys, connections, siteSettings])]);
 
 /** The admin's router under /admin (a test passes a memory history). */
 export function createAdminRouter(history?: RouterHistory) {

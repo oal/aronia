@@ -28,12 +28,15 @@ if (changed(output) > 0 && inputs.every((file) => changed(file) <= changed(outpu
   process.exit(0);
 }
 
+// The admin's tests and stories use Forms' section, so its package is among the admin's. The admin's build leaves it alone:
+// Aronia.Forms builds it itself, and may be embedding the files that a second build would empty.
+const others = project === "@aronia-cms/admin" ? ` --filter "!@aronia-cms/forms-admin"` : "";
 const started = new Date();
 for (const command of [
   `pnpm install --frozen-lockfile --filter "${project}..."`,
   ...(script === "build"
-    ? [`pnpm --filter "${project}..." build`]
-    : [`pnpm --filter "${project}^..." build`, `pnpm --filter "${project}" ${script}`]),
+    ? [`pnpm --filter "${project}..."${others} build`]
+    : [`pnpm --filter "${project}^..."${others} build`, `pnpm --filter "${project}" ${script}`]),
 ]) {
   const { status } = spawnSync(command, { cwd: root, shell: true, stdio: "inherit" });
   if (status !== 0) process.exit(status ?? 1);
