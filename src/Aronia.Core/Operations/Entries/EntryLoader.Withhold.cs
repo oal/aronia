@@ -167,16 +167,17 @@ internal static partial class EntryLoader
             return result with { Fields = shown };
         }
 
-        // The words quoted from a field are its value. A field the type no longer has may have been a personal one.
+        // The words quoted from a field are its value, and whether others are in it says as much of it.
         CommentView Comment(CommentView comment)
         {
             var type = schema.FindType(comment.Entry.Type);
             var untitled = !actor.ReadsContent || (personal && type?.TitleFields.Any(type.IsPersonal) != false);
             var shown = untitled ? comment with { Entry = comment.Entry with { Title = null } } : comment;
-            return comment.Anchor is { Quote: not null, Path: { } path } anchor
-                && (!actor.ReadsContent || (personal && (type is null || CommentText.TopField(type, path) is not { } field || type.IsPersonal(field.Key))))
-                ? shown with { Anchor = anchor with { Quote = null, Before = null, After = null, Withheld = true } }
-                : shown;
+            if (comment.Anchor is not { Path: { } path } anchor || !CommentText.Withheld(actor, type, path))
+            {
+                return shown;
+            }
+            return shown with { TextChanged = null, Anchor = anchor.Quote is null ? anchor : anchor with { Quote = null, Before = null, After = null, Withheld = true } };
         }
 
         PlanStepResult StepResult(PlanStepResult step) => step.Title is not null

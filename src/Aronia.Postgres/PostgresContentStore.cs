@@ -101,27 +101,28 @@ internal sealed partial class PostgresContentStore(NpgsqlConnection connection, 
     private static string OnlyKeys(string column, string keys) =>
         $"(SELECT coalesce(jsonb_object_agg(k, o.data -> k), '{{}}') FROM (SELECT {column} || '{{}}'::jsonb AS data OFFSET 0) o, unnest({keys}::text[]) k WHERE o.data ? k)";
 
-    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken ct)
+    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken ct, IReadOnlyCollection<string>? onlyKeys = null)
     {
         if (ids.Count == 0)
         {
             return new Dictionary<Guid, long>();
         }
+        string Data(string row) => onlyKeys is null ? $"{row}.data" : OnlyKeys($"{row}.data", "$3");
         var rows = await ListAsync(
-            """
+            $"""
             SELECT e.id,
-                   COALESCE((SELECT sum(char_length(d.data::text) + char_length(d.bases::text) + char_length(d.conflicts::text))::bigint FROM drafts d
+                   COALESCE((SELECT sum(char_length({Data("d")}::text) + char_length(d.bases::text) + char_length(d.conflicts::text))::bigint FROM drafts d
                              WHERE d.entry_id = e.id AND (d.changeset_id IS NULL OR d.changeset_id = $2)), 0)
-                 + COALESCE((SELECT sum(char_length(v.data::text))::bigint FROM versions v
+                 + COALESCE((SELECT sum(char_length({Data("v")}::text))::bigint FROM versions v
                              WHERE v.id IN (SELECT p.published_version_id FROM parts p WHERE p.entry_id = e.id AND p.published_version_id IS NOT NULL)), 0)
-                 + COALESCE((SELECT sum(char_length(v.data::text))::bigint FROM (
+                 + COALESCE((SELECT sum(char_length({Data("v")}::text))::bigint FROM (
                        SELECT DISTINCT ON (v.entry_id, v.locale) v.id, v.data
                        FROM versions v JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale
                        WHERE p.entry_id = e.id AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published'
                        ORDER BY v.entry_id, v.locale, v.number DESC) v), 0)
             FROM entries e WHERE e.id = ANY($1)
             """,
-            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(ids), Sql.Uuid(changeset)).ConfigureAwait(false);
+            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, [Sql.UuidArray(ids), Sql.Uuid(changeset), .. onlyKeys is null ? Array.Empty<NpgsqlParameter>() : [Sql.TextArray(onlyKeys)]]).ConfigureAwait(false);
         return rows.ToDictionary(r => r.Id, r => r.Size);
     }
 

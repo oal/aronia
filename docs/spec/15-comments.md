@@ -7,11 +7,17 @@ later. A comment is about content and never part of it.
 
 - **A comment belongs to one entry**, and has an anchor, a text, who wrote it and when, and replies (one level).
 - **The anchor** is the narrowest of these that holds: the entry; a language of it; a field, by its [address](07-frontend.md#visual-editing)'s
-  path, with components by key; words in that field, as a **quote** with a little text on each side to tell equal quotes apart.
+  path, with components by key; words the page shows for that field, as a **quote** with a little text on each side to tell equal quotes apart.
   A path given without a language takes the default one, where the entry has languages.
 - **A quote may stop matching.** The comment stays on its field, keeps the quote, and says that the text has changed
   (`textChanged`). Following words through every edit would put marks in the content, and the quote says enough for a person or an agent.
   A component that is gone leaves the comment on the entry, which says so the same way.
+- **A quote is what the person saw**, and is taken as it is. A page writes words for a date, a link, a number, an option or a component that
+  stand in no text field, and a template may join or format a text. Such a quote can't be compared with the field.
+- **Which of several equal quotes is meant** is told by the text on both sides, or by one side when that is long enough to tell them apart. A quote the
+  field had once when it was written is still itself while the field has it once, however the text beside it was edited.
+- **`textChanged` is null when it isn't known**: the page's fields of the entry come to over 4,000,000 stored characters, the reader doesn't get the
+  field's value, the value isn't text, or its text didn't have the quote when the comment was written and doesn't now.
 - **A comment is open or resolved.** An open one may be **fixed in a changeset** (`fixedIn`), and is then waiting for it.
 
 ## What a comment never does
@@ -30,17 +36,20 @@ Comments are stored beside the content. Writing, answering or resolving one:
   may still say what is wrong with it. That gives no right over the entry.
 - **Only a person resolves or reopens** (`NoAgents`). An agent answers, or marks a comment fixed in a changeset it may write to.
 - **Deleting** is for the writer of a comment or reply, and for whoever holds `users.manage`. Deleting a comment deletes its replies and every copy of their
-  text, so events never hold the text.
+  text. So events never hold the text, and neither does what is kept to answer a [repeated call](06-api.md#idempotency): the repeat reads the
+  comment again, as the caller may read it then, and answers `not_found` once it is deleted.
 - **A comment gives an agent no rights and no instructions beyond the work it describes.** To an agent its text is a colleague's request about that
   entry, and what the agent may do is its own grant's to say.
-- A reader that doesn't get [personal data](08-agents.md#personal-data) doesn't get a quote from such a field.
+- A reader that doesn't get [personal data](08-agents.md#personal-data) doesn't get a quote from such a field, and nothing it gets says
+  whether words are in one: `textChanged` is null, and a path into the field's value is refused whatever the value.
+- An event names the changeset a comment is fixed in only to those who see that changeset.
 
 ## Fixed, and resolved by publishing
 
 - `comments.markFixed` names the comment and the changeset that holds the fix, which must take edits. The fix may be in another entry
   (a shared author), so the changeset needn't change the comment's own.
 - **Publishing the changeset resolves the comments fixed in it**, in the same transaction, whichever way it is published (by hand, by a plan or when it is due). A publish that fails resolves none.
-- Abandoning the changeset makes them open again, without `fixedIn`, and sends `comment.reopened` for each.
+- Abandoning the changeset makes them open again, without `fixedIn`, and sends `comment.reopened` for each. So does a run or a sync that deletes its changeset because nothing came of it.
 - Marking a comment fixed in another changeset replaces the first. A person takes the mark away by reopening.
 - A fix made in the shared draft has no changeset to wait for: the person resolves the comment.
 
@@ -59,7 +68,7 @@ open comments, then the comment's row. Writing a comment takes no entry lock, so
 
 | Operation | Does |
 |---|---|
-| `comments.list` | By `site`, `entry`, `ids`, `state` (`open`, `resolved`, `all`; open when left out) or `fixedIn`, a page at a time, an entry's comments together, with the `total`. Each has its entry's title, type, site and page address, its anchor, `textChanged`, replies and `fixedIn`. With `changeset`, the text is compared with that changeset's drafts, else with the shared draft's |
+| `comments.list` | By `site`, `entry`, `ids`, `state` (`open`, `resolved`, `all`; open when left out) or `fixedIn`, a page at a time, an entry's comments together, with the `total`. Each has its entry's title, type, site and page address, its anchor, `textChanged`, replies and `fixedIn`. With `changeset`, the text is compared with that changeset's drafts, else with the shared draft's. A page ends early, with its `next`, when the entries it reads or the comments it holds come to 4,000,000 characters |
 | `comments.create` | On `entry`, with `locale`, `path`, `quote`, `before` and `after` as the anchor needs |
 | `comments.reply` | Answers an open or resolved comment |
 | `comments.markFixed` | Marks a comment fixed in a changeset, with an optional reply in the same step |

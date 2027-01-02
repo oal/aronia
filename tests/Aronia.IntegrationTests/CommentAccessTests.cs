@@ -186,6 +186,7 @@ public sealed class CommentAccessTests
         await using var host = await StartAsync();
         var author = await Entries.CreateAsync(host, new JsonObject { ["type"] = "author", ["fields"] = new JsonObject { ["name"] = "Kari", ["email"] = "kari@private.example" } });
         await Comments.CreateAsync(host, author, anchor: new() { ["path"] = "email", ["quote"] = "private", ["before"] = "kari@", ["after"] = ".example" });
+        host.Clock.Advance(TimeSpan.FromSeconds(1));
         var open = await Comments.CreateAsync(host, author, anchor: new() { ["path"] = "name", ["quote"] = "Kari" });
         using var reader = host.CreateAuthoringClient();
         reader.DefaultRequestHeaders.Add("Aronia-Client", Withholding);

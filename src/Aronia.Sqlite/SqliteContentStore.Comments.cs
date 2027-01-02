@@ -9,11 +9,11 @@ namespace Aronia.Sqlite;
 internal sealed partial class SqliteContentStore
 {
     private const string CommentColumns = "c.id, c.entry_id, c.site_id, c.locale, c.path, c.quote, c.quote_before, c.quote_after, c.body, c.author, c.agent, c.created_at, " +
-        "c.fixed_in, c.fixed_by, c.fixed_agent, c.fixed_at, c.resolved_by, c.resolved_at";
+        "c.fixed_in, c.fixed_by, c.fixed_agent, c.fixed_at, c.resolved_by, c.resolved_at, c.quoted";
 
     private static CommentRow MapComment(SqliteDataReader r) =>
         new(r.GetGuid(0), r.GetGuid(1), r.GetText(2), r.GetText(3), r.GetText(4), r.GetText(5), r.GetText(6), r.GetText(7), r.GetString(8), r.GetActor(9), r.GetBoolean(10), r.GetTime(11),
-            r.GetUuid(12), r.IsDBNull(13) ? null : r.GetActor(13), r.GetBoolean(14), r.GetTimeOrNull(15), r.IsDBNull(16) ? null : r.GetActor(16), r.GetTimeOrNull(17));
+            r.GetUuid(12), r.IsDBNull(13) ? null : r.GetActor(13), r.GetBoolean(14), r.GetTimeOrNull(15), r.IsDBNull(16) ? null : r.GetActor(16), r.GetTimeOrNull(17)) { Quoted = r.IsDBNull(18) ? null : r.GetInt32(18) };
 
     private static (string Where, List<SqliteParameter> Parameters) Matching(CommentFilter filter)
     {
@@ -75,6 +75,10 @@ internal sealed partial class SqliteContentStore
         commentIds.Count == 0 ? [] : await ListAsync("SELECT id, comment_id, body, author, agent, created_at FROM comment_replies WHERE comment_id IN (SELECT value FROM json_each($1)) ORDER BY comment_id, created_at, id",
             r => new CommentReplyRow(r.GetGuid(0), r.GetGuid(1), r.GetString(2), r.GetActor(3), r.GetBoolean(4), r.GetTime(5)), ct, Sql.UuidArray(commentIds)).ConfigureAwait(false);
 
+    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetCommentReplySizesAsync(IReadOnlyCollection<Guid> commentIds, CancellationToken ct) =>
+        (await ListAsync("SELECT comment_id, sum(length(body)) FROM comment_replies WHERE comment_id IN (SELECT value FROM json_each($1)) GROUP BY comment_id",
+            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(commentIds)).ConfigureAwait(false)).ToDictionary(r => r.Id, r => r.Size);
+
     public async ValueTask<CommentRow?> GetCommentAsync(Guid id, bool lockRow, CancellationToken ct)
     {
         if (lockRow)
@@ -98,9 +102,9 @@ internal sealed partial class SqliteContentStore
         {
             throw Fail.NotFound(NotFoundReason.Entry, $"There is no entry '{comment.EntryId}'.", "It was deleted for good meanwhile.");
         }
-        await ExecuteAsync("INSERT INTO comments (id, entry_id, site_id, locale, path, quote, quote_before, quote_after, body, author, agent, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+        await ExecuteAsync("INSERT INTO comments (id, entry_id, site_id, locale, path, quote, quote_before, quote_after, body, author, agent, created_at, quoted) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
             ct, Sql.Uuid(comment.Id), Sql.Uuid(comment.EntryId), Sql.Text(comment.SiteId), Sql.Text(comment.Locale), Sql.Text(comment.Path), Sql.Text(comment.Quote),
-            Sql.Text(comment.Before), Sql.Text(comment.After), Sql.Text(comment.Body), Sql.Actor(comment.Author), Sql.Bool(comment.Agent), Sql.Time(comment.CreatedAt)).ConfigureAwait(false);
+            Sql.Text(comment.Before), Sql.Text(comment.After), Sql.Text(comment.Body), Sql.Actor(comment.Author), Sql.Bool(comment.Agent), Sql.Time(comment.CreatedAt), Sql.Int(comment.Quoted)).ConfigureAwait(false);
     }
 
     public async ValueTask UpdateCommentAsync(CommentRow comment, CancellationToken ct) =>

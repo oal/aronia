@@ -34,8 +34,8 @@ internal sealed class ListCommentsHandler : IOperationHandler<ListComments, Comm
         var limit = op.Limit ?? 50;
         var total = await ctx.Content.CountCommentsAsync(filter, ct).ConfigureAwait(false);
         var rows = await ctx.Content.ListCommentsAsync(filter, after, limit + 1, ct).ConfigureAwait(false);
-        var items = await CommentViews.BuildAsync(ctx, [.. rows.Take(limit)], op.Changeset, ct).ConfigureAwait(false);
-        return new CommentList(items, total, rows.Count > limit ? EncodeCursor(rows[limit - 1]) : null);
+        var items = await CommentViews.BuildLeadingAsync(ctx, [.. rows.Take(limit)], op.Changeset, ct).ConfigureAwait(false);
+        return new CommentList(items, total, rows.Count > items.Count ? EncodeCursor(rows[items.Count - 1]) : null);
     }
 
     private static string EncodeCursor(CommentRow row) => string.Create(CultureInfo.InvariantCulture, $"{row.EntryId:N}.{row.CreatedAt.UtcTicks}.{row.Id:N}");
@@ -64,26 +64,25 @@ internal sealed class CreateCommentHandler : IOperationHandler<CreateComment, Co
         }
         var loaded = await EntryLoader.LoadAsync(ctx, op.Entry, lockEntry: false, ct, layer: op.Changeset).ConfigureAwait(false);
         var locale = op.Locale is not null || op.Path is not null ? EntryLoader.ResolveLocale(ctx, loaded.Entry, loaded.Type, op.Locale) : null;
+        int? quoted = null;
         if (op.Path is { } path)
         {
-            if (CommentText.Missing(loaded, locale, path) || CommentText.Find(loaded.Type, loaded.CurrentFields(locale), path) is not var (field, _))
+            // What is inside a value the actor doesn't get isn't told from what isn't.
+            var inside = path.AsSpan().ContainsAny('.', '[') && CommentText.Withheld(ctx.Actor, loaded.Type, path);
+            if (inside || CommentText.Missing(loaded, locale, path) || CommentText.Find(loaded.Type, loaded.CurrentFields(locale), path) is not var (_, words))
             {
                 throw Fail.Usage(UsageReason.BadPath, $"The entry has nothing at the path '{path}'{(locale is null ? "" : $" in '{locale}'")}.",
                     "Use a field's path as entries.get shows it, with components by key, or leave 'path' out to comment on the entry.",
                     [new ProblemError("/path", "badPath", "names no field of the entry")]);
             }
-            if (op.Quote is not null && !CommentText.Holds(field))
-            {
-                throw Fail.Usage(UsageReason.BadInput, $"The field at '{path}' has no text to quote.", "Leave 'quote' out to comment on the field.",
-                    [new ProblemError("/quote", "badInput", "only from a text or rich text field")]);
-            }
+            quoted = op.Quote is null || words is null ? null : CommentText.Count(words, Clean(op.Quote)!);
         }
         if (await ctx.Content.CountOpenCommentsForUpdateAsync(loaded.Entry.Id, ct).ConfigureAwait(false) >= CommentLimits.OpenPerEntry)
         {
             throw CommentRules.TooManyOpen();
         }
         var row = new CommentRow(ctx.NewId(), loaded.Entry.Id, loaded.Entry.SiteId, locale, op.Path, Clean(op.Quote), Clean(op.Before), Clean(op.After), CommentRules.Body(op.Body),
-            ctx.Actor.ToRef(), ctx.Actor.Agent, ctx.Now);
+            ctx.Actor.ToRef(), ctx.Actor.Agent, ctx.Now) { Quoted = quoted };
         await ctx.Content.InsertCommentAsync(row, ct).ConfigureAwait(false);
         CommentRules.Emit(ctx, Events.EventTypes.CommentCreated, row, loaded.Entry);
         return await CommentViews.BuildOneAsync(ctx, row, op.Changeset, ct).ConfigureAwait(false);
