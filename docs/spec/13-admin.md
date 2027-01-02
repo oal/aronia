@@ -43,7 +43,7 @@ Sections, actions and fields the person may not use are hidden or disabled, from
 | **Assistant** | [The assistant](#the-assistant-m22), only on a host that has one and for a person who may use it |
 
 Its foot, under every tab, has [extension sections](#extensions) in the order the host registers them, [Forms](#forms) among them, [Statistics](#statistics), [People](#people) and [System](#system), each only for those who have it,
-and the person's menu with [Settings](#settings) and Sign out.
+and the person's menu with [Settings](#settings), [Help](#help) and Sign out.
 
 - **Beside the page from 1180 px, over it below that.** Over the page it is closed on every load, and the page behind it is `inert`.
   Picking something, another page showing, Escape or a press on the page closes it.
@@ -55,11 +55,11 @@ and the person's menu with [Settings](#settings) and Sign out.
   forgotten, and the assistant is never pushed away.
 
 **The bar**, from the left: the button for the panel, the address as steps, the modes, the save state, the
-[Edits go to](#where-edits-go) switch and the main action. There is at most one main action. The panel's button shows how many reviews wait,
+[Edits go to](#where-edits-go) switch and the main action. The panel's button shows how many reviews wait,
 and that the assistant waits while the panel is closed.
 
 - **Its shape goes by the room there is, measured in the text's own size**, so larger text gets the smaller shape and parts never
-  cover each other. A long title is cut with an ellipsis, never the action.
+  cover each other.
 - **F6** goes from the panel to the page, to the bar and to the entry's open drawer, and Shift+F6 the other way. Each part gets the focus
   where it last had it.
 - After a change of page the focus moves to the new page's main heading, so a screen reader hears where it is. A skip link leads to
@@ -77,9 +77,9 @@ What needs the person now, and what they were doing. The sections come in this o
 6. The first findings of [Statistics](#statistics), and a link to all changesets.
 
 - **A changeset is in one section only**, so nothing looks like two jobs.
+- With nothing at all it says how to begin.
 - **An entry's row opens it in the shared draft**, and says so when that leaves the changeset the tab works in. It opens in Edit, with the caret at the
   end of the text ([Write mode](#write-mode)).
-- With nothing at all it says how to begin, with New content.
 
 `/admin` opens the site's first page that the person may read. Where there is none, a plain welcome says how to begin.
 
@@ -97,6 +97,11 @@ first: rich text, where it is the link picker, and an open dialog.
 - **The entries opened lately** show before anything is typed. Each opens in the layer it was opened in. They are kept per
   person in the browser. Signing out forgets everyone's.
 
+### Help
+
+The person's menu leads to the editor guide on the website and to its chapter about what is open, each in a new tab. The guide is in English,
+and the admin's other languages say so.
+
 ### On a phone
 
 - The page comes first, with the panel closed. The panel covers the page down to the bar.
@@ -104,7 +109,7 @@ first: rich text, where it is the link picker, and an open dialog.
   Editing has one **Edit** button, lit while the person edits. Pressed again it goes back to browsing.
 - **What is fixed at the window's foot stands on the on-screen keyboard**, and the control or the line being typed in stays in view.
 - **The text's tools** come over the bar with the caret, on one row that scrolls sideways.
-- Targets are 44 px, and inputs have text of at least 16 px, since iOS zooms in on smaller ones.
+- Inputs have text of at least 16 px, since iOS zooms in on smaller ones.
 - **In a low window** (a phone on its side) what is otherwise kept in place scrolls with the rest. While the keyboard is up there, the text's tools take the bar's place. The bar keeps it while something typed isn't saved or waits for a choice.
 
 ### One person per page
@@ -197,7 +202,7 @@ it first, so that the reference publishes too.
 ### Layout
 
 The entry has the **stage**: its page, on the real site, from the window's top to the bar. The form generated from the model is in a
-[drawer](#the-drawer), closed at first. There is no header and no toolbar over the page. What has the stage is one of three:
+[drawer](#the-drawer), closed at first. What has the stage is one of three:
 
 - **The page** ([Preview](#preview)). An entry without a page of its own (an author, a menu) shows the page that uses it. Where several do, the
   person picks one.
@@ -264,6 +269,17 @@ A strip over the bar says what the person must know now, whatever has the stage:
 changes that aren't saved. In a changeset that waits for approval, or has it, it says who asked or approved and when, with their message, who [can approve it](09-security.md#who-can-approve), and what
 editing does: the request goes on waiting, but an approval has to be given again. It leads to the review, and to taking one's own request back. What is always so of the entry stands at the top of the form: that it can only be read and why, or that its
 site has no preview.
+
+### Tips
+
+There is no tour. A line on the bar explains one of its buttons the first time it matters, with an arrow to it and a ring around it:
+
+- **Edit**, when a page is open in Browse.
+- **Publish…** or **Ask for approval…**, once an edit is saved and the person has paused.
+- **The [Edits go to](#where-edits-go) switch**, when the tab works in a changeset.
+
+One shows at a time, and none comes while something lies over the page. **Got it** ends a tip for good, as does pressing Edit
+or Publish…. What a person has seen is kept in the browser. A tip is announced, and never takes the focus.
 
 ### Write mode
 
@@ -1037,14 +1053,13 @@ and approval decisions still come from dry runs.
 
 The UI language is the person's preference (`users.setPreferences`, stored on the user), else the browser's
 in order (its `Accept-Language` on the host's pages, `navigator.languages` in the admin), with `no` and `nn`
-counted as `nb`, else English. Emails use
-the recipient's; an invitation the language it was sent in. The form's locale is the content's.
+counted as `nb`, else English. The form's locale is the content's.
 
 - **Only the person sets their preference.** An agent acting for them reads it and is refused (`personRequired`) when it tries to set it. An actor without a stored user, such as a service token, has none
   (`preferences: null`) and is refused with `userRequired`.
 - **An invitation's `language`** becomes the invited person's preference. Inviting again sets it again.
 - **A change** writes `user.preferencesChanged` to the audit log.
-- `no` and `nn` choose `nb`. In the admin, a shipped language anywhere in the browser's list comes before that. The choice also sets the page's `lang`.
+- In the admin, a shipped language anywhere in the browser's list comes before `no` and `nn` as `nb`. The choice also sets the page's `lang`.
 - **A problem's `detail` and `hint`** come from the host in English. The admin has its own words for the reasons.
 - **The host's pages** use the language of the person they know, else `Accept-Language`. The invitation page and email are in the invitation's language, a recovery email in the person's.
   A refusal is shown in the page's language, while logs and the API have English. Dates and lists are written
@@ -1052,18 +1067,14 @@ the recipient's; an invitation the language it was sent in. The form's locale is
 
 ## Look and layout
 
-Few colours, quiet layouts, the content leading. The product brief is `packages/admin/PRODUCT.md`, and the design system, with its tokens and
-components, is `packages/admin/DESIGN.md`.
+The product brief is `packages/admin/PRODUCT.md`, the design system `packages/admin/DESIGN.md`.
 
-- **The frame** is a light panel on the left and a dark bar along the foot of the window ([Structure](#structure)). The stage has no frame around the page. Forms and lists stand on
-  white panels with hairline borders, never cards inside cards.
+- Forms and lists stand on white panels with hairline borders, never cards inside cards.
 - **Where edits go is a colour.** Working in any changeset gives the bar a teal edge and fills the switch, and teal marks what the changeset changes. The shared draft is neutral.
 - **Agents** are named, with a spark beside the name. They get no colour of their own.
 - **Attention** (a conflict to decide, a problem to fix) is amber, errors are red, and green is used sparingly. No state is told by colour alone.
-- **Type** is Figtree, bundled with the admin and its licence, for everything but code. No label is set in capitals.
-- **Light and dark** follow the system.
+- Light and dark follow the system.
 - **The host's own pages** (sign-in, invitations, consent) have the admin's tokens, font and mark from `/auth/assets/`, since their CSP allows no inline style.
-
 
 ## Accessibility
 
@@ -1082,9 +1093,8 @@ WCAG 2.2 AA, in English and Norwegian, light and dark.
 
 ## Build and test
 
-- `packages/admin` and `packages/forms-admin` are private, built by `Aronia.Admin` and `Aronia.Forms` and embedded, never committed ([AGENTS.md](../../AGENTS.md)); their files are under `/admin/static/`, all other `/admin/…` addresses are the router's.
+- `packages/admin` and `packages/forms-admin` are private, built by `Aronia.Admin` and `Aronia.Forms` and embedded; their files are under `/admin/static/`, all other `/admin/…` addresses are the router's.
 - The page is configured by the `aronia-config` meta tag (shipped languages, assistant). Each site's preview address is `sites.list`'s; the admin origin in a preview link is the page's own, which the host confirms from `Aronia:Admin:Origin` or its issuer.
-- Heavy parts load when first opened ([above](#pages-that-load-when-opened)); the script every page waits for holds none.
 
 ## Later
 

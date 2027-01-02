@@ -347,7 +347,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 
 ## Elevation & Depth
 
-Mostly flat, with a hairline lift. Depth is a white panel on the cool ground plus a border; shadows are faint and grow
+Depth is a white panel on the cool ground plus a border; shadows grow
 only for what floats.
 
 ### Shadow Vocabulary
@@ -497,6 +497,11 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   `--bar-cs` edge, an agent's changeset with the spark. Closed: `--bar-attn-soft` with the alert icon. Its menu opens upwards. Its words are its
   accessible description. A document has no switch and no teal edge (`data-plain`): what is changed there is changed at once.
 
+### The tip on the bar
+- A line (`.editor-tip`, 48 px, `--text-sm`, its title 600) under the text's tools, in `--bar-ink` with `--bar-2` text in
+  both themes; about a changeset `--bar-cs-ink` with `--bar-cs-soft`. Its button (`data-tip`) has a 3 px ring in the line's color, and an arrow
+  goes down from the line over that button.
+
 ### Popovers, menus and dialogs
 - White, 10 px, `--shadow-lg`; items 36 px with 4 px corners, focused on `--hover`, a violet outline when focus is
   visible. Modals over `--overlay`.
@@ -507,8 +512,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
   title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
   ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the
-  lists under it have a 600 heading. A row that stops the publish stays ticked, and its notice says to untick it. An entry that needs another one says which, linked, with a
-  small **Tick both**, as wide as its words, where ticking that one would do. What stopped a step is at the top. The primary button is last and counts what is
+  lists under it have a 600 heading. **Tick both** is small, as wide as its words. What stopped a step is at the top. The primary button is last and counts what is
   ticked; on a phone the buttons widen to fill their lines. Schedule and Ask for approval replace the list, with Back in
   Cancel's place.
 - **A date to schedule for** (`.schedule-date`) has its weekday in `--text-2` beside it.
@@ -516,8 +520,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   a change wraps: a phone widens the whole page to the widest line, and a dialog then opens in the middle of that, out of sight.
 - **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
   it, in place of its form. The URL in a read-only `.input` (mono, `--text-sm`; focusing selects it) beside a secondary
-  Copy button that turns to Copied with a check; a status line under it says so, or that the clipboard refused. Then until
-  when it works, and a warning that whoever opens it signs in as the person. Done is the only action.
+  Copy button that turns to Copied with a check; a status line under it says so, or that the clipboard refused. Done is the only action.
 - **A secret shown once** (`SecretDialog`, a new webhook's signing secret): `HandedLink`'s field, Copy and status line,
   with one action, "I have copied it".
 - **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a
@@ -683,7 +686,7 @@ the publish dialog is done: that it is live, or which changeset the work went to
 ### Don't:
 - **Don't** give a changeset, an agent or a person a colour of their own (a site's tint is only its mark's).
 - **Don't** write a `style` attribute or inline `<style>` (the CSP blocks them; TipTap is made with `injectCSS: false`).
-- **Don't** put a card inside a card, or set labels in capitals.
+- **Don't** put a card inside a card.
 - **Don't** use the berry anywhere but the mark, or teal for anything but where edits go.
 - **Don't** show the preview at a width the site wasn't designed for.
 - **Don't** use emoji or icon fonts for icons; draw them in `icons.tsx`.

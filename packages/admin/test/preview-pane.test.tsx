@@ -858,7 +858,8 @@ describe("the preview pane", () => {
   it("keeps the field an address names when the tab works in a request it doesn't name", async () => {
     const changeset = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e22";
     writeWorkingIn(changeset);
-    const router = await open(host({ closed: changeset }), `/admin/entries/${ID}?locale=en&field=summary`);
+    // It stays open, or the tab goes back to the shared draft and the address with it.
+    const router = await open(host({ closed: changeset, closedAs: "open" }), `/admin/entries/${ID}?locale=en&field=summary`);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("textbox", { name: /^Summary/ })), { timeout: 3000 });
     expect(router.state.location.search).toMatchObject({ locale: "en", changeset, field: "summary" });
   });

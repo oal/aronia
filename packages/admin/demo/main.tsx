@@ -10,6 +10,7 @@ import { createMemoryHistory, RouterProvider } from "@tanstack/react-router";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { AppProvider, AppRoot } from "../src/app.js";
+import { TIPS, writeTips } from "../src/model/tips.js";
 import { createAdminRouter } from "../src/router.js";
 import { fakeHost, servicesFor, type FakeHost } from "../testing/fakeHost.js";
 import { FORMS_EXTENSION, serveFormsExtension } from "../testing/formsExtension.js";
@@ -38,6 +39,8 @@ try {
   sessionStorage.removeItem("aronia:translation");
   // The drawer closed, as the first time.
   localStorage.removeItem(`aronia:drawer:${ingrid.id}`);
+  // No tips: the docs' pictures show the admin as it is every day.
+  for (const id of [ingrid.id, people.ola.id]) writeTips(id, TIPS);
 } catch {
   // Without storage the editor follows the address's changeset.
 }

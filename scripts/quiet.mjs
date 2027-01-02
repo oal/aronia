@@ -79,3 +79,22 @@ export async function gotoQuiet(page, url, options = {}) {
   await tracker.quiet();
   return response;
 }
+
+/**
+ * The editor's tips (docs/spec/13-admin.md#tips) as seen by everyone, in every page of this browser: they come and go by what a person has
+ * done before, and would be in the flows' pictures. `packages/admin/test/tips.test.tsx` has the tips themselves.
+ */
+export function withoutTips(browser) {
+  const newContext = browser.newContext.bind(browser);
+  browser.newContext = async (options) => {
+    const context = await newContext(options);
+    await context.addInitScript(() => {
+      const getItem = Storage.prototype.getItem;
+      Storage.prototype.getItem = function (key) {
+        return String(key).startsWith("aronia:tips:") ? '["publish","request","edit"]' : getItem.call(this, key);
+      };
+    });
+    return context;
+  };
+  return browser;
+}

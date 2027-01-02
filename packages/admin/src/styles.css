@@ -2353,6 +2353,18 @@ a.row-title:hover {
 .menu-popover {
   min-width: 240px;
 }
+.menu-heading {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--text-2);
+  font-size: var(--text-sm);
+}
+a.menu-item {
+  text-decoration: none;
+}
+.menu-item > .menu-item-end {
+  margin-left: auto;
+  color: var(--text-2);
+}
 .menu-header {
   display: grid;
   gap: 2px;
@@ -6560,6 +6572,102 @@ img.ProseMirror-separator {
     --tools-height: 53px;
   }
 }
+/* A tip about one of the bar's buttons, right on the bar and in the bar's light colours in both themes. The button (`data-tip`) has a ring in
+   the line's color, and the line's arrow points at it. */
+.editor-tip {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: 48px;
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--border-strong);
+  background: var(--bar-ink);
+  color: var(--bar-2);
+  font-size: var(--text-sm);
+}
+.editor-tip p {
+  max-width: 76ch;
+  margin: 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+/* Beside its button, which for these two is at the bar's end. */
+.editor-tip:is([data-tip-shown="publish"], [data-tip-shown="request"]) {
+  justify-content: flex-end;
+}
+.editor-tip[data-tip-shown="request"] {
+  background: var(--bar-cs-ink);
+  color: var(--bar-cs-soft);
+}
+.editor-tip-close {
+  flex: none;
+  border-color: currentcolor;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.editor-tip-close:hover {
+  background: rgb(255 255 255 / 0.6);
+}
+.editor-tip-close:focus-visible {
+  outline: 2px solid currentcolor;
+  outline-offset: 2px;
+}
+:root:has(.editor-tip[data-tip-shown="edit"]) .bar [data-tip="edit"],
+:root:has(.editor-tip[data-tip-shown="publish"]) .bar [data-tip="publish"],
+:root:has(.editor-tip[data-tip-shown="request"]) .bar [data-tip="request"] {
+  --tip: var(--bar-ink);
+  position: relative;
+  z-index: 1;
+  box-shadow: 0 0 0 3px var(--tip);
+}
+:root:has(.editor-tip[data-tip-shown="request"]) .bar [data-tip="request"] {
+  --tip: var(--bar-cs-ink);
+}
+/* The focus goes outside the ring, with the bar showing between them. */
+:root:has(.editor-tip) .bar [data-tip]:focus-visible {
+  outline-offset: 5px;
+}
+@media (forced-colors: active) {
+  .editor-tip {
+    border-bottom: 3px solid Highlight;
+  }
+  :root:has(.editor-tip[data-tip-shown="edit"]) .bar [data-tip="edit"]:not(:focus-visible),
+  :root:has(.editor-tip[data-tip-shown="publish"]) .bar [data-tip="publish"]:not(:focus-visible),
+  :root:has(.editor-tip[data-tip-shown="request"]) .bar [data-tip="request"]:not(:focus-visible) {
+    outline: 3px solid Highlight;
+  }
+}
+/* Under the line and over the button, however far down in the bar the button is. A browser without anchors has the ring alone. */
+@supports (anchor-name: --a) {
+  :root:has(.editor-tip[data-tip-shown="edit"]) .bar [data-tip="edit"],
+  :root:has(.editor-tip[data-tip-shown="publish"]) .bar [data-tip="publish"],
+  :root:has(.editor-tip[data-tip-shown="request"]) .bar [data-tip="request"] {
+    anchor-name: --tip-button;
+  }
+  :root:has(.editor-tip) .bar::after {
+    position: absolute;
+    z-index: 2;
+    top: 0;
+    left: calc(anchor(--tip-button center) - 12px);
+    width: 24px;
+    height: 11px;
+    background: var(--bar-ink);
+    clip-path: polygon(0 0, 100% 0, 50% 100%);
+    pointer-events: none;
+    content: "";
+  }
+  :root:has(.editor-tip[data-tip-shown="request"]) .bar::after {
+    background: var(--bar-cs-ink);
+  }
+  @media (forced-colors: active) {
+    :root:has(.editor-tip[data-tip-shown]) .bar::after {
+      background: Highlight;
+      forced-color-adjust: none;
+    }
+  }
+}
 /* On a phone the tools come with the caret, in the bar's colours; the document's foot gives them their room. */
 @media (max-width: 820px) {
   .editor-tools {
@@ -8455,7 +8563,7 @@ img.ProseMirror-separator {
 :root[data-field-drawer] .app .bar {
   visibility: hidden;
 }
-:root[data-field-drawer] .editor-tools {
+:root[data-field-drawer] :is(.editor-tools, .editor-tip) {
   display: none;
 }
 .field-drawer {
@@ -12889,6 +12997,8 @@ table.redirect-table th:nth-child(2) {
     top: 0;
     z-index: 2;
   }
+  .editor-tip,
+  .bar::after,
   .editor-tools:not(:has(.rt-toolbar)),
   .editor:has(.editor-tools .rt-toolbar) .editor-strip {
     display: none;

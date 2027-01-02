@@ -17,7 +17,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { deflateSync } from "node:zlib";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { quiet, trackContext } from "./quiet.mjs";
+import { quiet, trackContext, withoutTips } from "./quiet.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // Read when first used: the table of parts below is imported (and printed) without the workspace being installed.
@@ -5078,7 +5078,7 @@ if (standalone && process.argv[2] === "--ran") {
   const [pwDir, work] = process.argv.slice(2);
   const host = process.env.E2E_HOST ?? "http://localhost:5184";
   const { chromium } = await import(pathToFileURL(join(pwDir, "node_modules/playwright-core/index.mjs")).href);
-  const browser = await chromium.launch({ headless: true, args: ["--font-render-hinting=none"] });
+  const browser = withoutTips(await chromium.launch({ headless: true, args: ["--font-render-hinting=none"] }));
   try {
     const saved = JSON.parse(readFileSync(join(work, "tour.json"), "utf8"));
     const files = await tour({ browser, host, storageState: join(work, "state.json"), out: join(root, "artifacts/admin-shots/m16"), review: saved.review, open: saved.open });

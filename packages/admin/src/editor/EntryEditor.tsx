@@ -48,6 +48,7 @@ import { FormNotices, OtherEntryNote, StripNotices } from "./EditorNotices.js";
 import { AddressNeeds } from "./preview/AddressNeeds.js";
 import { EditHere, writable } from "./preview/EditHere.js";
 import { NoEntryHere } from "./preview/NoEntryHere.js";
+import { EditorTip, useEditorTip, useSavedAndPaused, useStageCovered } from "./EditorTip.js";
 import { EditorLayout, useEditorFrame, type PaneSpec, type StageView } from "./EditorStage.js";
 import { EntryPanel } from "./EntryPanel.js";
 import { useLeaveCheck } from "./leave.js";
@@ -1508,6 +1509,40 @@ function Editor({
                     icon: publishAction === "request" ? "review" : "check",
                     disabled: saving.state === "unsaved",
                   };
+  // The tips about the bar, for who can write here: each while the button it is about is there, and no other page has the stage.
+  const tipped = canWrite && away === null && !covered && !frame.pending;
+  const wroteHere = useSavedAndPaused(saving.savedAt, saving.state === "saved");
+  const under = useStageCovered(frame.tip);
+  const { tip, see } = useEditorTip(
+    me?.user.id ?? null,
+    {
+      edit: tipped && ownStage !== null && mode === "browse" && modes.includes("edit"),
+      publish: tipped && wroteHere && main?.kind === "publish",
+      request: tipped && target.changeset !== null && workingState.state === "open",
+    },
+    field !== null || under,
+  );
+  // Going from Browse to Edit is what its tip asks for, whether it showed or not. Until the stage is known, so isn't the mode.
+  const wasIn = useRef<EditorMode | null>(null);
+  useEffect(() => {
+    if (ownStage === null) return;
+    // (Browse going away because no page shows the entry any more is nobody's press.)
+    if (wasIn.current === "browse" && mode === "edit" && modes.includes("browse")) see("edit");
+    wasIn.current = mode;
+  }, [mode, ownStage]);
+  const tipWords =
+    tip === "edit"
+      ? { title: t("tip.edit.title"), text: t("tip.edit", { edit: t("mode.edit") }) }
+      : tip === "request"
+        ? { title: t("tip.request.title", { title: workingState.title }), text: t("tip.request", { draft: t("working.shared") }) }
+        : {
+            title: t("tip.publish.title"),
+            text: asks || publishAction === "request" ? t("tip.publish.approval") : target.changeset !== null ? t("tip.publish.request", { title: workingState.title }) : t("tip.publish"),
+          };
+  const tipSaid = tip === null ? null : `${tipWords.title}. ${tipWords.text}`;
+  useEffect(() => {
+    if (tipSaid !== null) announce(tipSaid);
+  }, [tipSaid, announce]);
   // The text last written in, which has the caret again after a press on Try again, or when that button goes while it has the focus.
   const writtenIn = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -1530,6 +1565,7 @@ function Editor({
   };
   const onMain = () => (main?.kind === "retry" ? retry() : leaveField(goMain));
   const goMain = () => {
+    if (main?.kind === "publish") see("publish");
     if (main?.kind === "decide") decide(decisions[0]!);
     else if (main?.kind === "publish" && asks) void askNow();
     else if (main?.kind === "publish") {
@@ -1607,6 +1643,7 @@ function Editor({
           )}
         </>
       )}
+      {tip !== null ? createPortal(<EditorTip tip={tip} {...tipWords} onClose={() => see(tip)} />, frame.tip) : null}
       {needsPlace !== null && away === null && needFields.length > 0
         ? createPortal(
             <AddressNeeds
