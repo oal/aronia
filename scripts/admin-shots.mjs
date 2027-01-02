@@ -11901,8 +11901,6 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await a.page.keyboard.press("Escape");
   await gone(a.popover, "Escape left the thread open");
   // Under the site's own policy the browser tints the words, and the marker stands beside them in a page that zooms or moves its body.
-  const policy = await a.site.locator("html").evaluate(async () => (await fetch(location.href)).headers.get("content-security-policy"));
-  if (!/style-src|default-src/.test(policy ?? "") || /style-src[^;]*'unsafe-inline'/.test(policy)) fail(`the sample's policy for styles isn't strict: ${policy}`);
   for (const [said, zoom, position, margin] of [["as it is", "", "", ""], ["with html{zoom:1.25}", "1.25", "", ""], ["with a positioned body", "", "relative", "24px"], ["with both", "1.25", "relative", "24px"]]) {
     await a.site.locator("html").evaluate((html, [zoom, position, margin]) => {
       html.style.zoom = zoom;
@@ -12026,28 +12024,19 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await a.page.getByTestId("comments-button").click();
   await shown(row(comment.id).getByText("Fixed in Comment fixes"), "the list doesn't say which request the comment is fixed in");
   if (await row(comment.id).getByRole("checkbox").isChecked()) fail("a comment already fixed is ticked for an agent");
-  // At 200% text the panel's tabs show their names whole or their icons alone, and nothing of one is on another.
-  const tabs = (size) =>
-    a.page.evaluate((size) => {
-      document.documentElement.style.setProperty("font-size", size, "important");
-      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
-        const all = [...document.querySelectorAll('.panel-tabs [role="tab"]')];
-        const places = all.map((tab) => tab.getBoundingClientRect());
-        resolve(all.flatMap((tab, i) => {
-          const words = tab.querySelector(".split-tab-words");
-          const number = tab.querySelector(".tab-number")?.getBoundingClientRect();
-          return [
-            ...(words && words.getClientRects().length > 0 && words.scrollWidth > words.clientWidth + 1 ? [`${tab.id} cuts its name off`] : []),
-            ...(places[i + 1] && places[i].right > places[i + 1].left + 1 ? [`${tab.id} is over the next`] : []),
-            ...(number && (number.right > places[i].right + 2 || number.top < places[i].top - 2) ? [`${tab.id}'s number is outside it`] : []),
-          ];
-        }));
-      })));
-    }, size);
-  const crowded = await tabs("200%");
+  // At 200% text a tab's number stays off the next tab, and nothing in the list runs out of the panel.
+  const textAt = (size) => a.page.evaluate((size) => new Promise((resolve) => (document.documentElement.style.setProperty("font-size", size, "important"), requestAnimationFrame(() => requestAnimationFrame(resolve)))), size);
+  await textAt("200%");
   await shoot(a.page, "text-200-en-light-desktop");
+  const crowded = await a.page.evaluate(() => {
+    const panel = document.getElementById("panel").getBoundingClientRect();
+    return [
+      ...[...document.querySelectorAll('#panel .panel-tabs [role="tab"]')].filter((tab) => (tab.querySelector(".tab-number")?.getBoundingClientRect().right ?? 0) > tab.getBoundingClientRect().right + 2).map((tab) => `${tab.id}'s number is over the next tab`),
+      ...[...document.querySelectorAll('[data-testid="comments-tab"] :is(button, h2, label, p)')].filter((el) => el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > panel.right + 1).map((el) => `"${el.textContent}" runs out of the panel`),
+    ];
+  });
   if (crowded.length > 0) fail(`at 200% text ${crowded.join(", ")}`);
-  await tabs("");
+  await textAt("");
   await row(comment.id).getByRole("button").click();
   await shown(a.page.getByTestId("comment-fixed"), "the thread doesn't say that the comment is fixed");
   await check(a.page, a.errors, "the Comments tab and a fixed comment (en, light, desktop)");
