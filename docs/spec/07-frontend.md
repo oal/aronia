@@ -320,8 +320,7 @@ refresh got its answers.
 
 ### The admin preview pane
 
-The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame. The two talk by `postMessage`, in **protocol version 2**. A message with another version is ignored. New abilities don't raise the version: each side names what it can do in `features`, and without a feature both send what they
-sent before, so packages and admins of different versions work together.
+The admin ([13](13-admin.md#preview)) shows the site in a sandboxed frame. The two talk by `postMessage`, in **protocol version 2**. A message with another version is ignored. New abilities don't raise the version: each side names what it can do in `features`, so packages and admins of different versions work together.
 
 | Message | From | Says |
 |---|---|---|
@@ -338,8 +337,8 @@ sent before, so packages and admins of different versions work together.
 | `aronia:point` | both | choose one region without following links or editing |
 | `aronia:opened` | admin | which field is open over the page |
 | `aronia:outline`, `aronia:scrollTo` | admin | what to outline and show, when comparing |
-| `aronia:comments` | admin | the [comments](15-comments.md#in-the-admin) to mark, and the open one |
-| `aronia:marks`, `aronia:chosen`, `aronia:selection` | page | which comments it shows and where, the one pressed, and what the person selected |
+| `aronia:comments` | admin | the [comments](15-comments.md#in-the-admin) to mark, the open one, and `scale`: how small the admin draws the page, so markers keep their size |
+| `aronia:marks`, `aronia:chosen`, `aronia:selection` | page | which comments and entries it shows, the one pressed, and what the person selected |
 
 - **The overlay trusts one origin**: the link's admin origin, and only when the host confirms it (`Aronia:Admin:Origin`, else the issuer's). It never uses the referrer. The admin accepts messages only from its frame's window and origin.
 - **`aronia:focus` acts only while it follows the person's own click or key press in the frame**, so a script in the previewed site can't move the form's focus. [Edits](#editing-on-the-page) have the same rule for their start and input.
