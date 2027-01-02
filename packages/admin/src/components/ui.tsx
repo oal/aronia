@@ -160,7 +160,7 @@ export function EmptyState({ icon, title, actions, children }: { icon?: IconName
         </span>
       ) : null}
       <p className="empty-title">{title}</p>
-      {children ? <p className="empty-text">{children}</p> : null}
+      {children ? <div className="empty-text">{children}</div> : null}
       {actions ? <div className="empty-actions">{actions}</div> : null}
     </div>
   );

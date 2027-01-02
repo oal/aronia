@@ -212,7 +212,7 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 - **Midnight Bar** (`--bar` #0b0920, the site's night, `--bar-2` #252050 for what is hovered or open on it; dark #080716 / #1f1b40): the
   bar, and the person's initials in the panel. `--bar-ink` (#f1f2fb) and `--bar-dim` (#b6badc, the site's ink and ink-2) are its text,
   `--bar-line` (#6c66a6) its controls' edges and `--bar-focus` (white) its focus ring.
-- **The mark** is the Aronia berry itself (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows, with its dark-ground rim light so
+- **The mark** is the Aronia berry (`src/brand/aronia-berry.webp`, the "midnight" render the site's header shows, with its dark-ground rim light so
   its outline holds on the bar): the
   button that opens the panel. It is a picture, so no token colours it.
 
@@ -257,8 +257,8 @@ The "Berry" palette (the product is named Aronia, after the chokeberry): neutral
 **The One Changeset Colour Rule.** Every changeset is teal; a changeset has no colour of its own, and the shared draft
 is neutral (`--cs-shared*`). Teal means "edits go to a changeset" and nothing else.
 
-**The Named Agent Rule.** An agent is always shown by its name with the spark beside it (on a neutral disc as an
-avatar). It never gets a colour, a tinted box or a badge tone of its own.
+**The Named Agent Rule.** An agent is shown by its name with the spark beside it (on a neutral disc as an
+avatar). It never gets a colour, a tinted box or a badge tone.
 
 **The Site Mark Rule.** A site is shown by its name with its mark before it: its favicon, else its letters on its
 tint. The tint marks the site and nothing else: never a site's panels, rows or badges, and never a state.
@@ -314,7 +314,7 @@ A 4 px grid (`--space-1`…`--space-9`: 4, 8, 12, 16, 20, 24, 32, 40, 56). Gaps 
 - **Focus stays clear of what stays:** `scroll-padding` on `html` covers the bar, by `--bar-height`.
 - **A phone's bar** (`small` and below) is one line: the panel's button, the page's name over where edits go (one press for both, the
   "Edits go to" hidden visually), **Edit** as one button (`.bar-mode`, filled while on), the main action and "…" with the rest. Words have a
-  short form (`.bar-short`), and a save state is its icon. On the narrowest, the name has a row of its own.
+  short form (`.bar-short`), and a save state is its icon. On the narrowest, the name has a row.
 - **Phone (820 px and below, or a coarse pointer):** targets are 44 px and inputs 16 px, or iOS zooms the page. The page is first, with the
   panel closed. A dialog's buttons stay at its foot. `index.html` asks for the whole screen (`viewport-fit=cover`), so the bar, the
   panel and the stage keep clear of the safe areas.
@@ -425,7 +425,7 @@ by the text, `spark` among them.
 - **Marks** (`.tree-mark`) are 22 px squares at the row's end: a pencil on the amber of a shared draft, layers on the changeset's teal, and
   plain locks and rings. Their words are visually hidden and in the title.
 - **Actions** (`.tree-act`, 28 px, 34 × 44 px on touch) take their room when the row is hovered, focused or open. With no hover only the
-  "…" menu shows, always.
+  "…" menu shows.
 - **A folded page with the open one under it** has the `--accent-soft` fill and a 1 px `--accent` line around it, weaker than the open page's own.
 - **The rest of a level** is one line in `--accent` with the list icon ("All 2,140"), and under it a 12 px line in `--text-2` while part of
   the level isn't read.
@@ -447,17 +447,16 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   **Use image**, the one filled button. While the field can't be written the bar says why, and it is off. A chosen card has a 2 px `--accent` line and its text on `--accent-soft`.
 
 ### A document (`DocumentPage`)
-- People, Statistics, System, the person's settings and the schema plan: the section's tabs (`DocumentSection`), then one `h1` with its state as a badge beside it, a lede in
-  `--text-2`, and the parts as cards (`DocumentPart`, an `h2` in each, with its state and its own buttons on that row) or a table card, never a card in a card, `--space-5` apart. A name that leads to its page is a link in `--accent`, underlined. Tabs and page are at most `--document-width` (960 px).
-- The main action is a `BarAction` in the bar. Buttons on the page are secondary, and danger ones come last.
-- `Read` shows what loads, failed or is there; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
+- Documents: the section's tabs (`DocumentSection`, or an extension's `SectionTabs`, current by address, search ignored), then one `h1` with its state as a badge, a lede in `--text-2`, and parts as cards (`DocumentPart`, an `h2` in each, with its state and buttons) or a table card, no nesting, `--space-5` apart. Links are `--accent`, underlined; width `--document-width` (960 px).
+- `DocumentPage` puts a section's title first in the trail, linked to its first page. The main action is a `BarAction` in the bar; page buttons are secondary, danger last.
+- `Read` shows what loads, failed or is there, and `SectionHost` the same for a section; `EmptyDocument` and `NoAccess` say why there is nothing, in a card with an icon.
 
 ### Inputs / Fields
 - **Style:** 40 px, 6 px, 1 px `--control-border`, white, 16 px text; label 15 px/600 above, description in `--text-2`,
   a red `*` after a required field's label and a 16 px grey globe after a shared (invariant) one's, explained by
   `.form-legend` above the form and said in the field's `aria-describedby`; in a language other than the site's first,
   a writable shared field has "Shared by all languages" beside its globe (`.field-shared-text`, 12 px, `--text-3`),
-  always, so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
+  so focus changes nothing. It stays on the head's one line: in a head too narrow for it, and in write mode's
   empty picture place, the globe is alone. No "Optional".
 - **Focus:** violet border, a 2 px violet outline and a 4 px `--accent-soft` halo. Focus never changes what takes room:
   a message or hint that shows on focus or on leaving a field has its room beforehand (the rich text's `.rt-hint` at
@@ -466,7 +465,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   only what has it, and hides a selected component's outline.
 - **Reached field** (from the preview or Go to field, `.form-field[data-target]`): a 3 px `--accent` edge in the
   panel's gutter and a 7 % `--accent` wash across the field to the panel's edges (to a list item's edges inside one),
-  until focus or a click leaves it. A group editor's group takes the focus, without a ring of its own. A list item reached
+  until focus or a click leaves it. A group editor's group takes the focus, without a ring. A list item reached
   for a problem of its own (`.item-card[data-target]`) has the edge on its card, and its toggle takes the focus.
 - **Edited on the page** (`.form-field[data-on-page]`): the reached field's edge and wash while the preview's page
   edits the field in place, and `.field-on-page` beside the label ("Being edited on the page").
@@ -503,11 +502,12 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   visible. Modals over `--overlay`.
 - **A long dialog** (`.dialog-long`, Publish… for a changeset): its list scrolls and its buttons stay at the dialog's foot,
   over a hairline.
+- **Extension** (`extensions/shared`): `Dialog` body scrolls; a 480 px `Drawer`
+  keeps head and foot, draws its `Toast` too, and the page's live region stays.
 - **The publish dialog** (`.publish-dialog`, wide and long): rows (`.publish-row`) between hairlines, each a tick with the
   title at `--weight-medium`, then its type, state and last editor in `--text-3` under it, past the tick. What publishing a
   ticked row does is a `.publish-facts` box, and its problems a warning notice in the row. The opened entry is first; the
-  lists under it have a 600 heading. A row that stops the publish stays
-  ticked, with "Untick it to publish the rest" last in its notice. An entry that needs another one says which, linked, with a
+  lists under it have a 600 heading. A row that stops the publish stays ticked, and its notice says to untick it. An entry that needs another one says which, linked, with a
   small **Tick both**, as wide as its words, where ticking that one would do. What stopped a step is at the top. The primary button is last and counts what is
   ticked; on a phone the buttons widen to fill their lines. Schedule and Ask for approval replace the list, with Back in
   Cancel's place.
@@ -516,9 +516,8 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
   a change wraps: a phone widens the whole page to the widest line, and a dialog then opens in the middle of that, out of sight.
 - **A link handed to you** (`HandedLink`, People's invitation and recovery links): shown once in the dialog that made
   it, in place of its form. The URL in a read-only `.input` (mono, `--text-sm`; focusing selects it) beside a secondary
-  Copy button that turns to Copied with a check; a status line under it says Copied, or that the field is selected to
-  copy by hand when the clipboard refuses. Then until when it works, and a warning notice that whoever opens it signs in
-  as the person. The dialog's only action is then Done.
+  Copy button that turns to Copied with a check; a status line under it says so, or that the clipboard refused. Then until
+  when it works, and a warning that whoever opens it signs in as the person. Done is the only action.
 - **A secret shown once** (`SecretDialog`, a new webhook's signing secret): `HandedLink`'s field, Copy and status line,
   with one action, "I have copied it".
 - **The System section's dialogs** (`SystemDialog` in `pages/system/Webhooks.tsx`): the People dialogs' frame; a
@@ -552,7 +551,7 @@ In the Site tab under Find, in the place of the pages: the way back to them in `
 - **Work in** (`.assistant-work-in`): a select under the welcome, its consequence under it in `--text-xs`.
 
 ### A field over the page
-One surface in three places, over the stage (`editor/surface/FieldSurface.tsx`). Its parts are always the same:
+One surface in three places, over the stage (`editor/surface/FieldSurface.tsx`). Its parts are the same:
 the name (`.field-surface-title`, `--text-md` bold) with **All of {list}** (`.field-surface-crumb`, `--accent`) above it and
 **All fields** as an icon at its end; the form's own rows; a foot with the save state, **Undo changes** (quiet, only
 once something changed) and **Done** (primary). A single field's label isn't repeated under the name.
@@ -581,7 +580,7 @@ One document straight from the model (`editor/write/WriteDocument.tsx`): it read
   list ends in a line with a dashed underline (**Add to {label}**). An empty picture is a dashed `--radius-lg` box on
   `--surface-2` saying what it is. A chosen one has its name and facts under it, never beside it.
 - **Back to where you were**: a pill in `--text` on `--surface` at the document's foot, sticky, with **Esc** as a `kbd`,
-  only while there is somewhere to go back to.
+  while there is somewhere to go back to.
 - **The `/` and `@` menus** (`.slash-menu`, every layout): one listbox at the caret, `min(340px, 100vw - 16px)` wide and
   at most 380 px high, the popover's surface, shadow and radius; groups with a small heading ("In the text", "Elsewhere
   in this article"; for `@`, "Entries"), each item an icon in a 28 px tile, its name and, quieter, its shortcut or where
@@ -637,7 +636,7 @@ row opens inside the table's card, on `--surface-2`, never in a dialog; addresse
   a phone the buttons go under the words.
 
 ### The toast
-`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar and the notes on it: what was just done, one action, and a
+`components/Toast.tsx`, `--surface` with `--shadow-lg` at the foot of the page, over the bar and the notes on it: what was done, one action, and a
 close button. It never leaves by itself and there is one at a time. Use it where there is something to take back (**Undo**), and where
 the publish dialog is done: that it is live, or which changeset the work went to (**Open the changeset**).
 

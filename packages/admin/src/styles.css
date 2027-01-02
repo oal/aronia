@@ -3184,6 +3184,34 @@ table.list tbody tr:hover td {
   width: 18px;
   height: 18px;
 }
+.tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  padding: 0 5px;
+  border-radius: var(--radius-sm);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+.tab[aria-current="page"] .tab-count {
+  background: var(--accent-soft);
+  color: var(--accent-soft-text);
+}
+/* In a document on a phone the page's own gap is enough under them. */
+@media (max-width: 760px) {
+  .document .extension-tabs {
+    margin-bottom: 0;
+  }
+}
+.site-name {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .radio-group {
   display: grid;
   gap: var(--space-2);
@@ -4946,6 +4974,135 @@ select.input {
   border-left: 1px solid var(--border);
   box-shadow: var(--shadow-lg);
   overflow: auto;
+}
+/* An admin extension's Drawer: its heading and its buttons stay in reach while what it holds scrolls between them. */
+.extension-drawer {
+  width: min(480px, 100vw);
+}
+.extension-drawer-bare {
+  outline: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.extension-drawer-dialog {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+  outline: none;
+}
+.panel-header.extension-drawer-head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  align-items: flex-start;
+  padding-inline: var(--space-5);
+  background: var(--surface);
+}
+.extension-drawer-heading {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+
+  .panel-title {
+    padding-top: 5px;
+  }
+}
+.extension-drawer-description {
+  margin: 0;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+.extension-drawer-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  overflow-wrap: break-word;
+
+  > :is(p, .notice, .field, .loading) {
+    margin: 0;
+  }
+}
+.extension-drawer-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-5) max(var(--space-3), var(--safe-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--surface);
+}
+@media (max-width: 820px), (pointer: coarse) {
+  .extension-drawer-head > .button {
+    min-width: 44px;
+  }
+}
+/* What gets the focus stops under the heading and over the buttons. */
+.extension-drawer:has(.extension-drawer-head) {
+  scroll-padding-top: 72px;
+}
+.extension-drawer:has(.extension-drawer-actions) {
+  scroll-padding-bottom: 72px;
+}
+/* A phone on its side: the page takes the height that is left. */
+@media (max-height: 480px) {
+  .extension-drawer-head,
+  .extension-drawer-actions {
+    position: static;
+  }
+}
+/* An admin extension's Dialog: whatever it holds stands apart, and a long body scrolls between the title and the
+   buttons. On a phone the whole dialog scrolls and its buttons stay at the foot, as in every dialog. */
+.extension-modal .dialog-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+
+  > :is(p, .notice, .field) {
+    margin: 0;
+  }
+  > .button {
+    justify-self: start;
+  }
+}
+.extension-modal .dialog-title,
+.extension-drawer-head .panel-title {
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+/* A long trail gives way to an extension's main action, never the other way around. */
+.bar-end:has(.extension-main-action) {
+  flex-shrink: 0;
+}
+.extension-modal .textarea {
+  font-family: inherit;
+}
+@media (min-width: 760px) and (min-height: 481px) {
+  .extension-modal {
+    display: flex;
+  }
+  .extension-modal .dialog {
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    min-height: 0;
+    width: 100%;
+  }
+  .extension-modal .dialog-body {
+    min-height: 0;
+    overflow-y: auto;
+    /* Room for the focus rings of what is at its edges. */
+    margin: calc(-1 * var(--space-1));
+    padding: var(--space-1);
+  }
+}
+.extension-toast {
+  display: contents;
 }
 .drawer-tabs {
   display: grid;
@@ -13211,7 +13368,8 @@ table.redirect-table th:nth-child(2) {
   padding: 0;
   justify-content: center;
 }
-.forms-tip {
+.forms-tip,
+.extension-tip {
   z-index: 60;
   max-width: min(320px, 90vw);
   padding: 6px 10px;

@@ -6,6 +6,9 @@ import type { LeaveQuestionTexts, SectionNavigate } from "@aronia-cms/admin-exte
 /** The name of the section whose page is shown, such as `opening-hours`. */
 export const SectionNameContext = createContext<string>("");
 
+/** The decoded path inside the section shown, or null outside its host. */
+export const SectionPathContext = createContext<readonly string[] | null>(null);
+
 /** Goes to a path and search inside the section shown. The section host holds the target, so the caller may unmount. */
 export const SectionNavigateContext = createContext<SectionNavigate>(() => undefined);
 

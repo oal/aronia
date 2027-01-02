@@ -25,13 +25,26 @@ export type PagePath =
   | "/system/events"
   | "/system/sites";
 
-/** A step of the bar's address: a page to go back to, or (the last) the page itself. */
-export interface Crumb {
+/** A step of the bar's address: a page of the admin to go back to, a page of an extension's section, or the page itself. */
+export interface AdminCrumb {
   label: string;
   to?: PagePath | undefined;
   /** The filters the page is gone back to with. */
   search?: Readonly<Record<string, unknown>> | undefined;
+  section?: undefined;
+  path?: undefined;
 }
+
+/** A step inside an extension's section, linked to `path` and `search` there. */
+export interface SectionCrumb {
+  label: string;
+  section: string;
+  path: readonly string[];
+  search?: Readonly<Record<string, string>> | undefined;
+  to?: undefined;
+}
+
+export type Crumb = AdminCrumb | SectionCrumb;
 
 /** The bar's places for a page: its modes after the address, its save state beside where edits go, and its main action at the end. */
 export type BarPlace = "modes" | "state" | "action";

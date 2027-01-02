@@ -3,7 +3,7 @@
 // bar's steps (the one way back) and its main action in the bar. What it reads looks the same everywhere while it loads,
 // when it fails, when there is nothing and when it isn't for the person.
 import { Link, useRouterState } from "@tanstack/react-router";
-import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode, type Ref, type RefObject } from "react";
 import { describeProblem } from "../api.js";
 import { useDocumentTitle, useI18n } from "../i18n/i18n.js";
 import { whenFocusIsLost } from "./focus.js";
@@ -19,18 +19,22 @@ export interface DocumentTab {
   search?: Readonly<Record<string, unknown>>;
 }
 
+/** On a phone the tabs scroll sideways: the one shown is brought into view, without moving the page. */
+export function useCurrentTabInView(nav: RefObject<HTMLElement | null>, current: string | number, count: number): void {
+  useEffect(() => {
+    const at = nav.current?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
+    const box = nav.current?.getBoundingClientRect();
+    if (nav.current && at && box && (at.right > box.right || at.left < box.left)) nav.current.scrollLeft += at.left - box.left - (box.width - at.width) / 2;
+  }, [nav, current, count]);
+}
+
 /** A section of documents: its tabs, for whoever has more than one, over the page (`children`, the route's outlet). */
 export function DocumentSection({ label, tabs, children }: { label: string; tabs: readonly DocumentTab[]; children: ReactNode }) {
   const nav = useRef<HTMLElement>(null);
   const path = useRouterState({ select: (s) => s.location.pathname });
   // The page itself, or the one it is below: a section's first page has the address the others start with.
   const current = tabs.filter((tab) => path === tab.to || path.startsWith(`${tab.to}/`)).sort((a, b) => b.to.length - a.to.length)[0];
-  // On a phone the tabs scroll sideways: the one shown is brought into view, without moving the page.
-  useEffect(() => {
-    const at = nav.current?.querySelector('[aria-current="page"]')?.getBoundingClientRect();
-    const box = nav.current?.getBoundingClientRect();
-    if (nav.current && at && box && (at.right > box.right || at.left < box.left)) nav.current.scrollLeft += at.left - box.left - (box.width - at.width) / 2;
-  }, [path, tabs.length]);
+  useCurrentTabInView(nav, path, tabs.length);
   return (
     <>
       {tabs.length > 1 ? (

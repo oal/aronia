@@ -1,7 +1,8 @@
 // @aronia-cms/admin-extensions: the public API of admin extensions (ADR 0047,
 // docs/spec/13-admin.md#extensions). The admin provides the runtime; outside the admin the imports give
 // their types and using one throws a clear error.
-import type { AuthoringClient } from "@aronia-cms/client/authoring";
+import type { AuthoringCallOptions, AuthoringClient, AuthoringInput, AuthoringOperationName, AuthoringResult } from "@aronia-cms/client/authoring";
+import type { AdminActor, ActorLike, BadgeProps, DialogProps, DocumentPageProps, DocumentPartProps, DrawerProps, DryRun, EmptyDocumentProps, Formats, IconProps, LoadingProps, ProblemNoticeProps, SectionTabsProps, SiteNameProps, TextAreaFieldProps, ToastProps } from "./components.js";
 import type { AdminExtension, ButtonProps, CheckboxFieldProps, EntryLinkProps, FieldProblemsProps, LeaveQuestionTexts, MessageCatalogs, NoticeProps, SectionLinkProps, SectionNavigate, SelectFieldProps, TextInputFieldProps, TimeFieldProps, Translate } from "./types.js";
 
 export { ADMIN_EXTENSIONS_API_VERSION } from "./version.js";
@@ -20,9 +21,11 @@ export type {
   ExtensionSection,
   FieldProblemsProps,
   LeaveQuestionTexts,
+  Message,
   MessageCatalogs,
   MessageKeyOf,
   NoticeProps,
+  Plural,
   SectionLinkProps,
   SectionNavigate,
   SectionProps,
@@ -33,6 +36,35 @@ export type {
   TimeFieldProps,
   Translate,
 } from "./types.js";
+export type {
+  ActorLike,
+  AdminActor,
+  AdminIconName,
+  AuthoringCallOptions,
+  AuthoringInput,
+  AuthoringOperationName,
+  AuthoringResult,
+  BadgeProps,
+  BadgeTone,
+  DialogProps,
+  DocumentCrumb,
+  DocumentPageProps,
+  DocumentPartProps,
+  DrawerProps,
+  DryRun,
+  EmptyDocumentProps,
+  Formats,
+  IconProps,
+  LoadingProps,
+  ProblemNoticeProps,
+  SectionTab,
+  SectionTabsProps,
+  SiteNameProps,
+  TextAreaFieldProps,
+  ToastMessage,
+  ToastProps,
+} from "./components.js";
+export { isAroniaError } from "@aronia-cms/client";
 
 const OUTSIDE =
   "@aronia-cms/admin-extensions can only be used inside the Aronia admin. " +
@@ -61,6 +93,54 @@ export function useAuthoring(): AuthoringClient {
 /** The extension's own texts, in the admin's language, with English where a language has no text. */
 export function useMessages<const M extends MessageCatalogs>(messages: M): Translate<M> {
   outside("useMessages");
+}
+
+/** The signed-in person as an actor, or null while the admin has not read them. */
+export function useMe(): AdminActor | null {
+  outside("useMe");
+}
+
+/** Names an actor the way the admin names them, in the admin's language. */
+export function useActorName(): (actor: ActorLike) => string {
+  outside("useActorName");
+}
+
+/** Dates, relative times, days, numbers and language names in the admin's UI language. */
+export function useFormats(): Formats {
+  outside("useFormats");
+}
+
+/** Runs a call as a dry run and keeps the confirm token it issued. */
+export function dryRun<K extends AuthoringOperationName>(
+  api: AuthoringClient,
+  operation: K,
+  input: AuthoringInput<K>,
+  options: Omit<AuthoringCallOptions, "dryRun" | "confirmToken" | "onConfirmToken"> = {},
+): Promise<DryRun<AuthoringResult<K>>> {
+  outside("dryRun");
+  void api;
+  void operation;
+  void input;
+  void options;
+}
+
+/** The real call's options: the dry run's token when it issued one, beside whatever else the call takes. */
+export function confirmed(token: string | null | undefined, options: AuthoringCallOptions = {}): AuthoringCallOptions {
+  outside("confirmed");
+  void token;
+  void options;
+}
+
+/** Whether a confirmed call failed because its dry run was out of date. */
+export function dryRunOutdated(error: unknown): boolean {
+  outside("dryRunOutdated");
+  void error;
+}
+
+/** Whether a call failed because the person is signed out, so a query should not try again. */
+export function isSignInRequired(error: unknown): boolean {
+  outside("isSignInRequired");
+  void error;
 }
 
 /** The admin's button. */
@@ -116,4 +196,74 @@ export function EntryLink(_props: EntryLinkProps): never {
 /** Asks in the admin's dialog before unsaved work is left, and on closing the tab. */
 export function useLeaveQuestion(_unsaved: boolean, _texts: LeaveQuestionTexts): void {
   outside("useLeaveQuestion");
+}
+
+/** The admin's text area. */
+export function TextAreaField(_props: TextAreaFieldProps): never {
+  outside("TextAreaField");
+}
+
+/** The admin's badge. */
+export function Badge(_props: BadgeProps): never {
+  outside("Badge");
+}
+
+/** The admin's quiet loading line, announced politely. */
+export function Loading(_props: LoadingProps): never {
+  outside("Loading");
+}
+
+/** A problem as the admin draws it. */
+export function ProblemNotice(_props: ProblemNoticeProps): never {
+  outside("ProblemNotice");
+}
+
+/** A document page: its heading, its place in the bar, its main action and what it shows. */
+export function DocumentPage(_props: DocumentPageProps): never {
+  outside("DocumentPage");
+}
+
+/** A part of a document in a card, under its own heading. */
+export function DocumentPart(_props: DocumentPartProps): never {
+  outside("DocumentPart");
+}
+
+/** What a page says when it has nothing to show. */
+export function EmptyDocument(_props: EmptyDocumentProps): never {
+  outside("EmptyDocument");
+}
+
+/** A section's tabs, with counts, linked into the extension's own section. */
+export function SectionTabs(_props: SectionTabsProps): never {
+  outside("SectionTabs");
+}
+
+/** The admin's dialog, drawn while it is mounted. */
+export function Dialog(_props: DialogProps): never {
+  outside("Dialog");
+}
+
+/** The admin's drawer, drawn while it is mounted. */
+export function Drawer(_props: DrawerProps): never {
+  outside("Drawer");
+}
+
+/** The admin's toast, in its place, announced. */
+export function Toast(_props: ToastProps): never {
+  outside("Toast");
+}
+
+/** The admin's icon, by name. */
+export function Icon(_props: IconProps): never {
+  outside("Icon");
+}
+
+/** A site's name with its mark. */
+export function SiteName(_props: SiteNameProps): never {
+  outside("SiteName");
+}
+
+/** The admin's page not found. */
+export function NotFound(): never {
+  outside("NotFound");
 }

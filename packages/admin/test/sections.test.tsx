@@ -21,8 +21,8 @@ import { ICON_NAMES } from "../src/components/icons.js";
 import { ADMIN_OWN_ADDRESSES } from "../src/components/sections.js";
 import { SectionNameContext } from "../src/extensions/sections/context.js";
 import { EXTENSION_LOAD_TIMEOUT_MS, extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
-import { EntryLink, SectionLink, useLeaveQuestion, useSectionNavigate } from "../src/extensions/runtime.js";
-import { sectionSplat } from "../src/extensions/sections/runtime.js";
+import { DocumentPage, EntryLink, SectionLink, SectionTabs, useLeaveQuestion, useSectionNavigate } from "../src/extensions/runtime.js";
+import { sectionPathOf, sectionSplat } from "../src/extensions/sections/runtime.js";
 import { LOADING_SIGN_MS } from "../src/extensions/sections/SectionLoading.js";
 import { memoryRouter } from "../src/router.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
@@ -202,6 +202,8 @@ describe("a section's address", () => {
     expect(() => sectionSplat(["..", "content"])).toThrow(/leave the extension's own section/);
     expect(() => sectionSplat(["a/b"])).toThrow(/leave the extension's own section/);
     expect(sectionSplat(["a", "b c"])).toBe("a/b c");
+    expect(sectionPathOf("probe", "/admin/probe/50%25/x")).toEqual(["50%", "x"]);
+    expect(sectionPathOf("probe", "/admin/probe/50%25")).toEqual(["50%"]);
   });
 
   it("opens an entry with EntryLink", async () => {
@@ -219,6 +221,43 @@ describe("a section's address", () => {
     fireEvent.click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe("/entries/e-1"));
     expect(router.state.location.search).toEqual({ locale: "nb", changeset: "cs-1" });
+  });
+
+  it("shows SectionLink's and EntryLink's tip on hover and focus, keeping one tab stop, their role and name, and navigates", async () => {
+    for (const [label, to, make] of [
+      ["Add a page", "/hours/linked", () => <SectionLink path={["linked"]} icon="plus" tip="Add a page" />],
+      ["Edit the entry", "/entries/e-1", () => <EntryLink id="e-1" icon="pencil" tip="Edit the entry" />],
+    ] as const) {
+      serves(sectionOf(() => (
+        <div>
+          <h1>Links</h1>
+          {make()}
+        </div>
+      )));
+      const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+      const link = await screen.findByRole("link", { name: label });
+      expect(link.tagName).toBe("A");
+      expect(link.tabIndex).toBe(0);
+      expect(screen.getAllByRole("link", { name: label })).toHaveLength(1);
+
+      fireEvent.pointerMove(link, { pointerType: "mouse" });
+      fireEvent.pointerOver(link, { pointerType: "mouse" });
+      expect((await screen.findByRole("tooltip", undefined, { timeout: 3000 })).textContent).toBe(label);
+      fireEvent.pointerOut(link, { pointerType: "mouse" });
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+
+      fireEvent.keyDown(document.body, { key: "Tab" });
+      act(() => link.focus());
+      expect(document.activeElement).toBe(link);
+      expect((await screen.findByRole("tooltip", undefined, { timeout: 3000 })).textContent).toBe(label);
+      act(() => link.blur());
+      await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull());
+
+      fireEvent.click(link);
+      await waitFor(() => expect(router.state.location.pathname).toBe(to));
+      cleanup();
+      resetExtensionsForTests();
+    }
   });
 });
 
@@ -955,6 +994,128 @@ describe("access that can't be read", () => {
     down = false;
     fireEvent.click(within(failed).getByTestId("section-access-retry"));
     await screen.findByRole("heading", { level: 1, name: "Inside the section" });
+  });
+});
+
+describe("a section's tabs and trail", () => {
+  it("marks the current tab from the address, and a tab change remounts nothing", async () => {
+    let mounts = 0;
+    serves(sectionOf(function Pages({ path }: SectionProps) {
+      useEffect(() => {
+        mounts++;
+      }, []);
+      const page = path[0] === "week" ? (path[1] === "detail" ? "Week detail" : "Week") : "Overview";
+      return (
+        <DocumentPage title={page}>
+          <SectionTabs
+            label="Hours sections"
+            tabs={[
+              { label: "Overview", path: [], testId: "tab-overview" },
+              { label: "Week", path: ["week"], testId: "tab-week" },
+              { label: "Week detail", path: ["week", "detail"], testId: "tab-detail" },
+            ]}
+          />
+          <p>Page body</p>
+        </DocumentPage>
+      );
+    }));
+    const { router } = renderAt("/admin/hours/week/detail?filter=open", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Week detail" });
+    const tabs = screen.getByRole("navigation", { name: "Hours sections" });
+    expect(within(tabs).getByTestId("tab-detail").getAttribute("aria-current")).toBe("page");
+    expect(tabs.querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(within(tabs).getByTestId("tab-week").getAttribute("href")).toBe("/admin/hours/week");
+    fireEvent.click(within(tabs).getByTestId("tab-week"));
+    await screen.findByRole("heading", { level: 1, name: "Week" });
+    expect(router.state.location.pathname).toBe("/hours/week");
+    expect(screen.getByRole("navigation", { name: "Hours sections" }).querySelectorAll('[aria-current="page"]')).toHaveLength(1);
+    expect(mounts).toBe(1);
+  });
+
+  it("marks the tab below a percent-encoded segment from the section's decoded path", async () => {
+    for (const at of ["/admin/hours/50%25/x", "/admin/hours/50%25"]) {
+      serves(sectionOf(() => (
+        <DocumentPage title="Page">
+          <SectionTabs
+            label="Hours sections"
+            tabs={[
+              { label: "Root", path: [], testId: "tab-root" },
+              { label: "Half", path: ["50%"], testId: "tab-half" },
+            ]}
+          />
+        </DocumentPage>
+      )));
+      renderAt(at, fakeHost(() => undefined), { extensions: [HOURS] });
+      const tabs = await screen.findByRole("navigation", { name: "Hours sections" });
+      expect(within(tabs).getByTestId("tab-half").getAttribute("aria-current")).toBe("page");
+      expect(within(tabs).getByTestId("tab-root").getAttribute("aria-current")).toBeNull();
+      cleanup();
+      resetExtensionsForTests();
+    }
+  });
+
+  it("puts the section's title first in the trail, linked to its first page, and leaves a step without a path as words", async () => {
+    serves(sectionOf(() => (
+      <DocumentPage title="Detail" trail={[{ label: "Week", path: ["week"] }, { label: "Notes" }]}>
+        <p>Page body</p>
+      </DocumentPage>
+    )));
+    renderAt("/admin/hours/week/detail", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Detail" });
+    const crumbs = screen.getByTestId("breadcrumbs");
+    expect(within(crumbs).getByRole("link", { name: "Hours" }).getAttribute("href")).toBe("/admin/hours");
+    expect(within(crumbs).getByRole("link", { name: "Week" }).getAttribute("href")).toBe("/admin/hours/week");
+    expect(within(crumbs).getByText("Notes")).toBeTruthy();
+    expect(within(crumbs).queryByRole("link", { name: "Notes" })).toBeNull();
+    expect(within(crumbs).getByText("Detail").getAttribute("aria-current")).toBe("page");
+  });
+
+  it("does not show the section's title twice on its first page", async () => {
+    serves(sectionOf(() => (
+      <DocumentPage title="Hours">
+        <p>Page body</p>
+      </DocumentPage>
+    )));
+    renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Hours" });
+    const crumbs = screen.getByTestId("breadcrumbs");
+    expect(crumbs.textContent).toBe("Hours");
+    expect(within(crumbs).queryByRole("link")).toBeNull();
+  });
+
+  it("asks before leaving unsaved work on a tab", async () => {
+    let mounts = 0;
+    serves(sectionOf(function Unsaved({ path }: SectionProps) {
+      useEffect(() => {
+        mounts++;
+      }, []);
+      useLeaveQuestion(true, { title: "Leave hours?", text: "Your changes are not saved.", stay: "Keep editing", leave: "Leave without saving" });
+      return (
+        <DocumentPage title={path[0] === "week" ? "Week" : "Overview"}>
+          <SectionTabs
+            label="Hours sections"
+            tabs={[
+              { label: "Overview", path: [] },
+              { label: "Week", path: ["week"] },
+            ]}
+          />
+        </DocumentPage>
+      );
+    }));
+    const { router } = renderAt("/admin/hours", fakeHost(() => undefined), { extensions: [HOURS] });
+    await screen.findByRole("heading", { level: 1, name: "Overview" });
+    const tabs = screen.getByRole("navigation", { name: "Hours sections" });
+    fireEvent.click(within(tabs).getByRole("link", { name: "Week" }));
+    const dialog = await screen.findByTestId("section-leave-dialog");
+    expect(within(dialog).getByText("Leave hours?")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/hours");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep editing" }));
+    await waitFor(() => expect(screen.queryByTestId("section-leave-dialog")).toBeNull());
+    fireEvent.click(within(tabs).getByRole("link", { name: "Week" }));
+    const again = await screen.findByTestId("section-leave-dialog");
+    fireEvent.click(within(again).getByRole("button", { name: "Leave without saving" }));
+    await waitFor(() => expect(router.state.location.pathname).toBe("/hours/week"));
+    expect(mounts).toBe(1);
   });
 });
 
