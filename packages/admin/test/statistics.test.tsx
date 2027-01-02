@@ -472,6 +472,34 @@ describe("another site or period, while its numbers are read", () => {
     await waitFor(() => expect(within(screen.getByTestId("stats-page-panel")).getByRole("heading", { name: "Opening hours" })).toBeTruthy());
     expect(calls(host, `/statistics/entries/${ids.contact}`).filter((c) => c.path.includes("site=events"))).toEqual([]);
   });
+
+  it.each([
+    ["entry", `/statistics/pages?days=7&entry=${ids.contact}&locale=en`],
+    ["term", "/statistics/searches?days=7&term=meeting%20room"],
+  ] as const)("drops the site's %s after going through All sites to another site", async (key, path) => {
+    sessionStorage.setItem("aronia:site", "main");
+    const { router } = open(path, { twoSites: true });
+    await screen.findByTestId("site-switcher");
+    await chooseSite("All sites");
+    await screen.findByTestId("stats-sites");
+    await chooseSite("Events");
+    await waitFor(() => expect(router.state.location.search).not.toHaveProperty(key));
+    expect(router.state.location.search).toMatchObject({ days: 7 });
+  });
+
+  it.each([
+    ["entry", `/statistics/pages?days=7&entry=${ids.contact}&locale=en`],
+    ["term", "/statistics/searches?days=7&term=meeting%20room"],
+  ] as const)("keeps the site's %s when All sites leads back to the same site", async (key, path) => {
+    sessionStorage.setItem("aronia:site", "main");
+    const { router } = open(path, { twoSites: true });
+    await screen.findByTestId("site-switcher");
+    await chooseSite("All sites");
+    await screen.findByTestId("stats-sites");
+    await chooseSite("Library");
+    await waitFor(() => expect(router.state.location.search).toHaveProperty(key));
+    expect(router.state.location.search).toMatchObject({ days: 7 });
+  });
 });
 
 describe("a grant that doesn't reach the whole site", () => {

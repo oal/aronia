@@ -39,13 +39,15 @@ function Section({ children = <Outlet /> }: { children?: ReactNode }) {
   const path = useRouterState({ select: (s) => s.location.pathname.replace(/\/$/, "") });
   const search = useRouterState({ select: (s) => s.location.search as Record<string, unknown> });
   const tab = TABS.find((entry) => path.endsWith(entry.to)) ?? TABS[0];
-  // A page or a search named in the address was the site's before: another site opens the tab without it.
+  // A page or a search named in the address was the site's before: another site opens the tab without it. All sites
+  // and a site still loading keep the last one, so going from one site through All sites to another still sees it changed.
   const one = ready && !allSites ? site : null;
   const from = useRef(one);
   useEffect(() => {
+    if (one === null) return;
     const before = from.current;
     from.current = one;
-    if (before === null || one === null || before === one) return;
+    if (before === null || before === one) return;
     const { entry: _entry, locale: _locale, term: _term, ...rest } = search;
     if (_entry !== undefined || _term !== undefined) void navigate({ to: tab.to, search: tab.read(rest), replace: true });
   }, [one, search, tab, navigate]);
