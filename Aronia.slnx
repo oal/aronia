@@ -60,4 +60,8 @@
     <Project Path="samples/Example.OpeningHoursEditor/Example.OpeningHoursEditor.csproj" />
     <Project Path="samples/Example.Razor/Example.Razor.csproj" />
   </Folder>
+  <Folder Name="/scripts/perf/site/">
+    <Project Path="scripts/perf/site/Bench.Model/Bench.Model.csproj" />
+    <Project Path="scripts/perf/site/Bench.Site/Bench.Site.csproj" />
+  </Folder>
 </Solution>
