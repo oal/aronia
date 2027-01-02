@@ -222,6 +222,11 @@ The step between writing a changeset and publishing it: a review request puts it
 or rejects it (back to `open`, with a comment).
 _Avoid_: Moderation, sign-off
 
+**Comment**:
+What a person wrote about an entry, a field or words in it, for somebody to act on, with replies. Open until a person
+or the publish of the changeset it is **fixed in** resolves it. Beside the content, never in it ([15](docs/spec/15-comments.md)).
+_Avoid_: Note, annotation, remark; the message on a review step is a review comment
+
 **Approval page**:
 The page of the review UI (`/admin/changesets/{id}`, served by the host) where a person reviews a changeset's diff,
 steps up and approves or rejects it; the CLI and MCP open it and agents give its URL to the user. A schema plan has
@@ -295,9 +300,8 @@ Where a site is public in one environment: a scheme, a host and an optional port
 environment's configuration (`Aronia:Sites:{site}:Origin`), never from the database. Front ends build absolute URLs
 (canonical links, sitemaps) from it. A site's **aliases** are other host names it answers on; a URL on one redirects
 to the origin. A site with a **host per locale** (the `hostPerLocale` URL strategy) has an origin and aliases per
-locale instead (`Aronia:Sites:{site}:Locales:{locale}:Origin`), and no locale in its paths. A site's aliases are host names only (`example.com`), unlike the "alias" words used elsewhere: entry
-aliases (a path or URL naming an entry in operation input, `EntryAliases`), a field's deprecated alias after a rename,
-and the stored redirect a moved page leaves (a **Redirect**, never an alias).
+locale instead (`Aronia:Sites:{site}:Locales:{locale}:Origin`), and no locale in its paths. Elsewhere "alias" is an entry
+alias (a path or URL naming an entry in operation input) or a field's deprecated name after a rename.
 _Avoid_: Domain, base URL, site URL, hostname (for the whole origin)
 
 **Page**:
@@ -413,7 +417,7 @@ _Avoid_: Perspective, release stack
 What is published now, except a published changeset's entries, read at the versions that changeset published (its after side)
 or at the versions those replaced (its before side). Preview reads one to compare a published changeset on its pages. It holds
 no drafts and nobody edits it: it is stored per changeset, side, site and schema hash by the preview token that reads it and read
-as a layer is. Addresses stay today's (a page the changeset took down keeps its last one). *M24-B1* (ADR 0037).
+as a layer is. Addresses stay today's (a page the changeset took down keeps its last one). (ADR 0037).
 _Avoid_: Snapshot, time travel, as-of preview (that is every changeset scheduled before a time)
 
 **Stega mark**:
@@ -538,8 +542,7 @@ _Avoid_: API key, password
 A user's consent to an OAuth client (an MCP host such as Claude, or the `aronia` CLI signing in through the browser or
 with a device code) for scopes on one resource, given on the consent page and stored as an authorization. Its tokens
 hang from it (for the CLI, the agent token it minted too): revoking it, or reusing one of its codes or refresh tokens,
-revokes them all. A later sign-in by the same client asking for no more than it covers reuses it without asking again
-(remembered consent).
+revokes them all. A later sign-in by the same client asking for no more than it covers reuses it without asking again.
 _Avoid_: Session, integration, grant (a role assignment)
 
 **Service client**:
