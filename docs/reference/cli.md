@@ -96,6 +96,95 @@ Generate aronia.gen.ts (types, the Schema interface, the runtime schema) from th
 | `--graphql` | Also write aronia.introspection.gen.ts beside the module: the GraphQL schema's introspection for gql.tada (on with codegen.graphql in aronia.json). |
 | `--graphql-documents` `<glob>` | Extract the GraphQL documents in these files (a glob; repeat it) as trusted documents: writes aronia.documents.gen.ts (the client's) and aronia.documents.json (aronia graphql register's) beside the module. Default: codegen.graphql.documents in aronia.json. |
 
+## `aronia comments`
+
+Comments people left on entries: read them, answer them, and mark them fixed in the changeset that holds the change.
+
+Subcommands: `add`, `delete`, `fixed`, `list`, `reopen`, `reply`, `resolve`.
+
+## `aronia comments add <entry> <text>`
+
+Comment on an entry, a field of it, or words in a field (comments.create). It changes nothing in the entry.
+
+| Option | Description |
+|---|---|
+| `--locale`, `-l` `<locale>` | The language it is about. |
+| `--path` `<path>` | The field it is about, components by key: sections[k:7Hq2].headline. |
+| `--quote` `<text>` | The words in the field it is about. |
+| `--before` `<text>` | A little of the text right before the quote, to tell equal quotes apart. |
+| `--after` `<text>` | A little of the text right after the quote. |
+| `--changeset`, `-c` `<id>` | The changeset to read the entry in, which one that exists only there needs. |
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
+## `aronia comments delete <comment>`
+
+Delete a comment with its replies, or one reply (comments.delete): yours, or anyone's with users.manage. Confirmed first.
+
+| Option | Description |
+|---|---|
+| `--reply` `<id>` | Delete only this reply of it. |
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
+## `aronia comments fixed <comment>`
+
+Mark a comment as fixed in a changeset (comments.markFixed). Publishing the changeset resolves it.
+
+| Option | Description |
+|---|---|
+| `--changeset`, `-c` `<id>` | The changeset that holds the fix (default: the current target; for an agent, its own changeset). |
+| `--reply`, `-m` `<text>` | An answer to write with it. |
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
+## `aronia comments list [ids…]`
+
+List comments (comments.list), open ones unless --state says otherwise, each with its entry, field, quoted words and replies.
+
+| Option | Description |
+|---|---|
+| `--site` `<site>` | Only comments on this site's entries, and on shared ones. |
+| `--entry` `<id>` | Only comments on this entry. |
+| `--state` `<state>` | open (the default), resolved or all. |
+| `--fixed-in` `<id>` | Only comments marked as fixed in this changeset. |
+| `--changeset`, `-c` `<id>` | Compare the text with this changeset's drafts, and take in the entries that exist only in it. |
+| `--limit` `<n>` | How many per page (1 to 100, default 50). |
+| `--cursor` `<cursor>` | The next page: next of the previous one. |
+
+## `aronia comments reopen <comment>`
+
+Open a resolved comment again, or take away the mark that it is fixed (comments.reopen). For people, not agents.
+
+| Option | Description |
+|---|---|
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
+## `aronia comments reply <comment> <text>`
+
+Answer a comment (comments.reply), which stays open or resolved as it is.
+
+| Option | Description |
+|---|---|
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
+## `aronia comments resolve <comment>`
+
+Resolve a comment (comments.resolve): nothing more is to be done. For people, not agents.
+
+| Option | Description |
+|---|---|
+| `--dry-run` | Run it and roll it back: show what would happen, keep nothing, and get a confirm token. |
+| `--confirm` `<token>` | The confirm token from a --dry-run of the same command (publishing and destructive commands need one when not asked on a terminal). |
+| `--idempotency-key` `<key>` | Repeating the call with the same key returns the first result instead of acting twice. |
+
 ## `aronia connections`
 
 Connections: the apps you signed in to this Aronia with (MCP hosts, the CLI). List and revoke them.
