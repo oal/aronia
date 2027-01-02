@@ -109,14 +109,14 @@ function CommentList({ comments }: { comments: readonly Comment[] }) {
   return (
     <>
       {byEntry(comments).map(({ entry, comments: rows }) => (
-        <section key={entry.id} className="comments-group" aria-labelledby={`comments-of-${entry.id}`}>
+        <div key={entry.id} className="comments-group">
           <h2 id={`comments-of-${entry.id}`}>{entry.title ?? t("entry.untitled")}</h2>
-          <ul>
+          <ul aria-labelledby={`comments-of-${entry.id}`}>
             {rows.map((comment) => (
               <Row key={comment.id} comment={comment} />
             ))}
           </ul>
-        </section>
+        </div>
       ))}
     </>
   );

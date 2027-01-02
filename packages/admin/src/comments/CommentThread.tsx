@@ -74,6 +74,8 @@ function Quote({ children, gone = false }: { children: ReactNode; gone?: boolean
   return gone ? <del className="comment-quote comment-quote-gone">{children}</del> : <q className="comment-quote">{children}</q>;
 }
 
+// Its buttons show no pending state: a second press does nothing while the first is out, and React Aria announces a pending
+// button by its own id, which is gone from the page once the write is done.
 export function CommentThread({ comment, marked }: { comment: Comment; /** The page marks the words, so the thread needn't say them. */ marked: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -92,7 +94,17 @@ export function CommentThread({ comment, marked }: { comment: Comment; /** The p
   const busy = reply.isPending || settle.isPending;
   const send = () => {
     if (busy || text.trim() === "") return;
-    reply.mutate({ comment: comment.id, body: text.trim() }, { onSuccess: () => comments?.type(comment.id, "") });
+    reply.mutate(
+      { comment: comment.id, body: text.trim() },
+      {
+        onSuccess: () => {
+          comments?.type(comment.id, "");
+          // Reply has nothing to send now, and a disabled button can't keep the focus: the thread takes it.
+          const active = document.activeElement;
+          if (active instanceof HTMLButtonElement) active.closest<HTMLElement>("[data-comment-thread]")?.focus({ preventScroll: true });
+        },
+      },
+    );
   };
   const { quote } = comment.anchor;
   return (
@@ -132,11 +144,11 @@ export function CommentThread({ comment, marked }: { comment: Comment; /** The p
         <>
           <CommentBox label={t("comments.reply")} value={text} onChange={(next) => comments?.type(comment.id, next)} onSend={send} rows={1} disabled={reply.isPending} testId="comment-reply" />
           <div className="comment-actions">
-            <Button size="sm" isDisabled={text.trim() === "" || busy} isPending={reply.isPending} onPress={send} data-testid="comment-reply-send">
+            <Button size="sm" isDisabled={text.trim() === ""} onPress={send} data-testid="comment-reply-send">
               {t("comments.reply")}
             </Button>
             {mayResolve ? (
-              <Button size="sm" isDisabled={busy} onPress={() => settle.mutate({ comment: comment.id, to: "resolve" }, { onSuccess: () => comments?.resolved(comment.id) })} data-testid="comment-resolve">
+              <Button size="sm" onPress={() => (busy ? undefined : settle.mutate({ comment: comment.id, to: "resolve" }, { onSuccess: () => comments?.resolved(comment.id) }))} data-testid="comment-resolve">
                 {t("comments.resolve")}
               </Button>
             ) : null}
@@ -194,7 +206,7 @@ export function CommentComposer({ draft, hasPage }: { draft: Draft; /** The entr
       <CommentBox label={t("comments.new.what")} value={text} onChange={(next) => comments?.type(DRAFT_ID, next)} onSend={send} rows={3} disabled={create.isPending} testId="comment-new" />
       {create.error ? <ProblemNotice error={create.error} /> : null}
       <div className="comment-actions">
-        <Button size="sm" variant="primary" isDisabled={text.trim() === ""} isPending={create.isPending} onPress={send} data-testid="comment-send">
+        <Button size="sm" variant="primary" isDisabled={text.trim() === ""} onPress={send} data-testid="comment-send">
           {t("comments.write")}
         </Button>
         <Button

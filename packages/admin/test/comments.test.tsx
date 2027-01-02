@@ -246,9 +246,11 @@ describe("a thread", () => {
     page.presses(SHIPS);
     await screen.findByTestId("comment-thread");
     type("comment-reply", "On it.");
+    screen.getByTestId("comment-reply-send").focus();
     await press("comment-reply-send");
     await waitFor(() => expect(screen.getByTestId("comment-thread").textContent).toContain("On it."));
     expect((screen.getByTestId("comment-reply") as HTMLTextAreaElement).value).toBe("");
+    expect(document.activeElement).toBe(screen.getByTestId("comment-popover"));
     expect(sent(host, "POST", /\/replies$/)[0]!.body).toMatchObject({ body: "On it." });
   });
 

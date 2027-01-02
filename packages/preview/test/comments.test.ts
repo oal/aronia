@@ -105,6 +105,19 @@ describe("the marks", () => {
     expect(scroll).toHaveBeenCalledOnce();
   });
 
+  it("keep their markers' size where the admin draws the page smaller", () => {
+    const { comments, markers } = page();
+    const size = () => document.getElementById("aronia-comments")!.style.getPropertyValue("--k");
+    comments();
+    expect(size()).toBe("1");
+    comments({ scale: 0.625 });
+    expect(size()).toBe("1.6");
+    // A very small one grows to double at most, so the markers don't cover the page.
+    comments({ scale: 0.2 });
+    expect(size()).toBe("2");
+    expect(markers()).toHaveLength(1);
+  });
+
   it("are found again when the page renders anew, and the focused marker keeps the focus", async () => {
     const { comments, last, markers, shadow } = page();
     comments({ marks: [words, { ...words, id: "c2", quote: "early", label: "IB" }] });

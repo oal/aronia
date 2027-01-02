@@ -374,6 +374,8 @@ export interface CommentsMessage {
   marks: CommentMark[];
   chosen: string | null;
   select: boolean;
+  /** How large the admin draws the page (0.5: half its size): a marker keeps its own size on the screen. 1 without it. */
+  scale?: number;
   messages: { comment?: string; list?: string };
 }
 
@@ -588,6 +590,7 @@ export function readComments(data: unknown): CommentsMessage | null {
     marks: m.marks.slice(0, MAX_COMMENT_MARKS).map(readMark).filter((mark) => mark !== null),
     chosen: typeof m.chosen === "string" ? m.chosen : null,
     select: m.select === true,
+    ...(typeof m.scale === "number" && m.scale > 0 && m.scale <= 1 ? { scale: m.scale } : {}),
     messages,
   };
 }

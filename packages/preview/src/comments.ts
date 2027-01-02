@@ -18,17 +18,17 @@ const STYLE = `:host{all:initial!important;position:absolute!important;top:0!imp
 .words>.on{background:color-mix(in srgb,var(--tone) 32%,transparent)}
 .words>.box{border:0;background:none;border-radius:4px}
 .words>.box.on{outline:3px solid var(--tone);outline-offset:3px}
-button{all:unset;position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;pointer-events:auto;font:700 12px/1 system-ui,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-.marker{height:30px;min-width:30px;padding:0 9px;border-radius:15px 15px 15px 3px;background:var(--open);box-shadow:0 0 0 1.5px #fff,0 2px 6px rgb(27 24 36/.2);white-space:nowrap}
+button{all:unset;position:absolute;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;pointer-events:auto;font:700 calc(12px*var(--k,1))/1 system-ui,sans-serif;color:#fff;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.marker{height:calc(30px*var(--k,1));min-width:calc(30px*var(--k,1));padding:0 calc(9px*var(--k,1));border-radius:calc(15px*var(--k,1));border-bottom-left-radius:3px;background:var(--open);box-shadow:0 0 0 1.5px #fff,0 2px 6px rgb(27 24 36/.2);white-space:nowrap}
 .marker.fixed{background:var(--fixed)}
 .marker::before{content:"";position:absolute;inset:-7px}
 .marker.on{box-shadow:0 0 0 1.5px #fff,0 0 0 4.5px color-mix(in srgb,var(--open) 45%,transparent)}
 .marker.tucked:not(:focus-visible){opacity:0;pointer-events:none}
 button:focus-visible{outline:3px solid #fff;outline-offset:-4px;box-shadow:0 0 0 3px #0b0920,0 0 0 5px #fff}
-.picture{height:36px;padding:0 12px;border-radius:6px;background:#0b0920;font-size:13px;font-weight:600;box-shadow:0 2px 8px rgb(0 0 0/.3)}
-.picture svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+.picture{height:calc(36px*var(--k,1));padding:0 calc(12px*var(--k,1));border-radius:6px;background:#0b0920;font-size:calc(13px*var(--k,1));font-weight:600;box-shadow:0 2px 8px rgb(0 0 0/.3)}
+.picture svg{width:calc(16px*var(--k,1));height:calc(16px*var(--k,1));fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
 [hidden]{display:none!important}
-@media (pointer:coarse){.picture{height:44px}}
+@media (pointer:coarse){.picture{height:calc(44px*var(--k,1))}}
 @media print{.words,.markers{display:none}}
 @media (forced-colors:active){.words>div{border-bottom-color:Highlight}.marker{border:1px solid ButtonText}}`;
 
@@ -49,6 +49,8 @@ const SETTLE_MS = 1200;
 const LOOK_MS = 120;
 const GAP = 14;
 const STEP = 34;
+/** How much larger than in a page drawn at its own size a marker gets. */
+const GROWN_MOST = 2;
 
 interface Found {
   mark: CommentMark;
@@ -373,11 +375,19 @@ export class PageComments {
     return lines(rects);
   }
 
+  private grow(): number {
+    return Math.min(GROWN_MOST, Math.max(1, 1 / (this.asked?.scale ?? 1)));
+  }
+
   /** Draws every mark and marker where its words are now, and says where the chosen one is. */
   private place(): void {
     const x = this.win.scrollX;
     const y = this.win.scrollY;
     const room = this.doc.documentElement.clientWidth - 6;
+    // The admin draws a wide page smaller: what is pressed here keeps its size on the screen.
+    const k = this.grow();
+    this.root.style.setProperty("--k", String(k));
+    const step = STEP * k;
     const taken: { left: number; top: number }[] = [];
     const showing: string[] = [];
     let at: MarksMessage["chosen"] = null;
@@ -407,10 +417,10 @@ export class PageComments {
       const first = rects[0]!;
       const fits = side.right + GAP + width <= room;
       let left = fits ? side.right + GAP : found.box ? Math.min(side.right, room) - width - 10 : Math.min(first.right, room - width);
-      let top = found.box ? Math.max(first.top, 0 - y) + (fits ? 0 : 10) : fits ? first.top + (first.height - 30) / 2 : first.top - 32;
+      let top = found.box ? Math.max(first.top, 0 - y) + (fits ? 0 : 10) : fits ? first.top + (first.height - 30 * k) / 2 : first.top - 32 * k;
       left = Math.max(4, left);
       // Two on one line stand under each other.
-      while (taken.some((t) => Math.abs(t.left - left) < STEP && Math.abs(t.top - top) < STEP)) top += STEP;
+      while (taken.some((t) => Math.abs(t.left - left) < step && Math.abs(t.top - top) < step)) top += step;
       taken.push({ left, top });
       marker.classList.toggle("tucked", !fits && !found.box);
       marker.style.left = `${left + x}px`;

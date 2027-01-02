@@ -255,6 +255,7 @@ describe("the limits", () => {
   it("leaves out a comment that can't be read and those past the limit, and cuts a quote that is too long", () => {
     const marks = Array.from({ length: MAX_COMMENT_MARKS + 5 }, (_, i) => ({ id: `c${i}`, entry: "e1", locale: null, path: null, tone: "open" }));
     expect(readComments({ ...comments, marks })?.marks).toHaveLength(MAX_COMMENT_MARKS);
+    expect([0.5, 1, 0, -1, 2, Number.NaN, "1"].map((scale) => readComments({ ...comments, scale })?.scale)).toEqual([0.5, 1, undefined, undefined, undefined, undefined, undefined]);
     expect(readComments({ ...comments, marks: [{ id: "" }, null, { id: "c", entry: "e", tone: "loud" }, marks[0]] })?.marks).toEqual([marks[0]]);
     const read = readPreviewMessage({ type: "aronia:selection", version, selection: { ...selection, quote: "x".repeat(600), before: "y".repeat(99) } });
     expect(read).toMatchObject({ selection: { quote: "x".repeat(500), before: "y".repeat(32) } });

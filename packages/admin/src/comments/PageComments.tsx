@@ -69,6 +69,24 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
     };
   }, [channel]);
 
+  // How large the stage draws the page: its markers keep their size.
+  const [scale, setScale] = useState(1);
+  useEffect(() => {
+    const frame = channel.element;
+    if (!takes || frame === null) return;
+    const measure = () => {
+      const width = frame.getBoundingClientRect().width;
+      // In steps, so dragging the window's edge doesn't send one set after another.
+      if (frame.offsetWidth > 0 && width > 0) setScale(Math.min(1, Math.round((width / frame.offsetWidth) * 20) / 20));
+    };
+    measure();
+    const sizes = typeof ResizeObserver === "function" ? new ResizeObserver(measure) : null;
+    sizes?.observe(frame);
+    const stage = frame.closest(".editor-stage");
+    if (stage) sizes?.observe(stage);
+    return () => sizes?.disconnect();
+  }, [channel, takes, loads]);
+
   const open = comments?.comment ?? null;
   const all = useMemo(() => {
     if (!comments || !browsing) return null;
@@ -86,10 +104,11 @@ export function PageComments({ channel, mode, page, away }: { channel: PreviewCh
       ],
       chosen,
       select: comments.mayWrite,
+      scale,
       messages: { comment: t("comments.write"), list: t("comments.tab") },
     };
     // The language's words come with `lang`.
-  }, [comments?.page, comments?.site.comments, comments?.marks, comments?.draft, comments?.mayWrite, open, chosen, browsing, lang]);
+  }, [comments?.page, comments?.site.comments, comments?.marks, comments?.draft, comments?.mayWrite, open, chosen, browsing, scale, lang]);
   useEffect(() => channel.comments(all), [channel, all]);
   useEffect(() => () => channel.comments(null), [channel]);
 
