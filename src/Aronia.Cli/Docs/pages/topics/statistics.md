@@ -117,7 +117,7 @@ The CMS stores only daily aggregates: views per page, entrances per referring ho
 
 Aronia also records when each bot last fetched each page, kept for 25 months after that fetch. Dismissed findings are retained for up to 90 days along with who dismissed them. The nightly `statistics.prune` job deletes expired records. You can adjust retention periods in [configuration](/docs/ref/configuration).
 
-Unpublishing or soft-deleting an entry preserves its historical counts. Once the entry is permanently purged, the prune job removes its counts too. Statistics are not copied by [environment sync](/docs/topics/sync), and a database restored from another environment pauses collection on a non-production host until it is adopted. A production host keeps counting.
+Unpublishing or soft-deleting an entry preserves its historical counts. Once the entry is permanently purged, the prune job removes its counts too. Statistics are not copied by [environment sync](/docs/topics/sync), and a database restored from another environment pauses collection on a non-production host until it is adopted. A production host keeps counting. On a restored database, a flush discards buffered counts instead of writing them.
 
 ### What is dropped
 

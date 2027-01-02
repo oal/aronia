@@ -25,6 +25,9 @@ internal static class DraftCompletion
         /// <summary>The fields whose revision the shared part row records. Every write sets it explicitly, because a changeset fork can change the view without this write changing those fields.</summary>
         public required IEnumerable<string> RowFields { get; init; }
 
+        /// <summary>The fields this write changed from the view it started with, when that differs from <see cref="ViewChanged"/>: a new variant's view changes every variant field, while adding it with an empty list edits no list. Defaults to <see cref="ViewChanged"/>.</summary>
+        public IEnumerable<string>? WrittenFields { get; init; }
+
         /// <summary>True when the layer has no row for the part yet; the completion inserts it.</summary>
         public bool InsertPart { get; init; }
 
@@ -158,7 +161,7 @@ internal static class DraftCompletion
             autosave: true, checkpointBeforeRemoval: write.CheckpointBeforeRemoval, checkpointBefore: write.CheckpointBefore,
             unknownChanged: write.UnknownChanged, checkpointPart: write.CheckpointPart,
             carriedOnly: write.CarriedOnly, checkAccess: !write.SkipAccessChecks, onCheckpoint: write.OnCheckpoint,
-            bases: write.Bases).ConfigureAwait(false);
+            bases: write.Bases, writtenFields: write.WrittenFields).ConfigureAwait(false);
         var saved = part with { Draft = draft };
         if (write.VariantCreated is { } later && write.VariantCreatedAfterSave)
         {

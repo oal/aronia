@@ -44,7 +44,7 @@ A reference holds the referenced entry's ID, title, and URL. To read its fields 
 
 `Aronia.Razor` provides `<SiteHead>`, `<PageView>`, `<PageHead>`, `<RichTextView>`, `<ComponentList>`, `<ComponentItem>`, `<Picture>`, `<SiteStatistics>`, and `<SearchStatistics>`. `<RichTextView>` takes `<Node>` and `<Mark>` to render a kind of block or mark another way.
 
-Structured data is on by default: every entry page with an absolute canonical URL has a JSON-LD graph of the site and the page, and a template adds schema.org nodes by overriding `JsonLd(JsonLdContext context)`. `PageHead` also writes share image tags from `ShareImageOf`. The full list of props and the share image rules are in [Built-in components](/docs/ref/razor#built-in-components).
+Structured data is on by default: every entry page with an absolute canonical URL has a JSON-LD graph of the site and the page, a template adds schema.org nodes by overriding `JsonLd(JsonLdContext context)`, and component views add theirs by overriding `JsonLd` on `ComponentView<T>`. `PageHead` also writes share image tags from `ShareImageOf`. The full list of props and the share image rules are in [Built-in components](/docs/ref/razor#built-in-components).
 
 ## The page's culture
 

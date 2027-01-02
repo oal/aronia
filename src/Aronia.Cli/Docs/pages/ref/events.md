@@ -155,21 +155,21 @@ Fields are listed by their JSON names; the C# records use the same names in Pasc
 | `EntryPublishedPayload` | `type`, `site`, `parts` (each `{ locale, version, number, changedFields }`), `locales` (where the entry is live now), `routes` (each `{ site, locale, path }`), `moved` (IDs of entries whose URLs moved with it) |
 | `EntryUnpublishedPayload` | `type`, `site`, `parts` (unpublished locales, `null` for the invariant part), `locales` (where it is still live) |
 | `EntryLifecyclePayload` | `type`, `site` |
-| `DraftRebasedPayload` | `locale`, `revision`, `dropped` (fields removed from the draft), `conflicts` (fields given conflict markers), `viewChanged` |
+| `DraftRebasedPayload` | `locale`, `revision`, `dropped` (fields removed from the draft), `conflicts` (fields given conflict markers), `viewChanged` (field keys whose view changed, with `dropped` and `conflicts` empty when only the view changed) |
 | `EntryMovedPayload` | `type`, `site`, `parent` (`null` for a root), `routes`, `moved` |
 | `EntryVisibilityChangedPayload` | `type`, `site`, `visibility` (entry's own: `["public"]`, `["signedIn"]`, or group names), `effective` (requirements that must all hold, each a list of names any one of which admits a reader; `[]` for public), `previous` (the effective visibility it was last live with, in the same shape as `effective`, or `null` when it never was live) |
 | `EntryPublishUntilChangedPayload` | `type`, `site`, `parts` (each `{ locale, publishUntil }`, `locale` `null` for the invariant part, `publishUntil` `null` when cleared) |
 | `EntryPublishUntilFailedPayload` | `type`, `site`, `locales` (the parts that could not be taken down), `code`, `reason` |
 | `CheckpointSavedPayload` | `locale`, `version`, `number`, `reason`, `note` |
 | `DraftDiscardedPayload` | `locale`, `changedFields`, `checkpoint` (checkpoint holding the discarded draft) |
-| `LeaseTakenOverPayload` | `locale`, `field` (`null` for a whole part), `from` (previous lease holder), `since`. The event's `actor` is the new holder. |
+| `LeaseTakenOverPayload` | `locale`, `field` (`null` for a whole part), `from` (the previous holder as an actor reference: `kind`, `id`, `client`, and `origin` when present), `since` (when `from` acquired the lease). The event's `actor` is the new holder. |
 
 ### Changeset payloads
 
 | Record | Namespace | Fields |
 | --- | --- | --- |
-| `ChangesetPayload` | `Aronia.Events` | `title`, `kind` (`named`, `agent`, `migration`, `sync`), `state`, `version`, `publishAt`, `owner` (owning actor and client). An agent's changeset has an empty title. |
-| `ChangesetEntryPayload` | `Aronia.Events` | `entry`, `parts` (locales, `null` for the invariant part), `from` (`published` or `shared`, what the parts were forked from; `null` on removal), `revision` (the entry revision the added drafts were written at; `null` on removal) |
+| `ChangesetPayload` | `Aronia.Events` | `title`, `kind` (`named`, `agent`, `migration`, `sync`), `state`, `version`, `publishAt`, `wantedPublishAt` (requested publish time while open, in review, or approved; `null` otherwise), `owner` (owning actor and client). An agent's changeset has an empty title. |
+| `ChangesetEntryPayload` | `Aronia.Events` | `entry`, `parts` (locales, `null` for the invariant part), `from` (`published` or `shared`, the fork source; `null` on removal), `revision` (the entry revision of the added drafts; `null` on removal), `movedToShared` (on removal only: `true` if moved to the shared draft; omitted if discarded or on addition) |
 | `ChangesetChangePayload` | `Aronia.Events` | `entry`, `kind` (`move`, `unpublish`, `delete`, `restore`, `visibility`, `publishUntil`), `locale` |
 | `ChangesetPublishedPayload` | `Aronia.Events` | `title`, `contentHash`, `entries`, `kind`, `owner`. Each item of `entries` is `{ entry, type, published, unpublished, lifecycle, locales }`: the parts published (as in `entry.published`), unpublished locales, lifecycle (`active` or `deleted`), and currently live locales. In `events.list`, entries a limited reader cannot read are reduced to `entry` and `type`. |
 | `ChangesetFailedPayload` | `Aronia.Events` | `title`, `code`, `reason`, `places` (up to 100 `{ pointer, code, entry, locale }` objects), `kind`, `owner`. Legacy `detail` is stripped from webhook deliveries and from `events.list` for every reader; in `events.list`, places of entries a limited reader cannot read are dropped. |

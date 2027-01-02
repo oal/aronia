@@ -27,7 +27,7 @@ Locally, use `pgvector/pgvector:pg18` instead of `postgres:18`. Managed PostgreS
 
 You need an embedding model. Each published document is embedded when published and again whenever it changes, and each new search query is embedded once. Hosted models charge per API call. See [Budgets and fallback](/docs/how-to/semantic-search#budgets-and-fallback) for rate and concurrency limits.
 
-You need a host with the `worker` role. The vector indexer runs in `worker` hosts alongside the full-text indexer. A site-only host reads the index created by the CMS host.
+You need a host with the `worker` role. The vector indexer runs in `worker` hosts alongside the full-text indexer. A [site-only host](/docs/how-to/site-only-hosts) reads the index created by the CMS host.
 
 Hosts without `Aronia.Search.Vector` do not create the extension or tables. They are created only when you call `AddVectorSearch()`. A site-only host never creates or rebuilds the index. It checks once for an index made by the CMS host when it finishes waiting for the database. If the CMS host creates or rebuilds an index after that, whether for the first time or for a new `Model` or `Dimensions`, restart the site-only host. Until the CMS host makes an index for the configured `Model` and `Dimensions`, the site-only host reports `notSupported`.
 
@@ -77,6 +77,8 @@ Referenced titles from `[Searchable]` references are never embedded, so renaming
 
 `Model` and `Dimensions` are required, and the host will not start without them. `Dimensions` sets the expected vector length from `1` to `2000`. An embedding of a different length causes an error. Both the built-in generators and Aronia's calls to a custom generator always request `Dimensions`, so the provider must accept a `dimensions` request or return vectors of that exact length. Changing `Model` or `Dimensions` on a CMS host drops the index at the next startup and rebuilds it from the published documents.
 
+Long text is split into 1,500-character chunks with a 200-character overlap, up to 64 chunks per document. Text beyond that limit is not embedded.
+
 ### OpenAI
 
 ```json
@@ -103,7 +105,7 @@ The key is sent as a bearer token and never logged.
 
 ### Ollama
 
-To embed on your own machine, run [Ollama](https://ollama.com/), pull a model, and configure the host to use it:
+To embed on your own machine, run [Ollama](https://ollama.com), pull a model, and configure the host to use it:
 
 ```sh
 ollama pull nomic-embed-text
@@ -220,7 +222,7 @@ Every uncached search query costs a provider call, and anyone can send a search 
 | `QueryCacheSize` | `1024` | Search texts whose embeddings each replica keeps in memory, so a repeated search costs nothing. |
 | `RequestTimeout` | `00:01:00` | How long a provider call can take. |
 
-The `Search` rate limit policy (`Aronia:RateLimits:Search`, 300 per actor and 30 per network by default) also counts the search texts each caller sends to the provider.
+The `Search` rate limit policy ([`Aronia:RateLimits:Search`](/docs/ref/configuration#default-rate-limit-policies), 300 per actor and 30 per network by default) also counts the search texts each caller sends to the provider.
 
 The indexer budget and the search budget are separate, and both use the same provider key. Their sum is the total requests one replica can send to the provider.
 

@@ -608,6 +608,7 @@ internal sealed class SqliteSession : IStorageSession
         }
         finally
         {
+            DatabaseFile.MakeSidecarsPrivate(_connections.Path);
             _broken |= !undone;
             if (_broken)
             {

@@ -107,10 +107,10 @@ When multiple problems occur, the report prints all of them. The exit code refle
 | Exit code | Outcome | Meaning and what to do |
 | --- | --- | --- |
 | `0` | `ok` | The deploy would go through. Warnings may still note a restored database, older system schema, empty database, or destructive plan in development. |
-| `3` | `refused` | A plan step cannot apply, the applied model is too far ahead, the system schema is newer, or starting content is invalid. Fix the model or content, or follow expand and contract, then check again. |
+| `3` | `refused` | A plan step cannot apply, the applied model is too far ahead, the system schema is newer, or starting content is invalid. Fix the model or content, or follow [expand and contract](/docs/topics/schema-migrations#safe-schema-evolution-expand-contract), then check again. |
 | `4` | `unchecked` | The check could not finish (`databaseLocked`, `databaseUnreachable`, `checkIncomplete`, nonempty `-journal`, inaccessible folder, or database changed during an immutable read). Fix the cause and run it again. |
 | `5` | `getterThrew` | A computed getter threw on published entries and that is the only refusal. Fix and republish those entries on the current model, or update the getter to handle the value, then check again. |
-| `6` | `needsApproval` | Destructive steps need human approval outside development. Start a host with this build, have a person approve the plan there, and apply it with `dotnet aronia schema apply --allow-destructive --plan <hash>`. |
+| `6` | `needsApproval` | Destructive steps need human approval outside development. Start a host with this build, have a person approve the plan there, and [apply it](/docs/how-to/apply-a-schema-change) with `dotnet aronia schema apply --allow-destructive --plan <hash>`. |
 | `1` | usage, configuration, or internal | Bad arguments, an invalid configuration (`invalidConfiguration`), or an internal failure. The error is on stderr, or in the JSON error envelope. |
 | `130` | cancelled | `Ctrl+C` or `SIGTERM` stopped the check. |
 

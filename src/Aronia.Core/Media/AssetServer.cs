@@ -192,8 +192,8 @@ public sealed partial class AssetServer(IStorage storage, SchemaRegistry registr
 
     /// <summary>
     /// The blob a preview asset URL names (docs/spec/07-frontend.md#images-in-a-preview), the file or a transform within
-    /// the same policy as a published URL, <c>private, no-store</c>: the caller has checked the URL's grant and that its
-    /// preview token is live. <c>v</c>, when given, must name the same blob.
+    /// the same policy as a published URL, <c>private, no-store</c>: the caller has checked the URL's grant, that its
+    /// preview token is live and that the preview shows the blob. <c>v</c>, when given, must name the same blob.
     /// </summary>
     public async Task<AssetResponse> ServePreviewAsync(Guid assetId, PreviewAssetGrant grant, IReadOnlyDictionary<string, string> query, CancellationToken cancellationToken)
     {

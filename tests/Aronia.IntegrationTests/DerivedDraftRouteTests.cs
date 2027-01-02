@@ -325,10 +325,12 @@ public sealed class DerivedDraftRouteTests
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
             ActivityStopped = activity =>
             {
-                // A host that has just started may still be opening its listeners, which is none of what is measured.
+                // A host that has just started may still be opening its listeners, and the pool may open another connection: neither is
+                // part of what is measured.
                 var statement = (activity.GetTagItem("db.query.text") ?? activity.GetTagItem("db.statement")) as string;
                 if ((activity.GetTagItem("db.namespace") ?? activity.GetTagItem("db.name")) is string name && name.Split('|')[0] == database
-                    && statement?.StartsWith("LISTEN ", StringComparison.Ordinal) != true)
+                    && statement?.StartsWith("LISTEN ", StringComparison.Ordinal) != true
+                    && !activity.DisplayName.StartsWith("CONNECT ", StringComparison.Ordinal))
                 {
                     Interlocked.Increment(ref count);
                 }

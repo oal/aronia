@@ -8349,6 +8349,19 @@ export async function m24Flow({ browser, host, storageState, out, dev, page: und
   };
   /** At 320 and 360 px nothing around a review may scroll sideways, in either language or state. */
   const checkNarrowCompare = async (page, label, width) => {
+    // The bar lays itself out from its own width in `data-size`, set by a ResizeObserver after the window narrows
+    // (Bar.tsx, useBarHeight). Wait for the phone layout, so an old wide layout in that moment isn't measured as an
+    // overflow; a real overflow still fails below.
+    await page
+      .waitForFunction(
+        () => {
+          const bar = document.querySelector(".bar");
+          return bar === null || ["small", "phone", "narrow", "tight"].includes(bar.dataset.size ?? "");
+        },
+        null,
+        { timeout: 10_000 },
+      )
+      .catch(() => {});
     const info = await page.evaluate(() => {
       const boxes = [".review-stage", ".review-strip", ".review-text", ".review-side", ".bar", ".bar-modes", ".bar-end"]
         .map((selector) => {

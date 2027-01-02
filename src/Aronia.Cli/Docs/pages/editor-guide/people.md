@@ -15,7 +15,7 @@ Use the panel to search by name, email, or ID and filter by account state.
 ## Invite someone
 
 1. Click **Invite…** in the bar and enter the person's email address.
-2. Choose how to deliver the invitation. An email invitation stays valid for seven days by default. **Get a link to share** displays a single-use link once (valid for 24 hours by default) without sending email.
+2. Choose how to deliver the invitation. An email invitation stays valid for [seven days by default](/docs/ref/configuration#identity-and-oauth-aronia-identity). **Get a link to share** displays a single-use link once (valid for 24 hours by default) without sending email.
 3. Choose the email language and initial roles (assigning roles requires `roles.manage`, listed in [Permissions](/docs/ref/permissions#permissions)).
 
 > **Warning: Whoever opens a shared link signs in as that person**
@@ -28,7 +28,7 @@ An invitation expires as soon as the person signs in.
 
 A user's page displays their sign-in method, roles, and access. Available actions depend on their account state:
 
-- **Edit roles…** updates CMS-assigned roles. Roles defined in configuration or an identity provider can only be changed there. A **limited grant** scopes a role to a site, a page subtree, specific types, specific languages, or only the user's own entries.
+- **Edit roles…** updates CMS-assigned roles. Roles defined in configuration or an identity provider can only be changed there. A **limited grant** scopes a role to a site, a page subtree, specific types, specific languages, or only the user's own entries. In the admin, you can pick a subtree page from the first three levels of the site's tree. To [limit a role to a deeper page](/docs/how-to/limit-an-editor), use the CLI or API.
 - **Recovery link…** helps an active user who is locked out, either by email or via a shareable link.
 - **Resend invitation…** and **Revoke invitation…** apply to users who have not signed in yet.
 - **Disable…** signs the user out everywhere and invalidates unused links until someone clicks **Enable…**.

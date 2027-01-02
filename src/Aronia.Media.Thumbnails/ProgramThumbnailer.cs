@@ -227,11 +227,12 @@ public static class ThumbnailsBuilderExtensions
     public static AroniaBuilder UseThumbnails(this AroniaBuilder builder, Action<ThumbnailOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(builder);
-        var options = builder.Services.AddOptions<ThumbnailOptions>().BindConfiguration(ThumbnailOptions.Section);
+        var options = builder.Services.AddOptions<ThumbnailOptions>().BindConfiguration(ThumbnailOptions.Section).ValidateOnStart();
         if (configure is not null)
         {
             options.Configure(configure);
         }
+        builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ThumbnailOptions>, ThumbnailOptionsValidator>());
         builder.Services.TryAddSingleton(sp => new ProgramThumbnailer(sp.GetRequiredService<IOptions<ThumbnailOptions>>().Value));
         builder.Services.AddSingleton<IThumbnailer>(sp => sp.GetRequiredService<ProgramThumbnailer>());
         builder.Services.TryAddEnumerable(ServiceDescriptor.Singleton<IAroniaStartupTask, ThumbnailStartup>());

@@ -122,11 +122,7 @@ When content is published, the host sends a signed [revalidate webhook](/docs/to
 >
 > For a page cache in a shared store, record a ticket before rendering, keep the purge record in the same store, and skip storing when a tag the page read was purged after that ticket. Check the record and write the page in one atomic step. Otherwise, a publish during a render can leave the stale page cached until it expires.
 
-To set up revalidation in production, register the webhook and give its signing secret to the front end as `ARONIA_REVALIDATE_SECRET`:
-
-```sh
-dotnet aronia webhooks create revalidate --kind revalidate --url https://www.example.com/__aronia/revalidate
-```
+To set up revalidation in production, follow [Receive revalidation deliveries](/docs/how-to/receive-webhooks#receive-revalidation-deliveries) to register the webhook and set its signing secret as `ARONIA_REVALIDATE_SECRET`.
 
 Published pages are sent with `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60` via the `cacheControl` option. Preview responses use `private, no-store`, and responses for signed-in visitors use `private, max-age=0`. A page that shows something no publish purges can shorten its own lifetime with `cacheAtMost`.
 
@@ -154,7 +150,7 @@ A CDN helps when visitors are far from your server, when traffic exceeds what th
 
 ## Site-only hosts and replicas
 
-A site-only host is a Razor host with `Aronia:Roles=site`. It keeps no in-memory page cache by default because `Aronia:PageCache:Megabytes` is `0`. If you raise that setting, each replica keeps its own in-memory page cache and purges it by following the event log. Apart from that, the only rendered-content state each replica keeps in memory is the image transforms it rendered itself. Replicas also keep token-validation state in memory.
+A [site-only host](/docs/how-to/site-only-hosts) is a Razor host with `Aronia:Roles=site`. It keeps no in-memory page cache by default because `Aronia:PageCache:Megabytes` is `0`. If you raise that setting, each replica keeps its own in-memory page cache and purges it by following the event log. Apart from that, the only rendered-content state each replica keeps in memory is the image transforms it rendered itself. Replicas also keep token-validation state in memory.
 
 Pages from a site-only host include `Cache-Tag` and `Cache-Control` headers for a shared cache or CDN in front of them. A public page defaults to `public, max-age=0, s-maxage=31536000, stale-while-revalidate=60`, so a CDN caches it until purged.
 

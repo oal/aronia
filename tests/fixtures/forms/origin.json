@@ -1,5 +1,5 @@
 {
-  "note": "Whether a post comes from the site's own pages: Sec-Fetch-Site when sent, else Origin against the request's host or a forwarded host. No header means it isn't a browser.",
+  "note": "Whether a post comes from the site's own pages: Sec-Fetch-Site when sent, else Origin's origin (scheme, host and port) against the request's origin. X-Forwarded-Host is not trusted. No header means it isn't a browser.",
   "url": "https://www.example.com/contact",
   "cases": [
     {
@@ -46,6 +46,13 @@
       "sameOrigin": true
     },
     {
+      "name": "Origin with the default port written out",
+      "headers": {
+        "Origin": "https://www.example.com:443"
+      },
+      "sameOrigin": true
+    },
+    {
       "name": "Origin with another host",
       "headers": {
         "Origin": "https://evil.example.net"
@@ -64,7 +71,7 @@
       "headers": {
         "Origin": "http://www.example.com"
       },
-      "sameOrigin": true
+      "sameOrigin": false
     },
     {
       "name": "An opaque Origin",
@@ -81,20 +88,28 @@
       "sameOrigin": false
     },
     {
-      "name": "Forwarded host matches Origin",
+      "name": "An untrusted forwarded host does not match Origin",
       "headers": {
         "Origin": "https://public.example.com",
         "X-Forwarded-Host": "public.example.com"
       },
-      "sameOrigin": true
+      "sameOrigin": false
     },
     {
-      "name": "Forwarded host list uses the first",
+      "name": "An untrusted forwarded host list does not match Origin",
       "headers": {
         "Origin": "https://public.example.com",
         "X-Forwarded-Host": "public.example.com, internal.example.com"
       },
-      "sameOrigin": true
+      "sameOrigin": false
+    },
+    {
+      "name": "A spoofed Origin and forwarded host are refused",
+      "headers": {
+        "Origin": "https://evil.example.net",
+        "X-Forwarded-Host": "evil.example.net"
+      },
+      "sameOrigin": false
     },
     {
       "name": "Forwarded host does not match Origin",

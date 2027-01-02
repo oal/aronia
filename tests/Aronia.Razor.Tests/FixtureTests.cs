@@ -403,6 +403,7 @@ public sealed class FixtureTests
                     }
                     return (c["pieces"]?.AsArray() ?? []).Select(p => p as JsonObject);
                 },
+                ComponentNodes = (c["componentPieces"]?.AsArray() ?? []).SelectMany(part => Views(part)).Select(part => (Func<JsonLdContext, IEnumerable<JsonObject?>>)(_ => Component(part))),
             });
             Assert.True(JsonNode.DeepEquals(c["graph"], graph?["@graph"]), $"{name}:\n{c["graph"]}\n\nC#:\n{graph?["@graph"]}");
             Assert.True(JsonNode.DeepEquals(c["absolute"] ?? new JsonArray(), asked), $"{name}: {asked}");
@@ -441,6 +442,32 @@ public sealed class FixtureTests
 
         static string Canonical(ResolvedPage page, SiteAddress address) =>
             SeoRules.Canonical(new SeoRules.PageUrls(page.Page.Locale, page.Page.Url, page.Page.UrlLocale, page.Page.Alternates), page.Path, page.Canonical, page.CanonicalLocale, address);
+
+        // A component view's result: one node, several (with nulls), or none.
+        static IEnumerable<JsonObject?> Component(JsonNode? part) => part switch
+        {
+            JsonArray list => list.Select(node => node as JsonObject),
+            JsonObject node => [node],
+            _ => [null],
+        };
+
+        // A component view's piece and its nested views', in document order: the view's own, then each child's, then the next sibling's.
+        static IEnumerable<JsonNode?> Views(JsonNode? part)
+        {
+            if (part is JsonObject view && !view.ContainsKey("@type") && view.ContainsKey("nodes") && view["children"] is JsonArray children)
+            {
+                yield return view["nodes"];
+                foreach (var child in children)
+                {
+                    foreach (var nested in Views(child))
+                    {
+                        yield return nested;
+                    }
+                }
+                yield break;
+            }
+            yield return part;
+        }
 
         // A resolved page from what the Query API returned; a baseUrl is this front end's site on that origin.
         static (ResolvedPage, SiteAddress) Resolved(JsonNode c)

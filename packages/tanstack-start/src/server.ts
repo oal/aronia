@@ -490,6 +490,12 @@ export interface AroniaHandlerOptions {
   previewPath?: string;
   /** Where the revalidate endpoint is mounted. Default `/__aronia/revalidate`. */
   revalidatePath?: string;
+  /**
+   * The site's own public origins (`https://www.example.com`), for a server behind a proxy whose request URL is an
+   * internal address (docs/spec/07-frontend.md#entering-preview, docs/spec/14-forms.md). The preview entry and
+   * `POST /__aronia/form` accept these origins in their same-origin checks; `X-Forwarded-Host` is never trusted.
+   */
+  publicOrigins?: readonly string[];
   /** Mark the preview cookie Secure. Default true (browsers treat http://localhost as secure). */
   secureCookie?: boolean;
   /** The response header that carries cache tags. Default `Cache-Tag`. */
@@ -693,6 +699,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       ...(options.previewPath ? { basePath: options.previewPath } : {}),
       ...(options.secureCookie !== undefined ? { secureCookie: options.secureCookie } : {}),
       ...(options.fetch ? { fetch: options.fetch } : {}),
+      ...(options.publicOrigins !== undefined ? { publicOrigins: options.publicOrigins } : {}),
     });
     if (preview) return preview;
     const publicUrl = new URL(request.url);
@@ -852,6 +859,7 @@ export function aroniaHandler(options: AroniaHandlerOptions = {}): (request: Req
       ...(forms.messages !== undefined ? { messages: forms.messages } : {}),
       ...(forms.timeoutMs !== undefined ? { timeoutMs: forms.timeoutMs } : {}),
       ...(forms.path !== undefined ? { path: forms.path } : {}),
+      ...(options.publicOrigins !== undefined ? { publicOrigins: options.publicOrigins } : {}),
     });
   }
   return handle;

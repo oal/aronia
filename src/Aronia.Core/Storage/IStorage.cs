@@ -1730,6 +1730,12 @@ public interface IQueryStore : IStackReads
         IReadOnlyCollection<Guid>? whole, ReadLocaleUrls? urls, CancellationToken cancellationToken, Query.DocumentFieldCut? fields = null);
 
     /// <summary>
+    /// Whether a document of an asset, in any locale of the site (or shared), holds a file as the source sees it: what a preview's
+    /// asset URL is checked against each time it is asked for (docs/spec/07-frontend.md#images-in-a-preview).
+    /// </summary>
+    ValueTask<bool> ShowsAssetFileAsync(Query.ReadSource source, string siteId, Guid assetId, string sha256, CancellationToken cancellationToken);
+
+    /// <summary>
     /// Pages' URLs on a locale's host (a site with a host per locale), for entries read from another locale's document:
     /// the URL that host serves each at (its canonical route in the locale, else its fallback route there), when the reader
     /// sees the document it serves. Entries without one are left out.

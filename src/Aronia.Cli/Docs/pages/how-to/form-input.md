@@ -73,7 +73,7 @@ You can add your own configuration properties, such as a prefix or limit. Mark a
 `Check` runs on the server for every submission before anything is stored. Return an error message for the visitor, or `null` if the answer is valid.
 
 - `answer.Text` holds a single submitted value. `answer.Values` holds all submitted values.
-- `answer.IsEmpty` is `true` when the visitor left the field blank. The package rejects empty required fields before calling `Check`, so `IsEmpty` here means an optional field was skipped.
+- `answer.IsEmpty` is `true` when the visitor left the field blank. The package rejects empty required fields before calling `Check`, except for checkboxes, so `IsEmpty` here usually means an optional field was skipped.
 - `context.Locale` gives the visitor's language, and `context.Messages` provides the built-in localized messages.
 
 > **Warning: The answer is text from a stranger**

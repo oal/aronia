@@ -29,13 +29,21 @@ internal static class DatabaseFile
     /// Takes everyone else's access away from a database that was there (a copy put back gets the usual one) and the files SQLite
     /// keeps beside it, as <see cref="CreatePrivate"/> makes a new one. A file another user owns keeps its access: only its owner may change it.
     /// </summary>
-    private static void MakePrivate(string path)
+    private static void MakePrivate(string path) => MakePrivate([path, path + "-wal", path + "-shm"]);
+
+    /// <summary>
+    /// Takes everyone else's access away from the write-ahead log and shared memory beside the database, also when SQLite makes
+    /// them again after the file was opened (with the umask or the database's mode, whichever its platform gives them).
+    /// </summary>
+    public static void MakeSidecarsPrivate(string path) => MakePrivate([path + "-wal", path + "-shm"]);
+
+    private static void MakePrivate(string[] files)
     {
         if (OperatingSystem.IsWindows())
         {
             return;
         }
-        foreach (var file in new[] { path, path + "-wal", path + "-shm" })
+        foreach (var file in files)
         {
             try
             {

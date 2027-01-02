@@ -7,7 +7,7 @@ Expose a custom C# operation as an MCP tool with the same permissions and confir
 > Declare an `[Operation]` and mark it with `[McpTool]` so both the remote and stdio MCP servers enforce the same permissions and confirmations as built-in tools.
 >
 > - `[McpTool(name)]` sets the snake-case tool name. `Title` defaults to the name with spaces, and `Description` defaults to the operation's `Summary` ([Declare the operation](/docs/how-to/add-an-mcp-tool#declare-the-operation)).
-> - Every `[Operation]` must set `Effect` and `Scope`, or the build fails with `ARN0105`. Set `Permissions` for `admin`, custom scopes, or `Scopes.None`, or the build warns `ARN0106` ([Rules the build checks](/docs/how-to/add-an-mcp-tool#rules-the-build-checks)).
+> - Every `[Operation]` must set `Effect` and `Scope`, or the build fails with `ARN0105`. Set `Permissions` for `admin`, custom scopes, or `Scopes.None` when the operation writes, or the build warns `ARN0106` ([Rules the build checks](/docs/how-to/add-an-mcp-tool#rules-the-build-checks)).
 > - The stdio server calls operations over the Authoring API, so a tool needs `[HttpEndpoint]` to appear there. Set `Assistant = true` to expose it to the admin assistant as well.
 > - Raw MCP C# SDK tools registered with `WithTools<T>()` work only on the remote server and bypass the operation executor. Use `[McpTool]` for anything that changes content ([Add an SDK tool on the remote server](/docs/how-to/add-an-mcp-tool#add-an-sdk-tool-on-the-remote-server)).
 > - Verify by building without analyzer warnings, listing the server's tools, and calling the new tool ([Check that it worked](/docs/how-to/add-an-mcp-tool#check-that-it-worked)).

@@ -11,10 +11,16 @@ namespace Aronia.Razor;
 public sealed class ComponentList : ComponentBase
 {
     [Inject]
+    internal SiteRequest Request { get; set; } = null!;
+
+    [Inject]
     internal TemplateMap Map { get; set; } = null!;
 
     [CascadingParameter]
     internal EditScope? Scope { get; set; }
+
+    [CascadingParameter]
+    internal JsonLdScope? JsonLdScope { get; set; }
 
     /// <summary>The field's value.</summary>
     [Parameter, EditorRequired]
@@ -32,7 +38,7 @@ public sealed class ComponentList : ComponentBase
     {
         foreach (var item in Items ?? [])
         {
-            ViewOf.Render(builder, Map, item.Instance, item.Key, ViewOf.ScopeOf(Scope, Field, item.Key, item.SharedEntryId, item.SharedLocale));
+            ViewOf.Render(builder, Map, item.Instance, item.Key, ViewOf.ScopeOf(Scope, Field, item.Key, item.SharedEntryId, item.SharedLocale), JsonLdScope ?? Request.JsonLdRoot);
         }
     }
 }
@@ -41,10 +47,16 @@ public sealed class ComponentList : ComponentBase
 public sealed class ComponentItem : ComponentBase
 {
     [Inject]
+    internal SiteRequest Request { get; set; } = null!;
+
+    [Inject]
     internal TemplateMap Map { get; set; } = null!;
 
     [CascadingParameter]
     internal EditScope? Scope { get; set; }
+
+    [CascadingParameter]
+    internal JsonLdScope? JsonLdScope { get; set; }
 
     /// <summary>The field's value.</summary>
     [Parameter, EditorRequired]
@@ -56,7 +68,7 @@ public sealed class ComponentItem : ComponentBase
 
     /// <inheritdoc/>
     protected override void BuildRenderTree(RenderTreeBuilder builder) =>
-        ViewOf.Render(builder, Map, Value?.Instance, Value?.Key, ViewOf.ScopeOf(Scope, Field, null, Value?.SharedEntryId, Value?.SharedLocale));
+        ViewOf.Render(builder, Map, Value?.Instance, Value?.Key, ViewOf.ScopeOf(Scope, Field, null, Value?.SharedEntryId, Value?.SharedLocale), JsonLdScope ?? Request.JsonLdRoot);
 }
 
 internal static class ViewOf
@@ -75,22 +87,34 @@ internal static class ViewOf
         return field is null ? null : scope?.Inside(field, key);
     }
 
-    /// <summary>Renders a component with its view, whose fields are addressed in <paramref name="scope"/>; nothing for one that isn't there or has no view.</summary>
-    public static void Render(RenderTreeBuilder builder, TemplateMap map, object? component, string? key, EditScope? scope)
+    /// <summary>
+    /// Renders a component with its view, whose fields are addressed in <paramref name="scope"/>; nothing for one that isn't
+    /// there or has no view. With a <paramref name="jsonLdScope"/>, the view's structured data is a child of it and comes in
+    /// the same document order as the view.
+    /// </summary>
+    public static void Render(RenderTreeBuilder builder, TemplateMap map, object? component, string? key, EditScope? scope, JsonLdScope? jsonLdScope = null)
     {
         if (component is null || map.ViewFor(component.GetType()) is not { } view)
         {
             return;
         }
+        var ownJsonLd = jsonLdScope is null ? null : new JsonLdScope(jsonLdScope);
         builder.OpenComponent<CascadingValue<EditScope?>>(0);
         builder.SetKey(key);
         builder.AddComponentParameter(1, nameof(CascadingValue<>.Value), scope);
         builder.AddComponentParameter(2, nameof(CascadingValue<>.IsFixed), true);
         builder.AddComponentParameter(3, nameof(CascadingValue<>.ChildContent), (RenderFragment)(content =>
         {
-            content.OpenComponent(0, view);
-            content.AddComponentParameter(1, nameof(ComponentView<>.Value), component);
-            content.AddComponentParameter(2, nameof(ComponentView<>.Key), key);
+            content.OpenComponent<CascadingValue<JsonLdScope?>>(0);
+            content.AddComponentParameter(1, nameof(CascadingValue<>.Value), ownJsonLd);
+            content.AddComponentParameter(2, nameof(CascadingValue<>.IsFixed), true);
+            content.AddComponentParameter(3, nameof(CascadingValue<>.ChildContent), (RenderFragment)(inner =>
+            {
+                inner.OpenComponent(0, view);
+                inner.AddComponentParameter(1, nameof(ComponentView<>.Value), component);
+                inner.AddComponentParameter(2, nameof(ComponentView<>.Key), key);
+                inner.CloseComponent();
+            }));
             content.CloseComponent();
         }));
         builder.CloseComponent();

@@ -592,7 +592,11 @@ internal static class PlanCommands
             var plan = await PlanExport.BuildAsync(connection, parse.GetValue(refs) ?? [], parse.GetValue(types) ?? [], parse.GetValue(site), parse.GetValue(withRefs), folder,
                 parse.GetValue(publishedAt), ct, files).ConfigureAwait(false);
             var file = Path.Combine(folder, "plan.yaml");
-            await files.WriteTextAsync(file, "# Exported by aronia export. Apply it with: aronia apply plan.yaml\n" + YamlWriter.Write(plan), ct).ConfigureAwait(false);
+            files.WriteText(file, text =>
+            {
+                text.Write("# Exported by aronia export. Apply it with: aronia apply plan.yaml\n");
+                YamlWriter.Write(text, plan);
+            });
             files.Commit(ct);
             var steps = plan["steps"]!.AsArray().Count;
             return Exec.Print(output(), new JsonObject { ["plan"] = context.Display(file), ["steps"] = steps }, text: $"Wrote {context.Display(file)} ({steps} steps).");

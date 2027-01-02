@@ -82,6 +82,7 @@ for _ in $(seq 1 60); do "$CONTAINER_CLI" exec "$CONTAINER" pg_isready -h 127.0.
   cd samples/Example.Cms
   exec env ASPNETCORE_ENVIRONMENT=Development ASPNETCORE_URLS="$CMS" \
     "ConnectionStrings__aronia=Host=127.0.0.1;Port=$PG_PORT;Database=aronia_e2e;Username=postgres;Password=postgres" \
+    "Aronia__Authoring__DevelopmentToken=$DEV_TOKEN" \
     "Aronia__Identity__Oidc__Authority=$OIDC" Aronia__Identity__Oidc__ClientId=aronia-host Aronia__Identity__Oidc__RequireHttpsMetadata=false \
     "Aronia__Access__Grants__kari__User=kari@example.com" "Aronia__Access__Grants__kari__Roles__0=editor" "Blobs__Root=$WORK/blobs" \
     "${HOST_COMMAND[@]}"

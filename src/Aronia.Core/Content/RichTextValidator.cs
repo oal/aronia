@@ -201,8 +201,14 @@ public static class RichTextValidator
         {
             throw Invalid(fieldKey, basePath, "must be a rich-text document: an object with \"type\": \"doc\"");
         }
-        var (deep, nodes) = Measure(original, basePath, budget.Remaining);
-        if (nodes > budget.Remaining)
+        var room = budget.Certain;
+        var (deep, nodes) = Measure(original, basePath, room);
+        if (nodes > room && budget.Remaining is var remaining && remaining > room)
+        {
+            room = remaining;
+            (deep, nodes) = Measure(original, basePath, room);
+        }
+        if (nodes > room)
         {
             throw budget.Exceeded(fieldKey, budgetPointer ?? basePath);
         }

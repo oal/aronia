@@ -2,7 +2,7 @@
 
 Webhooks and delivery logs, background jobs, parked event-handler failures, events, and sites.
 
-**System** manages integrations and background work. It appears at the bottom of the panel for users with `webhooks.manage`, `jobs.run`, `handlers.manage`, or `audit.read` ([Permissions](/docs/ref/permissions#permissions)). Each permission unlocks its corresponding tab, and **Sites** is visible to anyone with access to System.
+**System** manages integrations and background work. It appears at the bottom of the panel for users with `webhooks.manage`, `jobs.run`, `handlers.manage`, or `audit.read` ([Permissions](/docs/ref/permissions#permissions)). Each tab requires its matching permission, except **Sites**, which needs no extra permission and also opens from **Settings**.
 
 ## Webhooks
 
@@ -11,7 +11,7 @@ Webhooks and delivery logs, background jobs, parked event-handler failures, even
 > 1. **New webhook…:** configure a target URL and the events to deliver.
 > 2. **Webhooks:** lists each webhook's URL, subscribed events, and health, highlighting any that are failing. Open a webhook to edit it, send a test event, inspect deliveries, or redeliver a payload.
 
-See [Webhooks](/docs/topics/webhooks) for payloads and signature verification.
+See [Webhooks](/docs/topics/webhooks) for payloads and [signature verification](/docs/how-to/receive-webhooks#verify-the-signature).
 
 ## Jobs
 
@@ -19,6 +19,8 @@ See [Webhooks](/docs/topics/webhooks) for payloads and signature verification.
 >
 > 1. **Jobs:** lists each background job with its schedule and latest run.
 > 2. **Run now:** triggers a job manually, with validated JSON input if it accepts parameters. Destructive jobs warn before running and may require identity verification.
+
+See [Jobs](/docs/topics/jobs) for how background jobs are defined and scheduled.
 
 ## Event handlers
 

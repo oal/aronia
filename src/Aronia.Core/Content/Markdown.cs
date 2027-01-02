@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -573,33 +574,34 @@ public static partial class Markdown
             end--;
         }
         var cells = new List<(string, int)>();
-        var current = new StringBuilder();
         var cellStart = start;
-        void Add()
+        var escaped = false;
+        void Add(int cellEnd)
         {
-            var text = current.ToString();
+            var text = line[cellStart..cellEnd];
+            if (escaped)
+            {
+                // Every pipe in the cell is an escaped one.
+                text = text.Replace("\\|", "|", StringComparison.Ordinal);
+                escaped = false;
+            }
             cells.Add((Trim(text), cellStart + LeadingSpace(text)));
-            current.Clear();
         }
         for (var i = start; i < end; i++)
         {
             var ch = line[i];
             if (ch == '\\' && i + 1 < end && line[i + 1] == '|')
             {
-                current.Append('|');
+                escaped = true;
                 i++;
             }
             else if (ch == '|')
             {
-                Add();
+                Add(i);
                 cellStart = i + 1;
             }
-            else
-            {
-                current.Append(ch);
-            }
         }
-        Add();
+        Add(end);
         return cells;
     }
 
@@ -1344,6 +1346,13 @@ public static partial class Markdown
         /// <summary>A paragraph from its lines: a line ending in two spaces or a backslash ends with a hard break, others with a space.</summary>
         private JsonObject ParagraphOf(List<Line> lines)
         {
+            if (lines.Count == 1)
+            {
+                // Most are one line, whose text needs no putting together.
+                var lead = LeadingSpace(lines[0].Text);
+                var line = lines[0].Text[lead..].TrimEnd(' ');
+                return Paragraph(() => Plain(line) ?? Inline(line, [(0, lines[0].Number, lines[0].Column + lead)]));
+            }
             var text = new StringBuilder();
             var origin = new List<(int At, int Line, int Column)>();
             for (var n = 0; n < lines.Count; n++)
@@ -1371,8 +1380,13 @@ public static partial class Markdown
                     text.Append(line.TrimEnd(' '));
                 }
             }
+            return Paragraph(() => Inline(text.ToString(), origin));
+        }
+
+        private JsonObject Paragraph(Func<JsonArray> inlines)
+        {
             var node = Node("paragraph");
-            var content = Inline(text.ToString(), origin);
+            var content = inlines();
             if (content.Count > 0)
             {
                 node["content"] = content;
@@ -1504,7 +1518,7 @@ public static partial class Markdown
             {
                 var cell = Node(kind);
                 var paragraph = Node("paragraph");
-                var inlines = c < values.Count ? Inline(values[c].Text, [(0, line.Number, line.Column + values[c].Offset)]) : [];
+                var inlines = c < values.Count ? Plain(values[c].Text) ?? Inline(values[c].Text, [(0, line.Number, line.Column + values[c].Offset)]) : [];
                 if (inlines.Count > 0)
                 {
                     paragraph["content"] = inlines;
@@ -1516,10 +1530,30 @@ public static partial class Markdown
             return row;
         }
 
+        /// <summary>What <see cref="Inline"/> makes of a text with nothing in it to parse, which is one node at most; null for any other.</summary>
+        private JsonArray? Plain(string text)
+        {
+            if (text.AsSpan().ContainsAny(InlineStarts))
+            {
+                return null;
+            }
+            if (text.Length == 0)
+            {
+                return [];
+            }
+            Spend(text.Length);
+            var node = Node("text");
+            node["text"] = text;
+            return new JsonArray(node);
+        }
+
         private JsonArray Inline(string text, List<(int At, int Line, int Column)> origin) => new InlineParser(this, text, origin).Parse();
     }
 
     // Inlines
+
+    /// <summary>The characters that can start something in a text: whatever is between two of them is text.</summary>
+    private static readonly SearchValues<char> InlineStarts = SearchValues.Create("\\\n`![]<*_~");
 
     private static bool IsPunctuation(char ch) =>
         Punctuation.Contains(ch, StringComparison.Ordinal) || char.GetUnicodeCategory(ch) is UnicodeCategory.ConnectorPunctuation or UnicodeCategory.DashPunctuation
@@ -1749,11 +1783,8 @@ public static partial class Markdown
                     i += run;
                     continue;
                 }
-                var end = i + 1;
-                while (end < text.Length && !"\\\n`![]<*_~".Contains(text[end], StringComparison.Ordinal))
-                {
-                    end++;
-                }
+                var next = text.AsSpan(i + 1).IndexOfAny(InlineStarts);
+                var end = next < 0 ? text.Length : i + 1 + next;
                 PushText(text[i..end]);
                 i = end;
             }
@@ -1976,6 +2007,14 @@ public static partial class Markdown
         /// </summary>
         private void Emphasis(int from, int to)
         {
+            while (from < to && _pieces[from] is not DelimPiece)
+            {
+                from++;
+            }
+            if (from == to)
+            {
+                return;
+            }
             var openers = new List<int>();
             var failed = new List<int>();
             var bottoms = new int[18];
@@ -2057,10 +2096,11 @@ public static partial class Markdown
         /// Puts the matched marks on the pieces: for each mark type the innermost span covering a piece (found by one
         /// sweep, spans being nested or apart), outermost first, before the piece's own marks (code).
         /// </summary>
-        private readonly Dictionary<string, JsonObject> _emphasisMarks = [];
+        private Dictionary<string, JsonObject>? _emphasisMarks;
 
         /// <summary>One mark object per emphasis type (pieces share it; <see cref="Finish"/> copies marks into the nodes).</summary>
-        private JsonObject MarkOf(string type) => _emphasisMarks.TryGetValue(type, out var mark) ? mark : _emphasisMarks[type] = new JsonObject { ["type"] = type };
+        private JsonObject MarkOf(string type) =>
+            (_emphasisMarks ??= []).TryGetValue(type, out var mark) ? mark : _emphasisMarks[type] = new JsonObject { ["type"] = type };
 
         private void ApplySpans()
         {
@@ -2165,15 +2205,27 @@ public static partial class Markdown
             var output = new JsonArray();
             JsonObject? last = null;
             Piece? lastPiece = null;
-            var buffer = new StringBuilder();
+            // A node's text is most often one piece's: it is put together only when there are more.
+            string? only = null;
+            StringBuilder? buffer = null;
             void Flush()
             {
                 if (last is not null)
                 {
-                    last["text"] = buffer.ToString();
-                    buffer.Clear();
+                    last["text"] = only ?? buffer!.ToString();
+                    buffer?.Clear();
                     last = null;
                 }
+            }
+            void Append(string text)
+            {
+                buffer ??= new StringBuilder();
+                if (only is not null)
+                {
+                    buffer.Append(only);
+                    only = null;
+                }
+                buffer.Append(text);
             }
             foreach (var piece in _pieces)
             {
@@ -2196,7 +2248,7 @@ public static partial class Markdown
                 parser.Spend(text.Length);
                 if (last is not null && SameMarks(lastPiece!, piece))
                 {
-                    buffer.Append(text);
+                    Append(text);
                     continue;
                 }
                 Flush();
@@ -2209,7 +2261,7 @@ public static partial class Markdown
                 output.Add((JsonNode)node);
                 last = node;
                 lastPiece = piece;
-                buffer.Append(text);
+                only = text;
             }
             Flush();
             return output;
@@ -2223,38 +2275,39 @@ public static partial class Markdown
     /// </summary>
     private sealed class TextIndex
     {
-        public List<int> Spaces { get; } = [];
+        // Each is made with its first position: a text has few of them.
+        public List<int>? Spaces { get; private set; }
 
-        public List<int> Greater { get; } = [];
+        public List<int>? Greater { get; private set; }
 
-        public List<int> Newlines { get; } = [];
+        public List<int>? Newlines { get; private set; }
 
-        public List<int> DoubleQuotes { get; } = [];
+        public List<int>? DoubleQuotes { get; private set; }
 
-        public List<int> SingleQuotes { get; } = [];
+        public List<int>? SingleQuotes { get; private set; }
 
-        public List<int> CloseParens { get; } = [];
+        public List<int>? CloseParens { get; private set; }
 
-        private readonly int[] _balance;
-        private readonly Dictionary<int, List<int>> _closeByBalance = [];
-        private readonly Dictionary<int, List<int>> _runs = [];
+        /// <summary>The unescaped parentheses' positions, and the balance after each.</summary>
+        private List<int>? _parens;
+        private List<int>? _balances;
+        private Dictionary<int, List<int>>? _closeByBalance;
+        private Dictionary<int, List<int>>? _runs;
 
         public TextIndex(string text)
         {
-            _balance = new int[text.Length + 1];
             var escaped = false;
             var balance = 0;
             for (var k = 0; k < text.Length; k++)
             {
-                _balance[k] = balance;
                 var ch = text[k];
                 if (ch == '>')
                 {
-                    Greater.Add(k);
+                    (Greater ??= []).Add(k);
                 }
                 if (ch == '\n')
                 {
-                    Newlines.Add(k);
+                    (Newlines ??= []).Add(k);
                 }
                 if (ch == '`' && (k == 0 || text[k - 1] != '`'))
                 {
@@ -2263,7 +2316,7 @@ public static partial class Markdown
                     {
                         run++;
                     }
-                    if (!_runs.TryGetValue(run, out var list))
+                    if (!(_runs ??= []).TryGetValue(run, out var list))
                     {
                         _runs[run] = list = [];
                     }
@@ -2281,36 +2334,59 @@ public static partial class Markdown
                 }
                 if (IsSpace(ch))
                 {
-                    Spaces.Add(k);
+                    (Spaces ??= []).Add(k);
                 }
                 switch (ch)
                 {
                     case '"':
-                        DoubleQuotes.Add(k);
+                        (DoubleQuotes ??= []).Add(k);
                         break;
                     case '\'':
-                        SingleQuotes.Add(k);
+                        (SingleQuotes ??= []).Add(k);
                         break;
                     case '(':
                         balance++;
+                        Paren(k, balance);
                         break;
                     case ')':
-                        CloseParens.Add(k);
-                        if (!_closeByBalance.TryGetValue(balance, out var closes))
+                        (CloseParens ??= []).Add(k);
+                        if (!(_closeByBalance ??= []).TryGetValue(balance, out var closes))
                         {
                             _closeByBalance[balance] = closes = [];
                         }
                         closes.Add(k);
                         balance--;
+                        Paren(k, balance);
                         break;
                 }
             }
-            _balance[text.Length] = balance;
+
+            void Paren(int at, int after)
+            {
+                (_parens ??= []).Add(at);
+                (_balances ??= []).Add(after);
+            }
+        }
+
+        /// <summary>The unescaped <c>(</c> less the <c>)</c> before a position.</summary>
+        private int BalanceBefore(int at)
+        {
+            if (_parens is null)
+            {
+                return 0;
+            }
+            var i = _parens.BinarySearch(at);
+            i = (i < 0 ? ~i : i) - 1;
+            return i < 0 ? 0 : _balances![i];
         }
 
         /// <summary>The first position in <paramref name="positions"/> at or after <paramref name="from"/>, or -1.</summary>
-        public int Next(List<int> positions, int from)
+        public int Next(List<int>? positions, int from)
         {
+            if (positions is null)
+            {
+                return -1;
+            }
             var i = positions.BinarySearch(from);
             if (i < 0)
             {
@@ -2320,10 +2396,10 @@ public static partial class Markdown
         }
 
         /// <summary>The first unescaped <c>)</c> at or after <paramref name="from"/> with as many <c>(</c> as <c>)</c> between.</summary>
-        public int BalancedClose(int from) => _closeByBalance.TryGetValue(_balance[from], out var closes) ? Next(closes, from) : -1;
+        public int BalancedClose(int from) => _closeByBalance is not null && _closeByBalance.TryGetValue(BalanceBefore(from), out var closes) ? Next(closes, from) : -1;
 
         /// <summary>The next run of exactly <paramref name="run"/> backticks at or after <paramref name="from"/>, or -1.</summary>
-        public int Backticks(int from, int run) => _runs.TryGetValue(run, out var runs) ? Next(runs, from) : -1;
+        public int Backticks(int from, int run) => _runs is not null && _runs.TryGetValue(run, out var runs) ? Next(runs, from) : -1;
     }
 
     /// <summary>Removes backslash escapes of ASCII punctuation.</summary>

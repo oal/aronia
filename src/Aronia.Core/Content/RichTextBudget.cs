@@ -23,31 +23,56 @@ public sealed class RichTextBudget
     public RichTextBudget(int limit, long had = 0)
     {
         Limit = limit;
-        Had = had;
-        Allowed = Math.Max(limit, had);
-        Remaining = Allowed - had;
+        _kept = had;
+        _had = had;
     }
+
+    /// <summary>
+    /// The budget of a part whose patch replaces some fields whole: <paramref name="kept"/> nodes are in the others, and
+    /// <paramref name="replaced"/> counts those in the replaced ones. It is only asked when the limit alone doesn't decide
+    /// (<see cref="Certain"/>), since counting goes through every node of the stored documents.
+    /// </summary>
+    internal RichTextBudget(int limit, long kept, Func<long> replaced)
+    {
+        Limit = limit;
+        _kept = kept;
+        _replaced = replaced;
+    }
+
+    /// <summary>The nodes in what the write keeps, as far as it was known when the budget was made.</summary>
+    private readonly long _kept;
+    private readonly Func<long>? _replaced;
+    private long? _had;
+
+    /// <summary>The nodes given back by values the write replaces, less those its new values took.</summary>
+    private long _released;
 
     /// <summary>The host's limit.</summary>
     public int Limit { get; }
 
     /// <summary>The nodes the part had before the write.</summary>
-    public long Had { get; }
+    public long Had => _had ??= _kept + _replaced!();
 
     /// <summary>The most nodes the part may have after the write: the limit, or what it had when that was more.</summary>
-    public long Allowed { get; }
+    public long Allowed => Math.Max(Limit, Had);
 
     /// <summary>The nodes the values normalised from here on may still hold.</summary>
-    public long Remaining { get; internal set; }
+    public long Remaining => Allowed - _kept + _released;
+
+    /// <summary>The nodes that remain whatever the part had before: what fits in them needs no count of the stored values.</summary>
+    internal long Certain => _had is null ? Limit - _kept + _released : Remaining;
+
+    /// <summary>Gives back the nodes of a value the write replaces.</summary>
+    internal void Release(long nodes) => _released += nodes;
 
     /// <summary>Takes a value's nodes, or refuses it at its pointer when they don't fit.</summary>
     internal void Take(string fieldKey, string pointer, long nodes)
     {
-        if (nodes > Remaining)
+        if (nodes > Certain && nodes > Remaining)
         {
             throw Exceeded(fieldKey, pointer);
         }
-        Remaining -= nodes;
+        _released -= nodes;
     }
 
     /// <summary>The refusal of a value that takes the part past <see cref="Allowed"/>: <c>validation</c>/<c>fieldInvalid</c> at its pointer.</summary>
@@ -68,8 +93,12 @@ public sealed class RichTextBudget
     /// </summary>
     internal void Check(ContentSchema schema, IFieldSet part, JsonObject values)
     {
-        var (nodes, field, pointer) = Count(schema, part, values, Allowed);
-        if (nodes > Allowed)
+        var (nodes, field, pointer) = Count(schema, part, values, _had is null ? Limit : Allowed);
+        if (nodes > Limit && _had is null)
+        {
+            (nodes, field, pointer) = Count(schema, part, values, Allowed);
+        }
+        if (nodes > Limit && nodes > Allowed)
         {
             throw Exceeded(field!, pointer!);
         }
@@ -82,6 +111,20 @@ public sealed class RichTextBudget
     /// </summary>
     public static (long Nodes, string? Field, string? Pointer) Count(ContentSchema schema, IFieldSet set, JsonObject values, long over = long.MaxValue, string pointer = "/fields") =>
         Walk(schema, new Work(set, null, values, pointer, false), over);
+
+    /// <summary>The nodes in the values of a field set's fields that <paramref name="counts"/> takes.</summary>
+    internal static long CountFields(ContentSchema schema, IFieldSet set, JsonObject values, Func<FieldSchema, bool> counts)
+    {
+        long nodes = 0;
+        foreach (var field in set.Fields)
+        {
+            if (HoldsRichText(field) && counts(field) && values[field.Key] is { } value)
+            {
+                nodes += CountValue(schema, field, value, item: false);
+            }
+        }
+        return nodes;
+    }
 
     /// <summary>The rich-text nodes of one field's value, or of one component of a component list (<paramref name="item"/>).</summary>
     internal static long CountValue(ContentSchema schema, FieldSchema field, JsonNode? value, bool item) =>

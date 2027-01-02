@@ -30,7 +30,7 @@ A redirect with status `410` retires a path or prefix permanently without a `to`
 
 > **Warning: Update front-end packages before publishing a 410**
 >
-> Older `@aronia-cms/astro` and `@aronia-cms/tanstack-start` packages answer `500` for a gone path, so update your front-end packages before publishing a `410` redirect.
+> Older `@aronia-cms/astro` and `@aronia-cms/tanstack-start` packages answer `500` for a gone path, so [update your front-end packages](/docs/how-to/upgrading#3-move-every-package-to-the-new-version) before publishing a `410` redirect.
 
 Redirects under a reserved CMS path cannot be published. See [Reserved URL prefixes](/docs/topics/routes#reserved-url-prefixes).
 

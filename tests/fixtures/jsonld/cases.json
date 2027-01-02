@@ -1,5 +1,5 @@
 {
-  "$comment": "A page's structured data (docs/spec/07-frontend.md#structured-data): the resolved page and the options in, the graph's nodes out (null: no structured data). Property order doesn't matter, node order does. `absolute` is what the template's helper gives for a path. `text` values must survive the script text and leave no <, >, & , U+2028 or U+2029 in it.",
+  "$comment": "A page's structured data (docs/spec/07-frontend.md#structured-data): the resolved page and the options in, the graph's nodes out (null: no structured data). Property order doesn't matter, node order does. `absolute` is what the template's helper gives for a path. `pieces` are the template's nodes and `componentPieces` its component views' (each an array of nodes or one node; `{ \"nodes\": …, \"children\": […] }` is a view with nested views), flattened in document order: a view's nodes, then its nested views', then its next sibling's. `text` values must survive the script text and leave no <, >, & , U+2028 or U+2029 in it.",
   "cases": [
     {
       "name": "the site and the page, without breadcrumbs on a root page",
@@ -1835,6 +1835,385 @@
         "canonical": "https://docs.example.org/layering"
       },
       "graph": null
+    },
+    {
+      "name": "a component view's nodes follow the template's in render order, merge by id and never take mainEntityOfPage",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "pieces": [
+        {
+          "@type": "Article",
+          "headline": "Layering"
+        }
+      ],
+      "componentPieces": [
+        {
+          "@type": "VideoObject",
+          "name": "Section video"
+        },
+        [
+          {
+            "@type": "Article",
+            "@id": "https://www.example.com/en/journal/layering#article",
+            "about": {
+              "@type": "Thing",
+              "name": "Wool"
+            }
+          },
+          null,
+          {
+            "@type": "Dataset",
+            "name": "Benchmarks"
+          }
+        ]
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "Article",
+          "@id": "https://www.example.com/en/journal/layering#article",
+          "headline": "Layering",
+          "about": {
+            "@type": "Thing",
+            "name": "Wool"
+          },
+          "mainEntityOfPage": {
+            "@id": "https://www.example.com/en/journal/layering"
+          }
+        },
+        {
+          "@type": "VideoObject",
+          "@id": "https://www.example.com/en/journal/layering#videoobject",
+          "name": "Section video"
+        },
+        {
+          "@type": "Dataset",
+          "@id": "https://www.example.com/en/journal/layering#dataset",
+          "name": "Benchmarks"
+        }
+      ]
+    },
+    {
+      "name": "a component view's node is not the page's main entity when the template adds none",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "componentPieces": [
+        [
+          null,
+          {
+            "@type": "VideoObject",
+            "name": "Section video"
+          },
+          {
+            "@type": "Dataset",
+            "name": ""
+          }
+        ],
+        {
+          "@type": "Dataset",
+          "name": "Benchmarks"
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "VideoObject",
+          "@id": "https://www.example.com/en/journal/layering#videoobject",
+          "name": "Section video"
+        },
+        {
+          "@type": "Dataset",
+          "@id": "https://www.example.com/en/journal/layering#dataset",
+          "name": "Benchmarks"
+        }
+      ]
+    },
+    {
+      "name": "component view nodes follow document order: a view's nodes, then its nested views', then its next sibling's; fallback ids stay unique across them",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "pieces": [
+        {
+          "@type": "Article",
+          "headline": "Layering"
+        }
+      ],
+      "componentPieces": [
+        {
+          "@type": "VideoObject",
+          "name": "First"
+        },
+        {
+          "nodes": {
+            "@type": "ItemList",
+            "name": "Outer"
+          },
+          "children": [
+            {
+              "@type": "VideoObject",
+              "name": "Inner"
+            },
+            {
+              "nodes": {
+                "@type": "ItemList",
+                "name": "Deep"
+              },
+              "children": [
+                {
+                  "@type": "VideoObject",
+                  "name": "Leaf"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "@type": "VideoObject",
+          "name": "Last"
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "Article",
+          "@id": "https://www.example.com/en/journal/layering#article",
+          "headline": "Layering",
+          "mainEntityOfPage": {
+            "@id": "https://www.example.com/en/journal/layering"
+          }
+        },
+        {
+          "@type": "VideoObject",
+          "@id": "https://www.example.com/en/journal/layering#videoobject",
+          "name": "First"
+        },
+        {
+          "@type": "ItemList",
+          "@id": "https://www.example.com/en/journal/layering#itemlist",
+          "name": "Outer"
+        },
+        {
+          "@type": "VideoObject",
+          "@id": "https://www.example.com/en/journal/layering#videoobject-2",
+          "name": "Inner"
+        },
+        {
+          "@type": "ItemList",
+          "@id": "https://www.example.com/en/journal/layering#itemlist-2",
+          "name": "Deep"
+        },
+        {
+          "@type": "VideoObject",
+          "@id": "https://www.example.com/en/journal/layering#videoobject-3",
+          "name": "Leaf"
+        },
+        {
+          "@type": "VideoObject",
+          "@id": "https://www.example.com/en/journal/layering#videoobject-4",
+          "name": "Last"
+        }
+      ]
+    },
+    {
+      "name": "no stega marks in a component view's nodes",
+      "page": {
+        "kind": "entry",
+        "entry": {
+          "id": "1",
+          "type": "article",
+          "locale": "en",
+          "sys": {
+            "title": "Layering",
+            "url": "/en/journal/layering",
+            "alternates": {},
+            "publishedAt": "2027-03-04T08:00:00Z",
+            "firstPublishedAt": "2027-03-01T09:30:00Z"
+          },
+          "fields": {}
+        },
+        "route": {
+          "site": "main",
+          "locale": "en",
+          "path": "/en/journal/layering"
+        },
+        "breadcrumbs": []
+      },
+      "options": {
+        "site": {
+          "origin": "https://www.example.com",
+          "origins": {
+            "en": "https://www.example.com",
+            "nb": "https://www.example.com"
+          }
+        }
+      },
+      "componentPieces": [
+        {
+          "@type": "Thing",
+          "name": "Clean\u2064\u200b\u2060\u200b\u200b\u2064",
+          "description": "Text\u2064\u200b\u2060\u200b\u200b\u2064"
+        }
+      ],
+      "graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://www.example.com/#website",
+          "url": "https://www.example.com/"
+        },
+        {
+          "@type": "WebPage",
+          "@id": "https://www.example.com/en/journal/layering",
+          "url": "https://www.example.com/en/journal/layering",
+          "name": "Layering",
+          "inLanguage": "en",
+          "datePublished": "2027-03-01T09:30:00Z",
+          "dateModified": "2027-03-04T08:00:00Z",
+          "isPartOf": {
+            "@id": "https://www.example.com/#website"
+          }
+        },
+        {
+          "@type": "Thing",
+          "@id": "https://www.example.com/en/journal/layering#thing",
+          "name": "Clean",
+          "description": "Text"
+        }
+      ]
     }
   ],
   "text": [
