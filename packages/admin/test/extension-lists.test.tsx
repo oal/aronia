@@ -8,7 +8,7 @@ import type { AdminExtensionConfig } from "../src/config.js";
 import { FormSections } from "../src/editor/Form.js";
 import { resetExtensionEditorsForTests, resetExtensionReportsForTests } from "../src/extensions/ExtensionFieldEditor.js";
 import { extensionLoader, resetExtensionsForTests } from "../src/extensions/loader.js";
-import { DocumentPage, FilterChoice, ListPage, NothingMatches, SectionLink, useSectionNavigate } from "../src/extensions/runtime.js";
+import { DocumentPage, DocumentPart, FilterChoice, ListPage, NothingMatches, SectionLink, useSectionNavigate } from "../src/extensions/runtime.js";
 import { FakeAdmin, testQueryClient } from "../testing/fakeHost.js";
 import { formHost, ScratchForm, type Scratch } from "../testing/editorStory.js";
 import { libraryHost } from "../testing/fixtures.js";
@@ -55,26 +55,38 @@ function Throws(): never {
   throw new Error("filters broke");
 }
 
-function BranchesList({ search }: { search: Readonly<Record<string, string>> }) {
+function BranchListPage({ path, search }: { path: readonly string[]; search: Readonly<Record<string, string>> }) {
   const go = useSectionNavigate();
-  const q = search["q"] ?? "";
-  const show = search["show"] ?? "all";
+  const second = path[0] === "second";
+  const q = second ? "" : (search["q"] ?? "");
+  const show = second ? "all" : (search["show"] ?? "all");
   const all = [
     { id: "central", name: "Central", open: true },
     { id: "north", name: "North", open: false },
   ];
-  const rows = all.filter((row) => (show === "all" || (show === "open") === row.open) && row.name.toLowerCase().includes(q.toLowerCase()));
+  if (!second && q === "boom") throw new Error("filters broke");
+  const rows = second ? [] : all.filter((row) => (show === "all" || (show === "open") === row.open) && row.name.toLowerCase().includes(q.toLowerCase()));
   const write = (nextQ: string, nextShow: string) =>
     go([], { ...(nextQ ? { q: nextQ } : {}), ...(nextShow === "all" ? {} : { show: nextShow }) }, { replace: true });
   return (
     <ListPage
-      title="Branches"
+      title={second ? "People" : "Branches"}
       filters={{
-        active: show === "all" ? 0 : 1,
-        onClear: () => write("", "all"),
-        count: { shown: rows.length },
-        search: { label: "Search", value: q, onChange: (next) => write(next, show), testId: "branch-search" },
-        children: (
+        active: second || show === "all" ? 0 : 1,
+        onClear: second ? () => undefined : () => write("", "all"),
+        count: second ? { shown: 3, more: true } : { shown: rows.length },
+        search: second ? undefined : { label: "Search", value: q, onChange: (next) => write(next, show), testId: "branch-search" },
+        children: second ? (
+          <FilterChoice
+            label="Who"
+            value="all"
+            onChange={() => undefined}
+            options={[
+              { id: "all", label: "Everyone" },
+              { id: "active", label: "Active" },
+            ]}
+          />
+        ) : (
           <FilterChoice
             label="Show"
             value={show}
@@ -88,36 +100,26 @@ function BranchesList({ search }: { search: Readonly<Record<string, string>> }) 
         ),
       }}
     >
-      <p data-testid="rows">{rows.map((row) => row.name).join(", ") || "none"}</p>
-      {rows.length === 0 ? <NothingMatches icon="search" title="No branches match" /> : null}
-      <SectionLink path={["second"]}>Second list</SectionLink>
-      <SectionLink path={["about"]}>About branches</SectionLink>
+      {second ? (
+        <p>People rows</p>
+      ) : (
+        <>
+          <p data-testid="rows">{rows.map((row) => row.name).join(", ") || "none"}</p>
+          {rows.length === 0 ? <NothingMatches icon="search" title="No branches match" /> : null}
+          <SectionLink path={["second"]}>Second list</SectionLink>
+          <SectionLink path={["about"]}>About branches</SectionLink>
+        </>
+      )}
     </ListPage>
   );
 }
 
-function SecondList() {
+function PartList() {
   return (
-    <ListPage
-      title="People"
-      filters={{
-        active: 0,
-        onClear: () => undefined,
-        count: { shown: 3, more: true },
-        children: (
-          <FilterChoice
-            label="Who"
-            value="all"
-            onChange={() => undefined}
-            options={[
-              { id: "all", label: "Everyone" },
-              { id: "active", label: "Active" },
-            ]}
-          />
-        ),
-      }}
-    >
-      <p>People rows</p>
+    <ListPage title="Branches" filters={{ active: 1, onClear: () => undefined, count: { shown: 0 } }}>
+      <DocumentPart id="matches" title="Matches">
+        <NothingMatches icon="search" title="No branches match" />
+      </DocumentPart>
     </ListPage>
   );
 }
@@ -178,7 +180,6 @@ function branchesModule(): AdminExtension {
   return {
     section: {
       component: function BranchesSection({ path, search }: SectionProps) {
-        if (path[0] === "second") return <SecondList />;
         if (path[0] === "about") {
           return (
             <DocumentPage title="About branches">
@@ -189,8 +190,9 @@ function branchesModule(): AdminExtension {
         }
         if (path[0] === "broken") return <BrokenList />;
         if (path[0] === "redraw") return <RedrawingList search={search} />;
+        if (path[0] === "part") return <PartList />;
         if (path[0] === "two") return <TwoLists />;
-        return <BranchesList search={search} />;
+        return <BranchListPage path={path} search={search} />;
       },
     },
   };
@@ -240,7 +242,7 @@ describe("an extension's list page", () => {
     expect(screen.getByTestId("list-filters-back").textContent).toContain("1 active");
   });
 
-    it("clears the search and the filters from the panel, and puts the focus on the list's name", async () => {
+  it("clears the search and the filters from the panel, and puts the focus on the list's name", async () => {
     const { router } = open("/admin/branches?q=central&show=open");
     const panel = within(await screen.findByTestId("list-panel"));
     fireEvent.click(panel.getByRole("button", { name: "Clear filters" }));
@@ -318,6 +320,17 @@ describe("an extension's list page", () => {
     await waitFor(() => expect(router.state.location.search).toEqual({ q: "central" }), { timeout: 1_000 });
   });
 
+  it("shows the Filters button, without a search box, on a list without a search", async () => {
+    open("/admin/branches/second", { width: 800 });
+    const button = await screen.findByTestId("list-filters");
+    expect(button.textContent).toContain("Filters");
+    expect(button.textContent).not.toContain("Search and filter");
+    fireEvent.click(button);
+    const panel = within(await screen.findByTestId("list-panel"));
+    expect(panel.queryByRole("searchbox")).toBeNull();
+    expect(panel.getByRole("radio", { name: "Everyone" })).toBeTruthy();
+  });
+
   it("goes from one list to another with the second list's filters, after the first went back to the site's pages", async () => {
     open("/admin/branches");
     const first = within(await screen.findByTestId("list-panel"));
@@ -361,19 +374,44 @@ describe("an extension's list page", () => {
     expect(errors.mock.calls.flat().map((part) => String(part)).join(" ")).toContain("filters broke");
   });
 
-  it("closes a panel over the page and focuses the failure page's heading when the filters throw", async () => {
-    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
-    const { router } = open("/admin/branches", { width: 800 });
-    await screen.findByRole("heading", { level: 1, name: "Branches" });
-    fireEvent.click(await screen.findByTestId("list-filters"));
+  it("keeps the panel open when it is opened on a failure page below 1180 px", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    open("/admin/branches/broken", { width: 390 });
+    const failed = await screen.findByTestId("section-failed");
+    await waitFor(() => expect(document.activeElement).toBe(within(failed).getByRole("heading", { level: 1, name: "Branches" })));
+    expect(screen.getByTestId("panel").hidden).toBe(true);
+    fireEvent.click(screen.getByTestId("panel-toggle"));
     await waitFor(() => expect(screen.getByTestId("panel").hidden).toBe(false));
     await act(async () => {
-      await router.navigate({ to: "/$section/$", params: { section: "branches", _splat: "broken" }, search: {} });
+      await new Promise((resolve) => setTimeout(resolve, 100));
     });
+    expect(screen.getByTestId("panel").hidden).toBe(false);
+  });
+
+  it("closes a panel over the page and focuses the failure page's heading when typing makes the filters throw", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    open("/admin/branches", { width: 800 });
+    await screen.findByRole("heading", { level: 1, name: "Branches" });
+    expect(screen.getByTestId("panel").hidden).toBe(true);
+    fireEvent.click(await screen.findByTestId("list-filters"));
+    const searchbox = await waitFor(() => screen.getByTestId<HTMLInputElement>("branch-search"));
+    expect(screen.getByTestId("panel").hidden).toBe(false);
+    fireEvent.change(searchbox, { target: { value: "boom" } });
     const failed = await screen.findByTestId("section-failed");
     await waitFor(() => expect(screen.getByTestId("panel").hidden).toBe(true));
     await waitFor(() => expect(document.activeElement).toBe(within(failed).getByRole("heading", { level: 1, name: "Branches" })));
     expect(errors.mock.calls.flat().map((part) => String(part)).join(" ")).toContain("filters broke");
+  });
+
+  it("draws NothingMatches inside a DocumentPart without a second card", async () => {
+    open("/admin/branches/part");
+    const empty = await screen.findByText("No branches match");
+    let cards = 0;
+    for (let node: Element | null = empty; node !== null; node = node.parentElement) {
+      if (node.classList.contains("card")) cards += 1;
+    }
+    expect(cards).toBe(1);
+    expect(within(empty.closest(".card") as HTMLElement).getByRole("button", { name: "Clear filters" })).toBeTruthy();
   });
 
   it("logs a console error when a second ListPage is mounted, and forgets it when one unmounts", async () => {

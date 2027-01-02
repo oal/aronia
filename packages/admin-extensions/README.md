@@ -154,7 +154,7 @@ export function OpeningHoursSection({ path, search }: SectionProps) {
 
 `filters` has `active` (how many filters are set, not counting the search or the sort; the admin adds one for a search with text), `onClear` (clears the search and every filter in one change of address), `count` (how many rows show and whether there are more, or null while it is read), `search` (the list's own search: its `label`, `value`, `onChange` and optional `testId`; `onChange` gets trimmed text once typing pauses, or at Enter) and `children` (the other filters and the sort last). Leave `search` out and the page's button says **Filters**, not **Search and filter**.
 
-The extension writes the address itself, with `replace: true`, so Back leaves the list in one step and coming back keeps its filters:
+The extension writes the address itself, with `replace: true`, so Back leaves the list in one step and coming back keeps its filters. A search for personal data, such as names or email addresses, goes in state, never in the address, since addresses end up in browser history and logs. Filters go in `search`, not in `path`, because a new path is a new page: the focus moves to its heading and the panel closes over the page.
 
 ```tsx
 import { FilterChoice, ListPage, NothingMatches, useSectionNavigate, type SectionProps } from "@aronia-cms/admin-extensions";

@@ -93,18 +93,21 @@ export type SectionFailureKind = "load" | "render" | "version" | "missing";
 export function SectionFailure({ title, kind, start = null }: { title: string; kind: SectionFailureKind; start?: string | null }): ReactNode {
   const { t } = useI18n();
   const page = useRef<HTMLDivElement | null>(null);
+  const closed = useRef(false);
   const wasCovered = useRef(false);
   const { picked, shown } = useContext(ShellContext).panel;
   const beside = useMediaQuery(PANEL_BESIDE);
   const covers = shown !== null && !beside;
-  // A render failure closes the panel that covers the page, then gives its heading the focus when the focus is free.
+  useEffect(() => {
+    if (kind !== "render" || closed.current) return;
+    closed.current = true;
+    if (covers) wasCovered.current = true;
+    picked();
+  }, [kind, covers, picked]);
+  // A render failure gives its heading the focus when the focus is free, once the panel that covered it has closed.
   // What had the focus may have gone with the section, a dialog of its own included. Elsewhere in the admin it stays.
   useEffect(() => {
-    if (kind === "render") picked();
-    if (kind === "render" && covers) {
-      wasCovered.current = true;
-      return;
-    }
+    if (kind === "render" && covers) return;
     if (kind === "render" && wasCovered.current) {
       wasCovered.current = false;
       let tries = 0;
@@ -122,7 +125,7 @@ export function SectionFailure({ title, kind, start = null }: { title: string; k
     if (!focusIsFree()) return;
     if (document.activeElement?.id === "main") return void headingIn(page.current)?.focus();
     return whenFocusIsLost(() => headingIn(page.current));
-  }, [kind, covers, picked]);
+  }, [kind, covers]);
   const again = kind === "load" || kind === "render";
   return (
     <div ref={page} data-testid="section-failed" data-kind={kind}>
