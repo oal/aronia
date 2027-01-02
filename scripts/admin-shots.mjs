@@ -11859,7 +11859,7 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
     })
   ).entry.id;
   await asDev("POST", `entries/${article}/publish`, {});
-  const listed = async (query = "") => (await asDev("GET", `comments?entry=${article}${query}`)).items;
+  const listed = async (query = {}) => (await asDev("POST", "comments/list", { entries: [article], ...query })).items;
 
   const start = async (options) => {
     const a = await open({ storageState, ...options });
@@ -11900,6 +11900,34 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await shoot(a.page, "thread-en-light-desktop");
   await a.page.keyboard.press("Escape");
   await gone(a.popover, "Escape left the thread open");
+  // Under the site's own policy the browser tints the words, and the marker stands beside them in a page that zooms or moves its body.
+  const policy = await a.site.locator("html").evaluate(async () => (await fetch(location.href)).headers.get("content-security-policy"));
+  if (!/style-src|default-src/.test(policy ?? "") || /style-src[^;]*'unsafe-inline'/.test(policy)) fail(`the sample's policy for styles isn't strict: ${policy}`);
+  for (const [said, zoom, position, margin] of [["as it is", "", "", ""], ["with html{zoom:1.25}", "1.25", "", ""], ["with a positioned body", "", "relative", "24px"], ["with both", "1.25", "relative", "24px"]]) {
+    await a.site.locator("html").evaluate((html, [zoom, position, margin]) => {
+      html.style.zoom = zoom;
+      html.ownerDocument.body.style.position = position;
+      html.ownerDocument.body.style.margin = margin;
+    }, [zoom, position, margin]);
+    await a.site.locator("p", { hasText: serving }).scrollIntoViewIfNeeded();
+    let off = [];
+    await until(`the marks are off their words ${said}`, async () => {
+      off = await a.site.locator("html").evaluate((html) => {
+        const view = html.ownerDocument.defaultView;
+        const words = [...view.CSS.highlights].filter(([name]) => name.startsWith("aronia-comment")).flatMap(([, tint]) => [...tint]).map((range) => range.getClientRects()[0]);
+        const marker = html.ownerDocument.querySelector("#aronia-comments").shadowRoot.querySelector(".marker:not([hidden])")?.getBoundingClientRect();
+        if (words.length !== 1 || marker === undefined) return [words.length, marker === undefined];
+        return [Math.abs(marker.top + marker.height / 2 - (words[0].top + words[0].height / 2))];
+      });
+      return off.length === 1 && off[0] <= 2;
+    }).catch((error) => fail(`${error.message} (${off.join(", ")})`));
+    console.log(`  marks ${said}: ${off[0].toFixed(2)} px off`);
+  }
+  await a.site.locator("html").evaluate((html) => {
+    html.style.zoom = "";
+    html.ownerDocument.body.style.position = html.ownerDocument.body.style.margin = "";
+  });
+  await check(a.page, a.errors, "the highlighted words under the site's policy");
   // The site's elements are what they were without the marks, and React found them as the server rendered them.
   const rendered = () => a.site.locator("body").evaluate((body) => {
     const copy = body.cloneNode(true);
@@ -11998,6 +12026,28 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
   await a.page.getByTestId("comments-button").click();
   await shown(row(comment.id).getByText("Fixed in Comment fixes"), "the list doesn't say which request the comment is fixed in");
   if (await row(comment.id).getByRole("checkbox").isChecked()) fail("a comment already fixed is ticked for an agent");
+  // At 200% text the panel's tabs show their names whole or their icons alone, and nothing of one is on another.
+  const tabs = (size) =>
+    a.page.evaluate((size) => {
+      document.documentElement.style.setProperty("font-size", size, "important");
+      return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => {
+        const all = [...document.querySelectorAll('.panel-tabs [role="tab"]')];
+        const places = all.map((tab) => tab.getBoundingClientRect());
+        resolve(all.flatMap((tab, i) => {
+          const words = tab.querySelector(".split-tab-words");
+          const number = tab.querySelector(".tab-number")?.getBoundingClientRect();
+          return [
+            ...(words && words.getClientRects().length > 0 && words.scrollWidth > words.clientWidth + 1 ? [`${tab.id} cuts its name off`] : []),
+            ...(places[i + 1] && places[i].right > places[i + 1].left + 1 ? [`${tab.id} is over the next`] : []),
+            ...(number && (number.right > places[i].right + 2 || number.top < places[i].top - 2) ? [`${tab.id}'s number is outside it`] : []),
+          ];
+        }));
+      })));
+    }, size);
+  const crowded = await tabs("200%");
+  await shoot(a.page, "text-200-en-light-desktop");
+  if (crowded.length > 0) fail(`at 200% text ${crowded.join(", ")}`);
+  await tabs("");
   await row(comment.id).getByRole("button").click();
   await shown(a.page.getByTestId("comment-fixed"), "the thread doesn't say that the comment is fixed");
   await check(a.page, a.errors, "the Comments tab and a fixed comment (en, light, desktop)");
@@ -12007,7 +12057,7 @@ export async function commentsFlow({ browser, host, storageState, out, dev }) {
 
   // 5. Published: resolved, and off the page and the list.
   await asDev("POST", `changesets/${changeset}/publish`, {});
-  const [after] = await listed("&state=all").then((all) => all.filter((c) => c.id === comment.id));
+  const [after] = await listed({ state: "all" }).then((all) => all.filter((c) => c.id === comment.id));
   if (after?.state !== "resolved") fail(`after publishing the comment is ${after?.state}, not resolved`);
   await gone(row(comment.id), "the list still has the comment that publishing resolved");
   await gone(a.site.locator("#aronia-comments .marker.fixed"), "the page still marks the comment that publishing resolved");
