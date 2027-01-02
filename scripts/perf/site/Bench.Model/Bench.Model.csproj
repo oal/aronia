@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <RestoreLockedMode>false</RestoreLockedMode>
+    <!-- A content-model project. The manifest and GraphQL schema are build output, never committed. -->
+    <AroniaModelProject>true</AroniaModelProject>
+    <AroniaVerifyManifest>false</AroniaVerifyManifest>
+    <AroniaManifestPath>$(MSBuildProjectDirectory)/obj/aronia.schema.json</AroniaManifestPath>
+    <AroniaGraphQLPath>$(MSBuildProjectDirectory)/obj/aronia.graphql</AroniaGraphQLPath>
+  </PropertyGroup>
+</Project>

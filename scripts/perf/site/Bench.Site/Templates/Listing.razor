@@ -1,0 +1,69 @@
+@inherits PageTemplate<Bench.Model.Listing>
+
+<PageHead Title="@Entry.Heading" Description="@Entry.Intro" />
+<header>
+    <h1>@Entry.Heading</h1>
+    @if (Entry.Intro is not null)
+    {
+        <p class="summary">@Entry.Intro</p>
+    }
+</header>
+<ul class="cards">
+    @foreach (var article in _articles)
+    {
+        <li>
+            <a href="@UrlOf(article)">@article.Entry.Heading</a>
+            @if (article.Entry.Summary is not null)
+            {
+                <p>@article.Entry.Summary</p>
+            }
+            <time datetime="@article.Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)">@article.Entry.PublishedOn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</time>
+        </li>
+    }
+</ul>
+@if (_next is not null)
+{
+    <a rel="next" href="@NextHref(_next)">Next page</a>
+}
+
+@code {
+    private IReadOnlyList<EntryRead<Bench.Model.Article>> _articles = [];
+    private string? _next;
+
+    protected override async Task OnInitializedAsync()
+    {
+        var query = Request.HttpContext.Request.Query;
+        var search = Site.Query<Bench.Model.Article>().Take(20);
+        if (Guid.TryParse(query["tag"].FirstOrDefault(), out var tag))
+        {
+            search = search.WhereContains<Ref<Bench.Model.Tag>>(a => a.Tags, new Ref<Bench.Model.Tag>(tag));
+        }
+        if (query["sort"].FirstOrDefault() == "title")
+        {
+            search = search.OrderBy("title");
+        }
+        else
+        {
+            search = search.OrderByDescending(a => a.PublishedOn);
+        }
+        var page = await search.After(query["after"].FirstOrDefault()).ToPageAsync();
+        _articles = page.Items;
+        _next = page.Next;
+    }
+
+    private string NextHref(string next)
+    {
+        var query = Request.HttpContext.Request.Query;
+        var parts = new List<string>();
+        if (query["tag"].FirstOrDefault() is { Length: > 0 } tag)
+        {
+            parts.Add("tag=" + Uri.EscapeDataString(tag));
+        }
+        if (query["sort"].FirstOrDefault() is { Length: > 0 } sort)
+        {
+            parts.Add("sort=" + Uri.EscapeDataString(sort));
+        }
+        parts.Add("after=" + Uri.EscapeDataString(next));
+        return "?" + string.Join("&", parts);
+    }
+}

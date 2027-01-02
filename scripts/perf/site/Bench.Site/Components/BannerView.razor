@@ -1,0 +1,13 @@
+@inherits ComponentView<Banner>
+
+<section class="banner">
+    <h2>@Value.Headline</h2>
+    @if (Value.Text is not null)
+    {
+        <p>@Value.Text</p>
+    }
+    @if (UrlOf(Value.Link) is { } url)
+    {
+        <a href="@url">@(Value.Link!.Title ?? url)</a>
+    }
+</section>

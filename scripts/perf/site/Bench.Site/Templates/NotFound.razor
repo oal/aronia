@@ -1,0 +1,5 @@
+@inherits NotFoundTemplate
+
+<PageHead Title="@(Gone ? "Gone" : "Not found")" />
+<h1>@(Gone ? "This page is gone" : "Not found")</h1>
+<p><a href="@(Request.Locale == "en" ? "/" : "/" + Request.Locale)">Front page</a></p>
