@@ -77,6 +77,13 @@ internal static class ChangesetRules
     /// </summary>
     public static readonly Guid AgentChangesetNamespace = new("3325a6d0-8ffe-4976-8f14-67284438cdbc");
 
+    /// <summary>Deletes an empty changeset, locked by the caller. The comments fixed in it wait for nothing, as when one is abandoned.</summary>
+    public static async ValueTask DeleteAsync(OperationContext ctx, Guid id, CancellationToken ct)
+    {
+        await Comments.CommentRules.AbandonedAsync(ctx, id, ct).ConfigureAwait(false);
+        await ctx.Content.DeleteChangesetAsync(id, ct).ConfigureAwait(false);
+    }
+
     public static async ValueTask<ChangesetRow> LockAsync(OperationContext ctx, Guid id, bool exclusive, CancellationToken ct)
     {
         EnsureWithin(ctx.Actor, id);

@@ -3,7 +3,7 @@
 import { useQueryClient, type QueryKey } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { mayRun, useAccess, useApp, useSessionInfo } from "../app.js";
-import { isChangeCount, refreshAfterChange } from "../components/refresh.js";
+import { isChangeCount, refreshContent } from "../components/refresh.js";
 import { connect, type LiveState } from "./connection.js";
 import type { LiveHint } from "./events.js";
 import { staleAfter } from "./invalidate.js";
@@ -87,11 +87,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     const forget = hints.listen((collected) => {
       const { all, changed, now, soon } = staleAfter(collected);
       if (all) {
-        // (Not what an open form was opened from, as in `refreshAfterChange`: the form reads its entry itself.)
+        // (Not what an open form was opened from, as in `refreshContent`: the form reads its entry itself.)
         void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== "editor" });
         return;
       }
-      for (const changeset of changed) void refreshAfterChange(client, changeset);
+      for (const changeset of changed) void refreshContent(client, changeset);
       for (const queryKey of now) void client.invalidateQueries({ queryKey });
       for (const queryKey of soon) waiting.set(queryKey.join("|"), queryKey);
       if (waiting.size > 0) timer ??= setTimeout(readLists, Math.max(0, last + LISTS_MS - Date.now()));

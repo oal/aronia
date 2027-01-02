@@ -94,6 +94,16 @@ public static class EventTypes
     public static readonly EventType DraftLeaseTakenOver = new("draft.leaseTakenOver", EventRetention.Draft);
     public static readonly EventType ContentReset = new("content.reset", EventRetention.Audit);
 
+    /// <summary>Whether an event is a comment's, which changes nothing of the entry it names.</summary>
+    public static bool IsComment(string type) => type.StartsWith("comment.", StringComparison.Ordinal);
+
+    public static readonly EventType CommentCreated = new("comment.created", EventRetention.Audit);
+    public static readonly EventType CommentReplied = new("comment.replied", EventRetention.Audit);
+    public static readonly EventType CommentFixed = new("comment.fixed", EventRetention.Audit);
+    public static readonly EventType CommentResolved = new("comment.resolved", EventRetention.Audit);
+    public static readonly EventType CommentReopened = new("comment.reopened", EventRetention.Audit);
+    public static readonly EventType CommentDeleted = new("comment.deleted", EventRetention.Audit);
+
     public static IReadOnlyList<EventType> All { get; } =
     [
         EntryCreated, EntryDraftSaved, EntryVariantCreated, EntryPublished, EntryUnpublished, EntryDeleted, EntryRestored, EntryDraftRebased, EntryMoved, EntryCheckpointSaved,
@@ -103,5 +113,6 @@ public static class EventTypes
         AuthorizationCreated, AuthorizationRevoked, UserInvited, UserJoined, UserProvisioned, UserRolesChanged, UserPreferencesChanged, UserDisabled, UserEnabled, UserDeleted,
         UserInvitationRevoked, UserRecovered, UserRecoveryLinkMade, UserPasskeyAdded, UserPasskeyRemoved, ClientRegistered, ClientSecretRotated, ClientDeleted, GraphQLDocumentsRegistered,
         EnvironmentAdopted, SyncApplied, EntryDraftDiscarded, DraftLeaseTakenOver, ContentReset,
+        CommentCreated, CommentReplied, CommentFixed, CommentResolved, CommentReopened, CommentDeleted,
     ];
 }

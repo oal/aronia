@@ -125,10 +125,11 @@ internal sealed class ListEventsHandler : IOperationHandler<ListEvents, EventLis
     /// The payloads a reader may see (docs/spec/09-security.md#audit): a <c>changeset.published</c> event keeps only
     /// id and type for entries of sites the reader can't read (or that no longer exist); a <c>changeset.failed</c>
     /// event loses the problem's <c>detail</c> (older versions stored its words) and, for a limited reader, the places
-    /// of entries they can't read. The entries' sites are read once for the whole page.
+    /// of entries they can't read; a comment's event loses a changeset they don't see. The entries' sites are read once for the whole page.
     /// </summary>
     private static async ValueTask<IReadOnlyList<EventListRow>> ShownAsync(OperationContext ctx, IReadOnlyList<EventListRow> rows, CancellationToken ct)
     {
+        await Operations.Comments.CommentRules.HideUnseenAsync(ctx, rows.Select(r => (r.Type, (JsonObject?)r.Payload)), ct).ConfigureAwait(false);
         var limited = ctx.Actor.ReadableSites is not null;
         var ids = new HashSet<Guid>();
         if (limited)

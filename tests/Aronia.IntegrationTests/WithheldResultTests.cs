@@ -11,6 +11,7 @@ using Aronia.Content;
 using Aronia.Events;
 using Aronia.Operations;
 using Aronia.Operations.Changesets;
+using Aronia.Operations.Comments;
 using Aronia.Operations.Entries;
 using Aronia.Operations.Runs;
 using Aronia.Plans;
@@ -349,7 +350,7 @@ public sealed class WithheldResultTests
     {
         "EntryView", "EntryReads", "EntryWriteResult", "ComponentResult", "VersionView", "EntryDiff", "DraftDiscardResult", "ChangesetView", "ChangesetDiff",
         "ChangesetValidation", "EntryValidation", "ChangesetPublishResult", "ChangesetScheduleResult", "ChangesetUpdateScheduledResult", "PlanApplyResult", "RunView", "RunList", "SyncResult", "DeliveryView", "DeliveryList",
-        "EntryList", "EntrySearchResult", "RedirectList", "AddressCheck", "ReferenceList",
+        "EntryList", "EntrySearchResult", "RedirectList", "AddressCheck", "ReferenceList", "CommentList", "CommentView",
         "HandlerList", "HandlerFailureList", "HandlerSkipResult", "JobDetail", "JobList", "JobRunView",
         "WebhookCreated", "WebhookList", "WebhookView",
     };
@@ -427,7 +428,8 @@ public sealed class WithheldResultTests
                 "Reason" when owner == typeof(PlanSkipped) => Refusal,
                 "Reason" when owner == typeof(Sync.SyncConflict) => "invalid",
                 "Type" or "EntryType" => "author",
-                "Path" => owner == typeof(FieldChange) ? "email" : "/fields/email",
+                "Quote" or "Before" or "After" when owner == typeof(CommentAnchor) => $"kari@{Mark}",
+                "Path" => owner == typeof(FieldChange) || owner == typeof(CommentAnchor) ? "email" : "/fields/email",
                 _ => "x",
             };
         }
@@ -618,7 +620,7 @@ public sealed class WithheldResultTests
     {
         type = Nullable.GetUnderlyingType(type) ?? type;
         if (typeof(JsonNode).IsAssignableFrom(type) || type == typeof(JsonElement) || type == typeof(Problem) || type == typeof(FieldChange) || type == typeof(WriteWarning)
-            || type == typeof(Sync.SyncConflict) || type == typeof(PlanSkipped) || type == typeof(HandlerFailureView))
+            || type == typeof(Sync.SyncConflict) || type == typeof(PlanSkipped) || type == typeof(HandlerFailureView) || type == typeof(CommentAnchor))
         {
             return true;
         }

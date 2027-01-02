@@ -153,6 +153,7 @@ public sealed class SyncTests : IDisposable
             .Expect(HttpStatusCode.Created);
         (await source.Authoring.PostJson($"entries/{author}/publish")).Expect(HttpStatusCode.OK);
         var draftOnly = await Entries.CreateAsync(source, Entries.Author("Ola"));
+        await Comments.CreateAsync(source, article);
         await WaitForFeedAsync(source, items => Shows(items, article) && Shows(items, author, i => i.Variants?.ContainsKey("nb") == true));
 
         await using var target = await TargetAsync(source);
@@ -173,6 +174,10 @@ public sealed class SyncTests : IDisposable
         (await target.Authoring.GetJson($"entries/{draftOnly}")).Problem(HttpStatusCode.NotFound, "not_found", "entry");
         Assert.True(await Database.CountEventsAsync(target, "sync.applied") >= 1);
 
+        // A comment is about its own environment's work: the source's stays there, and the target's outlives the next pulls.
+        Assert.Equal(0, (int)(await Comments.ListAsync(target, "?state=all"))["total"]!);
+        var comment = (string)(await Comments.CreateAsync(target, article, anchor: new JsonObject { ["path"] = "heading", ["quote"] = "Bikes" }))["id"]!;
+
         // The target keeps the cursor: pulling again finds nothing new and leaves no changeset behind.
         var sources = (await target.Authoring.GetJson("sync/sources")).Expect(HttpStatusCode.OK).Json;
         var kept = sources["items"]!.AsArray().Single()!;
@@ -190,6 +195,9 @@ public sealed class SyncTests : IDisposable
         var third = await PullAsync(target);
         Assert.True((string?)third[^1]["step"] == "published", string.Join("\n", third.Select(s => s.ToJsonString())));
         Assert.Equal("Bicycles", Field((await target.Query.GetJson($"entries/{article}?site=docs&locale=en")).Expect(HttpStatusCode.OK).Json, "heading"));
+        var after = await Comments.GetAsync(target, comment);
+        Assert.Equal("open", (string?)after["state"]);
+        Assert.True((bool)after["textChanged"]!);
         (await source.Authoring.PostJson($"entries/{article}/unpublish")).Expect(HttpStatusCode.OK);
         await WaitForFeedAsync(source, items => Shows(items, article, i => !i.Live), await CursorAsync(target));
         await PullAsync(target);
@@ -348,6 +356,36 @@ public sealed class SyncTests : IDisposable
         Assert.Equal((string?)steps[^1]["cursor"], (string?)row["cursor"]);
         Assert.Null((string?)row["pendingChangeset"]);
         Assert.False((bool)row["caughtUp"]!);
+    }
+
+    [Fact]
+    public async Task A_sync_changeset_deleted_because_all_was_set_aside_opens_the_comments_fixed_in_it()
+    {
+        await using var source = await SourceAsync();
+        var root = await Routes.PageAsync(source, "home");
+        await WaitForFeedAsync(source, items => Shows(items, root));
+        await using var target = await TargetAsync(source);
+        Assert.Equal("published", (string?)(await PullAsync(target))[^1]["step"]);
+        await Routes.PageAsync(target, "news", await Routes.EntryAtAsync(target, "/"));
+        var news = await Routes.PageAsync(source, "news", root);
+        await WaitForFeedAsync(source, items => Shows(items, news), await CursorAsync(target));
+        var comment = (string)(await Comments.CreateAsync(target, root))["id"]!;
+
+        string? changeset = null;
+        for (var more = true; more;)
+        {
+            var step = (await target.Authoring.PostJson("sync/pull", new JsonObject { ["source"] = "prod" })).Expect(HttpStatusCode.OK).Json;
+            more = (bool?)step["more"] == true;
+            if (changeset is null && (string?)step["changeset"] is { } pending)
+            {
+                changeset = pending;
+                await Comments.FixAsync(target, comment, pending);
+            }
+        }
+
+        Assert.NotNull(changeset);
+        (await target.Authoring.GetJson("changesets/" + changeset)).Problem(HttpStatusCode.NotFound, "not_found", "changeset");
+        await CommentReviewTests.OpenedAsync(target, comment, changeset);
     }
 
     [Fact]

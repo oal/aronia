@@ -10,6 +10,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { createPortal, flushSync } from "react-dom";
 import type { AuthoringResult } from "@aronia-cms/client/authoring";
 import { useApp, useAccess, useAdminClient, useAnyPreview, useHasPreview, useSessionInfo, useWorkingIn, useSite, usePreviewTemplate, mayRun, throughAgent, type ChangesetRecord } from "../app.js";
+import { useCommenting } from "../comments/CommentsProvider.js";
 import type { BarMenuItem, BarMenuPage } from "../components/BarMenu.js";
 import { whenFocusIsLost } from "../components/focus.js";
 import { BarSlot, useBreadcrumbs, useCompactBar, useOnStage } from "../components/frame.js";
@@ -1513,6 +1514,7 @@ function Editor({
   const tipped = canWrite && away === null && !covered && !frame.pending;
   const wroteHere = useSavedAndPaused(saving.savedAt, saving.state === "saved");
   const under = useStageCovered(frame.tip);
+  const commenting = useCommenting();
   const { tip, see } = useEditorTip(
     me?.user.id ?? null,
     {
@@ -1520,7 +1522,7 @@ function Editor({
       publish: tipped && wroteHere && main?.kind === "publish",
       request: tipped && target.changeset !== null && workingState.state === "open",
     },
-    field !== null || under,
+    field !== null || under || commenting,
   );
   // Going from Browse to Edit is what its tip asks for, whether it showed or not. Until the stage is known, so isn't the mode.
   const wasIn = useRef<EditorMode | null>(null);

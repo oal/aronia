@@ -15,9 +15,10 @@ export const PREVIEW_PROTOCOL_VERSION = 2;
  * edits plain text in place (`aronia:fields`, `aronia:edit`), points (`aronia:point`, M22-A), asks for fields to be
  * opened over the page (`open` in `aronia:fields`, `aronia:opened`, `aronia:region`, M23), compares two frames
  * (`aronia:outline`, `aronia:scroll`, `aronia:scrollTo`, M24), leaves the page to itself (`aronia:browse`), and says while it
- * does which text was double-clicked (`aronia:offer`).
+ * does which text was double-clicked (`aronia:offer`), and marks what is commented on and says what is selected
+ * (`aronia:comments`, `aronia:selection`, `aronia:chosen`, `aronia:marks`).
  */
-export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks", "browse", "offer"];
+export const PREVIEW_FEATURES: readonly string[] = ["stega", "patch", "edit", "point", "open", "compare", "blocks", "browse", "offer", "comments"];
 
 /**
  * What a static frame (a picture of the page, M24) says in its one `aronia:ready`: that it is static, and that it keeps its
@@ -35,6 +36,42 @@ export const MAX_BLOCKS = 64;
 
 /** How long a fingerprint of a region's text is, at most. */
 export const FINGERPRINT_LENGTH = 64;
+
+/** How many comments the admin has marked on a page at most (more are ignored). */
+export const MAX_COMMENT_MARKS = 500;
+
+/** How many entries a page names as shown, at most. */
+export const MAX_SHOWN_ENTRIES = 200;
+
+/** How long the words a comment quotes are, at most. */
+export const QUOTE_LENGTH = 500;
+
+/** How much text on each side of the words goes with them, to tell equal ones apart. */
+export const QUOTE_CONTEXT = 32;
+
+const CHARACTERS = typeof Intl === "object" && typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
+/** How far around a cut is looked for the character it is in. */
+const LONGEST_CHARACTER = 64;
+
+/** The place at or before `at` (or with `after`, at or after it) where a character as people see them begins: an emoji is several code units. */
+export function characterAt(text: string, at: number, after = false): number {
+  if (at <= 0) return 0;
+  if (at >= text.length) return text.length;
+  const from = Math.max(0, at - LONGEST_CHARACTER);
+  const found = CHARACTERS?.segment(text.slice(from, at + LONGEST_CHARACTER)).containing(at - from);
+  if (found !== undefined && (from === 0 || found.index > 0)) {
+    const begins = from + found.index;
+    return begins === at || !after ? begins : begins + found.segment.length;
+  }
+  const splits = /[\uD800-\uDBFF]/.test(text[at - 1]!) && /[\uDC00-\uDFFF]/.test(text[at]!);
+  return splits ? at + (after ? 1 : -1) : at;
+}
+
+/** The first `most` code units of a text, or the last with `fromEnd`, in whole characters. */
+export function cutText(text: string, most: number, fromEnd = false): string {
+  if (text.length <= most) return text;
+  return fromEnd ? text.slice(characterAt(text, text.length - most, true)) : text.slice(0, characterAt(text, most));
+}
 
 // ---- Messages from the page to the admin (`aronia:point` goes both ways) ----
 
@@ -139,6 +176,52 @@ export interface ScrollMessage {
   version: number;
   anchors: ScrollAnchor[];
   ratio: number;
+}
+
+/**
+ * What a person may comment on (docs/spec/15-comments.md): the words selected, by the field they are of; a picture, by its
+ * field and without a quote; or, with `entry` null, text whose address the page doesn't carry, which only the page as a
+ * whole can be commented on for.
+ */
+export interface CommentSelection {
+  entry: string | null;
+  locale: string | null;
+  path: string | null;
+  quote: string | null;
+  before: string;
+  after: string;
+  rect: RegionRect;
+}
+
+/**
+ * Preview to admin: what is selected now, after the person's own act in the frame, and again as it moves; null when nothing is.
+ * With `write` they asked to comment on it (the key, or a picture's own button), and a null selection is then the whole page.
+ */
+export interface SelectionMessage {
+  type: "aronia:selection";
+  version: number;
+  selection: CommentSelection | null;
+  write?: true;
+}
+
+/** Preview to admin: a comment's marked words (or with `marker` its marker) were pressed, or with null the page beside them, or Escape. */
+export interface ChosenMessage {
+  type: "aronia:chosen";
+  version: number;
+  id: string | null;
+  marker?: true;
+}
+
+/**
+ * Preview to admin: which of the comments the page shows, in its order, where the chosen one is (null while it doesn't show), and
+ * the entries the page shows anything of, whose comments it can mark.
+ */
+export interface MarksMessage {
+  type: "aronia:marks";
+  version: number;
+  found: string[];
+  entries: string[];
+  chosen: { id: string; rect: RegionRect } | null;
 }
 
 // ---- Messages from the admin to the page ----
@@ -293,8 +376,42 @@ export interface ScrollToMessage {
   block?: OutlineBlock;
 }
 
+/** `open`, `fixed` in a changeset, or the one being written (`draft`). */
+export type CommentTone = "open" | "fixed" | "draft";
+
+/** A comment to mark on the page, by its anchor: `path` null for a comment on the whole entry, `locale` null for every language. */
+export interface CommentMark {
+  id: string;
+  entry: string;
+  locale: string | null;
+  path: string | null;
+  quote?: string;
+  before?: string;
+  after?: string;
+  tone: CommentTone;
+  /** What its marker shows (who wrote it, how many wrote); no marker without it. */
+  label?: string;
+  /** What the marker is called for a person who doesn't see it. */
+  name?: string;
+}
+
+/**
+ * Admin to preview: the comments to mark, and the one whose thread is open. The set replaces the last. With `select` the page
+ * says what is selected (`aronia:selection`): the person may comment. `messages` are in the admin's language.
+ */
+export interface CommentsMessage {
+  type: "aronia:comments";
+  version: number;
+  marks: CommentMark[];
+  chosen: string | null;
+  select: boolean;
+  /** How large the admin draws the page (0.5: half its size): a marker keeps its own size on the screen. 1 without it. */
+  scale?: number;
+  messages: { comment?: string; list?: string };
+}
+
 /** Every message the admin sends. */
-export type AdminMessage = BrowseMessage | FieldsMessage | HighlightMessage | OpenedMessage | OutlineMessage | PatchMessage | PointMessage | ScrollToMessage;
+export type AdminMessage = BrowseMessage | CommentsMessage | FieldsMessage | HighlightMessage | OpenedMessage | OutlineMessage | PatchMessage | PointMessage | ScrollToMessage;
 
 // ---- Shared by several readers ----
 
@@ -466,6 +583,49 @@ export function readScrollTo(data: unknown, version: number = PREVIEW_PROTOCOL_V
   return out;
 }
 
+const TONES: ReadonlySet<unknown> = new Set(["open", "fixed", "draft"]);
+
+function readMark(value: unknown): CommentMark | null {
+  if (typeof value !== "object" || value === null) return null;
+  const m = value as { [K in keyof CommentMark]?: unknown };
+  if (typeof m.id !== "string" || m.id.length === 0 || typeof m.entry !== "string" || m.entry.length === 0 || !TONES.has(m.tone)) return null;
+  const mark: CommentMark = {
+    id: m.id,
+    entry: m.entry,
+    locale: typeof m.locale === "string" ? m.locale : null,
+    path: typeof m.path === "string" && m.path.length > 0 ? m.path : null,
+    tone: m.tone as CommentTone,
+  };
+  for (const key of ["quote", "before", "after", "label", "name"] as const) {
+    const text = m[key];
+    if (typeof text === "string") mark[key] = text;
+  }
+  return mark;
+}
+
+/** Reads a comments message: null for anything else, or another version of the protocol. A mark that can't be read is left out. */
+export function readComments(data: unknown): CommentsMessage | null {
+  if (typeof data !== "object" || data === null) return null;
+  const m = data as { [K in keyof CommentsMessage]?: unknown };
+  if (m.type !== "aronia:comments" || m.version !== PREVIEW_PROTOCOL_VERSION || !Array.isArray(m.marks)) return null;
+  const messages: CommentsMessage["messages"] = {};
+  if (typeof m.messages === "object" && m.messages !== null) {
+    for (const key of ["comment", "list"] as const) {
+      const text = (m.messages as Record<string, unknown>)[key];
+      if (typeof text === "string") messages[key] = text;
+    }
+  }
+  return {
+    type: "aronia:comments",
+    version: PREVIEW_PROTOCOL_VERSION,
+    marks: m.marks.slice(0, MAX_COMMENT_MARKS).map(readMark).filter((mark) => mark !== null),
+    chosen: typeof m.chosen === "string" ? m.chosen : null,
+    select: m.select === true,
+    ...(typeof m.scale === "number" && m.scale > 0 && m.scale <= 1 ? { scale: m.scale } : {}),
+    messages,
+  };
+}
+
 // ---- What the page's messages say, read by the admin ----
 
 /** A region clicked in the preview: the entry, locale and path its `editable()` attribute names. */
@@ -523,7 +683,10 @@ export type PreviewMessage =
   | { kind: "point"; on: boolean }
   | { kind: "region"; region: RegionUpdate }
   | { kind: "offer"; offer: EditOffer | null }
-  | { kind: "scroll"; scroll: ScrollPosition };
+  | { kind: "scroll"; scroll: ScrollPosition }
+  | { kind: "selection"; selection: CommentSelection | null; write: boolean }
+  | { kind: "chosen"; id: string | null; marker: boolean }
+  | { kind: "marks"; found: string[]; entries: string[]; chosen: MarksMessage["chosen"] };
 
 /** Reads the place in a focus message; undefined for anything else (an older overlay sends none). */
 export function readCaretPlace(data: unknown): CaretPlace | undefined {
@@ -536,10 +699,24 @@ export function readCaretPlace(data: unknown): CaretPlace | undefined {
   return { text: m.text, nth: m.nth, at: m.at, from: m.from, to: m.to, ...(m.select === true ? { select: true as const } : {}) };
 }
 
+function readSelection(value: unknown): CommentSelection | null {
+  if (typeof value !== "object" || value === null) return null;
+  const s = value as { [K in keyof CommentSelection]?: unknown };
+  const rect = readRect(s.rect);
+  if (rect === null) return null;
+  // Half an emoji is no text a request can carry, whoever cut it.
+  const whole = (text: string) => text.replace(/\p{Surrogate}/gu, "");
+  const side = (text: unknown, fromEnd: boolean) => (typeof text === "string" ? cutText(whole(text), QUOTE_CONTEXT, fromEnd) : "");
+  const addressed = typeof s.entry === "string" && s.entry.length > 0 && typeof s.locale === "string" && typeof s.path === "string" && s.path.length > 0;
+  if (!addressed) return { entry: null, locale: null, path: null, quote: null, before: "", after: "", rect };
+  const quote = typeof s.quote === "string" && whole(s.quote).trim().length > 0 ? cutText(whole(s.quote), QUOTE_LENGTH) : null;
+  return { entry: s.entry as string, locale: s.locale as string, path: s.path as string, quote, before: quote === null ? "" : side(s.before, true), after: quote === null ? "" : side(s.after, false), rect };
+}
+
 /**
  * Reads a message from the preview: `aronia:ready` (with the page's path and what the overlay does beyond focus and
- * highlight, its `features`), `aronia:focus`, `aronia:edit`, `aronia:point`, `aronia:region`, `aronia:offer` or `aronia:scroll`
- * (M24, the person scrolled the page); null for anything else.
+ * highlight, its `features`), `aronia:focus`, `aronia:edit`, `aronia:point`, `aronia:region`, `aronia:offer`, `aronia:scroll`
+ * (M24, the person scrolled the page), `aronia:selection`, `aronia:chosen` or `aronia:marks`; null for anything else.
  */
 export function readPreviewMessage(data: unknown): PreviewMessage | null {
   if (typeof data !== "object" || data === null) return null;
@@ -560,8 +737,31 @@ export function readPreviewMessage(data: unknown): PreviewMessage | null {
     anchors?: unknown;
     ratio?: unknown;
     offer?: unknown;
+    selection?: unknown;
+    write?: unknown;
+    id?: unknown;
+    marker?: unknown;
+    found?: unknown;
+    entries?: unknown;
+    chosen?: unknown;
   };
   if (m.version !== PREVIEW_PROTOCOL_VERSION) return null;
+  if (m.type === "aronia:selection") {
+    const selection = m.selection === null ? null : readSelection(m.selection);
+    return selection === null && m.selection !== null ? null : { kind: "selection", selection, write: m.write === true };
+  }
+  if (m.type === "aronia:chosen") return m.id === null || (typeof m.id === "string" && m.id.length > 0) ? { kind: "chosen", id: m.id, marker: m.marker === true } : null;
+  if (m.type === "aronia:marks") {
+    if (!Array.isArray(m.found)) return null;
+    const at = m.chosen as { id?: unknown; rect?: unknown } | null | undefined;
+    const rect = typeof at === "object" && at !== null ? readRect(at.rect) : null;
+    return {
+      kind: "marks",
+      found: m.found.filter((id): id is string => typeof id === "string").slice(0, MAX_COMMENT_MARKS),
+      entries: Array.isArray(m.entries) ? m.entries.filter((id): id is string => typeof id === "string" && id.length > 0).slice(0, MAX_SHOWN_ENTRIES) : [],
+      chosen: rect !== null && typeof at?.id === "string" ? { id: at.id, rect } : null,
+    };
+  }
   if (m.type === "aronia:offer") {
     if (m.offer === null) return { kind: "offer", offer: null };
     if (typeof m.offer !== "object") return null;

@@ -815,6 +815,7 @@ internal static class ChangesetAbandoning
         {
             await Aronia.Sync.SyncApplier.DiscardPendingAsync(ctx, abandoned.Id, ct).ConfigureAwait(false);
         }
+        await Comments.CommentRules.AbandonedAsync(ctx, abandoned.Id, ct).ConfigureAwait(false);
         return abandoned;
     }
 }

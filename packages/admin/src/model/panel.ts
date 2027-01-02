@@ -2,14 +2,14 @@
 // page, and its tab, kept in this browser per signed-in user (`aronia:panel:{user}`). It names no content, so signing out
 // keeps it, as it keeps the drawer's.
 
-export type PanelTab = "site" | "today" | "assistant";
+export type PanelTab = "site" | "today" | "comments" | "assistant";
 
 export interface PanelChoice {
   open: boolean;
   tab: PanelTab;
 }
 
-const TABS: readonly PanelTab[] = ["site", "today", "assistant"];
+const TABS: readonly PanelTab[] = ["site", "today", "comments", "assistant"];
 
 /** Before the person has chosen anything: open, on the site. */
 export const FIRST_PANEL: PanelChoice = { open: true, tab: "site" };

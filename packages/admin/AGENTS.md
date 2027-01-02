@@ -121,3 +121,4 @@ The preview protocol, which `src/editor/preview/link.ts` speaks, has its notes i
   operations. Who may open an inbox, export or change recipients comes from each form's `access` (`none`, `locales`, `whole`),
   never a rule of the admin's own. Answers are strangers' text: draw them as text only, never as HTML or links, and never put
   them in the address, browser storage, a log or the assistant's context. Its tests, stories and the demo stay here and load its source through `testing/formsExtension.ts` in the real `SectionHost`, with `testing/formsFixtures.ts` (`demo/forms.ts`; scene `forms`). Flow: `forms`.
+- **Comments** ([15](../../docs/spec/15-comments.md#in-the-admin)): `src/comments`, whose provider stands in the frame, above the page, so a thread outlives a change of entry. Host for tests, stories and the demonstration: `testing/commentsHost.ts`. Flow: `comments`.

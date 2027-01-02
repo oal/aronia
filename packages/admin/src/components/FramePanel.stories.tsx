@@ -1,10 +1,12 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { assistantConfig, assistantHost } from "../../testing/assistantFixtures.js";
+import { withComments } from "../../testing/commentsFixtures.js";
 import { libraryHost } from "../../testing/fixtures.js";
 import { StoryRouter } from "../../testing/StoryRouter.js";
 import type { PanelTab } from "../model/panel.js";
 import { AssistantProvider } from "../assistant/AssistantProvider.js";
+import { CommentsProvider } from "../comments/CommentsProvider.js";
 import { useWaiting } from "../pages/today/reads.js";
 import { FramePanel } from "./FramePanel.js";
 import type { SectionPath } from "./sections.js";
@@ -13,7 +15,9 @@ function PanelAt(props: PanelArgs) {
   return (
     <StoryRouter path={props.path}>
       <AssistantProvider initial={{ open: props.tab === "assistant" }}>
-        <Inside {...props} />
+        <CommentsProvider staged={null}>
+          <Inside {...props} />
+        </CommentsProvider>
       </AssistantProvider>
     </StoryRouter>
   );
@@ -23,13 +27,14 @@ interface PanelArgs {
   path: string;
   tab: PanelTab;
   assistant: boolean;
+  comments?: boolean;
   owner: SectionPath | null;
 }
 
-function Inside({ tab, assistant, owner }: PanelArgs) {
+function Inside({ tab, assistant, comments = false, owner }: PanelArgs) {
   const waiting = useWaiting(true);
   const [shown, setShown] = useState(tab);
-  const tabs: PanelTab[] = assistant ? ["site", "today", "assistant"] : ["site", "today"];
+  const tabs: PanelTab[] = ["site", "today", ...(comments ? (["comments"] as const) : []), ...(assistant ? (["assistant"] as const) : [])];
   const nothing = () => undefined;
   return (
     <div className="app" data-panel="open">
@@ -59,3 +64,9 @@ export const OnAnEntry: Story = { args: { path: "/entries/e1", owner: "/content"
 export const Today: Story = { args: { path: "/", tab: "today" } };
 
 export const Assistant: Story = { args: { tab: "assistant", assistant: true }, parameters: { fakeHost: assistantHost(), assistant: assistantConfig } };
+
+/** The open comments, with how many there are on the tab. */
+export const Comments: Story = { args: { tab: "comments", comments: true }, parameters: { fakeHost: withComments(libraryHost()) } };
+
+/** With four tabs only the open one shows its name. */
+export const FourTabs: Story = { args: { tab: "site", comments: true, assistant: true }, parameters: { fakeHost: withComments(assistantHost()), assistant: assistantConfig } };

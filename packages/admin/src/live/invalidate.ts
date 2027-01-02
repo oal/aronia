@@ -7,7 +7,7 @@ export type Key = readonly string[];
 export interface Stale {
   /** Everything on the screen: something was missed. */
   all: boolean;
-  /** What a published change or a changeset's shows in, for these changesets (null: the shared draft), as after a change here (`refreshAfterChange`). */
+  /** What a published change or a changeset's shows in, for these changesets (null: the shared draft), as after a change here (`refreshContent`). */
   changed: readonly (string | null)[];
   /** Read again at once. */
   now: readonly Key[];
@@ -19,7 +19,7 @@ export interface Stale {
 const DRAFT_SAVES: ReadonlySet<string> = new Set(["entry.draftSaved", "entry.checkpointSaved"]);
 
 /** What changes one layer's draft in one language, and nothing else of the entry. */
-const DRAFT_ONLY: ReadonlySet<string> = new Set([...DRAFT_SAVES, "entry.draftDiscarded", "entry.draftRebased"]);
+export const DRAFT_ONLY: ReadonlySet<string> = new Set([...DRAFT_SAVES, "entry.draftDiscarded", "entry.draftRebased"]);
 
 /**
  * Whether an open form shows something this changed. A change to a draft is its own layer's and language's. Anything else (published,
@@ -31,7 +31,7 @@ export function touchesForm(hint: LiveHint, form: { entry: string; locale: strin
   return !DRAFT_ONLY.has(hint.type) || (sameId(hint.changeset, form.changeset) && (hint.locale === null || form.locale === null || hint.locale === form.locale));
 }
 
-/** What is out of date after these hints. */
+/** What is out of date after these hints. (The comments hear for themselves: `comments/live.ts`.) */
 export function staleAfter(hints: readonly LiveHint[]): Stale {
   const changed = new Set<string | null>();
   const now = new Map<string, Key>();

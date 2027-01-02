@@ -51,8 +51,8 @@ export { claimPreviewSlot, installSlotTransport, readSlotState, reloadPreview, w
 export type { SlotState } from "./slot.js";
 export { describeStack, holdRefreshes, mountPreviewOverlay, pathWithin, startPreviewBridge } from "./bridge.js";
 export type { BridgeOptions, OverlayOptions } from "./bridge.js";
-export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, STATIC_FEATURES, readBrowse, readHighlight, readOpened, readOutline, readPatch, readPoint, readScrollTo } from "./protocol.js";
-export type { BrowseMessage, CaretPlace, EditMessage, EditMessages, EditOffer, EditableField, FieldsMessage, FocusMessage, HighlightMessage, OfferMessage, OpenMode, OpenedMessage, OutlineEntry, OutlineMessage, OutlineStyle, PatchMessage, PointMessage, ReadyMessage, RegionMessage, RegionRect, ScrollAnchor, ScrollMessage, ScrollToMessage } from "./protocol.js";
+export { PREVIEW_FEATURES, PREVIEW_PROTOCOL_VERSION, STATIC_FEATURES, readBrowse, readComments, readHighlight, readOpened, readOutline, readPatch, readPoint, readScrollTo } from "./protocol.js";
+export type { BrowseMessage, CaretPlace, ChosenMessage, CommentMark, CommentSelection, CommentTone, CommentsMessage, EditMessage, EditMessages, EditOffer, EditableField, FieldsMessage, FocusMessage, HighlightMessage, MarksMessage, OfferMessage, OpenMode, OpenedMessage, OutlineEntry, OutlineMessage, OutlineStyle, PatchMessage, PointMessage, ReadyMessage, RegionMessage, RegionRect, ScrollAnchor, ScrollMessage, ScrollToMessage, SelectionMessage } from "./protocol.js";
 export { hasStega, previewWantsStega, stegaClean, stegaDecode, stegaEncode, stegaEncodeBefore, stegaSplit } from "./stega.js";
 export type { StegaSegment } from "./stega.js";
 export { anchorsAt, fingerprint, lineTarget } from "./compare.js";

@@ -1,6 +1,7 @@
 // The live stream without a screen (docs/spec/13-admin.md#live-updates): what an event says, how the connection is kept open, how
 // a browser's tabs share it, and which queries a hint makes out of date.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { staleComments } from "../src/comments/live.js";
 import { connect, SILENT_MS, WAITS_MS, type LiveState } from "../src/live/connection.js";
 import { parseHint, type LiveHint } from "../src/live/events.js";
 import { staleAfter, touchesForm } from "../src/live/invalidate.js";
@@ -41,6 +42,18 @@ describe("what a hint makes out of date", () => {
     expect([stale.all, stale.changed]).toEqual([false, []]);
     expect(stale.now).toEqual([["events"], ["history", ENTRY], ["changeset", CS]]);
     expect(stale.soon).toEqual([["entries"], ["content"]]);
+  });
+
+  it("leaves the comments to themselves, which are read for what can change those shown", () => {
+    expect(staleAfter([change("comment.created"), change("comment.replied")])).toEqual({ all: false, changed: [], now: [["events"]], soon: [] });
+    const read = (hint: LiveHint, changeset: string | null = null) => [...staleComments([hint], { entries: [ENTRY.toUpperCase()], changeset })];
+    const at = (part: object) => part as Partial<LiveHint>;
+    expect(read(change("comment.resolved", at({ entry: null })))).toEqual(["site", "page"]);
+    expect(read(change("entry.deleted", at({ entry: CS })))).toEqual(["site", "page"]);
+    expect(read(change("entry.published", at({ changeset: CS })))).toEqual(["page"]);
+    expect([read(change("entry.draftSaved")), read(change("entry.draftSaved"), CS), read(change("entry.draftSaved", at({ changeset: CS })), CS)]).toEqual([["page"], [], ["page"]]);
+    for (const type of ["changeset.published", "changeset.abandoned", "changeset.entryRemoved"]) expect(read(change(type, at({ entry: null, changeset: CS })))).toEqual(["site", "page"]);
+    for (const none of [change("entry.published", at({ entry: CS })), change("changeset.approved", at({ entry: null, changeset: CS })), { kind: "ready", changed: false } as LiveHint]) expect(read(none)).toEqual([]);
   });
 
   it("reads what a published change shows in as after a change here", () => {

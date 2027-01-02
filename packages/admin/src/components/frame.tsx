@@ -79,6 +79,8 @@ export interface PagePanel {
   lend: (tab: PanelTab | null) => void;
   /** Opens the panel at a tab, with the focus on `target` (an element's id), else on the tab. */
   show: (tab: PanelTab, target?: string) => void;
+  /** Closes the panel, leaving the focus alone. */
+  close: () => void;
   /** Whether the page's own content has the Site tab, in the place of the site's pages. */
   taken: boolean;
   take: (taken: boolean) => void;
@@ -90,7 +92,7 @@ export interface PagePanel {
   clearFilters: () => void;
 }
 
-const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, taken: false, take: () => {}, picked: () => {}, cleared: 0, clearFilters: () => {} };
+const NO_PANEL: PagePanel = { shown: null, lend: () => {}, show: () => {}, close: () => {}, taken: false, take: () => {}, picked: () => {}, cleared: 0, clearFilters: () => {} };
 
 /** How the bar lays itself out, by how much text fits in it (Bar.tsx). */
 export type BarSize = "wide" | "medium" | "rows" | "small" | "phone" | "narrow" | "tight";

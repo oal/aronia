@@ -33,8 +33,8 @@ internal sealed class PostgresPlatformStore(NpgsqlConnection connection, NpgsqlT
     // A cursor past it is from that server too, a tab's that was open during the move, and nothing tells what it has seen.
     public async ValueTask<StackEvents> GetStackEventsAsync(IReadOnlyCollection<Guid> changesets, string? since, CancellationToken ct)
     {
-        // A refusal changed nothing.
-        const string stack = "((e.changeset_id IS NULL OR e.changeset_id = ANY($1)) AND e.type <> 'operation.refused')";
+        // A refusal changed nothing, and a comment nothing of the content.
+        const string stack = "((e.changeset_id IS NULL OR e.changeset_id = ANY($1)) AND e.type <> 'operation.refused' AND e.type NOT LIKE 'comment.%')";
         (ulong Next, ulong[] Running)? seen = since is null ? null : ParseSnapshot(since) ?? throw StackEvents.BadCursor();
         var parameters = new List<NpgsqlParameter> { Sql.UuidArray(changesets) };
         var changed = "false";

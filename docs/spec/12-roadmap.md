@@ -86,6 +86,11 @@ reviews. Decided after fifteen rounds of prototypes. [13](13-admin.md) describes
 
 Done ([14 Forms](14-forms.md), [10 Platform](10-platform.md#forms), [13 Admin](13-admin.md#forms), [ADR 0041](../adr/0041-forms-are-content-submissions-are-not.md)): an optional package for forms that editors build, on top of content types from packages ([ADR 0042](../adr/0042-packages-bring-types-to-the-sites-one-model.md)), matched lists ([ADR 0043](../adr/0043-matched-lists-are-kept-alike-not-shared.md)) and publish until ([ADR 0044](../adr/0044-publish-until-belongs-to-the-entry.md)). Left out: uploads, conditional inputs, several pages, payments, replies to the visitor, and a limit on the number of submissions.
 
+## Comments
+
+[15 Comments](15-comments.md): what people write about content for somebody, or an agent, to act on. Not yet: mentions, notifications by email, assigning, comments
+from visitors, and a way from the public site to the page in the admin.
+
 ## After v1
 
 | After v1 | v1 instead |

@@ -56,31 +56,32 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
     private static string OnlyKeys(string column, string keys) =>
         $"(SELECT json_group_object(k.value, json({column} -> k.value)) FROM (SELECT DISTINCT value FROM json_each({keys})) k WHERE {column} -> k.value IS NOT NULL)";
 
-    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken ct)
+    public async ValueTask<IReadOnlyDictionary<Guid, long>> GetEntrySizesAsync(IReadOnlyCollection<Guid> ids, Guid? changeset, CancellationToken ct, IReadOnlyCollection<string>? onlyKeys = null)
     {
         if (ids.Count == 0)
         {
             return new Dictionary<Guid, long>();
         }
+        string Data(string column) => onlyKeys is null ? column : OnlyKeys(column, "$3");
         var rows = await ListAsync(
-            """
+            $"""
             WITH ids(id) AS (SELECT value FROM json_each($1)),
             drafts_size AS (
-                SELECT entry_id, sum(length(data) + length(bases) + length(conflicts)) AS size FROM drafts
+                SELECT entry_id, sum(length({Data("drafts.data")}) + length(bases) + length(conflicts)) AS size FROM drafts
                 WHERE entry_id IN (SELECT id FROM ids) AND (changeset_id IS NULL OR changeset_id = $2)
                 GROUP BY entry_id
             ),
             published_size AS (
-                SELECT p.entry_id, sum(length(v.data)) AS size FROM parts p JOIN versions v ON v.id = p.published_version_id
+                SELECT p.entry_id, sum(length({Data("v.data")})) AS size FROM parts p JOIN versions v ON v.id = p.published_version_id
                 WHERE p.entry_id IN (SELECT id FROM ids) AND p.published_version_id IS NOT NULL
                 GROUP BY p.entry_id
             ),
             last_size AS (
-                SELECT entry_id, sum(length(data)) AS size FROM (
+                SELECT entry_id, sum(length({Data("last.data")})) AS size FROM (
                     SELECT p.entry_id, v.data, ROW_NUMBER() OVER (PARTITION BY v.entry_id, v.locale ORDER BY v.number DESC) AS rn
                     FROM versions v JOIN parts p ON p.entry_id = v.entry_id AND p.locale = v.locale
                     WHERE p.entry_id IN (SELECT id FROM ids) AND p.published_version_id IS NULL AND p.first_published_at IS NOT NULL AND v.kind = 'published'
-                ) WHERE rn = 1 GROUP BY entry_id
+                ) last WHERE rn = 1 GROUP BY entry_id
             )
             SELECT e.id, COALESCE(d.size, 0) + COALESCE(p.size, 0) + COALESCE(l.size, 0)
             FROM entries e JOIN ids ON ids.id = e.id
@@ -88,7 +89,7 @@ internal sealed partial class SqliteContentStore(SqliteSession session) : Sqlite
             LEFT JOIN published_size p ON p.entry_id = e.id
             LEFT JOIN last_size l ON l.entry_id = e.id
             """,
-            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, Sql.UuidArray(ids), Sql.Uuid(changeset)).ConfigureAwait(false);
+            r => (Id: r.GetGuid(0), Size: r.GetInt64(1)), ct, [Sql.UuidArray(ids), Sql.Uuid(changeset), .. onlyKeys is null ? Array.Empty<SqliteParameter>() : [Sql.TextArray(onlyKeys)]]).ConfigureAwait(false);
         return rows.ToDictionary(r => r.Id, r => r.Size);
     }
 

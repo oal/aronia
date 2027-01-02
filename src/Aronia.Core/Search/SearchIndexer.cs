@@ -67,7 +67,7 @@ public sealed class SearchIndexer
             foreach (var logged in batch.Events)
             {
                 var type = logged.Event.Type;
-                if (logged.Event.EntryId is { } id)
+                if (logged.Event.EntryId is { } id && !EventTypes.IsComment(logged.Event.Type))
                 {
                     ids.Add(id);
                 }

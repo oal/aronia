@@ -160,6 +160,7 @@ internal sealed class ListEntryEventsHandler : IOperationHandler<ListEntryEvents
             ChangesetAccess.AudienceOf(ctx.Actor)).ConfigureAwait(false);
         var page = rows.Take(limit).ToList();
         var names = await ActorNames.LoadAsync(ctx, page.Select(r => r.Actor.Id), ct).ConfigureAwait(false);
+        await Comments.CommentRules.HideUnseenAsync(ctx, page.Select(r => (r.Type, (JsonObject?)r.Payload)), ct).ConfigureAwait(false);
         return new EntryEventList([.. page.Select(r => new EntryEventView(r.Id, r.Type, r.ChangesetId, names.View(r.Actor), r.At, r.Payload))],
             rows.Count > limit ? page[^1].Position.ToString(CultureInfo.InvariantCulture) : null);
     }

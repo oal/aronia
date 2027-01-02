@@ -38,3 +38,16 @@ public interface IShownOnceResult
     /// <summary>The same result without its secret.</summary>
     object WithoutSecret();
 }
+
+/// <summary>
+/// A result with words somebody may delete for good: where the executor stores results to answer a retry it keeps only what
+/// names the thing, and a replay reads it again, as the caller may read it then.
+/// </summary>
+internal interface IReadAgainResult
+{
+    /// <summary>The same result without anything but its identity.</summary>
+    object WithoutWords();
+
+    /// <summary>The result of the call with <paramref name="input"/> as things are now, or the problem that it is gone.</summary>
+    ValueTask<object> ReadAgainAsync(object input, OperationContext ctx, CancellationToken ct);
+}

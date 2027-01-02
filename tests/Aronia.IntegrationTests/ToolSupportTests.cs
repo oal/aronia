@@ -182,7 +182,9 @@ public sealed class ToolSupportTests
     public async Task System_reset_clears_everything_derived_from_content_idempotency_keys_and_consumer_cursors()
     {
         await using var host = await Hosts.StartAsync();
-        (await host.Authoring.PostJson("entries", Entries.Author("Kari"), r => r.Headers.Add("Idempotency-Key", "seed-kari"))).Expect(HttpStatusCode.Created);
+        var kari = (await host.Authoring.PostJson("entries", Entries.Author("Kari"), r => r.Headers.Add("Idempotency-Key", "seed-kari"))).Expect(HttpStatusCode.Created).Json["entry"]!["id"]!;
+        var comment = (await host.Authoring.PostJson("comments", new JsonObject { ["entry"] = (string)kari!, ["body"] = "Who?" })).Expect(HttpStatusCode.Created).Json["id"];
+        (await host.Authoring.PostJson($"comments/{comment}/replies", new JsonObject { ["body"] = "Kari." })).Expect(HttpStatusCode.OK);
         await host.Services.GetRequiredService<SearchIndexer>().RunAsync(TestContext.Current.CancellationToken);
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.idempotency_keys") > 0);
         Assert.True(await Database.ScalarAsync(host, "SELECT count(*) FROM aronia.consumers") > 0);
@@ -195,7 +197,7 @@ public sealed class ToolSupportTests
                 r.Headers.Add("Aronia-Confirm-Token", token);
             }
         })).Expect(HttpStatusCode.OK);
-        foreach (var table in new[] { "entries", "idempotency_keys", "consumers", "search_documents" })
+        foreach (var table in new[] { "entries", "comments", "comment_replies", "idempotency_keys", "consumers", "search_documents" })
         {
             Assert.Equal(0, await Database.ScalarAsync(host, $"SELECT count(*) FROM aronia.{table}"));
         }

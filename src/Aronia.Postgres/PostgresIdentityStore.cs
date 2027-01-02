@@ -471,7 +471,7 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
             """, ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
         await PseudonymizePayloadActorsAsync(id, pseudonym, ct).ConfigureAwait(false);
         await ExecuteAsync(DeleteUserTokensSql, ct, Sql.Text(id)).ConfigureAwait(false);
-        // Identity rows that name them as who did something (invited a user, made a link, a token or a client) name the pseudonym.
+        // Rows that name them as who did something (invited a user, made a link, a token or a client) name the pseudonym.
         foreach (var (table, column) in new[] { ("users", "invited_by"), ("user_links", "created_by"), ("api_tokens", "created_by"), ("clients", "created_by"),
                      ("grants", "granted_by"), ("recovery_requests", "created_by") })
         {
@@ -485,6 +485,16 @@ internal sealed class PostgresIdentityStore(NpgsqlConnection connection, NpgsqlT
         await ExecuteAsync("DELETE FROM recovery_requests WHERE email = $1 OR user_id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
         // Grants, logins, passkeys, secrets, links, sessions, requests and connections (with their codes and refresh tokens) cascade.
         await ExecuteAsync("DELETE FROM users WHERE id = $1", ct, Sql.Text(id)).ConfigureAwait(false);
+        // Their comments and replies, last and by id, as a publish locks the comments fixed in its changeset (ADR 0022). A reply is its comment's to lock.
+        await ExecuteAsync("""
+            SELECT id FROM comments WHERE author ->> 'id' = $1 OR fixed_by ->> 'id' = $1 OR resolved_by ->> 'id' = $1
+                OR id IN (SELECT comment_id FROM comment_replies WHERE author ->> 'id' = $1)
+            ORDER BY id FOR UPDATE
+            """, ct, Sql.Text(id)).ConfigureAwait(false);
+        foreach (var (table, column) in new[] { ("comments", "author"), ("comments", "fixed_by"), ("comments", "resolved_by"), ("comment_replies", "author") })
+        {
+            await ExecuteAsync($"UPDATE {table} SET {column} = {Pseudonymized(column)} WHERE {column} ->> 'id' = $1", ct, Sql.Text(id), Sql.Text(pseudonym)).ConfigureAwait(false);
+        }
     }
 
     /// <summary>

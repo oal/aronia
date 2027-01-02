@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { useApp, useUiLanguage } from "../../app.js";
 import type { PreviewPlace } from "../../api.js";
 import { PREVIEW_SUPPORT, supportKey } from "./support.js";
-import { TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type DeviceWidth, type EditOffer, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
+import { TAB_SLOT, previewLink, previewOrigin, readPreviewMessage, samePath, type CommentSelection, type DeviceWidth, type EditOffer, type FocusRequest, type PageEdit, type PageFields, type PreviewChannel, type RegionUpdate, type ScrollPosition } from "./link.js";
 
 const DEVICE_KEY = "aronia:preview-device";
 
@@ -97,6 +97,13 @@ export function activated(frame: HTMLIFrameElement | null): boolean {
   if (frame === null || document.activeElement !== frame) return false;
   const activation = (navigator as Navigator & { userActivation?: { isActive: boolean } }).userActivation;
   return activation === undefined || activation.isActive;
+}
+
+/** The words of a selection, wherever on the screen they are. */
+function wordsOf(selection: CommentSelection | null): string | null {
+  if (selection === null) return null;
+  const { rect: _, ...words } = selection;
+  return JSON.stringify(words);
 }
 
 /** Whether the browser reports the person's activation now (a frame's reaches the page that frames it), where it reports one. */
@@ -254,6 +261,8 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
         else onNowhereRef.current?.(path);
       });
     };
+    /** The words last said to be selected. */
+    let selected: string | null = null;
     // A focus waiting out the double-click time (for a field the page can edit).
     let focusLater: number | undefined;
     const onMessage = (event: MessageEvent) => {
@@ -285,6 +294,18 @@ export function usePreviewFrame({ channel, template, site, changeset, linkLocale
       } else if (message?.kind === "offer") {
         // Text double-clicked while browsing: a button is offered at most, and never by a script in the site alone.
         if (message.offer === null || activated(channel.element)) onOfferRef.current?.(message.offer);
+      } else if (message?.kind === "marks") {
+        channel.say(message);
+      } else if (message?.kind === "selection") {
+        // A button is offered at most, and only while the person is in the frame; writing starts after their key or press there.
+        // The same words again are only somewhere else (the page scrolled): heard wherever the focus is, so the button goes along.
+        const words = wordsOf(message.selection);
+        const heard = message.selection === null && !message.write ? true : message.write ? activated(channel.element) : document.activeElement === channel.element || words === selected;
+        if (!heard) return;
+        selected = words;
+        channel.say(message);
+      } else if (message?.kind === "chosen") {
+        if (activated(channel.element)) channel.say(message);
       } else if (message?.kind === "point") {
         if (!message.on && channel.pointing) {
           channel.pointEnded();

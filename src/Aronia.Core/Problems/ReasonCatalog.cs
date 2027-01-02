@@ -151,6 +151,7 @@ public static class ReasonCatalog
         Info(NotFoundReason.HandlerFailure, "The event handler has no parked event (or failing one) with the id.", "List its parked events with handlers.failures (aronia handlers failures)."),
         Info(NotFoundReason.Submission, "There is no form submission with the id, or it is past its time, or the actor's grant for forms.readSubmissions doesn't reach its site or form.",
             "List a form's submissions with forms.listSubmissions; a submission outside the grant answers as one that doesn't exist."),
+        Info(NotFoundReason.Comment, "No comment (or reply of it) has the id, its entry is deleted, or the actor can't read the entry.", "List an entry's comments with comments.list."),
         Info(NotFoundReason.Delivery, "There is no webhook delivery with the id (deliveries are kept 30 days).", "List a webhook's deliveries with webhooks.deliveries."),
         Info(NotFoundReason.Blob, "No uploaded file has the SHA-256.", "Upload the file first (POST /uploads, aronia upload)."),
         Info(NotFoundReason.Asset, "The asset isn't published, has no file, or its file changed since the URL was made.", "Read the asset again for its current URL; publish it to serve it."),
@@ -189,6 +190,8 @@ public static class ReasonCatalog
         Info(ConflictReason.HandlerNotBlocked, "The event handler isn't waiting on an event, so there is nothing to skip.", "See handlers.list for where it is; parked events are replayed with handlers.replay."),
         Info(ConflictReason.ChangesetNotPublished, "The changeset isn't published, so it has no versions a version overlay could read.", "Preview an open changeset with changesets (and shared), or name a published one."),
         Info(ConflictReason.PreviewOutdated, "The preview token reads a version overlay built for a model that is no longer applied.", "Make a new preview token with the same versions: it builds the overlay again for the applied model."),
+        Info(ConflictReason.CommentResolved, "The comment is resolved, so there is nothing left to mark as fixed.", "A person opens it again with comments.reopen if it still holds."),
+        Info(ConflictReason.TooManyComments, "The entry has as many open comments as one may have, or the comment as many replies.", "Resolve or delete comments that are dealt with, or write a new comment instead of another reply."),
         Info(ConflictReason.TurnRunning, "The admin assistant is already answering the person, in this tab or another: one turn runs at a time.", "Wait until it ends or stop it, then send again. A turn whose host died stops counting after half a minute."),
         Info(ConflictReason.UserExists, "The address is a user who has signed in already, or a disabled user.", "Change their roles with users.setRoles, or enable them with users.enable; a user who lost their passkey recovers it by email."),
 
