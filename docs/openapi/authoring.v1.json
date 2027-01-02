@@ -4,7 +4,7 @@
     "title": "Aronia Authoring API",
     "version": "v1",
     "description": "Every management action, projected from the operation catalog (docs/spec/06-api.md). Writes accept dryRun, Idempotency-Key and, where a dry run asks for it, Aronia-Confirm-Token. A body has at most 1 MiB, or the operation's x-aronia-max-input-bytes. An operation with x-aronia-module comes with that module: a host without it answers 404 not_found.",
-    "x-aronia-catalog-hash": "sha256:ae28c473f10e3c453f3a2e727e84f40da21e37807173aabbc9971a86384451d9"
+    "x-aronia-catalog-hash": "sha256:6d71841b8bba7bc5da8f97a097eee2c761473c16c46e36df58ae08198eb8141d"
   },
   "servers": [
     {
@@ -2620,7 +2620,7 @@
       },
       "get": {
         "operationId": "comments.list",
-        "summary": "Comments on the entries the caller may read, open ones unless state says otherwise, an entry's together and oldest first, with the total. Each has its entry (title, type, site, page address), its anchor, whether the text it is about has changed, its replies and the changeset it is fixed in. A deleted entry's are left out, and one's that exists only in a changeset unless that changeset is named.",
+        "summary": "Comments on the entries the caller may read, open ones unless state says otherwise, an entry's together and oldest first, with the total. Each has its entry (title, type, site, page address), its anchor, whether the text it is about has changed, its replies and the changeset it is fixed in. A page ends early, with next, once it has read or answers with 4,000,000 characters. A deleted entry's are left out, and one's that exists only in a changeset unless that changeset is named.",
         "tags": [
           "comments"
         ],
@@ -28502,7 +28502,10 @@
             "type": "boolean"
           },
           "textChanged": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "fixedIn": {
             "type": [
@@ -29026,7 +29029,10 @@
                   "type": "boolean"
                 },
                 "textChanged": {
-                  "type": "boolean"
+                  "type": [
+                    "boolean",
+                    "null"
+                  ]
                 },
                 "fixedIn": {
                   "type": [
@@ -29457,7 +29463,10 @@
             "type": "boolean"
           },
           "textChanged": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "fixedIn": {
             "type": [
@@ -29879,7 +29888,10 @@
             "type": "boolean"
           },
           "textChanged": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "fixedIn": {
             "type": [
@@ -30291,7 +30303,10 @@
             "type": "boolean"
           },
           "textChanged": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "fixedIn": {
             "type": [
@@ -30706,7 +30721,10 @@
             "type": "boolean"
           },
           "textChanged": {
-            "type": "boolean"
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "fixedIn": {
             "type": [
