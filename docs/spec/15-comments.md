@@ -93,7 +93,10 @@ somebody who may read them. With a [webhook](10-platform.md#webhooks) on `commen
 
 - **On the page**, in Browse: selecting text offers **Comment**, and a picture offers it too. Words with a comment are marked, and a marker beside them shows who
   wrote it. Either opens the thread at the text, drawn by the admin over the frame, with previous and next. On a phone the thread is a sheet over the bar.
-- **The Comments tab** in the panel lists the open comments of the chosen site, or of this page, by page. A row opens its page with the thread. Previous and next go
+- **The page is told only of comments on its own entry and the entries it says it shows.** A quote from any other may be a draft the page has no right to.
+- **A page's comments are read in one list call for all its entries**, a page at a time, never one for each. They are read again when a comment changes, or one of
+  those entries in the layer shown, every few seconds at most.
+- **The Comments tab** in the panel lists the open comments of the chosen site, or of this page, by page. A row opens its page with the thread. The tab's number is every open comment of the site, those fixed in a changeset included. Previous and next go
   through the list while it is open, and resolving goes on to the next. **Comment on this page** makes one about the entry.
 - **Ticks choose** what goes to an agent. Every open comment starts ticked, apart from those an agent answered without fixing and those already fixed.
 - The bar's comment button shows how many are open on the page, without those marked as fixed, and opens the tab. On a phone the panel's button leads there.
