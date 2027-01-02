@@ -10,18 +10,20 @@ import { accessOf, axeViolations, fakeHost, renderAt, sizeWindow, type Call, typ
 const BASE = "/api/authoring/v1";
 const ID = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e77";
 const OTHER = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e78";
+/** An entry without a page, which no page uses. */
+const AUTHOR = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e79";
 const REQUEST = "0195f3b0-1a2b-7c3d-8e4f-5a6b7c8d9e22";
 const PREVIEW = "https://www.example.com/__aronia/preview?path=/#token={token}";
 const ME = "ola@example.com";
 const pathOf = (call: Call) => new URL(call.path, "https://cms.example.com").pathname;
 
 const manifest: Json = {
-  types: [{ key: "page", name: "Page", label: "Page", kind: "page", titleField: "heading", route: { pattern: "/{slug}" }, fields: [{ key: "heading", kind: "text", label: "Heading", required: true }, { key: "intro", kind: "text", label: "Intro" }] }],
+  types: [{ key: "page", name: "Page", label: "Page", kind: "page", titleField: "heading", route: { pattern: "/{slug}" }, fields: [{ key: "heading", kind: "text", label: "Heading", required: true }, { key: "intro", kind: "text", label: "Intro" }] }, { key: "author", name: "Author", label: "Author", kind: "page", titleField: "heading", fields: [{ key: "heading", kind: "text", label: "Heading", required: true }] }],
   objects: [],
   enums: [],
   labels: {},
 };
-const operations = ["access.mine", "entries.find", "entries.get", "entries.update", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "changesets.get", "changesets.list", "changesets.create", "changesets.addEntry", "changesets.requestReview"];
+const operations = ["access.mine", "entries.find", "entries.get", "entries.whereUsed", "entries.update", "drafts.lease", "preview.createToken", "schema.get", "sites.list", "changesets.get", "changesets.list", "changesets.create", "changesets.addEntry", "changesets.requestReview"];
 
 function host({ write = true, direct = true }: { write?: boolean; direct?: boolean } = {}) {
   const fields: { [key: string]: Json } = { heading: "Hello", intro: "Some text." };
@@ -32,13 +34,21 @@ function host({ write = true, direct = true }: { write?: boolean; direct?: boole
     sys: { site: "main", version: null, revision, status, title: "Hello", url: "/hello", address: "/hello", locales: [], createdAt: "2026-11-01T08:00:00Z", updatedAt: "2026-11-29T09:00:00Z", publishedAt: "2026-11-02T08:00:00Z", firstPublishedAt: "2026-11-02T08:00:00Z", parent: null, leases: [] },
   });
   const me: Json = { kind: "user", id: ME, client: null };
-  return fakeHost((call) => {
+  return fakeHost(async (call) => {
     const path = pathOf(call);
+    if (path === `${BASE}/entries/${AUTHOR}/references`) {
+      await new Promise((resolve) => setTimeout(resolve, 250));
+      return { status: 200, body: { items: [], next: null } };
+    }
+    if (path === `${BASE}/entries/${AUTHOR}`) {
+      const page = entry(AUTHOR) as { sys: { [key: string]: Json } };
+      return { status: 200, body: { ...page, type: "author", fields: { heading: "Ola" }, sys: { ...page.sys, url: null, address: null } } };
+    }
     if (path === `${BASE}/access`) {
       const permissions = ["content.read", ...(write ? ["content.write"] : []), "content.publish"];
       return {
         status: 200,
-        body: accessOf({ operations: [...operations.filter((o) => write || o !== "entries.update"), "entries.publish", "changesets.publish"], sites: [{ site: "main", types: [{ type: "page", permissions, publishDirectly: direct, publishApproval: direct ? null : "needed", readOnlyFields: [] }] }] }),
+        body: accessOf({ operations: [...operations.filter((o) => write || o !== "entries.update"), "entries.publish", "changesets.publish"], sites: [{ site: "main", types: ["page", "author"].map((type) => ({ type, permissions, publishDirectly: direct, publishApproval: direct ? null : "needed", readOnlyFields: [] })) }] }),
       };
     }
     if (path === `${BASE}/schema`) return { status: 200, body: { hash: "h", applied: true, appliedHash: "h", manifest } };
@@ -161,6 +171,20 @@ describe("the editor's tips", () => {
     await waitFor(() => expect(screen.getByTestId("entry-editor").getAttribute("data-mode")).toBe("browse"));
     close();
     expect(tip()).toBeNull();
+  });
+
+  it("says nothing of Edit for an entry without a page, and still does for the next page", async () => {
+    const { router } = renderAt(`/admin/entries/${AUTHOR}`, host(), { previewUrl: PREVIEW });
+    const shown: (string | null)[] = [];
+    await waitFor(() => {
+      shown.push(shownTip());
+      expect(screen.getByTestId("entry-editor").getAttribute("data-stage")).toBe("form");
+    });
+    await settled();
+    expect([...shown, shownTip()].filter((tip) => tip !== null)).toEqual([]);
+    expect(readTips(ME)).toEqual([]);
+    await act(() => router.navigate({ to: "/entries/$id", params: { id: ID }, search: {} }));
+    await waitFor(() => expect(shownTip()).toBe("edit"));
   });
 
   it("waits while a dialog is open, and comes when it closes", async () => {

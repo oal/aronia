@@ -44,16 +44,19 @@ export function useEditorTip(user: string | null, offers: Readonly<Record<Tip, b
   return { tip, see };
 }
 
+const stageOf = (slot: Element | null) => slot?.closest(".editor")?.querySelector(".editor-stage") ?? null;
+const coveredStage = (stage: Element | null) => stage !== null && stage.closest('[inert], [aria-hidden="true"]') !== null;
+
 /**
  * Whether something lies over the editor's stage: a dialog, a menu, or the panel or the drawer where it covers the page. Each takes what is
  * under it out of reach with `inert` or `aria-hidden`, which also keeps the live region there from being heard.
  */
 export function useStageCovered(slot: Element | null): boolean {
-  const [covered, setCovered] = useState(false);
+  const [covered, setCovered] = useState(() => coveredStage(stageOf(slot)));
   useLayoutEffect(() => {
-    const stage = slot?.closest(".editor")?.querySelector(".editor-stage");
+    const stage = stageOf(slot);
     if (!stage) return;
-    const look = () => setCovered(stage.closest('[inert], [aria-hidden="true"]') !== null);
+    const look = () => setCovered(coveredStage(stage));
     look();
     const observer = new MutationObserver(look);
     for (let el: Element | null = stage; el !== null; el = el.parentElement) observer.observe(el, { attributes: true, attributeFilter: ["inert", "aria-hidden"] });

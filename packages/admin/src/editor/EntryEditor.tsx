@@ -1516,18 +1516,19 @@ function Editor({
   const { tip, see } = useEditorTip(
     me?.user.id ?? null,
     {
-      edit: tipped && mode === "browse" && modes.includes("edit"),
+      edit: tipped && ownStage !== null && mode === "browse" && modes.includes("edit"),
       publish: tipped && wroteHere && main?.kind === "publish",
       request: tipped && target.changeset !== null && workingState.state === "open",
     },
     field !== null || under,
   );
-  // Going from Browse to Edit is what its tip asks for, whether it showed or not.
-  const wasIn = useRef(mode);
+  // Going from Browse to Edit is what its tip asks for, whether it showed or not. Until the stage is known, so isn't the mode.
+  const wasIn = useRef<EditorMode | null>(null);
   useEffect(() => {
+    if (ownStage === null) return;
     if (wasIn.current === "browse" && mode === "edit") see("edit");
     wasIn.current = mode;
-  }, [mode]);
+  }, [mode, ownStage]);
   const tipWords =
     tip === "edit"
       ? { title: t("tip.edit.title"), text: t("tip.edit", { edit: t("mode.edit") }) }
